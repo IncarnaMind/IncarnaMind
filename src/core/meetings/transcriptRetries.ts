@@ -35,8 +35,12 @@ export function createTranscriptRetries(
   const audioGone = new Set<string>();
 
   return {
-    /** Runs each minute: tries again the Transcripts whose time came. */
-    tick(nowMs: number): void {
+    /**
+     * Runs each minute: tries again the Transcripts whose time came. While a Meeting `recording`,
+     * a spaced try waits, unused, so an old stretch never slows the live text of the call under
+     * way; the last try before the audio is due still runs, as its words would be lost.
+     */
+    tick(nowMs: number, recording: boolean): void {
       const unfinished = new Set(transcripts.unfinished());
       for (const id of retrying.keys()) {
         // A try under way keeps its count: one that fails again goes on from it.
@@ -55,7 +59,8 @@ export function createTranscriptRetries(
         }
         const due = audioDue(id);
         const last = !each.lastTried && !!due && Date.parse(due) - nowMs <= TRANSCRIPT_LAST_TRY_MS;
-        const spaced = each.tries < TRANSCRIPT_RETRY_WAITS_MS.length && nowMs >= each.nextAtMs;
+        const spaced =
+          !recording && each.tries < TRANSCRIPT_RETRY_WAITS_MS.length && nowMs >= each.nextAtMs;
         if (!last && !spaced) continue;
         if (last) each.lastTried = true;
         else {

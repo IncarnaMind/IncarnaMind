@@ -14,20 +14,34 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** An engine that can be made to fail, or held while it loads, counting each one built. */
+function breakableEngine() {
+  const engine = { failing: false, built: 0, held: null as Promise<void> | null };
+  const engineFactory = async () => {
+    engine.built++;
+    await engine.held;
+    if (engine.failing) throw new Error("The speech engine stopped.");
+    return createFakeSpeechEngine();
+  };
+  return { engine, engineFactory };
+}
+
+/** Moves the clock on by `ms`, then lets the minute's sweep run once. */
+const laterOn = (clock: { advance(ms: number): void }) => (ms: number) => {
+  clock.advance(ms);
+  vi.advanceTimersByTime(MINUTE);
+};
+
 /**
  * A Meeting whose engine breaks mid-call and can't start again, so its Transcript fails at Stop,
- * with the clock and the minute's sweep in the test's hands.
+ * with the clock and the minute's sweep in the test's hands. `holdFinish` holds the engine the
+ * finish loads, the finish still running when this returns.
  */
-async function failedAtStop() {
+async function failedAtStop({ holdFinish }: { holdFinish?: Promise<void> } = {}) {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-  const engine = { failing: false, built: 0 };
-  const recording = await transcribingCore(await createTempDataFolder(), {
-    engineFactory: async () => {
-      engine.built++;
-      if (engine.failing) throw new Error("The speech engine stopped.");
-      return createFakeSpeechEngine();
-    },
-  });
+  const dataDir = await createTempDataFolder();
+  const { engine, engineFactory } = breakableEngine();
+  const recording = await transcribingCore(dataDir, { engineFactory });
   const { core, record, engineHost, clock } = recording;
   const meeting = await core.createMeeting();
   await core.startMeeting({ meetingId: meeting.id });
@@ -36,14 +50,12 @@ async function failedAtStop() {
   engine.failing = true;
   engineHost.crash();
   record(6 * SECOND);
+  if (holdFinish) engine.held = holdFinish;
+  const built = engine.built;
   await core.stopMeeting(meeting.id);
-  await until(core, meeting.id, (transcript) => transcript.state === "failed");
-  /** Moves the clock on by `ms`, then lets the minute's sweep run once. */
-  const later = (ms: number) => {
-    clock.advance(ms);
-    vi.advanceTimersByTime(MINUTE);
-  };
-  return { core, meetingId: meeting.id, engine, later };
+  if (holdFinish) await vi.waitFor(() => expect(engine.built).toBe(built + 1));
+  else await until(core, meeting.id, (transcript) => transcript.state === "failed");
+  return { ...recording, dataDir, meetingId: meeting.id, engine, later: laterOn(clock) };
 }
 
 const audioOf = async (core: Core, meetingId: string) =>
@@ -116,5 +128,85 @@ describe("A Transcript that stopped before the end is finished by the app itself
     expect(engine.built).toBe(afterStop);
     const gaps = readVtt(readFileSync(saved.savedPath as string, "utf8")).gaps;
     expect(gaps.map((gap) => gap.reason)).toEqual(["lost"]);
+  });
+
+  // protects=a Transcript left unfinished when the app closed, started again after its audio's day with an engine that still fails, is saved with the stretch it lost as a gap at the next minute; fails_when=it stays failed with a Try again that can do nothing; no_claim=a real engine.
+  test("a start after the audio's day with an engine that fails there saves it with the gap at the next minute", async () => {
+    const { core, meetingId, dataDir, clock } = await failedAtStop();
+    core.close();
+    clock.advance(MEETING_AUDIO_KEPT_MS + MINUTE);
+    const { engine, engineFactory } = breakableEngine();
+    engine.failing = true;
+    const restarted = await transcribingCore(dataDir, { engineFactory, clock });
+    await vi.waitFor(() => expect(engine.built).toBe(1));
+    await until(restarted.core, meetingId, (transcript) => transcript.state === "failed");
+    expect(await audioOf(restarted.core, meetingId)).toMatchObject({ kept: false });
+
+    laterOn(clock)(MINUTE);
+    const saved = await until(
+      restarted.core,
+      meetingId,
+      (transcript) => transcript.state === "saved",
+    );
+    expect(saved.problem).toBeNull();
+    expect(engine.built).toBe(1);
+    const gaps = readVtt(readFileSync(saved.savedPath as string, "utf8")).gaps;
+    expect(gaps.map((gap) => gap.reason)).toEqual(["lost"]);
+  });
+
+  // protects=audio deleted while the finish is running, which then fails, is saved with the gap at the next minute; fails_when=it waits for a spaced try or stays failed; no_claim=the order on a real engine.
+  test("audio deleted while the finish runs, which then fails, is saved with the gap at the next minute", async () => {
+    const hold = Promise.withResolvers<void>();
+    const { core, meetingId, engine, later } = await failedAtStop({ holdFinish: hold.promise });
+    await core.deleteMeetingAudio(meetingId);
+    expect((await transcriptOf(core, meetingId)).state).toBe("finishing");
+    hold.resolve();
+    await until(core, meetingId, (transcript) => transcript.state === "failed");
+    const built = engine.built;
+
+    later(MINUTE);
+    const saved = await until(core, meetingId, (transcript) => transcript.state === "saved");
+    expect(saved.problem).toBeNull();
+    expect(engine.built).toBe(built);
+    const gaps = readVtt(readFileSync(saved.savedPath as string, "utf8")).gaps;
+    expect(gaps.map((gap) => gap.reason)).toEqual(["lost"]);
+  });
+
+  // protects=with Keep audio nothing is due, so an engine that keeps failing gets the three spaced tries and no last one; fails_when=it is tried more, or the audio goes; no_claim=the Keep audio line, which the renderer tests cover.
+  test("with Keep audio, an engine that keeps failing gets exactly the three spaced tries", async () => {
+    const { core, meetingId, engine, later } = await failedAtStop();
+    await core.keepMeetingAudio({ meetingId, kept: true });
+    const afterStop = engine.built;
+    for (const ms of [MINUTE, MINUTE, 10 * MINUTE, 60 * MINUTE]) {
+      later(ms);
+      await vi.waitFor(() => expect(engine.built - afterStop).toBeLessThanOrEqual(3));
+      await until(core, meetingId, (transcript) => transcript.state === "failed");
+    }
+    expect(engine.built - afterStop).toBe(3);
+    for (const ms of [MEETING_AUDIO_KEPT_MS - 2 * 60 * MINUTE, 60 * MINUTE, 60 * MINUTE]) later(ms);
+    await until(core, meetingId, (transcript) => transcript.state === "failed");
+    expect(engine.built - afterStop).toBe(3);
+    expect(await audioOf(core, meetingId)).toMatchObject({ kept: true, deletedAt: null });
+  });
+
+  // protects=a spaced try whose time comes while another Meeting records waits for that recording to stop, unused, so an old stretch never competes with the live text of the call under way; fails_when=the try runs during the recording, or the wait uses it up; no_claim=the last try before the audio is due, which runs during a recording by design.
+  test("a spaced try waits while another Meeting records, and runs after its Stop without using up a try", async () => {
+    const { core, meetingId, engine, later, record } = await failedAtStop();
+    const afterStop = engine.built;
+    later(MINUTE);
+    const next = await core.createMeeting();
+    await core.startMeeting({ meetingId: next.id });
+    record(3 * SECOND);
+    later(MINUTE);
+    later(10 * MINUTE);
+    expect(engine.built - afterStop).toBe(0);
+    expect((await transcriptOf(core, meetingId)).state).toBe("failed");
+
+    await core.stopMeeting(next.id);
+    engine.failing = false;
+    later(MINUTE);
+    const saved = await until(core, meetingId, (transcript) => transcript.state === "saved");
+    expect(saved.problem).toBeNull();
+    expect(readVtt(readFileSync(saved.savedPath as string, "utf8")).gaps).toEqual([]);
   });
 });

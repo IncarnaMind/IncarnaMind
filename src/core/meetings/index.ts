@@ -981,7 +981,7 @@ export function createMeetings(options: MeetingsOptions) {
   /** Deletes audio a day past its Meeting's last stretch, in Recently deleted too. */
   function sweep(): void {
     const at = now();
-    retries?.tick(Date.parse(at));
+    retries?.tick(Date.parse(at), live !== null);
     const due = db.all<{ id: string }>(
       `SELECT id FROM meetings
        WHERE audio_expires_at IS NOT NULL AND audio_expires_at <= ?
