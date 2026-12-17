@@ -1,3 +1,4 @@
+import { markdownBlockRanges } from "../answers/markdown";
 import type {
   ActiveReplyWriting,
   ReplySegment,
@@ -196,11 +197,14 @@ const WORD_CHAR = /[\p{L}\p{N}]/u;
 /**
  * Whether words the final reply holds after the streamed writing could be a part of their own,
  * the only shape in which closing words and the writing's last part look alike. Words that go on
- * with a word or line, follow a line break the stream already gave, or don't begin with the
- * reply's own part separator can only be the writing (#4392).
+ * with a word, a line or an open code block, follow a line break the stream already gave, or
+ * don't begin with the reply's own part separator can only be the writing (#4392).
  */
 function couldStartNewPart(written: string, tail: string, gap: string | null): boolean {
   if (/\s$/.test(written)) return false;
+  const at = written.length;
+  const fenced = markdownBlockRanges(`${written}${tail}`).fenced;
+  if (fenced.some((range) => range.start < at && range.end > at)) return false;
   if (WORD_CHAR.test(written.at(-1) ?? "") && WORD_CHAR.test(tail[0] ?? "")) return false;
   if (gap === null) return /^(?:\r?\n)+\S/.test(tail);
   return tail.startsWith(gap) && /^\S/.test(tail.slice(gap.length));
