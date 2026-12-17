@@ -36,6 +36,7 @@ import {
 import { type AppliedChangeRecord, appliedChangeRecordOf } from "../../shared/appliedChangeRecord";
 import { checkpointBeforeAccept, waitsForUser } from "../../shared/askedChanges";
 import { originMaps } from "../../shared/blockOrigins";
+import { revertOfChange } from "../../shared/changeRevert";
 import { fingerprintOfMind } from "../../shared/mindState";
 import {
   aiUseOfAccepted,
@@ -654,20 +655,21 @@ function apply(edit: KeptApplying, editor: Editor, request: string, parts?: numb
   const checkpoint = core.saveCheckpoint(edit.mindId, "accept").catch(() => null);
   const places = changesOf(editor.state, request);
   const blocks = edit.doc.getXmlFragment(MIND_CONTENT_FIELD);
-  const beforeBlocks = snapshotFragment(blocks, (ref: ProposalRef) => ref.request === request);
+  const mine = (ref: ProposalRef) => ref.request === request;
   let resolved: ReturnType<typeof resolveProposals> = [];
   nameOlderCitations(blocks);
-  asEditStep(edit, editor, () => {
-    edit.doc.transact(() => {
-      resolved = resolveProposals(blocks, (ref: ProposalRef) => ref.request === request, "accept");
-    }, new AcceptingEdit());
+  const revert = revertOfChange(blocks, mine, "assistant", () => {
+    asEditStep(edit, editor, () => {
+      edit.doc.transact(() => {
+        resolved = resolveProposals(blocks, mine, "accept");
+      }, new AcceptingEdit());
+    });
   });
   foldSteps(edit, editor);
   drawApplying(editor, request, false);
   const entries = aiUseOfAccepted(edit.doc, edit.mindId, resolved, new Date().toISOString());
   if (entries.length > 0) core.recordAiUse(entries).catch(useAppStore.getState().reportError);
   if (resolved.length === 0 || editor.isDestroyed) return { paragraphs: 0, tables: 0 };
-  const revert = diffFragmentSnapshots(beforeBlocks, snapshotFragment(blocks));
   const { doc } = editor.state;
   const changes = appliedChanges(editor.state, places);
   edit.followed = followSteps(editor, edit.steps);

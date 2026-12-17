@@ -74,12 +74,16 @@ export interface FragmentBlockSnapshot {
   nextBlockId: string | null;
 }
 
-/** Snapshots top-level blocks of `blocks` in document order, keyed by `BLOCK_ID_ATTRIBUTE`. */
+/**
+ * Snapshots top-level blocks of `blocks` in document order, keyed by `BLOCK_ID_ATTRIBUTE`: all of
+ * them, or only those in `only`, each still with its neighbours in the whole order.
+ */
 export function snapshotFragment(
   blocks: Y.XmlFragment,
   beforeAcceptMatch?: ProposalMatch,
+  only?: ReadonlySet<string>,
 ): Map<string, FragmentBlockSnapshot> {
-  const ordered: FragmentBlockSnapshot[] = [];
+  const ordered: { id: string; child: Y.XmlElement }[] = [];
   for (const child of blocks.toArray()) {
     if (!(child instanceof Y.XmlElement)) continue;
     const rawAttr = beforeAcceptMatch
@@ -88,20 +92,18 @@ export function snapshotFragment(
     if (rawAttr && beforeAcceptMatch?.(rawAttr) && rawAttr.kind === "insert") continue;
     const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
     if (typeof id !== "string" || id === "") continue;
-    ordered.push({
-      id,
-      snapshot: snapshotXmlElement(child, beforeAcceptMatch),
-      prevBlockId: null,
-      nextBlockId: null,
-    });
+    ordered.push({ id, child });
   }
   const result = new Map<string, FragmentBlockSnapshot>();
   for (let i = 0; i < ordered.length; i++) {
     const entry = ordered[i];
-    if (!entry) continue;
-    entry.prevBlockId = ordered[i - 1]?.id ?? null;
-    entry.nextBlockId = ordered[i + 1]?.id ?? null;
-    result.set(entry.id, entry);
+    if (!entry || (only && !only.has(entry.id))) continue;
+    result.set(entry.id, {
+      id: entry.id,
+      snapshot: snapshotXmlElement(entry.child, beforeAcceptMatch),
+      prevBlockId: ordered[i - 1]?.id ?? null,
+      nextBlockId: ordered[i + 1]?.id ?? null,
+    });
   }
   return result;
 }
