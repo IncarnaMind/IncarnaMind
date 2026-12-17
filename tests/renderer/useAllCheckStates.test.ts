@@ -28,6 +28,7 @@ function noteItem(id: string): AllItem {
     folderId: null,
     linkedFolderId: null,
     placeId: null,
+    tagIds: [],
     madeBy: null,
     added: false,
     contentHash: null,
