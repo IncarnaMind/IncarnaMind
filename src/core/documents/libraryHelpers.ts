@@ -128,36 +128,6 @@ export const insideRange = (prefix: string): readonly [string, string] => {
   return [folder, `${folder.slice(0, -1)}${next}`] as const;
 };
 
-export function windowsAlternateRanges(path: string): [string, string][] {
-  const positions = [...path.matchAll(/\\/g)].map((match) => match.index);
-  if (!path.endsWith("\\")) positions.push(path.length);
-  return positions.map((index) => [`${path.slice(0, index)}/`, `${path.slice(0, index)}0`]);
-}
-
-export function queryWindowsAlternates<Row>(
-  db: Database,
-  columns: string,
-  key: string,
-  from: string,
-  to: string,
-): Row[] {
-  const ranges = windowsAlternateRanges(key);
-  const rows: Row[] = [];
-  for (let i = 0; i < ranges.length; i += 400) {
-    const batch = ranges.slice(i, i + 400);
-    const select = `SELECT ${columns} FROM documents WHERE deleted_at IS NULL AND path >= ? AND path < ?
-       AND (replace(path, '/', ?) = ? OR
-            (replace(path, '/', ?) >= ? AND replace(path, '/', ?) < ?))`;
-    rows.push(
-      ...db.all<Row>(
-        batch.map(() => select).join(" UNION ALL "),
-        batch.flatMap(([start, end]) => [start, end, "\\", key, "\\", from, "\\", to]),
-      ),
-    );
-  }
-  return rows;
-}
-
 /**
  * Live Documents at `path` or strictly inside it (#4453): two indexed seeks joined with
  * `UNION ALL` instead of `path = ? OR (path >= ? AND path < ?)`, which SQLite runs as a full scan.
@@ -165,25 +135,21 @@ export function queryWindowsAlternates<Row>(
 export function queryDocumentsUnder<Row>(db: Database, columns: string, path: string): Row[] {
   const key = pathKey(path);
   const [from, to] = insideRange(key);
-  const rows =
-    from === key
-      ? db.all<Row>(
-          `SELECT ${columns} FROM documents
+  if (from === key) {
+    return db.all<Row>(
+      `SELECT ${columns} FROM documents
        WHERE deleted_at IS NULL AND path >= ? AND path < ?`,
-          [from, to],
-        )
-      : db.all<Row>(
-          `SELECT ${columns} FROM documents
+      [from, to],
+    );
+  }
+  return db.all<Row>(
+    `SELECT ${columns} FROM documents
      WHERE deleted_at IS NULL AND path = ?
      UNION ALL
      SELECT ${columns} FROM documents
      WHERE deleted_at IS NULL AND path >= ? AND path < ?`,
-          [key, from, to],
-        );
-  if (sep === "\\") {
-    rows.push(...queryWindowsAlternates<Row>(db, columns, key, from, to));
-  }
-  return rows;
+    [key, from, to],
+  );
 }
 
 /** Whether two file sizes are close enough to match a Document moved and edited across disks. */

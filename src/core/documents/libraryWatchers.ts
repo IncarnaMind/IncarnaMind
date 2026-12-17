@@ -17,7 +17,7 @@ import {
   statFile,
   walk,
 } from "./files";
-import { queryDocumentsUnder } from "./libraryHelpers";
+import { insideRange } from "./libraryHelpers";
 import type { FolderFailureKind, FolderWatcher, WatchFolder } from "./watcher";
 
 export interface WatchedLinkedFolder {
@@ -52,11 +52,13 @@ export function createLibraryWatchers<Row extends WatchedLinkedFolder>(
   const singleWatchesFailed = new Set<string>();
 
   const singlesIn = (folder: string): string[] => {
-    return queryDocumentsUnder<{ path: string; linked_folder_id: string | null }>(
-      opts.db,
-      "path, linked_folder_id",
-      folder,
-    )
+    const [from, to] = insideRange(folder);
+    return opts.db
+      .all<{ path: string; linked_folder_id: string | null }>(
+        `SELECT path, linked_folder_id FROM documents
+         WHERE deleted_at IS NULL AND path >= ? AND path < ?`,
+        [from, to],
+      )
       .filter(
         (row) => row.linked_folder_id === null && pathKey(dirname(row.path)) === pathKey(folder),
       )

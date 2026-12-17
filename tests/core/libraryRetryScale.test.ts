@@ -6,12 +6,7 @@ import { type StatementSync as Statement, StatementSync } from "node:sqlite";
 import { expect, test, vi } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
 import { topmost } from "../../src/core/documents/batchFound";
-import {
-  insideRange,
-  queryDocumentsUnder,
-  queryWindowsAlternates,
-  windowsAlternateRanges,
-} from "../../src/core/documents/libraryHelpers";
+import { insideRange, queryDocumentsUnder } from "../../src/core/documents/libraryHelpers";
 import { createLibraryWatchers } from "../../src/core/documents/libraryWatchers";
 import { openDatabase } from "../../src/core/storage";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -172,6 +167,15 @@ test("documentsUnder searches documents_by_path for a single file, a folder subt
         `${reportsDir}${sep}${sep}`,
       );
       expect(doubledRows.map((row) => row.path).sort()).toEqual([inReports, inNested].sort());
+      if (sep === "\\") {
+        const slashDir = `${reportsDir.replaceAll("\\", "/")}//`;
+        expect(
+          queryDocumentsUnder<{ path: string }>(db, "path", slashDir)
+            .map((row) => row.path)
+            .sort(),
+        ).toEqual([inReports, inNested].sort());
+        expect(topmost([inNested, slashDir])).toEqual([slashDir]);
+      }
 
       const [from, to] = insideRange(reportsDir);
       const unionPlan = db
@@ -287,15 +291,13 @@ test("single-file watcher folder lookup uses documents_by_path range instead of 
     }
 
     expect(failedPaths).toEqual([targetFile]);
-    expect(ran).toHaveLength(process.platform === "win32" ? 2 : 1);
+    expect(ran).toHaveLength(1);
     const sql = ran[0] ?? "";
     const params = Array.from(sql.matchAll(/\?/g), () => null);
     const plan = db
       .all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, params)
       .map((r) => r.detail);
-    expect(
-      plan.filter((detail) => detail.includes("SEARCH documents USING INDEX documents_by_path")),
-    ).toHaveLength(2);
+    expect(plan).toEqual(["SEARCH documents USING INDEX documents_by_path (path>? AND path<?)"]);
   } finally {
     db.close();
   }
@@ -323,47 +325,4 @@ test("topmost handles prefix collisions, nested folders, trailing separators, an
   const elapsedMs = performance.now() - t0;
   console.log(`[topmost-after] n=2000 kept=${kept.length} ms=${elapsedMs.toFixed(2)}`);
   expect(kept).toHaveLength(2000);
-});
-
-test("Windows range alternatives cover a forward slash at any separator", () => {
-  expect(windowsAlternateRanges("C:\\reports\\2026")).toEqual([
-    ["C:/", "C:0"],
-    ["C:\\reports/", "C:\\reports0"],
-    ["C:\\reports\\2026/", "C:\\reports\\20260"],
-  ]);
-});
-
-test("Windows alternate ranges find mixed separators without including siblings", async () => {
-  const dataDir = await createTempDataFolder();
-  const core = startCore(dataDir);
-  await core.close();
-  const db = openDatabase(join(dataDir, DATABASE_FILE));
-  try {
-    const at = new Date().toISOString();
-    for (const path of [
-      "C:/reports/2026/a.md",
-      "C:\\reports/2026/b.md",
-      "C:\\reports\\2026/c.md",
-      "C:/reports/20260/other.md",
-    ]) {
-      db.run(
-        `INSERT INTO documents (id, name, path, kind, size, status, source_kind, content_hash, created_at, updated_at)
-        VALUES (?, 'Example', ?, 'markdown', 1, 'ready', 'file', 'hash', ?, ?)`,
-        [randomUUID(), path, at, at],
-      );
-    }
-    expect(
-      queryWindowsAlternates<{ path: string }>(
-        db,
-        "path",
-        "C:\\reports\\2026",
-        "C:\\reports\\2026\\",
-        "C:\\reports\\2026]",
-      )
-        .map((row) => row.path)
-        .sort(),
-    ).toEqual(["C:/reports/2026/a.md", "C:\\reports/2026/b.md", "C:\\reports\\2026/c.md"].sort());
-  } finally {
-    db.close();
-  }
 });

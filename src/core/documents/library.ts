@@ -752,17 +752,23 @@ export function createLibrary(options: LibraryOptions) {
     removed: FileRow[],
     single = false,
   ): Promise<FileRow | undefined> {
+    const name = basename(path);
+    const byNameAndAge = (a: FileRow, b: FileRow) =>
+      Number(basename(b.path) === name) - Number(basename(a.path) === name) ||
+      a.created_at.localeCompare(b.created_at) ||
+      a.id.localeCompare(b.id);
     const inPass = removed
       .filter((row) => row.content_hash === contentHash && (!single || !row.linked_folder_id))
-      .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))[0];
+      .sort(byNameAndAge)[0];
     if (inPass) return inPass;
-    const candidates = db.all<FileRow>(
-      `SELECT ${FILE_COLUMNS} FROM documents
+    const candidates = db
+      .all<FileRow>(
+        `SELECT ${FILE_COLUMNS} FROM documents
        WHERE content_hash = ? AND path <> ? AND deleted_at IS NULL
-         ${single ? "AND linked_folder_id IS NULL" : ""}
-       ORDER BY file_status = 'missing' DESC, created_at`,
-      [contentHash, path],
-    );
+         ${single ? "AND linked_folder_id IS NULL" : ""}`,
+        [contentHash, path],
+      )
+      .sort(byNameAndAge);
     for (const row of candidates) {
       if (single && isLegacyCopy(options.dataDir, row.path)) continue;
       if (row.file_status === "missing" || isLegacyCopy(options.dataDir, row.path)) return row;
