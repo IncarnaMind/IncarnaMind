@@ -74,30 +74,42 @@ export interface World {
   close(): Promise<void>;
 }
 
-/** Every file under `dir`, by POSIX path relative to `root`, with its text. */
+/**
+ * What `read` gives, or null once its path is gone. Windows refuses to open a file or folder with
+ * EPERM while its removal is under way, so there a refusal is read again until it settles (#1741).
+ */
+async function unlessGone<T>(read: () => Promise<T>): Promise<T | null> {
+  const giveUpAt = Date.now() + 2_000;
+  for (;;) {
+    try {
+      return await read();
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (code === "ENOENT") return null;
+      const settling = process.platform === "win32" && code === "EPERM";
+      if (!settling || Date.now() > giveUpAt) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+}
+
+/**
+ * Every file under `dir`, by POSIX path relative to `root`, with its text. The store writes its
+ * record through a temporary file it renames at once, and clears a folder whole while it is read,
+ * so a file or folder gone in between is left out.
+ */
 export async function filesUnder(root: string, dir: string): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   const walk = async (at: string) => {
-    let entries: import("node:fs").Dirent[];
-    try {
-      entries = await readdir(at, { withFileTypes: true });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-      throw error;
-    }
-    for (const entry of entries) {
+    const entries = await unlessGone(() => readdir(at, { withFileTypes: true }));
+    for (const entry of entries ?? []) {
       const path = join(at, entry.name);
       if (entry.isDirectory()) {
         await walk(path);
         continue;
       }
-      try {
-        out.set(relative(root, path).split(sep).join("/"), await readFile(path, "utf8"));
-      } catch (error) {
-        // The store writes its record through a temporary file it renames at once, and clears a
-        // folder whole while it is read.
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      }
+      const text = await unlessGone(() => readFile(path, "utf8"));
+      if (text !== null) out.set(relative(root, path).split(sep).join("/"), text);
     }
   };
   await walk(dir);
