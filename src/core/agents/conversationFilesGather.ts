@@ -67,6 +67,8 @@ export interface ConversationFilesSyncDeps {
   readNoteText(mindId: string, inScopeDocumentIds: ReadonlySet<string>): string;
   nowMs?(): number;
   afterLayout?(conversationId: string): Promise<void>;
+  /** Conversations with a request running now. */
+  activeConversationIds?(): ReadonlySet<string>;
   log?: Logger;
 }
 

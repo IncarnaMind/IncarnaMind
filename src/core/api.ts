@@ -885,7 +885,9 @@ export interface ProposalAttribute extends ProposalRef {
   /**
    * The Proposals of a top-level Block's change that was made from them, such as a chart drawn
    * again from its table's change (#3958). Accepting or rejecting it decides them too; rejecting
-   * one of them rejects it, and accepting the last of them that waits accepts it.
+   * one of them rejects it, and accepting the last of them that waits accepts it. Inside a Block,
+   * such as a stale Citation's removal following the rewrite of its sentence, they and it are one
+   * change, out of date together (#4392).
    */
   follows?: string[];
 }
@@ -13672,6 +13674,8 @@ export type OwnAiCheckProblem =
   | "missing"
   /** The program is on disk, but its version or status probe failed (#4260). */
   | "unreachable"
+  /** The Note was written by a newer IncarnaMind and cannot be marked (#4392). */
+  | "newer-version"
   | "failed";
 
 /** A check on the User's own AI ended: its marks landed, the User stopped it, or it failed. */
