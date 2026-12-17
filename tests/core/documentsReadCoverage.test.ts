@@ -7,7 +7,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import type { Core, Logger } from "../../src/core";
+import { type Core, DATABASE_FILE, type Logger } from "../../src/core";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
 import * as readCoverage from "../../src/core/agents/readCoverage";
 import * as resultBound from "../../src/core/agents/resultBound";
@@ -19,6 +19,7 @@ import {
   type NoteRequestStart,
   type NoteTurnEvent,
 } from "../../src/core/api";
+import { openDatabase } from "../../src/core/storage";
 import type { AnalysisJob } from "../../src/shared/analysis";
 import { setMindScope } from "../../src/shared/mindScope";
 import { hasUnreadDocuments, shouldShowReadingLine } from "../../src/shared/readingCoverage";
@@ -220,6 +221,159 @@ function longParagraphs(label: string, count: number): string {
 describe("Document reading coverage and persisted turn steps (#3977)", () => {
   beforeAll(async () => {
     await buildAgentShim();
+  }, 60_000);
+
+  it("uses the reading and compaction of a later held request sent ahead of an earlier one", async () => {
+    const running = Promise.withResolvers<void>();
+    const delivered = Promise.withResolvers<string>();
+    const ctx = await setupFolder(
+      async (agent, request) => {
+        if (request.prompt.includes("first request")) {
+          await readWholeDocument(agent, ctx.docIds[0] ?? "");
+          request.own?.meanwhile?.((id) => delivered.resolve(id));
+          running.resolve();
+          const id = await delivered.promise;
+          request.progress?.({ kind: "taken", id });
+          request.progress?.({ kind: "compacting" });
+          request.progress?.({ kind: "compacted" });
+          await readWholeDocument(agent, ctx.docIds[1] ?? "");
+          return { kind: "finished", reply: "Read after compaction." };
+        }
+        await readWholeDocument(agent, ctx.docIds[2] ?? "");
+        return { kind: "finished", reply: "Read the last document." };
+      },
+      {
+        docs: [
+          { name: "alpha.md", content: "Alpha states the first fact." },
+          { name: "beta.md", content: "Beta states the second fact." },
+          { name: "gamma.md", content: "Gamma states the third fact." },
+        ],
+      },
+    );
+    try {
+      const first = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        pairingId: ctx.pairing.id,
+        words: "first request",
+      });
+      if (first.kind !== "started") throw new Error("First request did not start");
+      await running.promise;
+      const earlier = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        conversationId: first.conversationId,
+        pairingId: ctx.pairing.id,
+        words: "earlier held request",
+      });
+      const later = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        conversationId: first.conversationId,
+        pairingId: ctx.pairing.id,
+        words: "later held request",
+      });
+      if (earlier.kind !== "sent" || later.kind !== "sent")
+        throw new Error("Requests were not held");
+      await ctx.core.sendNowInNote(first.conversationId, later.turnId);
+      const ended = await vi.waitFor(() => {
+        const event = ctx.events.find(
+          (each) => each.turnId === earlier.turnId && each.state === "landed",
+        );
+        expect(event).toBeDefined();
+        return event;
+      });
+      expect(ended?.reading).toMatchObject({ total: 3, read: 2, readEarlier: 1, readThisTurn: 1 });
+      expect(ended?.reading?.documents.find((d) => d.name === "alpha")?.state).toBe("untouched");
+      expect(ended?.reading?.documents.find((d) => d.name === "beta")?.state).toBe("earlier");
+      expect(ended?.reading?.documents.find((d) => d.name === "gamma")?.state).toBe("read");
+      expect(
+        (await ctx.core.noteConversation(first.conversationId)).map((turn) => turn.id),
+      ).toEqual([first.turnId, earlier.turnId, later.turnId]);
+      await ctx.core.close();
+      const reopened = startCore(ctx.dataDir, {
+        ownAi: makeRunner(async (agent) => {
+          await readWholeDocument(agent, ctx.docIds[2] ?? "");
+          return { kind: "finished", reply: "Read after reopening." };
+        }).adapter,
+        agents: await agentsAdapter(ctx.dataDir),
+        conversationFiles: false,
+      });
+      const events: NoteTurnEvent[] = [];
+      reopened.on("agents.noteTurn", (event) => events.push(event));
+      try {
+        const next = await reopened.askInNote({
+          mindId: ctx.mind.id,
+          conversationId: first.conversationId,
+          pairingId: ctx.pairing.id,
+          words: "after reopening",
+        });
+        const after = await waitTurnEnded(reopened, next, events);
+        expect(after.reading?.documents.find((d) => d.name === "alpha")?.state).toBe("untouched");
+        expect(after.reading?.documents.find((d) => d.name === "beta")?.state).toBe("earlier");
+        expect(after.reading?.documents.find((d) => d.name === "gamma")?.state).toBe("read");
+      } finally {
+        await reopened.close();
+      }
+    } finally {
+      await ctx.core.close();
+    }
+  }, 60_000);
+
+  it("keeps earlier reading from a conversation saved before start times were recorded", async () => {
+    const ctx = await setupFolder(
+      async (agent) => {
+        await readWholeDocument(agent, ctx.docIds[0] ?? "");
+        return { kind: "finished", reply: "Read the first document." };
+      },
+      {
+        docs: [
+          { name: "alpha.md", content: "Alpha states the first fact." },
+          { name: "beta.md", content: "Beta states the second fact." },
+        ],
+      },
+    );
+    const first = await ctx.core.askInNote({
+      mindId: ctx.mind.id,
+      pairingId: ctx.pairing.id,
+      words: "read alpha",
+    });
+    await waitTurnEnded(ctx.core, first, ctx.events);
+    if (first.kind !== "started") throw new Error("First request did not start");
+    await ctx.core.close();
+    const db = openDatabase(join(ctx.dataDir, DATABASE_FILE));
+    try {
+      db.run("UPDATE own_ai_turns SET started_at = NULL WHERE id = ?", [first.turnId]);
+    } finally {
+      db.close();
+    }
+    const reopened = startCore(ctx.dataDir, {
+      ownAi: makeRunner(async (agent) => {
+        await readWholeDocument(agent, ctx.docIds[1] ?? "");
+        return { kind: "finished", reply: "Read the second document." };
+      }).adapter,
+      agents: await agentsAdapter(ctx.dataDir),
+      conversationFiles: false,
+    });
+    const events: NoteTurnEvent[] = [];
+    reopened.on("agents.noteTurn", (event) => events.push(event));
+    try {
+      const second = await reopened.askInNote({
+        mindId: ctx.mind.id,
+        conversationId: first.conversationId,
+        pairingId: ctx.pairing.id,
+        words: "read beta",
+      });
+      const ended = await waitTurnEnded(reopened, second, events);
+      expect(ended.reading?.documents.find((d) => d.name === "alpha")?.state).toBe("earlier");
+      expect(ended.reading?.documents.find((d) => d.name === "beta")?.state).toBe("read");
+      const rows = queryDatabase<{ started_at: string | null }>(
+        ctx.dataDir,
+        "SELECT started_at FROM own_ai_turns WHERE conversation_id = ? ORDER BY created_at, rowid",
+        [first.conversationId],
+      );
+      expect(rows[0]?.started_at).toBeNull();
+      expect(rows[1]?.started_at).toMatch(/^\d{4}-\d\d-\d\dT.*Z$/);
+    } finally {
+      await reopened.close();
+    }
   }, 60_000);
 
   // protects=true coverage distinguishes full reads across parts, partial reads, search-only matches, and untouched Documents; search never counts as read, and steps + workedMs + reading persist across restarts and scrub on delete; fails_when=search counts as read, partial reads count as full, or persisted reading/steps are lost on reopen

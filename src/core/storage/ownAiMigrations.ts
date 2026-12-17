@@ -34,4 +34,9 @@ export const ownAiMigrations: readonly Migration[] = [
       "Persist structured Fix and composed request data on own_ai_turns so Not sent requests resend whole (#822)",
     sql: "ALTER TABLE own_ai_turns ADD COLUMN request_payload TEXT;",
   },
+  {
+    version: 194,
+    description: "Keep when a Note conversation request began (#4134)",
+    sql: "ALTER TABLE own_ai_turns ADD COLUMN started_at TEXT;",
+  },
 ];
