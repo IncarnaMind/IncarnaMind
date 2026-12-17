@@ -260,3 +260,27 @@ test("a workbook: its formulas are worked out again, and its typed-in numbers ch
     await app.close();
   }
 });
+
+const NOTHING_TO_CHECK_AGAINST = {
+  en: "Nothing to check against: add Documents first.",
+  "zh-CN": "没有可核对的文档：请先添加文档。",
+} as const;
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`a Word file whose only other Document is a copy of it (${language}): the card says there is nothing to check it against`, async () => {
+    const { app, window } = await launch(
+      { "Harbour report.docx": WORD_REPORT, "Harbour report (2).docx": WORD_REPORT },
+      language,
+    );
+    try {
+      const check = await openFile(window, "Harbour report.docx");
+      await pointAndClick(window, check);
+      const card = window.getByTestId("file-check-card");
+      await expect(card).toContainText(NOTHING_TO_CHECK_AGAINST[language], { timeout: 30_000 });
+      await expect(card).not.toContainText(language === "en" ? /\bnotes?\b/i : /笔记/);
+      await screenshot(window, `4244-nothing-to-check-against-${language}`);
+    } finally {
+      await app.close();
+    }
+  });
+}
