@@ -420,6 +420,8 @@ export interface LandedCheck {
   changedCites?: number[];
   /** Sentence numbers reported that are not in this check (#3961). */
   unknown: number[];
+  /** Sentences reported that another run of a shared check holds, which that run marks (#4249). */
+  heldElsewhere?: number[];
   /** Each change given that wasn't kept, why, and the sentence text IncarnaMind holds for `n` (#3973). */
   changesNotKept: { n: number; why: ChangeNotKept; text?: string }[];
   /** What of `rows` couldn't be read, as the agent wrote it (`workbookRowsApplying`, #3986). */
@@ -2083,6 +2085,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const unknownCitesSet = new Set<number>();
           const changedCitesSet = new Set<number>();
           const unknownSet = new Set<number>();
+          const heldElsewhere = new Set<number>();
           const explainAgain: number[] = [];
           const explainAgainTexts: { n: number; text: string }[] = [];
           const changesNotKept: LandedCheck["changesNotKept"] = [];
@@ -2245,9 +2248,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               continue;
             }
             if (reported.has(each.n)) continue;
-            // In a shared check a sentence lands from the one task that holds it (#3946).
-            if (share && share.held.get(lineId(sentence)) !== task) continue;
             const id = lineId(sentence);
+            // In a shared check a sentence lands from the one task that holds it (#3946).
+            if (share && share.held.get(id) !== task) {
+              if (share.held.has(id)) heldElsewhere.add(each.n);
+              continue;
+            }
             if (framingChanged.has(each.n)) {
               reported.add(each.n);
               changed.push(each.n);
@@ -2651,6 +2657,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               ...(unknownCites.length > 0 && { unknownCites }),
               ...(changedCites.length > 0 && { changedCites }),
               unknown,
+              ...(heldElsewhere.size > 0 && { heldElsewhere: [...heldElsewhere] }),
               changesNotKept,
               rowsNotGiven: [...rowsNotGiven],
               rowsNotListed: [...rowsNotListed],
