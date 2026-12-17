@@ -4,6 +4,17 @@ export interface ConversationFilesOwner {
 }
 
 /**
+ * The layout running in a conversation (#4392): what it lays out once its inputs are gathered,
+ * whether a removal asked it to stop, and a change to check once it knows what it lays out.
+ */
+export interface RunningLayout extends ConversationFilesOwner {
+  documentIds: ReadonlySet<string> | null;
+  mindIds: ReadonlySet<string> | null;
+  stopped: boolean;
+  recheck: ((layout: RunningLayout) => boolean) | null;
+}
+
+/**
  * Every conversation with copies on disk or a layout queued or running, whether it has a row or
  * was only typed into, the Note and program it was laid out for, and its lane (#4392). Every
  * operation on one conversation's folder, plan or entry runs in its lane, in the order it was
@@ -14,6 +25,7 @@ export function createConversationFilesRegistry() {
   const owners = new Map<string, ConversationFilesOwner>();
   const generations = new Map<string, number>();
   const lanes = new Map<string, Promise<void>>();
+  const running = new Map<string, RunningLayout>();
   const generation = (id: string): number => generations.get(id) ?? 0;
 
   return {
@@ -36,6 +48,24 @@ export function createConversationFilesRegistry() {
     cancel(id: string): void {
       generations.set(id, generation(id) + 1);
     },
+
+    startRun(id: string, owner: ConversationFilesOwner): RunningLayout {
+      const run: RunningLayout = {
+        ...owner,
+        documentIds: null,
+        mindIds: null,
+        stopped: false,
+        recheck: null,
+      };
+      running.set(id, run);
+      return run;
+    },
+
+    endRun(id: string, run: RunningLayout): void {
+      if (running.get(id) === run) running.delete(id);
+    },
+
+    running: (id: string): RunningLayout | undefined => running.get(id),
 
     ids(): string[] {
       return [...new Set([...owners.keys(), ...generations.keys()])];

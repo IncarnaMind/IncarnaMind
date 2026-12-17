@@ -1078,7 +1078,8 @@ async function apply(state: State, op: Op): Promise<void> {
 /**
  * A removal that overlaps a preparation and, with `clear`, a clear of the same conversation
  * (#4392): a Send's layout waits at its write while a Document it holds a copy of is deleted and
- * Local mode is turned on. Each runs in the conversation's lane in turn, so none undoes another.
+ * Local mode is turned on. The removal stops the layout, which runs again behind it, so none
+ * undoes another and none waits for the other.
  */
 async function removeOverLayout(
   state: State,
@@ -1117,8 +1118,23 @@ async function removeOverLayout(
   const changedAt = Date.now();
   await world.core.deleteDocument(doc.id);
   doc.deleted = true;
-  // Long enough for the removal to be asked for while the layout still waits.
-  await new Promise((resolve) => setTimeout(resolve, 300));
+  // The layout would hold longer than a removal may wait; the copy goes within 2 s all the same,
+  // as the removal tells the layout to stop rather than waiting for it (#4392).
+  const token = tokenOf("d", doc.key, doc.version);
+  const readable = async () =>
+    [...(await filesUnder(folder, folder)).values()].join("\n").includes(token);
+  while (Date.now() - changedAt < 2_000 && (await readable())) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  if (await readable()) {
+    state.violations.push({
+      step: state.step,
+      what: `removal over a layout: ${doc.key} still readable 2 s after it was deleted`,
+    });
+  }
+  while (Date.now() - changedAt < 2_500 && world.syncHeld()) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
   let clearing: Promise<unknown> = Promise.resolve();
   if (op.clear) {
     state.localOnly = true;

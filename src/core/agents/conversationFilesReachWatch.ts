@@ -8,6 +8,7 @@ import {
 } from "./conversationFilesAdapter";
 import { syncItemsOf } from "./conversationFilesAssemble";
 import type { ConversationReachOptions } from "./conversationFilesReach";
+import type { RunningLayout } from "./conversationFilesRegistry";
 import type {
   ConversationFilesSync,
   ConversationFilesSyncDeps,
@@ -73,12 +74,13 @@ export function createConversationFilesReachWatch(deps: {
   /** Conversations whose copies a clear failed to remove, by pairing, cleared again each pass. */
   const failing = new Map<string, string | undefined>();
 
-  const narrow = async (conversationId: string): Promise<void> => {
-    const saved = sync.saved(conversationId);
-    if (!saved || lifetime.aborted) return;
-    // What may be read now, not what the change asked when the pass was queued: a change undone
-    // meanwhile, such as a deletion restored at once or a Folder shared again, takes nothing (#4392).
-    const reach = deps.agents.conversationReach(saved.pairingId, saved.mindId, {
+  /**
+   * What the program may read now, not what the change asked when the pass was queued: a change
+   * undone meanwhile, such as a deletion restored at once or a Folder shared again, takes nothing
+   * (#4392).
+   */
+  const readableNow = (pairingId: string, mindId: string) => {
+    const reach = deps.agents.conversationReach(pairingId, mindId, {
       allDocuments: true,
       ...(deps.resolveScope && { resolveScopeDocs: deps.resolveScope }),
     });
@@ -93,13 +95,39 @@ export function createConversationFilesReachWatch(deps: {
       documentId !== undefined
         ? liveDocuments.has(documentId) && reach.documentIds.has(documentId)
         : mindId !== undefined && listedNotes.has(mindId) && reach.mindIds.has(mindId);
+    return { reach, keep };
+  };
+
+  /** What the program may read of the copies on disk now, and whether that is less than they hold. */
+  const narrowing = (saved: Saved) => {
+    const { reach, keep } = readableNow(saved.pairingId, saved.mindId);
     const kept = saved.plan.narrowed(keep);
-    if (
-      kept.entries.length === saved.plan.entries.length &&
-      kept.indexText === saved.plan.indexText
-    ) {
-      return;
-    }
+    const changes =
+      kept.entries.length !== saved.plan.entries.length || kept.indexText !== saved.plan.indexText;
+    return { reach, keep, changes };
+  };
+
+  /**
+   * Whether the change takes away a copy on disk, which the layout running now would leave until
+   * it ends, or something that layout lays out (#4392).
+   */
+  const takesAway =
+    (conversationId: string) =>
+    (layout: RunningLayout): boolean => {
+      const saved = sync.saved(conversationId);
+      if (saved && narrowing(saved).changes) return true;
+      const { keep } = readableNow(layout.pairingId, layout.mindId);
+      return (
+        [...(layout.documentIds ?? [])].some((documentId) => !keep({ documentId })) ||
+        [...(layout.mindIds ?? [])].some((mindId) => !keep({ mindId }))
+      );
+    };
+
+  const narrow = async (conversationId: string): Promise<void> => {
+    const saved = sync.saved(conversationId);
+    if (!saved || lifetime.aborted) return;
+    const { reach, keep, changes } = narrowing(saved);
+    if (!changes) return;
     const next = saved.plan.narrowed(keep, reach);
     const renderIndex = (sizes: ReadonlyMap<string, number>) => next.renderIndex(sizes);
     if (source.store.remove) {
@@ -160,6 +188,9 @@ export function createConversationFilesReachWatch(deps: {
     }
     failing.delete(conversationId);
     const before = sync.saved(conversationId)?.pairingId;
+    // A layout running now would hold the lane until it ends; it stops instead, and runs again
+    // after the narrowing, keeping what it wrote (#4392).
+    sync.stopLayout(conversationId, takesAway(conversationId));
     try {
       await sync.inLane(conversationId, () => narrow(conversationId));
     } catch (error) {
@@ -277,6 +308,8 @@ export function createConversationFilesReachWatch(deps: {
 }
 
 export type ConversationFilesReachWatch = ReturnType<typeof createConversationFilesReachWatch>;
+
+type Saved = NonNullable<ReturnType<ConversationFilesSync["saved"]>>;
 
 export interface ReachEvents {
   on<E extends CoreEventName>(event: E, listener: CoreEventListener<E>): Unsubscribe;

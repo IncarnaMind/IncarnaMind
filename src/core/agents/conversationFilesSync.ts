@@ -12,8 +12,9 @@ import {
   type ConversationFilesSyncDeps,
   createConversationLayOut,
   type HeldLayout,
+  LAYOUT_STOPPED,
 } from "./conversationFilesPublish";
-import { createConversationFilesRegistry } from "./conversationFilesRegistry";
+import { createConversationFilesRegistry, type RunningLayout } from "./conversationFilesRegistry";
 import { savedFileOf } from "./conversationFilesSaved";
 
 export type {
@@ -109,9 +110,17 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
 
   /** Layouts queued or running per conversation; a queued clear is not one, so a sweep still clears it. */
   const layouts = new Map<string, number>();
-  const queueLayout = <T>(conversationId: string, run: () => Promise<T>): Promise<T> => {
+  const queueLayout = <T>(
+    conversationId: string,
+    run: () => Promise<T | typeof LAYOUT_STOPPED>,
+  ): Promise<T> => {
     layouts.set(conversationId, (layouts.get(conversationId) ?? 0) + 1);
-    return registry.queue(conversationId, run).finally(() => {
+    // Stopped by a removal, it runs again behind it, and its caller waits for that run (#4392).
+    const attempt = (): Promise<T> =>
+      registry
+        .queue(conversationId, run)
+        .then((result) => (result === LAYOUT_STOPPED ? attempt() : result));
+    return attempt().finally(() => {
       const left = (layouts.get(conversationId) ?? 1) - 1;
       if (left > 0) layouts.set(conversationId, left);
       else layouts.delete(conversationId);
@@ -218,6 +227,17 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     replacePlan(conversationId: string, base: ConversationFilePlan, next: ConversationFilePlan) {
       const saved = plans.get(conversationId);
       if (saved?.plan === base) plans.set(conversationId, { ...saved, plan: next });
+    },
+
+    /**
+     * Stops the layout running in the conversation when `takesAway` says the change takes away
+     * something it lays out; one still gathering its inputs checks once it has them (#4392).
+     */
+    stopLayout(conversationId: string, takesAway: (layout: RunningLayout) => boolean): void {
+      const layout = registry.running(conversationId);
+      if (!layout || layout.stopped) return;
+      if (layout.documentIds === null) layout.recheck = takesAway;
+      else if (takesAway(layout)) layout.stopped = true;
     },
 
     /** Runs `job` in the conversation's lane, after every layout and clear asked for before it. */

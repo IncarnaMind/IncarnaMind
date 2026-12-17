@@ -6,6 +6,7 @@ import type { ConversationFilePathBinding } from "../core/agents/conversationFil
 import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
 import { resolveSerializedBindings } from "../core/agents/conversationFilesPaths";
 import {
+  canSafelyClearDir,
   claimNewLibraryDir,
   readManifestStatus,
   removeManifestFile,
@@ -213,4 +214,85 @@ export async function finalizeSyncManifest(params: {
     kind: "ok",
     sizes: { fileCount, totalBytes, ...(manifestBytes !== undefined && { manifestBytes }) },
   };
+}
+
+/**
+ * Lists what a write a removal stopped has on disk, so the next layout keeps it instead of writing
+ * it again; the index and the bindings stay those last published (#4392).
+ */
+export async function keepStoppedWrite(
+  params: Pick<StaleWrite, "folder" | "libraryDir" | "conversationKey" | "state" | "isStale"> & {
+    readonly prevManifest: ManifestData | null;
+    readonly nextFiles: Record<string, ManifestEntry>;
+    readonly wantedFiles: ReadonlySet<string>;
+  },
+): Promise<void> {
+  const files: Record<string, ManifestEntry> = {};
+  for (const [rel, entry] of Object.entries(params.prevManifest?.files ?? {})) {
+    if (params.wantedFiles.has(rel)) files[rel] = entry;
+  }
+  Object.assign(files, params.nextFiles);
+  if (params.isStale()) return;
+  const manifestBytes = await writeManifest(
+    params.folder,
+    {
+      version: 1,
+      libraryDir: params.libraryDir,
+      conversationKey: params.conversationKey,
+      ...(params.prevManifest?.index && { index: params.prevManifest.index }),
+      files,
+    },
+    params.prevManifest,
+  );
+  const recorded = await params.state.get(params.conversationKey);
+  if (!recorded || params.isStale()) return;
+  await params.state.set(
+    params.conversationKey,
+    {
+      ...recorded,
+      fileCount: Math.max(recorded.fileCount, Object.keys(files).length),
+      manifestBytes,
+    },
+    { shouldSkip: params.isStale },
+  );
+}
+
+/** A write under way in a conversation's folder, and what removing it once it is stale needs. */
+export interface StaleWrite {
+  readonly folder: string;
+  readonly root: string | null;
+  readonly libraryDir: string;
+  readonly readBudget: number;
+  readonly conversationKey: string;
+  readonly state: ConversationFilesState;
+  readonly isStale: () => boolean;
+  readonly loggedUnverifiedFolders: Set<string>;
+  readonly logAmbiguousOrphans?: boolean;
+  readonly log?: Logger;
+}
+
+/** Removes what a write a clear overtook put down, keeping the record a pending clear needs. */
+export async function removeStaleWrite(write: StaleWrite): Promise<boolean> {
+  const { folder, root, conversationKey, state } = write;
+  if (!write.isStale()) return false;
+  const existing = await state.get(conversationKey).catch(() => null);
+  if (!(await canSafelyClearDir(folder, root, folder))) return true;
+  if (!existing?.pendingClear) await state.delete(conversationKey);
+  const outcome = await removeMirroredFolder(
+    folder,
+    { folder, libraryDir: write.libraryDir, fileCount: write.readBudget },
+    {
+      root,
+      expectedFolder: folder,
+      loggedUnverifiedFolders: write.loggedUnverifiedFolders,
+      logAmbiguousOrphans: write.logAmbiguousOrphans,
+      log: write.log,
+    },
+  );
+  if (existing?.pendingClear && outcome !== "skipped") {
+    await state.delete(conversationKey);
+  } else if (!existing?.pendingClear && outcome === "skipped" && existing) {
+    await state.set(conversationKey, existing);
+  }
+  return true;
 }

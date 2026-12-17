@@ -281,10 +281,7 @@ export function conversationFilesCleanup(
     },
     markPairingConversationFilesPendingClear: (pairingId: string): Promise<void> =>
       markPairingPendingClear(db, files, pairingId, lifetime?.aborted, log),
-    clearPairingConversationFiles: (
-      pairingId: string,
-      inUse?: ReadonlySet<string>,
-    ): Promise<void> =>
+    clearPairingConversationFiles: (pairingId: string, inUse?: ReadonlySet<string>) =>
       clearPairingConversationFiles(db, files, pairingId, lifetime?.aborted, inUse),
     clearMindConversationFiles: (mindId: string): Promise<void> =>
       clearMindConversationFiles(db, files, mindId, lifetime?.aborted),

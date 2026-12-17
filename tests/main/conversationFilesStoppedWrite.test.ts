@@ -1,0 +1,71 @@
+/**
+ * A write a removal stops (#4392) ends at its next step, publishes no index, and keeps what it
+ * wrote listed, so the layout that runs again after the removal writes only the rest.
+ */
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { ConversationFileSyncItem } from "../../src/core/agents/conversationFilesAdapter";
+import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
+
+const made: string[] = [];
+
+afterEach(async () => {
+  for (const dir of made.splice(0)) await rm(dir, { recursive: true, force: true });
+});
+
+const COUNT = 64;
+
+/** Sixty-four copies, counting each text read: a copy's text is read only to write it. */
+function copies(reads: { count: number }): ConversationFileSyncItem[] {
+  return Array.from({ length: COUNT }, (_, at) => ({
+    relPath: `Alpha/Report-${at}.txt`,
+    contentKey: `report-${at}-v1`,
+    readContent: () => {
+      reads.count += 1;
+      return `Report ${at} qx${at}q`;
+    },
+  }));
+}
+
+describe("a write a removal stops (#4392)", () => {
+  it("keeps what it wrote, and the next write writes only the rest", async () => {
+    const root = await mkdtemp(join(tmpdir(), "incarnamind-stopped-write-"));
+    made.push(root);
+    const folder = join(root, "conversation");
+    await mkdir(folder);
+    const store = createConversationFilesStore({
+      folderOf: () => folder,
+      conversationsRoot: () => root,
+      stateFile: join(root, "state.json"),
+    });
+
+    const first = { count: 0 };
+    let asked = 0;
+    // Told to stop a few steps into the writing, as a removal asked for meanwhile does.
+    const stopped = () => {
+      asked += 1;
+      return first.count >= 16;
+    };
+    const synced = await store.sync("c1", copies(first), "index", undefined, undefined, undefined, {
+      stopped,
+    });
+    expect(synced).toBeUndefined();
+    expect(asked).toBeGreaterThan(0);
+    const written = (await readdir(join(folder, "library", "Alpha"))).length;
+    expect(written).toBeGreaterThan(0);
+    expect(written).toBeLessThan(COUNT);
+    expect(existsSync(join(folder, CONVERSATION_INDEX_REL))).toBe(false);
+
+    const second = { count: 0 };
+    const done = await store.sync("c1", copies(second), "index");
+    expect(done).toEqual({ libraryDir: "library" });
+    expect(second.count).toBe(COUNT - written);
+    expect(await readFile(join(folder, CONVERSATION_INDEX_REL), "utf8")).toBe("index");
+    const last = join(folder, "library", "Alpha", `Report-${COUNT - 1}.txt`);
+    expect(await readFile(last, "utf8")).toBe(`Report ${COUNT - 1} qx${COUNT - 1}q`);
+  });
+});

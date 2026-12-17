@@ -27,7 +27,8 @@ import { connectToMind } from "./mindClient";
  */
 export interface ConversationFilesHooks {
   installed?: () => Promise<void>;
-  beforeSync?: (key: string, indexText: string) => Promise<void>;
+  /** `stopped` says when a removal told the layout to stop; a real write stops then. */
+  beforeSync?: (key: string, indexText: string, stopped: () => boolean) => Promise<void>;
   /** As a layout's files and its path bindings are written. */
   afterSync?: (key: string, bindings: Readonly<Record<string, { documentId: string }>>) => void;
   onEvicted?: (key: string) => void;
@@ -112,13 +113,14 @@ export async function startConversationFilesCore(
   });
   const store: ConversationFilesAdapter = {
     ...base,
-    async sync(key, items, renderIndex, dir, nowMs, bindings) {
+    async sync(key, items, renderIndex, dir, nowMs, bindings, write) {
       counts.syncs += 1;
       hooks.writing = (hooks.writing ?? 0) + 1;
       try {
         await hooks.beforeSync?.(
           key,
           typeof renderIndex === "string" ? renderIndex : renderIndex(new Map()),
+          () => write?.stopped?.() === true,
         );
         let counted = items.map((item) => ({
           ...item,
@@ -134,7 +136,7 @@ export async function startConversationFilesCore(
           });
           await hooks.beforeWrite(key);
         }
-        const written = await base.sync(key, counted, renderIndex, dir, nowMs, bindings);
+        const written = await base.sync(key, counted, renderIndex, dir, nowMs, bindings, write);
         if (written) hooks.afterSync?.(key, bindings ?? {});
         return written;
       } finally {

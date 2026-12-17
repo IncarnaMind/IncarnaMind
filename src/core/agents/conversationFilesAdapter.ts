@@ -87,6 +87,11 @@ export interface ConversationFilesAdapter {
     libraryDir?: string,
     nowMs?: number,
     bindings?: Readonly<Record<string, ConversationFilePathBinding>>,
+    /**
+     * `stopped`: once true, the write stops at its next step, keeps what it wrote for the next
+     * layout and returns nothing, so a removal asked for meanwhile runs first (#4392).
+     */
+    write?: { readonly stopped?: () => boolean },
   ): Promise<{ readonly libraryDir: string } | undefined>;
   clear(conversationKey: string): Promise<void>;
   clearAll(): Promise<void>;

@@ -49,6 +49,9 @@ export interface LayoutRequest {
   allowed?(): boolean;
 }
 
+/** A layout a removal stopped: it published nothing and runs again behind that removal (#4392). */
+export const LAYOUT_STOPPED: unique symbol = Symbol("layout stopped");
+
 export interface HeldLayout {
   readonly plan: ConversationFilePlan;
   readonly libraryDir: string;
@@ -99,18 +102,22 @@ export function createConversationLayOut(
 
   const layOut = async (
     request: LayoutRequest,
-  ): Promise<{ libraryDir: string; documentCount: number } | null> => {
+  ): Promise<{ libraryDir: string; documentCount: number } | null | typeof LAYOUT_STOPPED> => {
     const { conversationId, pairingId, mindId, scope, allDocuments, usedAt } = request;
     const isStale = () => registry.generation(conversationId) !== request.generation;
-    const abandoned = () => isStale() || request.superseded();
     const refused = () => request.allowed?.() === false;
-    if (abandoned() || refused()) return null;
+    if (isStale() || request.superseded() || refused()) return null;
     // A clear's job ahead in the lane may have forgotten the owner the ask set.
     registry.own(conversationId, { mindId, pairingId });
     inFlight.add(conversationId);
+    const run = registry.startRun(conversationId, { mindId, pairingId });
+    const abandoned = () => isStale() || request.superseded() || run.stopped;
+    /** What a layout that stops here reports: stopped by a removal, or not wanted any more. */
+    const ended = () =>
+      run.stopped && !isStale() && !request.superseded() && !refused() ? LAYOUT_STOPPED : null;
     try {
       const target = await deps.store.resolveTarget?.(conversationId);
-      if (abandoned()) return null;
+      if (abandoned()) return ended();
       const libraryDir = target?.libraryDir ?? CONVERSATION_LIBRARY_DIR;
       const roots = target
         ? [...new Set([target.conversationDir, target.realConversationDir].filter((p) => p !== ""))]
@@ -126,8 +133,12 @@ export function createConversationLayOut(
         maybeYield,
         abandoned,
       );
-      if (!inputs) return null;
+      if (!inputs) return ended();
       const { reach, folders, documents, unreadyDocuments, notes, noteTexts } = inputs;
+      run.documentIds = new Set([...documents, ...unreadyDocuments].map((each) => each.id));
+      run.mindIds = new Set(notes.map((each) => each.id));
+      if (run.recheck?.(run)) run.stopped = true;
+      run.recheck = null;
       const inputsKey = conversationFilesInputsKey(inputs, libraryDir);
       const warmedNow = warmed.get(conversationId);
       warmed.delete(conversationId);
@@ -154,7 +165,7 @@ export function createConversationLayOut(
       let plannedDir = libraryDir;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         await maybeYield();
-        if (abandoned() || refused()) return null;
+        if (abandoned() || refused()) return ended();
         const budget = target
           ? relPathBudgetFor(target.conversationDir, target.realConversationDir, plannedDir)
           : undefined;
@@ -176,7 +187,7 @@ export function createConversationLayOut(
           ...(reservedPaths && { reservedPaths }),
         });
         await maybeYield();
-        if (abandoned() || refused()) return null;
+        if (abandoned() || refused()) return ended();
         const nextBindings = bindings.next(plan.entries);
         const items = syncItemsOf(plan, (entry) =>
           entry.kind === "document"
@@ -190,8 +201,11 @@ export function createConversationLayOut(
           plannedDir,
           usedAt,
           bindingsToRecord(nextBindings),
+          { stopped: () => run.stopped },
         );
         if (synced === undefined) {
+          // Stopped, the copies last published stay with their plan, for the removal to narrow.
+          if (run.stopped && !isStale()) return ended();
           plans.delete(conversationId);
           return null;
         }
@@ -238,6 +252,7 @@ export function createConversationLayOut(
       await removeQuietly(conversationId, "agents.conversationFiles.clearAfterFailureFailed");
       throw error;
     } finally {
+      registry.endRun(conversationId, run);
       inFlight.delete(conversationId);
     }
   };

@@ -59,7 +59,7 @@ export interface World {
     holdClears: boolean;
     /** A clear asked for is lost, as a removal running meanwhile could overwrite it. */
     dropMarks: boolean;
-    /** The next layout waits at its write until `releaseSync`. */
+    /** The next layout waits at its write until `releaseSync`, or until it is told to stop. */
     holdNextSync: boolean;
     /** Each removal of copies waits this long before it starts, as on a slow disk. */
     removeDelayMs: number;
@@ -256,8 +256,14 @@ export async function startWorld(
       sync: async (...args) => {
         if (world.faults.holdNextSync) {
           world.faults.holdNextSync = false;
+          // A real write stops at its next step once told to; the held one lets go then too.
+          const stopped = args[6]?.stopped;
           await new Promise<void>((resolve) => {
             heldSync = resolve;
+            const told = setInterval(() => {
+              if (heldSync !== resolve) clearInterval(told);
+              else if (stopped?.()) world.releaseSync();
+            }, 10);
           });
         }
         return tracked(real.sync(...args));
