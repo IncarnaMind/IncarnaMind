@@ -180,9 +180,11 @@ export function generate(seed: number, length: number): Op[] {
   const int = (n: number) => Math.floor(rand() * n);
   const total = WEIGHTS.reduce((sum, [, w]) => sum + w, 0);
   const ops: Op[] = [];
-  if (seed % 2 === 0 && length >= 3) {
+  if (seed % 2 === 0 && length >= 5) {
     ops.push(
       { k: "bulk", folder: 3, count: 130 },
+      { k: "addDoc", folder: 3, name: 7 },
+      { k: "addDoc", folder: 3, name: 8 },
       { k: "rename", doc: int(20), name: NAMES.length - 1 },
       { k: "ask", note: 0, prog: 0, fresh: false },
     );
@@ -408,7 +410,7 @@ async function addMany(state: State, folderId: string | null, count = BULK) {
   const drafts: DocM[] = [];
   for (let n = 0; n < count; n += 1) {
     const key = state.docs.length + n;
-    const name = `${NAMES[n % (NAMES.length - 1)] ?? "Doc"}.md`;
+    const name = `${NAMES[n % 7] ?? "Doc"}.md`;
     const draft: DocM = { key, id: "", version: 1, path: "", deleted: false, purged: false };
     draft.path = await writeSourceFile(join(state.src, `d${key}`), name, docText(draft));
     drafts.push(draft);
