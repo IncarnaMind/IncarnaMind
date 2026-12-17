@@ -13,14 +13,10 @@ export const EDIT_TOOL_NAMES = new Set([
   "patch",
   "apply_patch",
 ]);
-export const READ_TOOL_NAMES = new Set(["read_file", "read", "zoom_image", "list_directory", "ls"]);
+export const READ_TOOL_NAMES = new Set(["read_file", "read", "zoom_image"]);
+export const LIST_TOOL_NAMES = new Set(["list", "list_directory", "ls"]);
 export const SEARCH_TOOL_NAMES = new Set(["grep_search", "grep", "glob"]);
-export const FILE_SEARCH_TOOL_NAMES = new Set([
-  ...SEARCH_TOOL_NAMES,
-  "list",
-  "list_directory",
-  "ls",
-]);
+export const FILE_SEARCH_TOOL_NAMES = new Set([...SEARCH_TOOL_NAMES, ...LIST_TOOL_NAMES]);
 export const WEB_TOOL_NAMES = new Set(["web_fetch", "webfetch"]);
 export const WEB_SEARCH_TOOL_NAMES = new Set([
   "web_search",
@@ -35,6 +31,7 @@ export const BUILTIN_TOOL_NAMES = new Set([
   ...WRITE_TOOL_NAMES,
   ...EDIT_TOOL_NAMES,
   ...READ_TOOL_NAMES,
+  ...LIST_TOOL_NAMES,
   ...SEARCH_TOOL_NAMES,
   ...WEB_TOOL_NAMES,
   ...WEB_SEARCH_TOOL_NAMES,

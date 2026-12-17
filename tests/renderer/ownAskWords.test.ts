@@ -208,6 +208,8 @@ const STEPS: NoteAction[] = [
   { kind: "write", value: "/Users/dana/Kestrel Bay/drafts/late-crossings.md" },
   { kind: "change", value: "/Users/dana/Documents/board/ferry-review.md" },
   { kind: "read", value: "/Users/dana/Documents/timetable-2026.csv" },
+  { kind: "find", value: "library/Harbour berth" },
+  { kind: "list", value: "library/Harbour" },
   {
     kind: "web",
     value: "https://kestrelbay-harbour.example/notices",
@@ -239,6 +241,8 @@ describe("the line above the input while the User's AI uses a tool of its own", 
             "Writing a file",
             "Changing a file",
             "Reading a file",
+            "Searching files",
+            "Listing files",
             "Opening a web page",
             "Searching the web",
             "Using a tool",
@@ -250,6 +254,8 @@ describe("the line above the input while the User's AI uses a tool of its own", 
             "正在写入文件",
             "正在修改文件",
             "正在读取文件",
+            "正在搜索文件",
+            "正在查看目录",
             "正在打开网页",
             "正在联网搜索",
             "正在调用工具",
@@ -257,6 +263,64 @@ describe("the line above the input while the User's AI uses a tool of its own", 
             "处理中",
           ],
     );
+  });
+
+  // protects=in-library search and listing steps use Library doing wording in EN and zh-CN while running, never showing library/ paths (#4392); fails_when=raw paths appear in the working line
+  test.each([
+    [
+      "en",
+      [
+        "Looking through “Harbour”",
+        "Looking through your Library",
+        "Searching your Documents for “berth”",
+        "Searching your Documents",
+        "Searching “Alpha” for “11.4”",
+        "Searching “Alpha”",
+      ],
+    ],
+    [
+      "zh-CN",
+      [
+        "正在查看“Harbour”",
+        "正在查看你的资料库",
+        "正在你的文档中搜索“berth”",
+        "正在搜索你的文档",
+        "正在“Alpha”中搜索“11.4”",
+        "正在搜索“Alpha”",
+      ],
+    ],
+  ] as const)("in-library search and listing doing wording, %s", (language, expected) => {
+    const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
+      translate(language, key, params);
+    const actions: NoteAction[] = [
+      {
+        kind: "list",
+        value: "library/Harbour",
+        inFolder: true,
+        library: { kind: "folder", name: "Harbour" },
+      },
+      { kind: "list", value: "library", inFolder: true, library: { kind: "library" } },
+      {
+        kind: "find",
+        value: "library/Harbour berth",
+        inFolder: true,
+        library: { kind: "documents", query: "berth" },
+      },
+      { kind: "find", value: "library", inFolder: true, library: { kind: "documents" } },
+      {
+        kind: "find",
+        value: "library/Harbour/Alpha.txt 11.4",
+        inFolder: true,
+        library: { kind: "document", name: "Alpha", query: "11.4" },
+      },
+      {
+        kind: "find",
+        value: "library/Harbour/Alpha.txt",
+        inFolder: true,
+        library: { kind: "document", name: "Alpha" },
+      },
+    ];
+    expect(actions.map((action) => ownDoingWords(t, action))).toEqual(expected);
   });
 
   // protects=every IncarnaMind Tool has a plain localized working and completed step label in both English and Chinese (#3918); fails_when=any Tool falls back to a raw name or leaves an unfilled placeholder

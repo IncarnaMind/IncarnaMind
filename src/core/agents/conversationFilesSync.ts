@@ -2,12 +2,8 @@ import type { SearchScope } from "../api";
 import { createKeptBindings } from "./conversationFilesBindingsKept";
 import { createSlots, throwSettled } from "./conversationFilesClearMany";
 import { documentTextOf } from "./conversationFilesGather";
-import { lookupHistoricalBinding } from "./conversationFilesPaths";
-import {
-  type ConversationFileLookup,
-  type ConversationFilePlan,
-  lookupConversationFile,
-} from "./conversationFilesPlan";
+import { lookupSavedFile, lookupSavedPlace } from "./conversationFilesLook";
+import type { ConversationFilePlan } from "./conversationFilesPlan";
 import {
   type ConversationFilesSyncDeps,
   createConversationLayOut,
@@ -193,23 +189,17 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       return plans.get(conversationId)?.libraryDir ?? null;
     },
 
-    lookup(
+    lookup: (
       conversationId: string,
       rawPath: string,
       options?: { readonly allowRelative?: boolean; readonly includeHistorical?: boolean },
-    ): ConversationFileLookup | null {
-      const saved = plans.get(conversationId);
-      if (!saved) return null;
-      const live = lookupConversationFile(saved.plan, rawPath, {
-        roots: saved.roots,
-        allowRelative: options?.allowRelative,
-      });
-      if (live || !options?.includeHistorical) return live;
-      return lookupHistoricalBinding(saved.bindings, saved.libraryDir, rawPath, {
-        roots: saved.roots,
-        allowRelative: options.allowRelative,
-      });
-    },
+    ) => lookupSavedFile(plans.get(conversationId), rawPath, options),
+
+    lookupPlace: (
+      conversationId: string,
+      rawPath: string,
+      options?: { readonly allowRelative?: boolean },
+    ) => lookupSavedPlace(plans.get(conversationId), rawPath, options),
 
     fileOf: (conversationId: string, documentId: string): string | null =>
       savedFileOf(plans.get(conversationId), documentId),

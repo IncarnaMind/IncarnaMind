@@ -54,6 +54,7 @@ export const messages = {
   "noteAsk.did.hand_over_file": "Added “{summary}” to your Library",
   "noteAsk.did.hand_over_file.any": "Added a file to your Library",
   "noteAsk.did.libraryIndex": "Read the Library index",
+  "noteAsk.did.list_folder": "Looked through “{folder}”",
   "noteAsk.did.list_minds": "Looked through your notes",
   "noteAsk.did.list_sorting": "Looked through your Library",
   "noteAsk.did.other": "Used IncarnaMind",
@@ -79,6 +80,8 @@ export const messages = {
   "noteAsk.did.save_as_word.any": "Made a Word file",
   "noteAsk.did.search": "Searched your Documents for “{summary}”",
   "noteAsk.did.search.any": "Searched your Documents",
+  "noteAsk.did.search.document": "Searched “{name}” for “{query}”",
+  "noteAsk.did.search.document.any": "Searched “{name}”",
   "noteAsk.did.show_citation": "Showed a citation",
   "noteAsk.doing.check_mind": "Checking the note",
   "noteAsk.doing.cite": "Checking quotes",
@@ -90,10 +93,13 @@ export const messages = {
   "noteAsk.doing.landed.checked": "Note checked",
   "noteAsk.doing.landed.written": "Changes in the note",
   "noteAsk.doing.libraryIndex": "Reading the Library index",
+  "noteAsk.doing.list_folder": "Looking through “{folder}”",
   "noteAsk.doing.list_minds": "Looking through your notes",
   "noteAsk.doing.list_sorting": "Looking through your Library",
   "noteAsk.doing.own.change": "Changing a file",
   "noteAsk.doing.own.command": "Running a command",
+  "noteAsk.doing.own.find": "Searching files",
+  "noteAsk.doing.own.list": "Listing files",
   "noteAsk.doing.own.read": "Reading a file",
   "noteAsk.doing.own.search": "Searching the web",
   "noteAsk.doing.own.skill": "Using a skill",
@@ -125,6 +131,8 @@ export const messages = {
   "noteAsk.doing.save_as_word.any": "Making a Word file",
   "noteAsk.doing.search": "Searching your Documents for “{summary}”",
   "noteAsk.doing.search.any": "Searching your Documents",
+  "noteAsk.doing.search.document": "Searching “{name}” for “{query}”",
+  "noteAsk.doing.search.document.any": "Searching “{name}”",
   "noteAsk.doing.show_citation": "Showing a citation",
   "noteAsk.doing.writing": "Writing “{words}”",
   "noteAsk.done.added.named": "Added the paragraph “{start}” to this note.",
@@ -187,6 +195,8 @@ export const messages = {
     "{agent} stopped: the account it signs in with can’t be billed. Check its billing, then try again.",
   "noteAsk.problem.compaction":
     "{agent} couldn’t condense this note’s conversation in ten minutes, so it stopped.",
+  "noteAsk.problem.document-not-shared":
+    "That Document isn’t shared with {agent} now, so nothing was sent.",
   "noteAsk.problem.failed": "{agent} stopped before it finished.",
   "noteAsk.problem.files-unavailable":
     "IncarnaMind couldn’t place the Documents for this conversation, so {agent} answered without them.",
@@ -226,6 +236,10 @@ export const messages = {
   "noteAsk.problem.timeout": "{agent} took longer than 15 minutes, so it stopped.",
   "noteAsk.problem.too-long":
     "{agent} stopped: too much text for its model. Narrow what you ask, or pick a model that reads more.",
+  "noteAsk.problem.too-much-for-program":
+    "This is too much for {agent} to take in one request. Make it smaller, then send it again.",
+  "noteAsk.problem.fix-too-much-for-program":
+    "This is too much for {agent} to take in one request. Fix some sentences first, then fix the rest.",
   // A request that kept more than a run may, or one that stopped after its work landed (#3955).
   "noteAsk.problem.too-much":
     "{agent} wrote more than IncarnaMind keeps for one request, so it stopped.",

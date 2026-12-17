@@ -1,4 +1,5 @@
-import type { AgentToolName, NoteDoing, NoteStep } from "../api";
+import type { AgentToolName, NoteAction, NoteDoing, NoteStep } from "../api";
+import { resolveLibraryLook } from "./conversationFilesLook";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import type { ConversationFilesTurnHooks } from "./conversationFilesReply";
 import type { OwnAiProgress } from "./ownAiProgress";
@@ -84,6 +85,10 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
     return state;
   };
 
+  const isInFolderLook = (action: NoteAction): boolean =>
+    (action.kind === "read" || action.kind === "find" || action.kind === "list") &&
+    action.inFolder === true;
+
   const lookupStep = (step: OwnAiProgress): ConversationFileLookup | null => {
     if (!deps.files || step.kind !== "own" || step.action.kind !== "read" || step.search === true) {
       return null;
@@ -123,15 +128,33 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
       return lookupStep(step) !== null;
     },
 
+    actionFor(action: NoteAction): NoteAction {
+      if (!deps.files) return action;
+      const library = resolveLibraryLook(action, deps.files, deps.conversationId);
+      return library ? { ...action, library } : action;
+    },
+
     handleOwn(now: TTurn, step: Extract<OwnAiProgress, { kind: "own" }>): boolean {
       if (!deps.files) return false;
       const existing = mirrored.get(step.id);
       const target = existing?.target ?? lookupStep(step);
       if (!target) {
-        if (!step.preview && step.state !== "dropped" && step.conversationOnly !== true) {
+        if (step.state === "dropped") {
+          const priorOwn = deps.ownSteps.get(step.id);
+          if (priorOwn) {
+            const idx = priorOwn.of.steps.indexOf(priorOwn.step);
+            if (idx >= 0) priorOwn.of.steps.splice(idx, 1);
+            deps.ownSteps.delete(step.id);
+            if (priorOwn.of === now && !deps.keepsDoing(now)) {
+              now.doing = deps.remainingDoing(now);
+            }
+          }
+          return true;
+        }
+        if (!step.preview && step.conversationOnly !== true) {
           const st = stateOf(now);
           st.opaqueActivity = true;
-          if (step.action.kind !== "read" || !step.action.inFolder) {
+          if (!isInFolderLook(step.action)) {
             st.readingUnknown = true;
           } else {
             now.tracker.recordDocumentTool();
@@ -218,11 +241,15 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
     readingFlags(of: TTurn): { readingUnknown?: boolean; opaqueActivity?: boolean } {
       if (!deps.files) return {};
       const st = byTurn.get(of);
+      const hasOpaqueAsk = of.steps.some(
+        (step) => step.kind === "own" && step.by !== undefined && !isInFolderLook(step.action),
+      );
       const readingUnknown =
-        !FILE_READ_EVENT_CLIENTS.has(deps.client) || st?.readingUnknown === true;
+        !FILE_READ_EVENT_CLIENTS.has(deps.client) || st?.readingUnknown === true || hasOpaqueAsk;
+      const opaqueActivity = st?.opaqueActivity === true || hasOpaqueAsk;
       return {
         ...(readingUnknown && { readingUnknown: true }),
-        ...(st?.opaqueActivity && { opaqueActivity: true }),
+        ...(opaqueActivity && { opaqueActivity: true }),
       };
     },
   };

@@ -25,6 +25,7 @@ import {
   reservePreviousDocumentPaths,
   resolveFolderDirs,
 } from "./conversationFilesLayout";
+import { buildFolderDirMap } from "./conversationFilesLook";
 
 export {
   CONVERSATION_INDEX_FILE,
@@ -103,6 +104,7 @@ export interface ConversationFilePlan {
   readonly listings: readonly ConversationFolderListing[];
   readonly byPath: ReadonlyMap<string, ConversationFileLookup>;
   readonly byPathLower: ReadonlyMap<string, ConversationFileLookup>;
+  readonly folderNames: ReadonlyMap<string, string>;
   /**
    * The same plan without the Documents and Notes `keep` refuses, every other path unchanged, so a
    * copy that left reach goes without renaming the copies the program may be reading. A path that
@@ -289,5 +291,6 @@ export function planConversationFiles(input: {
     scopeNotice: input.scopeNotice,
     ownTranscriptId: input.ownTranscriptId,
     lookups: lookupsOf(libraryDir, docEntries, noteEntries),
+    folderNames: buildFolderDirMap(libraryDir, input.folders, dirOf),
   });
 }

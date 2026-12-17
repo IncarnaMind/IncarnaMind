@@ -12,7 +12,7 @@ export function analysisPhaseHandler(
   active: ActiveCall,
   step: CallStep,
   update: () => void,
-): ((phase: "starting" | "running" | "still-starting") => void) | undefined {
+): ((phase: "starting" | "running" | "still-starting" | "busy") => void) | undefined {
   if (tool !== "run_analysis") return undefined;
   return (phase) => {
     if (phase === "starting") {
@@ -22,6 +22,7 @@ export function analysisPhaseHandler(
       delete active.startingPython;
       delete step.startingPython;
       if (phase === "still-starting") step.stillStarting = true;
+      if (phase === "busy") step.pythonBusy = true;
     }
     update();
   };
@@ -152,13 +153,14 @@ export function createNoteRunSteps() {
         candidates.find((each) => each.summary === "") ??
         (candidates.length === 1 ? candidates[0] : undefined);
       if (step) {
-        const stillStarting = step.stillStarting;
+        const { stillStarting, pythonBusy } = step;
         delete step.documentIds;
         delete step.readBatch;
         delete step.startingPython;
         Object.assign(step, result);
-        if (stillStarting) {
-          step.stillStarting = true;
+        if (stillStarting || pythonBusy) {
+          if (stillStarting) step.stillStarting = true;
+          if (pythonBusy) step.pythonBusy = true;
           delete step.done;
         }
         if (step.durationMs === undefined) endTiming(step);

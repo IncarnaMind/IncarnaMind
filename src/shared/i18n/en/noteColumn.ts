@@ -1,4 +1,5 @@
 export const messages = {
+  "noteColumn.analysis.busy": "Python was busy with other analyses",
   "noteColumn.analysis.stillStarting": "Python is still starting",
   "noteColumn.changed.one": "Changed 1 paragraph",
   "noteColumn.changed.other": "Changed {count} paragraphs",
@@ -29,10 +30,6 @@ export const messages = {
   "noteColumn.discarded.couldNotBringBack": "Couldn’t bring that message back: {reason}",
   "noteColumn.discarded.gone":
     "That conversation was deleted, so the message can’t be brought back.",
-  "noteColumn.discarded.tooLong":
-    "That message is longer than the {max}-character limit, so it can’t be brought back.",
-  "noteColumn.discarded.tooMuchForProgram":
-    "That message is too large for {agent} to take in one request, so it can’t be brought back.",
   "noteColumn.done.helper": "Had a helper do part of the work",
   "noteColumn.done.ownTool": "Used one of its own tools",
   "noteColumn.done.toolSearch": "Looked up the tools it needed",
