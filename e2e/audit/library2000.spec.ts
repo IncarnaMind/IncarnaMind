@@ -440,11 +440,9 @@ async function filters(window: Page, label: string, tag: string, folder: string)
     await menu.getByTestId("all-filter-tag").filter({ hasText: tag }).first().click();
     await window.keyboard.press("Escape");
 
-    const row = window
-      .getByTestId("sidebar-folder")
-      .filter({
-        has: window.getByTestId("sidebar-folder-open").getByText(folder, { exact: true }),
-      });
+    const row = window.getByTestId("sidebar-folder").filter({
+      has: window.getByTestId("sidebar-folder-open").getByText(folder, { exact: true }),
+    });
     await phase(window, `${label}filter by Folder`);
     await row.getByTestId("sidebar-folder-open").click();
     await expect(window.getByTestId("all-folder-line")).toContainText(folder);
@@ -492,16 +490,16 @@ test("the Library at 2,000 Documents and 300 Notes", async () => {
     await dismissChatSetup(window);
     const fixtures = writeFixtures(root, 2000);
     const paths = [...(await filesUnder(fixtures.formats)), ...(await filesUnder(fixtures.scale))];
-    const started = Date.now();
-    await (await bridge(window)).evaluate((core, files) => core.addDocuments(files), paths);
-    await readAll(window, paths.length - 5, 25 * 60_000);
-    const readingMs = Date.now() - started;
     for (let index = 0; index < NOTES; index++) {
       await mindWrittenBefore(window, `Field note ${index + 1}`, [
         { heading: "Observations" },
         { note: `Visit ${index + 1}: the estuary was calm, and the tide gauge read ${index}.` },
       ]);
     }
+    const started = Date.now();
+    await (await bridge(window)).evaluate((core, files) => core.addDocuments(files), paths);
+    await readAll(window, paths.length - 5, 25 * 60_000);
+    const readingMs = Date.now() - started;
     const folders = ["Coastal", "Policy", "Tea", "Models", "Contracts", "Archive"];
     const tagName = "Field season";
     await (await coreOf(window)).evaluate(
