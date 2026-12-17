@@ -10,7 +10,7 @@ import {
   type ProposalAttribute,
   type ProposalRef,
 } from "../core/api";
-import { keepUsersItems } from "./proposalListItems";
+import { holdsAiWords } from "./proposalListItems";
 import {
   collectStagedOrAiSpans,
   diffStateVectors,
@@ -52,6 +52,15 @@ const CONTAINER_ELEMENTS: ReadonlySet<string> = new Set([
   "hardBreak",
 ]);
 
+/**
+ * A Reject's, which has no staging clock: only the AI's mark tells its words, and every other node
+ * in the Block it adds is its own.
+ */
+const REJECTED: StagedClockRanges = new Map();
+
+const isTheAis = (item: Y.Item | null, ranges: StagedClockRanges) =>
+  ranges === REJECTED || isStagedItem(item, ranges);
+
 function hasUserContent(node: Y.XmlElement | Y.XmlText, ranges: StagedClockRanges): boolean {
   if (node instanceof Y.XmlText) {
     let removed = 0;
@@ -63,7 +72,7 @@ function hasUserContent(node: Y.XmlElement | Y.XmlText, ranges: StagedClockRange
       if (hasUserContent(child, ranges)) return true;
     }
   }
-  return !CONTAINER_ELEMENTS.has(node.nodeName) && !isStagedItem(node._item, ranges);
+  return !CONTAINER_ELEMENTS.has(node.nodeName) && !isTheAis(node._item, ranges);
 }
 
 function pruneStagedRow(
@@ -104,11 +113,12 @@ function keepCell(cell: Y.XmlElement): void {
 }
 
 /**
- * Before a staged writing that added columns or rows to the User's table is rolled back: when the
- * User typed in any cell it added, every column it added there stays, empty but for their words,
+ * Before a writing that added columns or rows to the User's table is rejected or rolled back: when
+ * the User typed in any cell it added, every column it added there stays, empty but for their words,
  * so no row that stays loses a cell and the table keeps its shape however its cells are merged;
- * otherwise all it added goes. The cells that stay go in `kept`; returns what the rest of the
- * decision takes out of the table, which those columns are not.
+ * otherwise all it added goes, as it does on a Reject of a writing that takes something out. The
+ * cells that stay go in `kept`; returns what the rest of the decision takes out of the table, which
+ * those columns are not.
  */
 export function keepTypedColumns(
   table: Y.XmlElement,
@@ -117,13 +127,14 @@ export function keepTypedColumns(
   wanted: (ref: ProposalRef) => boolean,
   readAttribute: (value: unknown) => ProposalAttribute | null,
   kept: Set<Y.XmlElement>,
+  replacing: ReadonlySet<string>,
 ): (ref: ProposalRef) => boolean {
-  if (outcome !== "reject" || !ranges) return wanted;
+  if (outcome !== "reject") return wanted;
   const added = (part: Y.XmlElement) => {
     const ref = readAttribute(part.getAttribute(PROPOSAL_ATTRIBUTE));
     return ref?.kind === "insert" && wanted(ref) ? ref : null;
   };
-  const writings = new Map<string, { columns: Y.XmlElement[]; typed: boolean }>();
+  const writings = new Map<string, { columns: Y.XmlElement[]; typed: boolean; ai: boolean }>();
   for (const row of table.toArray()) {
     if (!(row instanceof Y.XmlElement)) continue;
     const newRow = added(row);
@@ -131,15 +142,16 @@ export function keepTypedColumns(
       if (!(cell instanceof Y.XmlElement)) continue;
       const ref = newRow ?? added(cell);
       if (!ref) continue;
-      const writing = writings.get(ref.request) ?? { columns: [], typed: false };
+      const writing = writings.get(ref.request) ?? { columns: [], typed: false, ai: !!ranges };
       if (!newRow) writing.columns.push(cell);
-      writing.typed ||= hasUserContent(cell, ranges);
+      writing.typed ||= hasUserContent(cell, ranges ?? REJECTED);
+      writing.ai ||= !replacing.has(ref.request) && holdsAiWords(cell);
       writings.set(ref.request, writing);
     }
   }
   const staying = new Set<string>();
-  for (const [request, { columns, typed }] of writings) {
-    if (!typed) continue;
+  for (const [request, { columns, typed, ai }] of writings) {
+    if (!typed || !ai) continue;
     staying.add(request);
     for (const cell of columns) kept.add(cell);
   }
@@ -202,10 +214,7 @@ function pruneStagedElement(
       keptAny = true;
     }
   }
-  if (
-    keptAny ||
-    (!CONTAINER_ELEMENTS.has(element.nodeName) && !isStagedItem(element._item, ranges))
-  ) {
+  if (keptAny || (!CONTAINER_ELEMENTS.has(element.nodeName) && !isTheAis(element._item, ranges))) {
     element.removeAttribute(PROPOSAL_ATTRIBUTE);
     return true;
   }
@@ -213,10 +222,9 @@ function pruneStagedElement(
 }
 
 /**
- * Handles rejecting an element whose Proposal has `keep === false`. When `staged` is provided and
- * the element is a rejected `insert`, AI text and empty/AI-only containers inside it are removed so
- * User edits inside a pending block survive rollback without leaving AI text or pending Proposal
- * attributes (#4392).
+ * Handles rejecting an element whose Proposal has `keep === false`. When it is a rejected `insert`,
+ * AI text and empty/AI-only containers inside it are removed so User edits inside a pending block
+ * survive a Reject or the rollback without leaving AI text or pending Proposal attributes (#4392).
  */
 export function removeRejectedElement(opts: {
   parent: Y.XmlFragment | Y.XmlElement;
@@ -241,16 +249,18 @@ export function removeRejectedElement(opts: {
 }): void {
   const { parent, index, child, blocks, attribute, staged, narrowed, items } = opts;
   let kept = false;
-  if (opts.outcome === "reject" && attribute.kind === "insert" && staged) {
-    kept = pruneStagedElement(child, staged, opts.wanted, opts.readRef, narrowed, items);
+  if (opts.outcome === "reject" && attribute.kind === "insert") {
+    const replaces =
+      opts.replacing.has(attribute.request) || opts.revisedIds(attribute.request).size > 0;
+    // Written over the User's text, it may hold copies of their words; with no words marked as the
+    // AI's (a Word file's change, or a Note from before the mark), theirs can't be told: both go whole.
+    const ranges = staged ?? (!replaces && holdsAiWords(child) ? REJECTED : undefined);
+    if (ranges)
+      kept = pruneStagedElement(child, ranges, opts.wanted, opts.readRef, narrowed, items);
     if (opts.kept.has(child)) {
       keepCell(child);
       return;
     }
-  } else if (opts.outcome === "reject" && attribute.kind === "insert") {
-    const replaces =
-      opts.replacing.has(attribute.request) || opts.revisedIds(attribute.request).size > 0;
-    kept = keepUsersItems(child, replaces);
   }
   if (kept) {
     if (parent === blocks) {

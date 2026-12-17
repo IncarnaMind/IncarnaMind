@@ -601,7 +601,7 @@ function resolveExactly(
   const kept = new Set<Y.XmlElement>();
   const replacing = removingRequests(blocks, readProposalRef, readProposalAttribute);
   const fitted = (table: Y.XmlElement) =>
-    keepTypedColumns(table, staged, outcome, wanted, readProposalAttribute, kept);
+    keepTypedColumns(table, staged, outcome, wanted, readProposalAttribute, kept, replacing);
   const resolveText = (text: Y.XmlText, owner: string | null, top: string | null) =>
     resolveProposalText(
       text,

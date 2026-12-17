@@ -1,6 +1,6 @@
 /**
  * Reject and Reject all of a whole Block the AI adds, a paragraph, a list or a table, in real
- * bound editors (#4392). The Block goes whole, words the User typed inside it with it, and one ⌘Z
+ * bound editors (#4392). The AI's words go and words the User typed inside it stay, and one ⌘Z
  * gives it all back, even when the AI wrote elsewhere in the Note meanwhile. A Block the User
  * starts inside it, by Enter or by a paste, is theirs and stays.
  */
@@ -184,7 +184,7 @@ describe.each<Decision>(["Reject item", "Reject all"])(
       ["a list", "list", "charlie delta.", 0],
       ["a table", "table", "delta.", 0],
     ] as const)(
-      "gives %s back with the User's words in it on one ⌘Z, after the AI wrote elsewhere",
+      "keeps the User's words of %s and gives it back on one ⌘Z, after the AI wrote elsewhere",
       (_what, shape, words, offset) => {
         const { core, blocks, mine } = note(shape);
         typeAt(mine, words, offset, "XYZ");
@@ -192,7 +192,8 @@ describe.each<Decision>(["Reject item", "Reject all"])(
         const before = read(mine);
         expect(before.join("\n")).toContain("XYZ");
         reject(mine, decision);
-        expect(read(mine).join("\n")).not.toContain("XYZ");
+        expect(read(mine).join("\n")).toContain("XYZ");
+        expect(read(mine).join("\n")).not.toMatch(/alpha|bravo|charlie|delta/);
         aiWrites(core, "Later still.");
         undo(mine);
         expect(read(mine)).toEqual([...before, "Later still."]);
