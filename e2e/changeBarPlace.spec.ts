@@ -90,6 +90,18 @@ const changeLines = (window: Page) =>
       return lines;
     });
 
+/** Where the shown card is: beside the text, or under or above its change in the column. */
+const placeOf = (window: Page) =>
+  window
+    .getByTestId("change-bar")
+    .evaluate(
+      (bar) => bar.closest<HTMLElement>('[data-testid="change-card"]')?.dataset.place ?? "beside",
+    );
+
+/** Each place the card left and then came straight back to. */
+const backAndForth = (places: readonly string[]) =>
+  places.filter((place, at) => at > 1 && place === places[at - 2] && place !== places[at - 1]);
+
 test("a waiting change's card stays clear of its words and the Note's input", async () => {
   test.setTimeout(400_000);
   const { app, window } = await launchWithOwnAi(dataDir, {
@@ -180,11 +192,15 @@ test("a waiting change's card stays clear of its words and the Note's input", as
         const card = await boxOf(bar);
         const lines = await changeLines(window);
         const input = await boxOf(askBox);
-        const page = await boxOf(window.locator(".mind-scroller:visible").first());
+        const page = await boxOf(window.locator(".mind-tab-page:visible").first());
         const text = await boxOf(frontMind(window).locator(".mind-editor-frame").first());
         // The words that show: those the input covers are already out of sight.
         const shown = lines.filter((line) => line.y < input.y);
-        const overWords = shown.reduce((sum, line) => sum + overlap(card, line), 0);
+        const overWords = shown.reduce(
+          (sum, line) =>
+            sum + overlap(card, { ...line, height: Math.min(boxBottom(line), input.y) - line.y }),
+          0,
+        );
         const overInput = overlap(card, input);
         const wordsReachInput = lines.some((line) => boxBottom(line) > input.y - card.height);
         const beside = card.x >= boxRight(text);
@@ -222,26 +238,10 @@ test("a waiting change's card stays clear of its words and the Note's input", as
           await window.mouse.move(page.x + page.width / 2, page.y + page.height / 3);
           await window.mouse.wheel(0, delta);
           await window.waitForTimeout(150);
-          if (!(await bar.isVisible())) continue;
-          const now = await boxOf(bar);
-          const shown = await changeLines(window);
-          const top = Math.min(...shown.map((line) => line.y));
-          const bottom = Math.max(...shown.map((line) => boxBottom(line)));
-          sides.push(
-            now.x >= boxRight(text)
-              ? "beside"
-              : now.y >= bottom - 1
-                ? "under"
-                : now.y < top
-                  ? "above"
-                  : "over",
-          );
+          if (await bar.isVisible()) sides.push(await placeOf(window));
         }
-        const flips = sides.filter(
-          (side, at) => at > 1 && side === sides[at - 2] && side !== sides[at - 1],
-        );
         console.log(`change-bar ${where}: while scrolling ${sides.join(" ")}`);
-        expect.soft(flips, `${where}: back and forth while scrolling`).toEqual([]);
+        expect.soft(backAndForth(sides), `${where}: back and forth while scrolling`).toEqual([]);
 
         await pointAndClick(window, window.getByTestId("change-reject").first());
         await expect(parts).toHaveCount(0);
@@ -272,6 +272,28 @@ test("a waiting change's card stays clear of its words and the Note's input", as
       expect
         .soft(places.size, `${each.width} ${each.language}: moved while typing`)
         .toBeLessThanOrEqual(1);
+
+      // Typing in the Note's input, which grows under the card, doesn't flip it either.
+      const line = (await changeLines(window))[0];
+      if (line) await window.mouse.click(line.x + 4, line.y + line.height / 2);
+      await pointAndClick(window, input);
+      await input.fill("");
+      const kinds: string[] = [];
+      for (let at = 0; at < 8; at += 1) {
+        await window.keyboard.type(`Line ${at + 1}`);
+        await window.keyboard.press("Shift+Enter");
+        await window.waitForTimeout(120);
+        if (await bar.isVisible()) kinds.push(await placeOf(window));
+      }
+      console.log(
+        `change-bar ${each.width} ${each.language} typing in the input: ${kinds.join(" ")}`,
+      );
+      expect
+        .soft(
+          backAndForth(kinds),
+          `${each.width} ${each.language}: flips while typing in the input`,
+        )
+        .toEqual([]);
       const reject = window.getByTestId("change-reject").first();
       if (!(await reject.isVisible())) {
         const line = (await changeLines(window))[0];
