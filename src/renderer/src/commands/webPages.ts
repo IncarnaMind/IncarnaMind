@@ -1,8 +1,8 @@
 import { writeClipboardText } from "../clipboard";
-import { files } from "../core";
 import { useAppStore } from "../store";
 import { useWebPages } from "../webPages";
 import { citationHandle } from "./handles";
+import { openDocument } from "./openDocument";
 import type { Command, CommandContext } from "./registry";
 import { documentsOf, everyDocument } from "./targets";
 
@@ -44,16 +44,16 @@ export const webPageCommands: readonly Command[] = [
     reversible: true,
     run: (ctx) => {
       const citation =
-        ctx.here?.["document.openLivePage"] ??
-        (ctx.surface === "palette"
+        ctx.surface === "palette" && !onWebPages(ctx)
           ? citationHandle.current?.here()?.["document.openLivePage"]
-          : undefined);
-      if (!onWebPages(ctx) && citation) {
-        citation();
-      } else {
-        for (const each of webPagesOf(ctx))
-          files.openDocumentExternally(each.id).catch(reportError);
-      }
+          : undefined;
+      if (citation) citation();
+      else
+        openDocument(
+          ctx,
+          "document.openLivePage",
+          webPagesOf(ctx).map((each) => each.id),
+        );
     },
   },
   {

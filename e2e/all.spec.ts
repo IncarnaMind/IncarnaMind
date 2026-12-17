@@ -26,6 +26,7 @@ import {
   createDataFolder,
   dismissChatSetup,
   launchApp,
+  openViewerVersions,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -924,8 +925,8 @@ test("an item opened from All shows its version list from the tab strip chip (#4
     await openAll(window);
     await pointAndClick(window, allItem(window, "Board update").getByTestId("all-open"));
     const viewer = window.getByTestId("viewer").last();
-    await expect(viewer.getByTestId("version-chip")).toBeVisible({ timeout: 15_000 });
-    await pointAndClick(window, viewer.getByTestId("version-chip"));
+    await expect(viewer.getByTestId("version-chip")).toHaveCount(1, { timeout: 15_000 });
+    await openViewerVersions(window, viewer);
     await expect(popover).toBeVisible();
     await expect(popover.getByTestId("version-row")).toHaveCount(2);
   } finally {
