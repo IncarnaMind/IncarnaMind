@@ -4,7 +4,9 @@
  * report without them, and of one whose list holds two entries and three sentences naming an
  * author and a year, in English and Simplified Chinese. For each: seconds, requests to the model,
  * the sentences marked, the entries judged as sentences, the entries left out, and how many of the
- * three sentences were left out as entries.
+ * three sentences were left out as entries. A fourth file holds the four sentences of #4382 (after
+ * two entries, alone under a Literature heading, a lead-in line, a numbered line after the entries)
+ * and counts how many of its sentences the reference lookup would send.
  */
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -12,6 +14,7 @@ import { getSchema } from "@tiptap/core";
 import { yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import { type AgentClientId, MIND_CONTENT_FIELD, type OwnAiCheckEnd } from "../../src/core/api";
+import { referenceList } from "../../src/core/referenceChecks/list";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { referencesLeftOutOf } from "../../src/renderer/src/editor/referencesLeftOut";
@@ -29,7 +32,12 @@ import type { LiveCoreHost } from "./hostTypes";
 
 const mindSchema = getSchema(noteExtensions());
 
-const FILES = ["forty-references", "no-references", "entries-and-sentences"] as const;
+const FILES = [
+  "forty-references",
+  "no-references",
+  "entries-and-sentences",
+  "issue-sentences",
+] as const;
 type ReferenceFile = (typeof FILES)[number];
 
 interface Pack {
@@ -41,6 +49,8 @@ interface Pack {
   entries: readonly string[];
   /** Sentences that name an author and a year, which a Check must never leave out (#4244). */
   sentences: readonly string[];
+  /** #4382's sentences: one after two entries and alone, a lead-in line, a numbered line. */
+  issue: { sentence: string; other: string; leadIn: string; numbered: string };
 }
 
 const EN_TOPICS = [
@@ -145,6 +155,12 @@ const PACKS: Record<PromptLang, Pack> = {
       "John A. Smith reported approx. 511 vessels called at Berth 1 in 2025.",
       "J. Smith reported in 2025 that 511 vessels called at Berth 1 (see doi:10.5555/harbour.2025).",
     ],
+    issue: {
+      sentence: "Smith, J. (2025) reported that 511 vessels called at Berth 1.",
+      other: "J. Smith reported that 511 vessels called at Berth 1 in 2025.",
+      leadIn: "The sources below were checked against the 2025 maritime register.",
+      numbered: "1. Recommendation: upgrade shore power at Berth 1 in 2026.",
+    },
   },
   zh: {
     folder: "港口报告",
@@ -180,6 +196,12 @@ const PACKS: Record<PromptLang, Pack> = {
       "张三, 李四 (2025) 报告称 511 艘船停靠一号泊位，详见 arXiv:2501.00001。",
       "张三, 李四 (2025) 报告称 511 艘船停靠一号泊位。此后船只数量有所下降。预计 2026 年将继续增长。",
     ],
+    issue: {
+      sentence: "张三, 李四 (2025) 报告称 511 艘船停靠一号泊位。",
+      other: "李四, 王五 (2024) 发现二号泊位的疏浚已于五月完成。",
+      leadIn: "以下文献均已与 2025 年海事登记册核对。",
+      numbered: "1. 建议：明年为一号泊位升级岸电设备。",
+    },
   },
 };
 
@@ -194,8 +216,12 @@ export interface ReferenceFileRun {
   sentencesMarked: number;
   entriesJudged: number;
   entriesLeftOut: number;
-  /** Of the list's three sentences, how many the Check left out as entries: none, if it is right. */
+  /** Of the list's sentences, how many the Check left out as entries: none, if it is right. */
   sentencesLeftOut: number;
+  /** Of the list's sentences, how many the reference lookup would send (#4382): none, if it is right. */
+  sentencesSent: number;
+  /** Of the list's entries, how many the reference lookup would send: all, if it is right. */
+  entriesSent: number;
   errors: string[];
 }
 
@@ -211,20 +237,50 @@ export interface CheckReferencesReport {
   runs: ReferenceFileRun[];
 }
 
+const unnumbered = (entry: string) => entry.replace(/^\[\d+\] /, "");
+const numbered = (pack: Pack, at: number) => `[${at + 1}] ${unnumbered(pack.entries[at] ?? "")}`;
+const issueSentences = ({ issue }: Pack) => [
+  issue.sentence,
+  issue.other,
+  issue.leadIn,
+  issue.numbered,
+];
+/** As a PDF prints a numbered line, which Markdown would otherwise read as a list's number. */
+const asPrinted = (text: string) => text.replace(/^(\d+)\./, "$1\\.");
+
+/** The issue file's sections: a Literature heading, the numbered list, then an unnumbered one. */
+const issueSections = (pack: Pack) => {
+  const { sentence, other, leadIn } = pack.issue;
+  const literature = pack.heading === "References" ? "Literature" : "引用文献";
+  const bibliography = pack.heading === "References" ? "Bibliography" : "参考资料";
+  return [
+    [literature, sentence, other],
+    [pack.heading, leadIn, numbered(pack, 0), numbered(pack, 1), pack.issue.numbered],
+    [bibliography, unnumbered(pack.entries[2] ?? ""), unnumbered(pack.entries[3] ?? ""), sentence],
+  ];
+};
+
 const listOf = (pack: Pack, file: ReferenceFile) =>
   file === "forty-references"
     ? pack.entries
     : file === "entries-and-sentences"
       ? [...pack.entries.slice(0, 2), ...pack.sentences]
-      : [];
+      : file === "issue-sentences"
+        ? issueSections(pack).flatMap(([, ...lines]) => lines)
+        : [];
+
+const sentencesOf = (pack: Pack, file: ReferenceFile) =>
+  file === "issue-sentences" ? issueSentences(pack) : pack.sentences;
 
 const reportText = (pack: Pack, file: ReferenceFile) => {
   const list = listOf(pack, file);
-  return [
-    `# ${pack.title}`,
-    ...pack.prose,
-    ...(list.length ? [`## ${pack.heading}`, ...list] : []),
-  ].join("\n\n");
+  const sections =
+    file === "issue-sentences"
+      ? issueSections(pack).flatMap(([heading, ...lines]) => [`## ${heading}`, ...lines])
+      : list.length
+        ? [`## ${pack.heading}`, ...list]
+        : [];
+  return [`# ${pack.title}`, ...pack.prose, ...sections.map(asPrinted)].join("\n\n");
 };
 
 /** What the file's check document shows: its marks, the entries judged and the entries left out. */
@@ -246,7 +302,11 @@ function readCheck(state: Uint8Array, entries: readonly string[], sentences: rea
       if (node.isTextblock && left && sentences.includes(node.textContent)) sentencesLeftOut += 1;
       return !node.isTextblock;
     });
+    const sent = referenceList(doc.getXmlFragment(MIND_CONTENT_FIELD)).map(({ text }) => text);
+    const sends = (line: string) => sent.some((text) => line.includes(text) || text.includes(line));
     return {
+      sentencesSent: sentences.filter(sends).length,
+      entriesSent: entries.filter(sends).length,
       sentencesMarked: marked.length,
       entriesJudged: judged.length,
       entriesLeftOut: referencesLeftOutOf(root, skipped),
@@ -330,7 +390,7 @@ export async function runCheckReferencesRepeat(options: {
       const trace = await readLatestCheckTracePrompt(runDataDir, since);
       const state = documentId ? await host.readFileCheckState(documentId) : null;
       const list = listOf(pack, file);
-      const sentences = list.filter((line) => pack.sentences.includes(line));
+      const sentences = list.filter((line) => sentencesOf(pack, file).includes(line));
       runs.push({
         repeat,
         lang,
@@ -345,7 +405,14 @@ export async function runCheckReferencesRepeat(options: {
               list.filter((line) => !sentences.includes(line)),
               sentences,
             )
-          : { sentencesMarked: 0, entriesJudged: 0, entriesLeftOut: 0, sentencesLeftOut: 0 }),
+          : {
+              sentencesMarked: 0,
+              entriesJudged: 0,
+              entriesLeftOut: 0,
+              sentencesLeftOut: 0,
+              sentencesSent: 0,
+              entriesSent: 0,
+            }),
         errors,
       });
     }
@@ -376,20 +443,20 @@ export function renderCheckReferencesMarkdown(report: CheckReferencesReport): st
     "",
     "## Medians",
     "",
-    "| Lang | File | Seconds | AI requests | Sentences marked | Entries judged | Entries left out | Sentences left out |",
-    "|---|---|---:|---:|---:|---:|---:|---:|",
+    "| Lang | File | Seconds | AI requests | Sentences marked | Entries judged | Entries left out | Sentences left out | Sentences sent | Entries sent |",
+    "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ...cells.map(
       ({ lang, file, runs }) =>
-        `| ${lang} | ${file} | ${median(runs.map((run) => run.wallSec)).toFixed(1)} | ${median(runs.map((run) => run.aiRequests))} | ${median(runs.map((run) => run.sentencesMarked))} | ${median(runs.map((run) => run.entriesJudged))} | ${median(runs.map((run) => run.entriesLeftOut))} | ${median(runs.map((run) => run.sentencesLeftOut))} |`,
+        `| ${lang} | ${file} | ${median(runs.map((run) => run.wallSec)).toFixed(1)} | ${median(runs.map((run) => run.aiRequests))} | ${median(runs.map((run) => run.sentencesMarked))} | ${median(runs.map((run) => run.entriesJudged))} | ${median(runs.map((run) => run.entriesLeftOut))} | ${median(runs.map((run) => run.sentencesLeftOut))} | ${median(runs.map((run) => run.sentencesSent))} | ${median(runs.map((run) => run.entriesSent))} |`,
     ),
     "",
     "## Runs",
     "",
-    "| Repeat | Lang | File | Seconds | AI requests | Tokens in | Tokens out | Marked | Judged | Left out | Sentences left out | Errors |",
-    "|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|",
+    "| Repeat | Lang | File | Seconds | AI requests | Tokens in | Tokens out | Marked | Judged | Left out | Sentences left out | Sentences sent | Entries sent | Errors |",
+    "|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|",
     ...report.runs.map(
       (run) =>
-        `| ${run.repeat} | ${run.lang} | ${run.file} | ${run.wallSec} | ${run.aiRequests} | ${run.tokensIn ?? "—"} | ${run.tokensOut ?? "—"} | ${run.sentencesMarked} | ${run.entriesJudged} | ${run.entriesLeftOut} | ${run.sentencesLeftOut} | ${run.errors.join("; ") || "—"} |`,
+        `| ${run.repeat} | ${run.lang} | ${run.file} | ${run.wallSec} | ${run.aiRequests} | ${run.tokensIn ?? "—"} | ${run.tokensOut ?? "—"} | ${run.sentencesMarked} | ${run.entriesJudged} | ${run.entriesLeftOut} | ${run.sentencesLeftOut} | ${run.sentencesSent} | ${run.entriesSent} | ${run.errors.join("; ") || "—"} |`,
     ),
     "",
   ].join("\n");

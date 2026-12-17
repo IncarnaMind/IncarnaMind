@@ -97,4 +97,6 @@ export const messages = {
   "references.stopped.unreachable": "无法连接 {service}。",
   "references.style.default": "默认",
   "references.title": "参考文献",
+  "references.withheld": "参考文献下有 {count} 行不发送，作为句子核对。",
+  "references.withheld.one": "参考文献下有 1 行不发送，作为句子核对。",
 } satisfies Record<keyof typeof english, string>;

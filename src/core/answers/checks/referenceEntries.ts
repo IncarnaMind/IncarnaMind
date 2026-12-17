@@ -47,16 +47,31 @@ const shown = (text: string): string => {
   return `${start.trimEnd()} … ${characters.slice(-SHOWN_TAIL).join("").trimStart()}`;
 };
 
+/** A Block a page asks about for the lookup alone (#4382): none of its lines waits for the answer. */
+export const lookupBlock = (proposal: ReferenceProposal, blockId: string): OfferedBlock => {
+  const full = proposal.texts.get(blockId) ?? "";
+  return { blockId, text: shown(full), full, lines: [] };
+};
+
+/** The first Block of each entry of `proposal` the reference check may send, each once, in order. */
+export const candidateFirsts = (proposal: ReferenceProposal): string[] => [
+  ...new Set(proposal.candidates.flatMap(({ blockIds: [first] }) => first ?? [])),
+];
+
 /** The Blocks of `entries` as a page asks about them, numbered from 1. */
 export const numberedAsks = (entries: readonly OfferedEntry[]): ReferenceAsk[] =>
   entries.flat().map((block, at) => ({ ...block, b: at + 1 }));
+
+/** Whether a page's answer about the list is one: a list of whole numbers, an empty one too. */
+export const answered = (answer: unknown): answer is number[] =>
+  Array.isArray(answer) && answer.every((each) => Number.isInteger(each));
 
 /**
  * The Blocks of `asked` the model named as entries: none when its answer isn't a list of whole
  * numbers, and a number no Block was asked by is passed over.
  */
 export function namedOf(asked: readonly ReferenceAsk[], answer: unknown): Set<string> {
-  if (!Array.isArray(answer) || !answer.every((each) => Number.isInteger(each))) return new Set();
+  if (!answered(answer)) return new Set();
   const byNumber = new Map(asked.map((each) => [each.b, each.blockId]));
   return new Set(answer.flatMap((b) => byNumber.get(b) ?? []));
 }
@@ -70,7 +85,8 @@ export interface ReferenceQuestions {
 /**
  * What a draw may offer its page of the reference list: every whole entry, in order, each proposed
  * Block of which no page asked about yet and has its lines still to judge (`open`) all `free`, or
- * has none left to judge; and the lines of the Blocks offered, which wait for a page that asks
+ * has none left to judge, and the first Block of each other entry the lookup may send that no page
+ * asked about yet; and the lines of the proposed Blocks offered, which wait for a page that asks
  * about them rather than go as sentences. Null when no entry is left to offer.
  */
 export function referenceOfferIn<L extends { blockId: string }>(
@@ -98,17 +114,29 @@ export function referenceOfferIn<L extends { blockId: string }>(
     );
   };
   const offered = new Set<string>();
-  const offer = proposal.entries.flatMap(({ blockIds }) => {
+  const offerOf = (blockId: string): OfferedBlock => {
+    const full = proposal.texts.get(blockId) ?? "";
+    return { blockId, text: shown(full), full, lines: (byBlock.get(blockId) ?? []).map(idOf) };
+  };
+  const whole = proposal.entries.flatMap(({ blockIds }) => {
     // Entries a Block holds together are asked about by it once.
     if (blockIds.every((id) => offered.has(id))) return [];
     if (!blockIds.every((id) => waits(id) || !byBlock.has(id))) return [];
-    const blocks = blockIds.filter(waits).map((blockId) => {
-      const full = proposal.texts.get(blockId) ?? "";
-      return { blockId, text: shown(full), full, lines: (byBlock.get(blockId) ?? []).map(idOf) };
-    });
+    const blocks = blockIds.filter(waits).map(offerOf);
     for (const { blockId } of blocks) offered.add(blockId);
     return blocks.length > 0 ? [blocks] : [];
   });
+  // Every other entry the reference check may send is asked about by its first Block too, for the
+  // lookup alone (#4382): none of its lines waits, as none is left out on that answer.
+  const lookupOnly = candidateFirsts(proposal).flatMap((first) => {
+    if (proposal.proposed.has(first) || offered.has(first) || questions?.asked.has(first)) {
+      return [];
+    }
+    return [[lookupBlock(proposal, first)]];
+  });
+  const order = new Map([...proposal.texts.keys()].map((id, at) => [id, at]));
+  const at = (entry: OfferedEntry) => order.get(entry[0]?.blockId ?? "") ?? 0;
+  const offer = [...whole, ...lookupOnly].sort((a, b) => at(a) - at(b));
   if (offer.length === 0) return null;
   const waiting = offer.flat().flatMap(({ blockId }) => byBlock.get(blockId) ?? []);
   return { offer, waiting: new Set(waiting) };

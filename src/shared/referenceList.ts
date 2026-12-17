@@ -122,8 +122,12 @@ export interface ParsedReference {
   blockIds: string[];
   /** Which list it is in, by the headings that start one. */
   list: number;
-  /** Whether the reference check looks it up. */
+  /** Its words, its Blocks' joined. */
+  text: string;
+  /** Whether the reference check may look it up: neither a web page nor too short to find. */
   checkable: boolean;
+  /** Whether its shape is an entry's too, as `byShape` reads it. */
+  shaped: boolean;
 }
 
 /** Folds case and accents, so "Müller" is "muller". */
@@ -324,7 +328,7 @@ function referenceEntries(blocks: readonly ListBlock[]) {
       else state.opening = entryOf(part, at);
     } else if (state.current && continues(text)) {
       append(state.current, text, at);
-    } else if (entries.length === 0 && REFERENCE_SIGN.test(text)) {
+    } else if (!entries.some((entry) => entry.list === state.list) && REFERENCE_SIGN.test(text)) {
       start(part, at);
     } else {
       end();
@@ -361,12 +365,15 @@ export function parsedReferences(blocks: readonly ListBlock[]): {
   other: ReadonlySet<string>;
 } {
   const { parts, entries } = referenceEntries(blocks);
-  const read = new Set(byShape(entries).flatMap((entry) => entry.parts));
+  const shaped = new Set(byShape(entries));
+  const read = new Set([...shaped].flatMap((entry) => entry.parts));
   return {
     entries: entries.map((entry) => ({
       blockIds: [...new Set(entry.parts.map((at) => parts[at]?.blockId ?? entry.blockId))],
       list: entry.list,
+      text: entry.text,
       checkable: isCheckable(entry.text),
+      shaped: shaped.has(entry),
     })),
     other: new Set(
       parts.filter((part, at) => isHeading(part) || !read.has(at)).map((part) => part.blockId),

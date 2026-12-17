@@ -69,7 +69,13 @@ const FEW_SHOT: OpenAlexWork = {
   authorships: [{ author: { display_name: "Tom B. Brown" } }],
 };
 
-/** A short paper someone else wrote, with a reference list holding one invented work. */
+/** A sentence that names an author and a year, which the reference check never sends (#4382). */
+const SMITH = "Smith, J. (2025) reported that 511 vessels called at Berth 1.";
+
+/**
+ * A short paper someone else wrote, with a reference list holding one invented work, and a sentence
+ * after its entries.
+ */
 const PAPER = buildPdf([
   { lines: ["Memory in networks", "Recurrent networks remember what came before."] },
   {
@@ -79,6 +85,7 @@ const PAPER = buildPdf([
       "LeCun, Y., Bengio, Y., & Hinton, G. (2015). Deep learning. Nature. doi:10.1038/nature14539.",
       INVENTED,
       "Brown, T., et al. (2020). Language models are few-shot learners. Advances in NeurIPS, 33.",
+      SMITH,
     ],
   },
 ]);
@@ -106,8 +113,8 @@ test.afterEach(async () => {
 /** Launches with the own-AI stand-in and the Crossref stand-in, and checks the paper. */
 async function verifyPaper(width: number) {
   await writeFile(join(sources, "Memory paper.pdf"), PAPER);
-  // The stand-in names every Block of the reference list it is asked about as an entry (#4244).
-  await writeFile(join(scenarioDir, "check.json"), JSON.stringify({ references: "all" }));
+  // The stand-in names the Blocks of the reference list that read as a cited work (#4382).
+  await writeFile(join(scenarioDir, "check.json"), JSON.stringify({ references: "entries" }));
   const claude = await installOwnAiDriverShim(ownBin);
   const { app, window } = await launchApp(dataDir, {
     ownAi: claude,
@@ -159,7 +166,11 @@ test("a checked file's references are looked up, and the invented one is flagged
   await expect(line.getByTestId("references-sends")).toHaveText(
     "Sends 4 references, as written, to Crossref, OpenAlex or arXiv.",
   );
+  await expect(window.getByTestId("references-withheld")).toHaveText(
+    "1 line under the references isn’t sent: it’s checked as a sentence.",
+  );
   await screenshot(window, "references-start-en");
+  await window.screenshot({ path: test.info().outputPath("references-withheld-en.png") });
   await pointAndClick(window, line.getByTestId("references-check"));
 
   await expect(line.getByTestId("references-done")).toHaveText(
@@ -196,6 +207,7 @@ test("a checked file's references are looked up, and the invented one is flagged
   expect(services.requests.length).toBeGreaterThanOrEqual(3);
   for (const request of services.requests) {
     expect(decodeURIComponent(request.path)).not.toContain("Recurrent networks remember");
+    expect(decodeURIComponent(request.path).replace(/\+/g, " ")).not.toContain("511 vessels");
   }
 
   // Shown by keyboard too: the entry shows its place in the paper.
@@ -224,6 +236,12 @@ test("in Chinese and a narrow window, and in local mode, where it says why and o
   await expect(line.getByTestId("references-sends")).toHaveText(
     "会把 4 条参考文献的原文发送给 Crossref、OpenAlex 或 arXiv。",
   );
+  await expect(window.getByTestId("references-withheld")).toHaveText(
+    "参考文献下有 1 行不发送，作为句子核对。",
+  );
+  await setWindowSize(app, window, 1440, 900);
+  await window.screenshot({ path: test.info().outputPath("references-withheld-zh.png") });
+  await setWindowSize(app, window, 900, 900);
   await pointAndClick(window, line.getByTestId("references-check"));
   await expect(line.getByTestId("references-done")).toHaveText(
     "已核对 4 条参考文献·1 条在 Crossref 和 OpenAlex 中都没有",

@@ -21,15 +21,21 @@ const STOPPED: ReadonlySet<ReferenceCheckReason | null> = new Set(["unreachable"
  * is the consent (ADR-0022); how far a check is, with Stop; then what it found, its references
  * listed below (ReferenceCheckList), each going to its place in the file (`onShow`), or, offline or
  * slowed down, one problem with Try again. In local mode it says why it can't run, with the way out.
+ * Lines its list reads as entries that aren't sent, `withheld`, are said under it (#4382); while the
+ * file's Check runs, `waiting`, the model hasn't said which lines are entries, so it offers nothing.
  */
 export function ReferencesLine({
   mindId,
   count,
+  withheld,
+  waiting,
   onShow,
 }: {
   /** The check's target, whose reference list is looked up. */
   mindId: string;
   count: number;
+  withheld: number;
+  waiting: boolean;
   onShow(blockId: string): void;
 }) {
   const t = useT();
@@ -37,8 +43,16 @@ export function ReferencesLine({
   const state = useReferenceChecks((current) => current.byMind[mindId]);
   const localOnly = useAppStore((current) => current.embedding?.localOnly ?? false);
   const [shown, setShown] = useState<boolean | null>(null);
-  if (count === 0 && !state) return null;
   const format = (value: number) => new Intl.NumberFormat(language).format(value);
+  if (waiting && state?.kind !== "checking") return null;
+  const notSent = withheld > 0 && (
+    <p data-testid="references-withheld" className="check-card-note">
+      {t(withheld === 1 ? "references.withheld.one" : "references.withheld", {
+        count: format(withheld),
+      })}
+    </p>
+  );
+  if (count === 0 && !state) return notSent || null;
   const dot = (
     <span className="mind-health-dot" aria-hidden="true">
       ·
@@ -159,6 +173,7 @@ export function ReferencesLine({
             </button>
           </span>
         </div>
+        {notSent}
         {stopped}
         {open && <ReferenceCheckList references={looked} onShow={onShow} />}
       </>
@@ -197,6 +212,7 @@ export function ReferencesLine({
           {t("references.check")}
         </button>
       </div>
+      {notSent}
       {state?.kind === "error" && (
         <ProblemLine
           testId="references-problem"

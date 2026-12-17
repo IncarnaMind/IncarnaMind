@@ -99,4 +99,7 @@ export const messages = {
   "references.stopped.unreachable": "{service} couldn’t be reached.",
   "references.style.default": "Default",
   "references.title": "References",
+  "references.withheld":
+    "{count} lines under the references aren’t sent: they’re checked as sentences.",
+  "references.withheld.one": "1 line under the references isn’t sent: it’s checked as a sentence.",
 } as const satisfies Record<string, string>;
