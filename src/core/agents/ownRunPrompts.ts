@@ -29,6 +29,8 @@ export type OwnAiNoteCheckEnd =
 
 export interface OwnAiNoteCheck {
   readonly startedBy: "button" | "conversation";
+  readonly userJoined: boolean;
+  joinByUser(): void;
   result: Promise<OwnAiNoteCheckEnd>;
   progress(): ProgressFloor | undefined;
   watch(listener: (progress: ProgressFloor) => void): () => void;
@@ -68,11 +70,18 @@ export const ownAiClientOf = (pairing: AgentPairing): OwnAiClient | null =>
 
 export function observeCheck(startedBy: OwnAiNoteCheck["startedBy"]) {
   const cancel = new AbortController();
+  let userJoined = startedBy === "button";
   const listeners = new Set<(progress: ProgressFloor) => void>();
   let latest: ProgressFloor | undefined;
   const { promise: result, resolve: settle } = Promise.withResolvers<OwnAiNoteCheckEnd>();
   const note: OwnAiNoteCheck = {
     startedBy,
+    get userJoined() {
+      return userJoined;
+    },
+    joinByUser: () => {
+      userJoined = true;
+    },
     result,
     progress: () => latest,
     watch(listener) {

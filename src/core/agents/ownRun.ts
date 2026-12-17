@@ -230,10 +230,13 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     // that never comes.
     const isNarrow = target.kind === "note" && target.narrow !== undefined;
     const deciding = pressing.get(target.targetId);
-    if (deciding && !deciding.observation.signal.aborted && deciding.narrow === isNarrow)
+    if (deciding && !deciding.observation.signal.aborted && deciding.narrow === isNarrow) {
+      if (startedBy === "button") deciding.observation.note.joinByUser();
       return deciding;
+    }
     const already = running.get(target.targetId);
     if (already && !already.stopping() && already.narrow === isNarrow) {
+      if (startedBy === "button") already.observation.note.joinByUser();
       const progress = already.progress();
       return {
         started: Promise.resolve({
