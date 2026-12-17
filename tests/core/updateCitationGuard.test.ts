@@ -43,8 +43,10 @@ import {
   pendingProposals,
   readProposalAttribute,
   recordedTarget,
+  resolveProposals,
 } from "../../src/shared/proposals";
 import { accessAnswering } from "../helpers/fakeAgentAccess";
+import { ORIGINAL, proposedTwoSpans, REWRITTEN, wordsOf } from "../helpers/staleCitationRewrite";
 
 const schema = getSchema(noteExtensions());
 
@@ -2406,6 +2408,47 @@ describe("Update the sentence where the AI reads Documents as files (#4392)", ()
       const again = oneCard(blocks, before.ids, false);
       doc.transact(() => decideProposals(blocks, (ref) => again.includes(ref.id), "accept"));
       expect(words(blocks)).toBe(rewritten);
+    },
+  );
+
+  const fromEach = ["the first span", "the second span", "the Citation's removal"] as const;
+  const decisions = (["kept", "left out"] as const).flatMap((handle) =>
+    (["accept", "reject"] as const).flatMap((outcome) =>
+      fromEach.flatMap((from) =>
+        [false, true].flatMap((edited) =>
+          (["decideProposals", "resolveProposals"] as const).map(
+            (by) => [handle, outcome, from, edited, by] as const,
+          ),
+        ),
+      ),
+    ),
+  );
+
+  // fails_when=deciding one Proposal of a two-span rewrite leaves the other span or the Citation's removal waiting, or lands new words beside the stale Citation
+  test.each(decisions)(
+    "two spans, handle %s: %s from %s (words edited: %s) through %s decides the whole rewrite",
+    (handle, outcome, from, edited, by) => {
+      const { doc, blocks } = proposedTwoSpans(handle);
+      const removal = stalePart(blocks);
+      if (!removal) throw new Error("The stale Citation is not marked to come out.");
+      const ids = pendingProposals(blocks).map((ref) => ref.id);
+      const spans = ids.filter((id) => id !== removal.id);
+      expect(spans).toHaveLength(2);
+      const picked = [spans[0], spans[1], removal.id][fromEach.indexOf(from)];
+      if (edited) {
+        const tail = (blocks.get(0) as Y.XmlElement).get(2) as Y.XmlText;
+        const plain = (tail.toDelta() as { insert: string }[]).map((run) => run.insert).join("");
+        doc.transact(() => tail.insert(plain.indexOf("Notice") + 2, "x"));
+      }
+      const decide = by === "decideProposals" ? decideProposals : resolveProposals;
+      doc.transact(() => decide(blocks, (ref) => ref.id === picked, outcome));
+      if (outcome === "accept" && edited) {
+        expect(pendingProposals(blocks).map((ref) => ref.id)).toEqual(ids);
+        return;
+      }
+      expect(pendingProposals(blocks)).toEqual([]);
+      const rejected = edited ? ORIGINAL.replace("Notice", "Noxtice") : ORIGINAL;
+      expect(wordsOf(blocks)).toBe(outcome === "accept" ? REWRITTEN : rejected);
     },
   );
 

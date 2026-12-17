@@ -13,15 +13,21 @@ export function followsOf(value: unknown): string[] {
 }
 
 /**
- * Each Proposal inside a top-level Block that follows others, with them: one change of that
- * Block, such as a rewrite and the stale Citation it takes out (#4392). A top-level Block's own
- * `follows`, such as a chart drawn again from its table's change (#3958), isn't one.
+ * The changes of top-level Blocks: each Proposal inside a Block that follows others, with them and
+ * with any other change sharing one of them, such as a rewrite and the stale Citations it takes
+ * out (#4392). A top-level Block's own `follows`, such as a chart drawn again from its table's
+ * change (#3958), makes none.
  */
-function changesWithinBlocks(
+export function changesWithinBlocks(
   blocks: Y.XmlFragment,
   idOf: (attribute: unknown) => string | null,
 ): string[][] {
-  const changes: string[][] = [];
+  const groupOf = new Map<string, Set<string>>();
+  const join = (ids: readonly string[]) => {
+    const group = new Set(ids);
+    for (const id of ids) for (const each of groupOf.get(id) ?? []) group.add(each);
+    for (const id of group) groupOf.set(id, group);
+  };
   for (const block of blocks.toArray()) {
     if (!(block instanceof Y.XmlElement)) continue;
     for (const child of block.createTreeWalker((type) => type instanceof Y.XmlElement)) {
@@ -29,10 +35,10 @@ function changesWithinBlocks(
       const value = child.getAttribute(PROPOSAL_ATTRIBUTE);
       const id = idOf(value);
       const followed = followsOf(value);
-      if (id !== null && followed.length > 0) changes.push([id, ...followed]);
+      if (id !== null && followed.length > 0) join([id, ...followed]);
     }
   }
-  return changes;
+  return [...new Set(groupOf.values())].map((group) => [...group]);
 }
 
 /** Puts every Proposal of a change out of date when one of them is, so its Change Card never splits. */
@@ -57,4 +63,17 @@ export function staleWithinBlocks(
     (id) => stale.has(id),
     (id) => stale.add(id),
   );
+}
+
+/** Adds to `chosen` every waiting Proposal of a change inside one Block that one of them is in. */
+export function decidedWithinBlocks(
+  blocks: Y.XmlFragment,
+  chosen: Set<string>,
+  decidable: (id: string) => boolean,
+  idOf: (attribute: unknown) => string | null,
+): void {
+  for (const change of changesWithinBlocks(blocks, idOf)) {
+    if (!change.some((id) => chosen.has(id))) continue;
+    for (const id of change) if (decidable(id)) chosen.add(id);
+  }
 }

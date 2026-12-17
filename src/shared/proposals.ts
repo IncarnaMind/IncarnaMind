@@ -36,7 +36,7 @@ import {
 import { originOf, restoreOrigins } from "./blockOrigins";
 import { keyedMarkOf, markValueOf } from "./markKeys";
 import { markMindCheckUncheckedBlocks, readMindCheck } from "./mindCheck";
-import { followsOf, staleWithinBlocks } from "./proposalChanges";
+import { decidedWithinBlocks, followsOf, staleWithinBlocks } from "./proposalChanges";
 import { setTextOrigin } from "./textOrigins";
 
 export { followsOf };
@@ -489,7 +489,8 @@ const idOf = (element: Y.XmlElement): string | null => {
  * What a decision of `picked` decides: with each Proposal that follows others
  * (`ProposalAttribute.follows`), them, and with them, it, so a chart drawn again from a table's
  * change never stands without that change, nor stays drawn from one rejected (#3958), and a
- * Citation a rewrite takes out never goes without the rewrite (#4392).
+ * Citation a rewrite takes out never goes without the rewrite (#4392). Inside one Block, those
+ * linked that way are one change: deciding any of them decides them all (#4392).
  */
 function decidedWith(
   blocks: Y.XmlFragment,
@@ -511,6 +512,8 @@ function decidedWith(
   const chosen = new Set(
     waiting.filter((ref) => picked(ref) && !stale.has(ref.id)).map((ref) => ref.id),
   );
+  const refIdOf = (value: unknown) => readProposalAttribute(value)?.id ?? null;
+  decidedWithinBlocks(blocks, chosen, (id) => open.has(id) && !stale.has(id), refIdOf);
   const leftOf = (followed: readonly string[]) => followed.filter((id) => open.has(id));
   for (const [id, followed] of follows) {
     if (!chosen.has(id)) continue;
