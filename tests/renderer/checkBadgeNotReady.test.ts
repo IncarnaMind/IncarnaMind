@@ -177,7 +177,15 @@ describe("ReferencesLine and ReferenceCheckList aligned wording (EN & zh-CN, #42
       });
 
       await act(async () => {
-        dom.root.render(createElement(ReferencesLine, { mindId, count: 3, onShow: vi.fn() }));
+        dom.root.render(
+          createElement(ReferencesLine, {
+            mindId,
+            count: 3,
+            withheld: 0,
+            waiting: false,
+            onShow: vi.fn(),
+          }),
+        );
       });
 
       const summary = dom.container.querySelector('[data-testid="references-done"]')?.textContent;

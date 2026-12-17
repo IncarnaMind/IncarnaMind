@@ -5,11 +5,10 @@
  * A copy without the file (a build from the repository that never built the runtime, Windows)
  * runs bash alone. No Electron imports: tests read the manifest in Node.
  */
+
 import { readFileSync } from "node:fs";
 import type { PythonRuntimeManifest } from "../../core/runCode";
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
+import { isRecord } from "../../shared/record";
 
 const text = (value: unknown): value is string => typeof value === "string" && value !== "";
 

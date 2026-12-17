@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState } from "react";
+import { messageOf } from "../../../shared/errorMessage";
 import { loadDocumentBytes, MissingDocumentError, TooLargeDocumentError } from "./documentBytes";
 
 /** When set, document viewers render these bytes read-only instead of reading the live file (#4171). */
@@ -19,8 +20,6 @@ export type LoadedFile<T> =
   | { kind: "missing" }
   | { kind: "too-large" }
   | { kind: "failed"; message: string };
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * Reads a Document's file from the main process and turns its bytes into what

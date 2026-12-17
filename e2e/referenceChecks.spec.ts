@@ -69,7 +69,13 @@ const FEW_SHOT: OpenAlexWork = {
   authorships: [{ author: { display_name: "Tom B. Brown" } }],
 };
 
-/** A short paper someone else wrote, with a reference list holding one invented work. */
+/** A sentence that names an author and a year, which the reference check never sends (#4382). */
+const SMITH = "Smith, J. (2025) reported that 511 vessels called at Berth 1.";
+
+/**
+ * A short paper someone else wrote, with a reference list holding one invented work, and a sentence
+ * after its entries.
+ */
 const PAPER = buildPdf([
   { lines: ["Memory in networks", "Recurrent networks remember what came before."] },
   {
@@ -79,6 +85,7 @@ const PAPER = buildPdf([
       "LeCun, Y., Bengio, Y., & Hinton, G. (2015). Deep learning. Nature. doi:10.1038/nature14539.",
       INVENTED,
       "Brown, T., et al. (2020). Language models are few-shot learners. Advances in NeurIPS, 33.",
+      SMITH,
     ],
   },
 ]);
@@ -103,11 +110,17 @@ test.afterEach(async () => {
   await removeDataFolder(scenarioDir);
 });
 
-/** Launches with the own-AI stand-in and the Crossref stand-in, and checks the paper. */
-async function verifyPaper(width: number) {
+/**
+ * Launches with the own-AI stand-in and the Crossref stand-in, and checks the paper. With `answers`,
+ * the stand-in names the Blocks of the reference list that read as a cited work (#4382); without,
+ * it gives no answer about the list.
+ */
+async function verifyPaper(width: number, answers = true) {
   await writeFile(join(sources, "Memory paper.pdf"), PAPER);
-  // The stand-in names every Block of the reference list it is asked about as an entry (#4244).
-  await writeFile(join(scenarioDir, "check.json"), JSON.stringify({ references: "all" }));
+  await writeFile(
+    join(scenarioDir, "check.json"),
+    JSON.stringify(answers ? { references: "entries" } : {}),
+  );
   const claude = await installOwnAiDriverShim(ownBin);
   const { app, window } = await launchApp(dataDir, {
     ownAi: claude,
@@ -159,6 +172,8 @@ test("a checked file's references are looked up, and the invented one is flagged
   await expect(line.getByTestId("references-sends")).toHaveText(
     "Sends 4 references, as written, to Crossref, OpenAlex or arXiv.",
   );
+  // The model said the sentence after the entries is one: nothing more to say about it.
+  await expect(window.getByTestId("references-withheld")).toHaveCount(0);
   await screenshot(window, "references-start-en");
   await pointAndClick(window, line.getByTestId("references-check"));
 
@@ -196,6 +211,7 @@ test("a checked file's references are looked up, and the invented one is flagged
   expect(services.requests.length).toBeGreaterThanOrEqual(3);
   for (const request of services.requests) {
     expect(decodeURIComponent(request.path)).not.toContain("Recurrent networks remember");
+    expect(decodeURIComponent(request.path).replace(/\+/g, " ")).not.toContain("511 vessels");
   }
 
   // Shown by keyboard too: the entry shows its place in the paper.
@@ -205,8 +221,8 @@ test("a checked file's references are looked up, and the invented one is flagged
   await app.close();
 });
 
-test("in Chinese and a narrow window, and in local mode, where it says why and offers the way out", async () => {
-  const { app, window } = await verifyPaper(900);
+test("in Chinese and a narrow window, with no answer about the list, and in local mode, where it says why and offers the way out", async () => {
+  const { app, window } = await verifyPaper(900, false);
   await setLanguage(window, "zh-CN");
   await window.evaluate(async () => {
     await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.setLocalOnly(true);
@@ -218,12 +234,21 @@ test("in Chinese and a narrow window, and in local mode, where it says why and o
   await pointAndClick(window, local.getByTestId("references-local-mode-off"));
 
   const line = window.getByTestId("references-line");
-  await expect(window.getByTestId("file-check-references-left-out")).toHaveText(
-    "4 条参考文献不作为句子核对。",
-  );
+  // With no answer about the list, nothing is left out of the sentence check, the entries are sent
+  // by their shape, and the sentence after them is held back and counted.
+  await expect(window.getByTestId("file-check-references-left-out")).toHaveCount(0);
   await expect(line.getByTestId("references-sends")).toHaveText(
     "会把 4 条参考文献的原文发送给 Crossref、OpenAlex 或 arXiv。",
   );
+  const withheld = window.getByTestId("references-withheld");
+  await expect(withheld).toHaveText("另有 1 行可能是参考文献，不会发送。");
+  await setWindowSize(app, window, 1440, 900);
+  await window.screenshot({ path: test.info().outputPath("references-withheld-zh.png") });
+  await setLanguage(window, "en");
+  await expect(withheld).toHaveText("1 other line may be a reference. It isn’t sent.");
+  await window.screenshot({ path: test.info().outputPath("references-withheld-en.png") });
+  await setLanguage(window, "zh-CN");
+  await setWindowSize(app, window, 900, 900);
   await pointAndClick(window, line.getByTestId("references-check"));
   await expect(line.getByTestId("references-done")).toHaveText(
     "已核对 4 条参考文献·1 条在 Crossref 和 OpenAlex 中都没有",
@@ -232,6 +257,9 @@ test("in Chinese and a narrow window, and in local mode, where it says why and o
     "Crossref 和 OpenAlex 中都没有",
   );
   await screenshot(window, "references-flagged-zh");
+  for (const request of services.requests) {
+    expect(decodeURIComponent(request.path).replace(/\+/g, " ")).not.toContain("511 vessels");
+  }
   // Narrow, the line wraps rather than overflowing the check badge's card it is in.
   const lineBox = await line.boundingBox();
   const cardBox = await window.getByTestId("file-check-card").boundingBox();

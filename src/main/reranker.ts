@@ -7,8 +7,12 @@
  * starts a new one (see `createChannelCrossEncoder`).
  */
 import type { CrossEncoder } from "../core";
-import { type CrossEncoderResponse, createChannelCrossEncoder } from "../core/reranking/channel";
-import { type EngineProcess, startEngineProcess } from "./engineProcess";
+import {
+  type CrossEncoderRequest,
+  type CrossEncoderResponse,
+  createChannelCrossEncoder,
+} from "../core/reranking/channel";
+import { type EngineProcess, startEngineChannel } from "./engineProcess";
 import rerankerProcessPath from "./rerankerProcess?modulePath";
 
 export const RERANKING_PROCESS: EngineProcess = {
@@ -24,14 +28,10 @@ export interface UtilityProcessCrossEncoderOptions {
 export function createUtilityProcessCrossEncoder(
   options: UtilityProcessCrossEncoderOptions = {},
 ): CrossEncoder {
-  return createChannelCrossEncoder(() => {
-    const child = startEngineProcess(RERANKING_PROCESS, options.fake ? ["--fake"] : []);
-    return {
-      send: (request) => child.postMessage(request),
-      onResponse: (listener) =>
-        child.on("message", (response: CrossEncoderResponse) => listener(response)),
-      onExit: (listener) => child.on("exit", (code) => listener(code)),
-      stop: () => child.kill(),
-    };
-  });
+  return createChannelCrossEncoder(() =>
+    startEngineChannel<CrossEncoderRequest, CrossEncoderResponse>(
+      RERANKING_PROCESS,
+      options.fake ? ["--fake"] : [],
+    ),
+  );
 }
