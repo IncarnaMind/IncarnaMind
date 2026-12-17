@@ -9,6 +9,7 @@ import {
   SHOWN_CHARACTERS,
   shownCharacters,
 } from "../../../shared/referenceEntries";
+import type { ParsedReference } from "../../../shared/referenceList";
 
 /** Of a Block longer than the model is shown, how much of its end it sees after its start. */
 const SHOWN_TAIL = 60;
@@ -19,22 +20,24 @@ export interface ReferenceAsked {
   text: string;
 }
 
-/** A Block a page asks about. */
-export interface ReferenceAsk extends ReferenceAsked {
-  blockId: string;
-  /** All its words when it was asked about, for its answer to stand only while it says them. */
-  full: string;
-  /** The lines the page holds for it, by their ids then. */
-  lines: readonly string[];
-}
-
 /** A Block of an entry a draw offers its page, with the lines a page that asks about it holds. */
 export interface OfferedBlock {
   blockId: string;
   text: string;
+  /** All its words when it was asked about, for its answer to stand only while it says them. */
   full: string;
+  /** The lines the page holds for it, by their ids then. */
   lines: readonly string[];
+  /** The Blocks an answer about it is for, each with its words then; itself alone if not given. */
+  parts?: readonly { blockId: string; full: string }[];
 }
+
+/** A Block a page asks about. */
+export interface ReferenceAsk extends ReferenceAsked, OfferedBlock {}
+
+/** The Blocks an answer about `ask` is for, each with the words the model was shown. */
+export const partsOf = (ask: OfferedBlock): readonly { blockId: string; full: string }[] =>
+  ask.parts ?? [{ blockId: ask.blockId, full: ask.full }];
 
 /** A whole entry a draw offers its page: its Blocks still to ask about, in order. */
 export type OfferedEntry = readonly OfferedBlock[];
@@ -47,33 +50,44 @@ const shown = (text: string): string => {
   return `${start.trimEnd()} … ${characters.slice(-SHOWN_TAIL).join("").trimStart()}`;
 };
 
-/** A Block a page asks about for the lookup alone (#4382): none of its lines waits for the answer. */
-export const lookupBlock = (proposal: ReferenceProposal, blockId: string): OfferedBlock => {
-  const full = proposal.texts.get(blockId) ?? "";
-  return { blockId, text: shown(full), full, lines: [] };
+/**
+ * An entry a page asks about for the lookup alone (#4382), by its first Block: the model is shown
+ * all its Blocks' words, as the lookup would send them, and none of its lines waits for the answer.
+ */
+export const lookupBlock = (proposal: ReferenceProposal, entry: ParsedReference): OfferedBlock => {
+  const parts = entry.blockIds.map((blockId) => ({
+    blockId,
+    full: proposal.texts.get(blockId) ?? "",
+  }));
+  const full = parts.map((part) => part.full).join(" ");
+  return { blockId: entry.blockIds[0] ?? "", text: shown(full), full, lines: [], parts };
 };
 
-/** The first Block of each entry of `proposal` the reference check may send, each once, in order. */
-export const candidateFirsts = (proposal: ReferenceProposal): string[] => [
-  ...new Set(proposal.candidates.flatMap(({ blockIds: [first] }) => first ?? [])),
-];
+/** Each entry of `proposal` the reference check may send, once by its first Block, in order. */
+export const lookupEntries = (proposal: ReferenceProposal): ParsedReference[] => {
+  const firsts = new Set<string>();
+  return proposal.candidates.filter(({ blockIds: [first] }) => {
+    if (first === undefined || firsts.has(first)) return false;
+    firsts.add(first);
+    return true;
+  });
+};
 
 /** The Blocks of `entries` as a page asks about them, numbered from 1. */
 export const numberedAsks = (entries: readonly OfferedEntry[]): ReferenceAsk[] =>
   entries.flat().map((block, at) => ({ ...block, b: at + 1 }));
 
-/** Whether a page's answer about the list is one: a list of whole numbers, an empty one too. */
-export const answered = (answer: unknown): answer is number[] =>
-  Array.isArray(answer) && answer.every((each) => Number.isInteger(each));
-
 /**
- * The Blocks of `asked` the model named as entries: none when its answer isn't a list of whole
- * numbers, and a number no Block was asked by is passed over.
+ * Whether a page's answer about `asked` is one: a list, an empty one too, of numbers it asked by.
+ * A number it didn't ask by makes the whole list no answer, for the shape to decide on that page.
  */
+export const answered = (asked: readonly ReferenceAsked[], answer: unknown): answer is number[] =>
+  Array.isArray(answer) && answer.every((b) => asked.some((each) => each.b === b));
+
+/** The Blocks of `asked` the model named as entries: none when its answer isn't one. */
 export function namedOf(asked: readonly ReferenceAsk[], answer: unknown): Set<string> {
-  if (!answered(answer)) return new Set();
-  const byNumber = new Map(asked.map((each) => [each.b, each.blockId]));
-  return new Set(answer.flatMap((b) => byNumber.get(b) ?? []));
+  if (!answered(asked, answer)) return new Set();
+  return new Set(asked.filter(({ b }) => answer.includes(b)).map(({ blockId }) => blockId));
 }
 
 /** The proposed Blocks a shared check's pages asked about, and what each task's page asked. */
@@ -126,13 +140,14 @@ export function referenceOfferIn<L extends { blockId: string }>(
     for (const { blockId } of blocks) offered.add(blockId);
     return blocks.length > 0 ? [blocks] : [];
   });
-  // Every other entry the reference check may send is asked about by its first Block too, for the
-  // lookup alone (#4382): none of its lines waits, as none is left out on that answer.
-  const lookupOnly = candidateFirsts(proposal).flatMap((first) => {
+  // Every other entry the reference check may send is asked about too, for the lookup alone
+  // (#4382): none of its lines waits, as none is left out on that answer.
+  const lookupOnly = lookupEntries(proposal).flatMap((entry) => {
+    const first = entry.blockIds[0] ?? "";
     if (proposal.proposed.has(first) || offered.has(first) || questions?.asked.has(first)) {
       return [];
     }
-    return [[lookupBlock(proposal, first)]];
+    return [[lookupBlock(proposal, entry)]];
   });
   const order = new Map([...proposal.texts.keys()].map((id, at) => [id, at]));
   const at = (entry: OfferedEntry) => order.get(entry[0]?.blockId ?? "") ?? 0;

@@ -194,38 +194,39 @@ export function writeReferenceAnswers(
   settings.set(ANSWERS_KEY, { answered: [...answered], named: [...namedNow] });
 }
 
-/** An entry the reference check may send, with the key its model's answer is kept by. */
+/** An entry the reference check may send, with the keys its model's answer is kept by. */
 export interface ReferenceCandidate extends ListedReference {
-  /** Its first Block's `blockTextKey` as it reads now. */
-  key: string;
+  /** Each of its Blocks' `blockTextKey` as it reads now. */
+  keys: readonly string[];
   shaped: boolean;
 }
 
 /** Every entry of `blocks`' reference lists the reference check may send, in order. */
 export function referenceCandidatesOf(blocks: readonly ListBlock[]): ReferenceCandidate[] {
   const texts = new Map(blocks.map((block) => [block.id, block.text]));
-  return parsedReferences(blocks).entries.flatMap(
-    ({ blockIds: [blockId], text, checkable, shaped }) =>
-      checkable && blockId !== undefined
-        ? [{ blockId, text, shaped, key: blockTextKey(blockId, texts.get(blockId) ?? "") }]
-        : [],
-  );
+  return parsedReferences(blocks).entries.flatMap(({ blockIds, text, checkable, shaped }) => {
+    const [blockId] = blockIds;
+    const keys = blockIds.map((id) => blockTextKey(id, texts.get(id) ?? ""));
+    return checkable && blockId !== undefined ? [{ blockId, text, shaped, keys }] : [];
+  });
 }
 
 /**
- * The entries the reference check sends (#4382): each the model named, by the words of its first
- * Block as it was shown them; where the model wasn't asked about those words, each whose shape is
- * an entry's, so no line goes out by its place alone. `withheld`: how many it doesn't send.
+ * The entries the reference check sends (#4382): each the model named, every one of its Blocks by
+ * the words it was shown; where the model has no answer about all of them as they read, each whose
+ * shape is an entry's, so no line goes out by its place alone. `withheld`: how many of those with
+ * no answer it doesn't send, any of which may be an entry.
  */
 export function referencesToSend(
   candidates: readonly ReferenceCandidate[],
   answers: ReferenceAnswers,
 ): { references: ListedReference[]; withheld: number } {
-  const sent = candidates.filter(({ key, shaped }) =>
-    answers.answered.has(key) ? answers.named.has(key) : shaped,
-  );
-  return {
-    references: sent.map(({ blockId, text }) => ({ blockId, text })),
-    withheld: candidates.length - sent.length,
-  };
+  const all = (keys: readonly string[], of: ReadonlySet<string>) => keys.every((k) => of.has(k));
+  let withheld = 0;
+  const sent = candidates.filter(({ keys, shaped }) => {
+    if (all(keys, answers.answered)) return all(keys, answers.named);
+    if (!shaped) withheld += 1;
+    return shaped;
+  });
+  return { references: sent.map(({ blockId, text }) => ({ blockId, text })), withheld };
 }

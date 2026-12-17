@@ -114,8 +114,13 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     expect(whole.leftOut).toBe(3);
 
     const none = await listed(long);
-    // Asked about for the lookup alone (#4382), by its first Block: it is checked all the same.
-    expect(none.asked).toEqual([ALDRIDGE, middle, COLE]);
+    // Asked about for the lookup alone (#4382), with all its words, as long Blocks are shown: it is
+    // checked all the same.
+    expect(none.asked).toEqual([
+      ALDRIDGE,
+      expect.stringMatching(/^\[2\] Bhatia.* … .*10-22\.$/),
+      COLE,
+    ]);
     expect(none.checked).toEqual([...PROSE, middle, long]);
     expect(none.leftOut).toBe(2);
   });
@@ -291,7 +296,7 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     expect(notNamed.drawn.filter((line) => line === said)).toEqual([said, said]);
   });
 
-  // protects=no answer, a bad answer, numbers never asked about, or the model naming more than it was shown leave nothing out because of them; fails_when=a reference list goes unjudged on an answer the code can't confirm
+  // protects=no answer, a bad answer, numbers never asked about, or the model naming more than it was shown leave nothing out: a list with a number no Block was asked by is no answer (#4382); fails_when=a reference list goes unjudged on an answer the code can't confirm
   test("an answer of nothing, a bad one or numbers never asked about leaves everything checked", async () => {
     const paragraphs = ["# Harbour report", ...PROSE, "# References", ALDRIDGE, BHATIA, COLE];
     for (const answer of [
@@ -308,8 +313,8 @@ describe("a file's Check leaves its reference list out of its sentences (#4244)"
     }
 
     const beyond = await checkFile(paragraphs, (asked) => [...every(asked), 4, 5, 6, 99]);
-    expect(beyond.checked).toEqual(PROSE);
-    expect(beyond.leftOut).toBe(3);
+    expect(beyond.checked).toEqual([...PROSE, ALDRIDGE, BHATIA, COLE]);
+    expect(beyond.leftOut).toBe(0);
   });
 
   // protects=a list longer than one page is asked over the pages that follow, every entry left out once and counted once, whether the runs start together or one after another, though its entries share lines word for word; and entries still to ask about start no run of their own; fails_when=entries past the first page are judged as sentences, asked twice, counted twice, or the check starts more runs than its prose alone does

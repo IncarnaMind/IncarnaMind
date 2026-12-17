@@ -56,17 +56,11 @@ describe("the lines under the references the check doesn't send (#4382)", () => 
 
   // protects=the User is told in plain words how many lines aren't sent, beside the button and with no entry to send at all, in both languages; fails_when=the count is missing, wrong, or shown when none is held back
   test.each([
-    [
-      "en",
-      2,
-      1,
-      "Check references",
-      "1 line under the references isn’t sent: it’s checked as a sentence.",
-    ],
-    ["en", 0, 3, null, "3 lines under the references aren’t sent: they’re checked as sentences."],
+    ["en", 2, 1, "Check references", "1 other line may be a reference. It isn’t sent."],
+    ["en", 0, 3, null, "3 other lines may be references. They aren’t sent."],
     ["en", 2, 0, "Check references", null],
-    ["zh-CN", 2, 1, "核对参考文献", "参考文献下有 1 行不发送，作为句子核对。"],
-    ["zh-CN", 0, 3, null, "参考文献下有 3 行不发送，作为句子核对。"],
+    ["zh-CN", 2, 1, "核对参考文献", "另有 1 行可能是参考文献，不会发送。"],
+    ["zh-CN", 0, 3, null, "另有 3 行可能是参考文献，不会发送。"],
   ] as const)("%s: %i to send, %i not sent", async (lang, count, withheld, check, said) => {
     expect(await lineOf(lang, { count, withheld, waiting: false })).toEqual({
       check,

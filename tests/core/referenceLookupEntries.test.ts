@@ -7,10 +7,14 @@
  * Check and Check references, the services the local stand-in.
  */
 import { beforeAll, describe, expect, test } from "vitest";
+import * as Y from "yjs";
+import { MIND_SETTINGS_FIELD } from "../../src/core/api";
 import {
   type ReferenceAnswers,
+  readReferenceAnswers,
   referenceCandidatesOf,
   referencesToSend,
+  writeReferenceAnswers,
 } from "../../src/shared/referenceEntries";
 import type { ListBlock } from "../../src/shared/referenceList";
 import { buildAgentShim } from "../helpers/agents";
@@ -26,7 +30,15 @@ import {
   ZB,
   ZH_RECOMMENDATION,
 } from "../helpers/referenceListCases";
-import { type Asked, checkFile, PROSE, reader, ZH_PROSE } from "../helpers/referenceLists";
+import {
+  ALDRIDGE,
+  type Asked,
+  BHATIA,
+  checkFile,
+  PROSE,
+  reader,
+  ZH_PROSE,
+} from "../helpers/referenceLists";
 
 beforeAll(async () => {
   await buildAgentShim();
@@ -45,11 +57,11 @@ function sent(title: string, lines: readonly string[], named: readonly number[] 
     named === null
       ? { answered: new Set(), named: new Set() }
       : {
-          answered: new Set(candidates.map(({ key }) => key)),
+          answered: new Set(candidates.flatMap(({ keys }) => keys)),
           named: new Set(
             candidates
               .filter(({ blockId }) => named.includes(Number(blockId)))
-              .map(({ key }) => key),
+              .flatMap(({ keys }) => keys),
           ),
         };
   const { references, withheld } = referencesToSend(candidates, answers);
@@ -77,22 +89,16 @@ describe("the reference check sends what the model named an entry (#4382)", () =
     expect(sent(title, lines, lookedUp)).toEqual({ lines: lookedUp, withheld: 0 });
   });
 
-  // protects=a sentence under a References heading, a line leading into the list or a numbered line out of its numbering is never sent when the model reads it as a sentence, and is counted as not sent; fails_when=one is sent, or an entry beside it isn't
-  test.each(SENTENCE_CASES)("named: %s", (_, title, lines, lookedUp, entries) => {
-    expect(sent(title, lines, entries)).toEqual({
-      lines: entries,
-      withheld: lookedUp.length - entries.length,
-    });
+  // protects=a sentence under a References heading, a line leading into the list or a numbered line out of its numbering is never sent when the model reads it as a sentence, and no line says it may be a reference; fails_when=one is sent or counted, or an entry beside it isn’t sent
+  test.each(SENTENCE_CASES)("named: %s", (_, title, lines, __, entries) => {
+    expect(sent(title, lines, entries)).toEqual({ lines: entries, withheld: 0 });
   });
 
   // protects=a sentence shaped as an entry, a full name with a middle initial, is the model's to name: one that reads it as a sentence keeps it from the lookup; fails_when=it is sent though the model didn't name it
   test.each(MODEL_CASES)("named: %s", (...row) => {
-    const [, title, lines, lookedUp] = row;
+    const [, title, lines] = row;
     const entries = entriesOf(row);
-    expect(sent(title, lines, entries)).toEqual({
-      lines: entries,
-      withheld: lookedUp.length - entries.length,
-    });
+    expect(sent(title, lines, entries)).toEqual({ lines: entries, withheld: 0 });
   });
 
   // protects=with no answer from the model, the shape decides alone: an entry it confirms is sent, and an entry it doesn't is counted as not sent, never dropped unsaid; fails_when=a row sends other lines than its shape confirms, or the count misses one
@@ -169,10 +175,12 @@ describe("the reference check sends what the model named an entry (#4382)", () =
         asked,
         checked,
         lookedUp,
+        withheld,
         sent: requests,
       } = await checkFile(paragraphs, reader, {
         lookUp: true,
       });
+      expect(withheld).toBe(0);
       const lines = [sentence, other, leadIn, asPrinted(numberedLine)];
       for (const line of [sentence, other, leadIn, numberedLine]) {
         expect(asked.some((text) => text.includes(line.slice(3)))).toBe(true);
@@ -193,7 +201,11 @@ describe("the reference check sends what the model named an entry (#4382)", () =
   // protects=a model that gives no answer about the list leaves the lookup to the shape alone: the issue's sentences still aren't sent, and the entries are; fails_when=a sentence is sent once the model is silent
   test("a model silent about the list sends no sentence", async () => {
     const silent = (_: readonly Asked[]) => undefined;
-    const { lookedUp, sent: requests } = await checkFile(
+    const {
+      lookedUp,
+      withheld,
+      sent: requests,
+    } = await checkFile(
       [
         "# Harbour report",
         ...PROSE,
@@ -207,5 +219,69 @@ describe("the reference check sends what the model named an entry (#4382)", () =
     );
     expect(lookedUp).toHaveLength(2);
     expect(requests.filter((request) => request.includes("vessels"))).toEqual([]);
+    expect(withheld).toBe(1);
   }, 60_000);
+
+  /** A numbered entry over two paragraphs, then one more entry, as a reference list holds them. */
+  const WRAPPED = [
+    "[1] Aldridge, A. (2001). Coastal sediment record.",
+    "Journal of Maritime Studies, 14(2), 45-62.",
+    `[2] ${B}`,
+  ];
+
+  // protects=an answer stands only for the words the model was shown: after an edit to any paragraph of an entry, a later one too, the lookup reads that entry as it does with no answer, whatever the model said of it before; fails_when=an earlier answer still decides for the edited entry
+  test.each([
+    ["named", ["0", "1", "2"]],
+    ["called a sentence", ["2"]],
+  ])("an edit to a later paragraph of an entry the model %s is no answer", (_, named) => {
+    const blocks = listOf("References", WRAPPED);
+    const doc = new Y.Doc();
+    const shown = blocks.filter(({ id }) => /^\d+$/.test(id));
+    writeReferenceAnswers(
+      doc.getMap(MIND_SETTINGS_FIELD),
+      shown.map(({ id, text }) => ({ blockId: id, full: text })),
+      new Set(named),
+      new Map(blocks.map(({ id, text }) => [id, text])),
+    );
+    const edited = blocks.map((block) =>
+      block.id === "1"
+        ? { ...block, text: "team note: the crew should advance departure." }
+        : block,
+    );
+    const sends = (answers: ReferenceAnswers) =>
+      referencesToSend(referenceCandidatesOf(edited), answers);
+    const silent = sends({ answered: new Set(), named: new Set() });
+    const after = sends(readReferenceAnswers(doc));
+    expect(after.references.filter(({ blockId }) => blockId === "0")).toEqual(
+      silent.references.filter(({ blockId }) => blockId === "0"),
+    );
+  });
+
+  // protects=an entry over two paragraphs, asked about for the lookup alone, is shown to the model with both, as the lookup would send them, and sent once the model names it; fails_when=the model is shown its first paragraph alone, or the entry isn't sent
+  test("an entry over two paragraphs is shown whole", async () => {
+    const first = "Cole, M. (2019). Widgets and the tide. In: Maritime Studies. Berlin:";
+    const { asked, lookedUp } = await checkFile(
+      ["# Harbour report", ...PROSE, "## References", first, "Springer,"],
+      reader,
+      { lookUp: true },
+    );
+    expect(asked).toEqual([`${first} Springer,`]);
+    expect(lookedUp).toHaveLength(1);
+  }, 60_000);
+
+  // protects=an answer naming a number no line was asked by is no answer: the shape decides for that page, so real entries are still looked up, and none is left out of the sentence check on it; fails_when=a stray number makes every entry count as a sentence
+  test.each([[[999]], [[1, 999]]])(
+    "an answer of %j is no answer",
+    async (answer) => {
+      const { lookedUp, leftOut, withheld } = await checkFile(
+        ["# Harbour report", ...PROSE, "## References", ALDRIDGE, BHATIA],
+        () => answer,
+        { lookUp: true },
+      );
+      expect(lookedUp).toHaveLength(2);
+      expect(leftOut).toBe(0);
+      expect(withheld).toBe(0);
+    },
+    60_000,
+  );
 });

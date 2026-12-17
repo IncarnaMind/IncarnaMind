@@ -9,10 +9,16 @@ import { expect } from "vitest";
 import type * as Y from "yjs";
 import type { UsageDataSender, UsageEventMessage } from "../../src/core/adapters";
 import { MIND_SETTINGS_FIELD, type NoteTurnEvent, type OwnAiCheckEnd } from "../../src/core/api";
+import { listBlocksOf } from "../../src/core/referenceChecks/list";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { sentencesToCheck } from "../../src/renderer/src/editor/healthCounts";
 import { referencesLeftOutOf } from "../../src/renderer/src/editor/referencesLeftOut";
 import { mindCheckOf } from "../../src/shared/mindCheck";
+import {
+  readReferenceAnswers,
+  referenceCandidatesOf,
+  referencesToSend,
+} from "../../src/shared/referenceEntries";
 import { writeVerification } from "../../src/shared/verification";
 import { startAgentsCore } from "./agents";
 import { checkingModel } from "./checks";
@@ -226,6 +232,11 @@ function countsOf(client: Pick<MindClient, "doc" | "blocks">) {
   const skipped = mindCheckOf(client.doc)?.skipped ?? [];
   return {
     leftOut: referencesLeftOutOf(root, skipped),
+    /** The lines the card says may be references and aren't sent: those the model didn't answer about. */
+    withheld: referencesToSend(
+      referenceCandidatesOf(listBlocksOf(client.blocks)),
+      readReferenceAnswers(client.doc),
+    ).withheld,
     /** The sentences the card counts, those the check left out aside, with no mark shown. */
     counted: sentencesToCheck(EditorState.create({ doc: root }), new Set(skipped)).map(
       ({ text }) => text,
@@ -269,7 +280,7 @@ export async function checkFile(
     await expect.poll(() => ends.length, { timeout: 30_000 }).toBeGreaterThan(0);
     const client = await connectToFileCheck(core, report.id);
     await client.settled();
-    const { leftOut, counted, marked } = countsOf(client);
+    const { leftOut, counted, marked, withheld } = countsOf(client);
     const looked = services ? await core.checkReferences(ends[0]?.mindId ?? "") : null;
     /** The paragraphs, headings aside, a sentence of which the model judged or carries a mark. */
     const judged = (texts: readonly string[]) =>
@@ -287,6 +298,7 @@ export async function checkFile(
       marked: judged(marked),
       leftOut,
       counted,
+      withheld,
       /** The entries the reference check listed, as the User sees them. */
       lookedUp:
         looked?.kind === "checked" ? looked.references.map(({ reference }) => reference) : [],

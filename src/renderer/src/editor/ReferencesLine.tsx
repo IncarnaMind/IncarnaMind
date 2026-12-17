@@ -21,8 +21,9 @@ const STOPPED: ReadonlySet<ReferenceCheckReason | null> = new Set(["unreachable"
  * is the consent (ADR-0022); how far a check is, with Stop; then what it found, its references
  * listed below (ReferenceCheckList), each going to its place in the file (`onShow`), or, offline or
  * slowed down, one problem with Try again. In local mode it says why it can't run, with the way out.
- * Lines its list reads as entries that aren't sent, `withheld`, are said under it (#4382); while the
- * file's Check runs, `waiting`, the model hasn't said which lines are entries, so it offers nothing.
+ * Lines the model gave no answer about that may be entries and aren't sent, `withheld`, are said
+ * under it (#4382); while the file's Check runs, `waiting`, the model hasn't answered yet, so it
+ * offers nothing.
  */
 export function ReferencesLine({
   mindId,

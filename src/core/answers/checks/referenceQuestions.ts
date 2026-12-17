@@ -14,12 +14,13 @@ import type { MindContent } from "../../mindContent";
 import type { CheckShare } from "./judgedOutside";
 import {
   answered,
-  candidateFirsts,
   lookupBlock,
+  lookupEntries,
   namedOf,
   numberedAsks,
   type OfferedBlock,
   type OfferedEntry,
+  partsOf,
   type ReferenceAsk,
   type ReferenceAsked,
   referenceOfferIn,
@@ -127,12 +128,22 @@ function keepAnswer(
   asks: readonly ReferenceAsk[],
   answer: unknown,
 ): ReadonlySet<string> {
-  const seen = asks.filter((each) => proposal?.texts.get(each.blockId) === each.full);
+  // No answer, or one about Blocks since changed, leaves them to their shape alone for the lookup.
+  if (!proposal || !answered(asks, answer)) return new Set();
+  const seen = asks.filter((each) =>
+    partsOf(each).every(({ blockId, full }) => proposal.texts.get(blockId) === full),
+  );
   const named = namedOf(seen, answer);
-  // No list of numbers is no answer: the lookup reads those Blocks by their shape alone.
-  if (proposal && seen.length > 0 && answered(answer)) {
+  if (seen.length > 0) {
+    const parts = (of: readonly ReferenceAsk[]) => of.flatMap(partsOf);
+    const namedParts = parts(seen.filter(({ blockId }) => named.has(blockId)));
     content.editSettings(mindId, (settings) =>
-      writeReferenceAnswers(settings, seen, named, proposal.texts),
+      writeReferenceAnswers(
+        settings,
+        parts(seen),
+        new Set(namedParts.map(({ blockId }) => blockId)),
+        proposal.texts,
+      ),
     );
   }
   return named;
@@ -172,8 +183,10 @@ export function referenceQuestionsOf<L extends ListLine>(
     lookupAsks(mindId, asked) {
       const { proposal } = listOf(mindId);
       if (!proposal) return [];
-      const firsts = candidateFirsts(proposal).filter((first) => !asked.has(first));
-      return numberedAsks(firsts.map((first) => [lookupBlock(proposal, first)]));
+      const entries = lookupEntries(proposal).filter(
+        ({ blockIds: [first] }) => !asked.has(first ?? ""),
+      );
+      return numberedAsks(entries.map((entry) => [lookupBlock(proposal, entry)]));
     },
 
     answerLookup(mindId, asks, answer) {
