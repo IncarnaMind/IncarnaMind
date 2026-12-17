@@ -4084,6 +4084,108 @@ describe("Whole-Note Check from the conversation (#4036)", () => {
       }
     });
 
+    it.each([
+      { action: "delete", joined: true, same: false, stop: false },
+      { action: "disconnect", joined: true, same: false, stop: false },
+      { action: "delete", joined: true, same: false, stop: true },
+      { action: "delete", joined: false, same: false, stop: false },
+      { action: "disconnect", joined: false, same: false, stop: false },
+      { action: "disconnect", joined: true, same: true, stop: false },
+    ])(
+      "keeps a conversation Check on $action joined=$joined same=$same stop=$stop",
+      async ({ action, joined, same, stop }) => {
+        const held = gate();
+        let unavailableCheckClient: RunRequest["client"] | undefined;
+        const { adapter, runs } = runner(async (agent, request) => {
+          if (request.conversation) {
+            if (!same) unavailableCheckClient = request.client;
+            await agent.callTool({ name: "check_this_note", arguments: {} });
+            return { kind: "finished", reply: "" };
+          }
+          const mindId = request.prompt.match(/mindId: ([a-f0-9-]+)/)?.[1] ?? "";
+          const initial = structured<DrawnTaskResult>(
+            await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+          );
+          let report = await reportBatch(
+            agent,
+            mindId,
+            initial.task,
+            initial.sentences,
+            initial.passages,
+          );
+          held.reached();
+          await Promise.race([
+            held.shut,
+            new Promise<void>((resolve) => {
+              if (request.signal.aborted) resolve();
+              else request.signal.addEventListener("abort", () => resolve(), { once: true });
+            }),
+          ]);
+          while (!request.signal.aborted && report.task && report.sentences?.length) {
+            report = await reportBatch(
+              agent,
+              mindId,
+              report.task,
+              report.sentences,
+              report.passages,
+            );
+          }
+          return { kind: "finished", reply: "" };
+        });
+        adapter.installed = async (client) => client !== unavailableCheckClient;
+        const { core, folderId, mindId, checkEnds, counts, cleanup } = await setupNote(adapter, {
+          sentenceCount: 8,
+          client: "claude-code",
+        });
+        try {
+          await core.connectAgent({
+            name: "Codex",
+            client: "codex",
+            folderIds: [folderId],
+            propose: true,
+          });
+          const pairings = await core.listAgentsToAsk(mindId);
+          const conversationPairing = pairings.find(
+            (pairing) => pairing.client === (same ? "claude-code" : "codex"),
+          );
+          if (!conversationPairing) throw new Error("Second program was not connected");
+          const start = await core.askInNote({
+            mindId,
+            pairingId: conversationPairing.id,
+            words: "Check this Note.",
+          });
+          expect(start.kind).toBe("started");
+          await expect.poll(() => runs.filter((run) => !run.conversation)).toHaveLength(1);
+          await held.at;
+          if (joined) {
+            const button = await core.checkWithOwnAi(mindId);
+            if (button.kind !== "started") throw new Error("The button did not join the Check");
+            expect(button.pairing.id === conversationPairing.id).toBe(same);
+          }
+          if (action === "delete") await core.deleteNoteConversation(convOf(start));
+          else await core.disconnectAgent(conversationPairing.id);
+          if (joined && !same) {
+            expect((await core.listRunningChecks()).ownAi).toMatchObject([{ mindId }]);
+            expect(runs.find((run) => !run.conversation)?.signal.aborted).toBe(false);
+            if (stop) await core.stopOwnAiCheck(mindId);
+            else held.open();
+          }
+          await expect
+            .poll(() => checkEnds)
+            .toMatchObject([
+              { mindId, outcome: same ? "failed" : joined && !stop ? "landed" : "stopped" },
+            ]);
+          if (same) expect(checkEnds[0]?.problem).toBe("access");
+          if (joined && !same && !stop)
+            expect(await counts()).toEqual({ supported: 8, notChecked: 0 });
+        } finally {
+          held.open();
+          cleanup();
+        }
+      },
+      60_000,
+    );
+
     it("keeps a button Check running when a conversation that joined it closes", async () => {
       const held = gate();
       const { adapter, runs } = runner(async (agent, request) => {
