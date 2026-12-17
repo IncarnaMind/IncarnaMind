@@ -344,24 +344,17 @@ function useFootBarPlace(
         askPill?.closest(".note-foot-ask")?.querySelector(".note-foot-elsewhere") ?? askPill
       )?.getBoundingClientRect();
       const inputRect = pageOf ? drawnNoteAskBox(pageOf)?.getBoundingClientRect() : undefined;
-      const inputBox: ChangeBarBox | null = inputRect
-        ? {
-            left: inputRect.left,
-            top: inputRect.top,
-            right: inputRect.right,
-            bottom: inputRect.bottom,
-          }
-        : null;
-      const pageBox: ChangeBarBox = {
-        left: page.left,
-        top: page.top,
-        right: page.right,
-        bottom: page.bottom,
-      };
+      const inputBox: ChangeBarBox | null = inputRect ? boxOf(inputRect) : null;
+      const columnRect = pageOf
+        ?.querySelector(".note-ask-foot > .mind-measure")
+        ?.getBoundingClientRect();
+      const columnBox = columnRect && columnRect.width > 0 ? boxOf(columnRect) : null;
+      const pageBox = boxOf(page);
       element.style.maxWidth = "";
       const size = { width: element.offsetWidth, height: element.offsetHeight };
       const placed = footBarPlace(
         pageBox,
+        columnBox,
         inputBox,
         size,
         pill ? Math.min(page.bottom, pill.top) : page.bottom,
@@ -373,6 +366,7 @@ function useFootBarPlace(
           ? placed
           : footBarPlace(
               pageBox,
+              columnBox,
               inputBox,
               fitted,
               pill ? Math.min(page.bottom, pill.top) : page.bottom,
@@ -391,6 +385,10 @@ function useFootBarPlace(
       stopWatching?.();
     };
   }, [editor, bar, visible]);
+}
+
+function boxOf(rect: DOMRect): ChangeBarBox {
+  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
 }
 
 interface FootState {

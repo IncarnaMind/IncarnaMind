@@ -86,7 +86,7 @@ describe("Where the waiting-changes foot bar goes", () => {
   test("centres 8px above the Note input and never exceeds its width", () => {
     const input: ChangeBarBox = { left: 300, top: 680, right: 860, bottom: 760 };
     const bar = { width: 420, height: 32 };
-    const place = footBarPlace(page, input, bar);
+    const place = footBarPlace(page, input, input, bar);
     expect(place.y).toBe(input.top - FOOT_ABOVE_INPUT_PX - bar.height);
     expect(place.x).toBe(Math.round((input.left + input.right - bar.width) / 2));
     expect(place.maxWidth).toBe(input.right - input.left);
@@ -98,12 +98,43 @@ describe("Where the waiting-changes foot bar goes", () => {
     const narrow: ChangeBarBox = { left: 240, top: 44, right: 900, bottom: 720 };
     const input: ChangeBarBox = { left: 280, top: 620, right: 860, bottom: 700 };
     const wideBar = { width: 620, height: 32 };
-    const place = footBarPlace(narrow, input, wideBar);
+    const place = footBarPlace(narrow, input, input, wideBar);
     expect(place.maxWidth).toBe(input.right - input.left);
     expect(place.x).toBeGreaterThanOrEqual(narrow.left + GAP_PX);
     expect(place.x + Math.min(wideBar.width, place.maxWidth)).toBeLessThanOrEqual(
       narrow.right - GAP_PX,
     );
+  });
+});
+
+describe("The foot bar on the foot's text column (#4200)", () => {
+  // Cards beside the Note shift its text column left of the page's middle.
+  const column: ChangeBarBox = { left: 120, top: 700, right: 800, bottom: 740 };
+
+  test("over the Ask pill, centres on the text column and is no wider than it", () => {
+    const bar = { width: 900, height: 32 };
+    const pillTop = 706;
+    const place = footBarPlace(page, column, null, bar, pillTop);
+    expect(place.maxWidth).toBe(column.right - column.left);
+    const width = Math.min(bar.width, place.maxWidth);
+    expect(place.x).toBe(column.left);
+    expect(place.x + width).toBe(column.right);
+    expect(place.y + bar.height).toBe(pillTop - FOOT_ABOVE_INPUT_PX);
+  });
+
+  test("with neither box nor pill, a short bar sits in the middle of the text column, not the page", () => {
+    const bar = { width: 300, height: 32 };
+    const place = footBarPlace(page, column, null, bar);
+    expect(place.x).toBe(Math.round((column.left + column.right - bar.width) / 2));
+    expect(place.x).not.toBe(Math.round((page.left + page.right - bar.width) / 2));
+  });
+
+  test("over the Ask box, centres on the text column too", () => {
+    const input: ChangeBarBox = { left: 120, top: 680, right: 800, bottom: 760 };
+    const bar = { width: 300, height: 32 };
+    const place = footBarPlace(page, column, input, bar);
+    expect(place.x).toBe(Math.round((column.left + column.right - bar.width) / 2));
+    expect(place.y).toBe(input.top - FOOT_ABOVE_INPUT_PX - bar.height);
   });
 });
 
