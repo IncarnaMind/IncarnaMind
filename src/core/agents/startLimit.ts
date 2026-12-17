@@ -20,16 +20,22 @@ export interface StartLimit {
   end(): void;
 }
 
-export function createStartLimit(ms: number, silent: () => void): StartLimit {
+/** `stopping`: the run's stop, asked for by anyone; from then on the limit never ends the run. */
+export function createStartLimit(
+  ms: number,
+  stopping: AbortSignal,
+  silent: () => void,
+): StartLimit {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let heard = false;
   const end = () => {
     clearTimeout(timer);
     timer = undefined;
   };
+  stopping.addEventListener("abort", end, { once: true });
   return {
     begin() {
-      if (heard || timer !== undefined) return;
+      if (heard || timer !== undefined || stopping.aborted) return;
       timer = setTimeout(() => {
         timer = undefined;
         silent();

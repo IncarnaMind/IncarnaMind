@@ -110,7 +110,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
     claudeCmd = await writeFakeCli(
       "claude",
       `
-      import { appendFileSync } from "node:fs";
+      import { appendFileSync, existsSync } from "node:fs";
       import { createInterface } from "node:readline";
       const log = (obj) => appendFileSync(${JSON.stringify(logFile)}, JSON.stringify({ program: "claude-code", pid: process.pid, ...obj }) + "\\n");
       if (process.argv.includes("--version")) {
@@ -132,6 +132,7 @@ describe("warm Note conversation pools across Claude Code, Codex, and ACP", () =
           const subtype = msg.request?.subtype ?? "";
           log({ event: "control", subtype });
           if (subtype === "set_permission_mode") return;
+          if (subtype === "initialize" && existsSync(${JSON.stringify(join(root, "slow-initialize"))})) return;
           if (subtype === "initialize") {
             send({
               type: "control_response",
@@ -1170,6 +1171,41 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       stop.abort();
       await switching.catch(() => undefined);
     } finally {
+      await runner.closeWarm?.();
+    }
+  });
+
+  // protects=any answer a fresh Claude Code process gives counts as its sign of life, its answer to get_settings too, so one slow to answer initialize is not cut at the start limit (#4213); fails_when=only the initialize answer counts
+  it("tells a fresh Claude Code alive on any answer, before it answers initialize", async () => {
+    await writeFile(join(root, "slow-initialize"), "");
+    const runner = createOwnAi({ command: claudeCmd, conversations, warmIdleMs: 5_000 });
+    const steps: OwnAiProgress[] = [];
+    const stop = new AbortController();
+    const run = runner.run({
+      client: "claude-code",
+      server: DUMMY_SERVER,
+      tools: "all",
+      own: DUMMY_OWN,
+      instructions: "Be brief.",
+      prompt: "Turn",
+      conversation: {
+        key: "claude-slow-init",
+        sessionId: "44444444-4444-4444-8444-444444444444",
+        resume: false,
+      },
+      leaseKey: "lease-claude-slow-init",
+      signal: stop.signal,
+      progress: (step) => steps.push(step),
+    });
+    try {
+      await vi.waitFor(
+        async () => expect((await readEvents()).map((e) => e.subtype)).toContain("get_settings"),
+        { timeout: 3_000 },
+      );
+      await vi.waitFor(() => expect(steps).toContainEqual({ kind: "heard" }), { timeout: 3_000 });
+    } finally {
+      stop.abort();
+      await run.catch(() => undefined);
       await runner.closeWarm?.();
     }
   });

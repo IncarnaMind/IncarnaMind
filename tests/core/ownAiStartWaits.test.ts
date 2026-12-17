@@ -158,6 +158,33 @@ describe("the start of a request in a Note's conversation (#4213)", () => {
       env.core.close();
     }
   });
+
+  // protects=a Stop pressed just before the start limit ends the request as stopped, however long the program then takes to close, and the follow-up held behind it still goes; fails_when=the start limit, still armed while the program closes, turns the stop into "didn't answer" and keeps the follow-up as never sent
+  it("keeps a Stop pressed just before the limit a Stop, while the program closes", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const slowToClose: Script = async (request) => {
+      await untilStopped(request);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return { kind: "failed", reason: "other" };
+    };
+    const env = await setup([slowToClose, async () => ({ kind: "finished", reply: "Costs." })]);
+    try {
+      const first = await started(env.core, { mindId: env.mindId, words: "Sum up the ferry plan" });
+      const held = await started(env.core, {
+        mindId: env.mindId,
+        words: "And the costs?",
+        conversationId: first.conversationId,
+      });
+      await vi.advanceTimersByTimeAsync(START_MS - 2);
+      await env.core.stopInNote(first.conversationId);
+      await vi.advanceTimersByTimeAsync(10);
+      await vi.waitFor(() => expect(env.ends.get(held.turnId)).toBeDefined());
+      expect(env.ends.get(first.turnId)).toMatchObject({ state: "stopped", problem: null });
+      expect(env.ends.get(held.turnId)).toMatchObject({ state: "landed" });
+    } finally {
+      env.core.close();
+    }
+  });
 });
 
 describe("a request held behind one that is stopped (#4213)", () => {

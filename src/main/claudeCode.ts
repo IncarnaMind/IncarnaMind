@@ -102,7 +102,7 @@ export interface ClaudeCodeTurn {
    * model call), and hears that answer once the isolation check has passed.
    */
   onModels?(answer: Record<string, unknown>): void;
-  /** Claude Code answered its start in this process: its `initialize`, or a warm process taken (#4213). */
+  /** Claude Code is alive in this process: it sent anything at all, or its warm process was taken (#4213). */
   alive?(): void;
   /** The stream carries the words and each Tool call as they come (`stream_event` messages). */
   partial?: boolean;
@@ -344,15 +344,12 @@ export class ClaudeCodeHookError extends Error {
 }
 
 /**
- * Claude Code's answer to `initialize`, once it took IncarnaMind's hook, told as its start
- * (#4213). Without the hook a steering file would be written unasked, so the prompt never goes:
- * Claude Code says it registered the hook and that a failed answer blocks; one too old to know
- * either answers without saying so, as its own SDK reads it.
+ * Claude Code's answer to `initialize`, once it took IncarnaMind's hook. Without the hook a
+ * steering file would be written unasked, so the prompt never goes: Claude Code says it registered
+ * the hook and that a failed answer blocks; one too old to know either answers without saying so,
+ * as its own SDK reads it.
  */
-export function tookHook(
-  control: Record<string, unknown>,
-  turn: Pick<ClaudeCodeTurn, "alive">,
-): Record<string, unknown> {
+export function tookHook(control: Record<string, unknown>): Record<string, unknown> {
   const answer = object(control.response);
   if (
     control.subtype !== "success" ||
@@ -360,7 +357,6 @@ export function tookHook(
     answer.hook_on_failure_supported !== true
   )
     throw new ClaudeCodeHookError();
-  turn.alive?.();
   return answer;
 }
 
@@ -483,6 +479,7 @@ function readOwnTurn(
       own.meanwhile?.(send);
     },
     onMessage(msg, stdin) {
+      turn.alive?.();
       program?.receive(
         msg,
         msg.type === "user" &&
@@ -495,7 +492,7 @@ function readOwnTurn(
       if (msg.type === "control_response") {
         const control = object(msg.response);
         if (control.request_id === "models" && !prompted) {
-          const answer = tookHook(control, turn);
+          const answer = tookHook(control);
           turn.onModels?.(answer);
           turn.signal.throwIfAborted();
           write(stdin, {

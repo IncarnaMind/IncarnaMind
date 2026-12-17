@@ -486,6 +486,7 @@ export function createWarmClaudePool(
           own.meanwhile?.(send);
         },
         onMessage(msg, stdin) {
+          request.alive?.();
           program?.receive(
             msg,
             msg.type === "user" &&
@@ -540,7 +541,7 @@ export function createWarmClaudePool(
               return undefined;
             }
             if (control.request_id === "models" && !initDone) {
-              const answer = tookHook(control, request);
+              const answer = tookHook(control);
               entry.supportsCancelQueued =
                 Array.isArray(answer.capabilities) &&
                 answer.capabilities.includes(INTERRUPT_CANCEL_QUEUED_CAPABILITY);

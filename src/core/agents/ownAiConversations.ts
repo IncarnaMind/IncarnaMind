@@ -3526,7 +3526,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let calls = 0;
     let compacting = false;
     let quiet = false;
-    const startLimit = createStartLimit(START_MS, () => {
+    const startLimit = createStartLimit(START_MS, signal, () => {
       lost ??= "no-answer";
       stop.abort();
     });
