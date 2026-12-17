@@ -758,3 +758,58 @@ test("installed program with failing version probe says unreachable, and removed
     await running.app.close();
   }
 });
+
+test("an unchecked saved quote shows why it was not sent in English and Chinese", async () => {
+  const running = await launchApp(dataDir, {
+    home,
+    ownAi: join(bin, "claude"),
+    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode") },
+  });
+  try {
+    await acceptPlainTextKeys(running.window);
+    await dismissChatSetup(running.window);
+    const { folderId, pairingId } = await running.window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const folder = await bridge.createLibraryGroup({ name: "Notes", description: "" });
+      await bridge.setAgentsEnabled(true);
+      const { pairing } = await bridge.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: true,
+      });
+      await bridge.allowDataFlow("agents", `agent:${pairing.id}`);
+      await bridge.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
+      return { folderId: folder.id, pairingId: pairing.id };
+    });
+    const noteId = await writeNote(running.window, "Brief", [{ text: "A sentence." }], {
+      folderId,
+    });
+    await openNoteById(running.window, noteId);
+    const result = await running.window.evaluate(
+      async ({ mindId, pairingId }) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        return bridge.askInNote({
+          mindId,
+          pairingId,
+          words: "Fix this sentence with its saved quote.",
+          quoteCheck: { kind: "unverifiable" },
+        });
+      },
+      { mindId: noteId, pairingId },
+    );
+    expect(result.kind).toBe("problem");
+    await running.window.reload();
+    await expect(frontMind(running.window)).toHaveAttribute("data-mind-id", noteId);
+    const panel = await ensurePanelOpen(running.window);
+    await expect(panel.getByTestId("note-column-unsent-problem")).toHaveText(
+      "This request can’t be checked any more. Ask again from the sentence.",
+    );
+    await setLanguage(running.window, "zh-CN");
+    await expect(panel.getByTestId("note-column-unsent-problem")).toHaveText(
+      "无法再核对这条请求，请从原句重新发起。",
+    );
+  } finally {
+    await running.app.close();
+  }
+});
