@@ -45,8 +45,8 @@ import {
   removeWaitingScan,
   takeNextJob,
 } from "./queueOrder";
+import { startReadingWorker } from "./readingWorker";
 import type { PictureProblem } from "./web/pictures";
-import startDocumentWorker from "./worker?nodeWorker";
 
 export interface ProcessorHandlers {
   /** How many scans are read at once (the host works it out with `scansAtOnce`). Default: one. */
@@ -294,7 +294,7 @@ export function createProcessor(
   }
 
   function startWorker(): WorkerHandle {
-    const thread = startDocumentWorker({ name: "incarnamind-documents" });
+    const thread = startReadingWorker();
     const handle: WorkerHandle = { thread, alive: true, kinds: new Set() };
     thread.on("message", (response: WorkerResponse) => {
       if ("result" in response) {

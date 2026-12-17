@@ -13,3 +13,9 @@ export function formatBytes(bytes: number, t: Translate, kilobyte: 1000 | 1024 =
   if (bytes >= megabyte) return t("units.mb", { size: scaled(bytes / megabyte) });
   return t("units.kb", { size: Math.max(1, Math.round(bytes / kilobyte)) });
 }
+
+/** A reading limit, set in binary megabytes: "150 MB", "1 GB". */
+export function formatLimit(megabytes: number, t: Translate): string {
+  if (megabytes < 1024) return t("units.mb", { size: megabytes });
+  return t("units.gb", { size: Math.round((megabytes / 1024) * 10) / 10 });
+}
