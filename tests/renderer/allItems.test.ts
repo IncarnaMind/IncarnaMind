@@ -333,7 +333,13 @@ describe("All's filters and sort", () => {
     }),
   );
   const keys = (shown: AllItem[]) => shown.map((item) => item.key).sort();
-  const query: AllQuery = { filter: "all", folderIds: new Set(), kinds: new Set(), search: "" };
+  const query: AllQuery = {
+    filter: "all",
+    folderIds: new Set(),
+    kinds: new Set(),
+    tagIds: new Set(),
+    search: "",
+  };
 
   test("Added by you, Made by AI and Meetings partition every item; a Note the User created and an AI changed stays Added by you", () => {
     const addedKeys = keys(shownItems(items, { ...query, filter: "added" }));
@@ -580,6 +586,7 @@ describe("an item's Check state from core.checkStates (#4169, #4170)", () => {
       filter: "all",
       folderIds: new Set([NO_FOLDER_FILTER]),
       kinds: new Set(),
+      tagIds: new Set(),
       search: "",
     });
     expect(onlyLoose.map((each) => each.name).sort()).toEqual(["Loose", "Loose note"]);
@@ -588,6 +595,7 @@ describe("an item's Check state from core.checkStates (#4169, #4170)", () => {
       filter: "all",
       folderIds: new Set([NO_FOLDER_FILTER, "sub"]),
       kinds: new Set(),
+      tagIds: new Set(),
       search: "",
     });
     expect(looseOrSub.map((each) => each.name).sort()).toEqual(["Filed", "Loose", "Loose note"]);

@@ -36,9 +36,9 @@ export interface UndoStack {
   /** Whether Undo or Redo deletes this item it inserted: a paragraph that isn't empty it keeps. */
   deleteFilter(item: Y.Item): boolean;
   on(event: StackEvent, listener: StackListener): void;
-  on(event: "stack-cleared", listener: () => void): void;
+  on(event: "stack-cleared", listener: (cleared: { undoStackCleared: boolean }) => void): void;
   off(event: StackEvent, listener: StackListener): void;
-  off(event: "stack-cleared", listener: () => void): void;
+  off(event: "stack-cleared", listener: (cleared: { undoStackCleared: boolean }) => void): void;
 }
 
 export const undoStackOf = (editor: Editor): UndoStack | undefined =>
