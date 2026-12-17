@@ -39,7 +39,8 @@ async function setUp() {
   await client.settled();
   client.doc.destroy();
   const large = library.documentIds[0] ?? "";
-  return { env, taken, kept, away: away.id, asking, large };
+  const small = library.documentIds[2] ?? "";
+  return { env, taken, kept, away: away.id, asking, large, small };
 }
 
 /** Every file name under the conversations' folder, wherever it is. */
@@ -163,5 +164,34 @@ describe("a large Document's copy read in parts while the User types (#4392)", {
     const copy = copies.find((each) => each.isFile() && each.name === "Report-0.txt");
     if (!copy) throw new Error("The copy is not on disk");
     expect(await readFile(join(copy.parentPath, copy.name), "utf8")).toContain(NEW_TEXT);
+  });
+
+  // protects=a Document that fits one part is read with the version it is laid out for: a new version kept just after the version is looked at never reaches a copy whose path names the version before (#4392); fails_when=the copy holds the new text under the path of the version planned before
+  it("lays a small Document's copy out with the version it read", async () => {
+    const world = await setUp();
+    const { env } = world;
+    const NEW_TEXT = "The second version of a short report.";
+    let changed = false;
+    let bound: Readonly<Record<string, { documentId: string; contentHash: string }>> = {};
+    env.hooks.afterSync = (_key, bindings) => {
+      bound = bindings;
+    };
+    env.hooks.onRead = (relPath) => {
+      if (!relPath.endsWith("Report-2.txt") || changed) return;
+      changed = true;
+      changeDocumentText(env.dataDir, world.small, NEW_TEXT);
+    };
+    await env.core.typedInNote({ mindId: world.asking.id, conversationId: null });
+    expect(changed, "a new version as the copy was read").toBe(true);
+
+    const [relPath, binding] =
+      Object.entries(bound).find(([path]) => path.endsWith("Report-2.txt")) ?? [];
+    if (!relPath || !binding) throw new Error("No copy of the small Document was laid out");
+    const copies = await readdir(env.conversationsDir, { recursive: true, withFileTypes: true });
+    const copy = copies.find((each) => each.isFile() && each.name === "Report-2.txt");
+    if (!copy) throw new Error("The copy is not on disk");
+    const text = await readFile(join(copy.parentPath, copy.name), "utf8");
+    const now = (await env.core.listDocuments()).find((each) => each.id === world.small);
+    expect(text.includes(NEW_TEXT)).toBe(binding.contentHash === now?.contentHash);
   });
 });

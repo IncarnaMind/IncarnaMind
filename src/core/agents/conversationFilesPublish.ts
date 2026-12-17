@@ -14,7 +14,12 @@ import {
 } from "./conversationFilesGather";
 import { createCoreSliceYielder } from "./conversationFilesLayout";
 import { copyTextInPages } from "./conversationFilesPagedText";
-import { bindingsToRecord, type ConversationBindingsMap } from "./conversationFilesPaths";
+import {
+  bindingsToRecord,
+  bindingsWithEarlier,
+  type ConversationBindingsMap,
+  foldFileKey,
+} from "./conversationFilesPaths";
 import {
   CONVERSATION_LIBRARY_DIR,
   type ConversationFilePlan,
@@ -67,6 +72,8 @@ export interface HeldLayout {
   readonly scope: SearchScope | undefined;
   readonly usedAt: number | undefined;
   readonly bindings: ConversationBindingsMap;
+  /** Copies whose earlier version stayed on disk, by folded path: theirs is in `bindings`. */
+  readonly earlier?: ReadonlySet<string>;
 }
 
 /**
@@ -264,12 +271,10 @@ export function createConversationLayOut(
         // A clear since it was asked for may have run before anything was written, so this
         // removes what it wrote, as it does once it is no longer allowed.
         if (!isStale() && !refused()) {
-          // A copy whose earlier one stayed is that earlier version's, as its path says, till written.
-          const laid = withoutHeld(plan, synced.kept, reach);
-          const laidBindings = laid === plan ? nextBindings : bindings.next(laid.entries);
+          const laidBindings = bindingsWithEarlier(nextBindings, bindings.merged, synced.kept);
           kept.keep(conversationId, laidBindings, bindings.reserved);
           plans.set(conversationId, {
-            plan: laid,
+            plan,
             libraryDir: synced.libraryDir,
             roots,
             pairingId,
@@ -277,6 +282,11 @@ export function createConversationLayOut(
             scope,
             usedAt,
             bindings: laidBindings,
+            ...(synced.kept?.length && {
+              earlier: new Set(
+                synced.kept.map((each) => foldFileKey(`${synced.libraryDir}/${each}`)),
+              ),
+            }),
           });
           await deps.afterLayout?.(conversationId);
         }
@@ -304,23 +314,4 @@ export function createConversationLayOut(
   };
 
   return layOut;
-}
-
-/** The plan without the Documents whose copies in `held` were not replaced. */
-function withoutHeld(
-  plan: ConversationFilePlan,
-  held: readonly string[] | undefined,
-  reach: Parameters<ConversationFilePlan["narrowed"]>[1],
-): ConversationFilePlan {
-  if (!held?.length) return plan;
-  const paths = new Set(held);
-  const gone = new Set(
-    plan.entries.flatMap((each) =>
-      each.kind === "document" && paths.has(each.relPath) ? [each.documentId] : [],
-    ),
-  );
-  return plan.narrowed(
-    ({ documentId }) => documentId === undefined || !gone.has(documentId),
-    reach,
-  );
 }

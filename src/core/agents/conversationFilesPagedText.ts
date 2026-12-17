@@ -45,29 +45,29 @@ export const ANOTHER_VERSION: unique symbol = Symbol("another version");
  * `documentTextOf`, its Units read a part at a time with a yield between parts (#4392): the same
  * text, read again from the start when another version was kept meanwhile, and null when the
  * Document went, the reading was stopped, or it kept changing: then no copy of it is written.
- * Undefined when all of it fits one part, for `documentTextOf` to read it at once. Given the
- * version `planned`, a read of any other is `ANOTHER_VERSION`: a copy's path names its version.
+ * Given the version `planned`, a read of any other is `ANOTHER_VERSION`: a copy's path names its
+ * version.
  */
 export function documentTextInPages(
   source: PagedSource,
   documentId: string,
   notRead: string | undefined,
   pace: UnitsReadPace,
-): Promise<string | null | undefined>;
+): Promise<string | null>;
 export function documentTextInPages(
   source: PagedSource,
   documentId: string,
   notRead: string | undefined,
   pace: UnitsReadPace,
   planned: string,
-): Promise<string | null | undefined | typeof ANOTHER_VERSION>;
+): Promise<string | null | typeof ANOTHER_VERSION>;
 export async function documentTextInPages(
   source: PagedSource,
   documentId: string,
   notRead: string | undefined,
   pace: UnitsReadPace,
   planned?: string,
-): Promise<string | null | undefined | typeof ANOTHER_VERSION> {
+): Promise<string | null | typeof ANOTHER_VERSION> {
   for (let read = 0; read < READS_OF_A_CHANGING_DOCUMENT; read += 1) {
     let units: UnitsInPages;
     try {
@@ -79,16 +79,15 @@ export async function documentTextInPages(
     if (units.kind === "stopped") return null;
     if (units.kind === "changed") continue;
     if (planned !== undefined && units.contentHash !== planned) return ANOTHER_VERSION;
-    if (units.kind === "one part") return undefined;
     return copyTextOf(source, documentId, units.units, notRead);
   }
   return null;
 }
 
 /**
- * A copy's text a part at a time, for `syncItemsOf`: undefined where it is read at once as before,
- * because it fits one part or the source reads no Units in parts. A Document whose kept version is
- * no longer the one planned has no copy written: `anotherVersion` is told, to plan it again.
+ * A copy's text a part at a time, for `syncItemsOf`: undefined where the source reads no Units in
+ * parts, for it to be read at once as before. A Document whose kept version is no longer the one
+ * planned has no copy written: `anotherVersion` is told, to plan it again.
  */
 export async function copyTextInPages(
   source: DocumentTextSource & {

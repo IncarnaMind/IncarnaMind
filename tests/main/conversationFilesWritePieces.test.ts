@@ -93,4 +93,27 @@ describe("a large copy written a piece at a time (#4392)", () => {
     expect(sizeAtStop).toBe(Buffer.byteLength("报告".repeat(WRITE_PIECE_CHARS / 2), "utf8"));
     expect(await readdir(dir)).toEqual([]);
   });
+
+  // protects=a Stop in the turn after a large copy's last piece leaves the copy before in place, not the new one (#4392); fails_when=the new copy is put in place after the stop
+  it("leaves the copy before when stopped after the last piece", async () => {
+    const dir = await folder();
+    const absPath = join(dir, "big.txt");
+    const before = "before";
+    await writeOwnerFile(absPath, before, "k0");
+    const text = "x".repeat(2 * WRITE_PIECE_CHARS);
+    let turns = 0;
+    const written = await writeCopy(
+      { absPath, text, contentKey: "k" },
+      {
+        maybeYield: async () => {
+          turns += 1;
+        },
+        isStale: () => turns >= 2,
+      },
+    );
+    expect(written).toBeNull();
+    expect(turns).toBe(2);
+    expect(await readFile(absPath, "utf8")).toBe(before);
+    expect(await readdir(dir)).toEqual(["big.txt"]);
+  });
 });

@@ -31,28 +31,29 @@ export interface UnitsReadPace {
 
 export type UnitsInPages =
   | { kind: "read"; contentHash: string; units: UnitText[] }
-  /** All of it fits one part: not read, for one read of it as `readUnits` does. */
-  | { kind: "one part"; contentHash: string }
   /** The Document went, or another version of its text was kept, while it was read. */
   | { kind: "changed" }
   | { kind: "stopped" };
 
 const SIZES = `SELECT id, octet_length(text) AS bytes FROM document_pages
   WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`;
-/** The version kept, and the size of its text. */
-const HEAD = `SELECT content_hash AS contentHash,
-  (SELECT coalesce(sum(octet_length(text)), 0) FROM document_pages
-   WHERE document_id = documents.id AND content_hash = documents.content_hash
-   AND deleted_at IS NULL) AS bytes
-  FROM documents WHERE id = ? AND deleted_at IS NULL`;
+/** A version's Units, as `readUnits` reads them. */
+const ALL = `SELECT page, text, kind, label, anchors FROM document_pages
+  WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`;
+/** The version kept, and the size of its text in bytes and in Units. */
+const HEAD = `SELECT d.content_hash AS contentHash,
+  coalesce(sum(octet_length(p.text)), 0) AS bytes, count(p.id) AS rows
+  FROM documents d LEFT JOIN document_pages p
+  ON p.document_id = d.id AND p.content_hash = d.content_hash AND p.deleted_at IS NULL
+  WHERE d.id = ? AND d.deleted_at IS NULL GROUP BY d.id`;
 
 /**
  * A Document's current Units as `readUnits` gives them, read a part at a time with a yield
  * between parts, so a large Document never holds the main process for one long query (#4392).
- * A Document whose text fits one part is left to one read of it (`one part`). Else the Units read are those of the version kept when the reading began: its rows are listed then,
- * each part first finds that version still the Document's and reads only those rows, and the list
- * is read again at the end; any difference, or the Document gone, is `changed`, never Units of two
- * versions.
+ * A Document whose Units fit one part is read at once. Else the Units read are those of the
+ * version kept when the reading began: its rows are listed then, each part first finds that
+ * version still the Document's and reads only those rows, and the list is read again at the end;
+ * any difference, or the Document gone, is `changed`, never Units of two versions.
  */
 export async function readUnitsInPages(
   db: Database,
@@ -60,16 +61,21 @@ export async function readUnitsInPages(
   toUnit: (row: Omit<StoredUnit, "id">) => UnitText,
   pace: UnitsReadPace,
 ): Promise<UnitsInPages> {
-  const head = db.get<{ contentHash: string; bytes: number }>(HEAD, [documentId]);
-  if (!head) throw new NotFoundError({ key: "error.document.notFound" });
-  const { contentHash } = head;
   const most = pace.partBytes ?? UNITS_READ_BYTES;
   // A slice of no bytes would never move the long Unit's read on.
   if (!Number.isSafeInteger(most) || most < 1) {
     throw new RangeError(`A part of a Document's text takes at least one byte, not ${most}.`);
   }
   if (pace.stopped?.()) return { kind: "stopped" };
-  if (head.bytes <= most) return { kind: "one part", contentHash };
+  const head = db.get<{ contentHash: string; bytes: number; rows: number }>(HEAD, [documentId]);
+  if (!head) throw new NotFoundError({ key: "error.document.notFound" });
+  const { contentHash } = head;
+  if (head.bytes <= most && head.rows <= UNITS_READ_ROWS) {
+    // Read by its version, so the Units are those of the version given with them.
+    const rows = db.all<Omit<StoredUnit, "id">>(ALL, [documentId, contentHash]);
+    if (rows.length !== head.rows) return { kind: "changed" };
+    return { kind: "read", contentHash, units: rows.map(toUnit) };
+  }
   const current = () =>
     db.get<{ content_hash: string }>(
       "SELECT content_hash FROM documents WHERE id = ? AND deleted_at IS NULL",

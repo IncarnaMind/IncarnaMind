@@ -123,16 +123,30 @@ async function setup(
     }),
     async sync(key, items, renderIndex, dir, nowMs, bindings) {
       await fire("as the write starts");
-      const counted = items.map((item) => ({
-        ...item,
-        readContent: () => {
-          reads.count += 1;
-          void fire("during the write");
-          const text = item.readContent();
-          if (during.done) during.writtenAfter.push(text);
-          return text;
-        },
-      }));
+      const counted = items.map((item) => {
+        const paged = item.readContentInPages;
+        return {
+          ...item,
+          readContent: () => {
+            reads.count += 1;
+            void fire("during the write");
+            const text = item.readContent();
+            if (during.done) during.writtenAfter.push(text);
+            return text;
+          },
+          ...(paged && {
+            readContentInPages: async (pace: Parameters<typeof paged>[0]) => {
+              reads.count += 1;
+              void fire("during the write");
+              const text = await paged(pace);
+              // One the source reads at once is read with `readContent`, which counts it.
+              if (text === undefined) reads.count -= 1;
+              else if (text !== null && during.done) during.writtenAfter.push(text);
+              return text;
+            },
+          }),
+        };
+      });
       const synced = await base.sync(key, counted, renderIndex, dir, nowMs, bindings);
       await during.done;
       return synced;

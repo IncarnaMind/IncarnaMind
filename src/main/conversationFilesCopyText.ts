@@ -91,9 +91,10 @@ export async function batchToWrite(
 const HELD = new Set(["EPERM", "EBUSY", "EACCES"]);
 
 /**
- * Writes a copy; null when stopped between two pieces, "kept" when the copy before could not be
- * replaced (#4392). One of more than a piece is written beside it and put in place when whole, so
- * a program never reads part of it and a stop leaves the copy before as it was.
+ * Writes a copy; null when stopped between two pieces or before it is put in place, "kept" when
+ * the copy before could not be replaced (#4392). One of more than a piece is written beside it and
+ * put in place when whole, so a program never reads part of it and a stop leaves the copy before
+ * as it was.
  */
 export async function writeCopy(
   entry: { readonly absPath: string; readonly text: string; readonly contentKey: string },
@@ -114,6 +115,8 @@ export async function writeCopy(
     if (before && (before.isSymbolicLink() || !before.isFile())) {
       await rm(entry.absPath, { recursive: true, force: true });
     }
+    // The piece writer stops only between pieces; a stop in the turn after the last is seen here.
+    if (write.isStale()) throw new WriteStopped();
     await rename(temp, entry.absPath);
   } catch (error) {
     await rm(temp, { force: true });

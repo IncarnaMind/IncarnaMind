@@ -149,7 +149,7 @@ export async function startConversationFilesCore(
                     await pace.yieldNow();
                   },
                 });
-                // One that fits one part is read with `readContent`, which counts it.
+                // One the source reads at once is read with `readContent`, which counts it.
                 if (text !== undefined) {
                   counts.reads += 1;
                   hooks.onRead?.(item.relPath);

@@ -80,22 +80,18 @@ describe("a Document's copy read a part at a time (#4392)", () => {
         expect(whole.length).toBeGreaterThan(0);
         const bytes = textBytes(library.db, id);
         for (const partBytes of [1, 2, 3, 5, 64, 4096, undefined]) {
-          // A Document that fits one part is left to one read of it, as before.
+          // A Document that fits one part is read at once.
           const fits = bytes <= (partBytes ?? UNITS_READ_BYTES);
           const pace = paceOf(partBytes);
           const paged = await documentTextInPages(library.source, id, undefined, pace);
-          expect(paged, `${id} in parts of ${partBytes}`).toBe(fits ? undefined : whole);
+          expect(paged, `${id} in parts of ${partBytes}`).toBe(whole);
           expect(
             await documentTextInPages(library.source, id, "pages 3–4 (too large to read)", pace),
-          ).toBe(fits ? undefined : notRead);
-          if (!fits) expect(pace.yields).toBeGreaterThan(1);
+          ).toBe(notRead);
+          expect(pace.yields > 1).toBe(!fits);
           // The Units themselves, their places included, as one read gives them.
           const units = await library.documents.readUnitsInPages(id, paceOf(partBytes));
-          expect(units).toEqual(
-            fits
-              ? { kind: "one part", contentHash: library.documents.readUnits(id).contentHash }
-              : { kind: "read", ...library.documents.readUnits(id) },
-          );
+          expect(units).toEqual({ kind: "read", ...library.documents.readUnits(id) });
         }
       }
       expect(documentTextOf(library.source, transcriptId)).toContain("Ana Silva");
@@ -111,9 +107,9 @@ describe("a Document's copy read a part at a time (#4392)", () => {
       expect(fromPassages).toContain("[Not read: part of it]");
       expect(fromPassages).toContain("收入增长了");
       // No Units fits one part: its copy is read at once, from its Passages, as before.
-      expect(
-        await documentTextInPages(library.source, mixedId, "part of it", paceOf(3)),
-      ).toBeUndefined();
+      expect(await documentTextInPages(library.source, mixedId, "part of it", paceOf(3))).toBe(
+        fromPassages,
+      );
     } finally {
       library.close();
     }
@@ -272,6 +268,26 @@ describe("a Document's copy read a part at a time (#4392)", () => {
       const id = library.ids[0] ?? "";
       const count = 200_000;
       manyUnits(library.db, id, count, `\uFEFF${"x".repeat(UNITS_READ_BYTES + 10)}`);
+      const pace = paceOf(undefined);
+      const read = await library.documents.readUnitsInPages(id, pace);
+      expect(read).toEqual({ kind: "read", ...library.documents.readUnits(id) });
+      expect(pace.yields).toBeGreaterThanOrEqual(count / UNITS_READ_ROWS);
+    } finally {
+      library.close();
+    }
+  });
+  // protects=a Document of many short Units whose text together fits one part still reads a bounded number of Units at a time, not all of them in one read (#4392); fails_when=it takes the one-part shortcut by its bytes alone
+  it("reads 200,001 one-character Units a bounded number at a time", {
+    timeout: 120_000,
+  }, async () => {
+    const library = await libraryOf(async (core, sourceDir, dataDir) => [
+      ...(await buildSyntheticLibrary(core, dataDir, sourceDir, 1, 1, [2_000])).documentIds,
+    ]);
+    try {
+      const id = library.ids[0] ?? "";
+      const count = 200_000;
+      manyUnits(library.db, id, count, "x");
+      expect(textBytes(library.db, id)).toBeLessThan(UNITS_READ_BYTES);
       const pace = paceOf(undefined);
       const read = await library.documents.readUnitsInPages(id, pace);
       expect(read).toEqual({ kind: "read", ...library.documents.readUnits(id) });
