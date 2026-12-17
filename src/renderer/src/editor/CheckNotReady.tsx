@@ -215,6 +215,7 @@ export function AskedCheckLine({ mindId }: { mindId: string }) {
                   "settings-invalid",
                   "settings-unreadable",
                   "unreachable",
+                  "offline",
                 ].includes(asked.asked.problem?.problem ?? "")
               ? t("agents.asked.tryAgain")
               : t(background ? "agents.asked.checkAgain" : "agents.asked.again")

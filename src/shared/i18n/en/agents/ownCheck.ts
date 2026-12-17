@@ -54,6 +54,7 @@ export const messages = {
     "{agent} finished without marking this note. Try again, or ask it in {agent}.",
   "agents.ownCheck.problem.no-marks.item":
     "{agent} finished without marking anything. Try again, or ask it in {agent}.",
+  "agents.ownCheck.problem.offline": "{agent} couldn’t connect. Check your internet connection.",
   // A check run on Codex stopped by its watch, or ended by its service with no category (#3639).
   "agents.ownCheck.problem.outside":
     "{agent} asked to act outside this check and was stopped. Open the check in {agent}.",

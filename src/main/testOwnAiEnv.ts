@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import type { OwnAiRunner } from "../core/adapters";
 import type { OwnAiPlaces } from "./conversationsFolder";
 import { createOwnAiWhenPlaced } from "./ownAi";
@@ -59,7 +60,8 @@ export function createTestOwnAiRunner(
   runMs: number,
 ): OwnAiRunner | undefined {
   if (!hasTestOwnAiCommand(commands) && installedMs <= 0) return undefined;
-  const runner = createOwnAiWhenPlaced(ownAiPlaces, {
+  const offlineFile = process.env.INCARNAMIND_TEST_OFFLINE_FILE;
+  const placed = createOwnAiWhenPlaced(ownAiPlaces, {
     command: commands.command ?? null,
     codexCommand: commands.codexCommand ?? null,
     opencodeCommand: commands.opencodeCommand ?? null,
@@ -72,6 +74,8 @@ export function createTestOwnAiRunner(
     ...(stallMs > 0 && { stallMs, codexStallMs: stallMs }),
     ...(runMs > 0 && { runMs }),
   });
+  // A spec takes the connection away while this file exists.
+  const runner = offlineFile ? { ...placed, online: () => !existsSync(offlineFile) } : placed;
   if (installedMs <= 0) return runner;
   return {
     ...runner,
