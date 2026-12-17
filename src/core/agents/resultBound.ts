@@ -160,14 +160,20 @@ export function fitWhile<R extends object>(
 const FIRST_PAGE_WINDOW = 32;
 
 /**
- * How many of a `total`-long list to fit a page from after a `window` the page held whole (0 for
- * the first): doubling, so a page of a long list costs about what the page holds (#1741). The
- * list is cut only where more than the window lies beyond, so the whole list, which says nothing
- * of what is left, can't fit where the window's page didn't.
+ * How many of a `total`-long list a page holds, fitted by `within` from the first 32, 64, ... of
+ * them while the page holds them all: a page of a long list costs about what the page holds
+ * (#1741). The list is cut only where more than as many again lie beyond, so the whole list,
+ * which says nothing of what is left, can't fit where the window's page didn't.
  */
-export function pageWindowAfter(window: number, total: number): number {
-  const next = window === 0 ? FIRST_PAGE_WINDOW : window * 2;
-  return total <= next * 2 ? total : next;
+export function fitInWindows(total: number, within: (window: number) => number): number {
+  const after = (window: number) => {
+    const next = window === 0 ? FIRST_PAGE_WINDOW : window * 2;
+    return total <= next * 2 ? total : next;
+  };
+  for (let window = after(0); ; window = after(window)) {
+    const count = within(window);
+    if (count < window || window === total) return count;
+  }
 }
 
 /**

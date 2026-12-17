@@ -413,12 +413,12 @@ import type {
 import {
   DEFAULT_RESULT_BOUND,
   ensureResultFits,
+  fitInWindows,
   fitWhile as fitWhileBound,
   type JsonSize,
   joinedFits,
   joinedTokens,
   jsonSize,
-  pageWindowAfter,
   type ResultBound,
   resultFits as resultFitsBound,
   resultSize,
@@ -7920,17 +7920,8 @@ export function createAgentAccess(
           );
         };
         const isWorkbookDirect = hasWorkbookCells(eligible);
-        const fitting = (how: string, wrap: (page: AgentCheckTask) => object): number => {
-          const within = fittingIn(how, wrap);
-          let window = pageWindowAfter(0, eligible.length);
-          for (;;) {
-            const count = within(window);
-            if (count < window || window === eligible.length) return count;
-            window = pageWindowAfter(window, eligible.length);
-          }
-        };
-        // A page is fitted from the first `window` sentences, each window priced by what it holds
-        // (#1741).
+        const fitting = (how: string, wrap: (page: AgentCheckTask) => object): number =>
+          fitInWindows(eligible.length, fittingIn(how, wrap));
         const fittingIn = (
           how: string,
           wrap: (page: AgentCheckTask) => object,
