@@ -1,0 +1,75 @@
+/**
+ * A stopped Meeting's Transcript that couldn't be finished is tried again by the app itself (#687):
+ * a bounded number of times, spaced out, while the app is open, and once more before the
+ * Meeting's audio is due to be deleted. The deletion is never held back for it: once the audio is
+ * gone, what was left is saved as gaps, which needs no engine.
+ */
+
+import type { Database } from "../storage";
+import type { Transcripts } from "./transcript";
+
+const MINUTE = 60_000;
+/** The waits before each try after a Transcript is first seen unfinished. */
+export const TRANSCRIPT_RETRY_WAITS_MS = [MINUTE, 10 * MINUTE, 60 * MINUTE] as const;
+/** How long before its audio is due a Transcript still unfinished gets its last try. */
+export const TRANSCRIPT_LAST_TRY_MS = 60 * MINUTE;
+
+interface Retrying {
+  tries: number;
+  nextAtMs: number;
+  lastTried: boolean;
+}
+
+export function createTranscriptRetries(
+  transcripts: Pick<Transcripts, "unfinished" | "isFinishing" | "retry">,
+  db: Database,
+) {
+  /** When the Meeting's audio is due to be deleted; null when it is kept or gone. */
+  const audioDue = (meetingId: string) =>
+    db.get<{ audio_expires_at: string | null }>(
+      "SELECT audio_expires_at FROM meetings WHERE id = ?",
+      [meetingId],
+    )?.audio_expires_at;
+  const retrying = new Map<string, Retrying>();
+  /** Meetings whose audio went while their Transcript was being finished: tried at the next tick. */
+  const audioGone = new Set<string>();
+
+  return {
+    /** Runs each minute: tries again the Transcripts whose time came. */
+    tick(nowMs: number): void {
+      const unfinished = new Set(transcripts.unfinished());
+      for (const id of retrying.keys()) {
+        // A try under way keeps its count: one that fails again goes on from it.
+        if (!unfinished.has(id) && !transcripts.isFinishing(id)) retrying.delete(id);
+      }
+      for (const id of unfinished) {
+        if (audioGone.delete(id)) {
+          transcripts.retry(id);
+          continue;
+        }
+        const each = retrying.get(id);
+        if (!each) {
+          const nextAtMs = nowMs + TRANSCRIPT_RETRY_WAITS_MS[0];
+          retrying.set(id, { tries: 0, nextAtMs, lastTried: false });
+          continue;
+        }
+        const due = audioDue(id);
+        const last = !each.lastTried && !!due && Date.parse(due) - nowMs <= TRANSCRIPT_LAST_TRY_MS;
+        const spaced = each.tries < TRANSCRIPT_RETRY_WAITS_MS.length && nowMs >= each.nextAtMs;
+        if (!last && !spaced) continue;
+        if (last) each.lastTried = true;
+        else {
+          each.tries++;
+          each.nextAtMs = nowMs + (TRANSCRIPT_RETRY_WAITS_MS[each.tries] ?? 0);
+        }
+        transcripts.retry(id);
+      }
+    },
+
+    /** The Meeting's audio was deleted: a Transcript left unfinished is saved now, with its gaps. */
+    audioDeleted(meetingId: string): void {
+      if (transcripts.unfinished().includes(meetingId)) transcripts.retry(meetingId);
+      else if (transcripts.isFinishing(meetingId)) audioGone.add(meetingId);
+    },
+  };
+}

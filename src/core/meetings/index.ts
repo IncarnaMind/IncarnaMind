@@ -110,6 +110,7 @@ import {
 } from "./summaryCorrections";
 import type { TranscriptActionLine } from "./summarySources";
 import type { Transcripts } from "./transcript";
+import { createTranscriptRetries } from "./transcriptRetries";
 
 /** The longest stretch of audio read at once for playing: the player asks for the next as it goes. */
 const MAX_STRETCH_MS = 30_000;
@@ -975,9 +976,12 @@ export function createMeetings(options: MeetingsOptions) {
     deleteAudio(row.id, "discarded");
   }
 
+  const retries = transcripts && createTranscriptRetries(transcripts, db);
+
   /** Deletes audio a day past its Meeting's last stretch, in Recently deleted too. */
   function sweep(): void {
     const at = now();
+    retries?.tick(Date.parse(at));
     const due = db.all<{ id: string }>(
       `SELECT id FROM meetings
        WHERE audio_expires_at IS NOT NULL AND audio_expires_at <= ?
@@ -994,6 +998,7 @@ export function createMeetings(options: MeetingsOptions) {
         continue;
       }
       save(id, { audio_deleted_at: at, audio_expires_at: null });
+      retries?.audioDeleted(id);
     }
     changed();
   }
@@ -1799,6 +1804,7 @@ export function createMeetings(options: MeetingsOptions) {
         throw new TranslatableError({ key: "error.meeting.audioNotDeleted" }, { cause: error });
       }
       save(row.id, { audio_deleted_at: now(), audio_expires_at: null });
+      retries?.audioDeleted(row.id);
       changed();
       return toMeeting(rowOf(row.id));
     },
