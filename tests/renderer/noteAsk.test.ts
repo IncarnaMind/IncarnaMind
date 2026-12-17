@@ -409,7 +409,13 @@ describe("the input at a Note's foot (#3627)", () => {
     const turn = { id: "t5", request: "and add a title" };
     await Promise.all([sendUnsent("c1", "m1", turn), sendUnsent("c1", "m1", turn)]);
     expect(bridge.asked).toEqual([
-      { mindId: "m1", conversationId: "c1", words: "and add a title", clientId },
+      {
+        mindId: "m1",
+        conversationId: "c1",
+        words: "and add a title",
+        clientId,
+        replacingTurnId: "t5",
+      },
     ]);
   });
 
@@ -444,6 +450,7 @@ describe("the input at a Note's foot (#3627)", () => {
         words: "Write the notes from the call",
         clientId,
         purpose,
+        replacingTurnId: "t-unsent-write",
       },
     ]);
 
@@ -555,6 +562,7 @@ describe("the input at a Note's foot (#3627)", () => {
         conversationId: "c1",
         words: "Tighten this paragraph",
         clientId,
+        replacingTurnId: "t-unsent-quoted",
       },
     ]);
 
