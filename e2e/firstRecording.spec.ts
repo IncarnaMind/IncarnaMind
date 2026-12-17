@@ -200,6 +200,15 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(server.requests()).toBe(1);
       await picture(app, window, `first-recording-bar-downloading-${language}`);
 
+      // Paused while the model downloads, the line says paused, not recording (#4158).
+      await pointAndClick(window, window.getByTestId("meeting-pause"));
+      await expect(window.getByTestId("meeting-foot")).toHaveAttribute("data-status", "paused");
+      await expect(line).toHaveText(say(language, "meetings.transcript.downloadingPaused", PART));
+      await picture(app, window, `first-recording-bar-paused-downloading-${language}`);
+      await pointAndClick(window, window.getByTestId("meeting-resume"));
+      await expect(window.getByTestId("meeting-foot")).toHaveAttribute("data-status", "recording");
+      await expect(line).toHaveText(say(language, "meetings.transcript.downloading", PART));
+
       server.release();
       await firstTranscriptLine(window);
       const capture = overBar(window).getByTestId("meeting-capture-line");
