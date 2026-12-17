@@ -406,18 +406,41 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(menu.getByTestId("table.equalColumns")).toContainText(words.equalColumns);
     await expect(menu.getByTestId("table.size")).toContainText(words.tableSize);
 
+    const expectWidths = async (expected: number[]) => {
+      await expect
+        .poll(async () => {
+          const actual = await columnWidthsOf(table);
+          return Math.max(...actual.map((width, i) => Math.abs(width - at(expected, i))));
+        })
+        .toBeLessThan(3);
+    };
+    const beforeEqual = await columnWidthsOf(table);
     await pointAndClick(window, menu.getByTestId("table.equalColumns"));
     const equalW = await columnWidthsOf(table);
     expect(Math.max(...equalW) - Math.min(...equalW)).toBeLessThan(3);
+    await window.keyboard.press("ControlOrMeta+z");
+    await expectWidths(beforeEqual);
+    await window.keyboard.press("ControlOrMeta+Shift+z");
+    await expectWidths(equalW);
 
     await openTableMenu();
     await pointAndClick(window, menu.getByTestId("table.fitToPage"));
     expect((await tableBoxOf(table)).width).toBeGreaterThan(maxAllowed - 10);
+    const pageWidths = await columnWidthsOf(table);
+    await window.keyboard.press("ControlOrMeta+z");
+    await expectWidths(equalW);
+    await window.keyboard.press("ControlOrMeta+Shift+z");
+    await expectWidths(pageWidths);
 
     await openTableMenu();
     await pointAndClick(window, menu.getByTestId("table.fitToContent"));
     const fittedTotal = (await tableBoxOf(table)).width;
     expect(fittedTotal).toBeLessThan(maxAllowed - 20);
+    const fittedWidths = await columnWidthsOf(table);
+    await window.keyboard.press("ControlOrMeta+z");
+    await expectWidths(pageWidths);
+    await window.keyboard.press("ControlOrMeta+Shift+z");
+    await expectWidths(fittedWidths);
 
     // Exact size typing via keyboard in Table size… popover:
     // never covers the column or row it edits and stays inside the page area at 1,100 px and 900 px.
@@ -455,6 +478,8 @@ for (const language of ["en", "zh-CN"] as const) {
     const expectedColPx = unit === "in" ? 1.5 * 96 : (4 * 96) / 2.54;
     const targetRowInput = unit === "in" ? "0.7" : "1.8";
     const expectedRowPx = unit === "in" ? 0.7 * 96 : (1.8 * 96) / 2.54;
+    const beforeSizedWidth = await columnWidthsOf(table);
+    const beforeSizedHeight = await rowHeightOf(table, 0);
     await tablePopover.getByTestId("table-size-col-width").fill(targetColInput);
     await tablePopover.getByTestId("table-size-row-height").fill(targetRowInput);
     await checkPopoverClearOfTable();
@@ -473,6 +498,16 @@ for (const language of ["en", "zh-CN"] as const) {
       .toBeLessThan(6);
     const savedTableWidths = await columnWidthsOf(table);
     const savedRowHeight = await rowHeightOf(table, 0);
+    await window.keyboard.press("ControlOrMeta+z");
+    await expectWidths(beforeSizedWidth);
+    await expect
+      .poll(async () => Math.abs((await rowHeightOf(table, 0)) - beforeSizedHeight))
+      .toBeLessThan(3);
+    await window.keyboard.press("ControlOrMeta+Shift+z");
+    await expectWidths(savedTableWidths);
+    await expect
+      .poll(async () => Math.abs((await rowHeightOf(table, 0)) - savedRowHeight))
+      .toBeLessThan(3);
 
     // Escape and pressing back on the table itself (its virtual anchor's contextElement) dismiss Table size….
     await openTableMenu();
@@ -502,6 +537,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(picPopover).toBeVisible();
     const picTarget = unit === "in" ? "2.5" : "6";
     const expectedPicW = Math.round(unit === "in" ? 2.5 * 96 : (6 * 96) / 2.54);
+    const beforePicW = await image.evaluate((el) => el.getBoundingClientRect().width);
     await picPopover.getByTestId("picture-size-width").fill(picTarget);
     await captureLightDark(window, "picture-size-popover", language);
     await picPopover.getByTestId("picture-size-width").press("Enter");
@@ -512,6 +548,18 @@ for (const language of ["en", "zh-CN"] as const) {
     const savedPicW = await image.evaluate((el) => Number(el.getAttribute("width")));
     const savedPicH = await image.evaluate((el) => Number(el.getAttribute("height")));
     expect(savedPicW / savedPicH).toBeCloseTo(360 / 140, 1);
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect
+      .poll(async () =>
+        Math.abs((await image.evaluate((el) => el.getBoundingClientRect().width)) - beforePicW),
+      )
+      .toBeLessThan(3);
+    await window.keyboard.press("ControlOrMeta+Shift+z");
+    await expect
+      .poll(async () =>
+        Math.abs((await image.evaluate((el) => el.getBoundingClientRect().width)) - savedPicW),
+      )
+      .toBeLessThan(3);
 
     // Escape and pressing elsewhere in the Note both dismiss Picture size….
     await pointAndClick(window, image);

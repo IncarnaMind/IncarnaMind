@@ -9,6 +9,7 @@
  * Pure, with no Node or DOM imports: the editor, the core's one reader
  * (exports, Question context) and the tests share it.
  */
+
 import {
   CALCULATED_FIGURE_NODE,
   type CalculatedFigureAttributes,
@@ -29,6 +30,7 @@ import { type Figure, type FigureUnit, figureContextOf, readFigures } from "./fi
 import type { MessageKey, MessageParams } from "./i18n";
 import { holdsPeriods, isPeriod } from "./periods";
 import { readProposalAttribute, readProposalRef } from "./proposals";
+import { isRecord } from "./record";
 
 export const CHART_KINDS = ["bar", "line", "pie", "scatter"] as const;
 export type ChartKind = (typeof CHART_KINDS)[number];
@@ -115,9 +117,6 @@ export interface ChartAttributes {
   data: ChartData;
   source: ChartSource;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 

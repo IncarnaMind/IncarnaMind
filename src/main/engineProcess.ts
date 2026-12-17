@@ -21,3 +21,14 @@ export function startEngineProcess(engine: EngineProcess, args: string[]): Utili
     env: engineEnvironment(),
   });
 }
+
+export function startEngineChannel<Request, Response>(engine: EngineProcess, args: string[]) {
+  const child = startEngineProcess(engine, args);
+  return {
+    send: (request: Request) => child.postMessage(request),
+    onResponse: (listener: (response: Response) => void) =>
+      child.on("message", (response: Response) => listener(response)),
+    onExit: (listener: (code: number | null) => void) => child.on("exit", listener),
+    stop: () => child.kill(),
+  };
+}

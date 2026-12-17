@@ -1,5 +1,7 @@
 // Only numbers and names are kept, never a request's or a reply's text, and nothing is sent.
+
 import { randomUUID } from "node:crypto";
+import { messageOf } from "../../shared/errorMessage";
 import type { Logger } from "../adapters";
 import type { Database } from "../storage";
 import { type FlowTag, flowNow } from "./flows";
@@ -21,8 +23,6 @@ interface Usage {
   cachedInputTokens?: number | undefined;
   outputTokens?: number | undefined;
 }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export function createTimings(options: { db: Database; now: () => Date; log: Logger }) {
   const { db, now, log } = options;

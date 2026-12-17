@@ -9,9 +9,13 @@
  * reads as an idle unload, not a crash; the next audio starts it again.
  */
 import type { Transcriber } from "../core";
-import { createChannelTranscriber, type TranscriberResponse } from "../core/transcription/channel";
+import {
+  createChannelTranscriber,
+  type TranscriberRequest,
+  type TranscriberResponse,
+} from "../core/transcription/channel";
 import type { FakeTranscriberOptions } from "../core/transcription/fake";
-import { type EngineProcess, startEngineProcess } from "./engineProcess";
+import { type EngineProcess, startEngineChannel } from "./engineProcess";
 import transcriberProcessPath from "./transcriberProcess?modulePath";
 
 export const TRANSCRIPTION_PROCESS: EngineProcess = {
@@ -28,14 +32,7 @@ export function createUtilityProcessTranscriber(
   options: UtilityProcessTranscriberOptions = {},
 ): Transcriber {
   const args = options.fake ? ["--fake", `--fake-options=${JSON.stringify(options.fake)}`] : [];
-  return createChannelTranscriber(() => {
-    const child = startEngineProcess(TRANSCRIPTION_PROCESS, args);
-    return {
-      send: (request) => child.postMessage(request),
-      onResponse: (listener) =>
-        child.on("message", (response: TranscriberResponse) => listener(response)),
-      onExit: (listener) => child.on("exit", (code) => listener(code)),
-      stop: () => child.kill(),
-    };
-  });
+  return createChannelTranscriber(() =>
+    startEngineChannel<TranscriberRequest, TranscriberResponse>(TRANSCRIPTION_PROCESS, args),
+  );
 }

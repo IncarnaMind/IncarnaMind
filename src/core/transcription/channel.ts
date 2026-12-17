@@ -17,6 +17,7 @@
  * A stream opened with a cloud service (#141, #866) goes to it instead of the engine, from the
  * same process: OpenAI's live model needs Silero VAD, which runs here.
  */
+import { messageOf } from "../../shared/errorMessage";
 import type {
   CloudLoss,
   CloudStream,
@@ -346,7 +347,6 @@ export function serveTranscriber(
       }),
     failed: (stream: string, message: string) => port.respond({ type: "failed", stream, message }),
   };
-  const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
   function cancelIdle(): void {
     if (idle !== undefined) clearTimeout(idle);

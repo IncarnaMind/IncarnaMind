@@ -5,6 +5,10 @@ export interface RecordedConversationDir {
   readonly folder: string;
   readonly realFolder?: string;
   readonly libraryDir: string;
+  /**
+   * The most entries the file list has held, its files and the old paths it keeps, which sizes the
+   * limit it is read back with. The key stays `fileCount`: older versions drop a record without it.
+   */
   readonly fileCount: number;
   readonly totalBytes?: number;
   /** Bytes of the file list as last written, which sizes the limit it is read back with. */

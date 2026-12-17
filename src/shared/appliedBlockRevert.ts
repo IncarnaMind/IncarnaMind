@@ -3,12 +3,13 @@
  * Stored in `MIND_SETTINGS_FIELD` alongside `AppliedChangeRecord` (no content schema change),
  * using Yjs-native XML snapshots so core and renderer share one portable format.
  */
+
 import * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE, PROPOSAL_ATTRIBUTE } from "../core/api";
 import { readProposalAttribute } from "./proposals";
+import { isRecord } from "./record";
 import { stableJson } from "./stableJson";
 import {
-  isRecord,
   isXmlElementSnapshot,
   type ProposalMatch,
   populateXmlElement,

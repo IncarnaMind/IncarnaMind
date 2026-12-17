@@ -6,9 +6,11 @@
  *
  * Pure: the core, the main process and the tests share it.
  */
+
 import type { AnalysisUnavailableReason } from "./analysisUnavailable";
 import { CHART_KINDS, type ChartKind, MAX_CHART_VALUES } from "./charts";
 import type { MessageKey } from "./i18n";
+import { isRecord } from "./record";
 
 /**
  * The languages an Analysis is written in: Python, in Pyodide or in the OS sandbox, and bash in
@@ -343,9 +345,6 @@ export const endedBefore = (end: AnalysisEnd): AnalysisResult => ({
   output: noAnalysisOutput(),
   ms: 0,
 });
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const count = (value: unknown): number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;

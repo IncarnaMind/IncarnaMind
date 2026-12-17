@@ -3,7 +3,9 @@
  * User's key in a header, as each service takes it. Tests pass a socket that plays back what a
  * service sent.
  */
+
 import { WebSocket } from "undici";
+import { messageOf } from "../../../shared/errorMessage";
 import { OUT_OF_CREDIT } from "../../providers/creditWords";
 import {
   authHeaders,
@@ -47,8 +49,6 @@ export type CloudConnect = (
 const PROBE_TIMEOUT_MS = 5000;
 /** Of a refusal's body, only its start is read: enough for the service's words, never kept or logged. */
 const BODY_READ = 4096;
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * A refused handshake's answer, read in the order the chat providers' errors are: no credit (a

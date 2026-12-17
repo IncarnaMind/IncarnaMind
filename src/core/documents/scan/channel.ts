@@ -14,7 +14,7 @@ import type {
   TextRecognitionFiles,
   TextRecognizer,
 } from "../../adapters";
-import { ChannelClosedError, channelRequests } from "../../channelRequests";
+import { createModelChannel, serveModelChannel } from "../../modelChannel";
 
 export type TextRecognizerCommand =
   | { type: "load"; files: TextRecognitionFiles }
@@ -52,94 +52,46 @@ const READ_FILE_MS = 60_000;
  * stops it.
  */
 export function createChannelTextRecognizer(start: () => TextRecognizerChannel): TextRecognizer {
-  let channel: TextRecognizerChannel | undefined;
-  let loadedKey: string | undefined;
-  let loading: { key: string; done: Promise<void> } | undefined;
-  const requests = channelRequests<TextRecognizerChannel, TextRecognizerResponse>();
-
-  /** The process is done with: what it was asked fails, and the next `load` starts another. */
-  function drop(target: TextRecognizerChannel, error: Error): void {
-    requests.rejectAll(target, error);
-    if (channel !== target) return;
-    channel = undefined;
-    loadedKey = undefined;
-  }
-
-  function open(): TextRecognizerChannel {
-    const started = start();
-    started.onResponse((response) => requests.answer(response.id, response));
-    started.onExit((code) =>
-      drop(started, new Error(`The text recognition process stopped (exit code ${code}).`)),
-    );
-    return started;
-  }
-
-  function request(command: TextRecognizerCommand): Promise<TextRecognizerResponse> {
-    channel ??= open();
-    const target = channel;
-    return requests
-      .add(target, (id) => target.send({ ...command, id }))
-      .then((response) => {
-        if (response.error !== undefined) throw new Error(response.error);
-        return response;
-      });
-  }
-
+  const channel = createModelChannel<
+    TextRecognizerCommand,
+    TextRecognizerResponse,
+    TextRecognitionFiles,
+    void,
+    TextRecognizerChannel
+  >({
+    start,
+    stopped: (code) => `The text recognition process stopped (exit code ${code}).`,
+    closed: "The text recognition model was stopped.",
+    loadCommand: (files) => ({ type: "load", files }),
+    readLoad: () => {},
+  });
   return {
-    async load(files) {
-      const key = JSON.stringify(files);
-      if (channel && loadedKey === key) return;
-      if (loading?.key !== key) {
-        const done = request({ type: "load", files })
-          .then(() => {
-            loadedKey = key;
-          })
-          .finally(() => {
-            if (loading?.done === done) loading = undefined;
-          });
-        loading = { key, done };
-      }
-      await loading.done;
-    },
-
+    load: channel.load,
     async read(picture, page) {
-      if (!channel || loadedKey === undefined) {
-        throw new Error("The text recognition model isn't loaded.");
-      }
-      const { lines } = await request({ type: "read", picture, page });
+      if (!channel.isLoaded()) throw new Error("The text recognition model isn't loaded.");
+      const { lines } = await channel.request({ type: "read", picture, page });
       if (!lines) throw new Error("The text recognition process returned no lines.");
       return lines;
     },
-
     async readFile(file, page) {
-      const target = channel;
-      if (!target || loadedKey === undefined) {
+      const target = channel.current();
+      if (!target || !channel.isLoaded()) {
         throw new Error("The text recognition model isn't loaded.");
       }
       const timer = setTimeout(() => {
-        drop(target, new Error(`The picture wasn't read in ${READ_FILE_MS} ms.`));
+        channel.drop(target, new Error(`The picture wasn't read in ${READ_FILE_MS} ms.`));
         target.stop();
       }, READ_FILE_MS);
       try {
-        const { lines, size } = await request({ type: "readFile", file, page });
+        const { lines, size } = await channel.request({ type: "readFile", file, page });
         if (!lines || !size) throw new Error("The text recognition process returned no lines.");
         return { lines, ...size };
       } finally {
         clearTimeout(timer);
       }
     },
-
     close() {
-      const stopping = channel;
-      channel = undefined;
-      loadedKey = undefined;
-      loading = undefined;
-      if (!stopping) return;
-      requests.rejectAll(
-        stopping,
-        new ChannelClosedError("The text recognition model was stopped."),
-      );
-      stopping.stop();
+      channel.close()?.channel.stop();
     },
   };
 }
@@ -152,24 +104,15 @@ export interface TextRecognizerPort {
 
 /** Serves `recognizer` over `port`: one request at a time, in the order they came. */
 export function serveTextRecognizer(recognizer: TextRecognizer, port: TextRecognizerPort): void {
-  async function handle(request: TextRecognizerRequest): Promise<TextRecognizerResponse> {
-    try {
-      if (request.type === "load") {
-        await recognizer.load(request.files);
-        return { id: request.id };
-      }
-      if (request.type === "readFile") {
-        const { lines, width, height } = await recognizer.readFile(request.file, request.page);
-        return { id: request.id, lines, size: { width, height } };
-      }
-      return { id: request.id, lines: await recognizer.read(request.picture, request.page) };
-    } catch (error) {
-      return { id: request.id, error: error instanceof Error ? error.message : String(error) };
+  serveModelChannel(port, async (request): Promise<TextRecognizerResponse> => {
+    if (request.type === "load") {
+      await recognizer.load(request.files);
+      return { id: request.id };
     }
-  }
-
-  let queue = Promise.resolve();
-  port.onRequest((request) => {
-    queue = queue.then(async () => port.respond(await handle(request)));
+    if (request.type === "readFile") {
+      const { lines, width, height } = await recognizer.readFile(request.file, request.page);
+      return { id: request.id, lines, size: { width, height } };
+    }
+    return { id: request.id, lines: await recognizer.read(request.picture, request.page) };
   });
 }

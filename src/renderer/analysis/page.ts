@@ -7,19 +7,18 @@
  * to the job a Worker was given, of the shape the Worker writes and within
  * its size, is passed on.
  */
+
 import {
   ANALYSIS_BRIDGE_KEY,
   type AnalysisBridge,
   type AnalysisRequest,
   MAX_REPLY_CHARACTERS,
 } from "../../shared/analysisWindow";
+import { isRecord } from "../../shared/record";
 
 const found = (window as unknown as Partial<Record<string, AnalysisBridge>>)[ANALYSIS_BRIDGE_KEY];
 if (!found) throw new Error("The analysis window's preload didn't load.");
 const bridge: AnalysisBridge = found;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 type Started = { ok: true; worker: Worker } | { ok: false; message: string };
 

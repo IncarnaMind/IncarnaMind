@@ -9,6 +9,9 @@
  * Each piece is a string of XML in the `w:` namespace, which the part it goes
  * into declares. Dates are ISO 8601 in UTC, as `Date.toISOString` gives them.
  */
+import { escapeXmlForWord as escapeXml } from "../../shared/escaping";
+
+export { escapeXml };
 
 /** WordprocessingML's namespace (`w:`), and the relationships' (`r:`). */
 export const W_NAMESPACE = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -21,20 +24,6 @@ export const XML_DECLARATION = '<?xml version="1.0" encoding="UTF-8" standalone=
 
 // ---------------------------------------------------------------------------
 // Text
-
-/** Characters XML can't hold at all, even escaped. */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: these are the characters it removes.
-const NOT_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g;
-
-/** Text for XML, in an element or a quoted attribute: escaped, and without what XML can't hold. */
-export function escapeXml(text: string): string {
-  return text
-    .replace(NOT_XML, "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 export interface RunFormat {
   /** A character style, e.g. "Hyperlink". */

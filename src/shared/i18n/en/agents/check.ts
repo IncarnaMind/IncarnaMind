@@ -159,6 +159,8 @@ export const messages = {
     "Sentence {sentences} is no longer on this task’s latest page, so its result wasn’t kept: report it when a page gives it again.",
   "agents.check.offerTaken":
     "These sentences are being checked or have already been checked by another run: nothing needs reporting.",
+  "agents.check.quotedRemoved":
+    "The Document at {files} was removed; {index} lists the files there now, so quote the one that holds these words instead.",
   "agents.check.readSheetPartsFirst":
     "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext), then call report_check again.",
   "agents.check.reading":
@@ -173,7 +175,7 @@ export const messages = {
   "agents.check.redoUnreported.other":
     "Sentences {sentences} come first: your report gave them no result.",
   "agents.check.references":
-    "references lists paragraphs of the file’s reference list. In report_check, give references: the b of each that is an entry, a work the file cites rather than something it says. Those are left out of the check; the others come later as sentences to judge.",
+    "references lists paragraphs of the file’s reference list. In report_check, give references: the b of each that is an entry, a work the file cites rather than something it says, or part of one, or [] for none. Those are looked up as references; a sentence you are given is judged as usual, even one listed here.",
   "agents.check.replyExplainInChinese":
     "Marked with an explanation in English, and the reply is in Chinese: sentence {sentences}. Report the same task and results again to replace it, each explanation one plain sentence in Chinese; a quote, title or name can stay as its Document writes it.",
   "agents.check.replyExplainInEnglish":

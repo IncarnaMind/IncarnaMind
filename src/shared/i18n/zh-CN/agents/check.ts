@@ -152,6 +152,8 @@ export const messages = {
   "agents.check.offLatestPage.one":
     "第 {sentences} 句已不在这个任务最新的一页里，结果未保存；等之后的页面再给出它时再交回。",
   "agents.check.offerTaken": "这些句子正在由其他运行核对或已核对完成，无需再交回结果。",
+  "agents.check.quotedRemoved":
+    "{files} 对应的文档已删除；{index} 列出了现在的文件，请改从含有这段原文的文件中引用。",
   "agents.check.readSheetPartsFirst":
     "提交判断前请先读完工作簿的其余部分：请用 mindId 和 sheetsFrom: {from} 调用 check_mind_yourself（并按每个 sheetsNext 继续读取），读完后再调用 report_check。",
   "agents.check.reading": "用来核对这篇笔记的文档仍在读取中，请过一分钟再试。",
@@ -163,7 +165,7 @@ export const messages = {
   "agents.check.redoUnreported.one": "第 {sentences} 句排在最前：你交回的结果里没有这一句。",
   "agents.check.redoUnreported.other": "第 {sentences} 句排在最前：你交回的结果里没有这些句子。",
   "agents.check.references":
-    "references 列出了文件参考文献中的段落。在 report_check 中给出 references：其中每一条是参考文献条目（文件引用的作品，而不是文件自己的陈述）的 b。这些不再核对；其余的稍后作为句子交给你判断。",
+    "references 列出了文件参考文献中的段落。在 report_check 中给出 references：其中每一条是参考文献条目（文件引用的作品，而不是文件自己的陈述）或其一部分的 b，一条都不是时给 []。这些会作为参考文献查询；交给你的句子照常判断，即使它也列在这里。",
   "agents.check.replyExplainInChinese":
     "第 {sentences} 句已经标记，但说明是英文，而这条回复是中文。请用同一个 task 再交回同样的结果来替换，结论和引用不变，每条 explanation 用中文写成一句平实的话；引文、标题和名称可以照文档原文保留。",
   "agents.check.replyExplainInEnglish":

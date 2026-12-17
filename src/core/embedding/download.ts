@@ -13,12 +13,14 @@
  * that were checked, so startup only compares it and the file sizes instead of
  * hashing 135 MB again.
  */
+
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, readFileSync, statSync } from "node:fs";
 import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { messageOf } from "../../shared/errorMessage";
 import type { EmbeddingModelSource, ModelFile } from "../adapters";
 import type { EmbeddingModelError, ModelSourceId } from "../api";
 import { type ModelSources, redirectAllowedByDefault } from "./modelSources";
@@ -37,8 +39,6 @@ export class ModelDownloadError extends Error {
     super(message);
   }
 }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** A file-system error (it names a system call), as opposed to a network one. */
 const isFileSystemError = (error: unknown) =>
