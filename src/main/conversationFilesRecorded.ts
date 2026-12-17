@@ -10,7 +10,6 @@ import { removeMirroredFolder } from "./conversationFilesDirs";
 import { isStrictlyInside } from "./conversationFilesIo";
 import { laidOutRecords } from "./conversationFilesNarrow";
 import type { ConversationFilesState } from "./conversationFilesState";
-import { noticeFolderPath } from "./conversationFilesVerify";
 import { CONVERSATION_KEY, conversationOfFolder } from "./conversationsFolder";
 
 /**
@@ -92,7 +91,7 @@ export async function clearMovedFolder(
     log: deps.log,
   });
   if (outcome === "skipped") {
-    throw new UnverifiedConversationFolderError(await noticeFolderPath(folder));
+    throw new UnverifiedConversationFolderError(folder);
   }
 }
 

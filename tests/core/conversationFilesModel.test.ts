@@ -70,6 +70,15 @@ const SPLIT: Op[] = [
   { k: "ask", note: 1, prog: 0, fresh: true },
 ];
 
+/** A request sent while a layout begun on typing still writes, both of one conversation (#4392). */
+const OVERLAP: Op[] = [
+  { k: "addDoc", folder: 0, name: 0 },
+  { k: "addDoc", folder: 1, name: 4 },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "overlapLayouts", note: 0, prog: 0, doc: 0 },
+  { k: "overlapLayouts", note: 0, prog: 0, doc: 1 },
+];
+
 const count = Number(process.env.CONVERSATION_FILES_MODEL_SEQUENCES ?? 2);
 const length = Number(process.env.CONVERSATION_FILES_MODEL_LENGTH ?? 24);
 const firstSeed = Number(process.env.CONVERSATION_FILES_MODEL_SEED ?? 4338);
@@ -95,6 +104,14 @@ describe("conversation files keep exactly what the program may read (#4392)", ()
     expect(result.error).toBeNull();
     expect(result.violations).toEqual([]);
     expect(result.outcomes.get("split index")).toBe(4);
+  }, 120_000);
+
+  it("keeps each path with its Document when two layouts of a conversation overlap", async () => {
+    await buildAgentShim();
+    const result = await runSequence(OVERLAP);
+    expect(result.error).toBeNull();
+    expect(result.violations).toEqual([]);
+    expect(result.outcomes.get("overlapping layouts")).toBe(2);
   }, 120_000);
 
   it(
