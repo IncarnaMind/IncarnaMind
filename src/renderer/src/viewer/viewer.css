@@ -940,6 +940,10 @@
         inset 0 0 0 1px var(--color-rule),
         inset 0 -3px 0 var(--sheet-tab-color, transparent);
     }
+    /* A sheet hidden in the workbook, read because the User asked (#2338), recedes a step. */
+    &[data-hidden="true"]:not([aria-selected="true"]) {
+      @apply text-ink-meta;
+    }
     &:focus-visible {
       outline: 2px solid var(--color-accent);
       outline-offset: -2px;
@@ -985,6 +989,17 @@
   --min-font-size: 1;
   --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
   --min-font-size-inv: calc(1 / var(--min-font-size));
+
+  /* A page with /Rotate: pdf.js sizes the layer unturned and marks the turn for these rules. */
+  &[data-main-rotation="90"] {
+    transform: rotate(90deg) translateY(-100%);
+  }
+  &[data-main-rotation="180"] {
+    transform: rotate(180deg) translate(-100%, -100%);
+  }
+  &[data-main-rotation="270"] {
+    transform: rotate(270deg) translateX(-100%);
+  }
 
   :is(span, br) {
     color: transparent;

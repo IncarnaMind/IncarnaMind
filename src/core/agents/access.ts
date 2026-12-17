@@ -1906,6 +1906,8 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.
    * undefined for any other id. Never a Note: no Tool but a check's reads or writes it.
    */
   fileCheckTarget?(targetId: string): Mind | undefined;
+  /** Whether `targetId` is a file's check (`file:<id>`), not a Canvas's. */
+  checksAFile?(targetId: string): boolean;
   /** The pairing that handed over the file a file's check (`file:<id>`) is of; null for any other. */
   handedPairing?(targetId: string): string | null;
   /** The examples' Minds: never the User's, so no share of everything reaches one in no Folder. */
@@ -9269,6 +9271,19 @@ export function createAgentAccess(
     if (!reaches(pairing, file)) throw new NotReachedError(t("agents.problem.not-found"));
     return file;
   };
+  /**
+   * `checkTargetInScope`, and the Note or Canvas in no Folder the User pressed Check on, for that
+   * run's grant alone: its sentences go to this run, never to `read_mind` or a conversation
+   * (#4292, ADR-0013). A file stays out, as its check would send a Document never given.
+   */
+  const pressedTargetInScope = (pairing: AdmittedPairing, mindId: string): Mind => {
+    if (grant?.kind === "check" && !grant.reply && grant.mindId === mindId) {
+      const target =
+        deps.fileCheckTarget?.(mindId) ?? deps.minds().find((each) => each.id === mindId);
+      if (target?.folderId === null && !deps.checksAFile?.(mindId)) return target;
+    }
+    return checkTargetInScope(pairing, mindId);
+  };
   const noteToCheck = (pairing: AdmittedPairing, mindId: unknown): Mind => {
     if (grant?.kind === "check") {
       if (mindId !== grant.mindId) {
@@ -9278,7 +9293,7 @@ export function createAgentAccess(
         const scopeMind = mindInScope(pairing, grant.reply.scopeMindId);
         return { ...scopeMind, id: grant.mindId };
       }
-      return checkTargetInScope(pairing, grant.mindId);
+      return pressedTargetInScope(pairing, grant.mindId);
     }
     if (grant?.kind === "conversation" && mindId === grant.front.mindId) {
       return mindInScope(pairing, grant.front.mindId);
@@ -10258,13 +10273,13 @@ export function createAgentAccess(
     // read: a result resting on a Document the agent doesn't reach doesn't stand for it, so the
     // record is read again with what it reaches once it is read, and nothing told goes beyond.
     let granted = deps.admit(pairingId);
-    checkTargetInScope(granted, mindId);
+    pressedTargetInScope(granted, mindId);
     let inScope = checkReach(granted);
     let libVersion = libraryVersionOf(granted, mindId);
     let record = await deps.checkRecord(mindId, inScope, libVersion);
     for (let reads = 1; ; reads++) {
       granted = deps.admit(pairingId);
-      checkTargetInScope(granted, mindId);
+      pressedTargetInScope(granted, mindId);
       const now = checkReach(granted);
       const nowLib = libraryVersionOf(granted, mindId);
       if (
@@ -15146,6 +15161,7 @@ export function createAgentAccess(
             unconfirmed,
             unreported,
             unknown,
+            heldElsewhere = [],
             changed,
             unknownCites = [],
             changedCites = [],
@@ -15358,6 +15374,16 @@ export function createAgentAccess(
                       ? "agents.check.alreadyReported.one"
                       : "agents.check.alreadyReported",
                     { sentences: numberRuns([...landedBefore]) },
+                  ),
+                ]
+              : []),
+            ...(heldElsewhere.length > 0
+              ? [
+                  t(
+                    heldElsewhere.length === 1
+                      ? "agents.check.heldElsewhere.one"
+                      : "agents.check.heldElsewhere",
+                    { sentences: numberRuns(heldElsewhere) },
                   ),
                 ]
               : []),

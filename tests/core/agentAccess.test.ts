@@ -2799,6 +2799,57 @@ describe("a long Note's draw while what its check reaches changes (#3946)", () =
   });
 });
 
+describe("a check pressed on something in no Folder (#4292)", () => {
+  async function pressed(checksAFile: boolean) {
+    const target: Mind = {
+      id: "harbor",
+      title: "Harbor",
+      autoTitle: "",
+      kind: "note",
+      createdAt: AT,
+      updatedAt: AT,
+      folderId: null,
+    };
+    const checkTask = vi.fn(() => {
+      throw new Error("drawn");
+    });
+    const access = accessAnswering(
+      { asked: false, reason: "not-ready" },
+      {
+        minds: () => [],
+        fileCheckTarget: (id) => (id === target.id ? target : undefined),
+        checksAFile: () => checksAFile,
+        libraryLists: ({ source, documentIds, folderIds, mindIds }) =>
+          libraryLists({
+            source,
+            documents: documentIds.map((id) => ({ id, name: id, kind: "markdown", tags: [] })),
+            folders: folderIds.map((id) => ({ id, name: id, parentId: null })),
+            folderOf: new Map(),
+            tagNames: new Map(),
+            notes: mindIds.map((id) => ({ name: id, folderId: null })),
+          }),
+        checkTask,
+      },
+      { kind: "check", mindId: target.id, tools: CHECK_RUN_TOOLS, share: newCheckShare() },
+    );
+    const refused = await access.checkMindYourself({ mindId: target.id }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    return { refused, drawn: checkTask.mock.calls.length };
+  }
+
+  // protects=a check run's own grant admits a Note pressed in no Folder, never a file in none, whose check would send a Document never given; fails_when=the file is drawn for the AI
+  it("refuses a file in no Folder the AI doesn't reach, and draws a Note in none", async () => {
+    const file = await pressed(true);
+    expect(file.refused).toMatchObject({ problem: "not-found" });
+    expect(file.drawn).toBe(0);
+
+    const note = await pressed(false);
+    expect(note.drawn).toBe(1);
+  });
+});
+
 describe("an example the User asks their AI in (#3791)", () => {
   const EXAMPLE = "credit-paper";
   const askedIn = (pairingId: string): KeptRequest => ({

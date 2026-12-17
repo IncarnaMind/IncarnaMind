@@ -29,6 +29,7 @@ import {
   timeWords,
 } from "./agentWords";
 import { LaunchDetails } from "./LaunchDetails";
+import { PairingMissingLine, PairingRepairLine } from "./PairingProgramLines";
 import { ProposeChoice } from "./ProposeChoice";
 
 /** What setting this agent up just did, shown under it until the page goes. */
@@ -58,6 +59,7 @@ export function AgentPairingRow({
   isBundleClient = false,
   sealedCheckBlocked,
   broken,
+  missing,
   onRepaired,
   folders,
   justSetUp,
@@ -80,6 +82,8 @@ export function AgentPairingRow({
   sealedCheckBlocked?: "managed-settings";
   /** The program its entry starts has gone since it was connected, so it needs a Repair (#3644). */
   broken: boolean;
+  /** The program IncarnaMind starts for it isn't on this computer: where to get it, if known. */
+  missing?: string | null;
   /** Its Repair wrote the entry again. */
   onRepaired(): void;
   folders: readonly LibraryGroup[];
@@ -275,20 +279,8 @@ export function AgentPairingRow({
               })}
             </span>
           )}
-          {broken && (
-            <span data-testid="agent-pairing-repair" className="block">
-              {t("agents.pairing.repair.line", { agent: pairingInSentence(pairing, t) })}
-              <span aria-hidden="true"> · </span>
-              <button
-                type="button"
-                data-testid="agent-pairing-repair-button"
-                onClick={() => core.repairAgent(pairing.id).then(onRepaired, reportError)}
-                className="rounded-sm text-accent underline-offset-2 hover:underline"
-              >
-                {t("agents.pairing.repair")}
-              </button>
-            </span>
-          )}
+          {broken && <PairingRepairLine pairing={pairing} onRepaired={onRepaired} />}
+          {missing !== undefined && <PairingMissingLine pairing={pairing} installUrl={missing} />}
           {skillOutOfDate && (
             <span data-testid="agent-pairing-skill-old" className="block">
               {replacing ? (

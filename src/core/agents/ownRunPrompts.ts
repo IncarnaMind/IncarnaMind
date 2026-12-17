@@ -11,6 +11,8 @@ export type CheckTarget =
       kind: "note";
       targetId: string;
       scopeMindId: string;
+      /** The User pressed Check, which alone may send a Note in no Folder further (#4292). */
+      pressed?: true;
       again?: boolean;
       narrow?: SingleSentenceCheckScope;
       onReady?: (agentName: string) => boolean;
@@ -22,6 +24,15 @@ export type CheckTarget =
       conversationId: string;
       scopeMindId: string;
     };
+
+/** A Check of a Note, file or Canvas the User pressed. */
+export const pressedNote = (mindId: string, again?: boolean): CheckTarget & { kind: "note" } => ({
+  kind: "note",
+  targetId: mindId,
+  scopeMindId: mindId,
+  pressed: true,
+  ...(again && { again }),
+});
 
 export type OwnAiNoteCheckEnd =
   | { kind: "complete"; end: OwnAiCheckEnd; pairing: AgentPairing }

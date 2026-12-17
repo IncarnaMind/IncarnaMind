@@ -3,10 +3,10 @@ import {
   locateQuote,
   matchingOf,
   quoteElsewhere,
-  type RecheckDocuments,
   sharedQuoteLooks,
   windowsOf,
 } from "../../src/core/answers/citations";
+import type { RecheckDocuments } from "../../src/core/answers/recheckDocuments";
 import type { PageText } from "../../src/core/documents/passages";
 import { locationOf, quoteInUnits } from "../../src/shared/locations";
 

@@ -144,6 +144,8 @@ export const messages = {
     "IncarnaMind 没有设置自己的 AI 模型来核对。请改用 check_mind_yourself 核对这篇笔记；如需 IncarnaMind 自己核对，用户可在“设置 › AI”中设置模型。",
   "agents.check.notYourTask":
     "这次交回的结果都没有保留：task {task} 不是这次核对给你的。每句请用给出它的 task 交回（{tasks}）。",
+  "agents.check.heldElsewhere": "第 {sentences} 句正在由其他运行核对，结果由它标注，无需交回。",
+  "agents.check.heldElsewhere.one": "第 {sentences} 句正在由其他运行核对，结果由它标注，无需交回。",
   "agents.check.notYours": "只能核对这个智能体用 create_mind 写的笔记，这篇不是它写的。",
   "agents.check.nothingLeft":
     "没有要核对的句子了：这篇笔记中需要结果的句子都已经有了结果，checked 按笔记页面的计数给出这些结果。请据此回答用户。如果要自己重新核对这些句子，用 again: true 调用 check_mind_yourself，再把结果交给 report_check：只写在回复里的结论不会改变笔记上的标记。",

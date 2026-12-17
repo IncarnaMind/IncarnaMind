@@ -43,6 +43,21 @@ export function useUnitCount(document: Document | null): UnitCount | null {
 }
 
 /**
+ * Whether its hidden sheets are read, or left out and can be: never for a version whose file
+ * lists no hidden sheet, even one still set to read them (#2338).
+ */
+export const hasHiddenSheets = (
+  document: Pick<Document, "readHiddenSheets" | "unreadParts" | "properties">,
+): boolean =>
+  (document.readHiddenSheets || (document.unreadParts?.hiddenSheets.length ?? 0) > 0) &&
+  document.properties?.sheets?.hidden !== 0;
+
+/** Whether its details say it is read with its hidden sheets (#2338). */
+export const readWithHiddenSheets = (
+  document: Pick<Document, "readHiddenSheets" | "unreadParts" | "properties">,
+): boolean => document.readHiddenSheets && hasHiddenSheets(document);
+
+/**
  * The Folder a Document is filed in, or null for Not in a Folder; a Meeting's Transcript's is its
  * Note's (#2528).
  */

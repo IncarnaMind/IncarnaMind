@@ -182,6 +182,7 @@ export const messages = {
   "viewer.sheet.csv": "CSV",
   "viewer.sheet.empty": "This sheet is empty.",
   "viewer.sheet.grid": "Sheet {name}",
+  "viewer.sheet.hidden": "Hidden in the workbook",
   "viewer.sheet.picture": "Picture",
   "viewer.sheet.tabs": "Sheets",
   "viewer.sheet.truncated": "Only the first {rows} rows are read, searched and shown.",
