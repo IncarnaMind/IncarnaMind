@@ -20,8 +20,8 @@ describe("Migrations", () => {
         migrations.filter((migration) => migration.version < 194),
       );
       db.exec(`
-        INSERT INTO own_ai_conversations (id, mind_id, pairing_id, created_at, updated_at)
-          VALUES ('conversation', 'note', 'pairing', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+        INSERT INTO own_ai_conversations (id, mind_id, pairing_id, session_id, created_at, updated_at)
+          VALUES ('conversation', 'note', 'pairing', 'session', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
         INSERT INTO own_ai_turns (id, conversation_id, request, outcome, created_at, updated_at)
           VALUES ('turn', 'conversation', 'Read the Document', 'landed', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:01.000Z');
       `);
