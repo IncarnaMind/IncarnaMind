@@ -27,20 +27,25 @@ export function compositionStarted(stack: UndoStack, doc: Y.Doc): void {
 }
 
 /**
- * Ends the composition open on `stack` (#4105). Told by its own step only, the one right above the
- * top it began on: when nothing it inserted is left, the User cancelled it. Then it leaves no step
+ * Ends the composition open on `stack` (#4105), given what the input method `committed` (null when
+ * it never said). Told by its own step only, the one right above the top it began on: when it
+ * committed nothing and left none of its own words, the User cancelled it. Then it leaves no step
  * and the Redo it found, and `undoTop` gives back words it was typed over; without `undoTop` those
  * stay taken, as a kept composition's would.
  */
-export function compositionEnded(stack: UndoStack, undoTop: (() => void) | null): void {
+export function compositionEnded(
+  stack: UndoStack,
+  committed: string | null,
+  undoTop: (() => void) | null,
+): void {
   const entry = open.get(stack);
   if (!entry) return;
   const step = stack.undoStack.at(-1);
   const own = step !== undefined && step !== entry.below && stack.undoStack.at(-2) === entry.below;
-  const left = own ? leftBy(entry.doc, step) : "kept";
+  const left = own && !committed ? leftBy(entry.doc, step) : "kept";
   const cancelled = left === "nothing" || (left === "typedOver" && undoTop !== null);
   if (left === "nothing" && step) takeOutOfHistory(stack, new Set([step]));
-  else if (cancelled) undoTop?.();
+  else if (cancelled && step && undoTop) undoOnly(stack, step, undoTop);
   open.delete(stack);
   if (!cancelled) {
     for (const then of entry.ifKept) then();
@@ -49,33 +54,52 @@ export function compositionEnded(stack: UndoStack, undoTop: (() => void) | null)
   if (keptForRedo(entry.doc, entry.redo)) stack.redoStack = entry.redo;
 }
 
+/** Undoes `step` alone: one Yjs can no longer put back is dropped, never the step below it. */
+function undoOnly(stack: UndoStack, step: UndoStep, undo: () => void): void {
+  const below = stack.undoStack.slice(0, -1);
+  stack.undoStack = [step];
+  try {
+    undo();
+  } finally {
+    stack.undoStack = below;
+  }
+}
+
 /** An emptied paragraph keeps the text it was given, empty: that is nothing left. */
 const emptyText = (item: Y.Item) =>
   item.content instanceof Y.ContentType &&
   item.content.type instanceof Y.XmlText &&
   item.content.type.length === 0;
 
-/** What `step` left in the Note: words it inserted, words it took that were there, or nothing. */
+/**
+ * What `step` left in the Note: words of its own, words it took that were there, or nothing.
+ * Words it wrote again elsewhere, as joining two paragraphs moves the second's, aren't its own.
+ */
 function leftBy(doc: Y.Doc, step: UndoStep): "kept" | "typedOver" | "nothing" {
-  let left: "kept" | "typedOver" | "nothing" = "nothing";
+  const written: string[] = [];
+  let other = false;
+  const taken: string[] = [];
   doc.transact((tr) => {
     Y.iterateDeletedStructs(tr, step.insertions, (struct) => {
-      if (struct instanceof Y.Item && !struct.deleted && struct.countable && !emptyText(struct)) {
-        left = "kept";
+      if (!(struct instanceof Y.Item) || struct.deleted || !struct.countable || emptyText(struct)) {
+        return;
       }
+      if (struct.content instanceof Y.ContentString) written.push(struct.content.str);
+      else other = true;
     });
-    if (left === "kept") return;
     Y.iterateDeletedStructs(tr, step.deletions, (struct) => {
       if (
         struct instanceof Y.Item &&
         struct.countable &&
         !Y.isDeleted(step.insertions, struct.id)
       ) {
-        left = "typedOver";
+        taken.push(struct.content instanceof Y.ContentString ? struct.content.str : "");
       }
     });
   });
-  return left;
+  const words = taken.join("");
+  if (other || !written.every((each) => words.includes(each))) return "kept";
+  return taken.length > 0 ? "typedOver" : "nothing";
 }
 
 /**

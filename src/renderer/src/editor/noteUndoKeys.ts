@@ -91,6 +91,7 @@ function compositionHistoryPlugin(editor: Editor): Plugin {
   /** The history a composition began on, until its end is read once ProseMirror's last write lands. */
   let composedOn: UndoStack | null = null;
   let typedOver: Selected | null = null;
+  let committed: string | null = null;
   let ending: ReturnType<typeof setTimeout> | null = null;
   const endComposed = (closing = false) => {
     if (ending !== null) clearTimeout(ending);
@@ -102,7 +103,7 @@ function compositionHistoryPlugin(editor: Editor): Plugin {
     const shown = !closing && undoStackOf(editor) === stack;
     const selected = typedOver;
     typedOver = null;
-    compositionEnded(stack, shown ? () => undoTypedOver(editor, selected) : null);
+    compositionEnded(stack, committed, shown ? () => undoTypedOver(editor, selected) : null);
   };
 
   const clearEndTimer = () => {
@@ -168,13 +169,16 @@ function compositionHistoryPlugin(editor: Editor): Plugin {
           if (stack && doc) compositionStarted(stack, doc);
           composedOn = stack && doc ? stack : null;
           typedOver = selectedIn(editor);
+          committed = null;
           return false;
         },
-        compositionend() {
+        compositionend(_, event) {
           if (ending !== null) clearTimeout(ending);
           ending = setTimeout(endComposed, 50);
           compositionEnds.set(editor, () => endComposed());
-          justEnded = true;
+          committed = event.data;
+          // A cancelled composition has no last write for an edit made at once to join.
+          justEnded = committed !== "";
           clearEndTimer();
           endTimer = setTimeout(() => {
             endTimer = null;
@@ -182,6 +186,10 @@ function compositionHistoryPlugin(editor: Editor): Plugin {
             activeComposition = null;
             captured = false;
           }, 50);
+          return false;
+        },
+        keydown() {
+          compositionEnds.get(editor)?.();
           return false;
         },
       },

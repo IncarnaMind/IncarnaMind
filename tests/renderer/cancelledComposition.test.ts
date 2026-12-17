@@ -116,6 +116,16 @@ function dom(editor: Editor, type: "compositionstart" | "compositionend", data: 
   }
 }
 
+/** Hands the editor's plugins Backspace's press, as the view would. */
+function pressBackspace(editor: Editor): void {
+  for (const plugin of editor.state.plugins) {
+    plugin.props.handleDOMEvents?.keydown?.call(plugin, editor.view, {
+      type: "keydown",
+      key: "Backspace",
+    } as KeyboardEvent);
+  }
+}
+
 /**
  * An input method's composition as ProseMirror reads it from Chromium: its start, then each shown
  * text replacing the last (the first replacing the selection), a pause before each.
@@ -148,6 +158,8 @@ function compose(editor: Editor) {
       if (shown) show("");
       await end("");
     },
+    /** Esc once the shown text is gone already, as with its paragraph. */
+    cancelWithNothingShown: () => end(""),
     /** Esc, with nothing after it waited for. */
     cancelAtOnce() {
       if (shown) show("");
@@ -296,6 +308,39 @@ describe("typing at once after a cancelled composition", () => {
   });
 });
 
+describe("Backspace pressed at once after Esc", () => {
+  /** Types " Draft" as a step, composes after or over `words` and cancels, then presses Backspace. */
+  async function backspaceAtOnce(words: string, over: boolean) {
+    const { editor } = note(["Tide turns.", "Other."]);
+    type(editor, at(editor, "Other."), " Draft");
+    select(editor, at(editor, words, over ? 0 : words.length), at(editor, words));
+    const ime = compose(editor);
+    ime.show("c", "chao");
+    ime.cancelAtOnce();
+    pressBackspace(editor);
+    const { from: start, to: end } = editor.state.selection;
+    editor.view.dispatch(editor.state.tr.delete(start === end ? end - 1 : start, end));
+    await new Promise((done) => setTimeout(done, 60));
+    return editor;
+  }
+
+  it("is a step of its own, which Undo takes back and Redo does again", async () => {
+    const editor = await backspaceAtOnce("Tide turns.", false);
+    expect(read(editor)).toEqual(["Tide turns", "Other. Draft"]);
+    undoInNote(editor);
+    expect(read(editor)).toEqual(["Tide turns.", "Other. Draft"]);
+    redoInNote(editor);
+    expect(read(editor)).toEqual(["Tide turns", "Other. Draft"]);
+  });
+
+  it("over the words given back takes them alone, which Undo puts back", async () => {
+    const editor = await backspaceAtOnce("Tide", true);
+    expect(read(editor)).toEqual([" turns.", "Other. Draft"]);
+    undoInNote(editor);
+    expect(read(editor)).toEqual(["Tide turns.", "Other. Draft"]);
+  });
+});
+
 describe("a change from another window in the same paragraph", () => {
   it("stays through a cancelled composition, which leaves no step and keeps Redo", async () => {
     const { editor, other } = note(["Tide turns.", "Other."]);
@@ -365,6 +410,53 @@ describe("a composition over selected words", () => {
     expect(read(editor)).toEqual(["潮 turns.", "Other."]);
     undoInNote(editor);
     expect(read(editor)).toEqual(["Tide turns.", "Other."]);
+  });
+
+  it("kept with letters that were among them keeps those letters", async () => {
+    const { editor } = note(["Tide turns.", "Other."]);
+    select(editor, at(editor, "Tide", 0), at(editor, "Tide"));
+    const ime = compose(editor);
+    ime.show("ti");
+    await ime.keep("T");
+    expect(read(editor)).toEqual(["T turns.", "Other."]);
+  });
+});
+
+describe("a composition over selected words in a paragraph another window deletes", () => {
+  it("cancelled leaves this window's earlier step, with its Undo and Redo", async () => {
+    const { editor, other } = note(["Tide turns.", "Other."]);
+    type(editor, at(editor, "Other."), " Keep my work");
+    select(editor, at(editor, "Tide", 0), at(editor, "Tide"));
+    const ime = compose(editor);
+    ime.show("c", "chao");
+    other.commands.deleteRange({
+      from: at(other, "chao turns.", 0) - 1,
+      to: at(other, "chao turns.") + 1,
+    });
+    await ime.cancelWithNothingShown();
+    expect(read(editor)).toEqual(["Other. Keep my work"]);
+    expect(read(other)).toEqual(["Other. Keep my work"]);
+    undoInNote(editor);
+    expect(read(other)).toEqual(["Other."]);
+    redoInNote(editor);
+    expect(read(other)).toEqual(["Other. Keep my work"]);
+  });
+});
+
+describe("a composition over words selected across two paragraphs", () => {
+  it("cancelled gives back the words and the paragraph break, still selected", async () => {
+    const { editor, other } = note(["One Tide", "Other turns."]);
+    const from = at(editor, "Tide", 0);
+    const to = at(editor, "Other");
+    select(editor, from, to);
+    const was = steps(editor);
+    const ime = compose(editor);
+    ime.show("c", "chao");
+    await ime.cancel();
+    expect(read(editor)).toEqual(["One Tide", "Other turns."]);
+    expect(read(other)).toEqual(["One Tide", "Other turns."]);
+    expect(steps(editor)).toEqual(was);
+    expect([editor.state.selection.from, editor.state.selection.to]).toEqual([from, to]);
   });
 });
 

@@ -84,6 +84,33 @@ async function composeThenKeep(window: Page, shown: string, kept: string): Promi
   }
 }
 
+/** Selects from the start of `from` to the end of `to`, in other paragraphs; gives where. */
+const selectAcross = (window: Page, from: string, to: string) =>
+  editorOf(window).evaluate(
+    (dom, words) => {
+      const editor = (dom as unknown as { editor: Editor }).editor;
+      const place = (find: string, end: boolean) => {
+        let found = -1;
+        editor.state.doc.descendants((node, pos) => {
+          const index = node.isTextblock ? node.textContent.indexOf(find) : -1;
+          if (found < 0 && index >= 0) found = pos + 1 + index + (end ? find.length : 0);
+          return found < 0;
+        });
+        return found;
+      };
+      const where = [place(words.from, false), place(words.to, true)];
+      editor.commands.setTextSelection({ from: where[0] ?? 0, to: where[1] ?? 0 });
+      return where;
+    },
+    { from, to },
+  );
+
+const selectionOf = (window: Page) =>
+  editorOf(window).evaluate((dom) => {
+    const { selection } = (dom as unknown as { editor: Editor }).editor.state;
+    return [selection.from, selection.to];
+  });
+
 const selectedText = (window: Page) => window.evaluate(() => globalThis.getSelection()?.toString());
 
 /** Puts the caret at the end of `line`. */
@@ -149,6 +176,26 @@ test("a cancelled composition leaves the Note, its Undo and Redo, and words type
     await expect.soft(lines(window)).toHaveText(["Tide turns. Draft", "Other. Theirs."]);
     await undoKey(window);
     await expect.soft(lines(window)).toHaveText(["Tide turns.", "Other. Theirs."]);
+
+    // Backspace pressed at once after Esc is a step of its own.
+    await caretAtEnd(window, first);
+    await composeThenCancel(window, ["c", "chao"]);
+    await window.keyboard.press("Backspace");
+    await expect.soft(first).toHaveText("Tide turns");
+    await undoKey(window);
+    await expect.soft(first).toHaveText("Tide turns.");
+    await redoKey(window);
+    await expect.soft(first).toHaveText("Tide turns");
+    await undoKey(window);
+    await expect.soft(first).toHaveText("Tide turns.");
+
+    // Over words selected across two paragraphs, the words and the break come back selected.
+    const across = await selectAcross(window, "turns.", "Other");
+    await composeThenCancel(window, ["c", "chao"]);
+    for (const page of [window, other]) {
+      await expect.soft(lines(page)).toHaveText(["Tide turns.", "Other. Theirs."]);
+    }
+    expect.soft(await selectionOf(window)).toEqual(across);
   } finally {
     await app.close();
   }
