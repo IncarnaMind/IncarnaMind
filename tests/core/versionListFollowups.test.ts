@@ -3,11 +3,11 @@ import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import * as citations from "../../src/core/answers/citedVersions";
-import type { NoteTurnEvent } from "../../src/core/api";
+import { MIND_SETTINGS_FIELD, type NoteTurnEvent } from "../../src/core/api";
 import { hashBytes } from "../../src/core/documents/files";
+import * as proposalMerge from "../../src/core/proposals/merge";
 import { openDatabase } from "../../src/core/storage";
 import * as mindQueries from "../../src/core/versions/mindQueries";
-import * as proposalMerge from "../../src/core/proposals/merge";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { createTempDataFolder, startCore, tickingClock } from "../helpers/core";
@@ -365,7 +365,7 @@ describe("version-list follow-ups", () => {
     decodes.mockRestore();
   }, 30_000);
 
-  test("an AI turn leaves an unchanged autosave alone and keeps the changed state without an extra checkpoint", async () => {
+  test("an AI turn keeps the pre-change autosave for good without an extra checkpoint", async () => {
     let now = Date.parse("2026-10-06T09:00:00.000Z");
     let change = false;
     const ownAi: OwnAiRunner = {
@@ -431,6 +431,7 @@ describe("version-list follow-ups", () => {
         "Original text has fifteen words and makes the boat leave early in the morning for the harbour.",
       ),
     ]);
+    client.doc.getMap("fixtureMetadata").set("value", { first: 1, second: 2 });
     await client.settled();
     const autosave = await core.saveCheckpoint(mind.id, "idle");
     const ends: NoteTurnEvent[] = [];
@@ -461,19 +462,29 @@ describe("version-list follow-ups", () => {
     expect((await core.listCheckpoints(mind.id)).checkpoints.map((v) => v.id)).toEqual([
       autosave.id,
     ]);
+    client.doc.getMap(MIND_SETTINGS_FIELD).set("model", "fixture-model");
+    client.doc.getMap("fixtureMetadata").set("value", { second: 2, first: 1 });
+    await client.settled();
+    const changed: string[] = [];
+    core.on("checkpoints.changed", (event) => changed.push(event.mindId));
     const decoded = vi.spyOn(proposalMerge, "docOf");
     await core.applyAskedChanges({
       answerId: completed.turnId,
       mindId: mind.id,
       requests: completed.applied.map((each) => each.request),
     });
-    console.info("Documents decoded during accept:", decoded.mock.calls.length);
+    expect(decoded).toHaveBeenCalledTimes(2);
     decoded.mockRestore();
+    expect(changed).toContain(mind.id);
     await client.settled();
     expect(readMind(client).textContent).toContain("leave late");
     expect((await core.listCheckpoints(mind.id)).checkpoints.map((v) => v.id)).toEqual([
       autosave.id,
     ]);
+    expect((await core.listCheckpoints(mind.id)).checkpoints[0]).toMatchObject({
+      id: autosave.id,
+      reason: "accept",
+    });
     versions = await core.listVersions({ kind: "mind", id: mind.id });
     expect(versions.versions[0]?.actor.kind).toBe("ai");
     expect(versions.versions.find((v) => v.id === autosave.id)?.actor.kind).toBe("user");
