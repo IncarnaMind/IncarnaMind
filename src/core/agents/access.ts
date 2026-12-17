@@ -405,9 +405,9 @@ import { createReportFileQuoteResolver, parseReportFileQuote } from "./reportFil
 import { refreshQuotedLiveTranscripts } from "./reportFileQuoteLive";
 import {
   type ChangedCite,
-  changedCiteLines,
   createMovedFiles,
-  goneDocumentsKey,
+  noDocumentsRefusal,
+  reportCiteLines,
 } from "./reportMovedFiles";
 import type {
   AgentRequests,
@@ -5197,20 +5197,12 @@ export function createAgentAccess(
   const citeLines = (
     changed: readonly ({ n: number } & ChangedCite)[],
     unknown: readonly number[],
-  ): string[] => [
-    ...changedCiteLines(changed, {
+  ) =>
+    reportCiteLines(changed, unknown, {
       t,
       units: (items) => unitsOf(items, deps.language()),
       names: namesSaid,
-    }),
-    ...(unknown.length > 0
-      ? [
-          t(unknown.length === 1 ? "agents.check.unknownCites.one" : "agents.check.unknownCites", {
-            sentences: unitsOf(unknown.map(String), deps.language()),
-          }),
-        ]
-      : []),
-  ];
+    });
 
   /** What a part of a plan says to a call whose `cited` is not the plan's (#3970). */
   const handlesSaid = (cited: boolean) =>
@@ -9216,25 +9208,17 @@ export function createAgentAccess(
     return run;
   };
 
-  /** Nothing to check a Note against: deleted/walled chosen Documents, empty Folder, or none at all. */
-  const noDocuments = (mind: Mind, pairing: AdmittedPairing) => {
-    const omitted = omittedChosenNotices(deps.chosenScopeOmitted?.(mind.id), t, true);
-    const gone =
-      grant?.kind === "conversation" &&
-      goneDocumentsKey(grant.documentsLaidOut, deps.liveDocuments, () => checkReach(pairing));
-    return new AgentRefusedError(
-      "invalid",
-      omitted.length > 0
-        ? omitted.join(" ")
-        : gone
-          ? t(gone.key, { documents: namesSaid(gone.names) })
-          : t(
-              mind.folderId === null
-                ? "agents.check.noDocuments.unfiled"
-                : "agents.check.noDocuments",
-            ),
+  const noDocuments = (mind: Mind, pairing: AdmittedPairing) =>
+    noDocumentsRefusal(
+      mind,
+      { t, names: namesSaid },
+      {
+        omitted: deps.chosenScopeOmitted?.(mind.id),
+        documentsLaidOut: (grant?.kind === "conversation" && grant.documentsLaidOut) || null,
+        liveDocuments: deps.liveDocuments,
+        reach: () => checkReach(deps.reachOf(pairing.id)),
+      },
     );
-  };
   /** The Documents are there, only not read yet (#3906): the agent may try again in a while. */
   const stillReading = () => new AgentRefusedError("invalid", t("agents.check.reading"));
 
@@ -14895,7 +14879,7 @@ export function createAgentAccess(
             (grant?.kind === "conversation" && grant.layOutAgain) || null,
             {
               live: (id) => deps.liveDocuments().some((each) => each.id === id),
-              reached: () => checkReach(pairing),
+              reached: () => checkReach(deps.reachOf(pairing.id)),
             },
           );
           const resolveFileQuote =

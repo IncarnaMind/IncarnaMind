@@ -1,4 +1,9 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n";
+import {
+  type OmittedChosenDocuments,
+  omittedChosenNotices,
+} from "../answers/checks/chosenScopeReach";
+import { AgentRefusedError } from "./refusals";
 import type { ReportCiteOutcome } from "./reportCiteOutcome";
 
 /**
@@ -69,6 +74,25 @@ export function changedCiteLines(
   ];
 }
 
+/** A report's lines for sentences whose Citations changed, went, or aren't known. */
+export function reportCiteLines(
+  changed: readonly ({ n: number } & ChangedCite)[],
+  unknown: readonly number[],
+  say: CiteSay,
+): string[] {
+  return [
+    ...changedCiteLines(changed, say),
+    ...(unknown.length > 0
+      ? [
+          say.t(
+            unknown.length === 1 ? "agents.check.unknownCites.one" : "agents.check.unknownCites",
+            { sentences: say.units(unknown.map(String)) },
+          ),
+        ]
+      : []),
+  ];
+}
+
 /**
  * One report's file quotes that met a newer version of their Document than the AI read. A Note's
  * conversation can read a Document only as a file, so each such Document is laid out again, once
@@ -116,13 +140,15 @@ export function createMovedFiles(
         ids.flatMap((id) => (gone.get(id) === state ? [moved.get(id) ?? ""] : []));
       const deleted = namesOf("deleted");
       const unshared = namesOf("unshared");
-      const wentNames = new Set([...deleted, ...unshared]);
+      // By id: two Documents can share a name, and one may go while the other is still read.
+      const tracked = new Set(ids.map((id) => moved.get(id) ?? ""));
+      const kept = ids.flatMap((id) => (gone.has(id) ? [] : [moved.get(id) ?? ""]));
       const laidOut = ids.flatMap((id) => {
         const file = gone.has(id) ? undefined : files.get(id);
         return file === undefined ? [] : [file];
       });
       return {
-        documents: documents.filter((each) => !wentNames.has(each)),
+        documents: [...new Set([...documents.filter((each) => !tracked.has(each)), ...kept])],
         ...(laidOut.length > 0 && { files: laidOut }),
         ...(deleted.length > 0 && { deleted }),
         ...(unshared.length > 0 && { unshared }),
@@ -152,4 +178,33 @@ export function goneDocumentsKey(
   return unshared.length > 0
     ? { key: "agents.check.documentsUnshared", names: unshared.map((each) => each.name) }
     : null;
+}
+
+/** Nothing to check a Note against: deleted/walled chosen Documents, empty Folder, or none at all. */
+export function noDocumentsRefusal(
+  mind: { folderId: string | null },
+  say: Pick<CiteSay, "t" | "names">,
+  from: {
+    omitted: OmittedChosenDocuments | undefined;
+    documentsLaidOut: (() => readonly { documentId: string; name: string }[]) | null;
+    liveDocuments: () => readonly { id: string }[];
+    reach: () => ReadonlySet<string>;
+  },
+): AgentRefusedError {
+  const omitted = omittedChosenNotices(from.omitted, say.t, true);
+  const gone =
+    from.documentsLaidOut !== null &&
+    goneDocumentsKey(from.documentsLaidOut, from.liveDocuments, from.reach);
+  return new AgentRefusedError(
+    "invalid",
+    omitted.length > 0
+      ? omitted.join(" ")
+      : gone
+        ? say.t(gone.key, { documents: say.names(gone.names) })
+        : say.t(
+            mind.folderId === null
+              ? "agents.check.noDocuments.unfiled"
+              : "agents.check.noDocuments",
+          ),
+  );
 }

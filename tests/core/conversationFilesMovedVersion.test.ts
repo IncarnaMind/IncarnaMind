@@ -150,10 +150,13 @@ async function setup(
   const folder = inFolder
     ? await core.createLibraryGroup({ name: "Harbour", description: "" })
     : null;
+  const second = inFolder
+    ? await core.createLibraryGroup({ name: "Shore", description: "" })
+    : null;
   const { pairing } = await core.connectAgent({
     name: "Agent",
     client: "claude-code",
-    folderIds: [folder?.id ?? ALL_SHARED_ID],
+    folderIds: folder && second ? [folder.id, second.id] : [ALL_SHARED_ID],
     propose: true,
   });
   return {
@@ -165,6 +168,7 @@ async function setup(
     conversationsDir,
     pairingId: pairing.id,
     folderId: folder?.id ?? null,
+    secondFolderId: second?.id ?? null,
   };
 }
 
@@ -376,7 +380,7 @@ const MOMENTS: readonly Moment[] = ["before the plan", "as the write starts", "d
 describe("a changed Document that leaves reach while the Check lays it out again (#4392)", () => {
   // protects=a Document unshared or deleted while a report lays the conversation's files out again is not named as a file to read, says why it can't be checked, and leaves no copy once the reach watcher has passed; a Document still shared is still named and confirmed (#4392); fails_when=the report names the path of a copy the program may no longer read, or fails with a general error, or says the Note has no Documents yet
   it.each(
-    (["unshared", "deleted"] as const).flatMap((how) =>
+    (["unshared", "deleted", "its Folder unshared from the program"] as const).flatMap((how) =>
       MOMENTS.flatMap((moment) => [false, true].map((otherStays) => ({ how, moment, otherStays }))),
     ),
   )(
@@ -391,6 +395,7 @@ describe("a changed Document that leaves reach while the Check lays it out again
         reports: [] as Reported[],
         paths: { tides: "", ledger: "" },
         ns: { tides: 0, ledger: 0 },
+        refused: "",
       };
       const env = await setup(async (agent, request, folder) => {
         if (!core) throw new Error("No core");
@@ -413,7 +418,9 @@ describe("a changed Document that leaves reach while the Check lays it out again
         env.during.change = () =>
           how === "deleted"
             ? ready.deleteDocument(ids.tides)
-            : ready.assignDocumentGroup(ids.tides, null);
+            : how === "unshared"
+              ? ready.assignDocumentGroup(ids.tides, null)
+              : ready.updateAgent(env.pairingId, { folderIds: [env.folderId ?? ""] });
         const report = async (taskId: string) =>
           structured<Reported>(
             await agent.callTool({
@@ -438,7 +445,14 @@ describe("a changed Document that leaves reach while the Check lays it out again
           );
         const moved = await report(task.task);
         seen.reports.push(moved);
-        if (otherStays) seen.reports.push(await report(moved.task ?? task.task));
+        if (otherStays && how === "its Folder unshared from the program") {
+          // Its Search scope now reaches past what the program may read: the Check stops there.
+          const raw = (await agent.callTool({
+            name: "report_check",
+            arguments: { mindId, task: moved.task ?? task.task, results: [] },
+          })) as { isError?: boolean; content?: { text?: string }[] };
+          seen.refused = raw.isError ? (raw.content?.[0]?.text ?? "") : "";
+        } else if (otherStays) seen.reports.push(await report(moved.task ?? task.task));
         return { kind: "finished", reply: "Checked." };
       }, true);
       core = env.core;
@@ -447,9 +461,24 @@ describe("a changed Document that leaves reach while the Check lays it out again
         if (!tides || !ledger || !env.folderId) throw new Error("No Documents");
         ids.tides = tides.id;
         ids.ledger = ledger.id;
-        for (const id of [tides.id, ledger.id])
-          await env.core.assignDocumentGroup(id, env.folderId);
-        const mind = await env.core.createMind({ title: "Harbour", folderId: env.folderId });
+        await env.core.assignDocumentGroup(ledger.id, env.folderId);
+        // Taken from the program by its sharing settings, the cited Document sits in its own Folder.
+        await env.core.assignDocumentGroup(
+          tides.id,
+          how === "its Folder unshared from the program" ? env.secondFolderId : env.folderId,
+        );
+        // Its Search scope holds both shared Folders, so the cited Document can sit in the second.
+        const mind = await env.core.createMind({
+          title: "Harbour",
+          folderId: env.folderId,
+          ...(how === "its Folder unshared from the program" && {
+            scope: {
+              folderIds: [env.folderId, env.secondFolderId ?? ""],
+              tagIds: [],
+              documentIds: [],
+            },
+          }),
+        });
         const client = await connectToMind(env.core, mind.id);
         writeMind(client, [note(TIDES), note(LEDGER)]);
         await client.settled();
@@ -477,8 +506,12 @@ describe("a changed Document that leaves reach while the Check lays it out again
         }
         if (otherStays) {
           expect(moved?.next ?? "").toContain(seen.paths.ledger);
-          expect(again?.marked).toBe(2);
-          expect(again?.unconfirmed ?? []).not.toContain(seen.ns.ledger);
+          if (how === "its Folder unshared from the program") {
+            expect(seen.refused).toContain("outside the Folders shared with this agent");
+          } else {
+            expect(again?.marked).toBe(2);
+            expect(again?.unconfirmed ?? []).not.toContain(seen.ns.ledger);
+          }
         }
         await expect
           .poll(async () =>
@@ -492,6 +525,91 @@ describe("a changed Document that leaves reach while the Check lays it out again
       }
     },
   );
+});
+
+describe("two changed Documents of one name, one taken away while the Check lays them out (#4392)", () => {
+  // protects=when one sentence cites two changed Documents that share a name and one is unshared as the report's layout writes, the report still names the other's file to read again (#4392); fails_when=the Documents are told apart by name, so the one still shared is dropped with the one that went and its file is never named
+  it("names the file of the one still shared", async () => {
+    const first = await createSourceFolder();
+    const second = await createSourceFolder();
+    const goingPath = await writeSourceFile(first, "Tides.md", FIRST);
+    const stayingPath = await writeSourceFile(
+      second,
+      "Tides.md",
+      `${TIDES}\n\nThe pier is long.\n`,
+    );
+    const ids = { going: "", staying: "" };
+    let core: Core | null = null;
+    const seen = { going: "", staying: "", next: "" };
+    const env = await setup(async (agent, request, folder) => {
+      if (!core) throw new Error("No core");
+      const ready = core;
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const index = await readFile(join(folder, CONVERSATION_INDEX_REL), "utf8");
+      for (const [, path = ""] of index.matchAll(/^- (library\/[^|]*Tides[^|]*\.txt) \|/gm)) {
+        const text = await readFile(join(folder, path.trim()), "utf8");
+        if (text.includes("opens at dawn")) seen.going = path.trim();
+        else seen.staying = path.trim();
+      }
+      const task = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+        await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+      );
+      const target = task.sentences[0];
+      if (!target) throw new Error("No sentence");
+      await editDocument(ready, goingPath, ids.going, EDITED);
+      await editDocument(ready, stayingPath, ids.staying, `${TIDES}\n\nThe pier is now short.\n`);
+      env.during.moment = "as the write starts";
+      env.during.change = () => ready.assignDocumentGroup(ids.going, null);
+      const moved = structured<Reported>(
+        await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: task.task,
+            results: [
+              {
+                n: target.n,
+                verdict: "supported",
+                cites: [
+                  { file: seen.going, quote: TIDES },
+                  { file: seen.staying, quote: TIDES },
+                ],
+              },
+            ],
+          },
+        }),
+      );
+      seen.next = moved.next ?? "";
+      return { kind: "finished", reply: "Checked." };
+    }, true);
+    core = env.core;
+    try {
+      const [going, staying] = await addAndProcess(env.core, [goingPath, stayingPath]);
+      if (!going || !staying || !env.folderId) throw new Error("No Documents");
+      ids.going = going.id;
+      ids.staying = staying.id;
+      for (const id of [going.id, staying.id]) await env.core.assignDocumentGroup(id, env.folderId);
+      const mind = await env.core.createMind({ title: "Harbour", folderId: env.folderId });
+      const client = await connectToMind(env.core, mind.id);
+      writeMind(client, [note(TIDES)]);
+      await client.settled();
+      client.doc.destroy();
+      const start = await env.core.askInNote({
+        mindId: mind.id,
+        pairingId: env.pairingId,
+        words: "Check the Note.",
+      });
+      expect((await turnEnded(env.core, start, env.events)).state).toBe("landed");
+
+      expect(seen.going).not.toBe("");
+      expect(seen.staying).not.toBe("");
+      expect(seen.next).toContain(seen.staying);
+      expect(seen.next).not.toContain(seen.going);
+      expect(seen.next).toContain("No longer shared with you: “Tides”.");
+    } finally {
+      await env.core.close();
+    }
+  });
 });
 
 describe("a changed Document among 2,000, on the conversation-files path (#4392)", () => {
