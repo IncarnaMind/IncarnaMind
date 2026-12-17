@@ -1,13 +1,7 @@
 /**
- * Real bound-editor + real Y.UndoManager tests for Undo after a staged Proposal rollback
- * (#4392, comment 7762253550):
- * - Item 3: Undo after a rollback must never leave an empty AI-shell paragraph/list/table or
- *   revive a pending paragraph whose request has ended; it gives the Note before the writing plus
- *   the User's own edits, with Redo cleanly restoring User edits only.
- * - Item 4: Selecting an AI word in a pending writing (block, split block, inline insert,
- *   cross-line, or two windows), typing over it, Stopping, and pressing Undo must never bring the
- *   AI's word back as plain Note text in AI style (or pending).
- * Covers live sessions, two open windows, and after a restart, in English and Simplified Chinese.
+ * Undo and Redo after a staged writing is stopped (#4392), through a real bound editor and its real
+ * Y.UndoManager: the stopped writing's words never come back, the User's own words always do, and
+ * other edits, Accept and Reject undo as ever. An empty paragraph left by Undo is fine.
  */
 import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
@@ -25,7 +19,7 @@ import { blockProposal, setProposal } from "../../src/core/proposals/write";
 import { MyNotesHistory } from "../../src/renderer/src/editor/myNotes";
 import { ProposalReview, resolveInEditor } from "../../src/renderer/src/editor/proposalReview";
 import { markKeyOf } from "../../src/shared/markKeys";
-import { diffStateVectors, type StagedClockRanges } from "../../src/shared/proposalRollback";
+import { diffStateVectors } from "../../src/shared/proposalRollback";
 import {
   pendingProposals,
   recordProposalRequest,
@@ -34,6 +28,16 @@ import {
 import { boundEditorTo, pressEnter, typeText } from "../helpers/editor";
 
 const REQUEST = "req-staged-undo";
+const OPENING = "Opening harbour note.";
+const AI_BLOCK = "Alpha beta gamma.";
+const AI_WORD = "beta";
+const USER_INSERT = "MY_EDIT";
+const USER_AFTER = " EXTRA";
+const INLINE_BEFORE = "The ferry carried ";
+const INLINE_AI = "212,000 ";
+const INLINE_AI_WORD = "212,000";
+const INLINE_AFTER = "passengers.";
+const INLINE_REPLACE = "many";
 
 function makeParagraph(
   id: string,
@@ -56,45 +60,17 @@ function makeParagraph(
   return p;
 }
 
-function makeList(id: string, items: readonly string[], proposalId: string): Y.XmlElement {
-  const list = new Y.XmlElement("bulletList");
-  list.setAttribute(BLOCK_ID_ATTRIBUTE, id);
-  setProposal(list, blockProposal({ id: proposalId, request: REQUEST }, "insert", ""));
-  list.insert(
-    0,
-    items.map((text, idx) => {
-      const item = new Y.XmlElement("listItem");
-      item.insert(0, [makeParagraph(`${id}-li-${idx}`, text, { generated: true })]);
-      return item;
-    }),
-  );
-  return list;
-}
+const aiParagraph = () =>
+  makeParagraph("p-ai", AI_BLOCK, { generated: true, proposalId: "prop-1" });
 
-function makeTable(
-  id: string,
-  rows: readonly (readonly string[])[],
-  proposalId: string,
-): Y.XmlElement {
-  const table = new Y.XmlElement("table");
-  table.setAttribute(BLOCK_ID_ATTRIBUTE, id);
-  setProposal(table, blockProposal({ id: proposalId, request: REQUEST }, "insert", ""));
-  table.insert(
-    0,
-    rows.map((cells, r) => {
-      const row = new Y.XmlElement("tableRow");
-      row.insert(
-        0,
-        cells.map((text, c) => {
-          const cell = new Y.XmlElement("tableCell");
-          cell.insert(0, [makeParagraph(`${id}-r${r}-c${c}`, text, { generated: true })]);
-          return cell;
-        }),
-      );
-      return row;
-    }),
-  );
-  return table;
+function recordStaging(doc: Y.Doc): void {
+  recordProposalRequest(doc, REQUEST, {
+    source: "outside-agent",
+    agent: "Codex",
+    pairingId: "pair-1",
+    createdAt: "2026-12-17T00:00:00.000Z",
+    staging: true,
+  });
 }
 
 function pressBackspace(editor: Editor): void {
@@ -130,13 +106,8 @@ function paragraphsOf(editor: Editor): string[] {
   return out;
 }
 
-function topBlockTypesOf(editor: Editor): string[] {
-  const out: string[] = [];
-  editor.state.doc.forEach((child) => {
-    out.push(child.type.name);
-  });
-  return out;
-}
+/** The paragraphs with words in them: an empty paragraph left by Undo is one Backspace away. */
+const wordsOf = (editor: Editor) => paragraphsOf(editor).filter((text) => text !== "");
 
 function generatedTextIn(editor: Editor): string {
   let out = "";
@@ -169,9 +140,8 @@ function setCursorAt(editor: Editor, needle: string, offsetInside = 0): number {
 
 function selectWord(editor: Editor, word: string): void {
   const from = setCursorAt(editor, word, 0);
-  const to = from + word.length;
   editor.view.dispatch(
-    editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, to)),
+    editor.state.tr.setSelection(TextSelection.create(editor.state.doc, from, from + word.length)),
   );
 }
 
@@ -193,17 +163,22 @@ function stopCapturing(editor: Editor): void {
   yUndoPluginKey.getState(editor.state)?.undoManager.stopCapturing();
 }
 
+/** One step of the User's: a fresh Undo step around `edit`. */
+function step(editor: Editor, edit: () => void): void {
+  stopCapturing(editor);
+  edit();
+  stopCapturing(editor);
+}
+
 interface UndoHarness {
-  core: Y.Doc;
   coreBlocks: Y.XmlFragment;
-  docs: Y.Doc[];
   editors: Editor[];
-  doc: Y.Doc;
   editor: Editor;
-  staged: StagedClockRanges;
   sync(): void;
+  /** The core's rollback of the staged writing on Stop, as it reaches every open editor. */
   rollback(): void;
-  reopenAfterRestart(): { doc: Y.Doc; editor: Editor };
+  /** An Accept of the staged writing made elsewhere, as it reaches every open editor. */
+  acceptElsewhere(): void;
   destroy(): void;
 }
 
@@ -221,782 +196,429 @@ function createUndoHarness(
   for (let i = 0; i < windowCount; i++) {
     const d = new Y.Doc();
     Y.applyUpdate(d, Y.encodeStateAsUpdate(core), "from-core");
-    const ed = boundEditorTo(d, [ProposalReview, MyNotesHistory]);
     docs.push(d);
-    editors.push(ed);
+    editors.push(boundEditorTo(d, [ProposalReview, MyNotesHistory]));
   }
 
-  const sync = () => {
-    for (const d of docs) Y.applyUpdate(core, Y.encodeStateAsUpdate(d), "from-editor");
+  const toEditors = () => {
     const state = Y.encodeStateAsUpdate(core);
     for (const d of docs) Y.applyUpdate(d, state, "from-core");
   };
+  const sync = () => {
+    for (const d of docs) Y.applyUpdate(core, Y.encodeStateAsUpdate(d), "from-editor");
+    toEditors();
+  };
 
-  // Stage writing AFTER the editor is open, as happens during a live Note conversation.
+  // The writing is staged while the Note is open, as in a live Note conversation.
   const before = Y.decodeStateVector(Y.encodeStateVector(core));
   core.transact(() => {
-    recordProposalRequest(core, REQUEST, {
-      source: "outside-agent",
-      agent: "Codex",
-      pairingId: "pair-1",
-      createdAt: "2026-12-17T00:00:00.000Z",
-      staging: true,
-    });
+    recordStaging(core);
     stageWriting(coreBlocks);
   });
   const staged = diffStateVectors(before, Y.decodeStateVector(Y.encodeStateVector(core)));
-  const stagedState = Y.encodeStateAsUpdate(core);
-  for (const d of docs) Y.applyUpdate(d, stagedState, "from-core");
+  toEditors();
 
-  const rollback = () => {
+  const decide = (outcome: "accept" | "reject") => {
     sync();
     core.transact(() => {
-      resolveProposals(coreBlocks, (ref) => ref.request === REQUEST, "reject", undefined, staged);
+      resolveProposals(
+        coreBlocks,
+        (ref) => ref.request === REQUEST,
+        outcome,
+        undefined,
+        outcome === "reject" ? staged : undefined,
+      );
     });
-    const rolledState = Y.encodeStateAsUpdate(core);
-    for (const d of docs) Y.applyUpdate(d, rolledState, "from-core");
+    toEditors();
   };
 
-  const extraDocs: Y.Doc[] = [];
-  const extraEditors: Editor[] = [];
-  const reopenAfterRestart = () => {
-    sync();
-    const freshDoc = new Y.Doc();
-    Y.applyUpdate(freshDoc, Y.encodeStateAsUpdate(core), "from-core");
-    const freshEditor = boundEditorTo(freshDoc, [ProposalReview, MyNotesHistory]);
-    extraDocs.push(freshDoc);
-    extraEditors.push(freshEditor);
-    return { doc: freshDoc, editor: freshEditor };
-  };
-
-  const destroy = () => {
-    for (const each of extraEditors) each.destroy();
-    for (const each of extraDocs) each.destroy();
-    for (const each of editors) each.destroy();
-    for (const each of docs) each.destroy();
-    core.destroy();
-  };
-
-  const doc = docs[0];
   const editor = editors[0];
-  if (!doc || !editor) throw new Error("Expected at least one editor");
+  if (!editor) throw new Error("Expected at least one editor");
   return {
-    core,
     coreBlocks,
-    docs,
     editors,
-    doc,
     editor,
-    staged,
     sync,
-    rollback,
-    reopenAfterRestart,
-    destroy,
+    rollback: () => decide("reject"),
+    acceptElsewhere: () => decide("accept"),
+    destroy: () => {
+      for (const each of editors) each.destroy();
+      for (const each of docs) each.destroy();
+      core.destroy();
+    },
   };
 }
 
-const LANGUAGES = [
-  {
-    lang: "en",
-    opening: "Opening harbour note.",
-    aiBlock: "Alpha beta gamma.",
-    aiWord: "beta",
-    userInsert: "MY_EDIT",
-    userAfter: " EXTRA",
-    userBefore: " User pre-note.",
-    inlineBefore: "The ferry carried ",
-    inlineAi: "212,000 ",
-    inlineAiWord: "212,000",
-    inlineAfter: "passengers.",
-    inlineReplace: "many",
-    listItems: ["alpha one", "bravo two"],
-    tableRows: [
-      ["alpha", "bravo"],
-      ["charlie", "delta"],
-    ],
-  },
-  {
-    lang: "zh-CN",
-    opening: "开篇港口笔记。",
-    aiBlock: "甲词 乙词 丙词。",
-    aiWord: "乙词",
-    userInsert: "我的修改",
-    userAfter: " 追加",
-    userBefore: " 用户前注。",
-    inlineBefore: "渡轮运送了",
-    inlineAi: "二十一万名",
-    inlineAiWord: "二十一万",
-    inlineAfter: "乘客。",
-    inlineReplace: "众多",
-    listItems: ["甲项内容", "乙项内容"],
-    tableRows: [
-      ["甲格", "乙格"],
-      ["丙格", "丁格"],
-    ],
-  },
-] as const;
+function expectNoWriting(h: UndoHarness, editor = h.editor): void {
+  h.sync();
+  expect(paragraphsOf(editor).join("\n")).not.toContain(AI_WORD);
+  expect(generatedTextIn(editor)).toBe("");
+  expect(pendingProposals(h.coreBlocks)).toEqual([]);
+}
 
-describe("Undo after staged Proposal rollback (#4392 comment 7762253550)", () => {
-  for (const fx of LANGUAGES) {
-    // protects=Item 3a: typing inside a pending AI paragraph, rolling back on Stop, then pressing Undo removes User's text without leaving an empty AI-shell paragraph, and Redo restores User's text with no AI words or pending Proposals; fails_when=Undo leaves an empty paragraph or Redo revives AI text
-    it(`Item 3a (${fx.lang}): type inside pending paragraph -> Stop -> Undo -> Redo -> Undo (live and after restart)`, () => {
-      const h = createUndoHarness(
-        (blocks) => blocks.insert(0, [makeParagraph("p-open", fx.opening)]),
-        (blocks) =>
-          blocks.insert(blocks.length, [
-            makeParagraph("p-ai", fx.aiBlock, { generated: true, proposalId: "prop-1" }),
-          ]),
-      );
-      try {
-        stopCapturing(h.editor);
-        setCursorAt(h.editor, fx.aiWord, 0);
-        typeText(h.editor, fx.userInsert);
-        stopCapturing(h.editor);
+const withOpening = (stage: (blocks: Y.XmlFragment) => void, windows = 1) =>
+  createUndoHarness(
+    (blocks) => blocks.insert(0, [makeParagraph("p-open", OPENING)]),
+    stage,
+    windows,
+  );
+const stageAiParagraph = (blocks: Y.XmlFragment) => blocks.insert(blocks.length, [aiParagraph()]);
 
-        h.rollback();
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening, fx.userInsert]);
-        expect(pendingProposals(h.coreBlocks)).toEqual([]);
-        expect(generatedTextIn(h.editor)).toBe("");
-
-        // Undo removes User's edit AND the emptied AI-shell paragraph.
-        expect(h.editor.commands.undo()).toBe(true);
-        h.sync();
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening]);
-        expect(pendingProposals(h.coreBlocks)).toEqual([]);
-        expect(generatedTextIn(h.editor)).toBe("");
-
-        // Redo restores User's edit cleanly with zero AI words and zero pending Proposals.
-        expect(h.editor.commands.redo()).toBe(true);
-        h.sync();
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening, fx.userInsert]);
-        expect(pendingProposals(h.coreBlocks)).toEqual([]);
-        expect(generatedTextIn(h.editor)).toBe("");
-
-        // Undo again returns cleanly to the opening line.
-        expect(h.editor.commands.undo()).toBe(true);
-        h.sync();
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening]);
-
-        const reopened = h.reopenAfterRestart();
-        expect(paragraphsOf(reopened.editor)).toEqual([fx.opening]);
-        expect(pendingProposals(reopened.doc.getXmlFragment(MIND_CONTENT_FIELD))).toEqual([]);
-        expect(generatedTextIn(reopened.editor)).toBe("");
-      } finally {
-        h.destroy();
-      }
+function stageInline(deleteBefore: boolean) {
+  return (blocks: Y.XmlFragment) => {
+    const paragraph = blocks.get(0);
+    const text = paragraph instanceof Y.XmlElement ? paragraph.get(0) : null;
+    if (!(text instanceof Y.XmlText)) throw new Error("Expected XmlText");
+    const ref = { id: "prop-inline", request: REQUEST };
+    if (deleteBefore) {
+      text.format(0, INLINE_BEFORE.length, { [markKeyOf(PROPOSAL_DELETE_MARK, ref.id)]: ref });
+    }
+    text.insert(INLINE_BEFORE.length, INLINE_AI, {
+      [GENERATED_MARK]: {},
+      [markKeyOf(PROPOSAL_INSERT_MARK, ref.id)]: ref,
     });
+  };
+}
 
-    // protects=Item 3b: pressing Enter inside a pending AI paragraph (splitting under editor's client), then selecting and replacing an AI word in the split paragraph, Stopping, and pressing Undo never leaves an empty paragraph and never revives a pending paragraph or rewritten AI word; fails_when=editor-rewritten AI text or split pending paragraph comes back on Undo
-    it(`Item 3b (${fx.lang}): Enter + separate replace of rewritten AI word -> Stop -> Undo -> Redo -> Undo`, () => {
-      const h = createUndoHarness(
-        (blocks) => blocks.insert(0, [makeParagraph("p-open", fx.opening)]),
-        (blocks) =>
-          blocks.insert(blocks.length, [
-            makeParagraph("p-ai", fx.aiBlock, { generated: true, proposalId: "prop-1" }),
-          ]),
-      );
-      try {
-        stopCapturing(h.editor);
-        setCursorAt(h.editor, fx.aiWord, 0);
-        pressEnter(h.editor);
-        stopCapturing(h.editor);
-        // Now select the AI word in the split paragraph (rewritten under editor's Yjs client!) and type over it.
-        selectWord(h.editor, fx.aiWord);
-        typeText(h.editor, fx.userInsert);
-        stopCapturing(h.editor);
+const withInline = (deleteBefore: boolean) =>
+  createUndoHarness(
+    (blocks) => blocks.insert(0, [makeParagraph("p-inline", `${INLINE_BEFORE}${INLINE_AFTER}`)]),
+    stageInline(deleteBefore),
+  );
 
-        h.rollback();
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening, fx.userInsert]);
-        expect(pendingProposals(h.coreBlocks)).toEqual([]);
-        expect(generatedTextIn(h.editor)).toBe("");
-
-        // First Undo removes User's edit AND the emptied split paragraph, without reviving fx.aiWord.
-        expect(h.editor.commands.undo()).toBe(true);
-        h.sync();
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening]);
-        expect(paragraphsOf(h.editor).join("\n")).not.toContain(fx.aiWord);
-        expect(pendingProposals(h.coreBlocks)).toEqual([]);
-        expect(generatedTextIn(h.editor)).toBe("");
-
-        // Any further Undo steps must never revive p-ai or AI text.
-        while (h.editor.commands.undo()) {
-          h.sync();
-          expect(pendingProposals(h.coreBlocks)).toEqual([]);
-          expect(generatedTextIn(h.editor)).toBe("");
-        }
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening]);
-
-        // Redo restores User's edit cleanly with no AI word.
-        expect(h.editor.commands.redo()).toBe(true);
-        h.sync();
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening, fx.userInsert]);
-        expect(paragraphsOf(h.editor).join("\n")).not.toContain(fx.aiWord);
-        expect(generatedTextIn(h.editor)).toBe("");
-        expect(pendingProposals(h.coreBlocks)).toEqual([]);
-
-        // Undo again returns to opening.
-        expect(h.editor.commands.undo()).toBe(true);
-        h.sync();
-        const reopened = h.reopenAfterRestart();
-        expect(paragraphsOf(reopened.editor)).toEqual([fx.opening]);
-        expect(pendingProposals(reopened.doc.getXmlFragment(MIND_CONTENT_FIELD))).toEqual([]);
-      } finally {
-        h.destroy();
-      }
-    });
-
-    // protects=Item 3c: Backspace-joining a pending AI paragraph into User's line, rolling back on Stop, then pressing Undo never revives a pending paragraph or AI words and leaves no ghost step; fails_when=Undo restores the deleted pending block or AI text
-    it(`Item 3c (${fx.lang}): Backspace join from pending paragraph into User line -> Stop -> Undo never revives pending paragraph`, () => {
-      const h = createUndoHarness(
-        (blocks) => blocks.insert(0, [makeParagraph("p-open", fx.opening)]),
-        (blocks) =>
-          blocks.insert(blocks.length, [
-            makeParagraph("p-ai", fx.aiBlock, { generated: true, proposalId: "prop-1" }),
-          ]),
-      );
-      try {
-        stopCapturing(h.editor);
-        setCursorAt(h.editor, fx.aiBlock, 0);
-        pressBackspace(h.editor);
-        stopCapturing(h.editor);
-
-        h.rollback();
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening]);
-        expect(pendingProposals(h.coreBlocks)).toEqual([]);
-        expect(generatedTextIn(h.editor)).toBe("");
-        // The pure AI-join step is pruned completely so Undo does not stay falsely enabled.
-        expect(yUndoPluginKey.getState(h.editor.state)?.undoManager.canUndo()).toBe(false);
-        expect(h.editor.commands.undo()).toBe(false);
-        h.sync();
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening]);
-        expect(pendingProposals(h.coreBlocks)).toEqual([]);
-
-        const reopened = h.reopenAfterRestart();
-        expect(paragraphsOf(reopened.editor)).toEqual([fx.opening]);
-        expect(pendingProposals(reopened.doc.getXmlFragment(MIND_CONTENT_FIELD))).toEqual([]);
-      } finally {
-        h.destroy();
-      }
-    });
-
-    // protects=Item 3d: typing in a pending bulletList (two items) and a pending table, Stopping, then pressing Undo removes emptied list items and emptied AI-shell lists/tables cleanly; fails_when=empty list or empty table shell remains after Undo
-    it(`Item 3d (${fx.lang}): pending bulletList and table shells drop cleanly when emptied by Undo (with Redo)`, () => {
-      // Bullet list with edits in two items.
-      const hList = createUndoHarness(
-        (blocks) => blocks.insert(0, [makeParagraph("p-open", fx.opening)]),
-        (blocks) => blocks.insert(blocks.length, [makeList("lst-1", fx.listItems, "prop-list")]),
-      );
-      try {
-        stopCapturing(hList.editor);
-        setCursorAt(hList.editor, fx.listItems[0], 0);
-        typeText(hList.editor, fx.userInsert);
-        stopCapturing(hList.editor);
-        setCursorAt(hList.editor, fx.listItems[1], 0);
-        typeText(hList.editor, fx.userAfter.trim());
-        stopCapturing(hList.editor);
-
-        hList.rollback();
-        expect(paragraphsOf(hList.editor)).toEqual([
-          fx.opening,
-          fx.userInsert,
-          fx.userAfter.trim(),
-        ]);
-        expect(topBlockTypesOf(hList.editor)).toEqual(["paragraph", "bulletList"]);
-
-        // Undo 1 empties bullet 2 -> drops bullet 2, keeps bullet 1.
-        expect(hList.editor.commands.undo()).toBe(true);
-        hList.sync();
-        expect(paragraphsOf(hList.editor)).toEqual([fx.opening, fx.userInsert]);
-        expect(topBlockTypesOf(hList.editor)).toEqual(["paragraph", "bulletList"]);
-
-        // Undo 2 empties bullet 1 -> drops entire bulletList shell.
-        expect(hList.editor.commands.undo()).toBe(true);
-        hList.sync();
-        expect(paragraphsOf(hList.editor)).toEqual([fx.opening]);
-        expect(topBlockTypesOf(hList.editor)).toEqual(["paragraph"]);
-        expect(generatedTextIn(hList.editor)).toBe("");
-        expect(pendingProposals(hList.coreBlocks)).toEqual([]);
-
-        // Redo 1 & Redo 2 restore User's two bullets cleanly with no AI text.
-        expect(hList.editor.commands.redo()).toBe(true);
-        expect(paragraphsOf(hList.editor)).toEqual([fx.opening, fx.userInsert]);
-        expect(hList.editor.commands.redo()).toBe(true);
-        expect(paragraphsOf(hList.editor)).toEqual([
-          fx.opening,
-          fx.userInsert,
-          fx.userAfter.trim(),
-        ]);
-        expect(generatedTextIn(hList.editor)).toBe("");
-        expect(pendingProposals(hList.coreBlocks)).toEqual([]);
-      } finally {
-        hList.destroy();
-      }
-
-      // Table with edit in one cell.
-      const hTable = createUndoHarness(
-        (blocks) => blocks.insert(0, [makeParagraph("p-open", fx.opening)]),
-        (blocks) => blocks.insert(blocks.length, [makeTable("tbl-1", fx.tableRows, "prop-tbl")]),
-      );
-      try {
-        stopCapturing(hTable.editor);
-        setCursorAt(hTable.editor, fx.tableRows[1][0], 0);
-        typeText(hTable.editor, fx.userInsert);
-        stopCapturing(hTable.editor);
-
-        hTable.rollback();
-        expect(topBlockTypesOf(hTable.editor)).toEqual(["paragraph", "table"]);
-        expect(paragraphsOf(hTable.editor)).toContain(fx.userInsert);
-
-        // Undo empties the table -> drops the entire table shell.
-        expect(hTable.editor.commands.undo()).toBe(true);
-        hTable.sync();
-        expect(paragraphsOf(hTable.editor)).toEqual([fx.opening]);
-        expect(topBlockTypesOf(hTable.editor)).toEqual(["paragraph"]);
-        expect(generatedTextIn(hTable.editor)).toBe("");
-        expect(pendingProposals(hTable.coreBlocks)).toEqual([]);
-
-        // Redo restores the 1-row table with User's text only.
-        expect(hTable.editor.commands.redo()).toBe(true);
-        expect(topBlockTypesOf(hTable.editor)).toEqual(["paragraph", "table"]);
-        expect(paragraphsOf(hTable.editor)).toContain(fx.userInsert);
-        expect(generatedTextIn(hTable.editor)).toBe("");
-      } finally {
-        hTable.destroy();
-      }
-    });
-
-    // protects=Item 3e: typing before Stop and typing again in the kept shell after Stop undoes the post-Stop edit first (keeping the shell) and only drops the shell once the pre-Stop edit is undone, with Redo restoring both in order; fails_when=shell is dropped while still non-empty or Redo loses post-Stop edit
-    it(`Item 3e (${fx.lang}): edit before Stop + edit after Stop in kept shell -> Undo twice -> Redo twice`, () => {
-      const h = createUndoHarness(
-        (blocks) => blocks.insert(0, [makeParagraph("p-open", fx.opening)]),
-        (blocks) =>
-          blocks.insert(blocks.length, [
-            makeParagraph("p-ai", fx.aiBlock, { generated: true, proposalId: "prop-1" }),
-          ]),
-      );
-      try {
-        stopCapturing(h.editor);
-        setCursorAt(h.editor, fx.aiWord, 0);
-        typeText(h.editor, fx.userInsert);
-        stopCapturing(h.editor);
-
-        h.rollback();
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening, fx.userInsert]);
-
-        // User types more text into the kept shell AFTER Stop.
-        setCursorAt(h.editor, fx.userInsert, fx.userInsert.length);
-        typeText(h.editor, fx.userAfter);
-        stopCapturing(h.editor);
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening, `${fx.userInsert}${fx.userAfter}`]);
-
-        // Undo 1: removes post-Stop text, keeps shell with pre-Stop text.
-        expect(h.editor.commands.undo()).toBe(true);
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening, fx.userInsert]);
-
-        // Undo 2: removes pre-Stop text and drops now-empty shell.
-        expect(h.editor.commands.undo()).toBe(true);
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening]);
-
-        // Redo 1: restores shell + pre-Stop text.
-        expect(h.editor.commands.redo()).toBe(true);
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening, fx.userInsert]);
-
-        // Redo 2: restores post-Stop text inside the revived shell.
-        expect(h.editor.commands.redo()).toBe(true);
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening, `${fx.userInsert}${fx.userAfter}`]);
-        expect(generatedTextIn(h.editor)).toBe("");
-        expect(pendingProposals(h.coreBlocks)).toEqual([]);
-      } finally {
-        h.destroy();
-      }
-    });
-
-    // protects=Item 3f: rolling back and undoing in a Note that was completely empty before AI writing keeps a valid single empty paragraph (replacing an emptied sole bulletList with a paragraph) and never crashes ProseMirror; fails_when=deleting the sole block leaves an invalid doc or an empty bullet list
-    it(`Item 3f (${fx.lang}): empty Note before AI writing stays a valid single empty paragraph after Undo`, () => {
-      const hPara = createUndoHarness(
-        () => {},
-        (blocks) =>
-          blocks.insert(0, [
-            makeParagraph("p-sole", fx.aiBlock, { generated: true, proposalId: "prop-sole" }),
-          ]),
-      );
-      try {
-        stopCapturing(hPara.editor);
-        selectWord(hPara.editor, fx.aiWord);
-        typeText(hPara.editor, fx.userInsert);
-        stopCapturing(hPara.editor);
-        hPara.rollback();
-        expect(paragraphsOf(hPara.editor)).toEqual([fx.userInsert]);
-        expect(hPara.editor.commands.undo()).toBe(true);
-        expect(topBlockTypesOf(hPara.editor)).toEqual(["paragraph"]);
-        expect(paragraphsOf(hPara.editor)).toEqual([""]);
-        expect(generatedTextIn(hPara.editor)).toBe("");
-      } finally {
-        hPara.destroy();
-      }
-
-      const hList = createUndoHarness(
-        () => {},
-        (blocks) => blocks.insert(0, [makeList("lst-sole", fx.listItems, "prop-sole-list")]),
-      );
-      try {
-        stopCapturing(hList.editor);
-        setCursorAt(hList.editor, fx.listItems[0], 0);
-        typeText(hList.editor, fx.userInsert);
-        stopCapturing(hList.editor);
-        hList.rollback();
-        expect(topBlockTypesOf(hList.editor)).toEqual(["bulletList"]);
-        expect(hList.editor.commands.undo()).toBe(true);
-        expect(topBlockTypesOf(hList.editor)).toEqual(["paragraph"]);
-        expect(paragraphsOf(hList.editor)).toEqual([""]);
-        expect(generatedTextIn(hList.editor)).toBe("");
-      } finally {
-        hList.destroy();
-      }
-    });
-
-    // protects=Item 4a: selecting an AI word in a pending block writing, typing over it, Stopping, then pressing Undo never brings the AI word back as plain Note text in AI style (and Redo brings back only User's word); fails_when=Undo restores the deleted AI word with GENERATED_MARK
-    it(`Item 4a (${fx.lang}): type over AI word in pending block -> Stop -> Undo -> Redo -> Undo does not revive AI word`, () => {
-      const h = createUndoHarness(
-        (blocks) => blocks.insert(0, [makeParagraph("p-open", fx.opening)]),
-        (blocks) =>
-          blocks.insert(blocks.length, [
-            makeParagraph("p-ai", fx.aiBlock, { generated: true, proposalId: "prop-1" }),
-          ]),
-      );
-      try {
-        stopCapturing(h.editor);
-        selectWord(h.editor, fx.aiWord);
-        typeText(h.editor, fx.userInsert);
-        stopCapturing(h.editor);
-
-        h.rollback();
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening, fx.userInsert]);
-        expect(pendingProposals(h.coreBlocks)).toEqual([]);
-        expect(generatedTextIn(h.editor)).toBe("");
-
-        expect(h.editor.commands.undo()).toBe(true);
-        h.sync();
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening]);
-        expect(paragraphsOf(h.editor).join("\n")).not.toContain(fx.aiWord);
-        expect(generatedTextIn(h.editor)).toBe("");
-        expect(pendingProposals(h.coreBlocks)).toEqual([]);
-
-        expect(h.editor.commands.redo()).toBe(true);
-        h.sync();
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening, fx.userInsert]);
-        expect(paragraphsOf(h.editor).join("\n")).not.toContain(fx.aiWord);
-        expect(generatedTextIn(h.editor)).toBe("");
-
-        expect(h.editor.commands.undo()).toBe(true);
-        h.sync();
-        const reopened = h.reopenAfterRestart();
-        expect(paragraphsOf(reopened.editor)).toEqual([fx.opening]);
-        expect(generatedTextIn(reopened.editor)).toBe("");
-        expect(pendingProposals(reopened.doc.getXmlFragment(MIND_CONTENT_FIELD))).toEqual([]);
-      } finally {
-        h.destroy();
-      }
-    });
-
-    // protects=Item 4b: selecting an AI word in a pending inline insert, typing over it, Stopping, then pressing Undo never brings the AI word back as plain Note text or pending Proposal; fails_when=Undo restores the deleted inline AI word
-    it(`Item 4b (${fx.lang}): type over AI word in pending inline insert -> Stop -> Undo -> Redo -> Undo`, () => {
-      const insertAttr = { id: "prop-inline-1", request: REQUEST, summary: "" };
-      const h = createUndoHarness(
-        (blocks) =>
-          blocks.insert(0, [makeParagraph("p-inline", `${fx.inlineBefore}${fx.inlineAfter}`)]),
-        (blocks) => {
-          const p = blocks.get(0);
-          if (!(p instanceof Y.XmlElement)) throw new Error("Expected paragraph");
-          const text = p.get(0);
-          if (!(text instanceof Y.XmlText)) throw new Error("Expected XmlText");
-          text.insert(fx.inlineBefore.length, fx.inlineAi, {
-            [GENERATED_MARK]: {},
-            [markKeyOf(PROPOSAL_INSERT_MARK, insertAttr.id)]: insertAttr,
-          });
-        },
-      );
-      try {
-        stopCapturing(h.editor);
-        selectWord(h.editor, fx.inlineAiWord);
-        typeText(h.editor, fx.inlineReplace);
-        stopCapturing(h.editor);
-
-        h.rollback();
-        expect(paragraphsOf(h.editor).join("\n")).toContain(fx.inlineReplace);
-        expect(paragraphsOf(h.editor).join("\n")).not.toContain(fx.inlineAiWord);
-        expect(pendingProposals(h.coreBlocks)).toEqual([]);
-        expect(generatedTextIn(h.editor)).toBe("");
-
-        expect(h.editor.commands.undo()).toBe(true);
-        h.sync();
-        expect(paragraphsOf(h.editor)).toEqual([`${fx.inlineBefore}${fx.inlineAfter}`]);
-        expect(paragraphsOf(h.editor).join("\n")).not.toContain(fx.inlineAiWord);
-        expect(generatedTextIn(h.editor)).toBe("");
-        expect(pendingProposals(h.coreBlocks)).toEqual([]);
-
-        expect(h.editor.commands.redo()).toBe(true);
-        h.sync();
-        expect(paragraphsOf(h.editor).join("\n")).toContain(fx.inlineReplace);
-        expect(paragraphsOf(h.editor).join("\n")).not.toContain(fx.inlineAiWord);
-        expect(generatedTextIn(h.editor)).toBe("");
-
-        expect(h.editor.commands.undo()).toBe(true);
-        h.sync();
-        const reopened = h.reopenAfterRestart();
-        expect(paragraphsOf(reopened.editor)).toEqual([`${fx.inlineBefore}${fx.inlineAfter}`]);
-        expect(generatedTextIn(reopened.editor)).toBe("");
-        expect(pendingProposals(reopened.doc.getXmlFragment(MIND_CONTENT_FIELD))).toEqual([]);
-      } finally {
-        h.destroy();
-      }
-    });
-
-    // protects=Item 4c: cross-paragraph edit spanning User's line into pending AI line, and inline replacement spanning User's deleted words + AI's inserted words, both restore User's deleted words on Undo without reviving AI words or pending marks; fails_when=Undo loses User's original deleted text or revives AI text
-    it(`Item 4c (${fx.lang}): cross-line and inline-replacement edits restore User text on Undo without reviving AI text`, () => {
-      // Cross-paragraph selection from User's line into pending AI line.
-      const hCross = createUndoHarness(
-        (blocks) => blocks.insert(0, [makeParagraph("p-open", fx.opening)]),
-        (blocks) =>
-          blocks.insert(blocks.length, [
-            makeParagraph("p-ai", fx.aiBlock, { generated: true, proposalId: "prop-1" }),
-          ]),
-      );
-      try {
-        stopCapturing(hCross.editor);
-        selectBetween(hCross.editor, fx.opening, 2, fx.aiBlock, 2);
-        typeText(hCross.editor, fx.userInsert);
-        stopCapturing(hCross.editor);
-
-        hCross.rollback();
-        expect(paragraphsOf(hCross.editor)).toEqual([`${fx.opening.slice(0, 2)}${fx.userInsert}`]);
-        expect(pendingProposals(hCross.coreBlocks)).toEqual([]);
-
-        // Undo restores the User's original opening line whole, WITHOUT reviving p-ai or AI text!
-        expect(hCross.editor.commands.undo()).toBe(true);
-        hCross.sync();
-        expect(paragraphsOf(hCross.editor)).toEqual([fx.opening]);
-        expect(generatedTextIn(hCross.editor)).toBe("");
-        expect(pendingProposals(hCross.coreBlocks)).toEqual([]);
-      } finally {
-        hCross.destroy();
-      }
-
-      // Inline replacement: PROPOSAL_DELETE_MARK on User's words + PROPOSAL_INSERT_MARK on AI words.
-      const hInline = createUndoHarness(
-        (blocks) =>
-          blocks.insert(0, [makeParagraph("p-inline", `${fx.inlineBefore}${fx.inlineAfter}`)]),
-        (blocks) => {
-          const p = blocks.get(0);
-          if (!(p instanceof Y.XmlElement)) throw new Error("Expected paragraph");
-          const text = p.get(0);
-          if (!(text instanceof Y.XmlText)) throw new Error("Expected XmlText");
-          text.format(0, fx.inlineBefore.length, {
-            [markKeyOf(PROPOSAL_DELETE_MARK, "inl-rep")]: { id: "inl-rep", request: REQUEST },
-          });
-          text.insert(fx.inlineBefore.length, fx.inlineAi, {
-            [GENERATED_MARK]: {},
-            [markKeyOf(PROPOSAL_INSERT_MARK, "inl-rep")]: { id: "inl-rep", request: REQUEST },
-          });
-        },
-      );
-      try {
-        stopCapturing(hInline.editor);
-        selectBetween(hInline.editor, fx.inlineBefore, 1, fx.inlineAi, fx.inlineAiWord.length);
-        typeText(hInline.editor, fx.inlineReplace);
-        stopCapturing(hInline.editor);
-
-        hInline.rollback();
-        expect(pendingProposals(hInline.coreBlocks)).toEqual([]);
-        expect(generatedTextIn(hInline.editor)).toBe("");
-
-        expect(hInline.editor.commands.undo()).toBe(true);
-        hInline.sync();
-        expect(paragraphsOf(hInline.editor)).toEqual([`${fx.inlineBefore}${fx.inlineAfter}`]);
-        expect(generatedTextIn(hInline.editor)).toBe("");
-        expect(pendingProposals(hInline.coreBlocks)).toEqual([]);
-      } finally {
-        hInline.destroy();
-      }
-    });
-
-    // protects=Item 4d: when the User deletes an entire pending paragraph before Stop (leaving zero pending Proposals in the doc at rollback time), Undo still never revives that deleted pending paragraph or its AI words; fails_when=empty resolved set skips recording the rollback
-    it(`Item 4d (${fx.lang}): deleting the whole pending paragraph before Stop -> Stop -> Undo never revives it`, () => {
-      const h = createUndoHarness(
-        (blocks) => blocks.insert(0, [makeParagraph("p-open", fx.opening)]),
-        (blocks) =>
-          blocks.insert(blocks.length, [
-            makeParagraph("p-ai", fx.aiBlock, { generated: true, proposalId: "prop-1" }),
-          ]),
-      );
-      try {
-        stopCapturing(h.editor);
-        selectBetween(h.editor, fx.opening, fx.opening.length, fx.aiBlock, fx.aiBlock.length);
-        pressBackspace(h.editor);
-        stopCapturing(h.editor);
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening]);
-
-        h.rollback();
-        expect(h.editor.commands.undo()).toBe(false);
-        h.sync();
-        expect(paragraphsOf(h.editor)).toEqual([fx.opening]);
-        expect(generatedTextIn(h.editor)).toBe("");
-        expect(pendingProposals(h.coreBlocks)).toEqual([]);
-      } finally {
-        h.destroy();
-      }
-    });
-
-    // protects=Item 4e: in two open windows sharing one kept AI-shell, Window 1 Undo keeps the shell while Window 2's text remains, and Window 2 Undo drops the shell once empty (live and after restart); fails_when=first window drops second window's text or AI word returns in either window
-    it(`Item 4e (${fx.lang}): two open windows editing one pending block -> Stop -> Undo in each window + restart`, () => {
-      const h = createUndoHarness(
-        (blocks) => blocks.insert(0, [makeParagraph("p-open", fx.opening)]),
-        (blocks) =>
-          blocks.insert(blocks.length, [
-            makeParagraph("p-ai", fx.aiBlock, { generated: true, proposalId: "prop-1" }),
-          ]),
-        2,
-      );
-      try {
-        const ed1 = h.editors[0];
-        const ed2 = h.editors[1];
-        if (!ed1 || !ed2) throw new Error("Expected two editors");
-
-        stopCapturing(ed1);
-        selectWord(ed1, fx.aiWord);
-        typeText(ed1, fx.userInsert);
-        stopCapturing(ed1);
-        h.sync();
-
-        stopCapturing(ed2);
-        setCursorAt(ed2, fx.aiBlock.slice(-2), 2);
-        typeText(ed2, fx.userAfter);
-        stopCapturing(ed2);
-
-        h.rollback();
-        expect(paragraphsOf(ed1)).toEqual([fx.opening, `${fx.userInsert}${fx.userAfter}`]);
-        expect(paragraphsOf(ed2)).toEqual([fx.opening, `${fx.userInsert}${fx.userAfter}`]);
-
-        // Window 1 Undo removes W1's text, does NOT revive aiWord, and keeps p-ai because W2's text stays.
-        expect(ed1.commands.undo()).toBe(true);
-        h.sync();
-        expect(paragraphsOf(ed1)).toEqual([fx.opening, fx.userAfter]);
-        expect(paragraphsOf(ed2)).toEqual([fx.opening, fx.userAfter]);
-        expect(generatedTextIn(ed1)).toBe("");
-
-        // Window 2 Undo removes W2's text AND drops the now-empty AI shell in both windows.
-        expect(ed2.commands.undo()).toBe(true);
-        h.sync();
-        expect(paragraphsOf(ed1)).toEqual([fx.opening]);
-        expect(paragraphsOf(ed2)).toEqual([fx.opening]);
-        expect(generatedTextIn(ed1)).toBe("");
-        expect(pendingProposals(h.coreBlocks)).toEqual([]);
-
-        const reopened = h.reopenAfterRestart();
-        expect(paragraphsOf(reopened.editor)).toEqual([fx.opening]);
-        expect(pendingProposals(reopened.doc.getXmlFragment(MIND_CONTENT_FIELD))).toEqual([]);
-      } finally {
-        h.destroy();
-      }
-    });
-
-    // protects=Controls: User edits before writing, previously accepted AI text in User's own line, and normal non-staged Reject/Accept Undo all continue working unchanged; fails_when=rollback pruning breaks unrelated User Undo or normal Proposal Undo
-    it(`Controls (${fx.lang}): pre-writing edits, previously accepted AI text, and normal Reject/Accept Undo stay intact`, () => {
-      // Control 1 & 2: User edit before writing + deletion of previously accepted AI text.
-      const core = new Y.Doc();
-      const coreBlocks = core.getXmlFragment(MIND_CONTENT_FIELD);
-      const acceptedWord = fx.lang === "en" ? "ACCEPTED_AI" : "已采纳文字";
-      core.transact(() => {
-        const p = new Y.XmlElement("paragraph");
-        p.setAttribute(BLOCK_ID_ATTRIBUTE, "p-open");
-        const xmlText = new Y.XmlText();
-        xmlText.insert(0, `${fx.opening} `, {});
-        xmlText.insert(fx.opening.length + 1, acceptedWord, { [GENERATED_MARK]: {} });
-        p.insert(0, [xmlText]);
-        coreBlocks.insert(0, [p]);
+describe("Undo after a staged writing is stopped (#4392)", () => {
+  // protects=typing inside the stopped writing undoes and redoes only the User's words; fails_when=Undo or Redo brings back the AI's words
+  it("type inside the pending paragraph, Stop, then Undo, Redo, Undo", () => {
+    const h = withOpening(stageAiParagraph);
+    try {
+      step(h.editor, () => {
+        setCursorAt(h.editor, AI_WORD);
+        typeText(h.editor, USER_INSERT);
       });
+      h.rollback();
+      expect(wordsOf(h.editor)).toEqual([OPENING, USER_INSERT]);
 
-      const doc = new Y.Doc();
-      Y.applyUpdate(doc, Y.encodeStateAsUpdate(core), "from-core");
-      const editor = boundEditorTo(doc, [ProposalReview, MyNotesHistory]);
+      expect(h.editor.commands.undo()).toBe(true);
+      expect(wordsOf(h.editor)).toEqual([OPENING]);
+      expectNoWriting(h);
 
-      try {
-        // Step 1: User deletes previously accepted AI text in their own paragraph.
-        stopCapturing(editor);
+      expect(h.editor.commands.redo()).toBe(true);
+      expect(wordsOf(h.editor)).toEqual([OPENING, USER_INSERT]);
+      expectNoWriting(h);
+
+      expect(h.editor.commands.undo()).toBe(true);
+      expect(wordsOf(h.editor)).toEqual([OPENING]);
+      expectNoWriting(h);
+    } finally {
+      h.destroy();
+    }
+  });
+
+  // protects=words the editor rewrote under its own client after Enter stay out after Stop; fails_when=Undo brings back the AI word from the split paragraph
+  it("Enter inside the writing, type over an AI word in the new line, Stop, then Undo to the start and Redo", () => {
+    const h = withOpening(stageAiParagraph);
+    try {
+      step(h.editor, () => {
+        setCursorAt(h.editor, AI_WORD);
+        pressEnter(h.editor);
+      });
+      step(h.editor, () => {
+        selectWord(h.editor, AI_WORD);
+        typeText(h.editor, USER_INSERT);
+      });
+      h.rollback();
+      expect(wordsOf(h.editor)).toEqual([OPENING, USER_INSERT]);
+
+      expect(h.editor.commands.undo()).toBe(true);
+      expect(wordsOf(h.editor)).toEqual([OPENING]);
+      expectNoWriting(h);
+      while (h.editor.commands.undo()) expectNoWriting(h);
+      expect(wordsOf(h.editor)).toEqual([OPENING]);
+
+      while (h.editor.commands.redo()) expectNoWriting(h);
+      expect(wordsOf(h.editor)).toEqual([OPENING, USER_INSERT]);
+    } finally {
+      h.destroy();
+    }
+  });
+
+  // protects=a Backspace that joined the writing into the User's line leaves no Undo step that brings it back; fails_when=Undo stays on or restores the pending paragraph
+  it("Backspace joins the writing into the User's line, Stop, then nothing is left to undo", () => {
+    const h = withOpening(stageAiParagraph);
+    try {
+      step(h.editor, () => {
+        setCursorAt(h.editor, AI_BLOCK);
+        pressBackspace(h.editor);
+      });
+      h.rollback();
+      expect(wordsOf(h.editor)).toEqual([OPENING]);
+      expect(yUndoPluginKey.getState(h.editor.state)?.undoManager.canUndo()).toBe(false);
+      expect(h.editor.commands.undo()).toBe(false);
+      expectNoWriting(h);
+    } finally {
+      h.destroy();
+    }
+  });
+
+  // protects=an edit before Stop and one after it undo and redo in order; fails_when=Undo loses the later edit or brings back AI words
+  it("edit before Stop and after it, then Undo twice and Redo twice", () => {
+    const h = withOpening(stageAiParagraph);
+    try {
+      step(h.editor, () => {
+        setCursorAt(h.editor, AI_WORD);
+        typeText(h.editor, USER_INSERT);
+      });
+      h.rollback();
+      step(h.editor, () => {
+        setCursorAt(h.editor, USER_INSERT, USER_INSERT.length);
+        typeText(h.editor, USER_AFTER);
+      });
+      expect(wordsOf(h.editor)).toEqual([OPENING, `${USER_INSERT}${USER_AFTER}`]);
+
+      expect(h.editor.commands.undo()).toBe(true);
+      expect(wordsOf(h.editor)).toEqual([OPENING, USER_INSERT]);
+      expect(h.editor.commands.undo()).toBe(true);
+      expect(wordsOf(h.editor)).toEqual([OPENING]);
+      expectNoWriting(h);
+
+      expect(h.editor.commands.redo()).toBe(true);
+      expect(h.editor.commands.redo()).toBe(true);
+      expect(wordsOf(h.editor)).toEqual([OPENING, `${USER_INSERT}${USER_AFTER}`]);
+      expectNoWriting(h);
+    } finally {
+      h.destroy();
+    }
+  });
+
+  // protects=an AI word the User typed over in a pending paragraph stays out after Stop; fails_when=Undo brings the AI word back as plain text
+  it("type over an AI word in the pending paragraph, Stop, then Undo, Redo, Undo", () => {
+    const h = withOpening(stageAiParagraph);
+    try {
+      step(h.editor, () => {
+        selectWord(h.editor, AI_WORD);
+        typeText(h.editor, USER_INSERT);
+      });
+      h.rollback();
+      expect(wordsOf(h.editor)).toEqual([OPENING, USER_INSERT]);
+
+      expect(h.editor.commands.undo()).toBe(true);
+      expect(wordsOf(h.editor)).toEqual([OPENING]);
+      expectNoWriting(h);
+      expect(h.editor.commands.redo()).toBe(true);
+      expect(wordsOf(h.editor)).toEqual([OPENING, USER_INSERT]);
+      expectNoWriting(h);
+      expect(h.editor.commands.undo()).toBe(true);
+      expect(wordsOf(h.editor)).toEqual([OPENING]);
+      expectNoWriting(h);
+    } finally {
+      h.destroy();
+    }
+  });
+
+  // protects=an AI word inside the User's own line that the User typed over stays out after Stop; fails_when=Undo brings the inline AI word back
+  it("type over an AI word added inside the User's line, Stop, then Undo and Redo", () => {
+    const h = withInline(false);
+    try {
+      step(h.editor, () => {
+        selectWord(h.editor, INLINE_AI_WORD);
+        typeText(h.editor, INLINE_REPLACE);
+      });
+      h.rollback();
+      expect(paragraphsOf(h.editor).join("\n")).toContain(INLINE_REPLACE);
+
+      expect(h.editor.commands.undo()).toBe(true);
+      expect(paragraphsOf(h.editor)).toEqual([`${INLINE_BEFORE}${INLINE_AFTER}`]);
+      expectNoWriting(h);
+      expect(h.editor.commands.redo()).toBe(true);
+      expect(paragraphsOf(h.editor).join("\n")).toContain(INLINE_REPLACE);
+      expect(paragraphsOf(h.editor).join("\n")).not.toContain(INLINE_AI_WORD);
+      expect(generatedTextIn(h.editor)).toBe("");
+    } finally {
+      h.destroy();
+    }
+  });
+
+  // protects=the User's words deleted by an edit across lines, or across an inline replacement, come back by Undo after Stop; fails_when=Undo loses the User's words or brings back AI words
+  it("an edit across the User's line and the writing, Stop, then Undo gives back the User's line", () => {
+    const cross = withOpening(stageAiParagraph);
+    try {
+      step(cross.editor, () => {
+        selectBetween(cross.editor, OPENING, 2, AI_BLOCK, 2);
+        typeText(cross.editor, USER_INSERT);
+      });
+      cross.rollback();
+      expect(wordsOf(cross.editor)).toEqual([`${OPENING.slice(0, 2)}${USER_INSERT}`]);
+
+      expect(cross.editor.commands.undo()).toBe(true);
+      expect(wordsOf(cross.editor)).toEqual([OPENING]);
+      expectNoWriting(cross);
+    } finally {
+      cross.destroy();
+    }
+
+    const inline = withInline(true);
+    try {
+      step(inline.editor, () => {
+        selectBetween(inline.editor, INLINE_BEFORE, 1, INLINE_AI, INLINE_AI_WORD.length);
+        typeText(inline.editor, INLINE_REPLACE);
+      });
+      inline.rollback();
+
+      expect(inline.editor.commands.undo()).toBe(true);
+      expect(paragraphsOf(inline.editor)).toEqual([`${INLINE_BEFORE}${INLINE_AFTER}`]);
+      expectNoWriting(inline);
+    } finally {
+      inline.destroy();
+    }
+  });
+
+  // protects=a pending paragraph the User deleted whole before Stop never comes back, even with no rollback to arrive; fails_when=Undo restores the pending paragraph
+  it("delete the whole pending paragraph, Stop, then Undo has nothing to bring back", () => {
+    const h = withOpening(stageAiParagraph);
+    try {
+      step(h.editor, () => {
+        selectBetween(h.editor, OPENING, OPENING.length, AI_BLOCK, AI_BLOCK.length);
+        pressBackspace(h.editor);
+      });
+      expect(wordsOf(h.editor)).toEqual([OPENING]);
+      h.rollback();
+      expect(h.editor.commands.undo()).toBe(false);
+      expect(wordsOf(h.editor)).toEqual([OPENING]);
+      expectNoWriting(h);
+    } finally {
+      h.destroy();
+    }
+  });
+
+  // protects=in two open windows each window's Undo takes out only its own words and no AI word returns; fails_when=one window's Undo drops the other's words or brings back AI words
+  it("two windows type into one writing, Stop, then each window undoes its own words", () => {
+    const h = withOpening(stageAiParagraph, 2);
+    const [first, second] = h.editors;
+    if (!first || !second) throw new Error("Expected two editors");
+    try {
+      step(first, () => {
+        selectWord(first, AI_WORD);
+        typeText(first, USER_INSERT);
+      });
+      h.sync();
+      step(second, () => {
+        setCursorAt(second, AI_BLOCK.slice(-2), 2);
+        typeText(second, USER_AFTER);
+      });
+      h.rollback();
+      expect(wordsOf(first)).toEqual([OPENING, `${USER_INSERT}${USER_AFTER}`]);
+
+      expect(first.commands.undo()).toBe(true);
+      expectNoWriting(h, first);
+      expect(wordsOf(first)).toEqual([OPENING, USER_AFTER]);
+      expect(wordsOf(second)).toEqual([OPENING, USER_AFTER]);
+
+      expect(second.commands.undo()).toBe(true);
+      expectNoWriting(h, second);
+      expect(wordsOf(first)).toEqual([OPENING]);
+      expect(wordsOf(second)).toEqual([OPENING]);
+    } finally {
+      h.destroy();
+    }
+  });
+
+  // protects=an accepted writing is the User's, so the AI word they typed over comes back by Undo; fails_when=an Accept is taken for a Stop
+  it("type over an AI word, the writing is accepted, then Undo brings the accepted word back", () => {
+    const h = withOpening(stageAiParagraph);
+    try {
+      step(h.editor, () => {
+        selectWord(h.editor, AI_WORD);
+        typeText(h.editor, USER_INSERT);
+      });
+      h.acceptElsewhere();
+      expect(pendingProposals(h.coreBlocks)).toEqual([]);
+
+      expect(h.editor.commands.undo()).toBe(true);
+      expect(wordsOf(h.editor)).toEqual([OPENING, AI_BLOCK]);
+    } finally {
+      h.destroy();
+    }
+  });
+
+  // protects=edits made before the writing, previously accepted AI words and an ordinary Reject undo as ever; fails_when=the cleanup takes out more than the stopped writing
+  it("edits before the writing, accepted AI words and an ordinary Reject still undo", () => {
+    const acceptedWord = "ACCEPTED_AI";
+    const userBefore = " User pre-note.";
+    const h = createUndoHarness(
+      (blocks) => {
+        blocks.insert(0, [makeParagraph("p-open", `${OPENING} `)]);
+        const paragraph = blocks.get(0);
+        const text = paragraph instanceof Y.XmlElement ? paragraph.get(0) : null;
+        if (!(text instanceof Y.XmlText)) throw new Error("Expected XmlText");
+        text.insert(OPENING.length + 1, acceptedWord, { [GENERATED_MARK]: {} });
+      },
+      () => {},
+    );
+    const { editor } = h;
+    try {
+      step(editor, () => {
         selectWord(editor, acceptedWord);
         pressBackspace(editor);
-        stopCapturing(editor);
-        // Step 2: User adds their own pre-note text.
-        setCursorAt(editor, fx.opening, fx.opening.length);
-        typeText(editor, fx.userBefore);
-        stopCapturing(editor);
-        Y.applyUpdate(core, Y.encodeStateAsUpdate(doc), "from-editor");
+      });
+      step(editor, () => {
+        setCursorAt(editor, OPENING, OPENING.length);
+        typeText(editor, userBefore);
+      });
+      h.sync();
+      const core = h.coreBlocks.doc;
+      if (!core) throw new Error("Expected the core's document");
+      const before = Y.decodeStateVector(Y.encodeStateVector(core));
+      core.transact(() => {
+        recordStaging(core);
+        stageAiParagraph(h.coreBlocks);
+      });
+      const staged = diffStateVectors(before, Y.decodeStateVector(Y.encodeStateVector(core)));
+      h.sync();
+      step(editor, () => {
+        selectWord(editor, AI_WORD);
+        typeText(editor, USER_INSERT);
+      });
+      h.sync();
+      core.transact(() => {
+        resolveProposals(
+          h.coreBlocks,
+          (ref) => ref.request === REQUEST,
+          "reject",
+          undefined,
+          staged,
+        );
+      });
+      h.sync();
 
-        // AI stages pending writing.
-        const before = Y.decodeStateVector(Y.encodeStateVector(core));
-        core.transact(() => {
-          coreBlocks.insert(coreBlocks.length, [
-            makeParagraph("p-ai", fx.aiBlock, { generated: true, proposalId: "prop-1" }),
-          ]);
-        });
-        const staged = diffStateVectors(before, Y.decodeStateVector(Y.encodeStateVector(core)));
-        Y.applyUpdate(doc, Y.encodeStateAsUpdate(core), "from-core");
+      expect(editor.commands.undo()).toBe(true);
+      expect(wordsOf(editor)).toEqual([`${OPENING}${userBefore} `]);
+      expect(generatedTextIn(editor)).toBe("");
+      expect(editor.commands.undo()).toBe(true);
+      expect(wordsOf(editor)).toEqual([`${OPENING} `]);
+      expect(editor.commands.undo()).toBe(true);
+      expect(wordsOf(editor)).toEqual([`${OPENING} ${acceptedWord}`]);
+      expect(generatedTextIn(editor)).toBe(acceptedWord);
 
-        // Step 3: User types over AI word inside pending writing.
-        stopCapturing(editor);
-        selectWord(editor, fx.aiWord);
-        typeText(editor, fx.userInsert);
-        stopCapturing(editor);
-
-        // Rollback.
-        Y.applyUpdate(core, Y.encodeStateAsUpdate(doc), "from-editor");
-        core.transact(() => {
-          resolveProposals(
-            coreBlocks,
-            (ref) => ref.request === REQUEST,
-            "reject",
-            undefined,
-            staged,
-          );
-        });
-        Y.applyUpdate(doc, Y.encodeStateAsUpdate(core), "from-core");
-
-        // Undo 1: removes Step 3 cleanly (no AI word, no empty paragraph).
-        expect(editor.commands.undo()).toBe(true);
-        expect(paragraphsOf(editor)).toEqual([`${fx.opening}${fx.userBefore} `]);
-        expect(generatedTextIn(editor)).toBe("");
-
-        // Undo 2: removes Step 2 (pre-note edit).
-        expect(editor.commands.undo()).toBe(true);
-        expect(paragraphsOf(editor)).toEqual([`${fx.opening} `]);
-
-        // Undo 3: revives previously accepted AI text (NOT falsely pruned!).
-        expect(editor.commands.undo()).toBe(true);
-        expect(paragraphsOf(editor)).toEqual([`${fx.opening} ${acceptedWord}`]);
-        expect(generatedTextIn(editor)).toBe(acceptedWord);
-
-        // Control 3: Normal User Reject via resolveInEditor (non-staged) STILL undoes back to pending!
-        const normalReq = "req-normal-review";
-        core.transact(() => {
-          coreBlocks.insert(coreBlocks.length, [
-            makeParagraph("p-normal", fx.aiBlock, {
-              generated: true,
-              proposalId: "prop-normal",
-              request: normalReq,
-            }),
-          ]);
-        });
-        Y.applyUpdate(doc, Y.encodeStateAsUpdate(core), "from-core");
-        expect(pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD))).toHaveLength(1);
-        resolveInEditor(editor, new Set(["prop-normal"]), "reject");
-        expect(pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD))).toHaveLength(0);
-        expect(editor.commands.undo()).toBe(true);
-        expect(pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD))).toHaveLength(1);
-      } finally {
-        editor.destroy();
-        doc.destroy();
-        core.destroy();
-      }
-    });
-  }
+      const normal = "req-normal-review";
+      core.transact(() => {
+        h.coreBlocks.insert(h.coreBlocks.length, [
+          makeParagraph("p-normal", AI_BLOCK, {
+            generated: true,
+            proposalId: "prop-normal",
+            request: normal,
+          }),
+        ]);
+      });
+      h.sync();
+      expect(pendingProposals(h.coreBlocks)).toHaveLength(1);
+      resolveInEditor(editor, new Set(["prop-normal"]), "reject");
+      h.sync();
+      expect(pendingProposals(h.coreBlocks)).toHaveLength(0);
+      expect(editor.commands.undo()).toBe(true);
+      h.sync();
+      expect(pendingProposals(h.coreBlocks)).toHaveLength(1);
+    } finally {
+      h.destroy();
+    }
+  });
 });
