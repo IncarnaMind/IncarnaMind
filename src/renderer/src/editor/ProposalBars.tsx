@@ -339,12 +339,13 @@ function useFootBarPlace(
       const pageOf = editor.view.dom.closest(".mind-tab-page");
       const page = pageOf?.getBoundingClientRect();
       if (!page) return;
-      const askPill = editor.view.dom.closest(".workbench")?.querySelector("[data-ask-pill]");
-      // The line saying the agent is asked in its own window stands above the pill: the bar goes
-      // above both.
-      const pill = (
-        askPill?.closest(".note-foot-ask")?.querySelector(".note-foot-elsewhere") ?? askPill
-      )?.getBoundingClientRect();
+      // Where the input can't show, the foot holds the pill or a line in its place: the bar stands
+      // above all of it.
+      const footAsk = pageOf
+        ?.querySelector(".note-ask-foot > .note-foot-ask")
+        ?.getBoundingClientRect();
+      const bottom =
+        footAsk && footAsk.height > 0 ? Math.min(page.bottom, footAsk.top) : page.bottom;
       const inputRect = pageOf ? drawnNoteAskBox(pageOf)?.getBoundingClientRect() : undefined;
       const inputBox: ChangeBarBox | null = inputRect ? boxOf(inputRect) : null;
       const columnRect = pageOf
@@ -354,25 +355,13 @@ function useFootBarPlace(
       const pageBox = boxOf(page);
       element.style.maxWidth = "";
       const size = { width: element.offsetWidth, height: element.offsetHeight };
-      const placed = footBarPlace(
-        pageBox,
-        columnBox,
-        inputBox,
-        size,
-        pill ? Math.min(page.bottom, pill.top) : page.bottom,
-      );
+      const placed = footBarPlace(pageBox, columnBox, inputBox, size, bottom);
       element.style.maxWidth = `${placed.maxWidth}px`;
       const fitted = { width: element.offsetWidth, height: element.offsetHeight };
       const finalPlace =
         fitted.width === size.width && fitted.height === size.height
           ? placed
-          : footBarPlace(
-              pageBox,
-              columnBox,
-              inputBox,
-              fitted,
-              pill ? Math.min(page.bottom, pill.top) : page.bottom,
-            );
+          : footBarPlace(pageBox, columnBox, inputBox, fitted, bottom);
       Object.assign(element.style, {
         left: `${finalPlace.x}px`,
         top: `${finalPlace.y}px`,

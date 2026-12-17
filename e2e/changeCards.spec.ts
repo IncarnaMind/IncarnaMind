@@ -863,6 +863,7 @@ for (const [foot, said] of Object.entries(FOOTS) as [keyof typeof FOOTS, string]
             bar: box(document.querySelector('[data-testid="changes-foot-bar"]')),
             page: box(page),
             column: box(page?.querySelector(".note-ask-foot > .mind-measure")),
+            footAsk: box(page?.querySelector(".note-ask-foot > .note-foot-ask")),
             cards: [
               ...document.querySelectorAll('[data-testid="change-card"], .change-card-narrow'),
             ]
@@ -884,6 +885,12 @@ for (const [foot, said] of Object.entries(FOOTS) as [keyof typeof FOOTS, string]
           Math.abs((barBox.left + barBox.right) / 2 - (column.left + column.right) / 2),
           `centred on the column at ${width}`,
         ).toBeLessThanOrEqual(1);
+        if (placed.footAsk) {
+          expect(
+            boxesOverlap(barBox, placed.footAsk),
+            `clear of the pill or line at ${width}`,
+          ).toBe(false);
+        }
         for (const card of placed.cards) {
           if (card)
             expect(boxesOverlap(barBox, card), `clear of the cards at ${width}`).toBe(false);
