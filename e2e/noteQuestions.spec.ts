@@ -6868,6 +6868,13 @@ test("scrolling a capped card body never re-plans layout or re-arms the answers 
       });
     };
 
+    const armedSoFar = (card: Locator) =>
+      card.evaluate(
+        (node) =>
+          (node as unknown as { __scrollWatch?: { waitArmed: number } }).__scrollWatch?.waitArmed ??
+          0,
+      );
+
     const readWaitAndMaxHeight = (card: Locator) =>
       card.evaluate((node) => {
         const rec = (
@@ -6988,16 +6995,18 @@ test("scrolling a capped card body never re-plans layout or re-arms the answers 
         await waitFrames(2);
         await watchWaitAndMaxHeight(card);
         await resizeZoomed(990, 630);
-        const onResize = await readWaitAndMaxHeight(card);
-        expect([zoom, "resize-armed-wait", onResize.waitArmed > 0]).toEqual([
-          zoom,
-          "resize-armed-wait",
-          true,
-        ]);
+        // The window has its new size before the card is drawn at it, so this waits for the count.
+        await expect
+          .poll(() => armedSoFar(card), { message: `resize-armed-wait at ${zoom}` })
+          .toBeGreaterThan(0);
+        await readWaitAndMaxHeight(card);
         await resizeZoomed(900, 560);
+        await expect
+          .poll(() => body.evaluate((el) => el.style.maxHeight), {
+            message: `resize-same-plan at ${zoom}`,
+          })
+          .toBe(atTop);
         await expect(card).not.toHaveAttribute("data-answers-wait");
-        const afterResize = await body.evaluate((el) => el.style.maxHeight);
-        expect([zoom, "resize-same-plan", afterResize]).toEqual([zoom, "resize-same-plan", atTop]);
         await pointAndClick(window, card.getByTestId("own-ask-deny"));
         await ended(window, mindId, before);
       }
