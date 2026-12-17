@@ -209,7 +209,11 @@ import { checkTaskAtDelivery, createSentHanding, type SentRequest } from "./sent
 import { createConversationSessions } from "./sessionState";
 import { createStartLimit, START_MS } from "./startLimit";
 import { createStreamedDrafts, type DraftTargetResolver } from "./streamedDrafts";
-import { CONVERSATION_ENDED_COLUMN, unseenEndedWhere } from "./unseenEnd";
+import {
+  CONVERSATION_ENDED_COLUMN,
+  CONVERSATION_ENDED_IN_COLUMN,
+  unseenEndedWhere,
+} from "./unseenEnd";
 import { settleUnsentWriteNotes } from "./unsentWriteNotes";
 
 /**
@@ -6244,12 +6248,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         first_request: string;
         last_at: string;
         ended: "landed" | "failed" | null;
+        ended_in: string | null;
       }>(
         `SELECT c.id, c.pairing_id, c.title,
                 (SELECT t1.request FROM own_ai_turns t1
                  WHERE t1.conversation_id = c.id AND t1.deleted_at IS NULL
                  ORDER BY t1.created_at ASC, t1.rowid ASC LIMIT 1) AS first_request,
                 ${CONVERSATION_ENDED_COLUMN} AS ended,
+                ${CONVERSATION_ENDED_IN_COLUMN} AS ended_in,
                 MAX(t.created_at) AS last_at
          FROM own_ai_conversations c
          JOIN own_ai_turns t ON t.conversation_id = c.id AND t.deleted_at IS NULL
@@ -6289,7 +6295,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           notes: notesByConversation.get(row.id) ?? [],
           updatedAt: row.last_at,
           running: running.has(row.id) || preflighting.has(row.id),
-          ...(row.ended !== null && { ended: row.ended }),
+          ...(row.ended !== null &&
+            row.ended_in !== null && { ended: row.ended, endedIn: row.ended_in }),
         };
       });
     },

@@ -14,6 +14,7 @@ import {
   endedSignOf,
   scrollTopForRow,
 } from "../conversationRows";
+import { core } from "../core";
 import { useT } from "../i18n";
 import {
   openColumnAt,
@@ -46,6 +47,12 @@ export interface ConversationsNav {
 }
 
 function open(conversation: NoteConversationSummary, mindId: string): void {
+  // The row may be named by a Note its request made: opening it shows what ended (#4603).
+  if (conversation.endedIn) {
+    void core
+      .markNoteTurnsSeen({ mindId: conversation.endedIn })
+      .catch(useAppStore.getState().reportError);
+  }
   setSelectedPairingForMind(mindId, conversation.pairingId);
   selectConversation(conversation.pairingId, conversation.id);
   useAppStore.getState().openMind(mindId);

@@ -82,6 +82,10 @@ test("two conversations on one Note keep their own sign until it is opened", asy
   await expect.poll(() => ended(meeting.events).length).toBe(2);
 
   expect(await meeting.signs()).toEqual({ [first]: "landed", [second]: "failed" });
+  expect((await meeting.core.noteConversations()).map((each) => each.endedIn)).toEqual([
+    meeting.note.id,
+    meeting.note.id,
+  ]);
   expect(await meeting.core.noteUnseenTurns()).toHaveLength(1);
 
   const again = meeting.reopen();

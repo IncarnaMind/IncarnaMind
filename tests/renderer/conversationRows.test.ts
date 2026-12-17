@@ -102,15 +102,18 @@ describe("the sign of a request that ended unseen (#4603)", () => {
     ],
   });
 
-  // protects=the core's sign shows on its conversation unless its Note is in front in this window, which marks it seen (#4603); fails_when=the sign shows on a Note being read, or hides while the Note is only in a tab behind another
+  // protects=the core's sign shows on its conversation unless its Note, or the Note its request was asked in, is in front in this window (#4603); fails_when=the sign shows on a Note being read, or hides while the Note is only in a tab behind another
   test.each([
     ["finished, its Note elsewhere", "landed", layout("note-x"), "landed"],
     ["failed, its Note elsewhere", "failed", layout("note-x"), "failed"],
     ["finished, its Note in a tab behind another", "landed", layout("note-x", "note-a"), "landed"],
     ["finished, its Note in front", "landed", layout("note-a"), null],
+    ["finished, the Note it was asked in in front", "landed", layout("note-asked"), null],
     ["finished, no window layout yet", "landed", null, "landed"],
     ["none", undefined, layout("note-x"), null],
   ] as const)("%s", (_what, ended, at, sign) => {
-    expect(endedSignOf({ ...(ended && { ended }) }, "note-a", at)).toBe(sign);
+    expect(endedSignOf({ ...(ended && { ended, endedIn: "note-asked" }) }, "note-a", at)).toBe(
+      sign,
+    );
   });
 });

@@ -13984,6 +13984,8 @@ export interface NoteConversationSummary {
    * wasn't in front; absent once the Note is opened, and for one the User stopped (#4603).
    */
   ended?: "landed" | "failed";
+  /** The Note that request was asked in: opening it marks the request seen. */
+  endedIn?: string;
 }
 
 /** A change in the Note asked from that applied at once: its request, and what it changed (#3627). */

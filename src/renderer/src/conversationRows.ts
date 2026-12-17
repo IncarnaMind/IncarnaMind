@@ -68,11 +68,11 @@ export function drawnConversationIndices(
 
 /**
  * The quiet sign on a conversation whose request ended while its Note wasn't in front (#4603), as
- * the core keeps it until the Note is opened; none while the Note is in front here, which the
- * window is about to mark seen.
+ * the core keeps it until the Note it was asked in is opened; none while that Note, or the row's
+ * own, is in front here.
  */
 export function endedSignOf(
-  conversation: Pick<NoteConversationSummary, "ended">,
+  conversation: Pick<NoteConversationSummary, "ended" | "endedIn">,
   mindId: string,
   layout: {
     groups: readonly {
@@ -84,7 +84,10 @@ export function endedSignOf(
   if (!conversation.ended) return null;
   const inFront = layout?.groups.some((group) => {
     const active = group.tabs.find((tab) => tab.id === group.activeTabId);
-    return active?.item.kind === "mind" && active.item.mindId === mindId;
+    return (
+      active?.item.kind === "mind" &&
+      (active.item.mindId === mindId || active.item.mindId === conversation.endedIn)
+    );
   });
   return inFront ? null : conversation.ended;
 }
