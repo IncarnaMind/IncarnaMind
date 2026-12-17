@@ -23,7 +23,7 @@ const citation = (passageId: string, quote: string, from: number, to: number): C
   checkReason: null,
 });
 
-function resolve(quote: string) {
+function resolve(quote: string, [first, second] = [PAGE_1, PAGE_2]) {
   const units: { page: number; at: { start: number; end: number } }[] = [];
   const outcome = resolveReportFileQuote(
     { file: "library/Harbour/Ferry.txt", quote },
@@ -39,11 +39,11 @@ function resolve(quote: string) {
       usableInScope: () => true,
       notCited: () => false,
       pageTexts: () => [
-        { page: 1, kind: "page", text: PAGE_1, label: null, anchors: null },
-        { page: 2, kind: "page", text: PAGE_2, label: null, anchors: null },
+        { page: 1, kind: "page", text: first, label: null, anchors: null },
+        { page: 2, kind: "page", text: second, label: null, anchors: null },
       ],
       passagesOf: () => [
-        { passageId: "p-both", text: `${PAGE_1}\n${PAGE_2}`, pageFrom: 1, pageTo: 2 },
+        { passageId: "p-both", text: `${first}\n${second}`, pageFrom: 1, pageTo: 2 },
       ],
       // As the Passage's own check does: a phrase it holds on two pages can't say which one.
       citeQuote: (passageId, given) => citation(passageId, given, 1, 2),
@@ -77,5 +77,11 @@ describe("a phrase on two pages of one Passage (#4392)", () => {
   // protects=a page named where the phrase isn't is no reason to refuse the quote: it is cited as one naming none; fails_when=the quote is refused, or cited on a page that doesn't hold it
   it("keeps the Passage's pages when the named page doesn't hold the phrase", () => {
     expect(resolve(`[Page 3]\n${PHRASE}`)).toEqual({ pages: [1, 2], units: [] });
+  });
+
+  // protects=words in brackets that are the Document's own text, like a page line, are quoted as they stand; fails_when=they are taken for the page the quote names and the sentence is not found
+  it("finds a sentence whose own words hold a page line", () => {
+    const literal = "Enter [Page 2] as the exact identifier.";
+    expect(resolve(literal, [`Setup. ${literal}`, "Unrelated text."]).pages).toEqual([1, 2]);
   });
 });

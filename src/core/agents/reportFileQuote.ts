@@ -237,7 +237,13 @@ export function resolveReportFileQuote(
     );
   }
 
-  const asked = quotedPage(ref.quote);
+  const marked = quotedPage(ref.quote);
+  // Words in brackets may be the Document's own text: then the quote is searched as it stands.
+  const asked =
+    marked.quote !== ref.quote &&
+    !findQuoteOnce(docText.joinedText, marked.quote, docText.matchOptions, [])
+      ? { quote: ref.quote, page: null }
+      : marked;
   const find = (rejectedStarts: readonly number[]) => {
     const first = findQuoteOnce(docText.joinedText, asked.quote, docText.matchOptions, [
       ...rejectedStarts,
