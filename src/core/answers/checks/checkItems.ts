@@ -282,7 +282,9 @@ export function createCheckItems(options: CheckItemsOptions) {
         const start = await options.ownAi.check(item.mindId, pairingId, again);
         const asked = stop.aborted
           ? null
-          : await options.inConversation()?.checkWhole(item.mindId, pairingId, again, start);
+          : await options
+              .inConversation()
+              ?.checkWhole(item.mindId, pairingId, again, start, allDocuments);
         return withOwnAi(item.mindId, asked ?? start);
       });
     },

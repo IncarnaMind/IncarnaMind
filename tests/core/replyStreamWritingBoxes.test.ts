@@ -25,6 +25,7 @@ import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { createSourceFolder } from "../helpers/documents";
+import { measureStringWork } from "../helpers/measureStringWork";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 
@@ -860,90 +861,6 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
     const largeText = makeText(30_000);
     const chunkSize = 24;
 
-    const STRING_SCAN_METHODS = [
-      "startsWith",
-      "endsWith",
-      "includes",
-      "indexOf",
-      "lastIndexOf",
-      "slice",
-      "substring",
-      "trim",
-      "trimStart",
-      "trimEnd",
-      "charCodeAt",
-      "codePointAt",
-      "charAt",
-      "match",
-      "matchAll",
-      "replace",
-      "replaceAll",
-      "search",
-      "split",
-      "toLowerCase",
-      "toUpperCase",
-    ] as const;
-    type StringScanMethod = (typeof STRING_SCAN_METHODS)[number];
-
-    const measureWork = (fn: () => void): { scannedChars: number; ops: number } => {
-      let scannedChars = 0;
-      let ops = 0;
-      const restores: (() => void)[] = [];
-      const stringProto = String.prototype as unknown as Record<
-        StringScanMethod,
-        (this: string, ...args: unknown[]) => unknown
-      >;
-      for (const name of STRING_SCAN_METHODS) {
-        const original = stringProto[name];
-        stringProto[name] = function (this: string, ...args: unknown[]) {
-          scannedChars += this.length;
-          ops += 1;
-          return Reflect.apply(original, this, args);
-        };
-        restores.push(() => {
-          stringProto[name] = original;
-        });
-      }
-      const regexProto = RegExp.prototype as unknown as Record<
-        "test" | "exec",
-        (this: RegExp, input: string) => unknown
-      >;
-      for (const name of ["test", "exec"] as const) {
-        const original = regexProto[name];
-        regexProto[name] = function (this: RegExp, input: string) {
-          scannedChars += String(input).length;
-          ops += 1;
-          return Reflect.apply(original, this, [input]);
-        };
-        restores.push(() => {
-          regexProto[name] = original;
-        });
-      }
-      const arrayProto = Array.prototype as unknown as {
-        join: (this: unknown[], separator?: string) => string;
-      };
-      const originalJoin = arrayProto.join;
-      arrayProto.join = function (this: unknown[], separator?: string) {
-        const result = Reflect.apply(
-          originalJoin,
-          this,
-          separator === undefined ? [] : [separator],
-        );
-        scannedChars += result.length;
-        ops += 1;
-        return result;
-      };
-      restores.push(() => {
-        arrayProto.join = originalJoin;
-      });
-      try {
-        fn();
-      } finally {
-        for (let i = restores.length - 1; i >= 0; i--) restores[i]?.();
-      }
-      return { scannedChars, ops };
-    };
-
     let nextRun: { target: string; count: number } = { target: smallText, count: 1 };
     let lastWork = { scannedChars: 0, ops: 0 };
     const env = await setupEnv(async (agent, request) => {
@@ -972,7 +889,7 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
           const delta = target.slice(i, i + chunkSize);
           acc = `${acc}${delta}`;
           const step = { kind: "said" as const, text: acc, ...(i > 0 && { delta }) };
-          const chunk = measureWork(() => {
+          const chunk = measureStringWork(() => {
             request.progress?.(step);
           });
           scannedChars += chunk.scannedChars;

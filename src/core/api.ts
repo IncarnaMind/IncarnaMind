@@ -1685,8 +1685,8 @@ export interface CommandProblem {
 
 /** What a `run_analysis` call's step says of its Analysis (#447): "Ran an analysis on Sales.xlsx". */
 export interface AnalysisCall {
-  /** Its number among the Answer's Analyses (`ConversationAnswer.analyses`). */
-  number: number;
+  /** Its number among the Answer's Analyses (`ConversationAnswer.analyses`); absent for a "still starting" wait. */
+  number?: number;
   title: string;
   /** The Documents its inputs read, by name, each once. */
   documents: string[];
@@ -14091,6 +14091,11 @@ export interface NoteTurn {
   workedMs?: number | null;
   /** True Document reading count and per-Document breakdown for this turn (#3977). */
   reading?: NoteTurnReading | null;
+  /**
+   * Its conversation reads the Library from files (#4392): the reply carries no Citation, yet one
+   * with words offers Check and Put it in the Note.
+   */
+  filesPath?: true;
   pairingId?: string;
   client?: AgentClientId;
   agent?: string;
