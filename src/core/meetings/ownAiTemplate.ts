@@ -2,7 +2,13 @@ import * as Y from "yjs";
 import { pendingProposals, readProposalAttribute } from "../../shared/proposals";
 import { BLOCK_ID_ATTRIBUTE, type Meeting, PROPOSAL_ATTRIBUTE } from "../api";
 import type { MindContent } from "../mindContent";
-import { type EarlierNotes, earlierNotes, idsOf, writtenFingerprints } from "./earlierNotes";
+import {
+  type EarlierNotes,
+  earlierNotes,
+  idsOf,
+  notesFingerprint,
+  writtenFingerprints,
+} from "./earlierNotes";
 import { type FillVersion, fillFingerprint, type Refill } from "./refill";
 
 /**
@@ -49,8 +55,16 @@ const isPendingInsert = (element: Y.XmlElement): boolean => {
   return false;
 };
 
-/** Whether this turn's written Blocks are currently accepted and present in `blocks`. */
-function isEntryAcceptedInBlocks(entry: OwnAiTemplateEntry, blocks: Y.XmlFragment): boolean {
+/**
+ * Whether this turn's written Blocks are currently accepted and present in `blocks`. A rewrite
+ * `landing` holds what the AI wrote: one rejected and then typed in is no longer as it was, and
+ * still never applied (#4319).
+ */
+function isEntryAcceptedInBlocks(
+  entry: OwnAiTemplateEntry,
+  blocks: Y.XmlFragment,
+  landing = false,
+): boolean {
   if (entry.addedIds.length > 0) {
     return entry.addedIds.some((id) => {
       const element = findBlockById(blocks, id);
@@ -62,7 +76,10 @@ function isEntryAcceptedInBlocks(entry: OwnAiTemplateEntry, blocks: Y.XmlFragmen
   return Object.entries(rewritten).some(([id, before]) => {
     const element = findBlockById(blocks, id);
     if (!element || isPendingInsert(element)) return false;
-    return fillFingerprint(element) !== before;
+    const wrote = landing ? entry.written?.[id] : undefined;
+    return wrote !== undefined
+      ? notesFingerprint(element) === wrote
+      : fillFingerprint(element) !== before;
   });
 }
 
@@ -101,6 +118,7 @@ export function recordOwnAiTemplateTurn(
     addedIds: readonly string[];
     rewrittenBefore?: Readonly<Record<string, string>>;
     requests: readonly string[];
+    proposed?: readonly string[];
   },
 ): { fill: StoredMeetingFill; templateId?: string | null } | null {
   if (turn.changedCount <= 0 && turn.waitingCount <= 0) return null;
@@ -144,8 +162,15 @@ export function recordOwnAiTemplateTurn(
     requests: [...new Set(requests)],
     state: "pending-apply",
   };
-  draft.written = writtenFingerprints(idsOf(draft), draft.requests, blocks);
-  const acceptedNow = isEntryAcceptedInBlocks(draft, blocks);
+  // Taken as each proposal is written, so nothing the User does while the AI still runs counts.
+  const proposed = new Set(turn.proposed ?? []);
+  const known = Object.entries(same?.written ?? {}).filter(([id]) => !proposed.has(id));
+  const fresh = idsOf(draft).filter((id) => !known.some(([was]) => was === id));
+  draft.written = {
+    ...Object.fromEntries(known),
+    ...writtenFingerprints(fresh, draft.requests, blocks),
+  };
+  const acceptedNow = isEntryAcceptedInBlocks(draft, blocks, true);
   const state: OwnAiTemplateEntry["state"] =
     turn.changedCount > 0 ? (acceptedNow ? "applied" : "pending-apply") : "held";
   const entry: OwnAiTemplateEntry = { ...draft, state };
@@ -171,7 +196,7 @@ export function syncOwnAiTemplateWithBlocks(
   let dirty = false;
   const next: OwnAiTemplateEntry[] = [];
   for (const entry of entries) {
-    const accepted = isEntryAcceptedInBlocks(entry, blocks);
+    const accepted = isEntryAcceptedInBlocks(entry, blocks, entry.state !== "applied");
     if (entry.state === "held") {
       if (hasPendingRequests(entry, blocks)) {
         next.push(entry);
@@ -234,6 +259,7 @@ export function createOwnAiTemplateTracker(
       addedIds: readonly string[];
       rewrittenBefore?: Readonly<Record<string, string>>;
       requests: readonly string[];
+      proposed?: readonly string[];
     }): void {
       const meeting = stoppedMeetingOf(turn.mindId);
       if (!meeting) return;

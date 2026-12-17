@@ -95,7 +95,7 @@ export async function noteXml(core: MeetingCore, mindId: string): Promise<string
 }
 
 /** Changes the Note's Blocks as the editor does, sending only what changed. */
-async function editNote(
+export async function editNote(
   core: MeetingCore,
   mindId: string,
   edit: (blocks: Y.XmlFragment) => void,

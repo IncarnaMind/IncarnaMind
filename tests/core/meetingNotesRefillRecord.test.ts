@@ -5,15 +5,18 @@
  * also added Blocks counts as that press's.
  */
 import { beforeAll, describe, expect, test, vi } from "vitest";
+import * as Y from "yjs";
 import type { OwnAiCheckEnd } from "../../src/core/api";
 import { buildAgentShim } from "../helpers/agents";
 import {
   type Agent,
   acceptAsTheWindow,
   acceptWaiting,
+  editNote,
   type MeetingCore,
   noteXml,
   ownAi,
+  rejectWaiting,
   stoppedOwnAiMeeting,
   turnsOf,
   typeInto,
@@ -86,9 +89,10 @@ function scriptedAi() {
 }
 
 /** A press of Write notes; what it wrote applied at once unless it `waits` for Accept. */
-async function press(core: MeetingCore, mindId: string, waits = false) {
+async function press(core: MeetingCore, mindId: string, waits = false, templateId?: string) {
   const watch = turnsOf(core);
-  const started = await core.askInNote({ mindId, words: "Write the notes", purpose: WRITE_NOTES });
+  const purpose = templateId ? { kind: "meeting-notes" as const, templateId } : WRITE_NOTES;
+  const started = await core.askInNote({ mindId, words: "Write the notes", purpose });
   if (started.kind !== "started") throw new Error(`Not started: ${started.kind}`);
   const end = await watch.ended(started.turnId);
   expect(end.state).toBe("landed");
@@ -212,6 +216,81 @@ describe("what writing the notes again replaces (#4319)", { timeout: 60_000 }, (
       expect(after).toContain("New notes");
       expect(textOf(after)).toContain("Earlier notes and my annotation");
       expect(after).not.toContain("Launch moved to Friday");
+    } finally {
+      core.close();
+    }
+  });
+
+  test("a formula changed while the AI still writes the notes stays when they are written again", async () => {
+    const ai = scriptedAi();
+    const { core, mindId } = await meeting(ai);
+    try {
+      let changed: () => void = () => undefined;
+      const changing = new Promise<void>((resolve) => {
+        changed = resolve;
+      });
+      let proposed: () => void = () => undefined;
+      const written = new Promise<void>((resolve) => {
+        proposed = resolve;
+      });
+      ai.next.push(async (propose) => {
+        await propose([{ paragraph: "¶end+", text: "## Earlier notes\n\nGrowth is $x^2$." }]);
+        proposed();
+        await changing;
+      });
+      const pressed = press(core, mindId, true);
+      await written;
+      await editNote(core, mindId, (blocks) => {
+        const find = (parent: Y.XmlFragment | Y.XmlElement): Y.XmlElement | null => {
+          for (const child of parent.toArray()) {
+            if (!(child instanceof Y.XmlElement)) continue;
+            if (child.nodeName === "inlineMath") return child;
+            const found = find(child);
+            if (found) return found;
+          }
+          return null;
+        };
+        const formula = find(blocks);
+        if (!formula) throw new Error("No formula in the notes.");
+        formula.setAttribute("latex", "x^3");
+      });
+      changed();
+      await pressed;
+      await acceptAsTheWindow(core, mindId);
+
+      ai.next.push(writeAgain);
+      await press(core, mindId);
+      const after = await noteXml(core, mindId);
+      expect(after).toContain("New notes");
+      expect(after).toContain("x^3");
+    } finally {
+      core.close();
+    }
+  });
+
+  test("a template whose rewrite was rejected stays off the control when the User types there", async () => {
+    const ai = scriptedAi();
+    const { core, mindId } = await meeting(ai);
+    try {
+      const template = await core.createSkill({
+        name: "customer-call",
+        description: "Customer call",
+        steps: "## Sections\n\n- Customer priorities",
+        meetingTemplate: true,
+      });
+      if (!template.ok) throw new Error("Could not create the template.");
+      ai.next.push((propose) =>
+        propose([{ paragraph: "¶end+", text: "## Earlier notes\n\nOld line of the notes." }]),
+      );
+      await press(core, mindId);
+      ai.next.push((propose, note) =>
+        propose([{ paragraph: nameOf(note, "Old line"), text: "Customer priorities line." }]),
+      );
+      await press(core, mindId, true, template.skill.id);
+      await rejectWaiting(core, mindId);
+      await typeInto(core, mindId, "Old line", " Mine.");
+      expect(textOf(await noteXml(core, mindId))).toContain("Old line of the notes. Mine.");
+      expect((await core.listMeetings())[0]?.writeupTemplateId ?? null).toBeNull();
     } finally {
       core.close();
     }
