@@ -38,6 +38,7 @@ import { keyedMarkOf, markValueOf } from "./markKeys";
 import { markMindCheckUncheckedBlocks, readMindCheck } from "./mindCheck";
 import { decidedWithinBlocks, followsOf, staleWithinBlocks } from "./proposalChanges";
 import {
+  keepTypedColumns,
   removeRejectedElement,
   resolveProposalText,
   type StagedClockRanges,
@@ -595,6 +596,9 @@ function resolveExactly(
   const narrowed = new Set<Y.XmlElement>();
   /** List items a decision took a Block out of, which may no longer start with their own paragraph. */
   const items = new Set<Y.XmlElement>();
+  const kept = new Set<Y.XmlElement>();
+  const fitted = (table: Y.XmlElement) =>
+    keepTypedColumns(table, staged, outcome, wanted, readProposalAttribute, kept);
   const resolveText = (text: Y.XmlText, owner: string | null, top: string | null) =>
     resolveProposalText(
       text,
@@ -647,12 +651,13 @@ function resolveExactly(
             removedFrom,
             narrowed,
             items,
+            kept,
           });
           continue;
         }
         child.removeAttribute(PROPOSAL_ATTRIBUTE);
       }
-      if (child.nodeName === "table") refitRows(child, wanted, outcome);
+      if (child.nodeName === "table") refitRows(child, fitted(child), outcome);
       visit(child, own, top);
     }
   };

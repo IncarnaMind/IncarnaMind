@@ -79,10 +79,68 @@ function pruneStagedRow(
         if (!res.kept) cell.delete(c, 1);
       }
     }
-    // Keep ProseMirror tableCell schema valid (`block+`) for rows preserved because another cell has User edits.
-    if (cell.length === 0) cell.insert(0, [new Y.XmlElement("paragraph")]);
+    keepCell(cell);
   }
   return true;
+}
+
+/** Keeps a cell of a row or column that stays for the User's words in another of its cells. */
+function keepCell(cell: Y.XmlElement): void {
+  cell.removeAttribute(PROPOSAL_ATTRIBUTE);
+  // ProseMirror's cells hold at least one Block (`block+`).
+  if (cell.length === 0) cell.insert(0, [new Y.XmlElement("paragraph")]);
+}
+
+/**
+ * Before a staged writing that added columns to the User's table is rolled back: a column stays
+ * where the User typed in any of its cells, the new rows' included, empty around their words;
+ * otherwise it goes from the new rows too, which stay when the User typed in them. Every row then
+ * keeps the same width. The cells that stay go in `kept`; returns what the rest of the decision
+ * takes out of the table, which the columns that stay are not.
+ */
+export function keepTypedColumns(
+  table: Y.XmlElement,
+  ranges: StagedClockRanges | undefined,
+  outcome: "accept" | "reject",
+  wanted: (ref: ProposalRef) => boolean,
+  readAttribute: (value: unknown) => ProposalAttribute | null,
+  kept: Set<Y.XmlElement>,
+): (ref: ProposalRef) => boolean {
+  if (outcome !== "reject" || !ranges) return wanted;
+  const added = (part: Y.XmlElement) => {
+    const ref = readAttribute(part.getAttribute(PROPOSAL_ATTRIBUTE));
+    return ref?.kind === "insert" && wanted(ref) ? ref : null;
+  };
+  const elements = (parent: Y.XmlElement) =>
+    parent.toArray().filter((child): child is Y.XmlElement => child instanceof Y.XmlElement);
+  const rows = elements(table).map((row) => ({ row, cells: elements(row) }));
+  const columns = new Map<string, { place: number; width: number }>();
+  for (const { row, cells } of rows) {
+    if (added(row)) continue;
+    cells.forEach((cell, place) => {
+      const id = added(cell)?.id;
+      if (id && !columns.has(id)) columns.set(id, { place, width: cells.length });
+    });
+  }
+  const decided = [...columns].map(([id, { place, width }]) => {
+    const down = rows.flatMap(({ row, cells }) => {
+      const cell = cells[place];
+      const others = !cells.some((each) => added(each)?.id === id);
+      return cell && cells.length === width && (added(cell)?.id === id || others)
+        ? [{ row, cell, own: added(cell)?.id === id }]
+        : [];
+    });
+    const stays = down.some(({ cell }) => hasUserContent(cell, ranges));
+    return { id, place, down, stays };
+  });
+  for (const { down, stays } of decided.sort((a, b) => b.place - a.place)) {
+    for (const { row, cell, own } of down) {
+      if (stays && own) kept.add(cell);
+      else if (!stays && !own && added(row)) row.delete(row.toArray().indexOf(cell), 1);
+    }
+  }
+  const staying = new Set(decided.flatMap(({ id, stays }) => (stays ? [id] : [])));
+  return (ref) => wanted(ref) && !staying.has(ref.id);
 }
 
 function pruneStagedTable(
@@ -173,10 +231,16 @@ export function removeRejectedElement(opts: {
   removedFrom: Map<string, string | null>;
   narrowed: Set<Y.XmlElement>;
   items: Set<Y.XmlElement>;
+  /** Cells of added columns that stay (`keepTypedColumns`). */
+  kept: ReadonlySet<Y.XmlElement>;
 }): void {
   const { parent, index, child, blocks, attribute, staged, narrowed, items } = opts;
   if (opts.outcome === "reject" && attribute.kind === "insert" && staged) {
     const kept = pruneStagedElement(child, staged, opts.wanted, opts.readRef, narrowed, items);
+    if (opts.kept.has(child)) {
+      keepCell(child);
+      return;
+    }
     if (kept) {
       if (parent === blocks) {
         const currentId = child.getAttribute(BLOCK_ID_ATTRIBUTE);
