@@ -141,8 +141,101 @@ export function measureTextPx(
 export const outerMarginPad = (el: HTMLElement): number => {
   const cs = computedStyleOf(el);
   if (!cs) return 0;
-  return (Number.parseFloat(cs.paddingLeft) || 0) + (Number.parseFloat(cs.paddingRight) || 0);
+  return (
+    (Number.parseFloat(cs.paddingLeft) || 0) +
+    (Number.parseFloat(cs.paddingRight) || 0) +
+    (Number.parseFloat(cs.borderLeftWidth) || 0) +
+    (Number.parseFloat(cs.borderRightWidth) || 0)
+  );
 };
+
+/**
+ * Measures a flex chip's non-shrinking chrome (padding, border, flex gaps, and fixed direct
+ * children such as icons, separators, and remove buttons) independently of whether `container` is
+ * currently capped or shrunk. Returns `null` when CSS box styling is absent (headless unit tests).
+ */
+export function fixedPartsChrome(
+  container: HTMLElement,
+  variableChildren: ReadonlySet<Element | null>,
+): number | null {
+  const cs = computedStyleOf(container);
+  if (!cs) return null;
+  const padBorder = outerMarginPad(container);
+  if (padBorder <= 0) return null;
+  const gap = Number.parseFloat(cs.columnGap) || Number.parseFloat(cs.gap) || 0;
+  let visibleCount = 0;
+  let fixedWidth = 0;
+  for (const child of Array.from(container.children)) {
+    const childStyle = child instanceof HTMLElement ? computedStyleOf(child) : null;
+    if (childStyle?.display === "none") continue;
+    visibleCount += 1;
+    if (variableChildren.has(child)) continue;
+    const rectW = child.getBoundingClientRect().width;
+    const mLeft = childStyle ? Number.parseFloat(childStyle.marginLeft) || 0 : 0;
+    const mRight = childStyle ? Number.parseFloat(childStyle.marginRight) || 0 : 0;
+    fixedWidth += rectW + mLeft + mRight;
+  }
+  return padBorder + Math.max(0, visibleCount - 1) * gap + fixedWidth;
+}
 
 export const isHidden = (el: HTMLElement | null): boolean =>
   !el || computedStyleOf(el)?.display === "none";
+
+const elementCache = new WeakMap<HTMLElement, { key: string; value: unknown }>();
+const baseChromeCache = new WeakMap<HTMLElement, { key: string; value: number }>();
+
+export function withCached<T>(
+  el: HTMLElement,
+  key: string,
+  compute: () => { value: T; cacheable: boolean },
+): T {
+  const cached = elementCache.get(el);
+  if (cached && cached.key === key) return cached.value as T;
+  const { value, cacheable } = compute();
+  if (cacheable) elementCache.set(el, { key, value });
+  return value;
+}
+
+export function savedBaseChromeOf(el: HTMLElement, baseKey: string): number | null {
+  const saved = baseChromeCache.get(el);
+  return saved && saved.key === baseKey ? saved.value : null;
+}
+
+/**
+ * Resolves a chip's extra chrome width without letting a capped/starved state poison the cache:
+ * prefers fixed CSS box parts (`fixedPartsChrome`), and in unstyled DOM falls back to
+ * `curFloat - shrinkableRectW` only when no shrinkable text part was starved (`rectW < 1`).
+ */
+export function resolveChipChrome(
+  el: HTMLElement,
+  variableChildren: ReadonlySet<Element | null>,
+  baseKey: string,
+  curFloat: number,
+  shrinkableRectW: number,
+  extraFixedW: number,
+  starved: boolean,
+  fallbackStarvedChrome: number,
+): { chromeFloat: number; reliable: boolean } {
+  const fixedChrome = fixedPartsChrome(el, variableChildren);
+  if (fixedChrome !== null) {
+    return { chromeFloat: fixedChrome + extraFixedW, reliable: true };
+  }
+  if (!starved) {
+    const chromeFloat = Math.max(0, curFloat - shrinkableRectW);
+    baseChromeCache.set(el, { key: baseKey, value: Math.max(0, chromeFloat - extraFixedW) });
+    return { chromeFloat, reliable: true };
+  }
+  const saved = savedBaseChromeOf(el, baseKey);
+  const chromeFloat = saved !== null ? saved + extraFixedW : fallbackStarvedChrome;
+  return { chromeFloat, reliable: false };
+}
+
+export function unclippedPartsWidth(wrapper: HTMLElement): number {
+  const children = Array.from(wrapper.children);
+  if (children.length === 0) return unclippedTextWidth(wrapper);
+  let total = 0;
+  for (const child of children) {
+    if (child instanceof HTMLElement) total += unclippedTextWidth(child);
+  }
+  return total;
+}

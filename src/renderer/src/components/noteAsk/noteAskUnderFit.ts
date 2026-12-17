@@ -292,7 +292,13 @@ export function useNoteAskUnderFit(rowRef: RefObject<HTMLDivElement | null>): vo
       subtree: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ["data-mode", "data-scope-kind", "data-scope-fixed", "data-agent-id"],
+      attributeFilter: [
+        "data-mode",
+        "data-scope-kind",
+        "data-scope-fixed",
+        "data-walled",
+        "data-agent-id",
+      ],
     });
     const docEl = row.ownerDocument?.documentElement ?? null;
     const rootMo =

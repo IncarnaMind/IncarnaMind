@@ -1,18 +1,23 @@
+import { measureAgent, measureMode, measureModel, measureWorking } from "./noteAskUnderControls";
 import {
   bumpNoteAskUnderMeasureGeneration,
   cacheKeyOf,
   computedStyleOf,
   countLetters,
+  fixedPartsChrome,
   isHidden,
   measureTextPx,
   modelFloorPrefix,
   NOTE_FLOOR_LETTERS,
-  outerMarginPad,
   prefixWithLetters,
+  resolveChipChrome,
   SCOPE_START_FLOOR_LETTERS,
   SCOPE_WHOLE_MAX_LETTERS,
+  savedBaseChromeOf,
   splitLeftOutSuffix,
+  unclippedPartsWidth,
   unclippedTextWidth,
+  withCached,
 } from "./noteAskUnderText";
 
 export {
@@ -20,7 +25,11 @@ export {
   computedStyleOf,
   countLetters,
   isHidden,
+  measureAgent,
+  measureMode,
+  measureModel,
   measureTextPx,
+  measureWorking,
   modelFloorPrefix,
   NOTE_FLOOR_LETTERS,
   prefixWithLetters,
@@ -31,41 +40,37 @@ export {
 
 const NOTE_ICON_PX = 24;
 const QUOTE_MIN_PX = 112;
-const WORKING_KEEP_LETTERS = 3;
-
-const elementCache = new WeakMap<HTMLElement, { key: string; value: unknown }>();
-
-function withCached<T>(
-  el: HTMLElement,
-  key: string,
-  compute: () => { value: T; cacheable: boolean },
-): T {
-  const cached = elementCache.get(el);
-  if (cached && cached.key === key) return cached.value as T;
-  const { value, cacheable } = compute();
-  if (cacheable) elementCache.set(el, { key, value });
-  return value;
-}
 
 export function measureNote(noteEl: HTMLElement | null, inIconMode: boolean) {
   if (!noteEl || isHidden(noteEl)) {
     return { full: 0, min: 0, iconOnly: 0, shrinkable: false, canCollapseToIcon: false };
   }
-  return withCached(noteEl, cacheKeyOf(noteEl, `note:${noteEl.dataset.testid ?? ""}`), () => {
+  const testId = noteEl.dataset.testid ?? "";
+  return withCached(noteEl, cacheKeyOf(noteEl, `note:${testId}`), () => {
     const curFloat = noteEl.getBoundingClientRect().width;
-    if (noteEl.dataset.testid !== "note-ask-note-chip") {
+    if (testId !== "note-ask-note-chip") {
       const quoteEl = noteEl.querySelector<HTMLElement>(".note-ask-chip-quote");
       const nameEl = noteEl.querySelector<HTMLElement>(".note-ask-chip-name");
       const nameRectW = nameEl ? nameEl.getBoundingClientRect().width : 0;
       const quoteRectW = quoteEl ? quoteEl.getBoundingClientRect().width : 0;
       const nameFull = nameEl ? unclippedTextWidth(nameEl) : 0;
       const quoteFull = quoteEl ? unclippedTextWidth(quoteEl) : 0;
-      const chromeFloat = Math.max(0, curFloat - nameRectW - quoteRectW);
+      const starved = (nameFull > 0 && nameRectW < 1) || (quoteFull > 0 && quoteRectW < 1);
+      const { chromeFloat, reliable } = resolveChipChrome(
+        noteEl,
+        new Set<Element | null>([nameEl, quoteEl]),
+        `quote:${noteEl.tagName}`,
+        curFloat,
+        nameRectW + quoteRectW,
+        0,
+        starved,
+        Math.max(0, curFloat),
+      );
       const full = Math.ceil(chromeFloat + nameFull + quoteFull);
       const min = Math.min(full, QUOTE_MIN_PX);
       return {
         value: { full, min, iconOnly: min, shrinkable: full > min, canCollapseToIcon: false },
-        cacheable: full > 0,
+        cacheable: reliable && full > 0,
       };
     }
     const nameEl = noteEl.querySelector<HTMLElement>(".truncate");
@@ -79,14 +84,26 @@ export function measureNote(noteEl: HTMLElement | null, inIconMode: boolean) {
           shrinkable: false,
           canCollapseToIcon: true,
         },
-        cacheable: cur > 0,
+        cacheable: !inIconMode && cur > 0,
       };
     }
     const nameRectW = nameEl.getBoundingClientRect().width;
     const nameFull = unclippedTextWidth(nameEl);
     const iconW =
       noteEl.querySelector<HTMLElement>(".note-ask-chip-icon")?.getBoundingClientRect().width || 14;
-    const chromeFloat = !inIconMode ? Math.max(0, curFloat - nameRectW) : iconW + 25;
+    const baseKey = `note-chip:${noteEl.tagName}`;
+    const { chromeFloat, reliable } = inIconMode
+      ? { chromeFloat: savedBaseChromeOf(noteEl, baseKey) ?? iconW + 25, reliable: false }
+      : resolveChipChrome(
+          noteEl,
+          new Set<Element | null>([nameEl]),
+          baseKey,
+          curFloat,
+          nameRectW,
+          0,
+          nameFull > 0 && nameRectW < 1,
+          iconW + 25,
+        );
     const full = Math.ceil(chromeFloat + nameFull);
     const text = nameEl.textContent ?? "";
     if (countLetters(text) <= NOTE_FLOOR_LETTERS) {
@@ -98,7 +115,7 @@ export function measureNote(noteEl: HTMLElement | null, inIconMode: boolean) {
           shrinkable: false,
           canCollapseToIcon: true,
         },
-        cacheable: !inIconMode && nameFull > 0,
+        cacheable: reliable && nameFull > 0,
       };
     }
     const prefix = prefixWithLetters(text, NOTE_FLOOR_LETTERS);
@@ -109,9 +126,75 @@ export function measureNote(noteEl: HTMLElement | null, inIconMode: boolean) {
     const min = Math.ceil(chromeFloat + floorW);
     return {
       value: { full, min, iconOnly: NOTE_ICON_PX, shrinkable: full > min, canCollapseToIcon: true },
-      cacheable: !inIconMode && nameFull > 0,
+      cacheable: reliable && nameFull > 0,
     };
   });
+}
+
+function measureFixedScope(scopeEl: HTMLElement, inScopeShort: boolean) {
+  const curFloat = scopeEl.getBoundingClientRect().width;
+  const textWrapper =
+    scopeEl.querySelector<HTMLElement>(".note-ask-scope-text") ??
+    scopeEl.querySelector<HTMLElement>(".note-ask-scope-name") ??
+    scopeEl.querySelector<HTMLElement>(".truncate");
+  const nounEl = scopeEl.querySelector<HTMLElement>(".note-ask-scope-noun");
+  const nounText = nounEl?.textContent ?? "";
+  const fixedChrome = textWrapper
+    ? fixedPartsChrome(scopeEl, new Set<Element | null>([textWrapper]))
+    : null;
+  if (fixedChrome !== null && textWrapper) {
+    const textW = unclippedPartsWidth(textWrapper);
+    const nounW =
+      nounEl && nounText.length > 0
+        ? unclippedTextWidth(nounEl) || measureTextPx(scopeEl, nounText, 0, 0)
+        : 0;
+    const fullFloat = fixedChrome + textW;
+    const full = Math.ceil(fullFloat);
+    return {
+      value: {
+        full,
+        min: full,
+        shortFull: Math.ceil(Math.max(0, fullFloat - nounW)),
+        hasNoun: nounW > 0,
+        shrinkable: false,
+      },
+      cacheable: textW > 0,
+    };
+  }
+  if (!nounEl || nounText.length === 0) {
+    const cur = Math.ceil(curFloat);
+    return {
+      value: { full: cur, min: cur, shortFull: cur, hasNoun: false, shrinkable: false },
+      cacheable: cur > 0,
+    };
+  }
+  const liveW = nounEl.getBoundingClientRect().width;
+  if (!inScopeShort || liveW > 1) {
+    const nounW = liveW > 0 ? liveW : measureTextPx(scopeEl, nounText, 0, 0);
+    const full = Math.ceil(curFloat);
+    return {
+      value: {
+        full,
+        min: full,
+        shortFull: Math.ceil(Math.max(0, curFloat - nounW)),
+        hasNoun: nounW > 0,
+        shrinkable: false,
+      },
+      cacheable: full > 0,
+    };
+  }
+  const nounW = unclippedTextWidth(nounEl) || measureTextPx(scopeEl, nounText, 0, 0);
+  const full = Math.ceil(curFloat + nounW);
+  return {
+    value: {
+      full,
+      min: full,
+      shortFull: Math.ceil(curFloat),
+      hasNoun: nounW > 0,
+      shrinkable: false,
+    },
+    cacheable: false,
+  };
 }
 
 export function measureScope(scopeEl: HTMLElement | null, inScopeShort: boolean) {
@@ -119,46 +202,12 @@ export function measureScope(scopeEl: HTMLElement | null, inScopeShort: boolean)
     return { full: 0, min: 0, shortFull: 0, hasNoun: false, shrinkable: false };
   }
   const fixed = scopeEl.hasAttribute("data-scope-fixed");
-  return withCached(scopeEl, cacheKeyOf(scopeEl, fixed ? "scope:fixed" : "scope:flex"), () => {
+  const walled = scopeEl.hasAttribute("data-walled");
+  const hasRemove = scopeEl.querySelector('[data-testid="note-ask-scope-remove"]') !== null;
+  const variant = `scope:${fixed ? "fixed" : "flex"}:${walled ? "w" : "o"}:${hasRemove ? "x" : "0"}`;
+  return withCached(scopeEl, cacheKeyOf(scopeEl, variant), () => {
+    if (fixed) return measureFixedScope(scopeEl, inScopeShort);
     const curFloat = scopeEl.getBoundingClientRect().width;
-    if (fixed) {
-      const nounEl = scopeEl.querySelector<HTMLElement>(".note-ask-scope-noun");
-      const nounText = nounEl?.textContent ?? "";
-      if (!nounEl || nounText.length === 0) {
-        const cur = Math.ceil(curFloat);
-        return {
-          value: { full: cur, min: cur, shortFull: cur, hasNoun: false, shrinkable: false },
-          cacheable: cur > 0,
-        };
-      }
-      if (!inScopeShort) {
-        const liveW = nounEl.getBoundingClientRect().width;
-        const nounW = liveW > 0 ? liveW : measureTextPx(scopeEl, nounText, 0, 0);
-        const full = Math.ceil(curFloat);
-        return {
-          value: {
-            full,
-            min: full,
-            shortFull: Math.ceil(Math.max(0, curFloat - nounW)),
-            hasNoun: nounW > 0,
-            shrinkable: false,
-          },
-          cacheable: full > 0,
-        };
-      }
-      const nounW = unclippedTextWidth(nounEl) || measureTextPx(scopeEl, nounText, 0, 0);
-      const full = Math.ceil(curFloat + nounW);
-      return {
-        value: {
-          full,
-          min: full,
-          shortFull: Math.ceil(curFloat),
-          hasNoun: nounW > 0,
-          shrinkable: false,
-        },
-        cacheable: full > 0,
-      };
-    }
     const nameEl =
       scopeEl.querySelector<HTMLElement>(".note-ask-scope-name") ??
       scopeEl.querySelector<HTMLElement>(".truncate");
@@ -169,20 +218,31 @@ export function measureScope(scopeEl: HTMLElement | null, inScopeShort: boolean)
         cacheable: cur > 0,
       };
     }
-    const tailText = scopeEl.querySelector<HTMLElement>(".note-ask-scope-tail")?.textContent ?? "";
+    const textWrapper = scopeEl.querySelector<HTMLElement>(".note-ask-scope-text") ?? nameEl;
+    const tailEl = scopeEl.querySelector<HTMLElement>(".note-ask-scope-tail");
+    const tailText = tailEl?.textContent ?? "";
+    const tailFull = tailEl ? unclippedTextWidth(tailEl) : 0;
     const nameRectW = nameEl.getBoundingClientRect().width;
     const nameFull = unclippedTextWidth(nameEl);
-    const chromeFloat = Math.max(0, curFloat - nameRectW);
+    const { chromeFloat, reliable } = resolveChipChrome(
+      scopeEl,
+      new Set<Element | null>([textWrapper]),
+      variant,
+      curFloat,
+      nameRectW,
+      tailFull,
+      nameFull > 0 && nameRectW < 1,
+      Math.max(curFloat, tailFull),
+    );
     const full = Math.ceil(chromeFloat + nameFull);
     const headText = nameEl.textContent ?? "";
-    const fullText = headText + tailText;
     if (
-      countLetters(fullText) <= SCOPE_WHOLE_MAX_LETTERS ||
+      countLetters(headText + tailText) <= SCOPE_WHOLE_MAX_LETTERS ||
       countLetters(headText) <= SCOPE_START_FLOOR_LETTERS
     ) {
       return {
         value: { full, min: full, shortFull: full, hasNoun: false, shrinkable: false },
-        cacheable: nameFull > 0,
+        cacheable: reliable && nameFull > 0,
       };
     }
     const prefix = prefixWithLetters(headText, SCOPE_START_FLOOR_LETTERS);
@@ -193,100 +253,7 @@ export function measureScope(scopeEl: HTMLElement | null, inScopeShort: boolean)
     const min = Math.ceil(chromeFloat + floorW);
     return {
       value: { full, min, shortFull: min, hasNoun: false, shrinkable: full > min },
-      cacheable: nameFull > 0,
+      cacheable: reliable && nameFull > 0,
     };
-  });
-}
-
-export function measureAgent(agentEl: HTMLElement | null) {
-  if (!agentEl || isHidden(agentEl)) return { full: 0, mark: 0 };
-  return withCached(agentEl, cacheKeyOf(agentEl, `agent:${agentEl.dataset.agentId ?? ""}`), () => {
-    const pad = outerMarginPad(agentEl);
-    const markW =
-      agentEl.querySelector<HTMLElement>(".note-ask-agent-mark")?.getBoundingClientRect().width ||
-      14;
-    const nameEl = agentEl.querySelector<HTMLElement>(".note-ask-model-name");
-    const nameFull = nameEl && !isHidden(nameEl) ? unclippedTextWidth(nameEl) : 0;
-    const isButton = agentEl.tagName === "BUTTON";
-    // Full always reserves the 12px chevron slot (hidden on plain) so adding a second program keeps size.
-    const full = Math.ceil(pad + markW + 2 + nameFull + 2 + 12);
-    const mark = Math.ceil(pad + markW + (isButton ? 2 + 12 : 0));
-    return { value: { full, mark }, cacheable: nameFull > 0 };
-  });
-}
-
-export function measureModel(modelEl: HTMLElement | null) {
-  if (!modelEl || isHidden(modelEl)) {
-    return { full: 0, min: 0, arrow: 0, shrinkable: false, canCollapseToArrow: false };
-  }
-  return withCached(modelEl, cacheKeyOf(modelEl, "model"), () => {
-    const pad = outerMarginPad(modelEl);
-    const nameEl = modelEl.querySelector<HTMLElement>(".note-ask-model-name");
-    const isButton = modelEl.tagName === "BUTTON";
-    if (!nameEl) {
-      const cur = Math.ceil(modelEl.getBoundingClientRect().width);
-      return {
-        value: { full: cur, min: cur, arrow: cur, shrinkable: false, canCollapseToArrow: false },
-        cacheable: cur > 0,
-      };
-    }
-    const nameFull = isHidden(nameEl) ? 0 : unclippedTextWidth(nameEl);
-    const chevW = isButton ? 12 : 0;
-    const gap = isButton ? 2 : 0;
-    const full = Math.ceil(pad + nameFull + gap + chevW);
-    const arrow = isButton ? Math.ceil(pad + chevW) : full;
-    const text = nameEl.textContent ?? "";
-    const prefix = modelFloorPrefix(text);
-    if (!prefix) {
-      return {
-        value: { full, min: full, arrow, shrinkable: false, canCollapseToArrow: isButton },
-        cacheable: nameFull > 0,
-      };
-    }
-    const floorW = Math.min(
-      nameFull,
-      measureTextPx(nameEl, `${prefix}…`, nameFull, [...text].length),
-    );
-    const min = Math.ceil(pad + floorW + gap + chevW);
-    return {
-      value: { full, min, arrow, shrinkable: full > min, canCollapseToArrow: isButton },
-      cacheable: nameFull > 0,
-    };
-  });
-}
-
-/** Measures the mode button once per `(element, label, font)` so subpixel rounding never shifts budget. */
-export function measureMode(modeEl: HTMLElement | null): number {
-  if (!modeEl || isHidden(modeEl)) return 0;
-  return withCached(modeEl, cacheKeyOf(modeEl, `mode:${modeEl.dataset.mode ?? ""}`), () => {
-    const width = Math.ceil(modeEl.getBoundingClientRect().width);
-    return { value: width, cacheable: width > 0 };
-  });
-}
-
-/** Minimum width the "Working in “<3 letters>…" chip needs before wrapping to row 1. */
-export function measureWorking(workingEl: HTMLElement | null): { min: number } {
-  if (!workingEl || isHidden(workingEl)) return { min: 0 };
-  return withCached(workingEl, cacheKeyOf(workingEl, "working"), () => {
-    const nameEl = workingEl.querySelector<HTMLElement>(".truncate");
-    const curFloat = workingEl.getBoundingClientRect().width;
-    if (!nameEl) {
-      const min = Math.ceil(curFloat);
-      return { value: { min }, cacheable: min > 0 };
-    }
-    const nameRectW = nameEl.getBoundingClientRect().width;
-    const nameFull = unclippedTextWidth(nameEl);
-    const chromeFloat = Math.max(0, curFloat - nameRectW);
-    const text = nameEl.textContent ?? "";
-    const open = text.indexOf("“");
-    const keep =
-      open >= 0
-        ? text.slice(0, Math.min(text.length, open + 1 + WORKING_KEEP_LETTERS))
-        : prefixWithLetters(text, NOTE_FLOOR_LETTERS);
-    const floorW = Math.min(
-      nameFull,
-      measureTextPx(nameEl, `${keep}…`, nameFull, [...text].length),
-    );
-    return { value: { min: Math.ceil(chromeFloat + floorW) }, cacheable: nameFull > 0 };
   });
 }

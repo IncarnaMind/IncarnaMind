@@ -1,0 +1,116 @@
+import {
+  cacheKeyOf,
+  isHidden,
+  measureTextPx,
+  modelFloorPrefix,
+  NOTE_FLOOR_LETTERS,
+  outerMarginPad,
+  prefixWithLetters,
+  resolveChipChrome,
+  unclippedTextWidth,
+  withCached,
+} from "./noteAskUnderText";
+
+const WORKING_KEEP_LETTERS = 3;
+
+export function measureAgent(agentEl: HTMLElement | null) {
+  if (!agentEl || isHidden(agentEl)) return { full: 0, mark: 0 };
+  return withCached(agentEl, cacheKeyOf(agentEl, `agent:${agentEl.dataset.agentId ?? ""}`), () => {
+    const pad = outerMarginPad(agentEl);
+    const markW =
+      agentEl.querySelector<HTMLElement>(".note-ask-agent-mark")?.getBoundingClientRect().width ||
+      14;
+    const nameEl = agentEl.querySelector<HTMLElement>(".note-ask-model-name");
+    const nameFull = nameEl && !isHidden(nameEl) ? unclippedTextWidth(nameEl) : 0;
+    const isButton = agentEl.tagName === "BUTTON";
+    // Full always reserves the 12px chevron slot (hidden on plain) so adding a second program keeps size.
+    const full = Math.ceil(pad + markW + 2 + nameFull + 2 + 12);
+    const mark = Math.ceil(pad + markW + (isButton ? 2 + 12 : 0));
+    return { value: { full, mark }, cacheable: nameFull > 0 };
+  });
+}
+
+export function measureModel(modelEl: HTMLElement | null) {
+  if (!modelEl || isHidden(modelEl)) {
+    return { full: 0, min: 0, arrow: 0, shrinkable: false, canCollapseToArrow: false };
+  }
+  return withCached(modelEl, cacheKeyOf(modelEl, "model"), () => {
+    const pad = outerMarginPad(modelEl);
+    const nameEl = modelEl.querySelector<HTMLElement>(".note-ask-model-name");
+    const isButton = modelEl.tagName === "BUTTON";
+    if (!nameEl) {
+      const cur = Math.ceil(modelEl.getBoundingClientRect().width);
+      return {
+        value: { full: cur, min: cur, arrow: cur, shrinkable: false, canCollapseToArrow: false },
+        cacheable: cur > 0,
+      };
+    }
+    const nameFull = isHidden(nameEl) ? 0 : unclippedTextWidth(nameEl);
+    const chevW = isButton ? 12 : 0;
+    const gap = isButton ? 2 : 0;
+    const full = Math.ceil(pad + nameFull + gap + chevW);
+    const arrow = isButton ? Math.ceil(pad + chevW) : full;
+    const text = nameEl.textContent ?? "";
+    const prefix = modelFloorPrefix(text);
+    if (!prefix) {
+      return {
+        value: { full, min: full, arrow, shrinkable: false, canCollapseToArrow: isButton },
+        cacheable: nameFull > 0,
+      };
+    }
+    const floorW = Math.min(
+      nameFull,
+      measureTextPx(nameEl, `${prefix}…`, nameFull, [...text].length),
+    );
+    const min = Math.ceil(pad + floorW + gap + chevW);
+    return {
+      value: { full, min, arrow, shrinkable: full > min, canCollapseToArrow: isButton },
+      cacheable: nameFull > 0,
+    };
+  });
+}
+
+/** Measures the mode button once per `(element, label, font)` so subpixel rounding never shifts budget. */
+export function measureMode(modeEl: HTMLElement | null): number {
+  if (!modeEl || isHidden(modeEl)) return 0;
+  return withCached(modeEl, cacheKeyOf(modeEl, `mode:${modeEl.dataset.mode ?? ""}`), () => {
+    const width = Math.ceil(modeEl.getBoundingClientRect().width);
+    return { value: width, cacheable: width > 0 };
+  });
+}
+
+/** Minimum width the "Working in “<3 letters>…" chip needs before wrapping to row 1. */
+export function measureWorking(workingEl: HTMLElement | null): { min: number } {
+  if (!workingEl || isHidden(workingEl)) return { min: 0 };
+  return withCached(workingEl, cacheKeyOf(workingEl, "working"), () => {
+    const nameEl = workingEl.querySelector<HTMLElement>(".truncate");
+    const curFloat = workingEl.getBoundingClientRect().width;
+    if (!nameEl) {
+      const min = Math.ceil(curFloat);
+      return { value: { min }, cacheable: min > 0 };
+    }
+    const nameRectW = nameEl.getBoundingClientRect().width;
+    const nameFull = unclippedTextWidth(nameEl);
+    const { chromeFloat, reliable } = resolveChipChrome(
+      workingEl,
+      new Set<Element | null>([nameEl]),
+      `working:${workingEl.tagName}`,
+      curFloat,
+      nameRectW,
+      0,
+      nameFull > 0 && nameRectW < 1,
+      Math.max(0, curFloat),
+    );
+    const text = nameEl.textContent ?? "";
+    const open = text.indexOf("“");
+    const keep =
+      open >= 0
+        ? text.slice(0, Math.min(text.length, open + 1 + WORKING_KEEP_LETTERS))
+        : prefixWithLetters(text, NOTE_FLOOR_LETTERS);
+    const floorW = Math.min(
+      nameFull,
+      measureTextPx(nameEl, `${keep}…`, nameFull, [...text].length),
+    );
+    return { value: { min: Math.ceil(chromeFloat + floorW) }, cacheable: reliable && nameFull > 0 };
+  });
+}
