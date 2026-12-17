@@ -222,6 +222,72 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
     await buildAgentShim();
   }, 60_000);
 
+  it("uses the reading and compaction of a later held request sent ahead of an earlier one", async () => {
+    const running = Promise.withResolvers<void>();
+    const delivered = Promise.withResolvers<string>();
+    const ctx = await setupFolder(
+      async (agent, request) => {
+        if (request.prompt.includes("first request")) {
+          await readWholeDocument(agent, ctx.docIds[0] ?? "");
+          request.own?.meanwhile?.((id) => delivered.resolve(id));
+          running.resolve();
+          const id = await delivered.promise;
+          request.progress?.({ kind: "taken", id });
+          request.progress?.({ kind: "compacting" });
+          request.progress?.({ kind: "compacted" });
+          await readWholeDocument(agent, ctx.docIds[1] ?? "");
+          return { kind: "finished", reply: "Read after compaction." };
+        }
+        await readWholeDocument(agent, ctx.docIds[2] ?? "");
+        return { kind: "finished", reply: "Read the last document." };
+      },
+      {
+        docs: [
+          { name: "alpha.md", content: "Alpha states the first fact." },
+          { name: "beta.md", content: "Beta states the second fact." },
+          { name: "gamma.md", content: "Gamma states the third fact." },
+        ],
+      },
+    );
+    try {
+      const first = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        pairingId: ctx.pairing.id,
+        words: "first request",
+      });
+      if (first.kind !== "started") throw new Error("First request did not start");
+      await running.promise;
+      const earlier = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        conversationId: first.conversationId,
+        pairingId: ctx.pairing.id,
+        words: "earlier held request",
+      });
+      const later = await ctx.core.askInNote({
+        mindId: ctx.mind.id,
+        conversationId: first.conversationId,
+        pairingId: ctx.pairing.id,
+        words: "later held request",
+      });
+      if (earlier.kind !== "sent" || later.kind !== "sent")
+        throw new Error("Requests were not held");
+      await ctx.core.sendNowInNote(first.conversationId, later.turnId);
+      const ended = await vi.waitFor(() => {
+        const event = ctx.events.find(
+          (each) => each.turnId === earlier.turnId && each.state === "landed",
+        );
+        expect(event).toBeDefined();
+        return event;
+      });
+      expect(ended?.reading).toMatchObject({ total: 3, read: 2, readEarlier: 1, readThisTurn: 1 });
+      expect(ended?.reading?.documents.find((d) => d.name === "alpha")?.state).toBe("untouched");
+      expect(ended?.reading?.documents.find((d) => d.name === "beta")?.state).toBe("earlier");
+      expect(ended?.reading?.documents.find((d) => d.name === "gamma")?.state).toBe("read");
+    } finally {
+      await ctx.core.close();
+    }
+  }, 60_000);
+
   // protects=true coverage distinguishes full reads across parts, partial reads, search-only matches, and untouched Documents; search never counts as read, and steps + workedMs + reading persist across restarts and scrub on delete; fails_when=search counts as read, partial reads count as full, or persisted reading/steps are lost on reopen
   it("tracks full, partial, searched, and untouched Documents, persists across restart, and scrubs on delete (switch off)", async () => {
     const ctx = await setupFolder(
