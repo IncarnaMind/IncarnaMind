@@ -47,6 +47,8 @@ export interface ResolveReportFileQuoteDeps {
     at: { start: number; end: number },
   ): Citation | null;
   docCache?: Map<string, CachedDocumentText>;
+  /** Recording Meetings' Transcripts indexed again for this report: read as they are now (#4392). */
+  liveRefreshed?: ReadonlySet<string>;
 }
 
 function outcomeOfCitation(citation: Citation | null): ReportCiteOutcome | null {
@@ -199,11 +201,14 @@ export function resolveReportFileQuote(
   const live = deps.liveById.get(entry.documentId);
   if (!live) return { kind: "document-removed" };
   if (!deps.usableInScope(entry.documentId)) return { kind: "not-found" };
-  if (live.contentHash !== entry.contentHash) {
+  const contentHash = deps.liveRefreshed?.has(entry.documentId)
+    ? live.contentHash
+    : entry.contentHash;
+  if (live.contentHash !== contentHash) {
     return { kind: "changed", document: live.name ?? entry.name, documentId: entry.documentId };
   }
 
-  const docText = loadDocumentText(entry.documentId, entry.contentHash, deps);
+  const docText = loadDocumentText(entry.documentId, contentHash, deps);
   if (docText.joinedText.trim() === "") {
     const first = (
       deps.passagesCovering
