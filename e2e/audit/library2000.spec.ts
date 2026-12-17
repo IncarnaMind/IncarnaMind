@@ -689,13 +689,13 @@ test("Move, delete and Undo of fifty, traced", async () => {
     await expect(documentsInAll(window).first()).toBeVisible();
     for (let turn = 0; turn < 3; turn++) {
       const seen = await selectFifty(window, turn * 3);
-      await traceFrom(window, seen);
       const folder = folders[(turn + 1) % folders.length] as string;
       await window.getByTestId("all-selection-move").click();
       const picker = window.getByTestId("move-to-picker");
       await picker.getByTestId("move-to-option").filter({ hasText: folder }).first().click();
       await expect(byKey(window, seen).getByTestId("all-folder")).toHaveText(folder);
       const gone = await selectFifty(window, turn * 3);
+      await traceFrom(window, gone);
       await window.getByTestId("all-selection-delete").click();
       await expect(byKey(window, gone)).toHaveCount(0);
       await window.keyboard.press("ControlOrMeta+z");
