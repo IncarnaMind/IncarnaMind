@@ -85,8 +85,12 @@ function formatsAt(item: Y.Item): Map<string, unknown> {
   return formats;
 }
 
-/** Whether `item` was in the writing before `before`: under its change mark or in its Block. */
+/**
+ * Whether `item` was in the writing before `before`: under its change mark or in its Block, and, if
+ * text, AI words, as a writing's words always are; another window's typing can arrive with it.
+ */
 function inWriting(item: Y.Item, request: string, before: Y.Snapshot): boolean {
+  if (isText(item) && formatsAt(item).get(GENERATED_MARK) == null) return false;
   for (const [key, value] of formatsAt(item)) {
     const mark = keyedMarkOf(key) === PROPOSAL_INSERT_MARK ? readProposalRef(value) : null;
     if (mark?.request === request) return true;
@@ -132,11 +136,7 @@ function stopped(tr: Y.Transaction, undo: Y.UndoManager, writing: Staged, inIt: 
   const local = tr.doc.clientID;
   const since = writing.before.get(local) ?? 0;
   // The writing's own items, and the editor's copies of its words made while it waited.
-  const copy = (item: Y.Item) =>
-    item.id.client === local &&
-    item.id.clock >= since &&
-    isText(item) &&
-    formatsAt(item).get(GENERATED_MARK) != null;
+  const copy = (item: Y.Item) => item.id.client === local && item.id.clock >= since && isText(item);
   const wrote = (item: Y.Item) => (Y.isDeleted(writing.added, item.id) || copy(item)) && inIt(item);
   const live = (item: Y.Item) => !item.deleted && !(item.content instanceof Y.ContentFormat);
   for (const stack of [undo.undoStack, undo.redoStack]) {

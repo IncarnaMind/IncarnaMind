@@ -186,6 +186,8 @@ function createUndoHarness(
   setupInitial: (blocks: Y.XmlFragment) => void,
   stageWriting: (blocks: Y.XmlFragment) => void,
   windowCount = 1,
+  /** The first window gets the writing only with the next sync, with what came after it. */
+  late = false,
 ): UndoHarness {
   const core = new Y.Doc();
   const coreBlocks = core.getXmlFragment(MIND_CONTENT_FIELD);
@@ -200,12 +202,13 @@ function createUndoHarness(
     editors.push(boundEditorTo(d, [ProposalReview, MyNotesHistory]));
   }
 
-  const toEditors = () => {
+  const toEditors = (to = docs) => {
     const state = Y.encodeStateAsUpdate(core);
-    for (const d of docs) Y.applyUpdate(d, state, "from-core");
+    for (const d of to) Y.applyUpdate(d, state, "from-core");
   };
   const sync = () => {
-    for (const d of docs) Y.applyUpdate(core, Y.encodeStateAsUpdate(d), "from-editor");
+    for (const d of docs)
+      Y.applyUpdate(core, Y.encodeStateAsUpdate(d, Y.encodeStateVector(core)), "from-editor");
     toEditors();
   };
 
@@ -216,7 +219,7 @@ function createUndoHarness(
     stageWriting(coreBlocks);
   });
   const staged = diffStateVectors(before, Y.decodeStateVector(Y.encodeStateVector(core)));
-  toEditors();
+  toEditors(late ? docs.slice(1) : docs);
 
   const decide = (outcome: "accept" | "reject") => {
     sync();
@@ -256,11 +259,12 @@ function expectNoWriting(h: UndoHarness, editor = h.editor): void {
   expect(pendingProposals(h.coreBlocks)).toEqual([]);
 }
 
-const withOpening = (stage: (blocks: Y.XmlFragment) => void, windows = 1) =>
+const withOpening = (stage: (blocks: Y.XmlFragment) => void, windows = 1, late = false) =>
   createUndoHarness(
     (blocks) => blocks.insert(0, [makeParagraph("p-open", OPENING)]),
     stage,
     windows,
+    late,
   );
 const stageAiParagraph = (blocks: Y.XmlFragment) => blocks.insert(blocks.length, [aiParagraph()]);
 
@@ -520,6 +524,57 @@ describe("Undo after a staged writing is stopped (#4392)", () => {
     } finally {
       h.destroy();
     }
+  });
+
+  // protects=another window's words typed in the writing and reaching this window with it are the User's, not the writing's; fails_when=they keep Stop from clearing the Undo, or Stop takes the Undo of their deletion away
+  describe("another window's words arriving with the writing", () => {
+    const typedElsewhere = () => {
+      const h = withOpening(stageAiParagraph, 2, true);
+      const [late, other] = h.editors;
+      if (!late || !other) throw new Error("Expected two editors");
+      setCursorAt(other, AI_BLOCK.slice(-2), 2);
+      typeText(other, USER_AFTER);
+      h.sync();
+      return { h, late };
+    };
+
+    it("this window types over an AI word, Stop: Undo never brings the word back", () => {
+      const { h, late } = typedElsewhere();
+      try {
+        step(late, () => {
+          selectWord(late, AI_WORD);
+          typeText(late, USER_INSERT);
+        });
+        h.rollback();
+        expect(wordsOf(late)).toEqual([OPENING, `${USER_INSERT}${USER_AFTER}`]);
+        expect(late.commands.undo()).toBe(true);
+        expectNoWriting(h, late);
+        expect(wordsOf(late)).toEqual([OPENING, USER_AFTER]);
+      } finally {
+        h.destroy();
+      }
+    });
+
+    it("this window deletes them, Stop: Undo gives them back", () => {
+      const { h, late } = typedElsewhere();
+      try {
+        step(late, () => {
+          setCursorAt(late, AI_WORD, 0);
+          typeText(late, USER_INSERT);
+        });
+        step(late, () => {
+          selectWord(late, USER_AFTER);
+          pressBackspace(late);
+        });
+        h.rollback();
+        expect(wordsOf(late)).toEqual([OPENING, USER_INSERT]);
+        expect(late.commands.undo()).toBe(true);
+        expectNoWriting(h, late);
+        expect(wordsOf(late)).toEqual([OPENING, `${USER_INSERT}${USER_AFTER}`]);
+      } finally {
+        h.destroy();
+      }
+    });
   });
 
   // protects=words of the User's that reach the editor in the same update as the writing are not the writing's; fails_when=Stop takes the Undo of their deletion away
