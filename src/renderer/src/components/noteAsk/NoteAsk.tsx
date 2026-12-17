@@ -358,8 +358,9 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
     return true;
   };
 
-  // A suggestion pressed while a request goes would go into it, perhaps another Note's.
-  const offered = going ? undefined : send;
+  // A suggestion pressed while a request goes would go into it, perhaps another Note's; open
+  // upward, the box covers where they stand.
+  const offered = going || floating ? undefined : send;
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (
       event.currentTarget.value === "" &&

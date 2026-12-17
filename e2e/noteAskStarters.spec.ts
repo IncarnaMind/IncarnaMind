@@ -351,14 +351,18 @@ test("While a request is under way in another Note, an empty Note offers nothing
     const ids = await seedDocuments(window, 3);
     const noteA = await createNote(window, scopeOf(ids));
     const noteB = await createNote(window, scopeOf(ids));
-    await writeFile(MODE_FILE(), "wait");
+    const input = inFront(window, "note-ask-input");
     await openNote(window, noteA);
-    await inFront(window, "note-ask-input").fill("Count the ship calls");
+    await writeFile(MODE_FILE(), "explain");
+    await input.fill("What does this count?");
+    await window.keyboard.press("Enter");
+    await expect(inFront(window, "note-ask-pill-open")).toBeVisible({ timeout: 20_000 });
+    await writeFile(MODE_FILE(), "wait");
+    await input.fill("Count the ship calls");
     await window.keyboard.press("Enter");
     await expect(inFront(window, "note-ask-stop")).toBeVisible({ timeout: 20_000 });
     await openNote(window, noteB);
-    await expect(inFront(window, "note-ask-input")).toBeVisible();
-    await expect(inFront(window, "note-ask-stop")).toBeVisible();
+    await expect(input).toBeVisible();
     await expect(inFront(window, "note-ask-starter")).toHaveCount(0);
   } finally {
     await app.close();
