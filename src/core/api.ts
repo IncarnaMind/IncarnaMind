@@ -13672,6 +13672,8 @@ export type OwnAiCheckProblem =
   | "missing"
   /** The program is on disk, but its version or status probe failed (#4260). */
   | "unreachable"
+  /** The Note was written by a newer IncarnaMind and cannot be marked (#4392). */
+  | "newer-version"
   | "failed";
 
 /** A check on the User's own AI ended: its marks landed, the User stopped it, or it failed. */
