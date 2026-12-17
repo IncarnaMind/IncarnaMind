@@ -13650,6 +13650,8 @@ export type OwnAiCheckProblem =
   | "unreadable"
   /** Its service ended the request with an error it didn't name: a sign-in or a plan's limit, say. */
   | "service"
+  /** It couldn't connect: its program said so, or named no cause while the computer was offline. */
+  | "offline"
   /** A check report was refused twice for the same reason and stopped (#3961). */
   | "refused"
   /** Evidence for one or more sentences couldn't be kept while the other marks stood (#3961). */
