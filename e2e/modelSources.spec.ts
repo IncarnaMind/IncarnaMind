@@ -5,10 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
+import { type MessageKey, translate } from "../src/shared/i18n";
 import {
   dismissChatSetup,
   launchApp,
   pointAndClick,
+  runCommandNamed,
   setLanguage,
   setWindowSize,
   turnOnEmbeddings,
@@ -196,3 +198,75 @@ test("the meeting bar's speech model line says every source failed, and its Deta
   pinned.close();
   copy.close();
 });
+
+const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
+
+for (const language of ["en", "zh-CN"] as const) {
+  // protects=the speech model's card in the first Record's sheet and in Settings › Meetings offers, when every source fails, the same Details as the meeting bar: each source's error and the download source, whose pick is kept and tried again at once, in English and Chinese (#4158); fails_when=the card keeps only its failure and Try again, or the pick doesn't retry; no_claim=the meeting bar's line, which the test above covers.
+  test(`the speech model's card in the first Record's sheet and Settings has Details when every source fails (${language})`, async () => {
+    requests.length = 0;
+    const pinned = await emptySource("pinned");
+    const copy = await emptySource("modelscope");
+    const { app, window } = await launchApp(dataDir, {
+      modelDownloads: {
+        source: { baseUrl: pinned.url, files: [] },
+        copies: { modelscope: { url: `${copy.url}{folder}/` } },
+        speech: {
+          model: { baseUrl: pinned.url, files: [FILE] },
+          vad: { baseUrl: pinned.url, files: [] },
+        },
+      },
+    });
+    try {
+      await setWindowSize(app, window, 1100, 760);
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      const say = (key: MessageKey) => translate(language, key);
+
+      await pointAndClick(window, window.getByTestId("plus-menu"));
+      await pointAndClick(window, window.getByTestId("plus-record-meeting"));
+      const card = window.getByTestId("first-recording-model");
+      const failed = card.getByTestId("speech-model-failed");
+      await expect(failed).toContainText(say("meetings.model.failed"));
+      await expect(failed.getByTestId("speech-model-retry")).toHaveText(WORDS[language].tryAgain);
+      const sources = card.getByTestId("speech-model-sources");
+      await expect(sources).toHaveCount(0);
+      await pointAndClick(window, failed.getByTestId("speech-model-details"));
+      await expect(sources).toContainText("Hugging Face");
+      await expect(sources).toContainText(WORDS[language].modelScope);
+      if (SCREENSHOTS) {
+        await window.screenshot({
+          path: join(SCREENSHOTS, `speech-model-sheet-sources-${language}.png`),
+        });
+      }
+      const before = requests.length;
+      await card.getByTestId("speech-model-source").selectOption("modelscope");
+      await expect.poll(() => modelSource(window)).toBe("modelscope");
+      await expect.poll(() => requests.length).toBeGreaterThan(before);
+      expect(requests[before]?.server).toBe("modelscope");
+      const sheet = window.getByTestId("first-recording");
+      await pointAndClick(
+        window,
+        sheet.getByRole("button", { name: say("meetings.notice.cancel"), exact: true }),
+      );
+      await expect(sheet).toBeHidden();
+
+      await runCommandNamed(window, "settings.speechModel", "meetings.model.label");
+      const row = window.getByTestId("meetings-speech-model");
+      await expect(row.getByTestId("speech-model-failed")).toContainText(
+        say("meetings.model.failed"),
+      );
+      await pointAndClick(window, row.getByTestId("speech-model-details"));
+      await expect(row.getByTestId("speech-model-sources")).toContainText("Hugging Face");
+      if (SCREENSHOTS) {
+        await window.screenshot({
+          path: join(SCREENSHOTS, `speech-model-settings-sources-${language}.png`),
+        });
+      }
+    } finally {
+      await app.close();
+      pinned.close();
+      copy.close();
+    }
+  });
+}

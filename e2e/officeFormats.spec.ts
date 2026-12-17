@@ -792,7 +792,7 @@ test("previews look like the files: a workbook's own styles and panes, a Word fi
   await app.close();
 });
 
-test("a Word file over 500 MB fails as too large to open, in English and Chinese, and a Word file beside it opens as before", async () => {
+test("a Word file over 500 MB fails as too large to open with its limit, in English and Chinese, and a Word file beside it opens as before", async () => {
   const home = await createDataFolder();
   const library = join(await realpath(sources), "Library");
   await mkdir(library, { recursive: true });
@@ -828,10 +828,12 @@ test("a Word file over 500 MB fails as too large to open, in English and Chinese
       "Failed",
     );
     await expect(status.locator(".bg-attention")).toBeVisible();
-    await expect(status.locator(".sr-only")).toHaveText("Failed: the file is too large to open");
+    await expect(status.locator(".sr-only")).toHaveText(
+      "Failed: the file is too large to open (limit 500 MB)",
+    );
     await expect(status).toHaveAttribute(
       "title",
-      "Failed: the file is too large to open\nToo large to open (limit 500 MB).",
+      "Failed: the file is too large to open (limit 500 MB)\nToo large to open (limit 500 MB).",
     );
     await screenshot(window, "too-large");
 
@@ -840,10 +842,10 @@ test("a Word file over 500 MB fails as too large to open, in English and Chinese
         user: { language: "zh-CN" },
       }),
     );
-    await expect(status.locator(".sr-only")).toHaveText("失败：文件太大，无法打开");
+    await expect(status.locator(".sr-only")).toHaveText("失败：文件太大，无法打开（上限 500 MB）");
     await expect(status).toHaveAttribute(
       "title",
-      "失败：文件太大，无法打开\nToo large to open (limit 500 MB).",
+      "失败：文件太大，无法打开（上限 500 MB）\nToo large to open (limit 500 MB).",
     );
     await window.evaluate(() =>
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
@@ -856,14 +858,19 @@ test("a Word file over 500 MB fails as too large to open, in English and Chinese
     // Opened, it says why in the same plain words as its row, with the way on (#763).
     await refused.getByTestId("all-open").click();
     const tooLarge = viewer.getByRole("alert");
-    await expect(tooLarge).toContainText("This file is too large to open", { timeout: 30_000 });
+    await expect(tooLarge).toContainText(
+      "This file is too large to open (limit 500 MB): split it into smaller files",
+      { timeout: 30_000 },
+    );
     await expect(viewer.getByTestId("viewer-fix-open")).toHaveText("Open in default app");
     await window.evaluate(() =>
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
         user: { language: "zh-CN" },
       }),
     );
-    await expect(tooLarge).toContainText("这个文件太大，无法打开");
+    await expect(tooLarge).toContainText(
+      "这个文件太大，无法打开（上限 500 MB）：请把它拆分成几个较小的文件",
+    );
     await expect(viewer.getByTestId("viewer-fix-open")).toHaveText("用默认应用打开");
     await window.evaluate(() =>
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({

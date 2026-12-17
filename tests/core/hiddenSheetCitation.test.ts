@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import type { CitationRecheck, Core, RecheckResult } from "../../src/core";
+import { citationNode } from "../../src/shared/blockJson";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import {
   createSourceFolder,
@@ -7,6 +8,8 @@ import {
   waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
+import { connectToMind } from "../helpers/mindClient";
+import { readMind, writeMind } from "../helpers/minds";
 import { xlsxOf } from "../helpers/office";
 
 /*
@@ -101,5 +104,47 @@ test("a quote not in a sheet that is read stays not found", async () => {
   expect(checked(await core.recheckCitation({ ...cited, location: made.location }))).toMatchObject({
     check: "not-found",
     checkReason: "quote-not-on-pages",
+  });
+});
+
+// protects=a Note's Citation that can't be checked because its sheet is hidden keeps that reason and its sheet when the app starts again (#2338, #4158); fails_when=the Note reads it back as another check or without its sheet; no_claim=how the card words it, which the renderer tests cover.
+test("a Note's Citation into a hidden sheet keeps its reason after the app starts again", async () => {
+  const dataDir = await createTempDataFolder();
+  const first = startCore(dataDir);
+  const mind = await first.createMind({ title: "Budget notes" });
+  const citation = {
+    passageId: "budget-q3",
+    documentId: "budget",
+    documentName: "Budget 2026.xlsx",
+    contentHash: "hash",
+    pageFrom: 2,
+    pageTo: 2,
+    location: { kind: "rows" as const, sheet: "Q3 raw", from: 2, to: 2 },
+    quote: "1234",
+    check: "cant-check" as const,
+    checkReason: "hidden-sheet" as const,
+  };
+  const writer = await connectToMind(first, mind.id);
+  writeMind(writer, [
+    {
+      type: "paragraph",
+      attrs: { id: "one" },
+      content: [{ type: "text", text: "Q3 was 1234 " }, citationNode(citation)],
+    },
+  ]);
+  await writer.settled();
+  first.close();
+
+  const again = startCore(dataDir);
+  const reader = await connectToMind(again, mind.id);
+  const cited: Record<string, unknown>[] = [];
+  readMind(reader).descendants((node) => {
+    if (node.type.name === "citation") cited.push(node.attrs);
+  });
+  expect(cited).toHaveLength(1);
+  expect(cited[0]).toMatchObject({
+    check: "cant-check",
+    checkReason: "hidden-sheet",
+    location: citation.location,
   });
 });

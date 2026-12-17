@@ -3,7 +3,9 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import type { DocumentKind } from "../api";
 import { readReference } from "../referenceRecords/read";
-import { packageSizeError } from "./formats/zip";
+import { type ExtractionError, tooLargeToOpen } from "./formats/errors";
+import { MAX_HTML_BYTES } from "./formats/html";
+import { isPackageKind, MAX_PACKAGE_BYTES } from "./formats/zip";
 import type { ProcessingResult } from "./processing";
 
 export interface ReadStamp {
@@ -43,18 +45,43 @@ export async function finishReadStamp(
   return {};
 }
 
+const MB = 1024 * 1024;
+
 /**
- * A Word, PowerPoint or Excel file too large to open (see `packageSizeError`), refused before it is
- * read: its bytes are only hashed as they stream past, for the version it is. Null for a file that isn't.
+ * The largest text, Markdown or subtitle file read, in megabytes. The app's own thread holds its
+ * text whole once it is read: 150 MB took 1.3 GB of that thread's memory, and 250 MB went past
+ * what the thread may take, which closes the app.
  */
-export async function refuseTooLargePackage(
+export const MAX_TEXT_MB = 150;
+
+const TEXT_KINDS: ReadonlySet<DocumentKind> = new Set(["text", "markdown", "transcript"]);
+
+/** The largest file of `kind` read, in megabytes; null for a kind with no limit of its own size. */
+export function fileSizeLimit(kind: DocumentKind): number | null {
+  if (isPackageKind(kind)) return MAX_PACKAGE_BYTES / MB;
+  if (kind === "html") return MAX_HTML_BYTES / MB;
+  return TEXT_KINDS.has(kind) ? MAX_TEXT_MB : null;
+}
+
+/** Why a file of `kind` and `size` bytes isn't read at all, or null if it can be. */
+function sizeError(kind: DocumentKind, size: number): ExtractionError | null {
+  const limit = fileSizeLimit(kind);
+  return limit !== null && size > limit * MB ? tooLargeToOpen(limit) : null;
+}
+
+/**
+ * A file too large to read (see `sizeError`), refused before it is read: its bytes are only
+ * hashed as they stream past, for the version it is, so it is read again only once it changes.
+ * Null for a file that isn't.
+ */
+export async function refuseTooLarge(
   file: string,
   kind: DocumentKind,
   onError: (error: unknown) => ProcessingResult,
 ): Promise<ProcessingResult | null> {
   try {
     const { size } = await stat(file);
-    const refused = packageSizeError(size);
+    const refused = sizeError(kind, size);
     if (!refused) return null;
     const hash = createHash("sha256");
     for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);

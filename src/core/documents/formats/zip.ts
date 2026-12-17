@@ -25,7 +25,7 @@
  * the caller passes the deflate: the core's is Node's zlib.
  */
 import type { DocumentKind } from "../../api";
-import { ExtractionError } from "./errors";
+import { ExtractionError, tooLargeMessage, tooLargeToOpen } from "./errors";
 
 /** An entry as the central directory lists it. */
 interface DirectoryEntry {
@@ -60,17 +60,13 @@ export const MAX_PACKAGE_BYTES = 500 * MB;
 /** The most all the parts read from a package may inflate to, together (#77). */
 export const MAX_INFLATED_BYTES = 1024 * MB;
 
-/** Why a file over one of the limits isn't opened, with the limit. */
-const tooLargeToOpen = (limit: string) =>
-  new ExtractionError("too-large", `Too large to open (limit ${limit}).`);
-
 /**
  * Why an Office file of `size` bytes isn't opened at all, or null if it can
  * be: processing asks before it reads a file, and `openPackage` before it
  * reads a package.
  */
 export function packageSizeError(size: number): ExtractionError | null {
-  return size > MAX_PACKAGE_BYTES ? tooLargeToOpen("500 MB") : null;
+  return size > MAX_PACKAGE_BYTES ? tooLargeToOpen(MAX_PACKAGE_BYTES / MB) : null;
 }
 
 export const isPackageKind = (kind: DocumentKind) =>
@@ -220,7 +216,7 @@ export class ZipArchive {
    */
   private spend(bytes: number): void {
     this.inflated += bytes;
-    if (this.inflated > MAX_INFLATED_BYTES) throw tooLargeToOpen("1 GB");
+    if (this.inflated > MAX_INFLATED_BYTES) throw tooLargeToOpen(MAX_INFLATED_BYTES / MB);
   }
 
   /** An entry's bytes, inflated, up to `limit` bytes; undefined if there's no such entry. */
@@ -228,7 +224,7 @@ export class ZipArchive {
     const raw = this.raw(name);
     if (!raw) return undefined;
     if (raw.method === STORED) {
-      if (raw.data.length > limit) throw tooLarge(name);
+      if (raw.data.length > limit) throw tooLarge(name, limit);
       this.spend(raw.data.length);
       return raw.data;
     }
@@ -236,7 +232,7 @@ export class ZipArchive {
     let total = 0;
     for await (const chunk of inflate(raw.data)) {
       total += chunk.length;
-      if (total > limit) throw tooLarge(name);
+      if (total > limit) throw tooLarge(name, limit);
       this.spend(chunk.length);
       chunks.push(chunk);
     }
@@ -263,7 +259,7 @@ export class ZipArchive {
     if (!raw) return;
     const decoder = new TextDecoder();
     if (raw.method === STORED) {
-      if (raw.data.length > limit) throw tooLarge(name);
+      if (raw.data.length > limit) throw tooLarge(name, limit);
       this.spend(raw.data.length);
       yield decoder.decode(raw.data);
       return;
@@ -271,7 +267,7 @@ export class ZipArchive {
     let total = 0;
     for await (const chunk of inflate(raw.data)) {
       total += chunk.length;
-      if (total > limit) throw tooLarge(name);
+      if (total > limit) throw tooLarge(name, limit);
       this.spend(chunk.length);
       yield decoder.decode(chunk, { stream: true });
     }
@@ -281,15 +277,15 @@ export class ZipArchive {
 }
 
 /**
- * A part that inflates past what may be read of it. A Document with one fails
- * as unreadable, as before; a Word import says it is too large (#104).
+ * A part that inflates past what may be read of it: the file is too large to open, not damaged
+ * (#104).
  */
 export class PartTooLargeError extends ExtractionError {
   override name = "PartTooLargeError";
 }
 
-const tooLarge = (name: string) =>
-  new PartTooLargeError("unreadable", `A part of the package is too large to read: ${name}`);
+const tooLarge = (name: string, limit: number) =>
+  new PartTooLargeError("too-large", tooLargeMessage(Math.round(limit / MB), name));
 
 async function* inflate(data: Uint8Array): AsyncGenerator<Uint8Array> {
   const stream = new Blob([data as BlobPart])
