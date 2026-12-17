@@ -12554,6 +12554,8 @@ export type MeetingKind = "meeting" | "memo";
  * - "waiting": the system's permission prompt is open, and nothing is captured until it is answered.
  * - "starting": asked for, not heard from yet.
  * - "recording": its audio is coming in.
+ * - "late": the microphone has given nothing but silence in the two seconds since it opened, as a
+ *   headset still waking does; it records once its sound comes.
  * - "silent": the computer's sound has been nothing but silence for a minute,
  *   which is what macOS gives when IncarnaMind isn't allowed to record it; or
  *   the microphone for fifteen seconds, which a muted or wrong one gives.
@@ -12567,6 +12569,7 @@ export type MeetingSourceState =
   | "waiting"
   | "starting"
   | "recording"
+  | "late"
   | "silent"
   | "denied"
   | "unavailable"
