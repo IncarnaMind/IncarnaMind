@@ -840,15 +840,23 @@ describe("Files that can't be read fail cleanly, with a reason", () => {
     expect((await extractUnits("pptx", few)).map((unit) => unit.page)).toEqual([1]);
   });
 
-  test("an entry that inflates past its limit is refused, so a zip bomb fails", async () => {
-    const bomb = buildZip([
-      { name: "xl/workbook.xml", data: `<workbook>${" ".repeat(70 * 1024 * 1024)}</workbook>` },
-    ]);
+  test("a part that inflates past its limit is too large to open, not damaged, so a zip bomb fails", async () => {
+    const padding = " ".repeat(70 * 1024 * 1024);
+    const bombs = [
+      ["xlsx", "xl/workbook.xml"],
+      ["docx", "word/document.xml"],
+      ["pptx", "ppt/presentation.xml"],
+    ] as const;
 
-    const failure = await extractUnits("xlsx", bomb).catch((error: unknown) => error);
-
-    expect(failure).toBeInstanceOf(ExtractionError);
-    expect((failure as Error).message).toMatch(/too large/);
+    for (const [kind, part] of bombs) {
+      const bomb = buildZip([{ name: part, data: `<root>${padding}</root>` }]);
+      const failure = await extractUnits(kind, bomb).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(ExtractionError);
+      expect(failure).toMatchObject({
+        reason: "too-large",
+        message: `Too large to open (limit 64 MB): ${part}`,
+      });
+    }
   });
 });
 
@@ -903,11 +911,33 @@ describe("Processing", { timeout: 30_000 }, () => {
 
     expect(refused).toMatchObject({
       status: "failed",
-      failure: { reason: "too-large", message: "Too large to open (limit 500 MB)." },
+      failure: { reason: "too-large", message: "Too large to open (limit 500 MB).", limit: 500 },
       size: MAX_PACKAGE_BYTES + 1,
       pageCount: null,
     });
     expect(indexed).toMatchObject({ status: "ready", failure: null });
+    core.close();
+  });
+
+  test("a small Word file with a part over 64 MB fails as too large, without a number its size doesn't show", async () => {
+    const sources = await createSourceFolder();
+    const core = startCore(await createTempDataFolder());
+    const bomb = buildZip([
+      {
+        name: "word/document.xml",
+        data: `<root>${" ".repeat(70 * 1024 * 1024)}</root>`,
+      },
+    ]);
+    const path = await writeSourceFile(sources, "Small.docx", bomb);
+
+    const [refused] = await addAndProcess(core, [path]);
+
+    expect(refused?.size).toBeLessThan(1024 * 1024);
+    expect(refused).toMatchObject({ status: "failed" });
+    expect(refused?.failure).toEqual({
+      reason: "too-large",
+      message: "Too large to open (limit 64 MB): word/document.xml",
+    });
     core.close();
   });
 });

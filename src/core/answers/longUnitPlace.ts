@@ -3,7 +3,7 @@
  * known place, so that citing it matches a few windows of the Unit rather than all of it.
  */
 import type { TextRange } from "../../shared/quoteMatch";
-import { WHOLE_TEXT } from "../../shared/quoteWindows";
+import { searchedWhole } from "../../shared/quoteWindows";
 import type { PageText } from "../documents/passages";
 
 /** How far around a Passage, or a quote's known place, its quote is looked for first. */
@@ -20,7 +20,7 @@ export function nearIn(
   to: number,
 ): TextRange | undefined {
   const [unit, more] = units;
-  if (!unit || more || unit.text.length <= WHOLE_TEXT || unit.label?.scan) return undefined;
+  if (!unit || more || searchedWhole(unit.text) || unit.label?.scan) return undefined;
   const kind = unit.kind ?? "page";
   const anywhere =
     kind === "lines" ? !unit.text.includes("\n") : ["page", "slide", "text"].includes(kind);
@@ -41,7 +41,7 @@ export function nearPassage(
   at?: { start: number; end: number },
 ): TextRange | undefined {
   const [unit, more] = units;
-  if (!unit || more || unit.text.length <= WHOLE_TEXT || passageText === "") return undefined;
+  if (!unit || more || searchedWhole(unit.text) || passageText === "") return undefined;
   const place = unit.text.indexOf(passageText);
   if (place < 0 || unit.text.indexOf(passageText, place + 1) >= 0) return undefined;
   return at
