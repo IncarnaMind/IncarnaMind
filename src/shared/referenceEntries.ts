@@ -237,7 +237,7 @@ export function forgetReferenceAnswers(
 export interface ReferenceCandidate extends ListedReference {
   /** Each of its Blocks' `blockTextKey` as it reads now. */
   keys: readonly string[];
-  /** What its naming is kept by: its Blocks' keys, or its part's in a Block holding several. */
+  /** Its part's key, by its place among the entries starting in its first Block; naming all its Blocks names it too. */
   namedBy: readonly string[];
   shaped: boolean;
 }
@@ -246,14 +246,19 @@ export interface ReferenceCandidate extends ListedReference {
 export function referenceCandidatesOf(blocks: readonly ListBlock[]): ReferenceCandidate[] {
   const texts = new Map(blocks.map((block) => [block.id, block.text]));
   const { entries } = parsedReferences(blocks);
-  const pieces = piecesOf(entries);
+  const startingIn = new Map<string, string[]>();
+  for (const {
+    blockIds: [id = ""],
+    text,
+  } of entries) {
+    startingIn.set(id, [...(startingIn.get(id) ?? []), text]);
+  }
   return entries.flatMap(({ blockIds, text, checkable, shaped }) => {
-    const [blockId] = blockIds;
+    const [blockId = ""] = blockIds;
     const keys = blockIds.map((id) => blockTextKey(id, texts.get(id) ?? ""));
-    const at = pieces.get(blockId ?? "")?.indexOf(text) ?? -1;
-    const namedBy =
-      blockId !== undefined && at >= 0 ? [pieceKey(blockId, texts.get(blockId) ?? "", at)] : keys;
-    return checkable && blockId !== undefined ? [{ blockId, text, shaped, keys, namedBy }] : [];
+    const at = startingIn.get(blockId)?.indexOf(text) ?? -1;
+    const namedBy = [pieceKey(blockId, texts.get(blockId) ?? "", at)];
+    return checkable && blockId !== "" ? [{ blockId, text, shaped, keys, namedBy }] : [];
   });
 }
 
@@ -270,7 +275,7 @@ export function referencesToSend(
   const all = (keys: readonly string[], of: ReadonlySet<string>) => keys.every((k) => of.has(k));
   let withheld = 0;
   const sent = candidates.filter(({ keys, namedBy, shaped }) => {
-    if (all(keys, answers.answered)) return all(namedBy, answers.named);
+    if (all(keys, answers.answered)) return all(keys, answers.named) || all(namedBy, answers.named);
     if (!shaped) withheld += 1;
     return shaped;
   });
