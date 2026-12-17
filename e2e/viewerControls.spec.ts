@@ -40,7 +40,11 @@ test("Document viewer controls in each format", async () => {
   await copyFile(join(__dirname, "../tests/fixtures/formats/Field Report.docx"), word);
   await copyFile(join(__dirname, "../tests/fixtures/formats/Field Station Budget.xlsx"), sheet);
   await writeFile(transcript, "WEBVTT\n\n00:00:00.000 --> 00:00:04.000\nHarbour review.\n");
-  const { app, window } = await launchApp(data, { web: port });
+  const { app, window } = await launchApp(data, {
+    web: port,
+    assistantPanel: true,
+    fakeChat: true,
+  });
   try {
     await dismissChatSetup(window);
     await setUpLocalChatModel(window);
