@@ -1658,6 +1658,11 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
       );
       expect((await chip(["doc-blank", "doc-gone"])).label).toBe(zh ? "2 个未读" : "2 not read");
       expect((await chip(["doc-a", "doc-b"])).label).not.toMatch(/not read|未读/);
+      const inWall = new Y.Doc();
+      setMindScope(inWall, { folderIds: [], tagIds: [], documentIds: ["doc-wall", "doc-a"] });
+      await mountBox("mind-wall", inWall, "folder-wall");
+      const walledChip = host?.querySelector('[data-testid="note-ask-scope-chip"]');
+      expect(walledChip?.textContent).toMatch(zh ? /· 1 个未读$/ : /· 1 not read$/);
     });
   }
 

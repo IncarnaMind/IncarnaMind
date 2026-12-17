@@ -18,7 +18,7 @@ interface ScopeChipItem {
   id: string;
   name: string;
   deleted: boolean;
-  /** A live Document a check can't search: unreadable, blank, its file gone, or behind another wall. */
+  /** A live Document a check can't search: unreadable, blank, its file gone, or across a wall. */
   notRead?: boolean;
   documentKind?: DocumentKind;
   walled: boolean;
@@ -94,7 +94,7 @@ function useResolvedScopeItems(
       (document.status === "failed" ||
         document.status === "no-text" ||
         document.fileStatus === "missing" ||
-        (wall !== null && wall !== walledFolderId));
+        wall !== walledFolderId);
     items.push({
       kind: "document",
       id,
