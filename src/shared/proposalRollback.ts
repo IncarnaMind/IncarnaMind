@@ -9,8 +9,8 @@ import {
   PROPOSAL_ATTRIBUTE,
   type ProposalAttribute,
   type ProposalRef,
-  WORD_CHANGE_ID,
 } from "../core/api";
+import { keepUsersItems } from "./proposalListItems";
 import {
   collectStagedOrAiSpans,
   diffStateVectors,
@@ -212,40 +212,6 @@ function pruneStagedElement(
   return false;
 }
 
-const LISTS: ReadonlySet<string> = new Set(["bulletList", "orderedList", "taskList"]);
-const NOTHING_STAGED: StagedClockRanges = new Map();
-
-function holdsAiWords(node: Y.XmlElement): boolean {
-  return node
-    .toArray()
-    .some((child) =>
-      child instanceof Y.XmlText
-        ? collectStagedOrAiSpans(child, NOTHING_STAGED).length > 0
-        : child instanceof Y.XmlElement && holdsAiWords(child),
-    );
-}
-
-/**
- * Takes the items out of a rejected list the AI added, except those the User started in it, by
- * Enter or a paste: they hold something and none of the AI's words. A paragraph the User starts
- * is a Block of its own, but an item is not, so it would go with the list. Returns whether any
- * stayed, the list then the User's. A change from a Word file has no AI words and goes whole.
- */
-function keepUsersItems(list: Y.XmlElement, attribute: ProposalAttribute): boolean {
-  if (!LISTS.has(list.nodeName) || attribute.id.startsWith(WORD_CHANGE_ID)) return false;
-  const items = list.toArray();
-  const theirs = items.map(
-    (item) =>
-      item instanceof Y.XmlElement && hasUserContent(item, NOTHING_STAGED) && !holdsAiWords(item),
-  );
-  if (!theirs.includes(true)) return false;
-  for (let index = items.length - 1; index >= 0; index--) {
-    if (!theirs[index]) list.delete(index, 1);
-  }
-  list.removeAttribute(PROPOSAL_ATTRIBUTE);
-  return true;
-}
-
 /**
  * Handles rejecting an element whose Proposal has `keep === false`. When `staged` is provided and
  * the element is a rejected `insert`, AI text and empty/AI-only containers inside it are removed so
@@ -270,6 +236,8 @@ export function removeRejectedElement(opts: {
   items: Set<Y.XmlElement>;
   /** Cells of added columns that stay (`keepTypedColumns`). */
   kept: ReadonlySet<Y.XmlElement>;
+  /** The requests that take something out of the Note (`removingRequests`), read before any decision. */
+  replacing: ReadonlySet<string>;
 }): void {
   const { parent, index, child, blocks, attribute, staged, narrowed, items } = opts;
   let kept = false;
@@ -280,7 +248,9 @@ export function removeRejectedElement(opts: {
       return;
     }
   } else if (opts.outcome === "reject" && attribute.kind === "insert") {
-    kept = keepUsersItems(child, attribute);
+    const replaces =
+      opts.replacing.has(attribute.request) || opts.revisedIds(attribute.request).size > 0;
+    kept = keepUsersItems(child, replaces);
   }
   if (kept) {
     if (parent === blocks) {
@@ -301,4 +271,14 @@ export function removeRejectedElement(opts: {
   parent.delete(index, 1);
   if (parent instanceof Y.XmlElement) narrowed.add(parent);
   if (parent instanceof Y.XmlElement && LIST_ITEMS.has(parent.nodeName)) items.add(parent);
+}
+
+/** List items, the most deeply nested first: each lifts out of its parent before that one does. */
+export function deepestFirst(items: Iterable<Y.XmlElement>): Y.XmlElement[] {
+  const depth = (element: Y.XmlElement) => {
+    let count = 0;
+    for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) count++;
+    return count;
+  };
+  return [...items].sort((a, b) => depth(b) - depth(a));
 }

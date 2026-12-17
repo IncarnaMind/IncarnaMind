@@ -10,15 +10,23 @@ import { TextSelection } from "@tiptap/pm/state";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
+import { type NamedChange, namedNote, proposeNamed } from "../../src/core/agents/proposals";
 import {
   BLOCK_ID_ATTRIBUTE,
+  CALCULATED_FIGURE_NODE,
   CITATION_NODE,
   GENERATED_MARK,
+  IMAGE_NODE,
   MIND_CONTENT_FIELD,
 } from "../../src/core/api";
 import { blockProposal, setProposal } from "../../src/core/proposals/write";
-import { ProposalReview, resolveInEditor } from "../../src/renderer/src/editor/proposalReview";
+import {
+  ProposalReview,
+  pendingIn,
+  resolveInEditor,
+} from "../../src/renderer/src/editor/proposalReview";
 import { pendingProposals } from "../../src/shared/proposals";
+import { optionsWith } from "../helpers/agentChanges";
 import { boundEditorTo, clickIn, lineUp, pressEnter, typeText } from "../helpers/editor";
 
 const FROM_HUB = Symbol("hub");
@@ -94,6 +102,11 @@ function note(shape: keyof typeof shapes, change: Change = AI_CHANGE) {
   added.setAttribute(BLOCK_ID_ATTRIBUTE, "added");
   setProposal(added, blockProposal(change, "insert", ""));
   core.transact(() => blocks.insert(0, [line("Mine."), added]));
+  return { core, blocks, ...windowsOn(core) };
+}
+
+/** Two windows on `core`'s Note, each syncing with the core and the other at once, as the app's do. */
+function windowsOn(core: Y.Doc) {
   const docs = [new Y.Doc(), new Y.Doc()];
   for (const doc of docs) Y.applyUpdate(doc, Y.encodeStateAsUpdate(core), FROM_HUB);
   const all = [core, ...docs];
@@ -104,7 +117,7 @@ function note(shape: keyof typeof shapes, change: Change = AI_CHANGE) {
     });
   }
   const [mine, other] = docs.map((doc) => boundEditorTo(doc, [ProposalReview])) as [Editor, Editor];
-  return { core, blocks, mine, other };
+  return { mine, other };
 }
 
 /** Puts the caret `offset` characters into the first `words` in the Note, and types `typed`. */
@@ -251,3 +264,148 @@ describe.each<Decision>(["Reject item", "Reject all"])(
     });
   },
 );
+
+const FRUIT = ["Apples are red.", "Bananas are yellow.", "Cherries are dark."];
+
+/**
+ * The Note "Mine.", the User's list of `FRUIT` and "End.", in which the AI's `changes` wait as
+ * `propose_changes` writes them, each paragraph named by its first word.
+ */
+function writtenNote(changes: (at: (word: string) => number) => NamedChange[]) {
+  const core = new Y.Doc();
+  const blocks = core.getXmlFragment(MIND_CONTENT_FIELD);
+  const items = FRUIT.map((text) => wrap("listItem", [line(text)]));
+  core.transact(() => blocks.insert(0, [line("Mine."), wrap("bulletList", items), line("End.")]));
+  const named = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
+  const at = (word: string) => named.paragraphs.findIndex((each) => each.text.includes(word));
+  let ids = 0;
+  core.transact(() =>
+    proposeNamed(blocks, named, changes(at), { ...optionsWith(() => `ai-${++ids}`) }),
+  );
+  return { core, blocks, ...windowsOn(core) };
+}
+
+const ORIGINAL = ["Mine.", ...FRUIT.map((text) => `    ${text}`), "End."];
+
+/** Rejects every change waiting, all at once or each on its own; returns how many decisions that took. */
+function rejectEach(editor: Editor, decision: Decision): number {
+  if (decision === "Reject all") {
+    resolveInEditor(editor, "all", "reject");
+    return 1;
+  }
+  const ids = pendingIn(editor.state).map((each) => each.id);
+  for (const id of ids) resolveInEditor(editor, new Set([id]), "reject");
+  return ids.length;
+}
+
+describe.each<Decision>(["Reject item", "Reject all"])("%s of a list the AI writes", (decision) => {
+  it("keeps the item the User starts in a list the AI adds, and takes the AI's out", () => {
+    const { blocks, mine } = writtenNote((at) => [
+      { kind: "add", after: at("Mine"), text: "- Xenon is a gas.\n- Yttrium is a metal." },
+    ]);
+    clickIn(mine, "Xenon is a gas.", { end: true });
+    pressEnter(mine);
+    typeText(mine, "my item");
+    const before = read(mine);
+    rejectEach(mine, decision);
+    expect(read(mine)).toEqual(["Mine.", "    my item", ...ORIGINAL.slice(1)]);
+    expect(pendingProposals(blocks)).toEqual([]);
+    undo(mine);
+    expect(read(mine)).toEqual(before);
+  });
+
+  it("gives the User's own list back once after the AI rewrote, added and moved items in it", () => {
+    const { blocks, mine } = writtenNote((at) => [
+      { kind: "rewrite", at: at("Cherries"), text: "Cherries are darker." },
+      { kind: "add", after: at("Bananas"), text: "- Blueberries are blue." },
+      { kind: "remove", at: at("Apples") },
+      { kind: "add", after: at("Cherries"), text: "- Apples are red." },
+    ]);
+    clickIn(mine, "Blueberries are blue.", { end: true });
+    pressEnter(mine);
+    typeText(mine, "my item");
+    const before = read(mine);
+    const decisions = rejectEach(mine, decision);
+    expect(read(mine)).toEqual([
+      "Mine.",
+      "    Apples are red.",
+      "    Bananas are yellow.",
+      "    my item",
+      "    Cherries are dark.",
+      "End.",
+    ]);
+    expect(pendingProposals(blocks)).toEqual([]);
+    for (let each = 0; each < decisions; each++) undo(mine);
+    expect(read(mine)).toEqual(before);
+  });
+
+  it("takes a list the AI writes over the User's paragraph out whole, the paragraph back", () => {
+    const { blocks, mine } = writtenNote((at) => [
+      { kind: "rewrite", at: at("Mine"), text: "- Mine.\n- Theirs." },
+    ]);
+    clickIn(mine, "Theirs.", { end: true });
+    pressEnter(mine);
+    typeText(mine, "my item");
+    rejectEach(mine, decision);
+    expect(read(mine)).toEqual(ORIGINAL);
+    expect(pendingProposals(blocks)).toEqual([]);
+  });
+
+  it("takes the AI's items with no words of their own out, the User's item staying", () => {
+    const citation = new Y.XmlElement(CITATION_NODE);
+    citation.setAttribute("documentId", "moon");
+    citation.setAttribute("quote", "The Moon has no air.");
+    const figure = new Y.XmlElement(CALCULATED_FIGURE_NODE);
+    figure.setAttribute("id", "f1");
+    const image = new Y.XmlElement(IMAGE_NODE);
+    image.setAttribute("src", "data:image/png;base64,iVBORw0KGgo=");
+    const holding = (node: Y.XmlElement) => {
+      const paragraph = new Y.XmlElement("paragraph");
+      paragraph.insert(0, [node]);
+      return wrap("listItem", [paragraph]);
+    };
+    const list = wrap("bulletList", [
+      wrap("listItem", [line("alpha.", AI)]),
+      holding(citation),
+      holding(figure),
+      holding(image),
+    ]);
+    const tasks = wrap("taskList", [
+      wrap("taskItem", [line("bravo.", AI)]),
+      wrap("taskItem", [new Y.XmlElement("paragraph")]),
+    ]);
+    setProposal(list, blockProposal(AI_CHANGE, "insert", ""));
+    setProposal(tasks, blockProposal({ ...AI_CHANGE, id: "change-tasks" }, "insert", ""));
+    const core = new Y.Doc();
+    const blocks = core.getXmlFragment(MIND_CONTENT_FIELD);
+    core.transact(() => blocks.insert(0, [line("Mine."), list, tasks]));
+    const { mine } = windowsOn(core);
+    for (const words of ["alpha.", "bravo."]) {
+      clickIn(mine, words, { end: true });
+      pressEnter(mine);
+      typeText(mine, `mine after ${words}`);
+    }
+    rejectEach(mine, decision);
+    expect(read(mine).map((each) => each.trim())).toEqual([
+      "Mine.",
+      "mine after alpha.",
+      "mine after bravo.",
+    ]);
+    const left: string[] = [];
+    mine.state.doc.descendants((node) => {
+      if (!node.isText && node.isInline) left.push(node.type.name);
+    });
+    expect(left).toEqual([]);
+    expect(pendingProposals(blocks)).toEqual([]);
+  });
+
+  it("takes a waiting list with none of its words marked as the AI's out whole", () => {
+    const { blocks, mine } = note("list", { id: "change-old", request: "req-old" });
+    clickIn(mine, "alpha bravo.", { end: true });
+    pressEnter(mine);
+    typeText(mine, "my item");
+    rejectEach(mine, decision);
+    expect(read(mine)).toEqual(["Mine."]);
+    expect(pendingProposals(blocks)).toEqual([]);
+  });
+});
