@@ -978,20 +978,15 @@ export function createMeetings(options: MeetingsOptions) {
     deleteAudio(row.id, "discarded");
   }
 
-  const retries = transcripts && createTranscriptRetries(transcripts, db);
+  const retries = createTranscriptRetries(transcripts, db);
 
   /** Deletes audio a day past its Meeting's last stretch, in Recently deleted too. */
   function sweep(): void {
     const at = now();
-    retries?.tick(Date.parse(at), live !== null);
-    const due = db.all<{ id: string }>(
-      `SELECT id FROM meetings
-       WHERE audio_expires_at IS NOT NULL AND audio_expires_at <= ?
-         AND status IN ('paused', 'stopped')`,
-      [at],
-    );
+    retries.tick(Date.parse(at), live !== null);
+    const due = retries.audioDueBy(at);
     if (due.length === 0) return;
-    for (const { id } of due) {
+    for (const id of due) {
       try {
         deleteAudio(id, "expired");
       } catch (error) {
@@ -999,8 +994,7 @@ export function createMeetings(options: MeetingsOptions) {
         log.error("meeting.expireFailed", { meetingId: id, code: errorCodeOf(error) });
         continue;
       }
-      save(id, { audio_deleted_at: at, audio_expires_at: null });
-      retries?.audioDeleted(id);
+      retries.audioGone(id, at);
     }
     changed();
   }
@@ -1805,8 +1799,7 @@ export function createMeetings(options: MeetingsOptions) {
         changed();
         throw new TranslatableError({ key: "error.meeting.audioNotDeleted" }, { cause: error });
       }
-      save(row.id, { audio_deleted_at: now(), audio_expires_at: null });
-      retries?.audioDeleted(row.id);
+      retries.audioGone(row.id, now());
       changed();
       return toMeeting(rowOf(row.id));
     },

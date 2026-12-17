@@ -109,6 +109,55 @@ describe("A Transcript that stopped before the end is finished by the app itself
     expect(gaps.map((gap) => gap.reason)).toEqual(["lost"]);
   });
 
+  // protects=the spaced tries come about 2, 12 and 72 minutes after Stop, none sooner, so a broken engine isn't built again each minute; fails_when=the waits shrink; no_claim=the last try, which the test above covers.
+  test("the spaced tries come about 2, 12 and 72 minutes after Stop, none sooner", async () => {
+    const { core, meetingId, engine, later } = await failedAtStop();
+    await core.keepMeetingAudio({ meetingId, kept: true });
+    const afterStop = engine.built;
+    const triesAfter = async (ms: number, count: number) => {
+      later(ms);
+      await vi.waitFor(() => expect(engine.built - afterStop).toBe(count));
+      await until(core, meetingId, (transcript) => transcript.state === "failed");
+      expect(engine.built - afterStop).toBe(count);
+    };
+
+    await triesAfter(MINUTE, 0);
+    await triesAfter(MINUTE, 1);
+    await triesAfter(9 * MINUTE, 1);
+    await triesAfter(MINUTE, 2);
+    await triesAfter(59 * MINUTE, 2);
+    await triesAfter(MINUTE, 3);
+  });
+
+  // protects=a Transcript finished after its tries is counted afresh when the Meeting is resumed and stops unfinished again; fails_when=the old count is kept, so the new stretch gets fewer tries or none; no_claim=a real engine.
+  test("a resumed Meeting that stops unfinished again gets its three tries afresh", async () => {
+    const { core, meetingId, engine, engineHost, later, record } = await failedAtStop();
+    await core.keepMeetingAudio({ meetingId, kept: true });
+    const afterStop = engine.built;
+    for (const ms of [MINUTE, MINUTE, 10 * MINUTE, 60 * MINUTE]) {
+      later(ms);
+      await until(core, meetingId, (transcript) => transcript.state === "failed");
+    }
+    await vi.waitFor(() => expect(engine.built - afterStop).toBe(3));
+    engine.failing = false;
+    await core.retryTranscript(meetingId);
+    await until(core, meetingId, (transcript) => transcript.state === "saved");
+    later(MINUTE);
+
+    await core.resumeMeeting(meetingId);
+    record(5 * SECOND);
+    await until(core, meetingId, (transcript) => transcript.state === "live");
+    engine.failing = true;
+    engineHost.crash();
+    record(6 * SECOND);
+    await core.stopMeeting(meetingId);
+    await until(core, meetingId, (transcript) => transcript.state === "failed");
+    const afterSecondStop = engine.built;
+    later(MINUTE);
+    later(MINUTE);
+    await vi.waitFor(() => expect(engine.built - afterSecondStop).toBe(1));
+  });
+
   // protects=Try again after the engine failed at Stop finishes the Transcript once the model is ready again; fails_when=it stays in finishing for good, the model's ready never starting the finish; no_claim=a real engine's restart.
   test("Try again after the engine failed finishes the Transcript", async () => {
     const { core, meetingId, engine } = await failedAtStop();

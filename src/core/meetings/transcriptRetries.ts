@@ -21,7 +21,7 @@ interface Retrying {
 }
 
 export function createTranscriptRetries(
-  transcripts: Pick<Transcripts, "unfinished" | "isFinishing" | "retry">,
+  transcripts: Pick<Transcripts, "unfinished" | "isFinishing" | "retry"> | undefined,
   db: Database,
 ) {
   /** When the Meeting's audio is due to be deleted; null when it is kept or gone. */
@@ -35,12 +35,38 @@ export function createTranscriptRetries(
   const audioGone = new Set<string>();
 
   return {
+    /** The stopped or paused Meetings whose audio is due to be deleted by `at`. */
+    audioDueBy: (at: string) =>
+      db
+        .all<{ id: string }>(
+          `SELECT id FROM meetings
+           WHERE audio_expires_at IS NOT NULL AND audio_expires_at <= ?
+             AND status IN ('paused', 'stopped')`,
+          [at],
+        )
+        .map((each) => each.id),
+
+    /**
+     * Records that the Meeting's audio was deleted `at`. A Transcript left unfinished is saved now,
+     * with its gaps; one being finished, at the next tick if that finish fails.
+     */
+    audioGone(meetingId: string, at: string): void {
+      db.run(
+        "UPDATE meetings SET audio_deleted_at = ?, audio_expires_at = NULL, updated_at = ? WHERE id = ?",
+        [at, at, meetingId],
+      );
+      if (!transcripts) return;
+      if (transcripts.unfinished().includes(meetingId)) transcripts.retry(meetingId);
+      else if (transcripts.isFinishing(meetingId)) audioGone.add(meetingId);
+    },
+
     /**
      * Runs each minute: tries again the Transcripts whose time came. While a Meeting `recording`,
      * a spaced try waits, unused, so an old stretch never slows the live text of the call under
      * way; the last try before the audio is due still runs, as its words would be lost.
      */
     tick(nowMs: number, recording: boolean): void {
+      if (!transcripts) return;
       const unfinished = new Set(transcripts.unfinished());
       for (const id of retrying.keys()) {
         // A try under way keeps its count: one that fails again goes on from it.
@@ -69,12 +95,6 @@ export function createTranscriptRetries(
         }
         transcripts.retry(id);
       }
-    },
-
-    /** The Meeting's audio was deleted: a Transcript left unfinished is saved now, with its gaps. */
-    audioDeleted(meetingId: string): void {
-      if (transcripts.unfinished().includes(meetingId)) transcripts.retry(meetingId);
-      else if (transcripts.isFinishing(meetingId)) audioGone.add(meetingId);
     },
   };
 }
