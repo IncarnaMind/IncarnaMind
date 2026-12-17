@@ -1,6 +1,6 @@
 /**
- * A verified workbook Note's table cells as the shared workbook rules read them (#3920): each
- * cell's first paragraph, as the core's check reads it.
+ * A verified workbook Note's table cells as the shared workbook rules read them (#3920), through
+ * the reader the core's check uses (`workbookCellLines`, #4021).
  */
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import {
@@ -14,13 +14,17 @@ import { readProposalAttribute } from "../../../shared/proposals";
 import { INLINE_NODE } from "../../../shared/sentences";
 import type { Verification, WorkbookCheck } from "../../../shared/verification";
 import {
+  type CellTree,
+  workbookCellBlockId,
+  workbookCellLines,
+} from "../../../shared/workbookCell";
+import {
   onlyLabelsItsRow,
   type WorkbookCellInput,
   type WorkbookRowCell,
   type WorkbookRowInput,
   type WorkbookTableInput,
   workbookCellRowNumber,
-  workbookCellSpans,
 } from "../../../shared/workbookTable";
 import type { ChangedTextBlock } from "./changedBlocks";
 import { BLOCK_ID_ATTRIBUTE } from "./noteSchema";
@@ -49,25 +53,39 @@ export function cellRawWords(paragraph: ProseMirrorNode): string {
 
 export const cellWords = (paragraph: ProseMirrorNode): string => cellRawWords(paragraph).trim();
 
-/** One cell of a row, with its first paragraph's Block id. */
+/** The editor's document as a workbook's cells are read from it (#4021). */
+const cellTree: CellTree<ProseMirrorNode> = {
+  children: (node) => node.content.content,
+  name: (node) => node.type.name,
+  attribute: (node, name) => node.attrs[name],
+  words: cellRawWords,
+};
+
+/** Every line of a table cell, as the check reads it (#4021). */
+export const cellText = (cell: ProseMirrorNode): string => workbookCellLines(cell, cellTree).text;
+
+/** One cell of a row, with the Block id the workbook's record knows it by. */
 export interface RowCell extends WorkbookRowCell {
-  blockId: unknown;
+  blockId: string;
 }
 
-/** A table row's cells; a formula's value is left out when the workbook doesn't say which are typed. */
+/**
+ * A table row's cells; a formula's value is left out when the workbook doesn't say which are typed.
+ * `addresses` is the workbook's cells by Block id.
+ */
 export function workbookRowCells(
   row: ProseMirrorNode,
   typedIds: ReadonlySet<string> | null,
   formulaIds: ReadonlySet<string> | null,
+  addresses?: Readonly<Record<string, string>>,
 ): RowCell[] {
   const cells: RowCell[] = [];
   row.forEach((cell) => {
-    const para = cell.firstChild;
-    const blockId = para?.attrs[BLOCK_ID_ATTRIBUTE];
-    const isFormula = typeof blockId === "string" && formulaIds?.has(blockId) === true;
-    const isTyped = typeof blockId === "string" && typedIds?.has(blockId) === true;
-    const left = typedIds === null && isFormula;
-    cells.push({ blockId, text: para && !left ? cellWords(para) : "", isFormula, isTyped });
+    const blockId = workbookCellBlockId(cell, cellTree, addresses);
+    const isFormula = formulaIds?.has(blockId) === true;
+    const isTyped = typedIds?.has(blockId) === true;
+    const lines = typedIds === null && isFormula ? null : workbookCellLines(cell, cellTree);
+    cells.push({ blockId, text: lines?.text ?? "", head: lines?.head, isFormula, isTyped });
   });
   return cells;
 }
@@ -102,7 +120,7 @@ export function rowLabelAt(
   const blockId = $pos.parent.attrs[BLOCK_ID_ATTRIBUTE];
   if (typeof blockId === "string" && (typedIds.has(blockId) || formulaIds.has(blockId)))
     return null;
-  const cells = workbookRowCells($pos.node(depth - 1), typedIds, formulaIds);
+  const cells = workbookRowCells($pos.node(depth - 1), typedIds, formulaIds, workbook.cells);
   const column = $pos.index(depth - 1);
   return (sentence) => onlyLabelsItsRow(cells, column, sentence.trim());
 }
@@ -181,8 +199,7 @@ export function workbookTablesFromDoc(
     const headings: string[] = [];
     if (headed && firstRow) {
       firstRow.forEach((headerCell) => {
-        const para = headerCell.firstChild;
-        headings.push(para ? cellWords(para) : "");
+        headings.push(cellText(headerCell));
       });
     }
     const rows: WorkbookRowInput[] = [];
@@ -194,9 +211,8 @@ export function workbookTablesFromDoc(
       const cells: WorkbookCellInput[] = [];
       rowNode.forEach((cellNode) => {
         if (cellNode.type.name === "tableHeader") isHeader = true;
-        const para = cellNode.firstChild;
-        const rawId = para?.attrs[BLOCK_ID_ATTRIBUTE];
-        const blockId = typeof rawId === "string" ? rawId : "";
+        const lines = workbookCellLines(cellNode, cellTree, cellsMap);
+        const { blockId } = lines;
         if (blockId !== "") {
           if (sheetPage === null && verification) {
             const page = verification.pages[blockId];
@@ -207,28 +223,17 @@ export function workbookTablesFromDoc(
             if (ref) excelRow = workbookCellRowNumber(ref);
           }
         }
-        const rawText = para ? cellRawWords(para) : "";
-        const text = rawText.trim();
         const isFormula = blockId !== "" && formulaIds.has(blockId);
         const isTyped = blockId !== "" && typedIds?.has(blockId) === true;
         const cellRef = blockId !== "" ? cellsMap?.[blockId] : undefined;
-        const sentences: { blockId: string; occurrence: number; text: string }[] = [];
-        if (!isHeader && blockId !== "") {
-          const occurrences = new Map<string, number>();
-          for (const span of workbookCellSpans(rawText)) {
-            const sentenceText = rawText.slice(span.from, span.to);
-            const occurrence = occurrences.get(sentenceText) ?? 0;
-            occurrences.set(sentenceText, occurrence + 1);
-            sentences.push({ blockId, occurrence, text: sentenceText });
-          }
-        }
         cells.push({
           blockId,
-          text,
+          text: lines.text,
+          ...(lines.head !== undefined && { head: lines.head }),
           isFormula,
           isTyped,
           ...(cellRef && { cellRef }),
-          sentences,
+          sentences: !isHeader && blockId !== "" ? lines.sentences() : [],
         });
       });
       rows.push({ excelRow, sheetPage, isHeader, cells });

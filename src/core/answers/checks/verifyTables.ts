@@ -13,12 +13,13 @@ import {
   workbookCellClaim,
   workbookRowLabel,
 } from "../../../shared/workbookTable";
-import { BLOCK_ID_ATTRIBUTE, type ScannedText } from "../../api";
+import type { ScannedText } from "../../api";
 import type { PagePart } from "../../documents/extract";
 import { findTables, scannedRows, type TableGrid } from "../../documents/tables";
 import type { NodeJSON } from "../blocks";
 import { type DocumentPage, paragraphsOf } from "./claims";
 import { paragraphOf, rowCellsOf, type SelectedSentence, wordsOf } from "./sentences";
+import { cellAround, cellBlockIdOf } from "./workbookCellTree";
 
 /** A Block the PDF's text makes, with the page of each of its rows (one for a paragraph). */
 export interface DocumentBlock {
@@ -246,7 +247,7 @@ function tableOf(
   workbook?: WorkbookCells,
   cache?: TableCache,
 ): FoundTable | null {
-  const cell = element.parent;
+  const cell = workbook?.cells ? cellAround(element) : element.parent;
   const row = cell instanceof Y.XmlElement ? cell.parent : null;
   const table = row instanceof Y.XmlElement ? row.parent : null;
   if (!(cell instanceof Y.XmlElement && row instanceof Y.XmlElement)) return null;
@@ -351,8 +352,7 @@ export function workbookCellHeadings(
     : rowCellsOf(found.row, workbook);
   const row = workbookRowLabel(rowCells, found.column);
   const column = formatWorkbookColumnHeading(found.headings[found.column] ?? "");
-  const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
-  const cell = typeof id === "string" ? workbook?.cells?.[id] : undefined;
+  const cell = workbook?.cells?.[cellBlockIdOf(element, workbook.cells)];
   return { ...(cell && { cell }), ...(row && { row }), ...(column && { column }) };
 }
 
@@ -391,7 +391,7 @@ export function tableClaim(
   if (!isWorkbookClaimCell(rowCells, column, text, colHeading)) return "not-a-claim";
   const rowLabel = workbookRowLabel(rowCells, column);
   const claim = workbookCellClaim(text, rowLabel, colHeading);
-  const cellRef = workbook.cells[sentence.blockId];
+  const cellRef = workbook.cells[cellBlockIdOf(sentence.element, workbook.cells)];
   let fullRow: string;
   if (cachedRow) {
     fullRow = cachedRow.fullRow;
