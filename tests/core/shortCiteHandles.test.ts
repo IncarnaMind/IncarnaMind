@@ -1945,6 +1945,8 @@ describe("short Citation handles (#4065)", () => {
       // Read the 1-sentence live Transcript.
       const read1 = await access.readPassages({ documentId: docId, cited: true });
       const textRead = read1.passages.map((p) => p.text).join("\n");
+      // As the Tool server does with every result it sends (#4131).
+      access.shown?.(textRead);
       const match1 = textRead.match(/(\[:1\.1([a-z]{2})\]) Opening line\./);
       const tag1 = match1?.[1] ?? "";
       const check1 = match1?.[2] ?? "";
@@ -2124,6 +2126,7 @@ describe("short Citation handles (#4065)", () => {
       ).toEqual({ status: "unknown" });
       const given = createGivenHandles();
       given.add(entry);
+      given.show(issuedInners.map((inner) => `[:${inner}]`).join(" "));
       const oneEditFrom = (typed: string) =>
         givenNear(typed, given, 1)
           .filter((near) => near.distance === 1)

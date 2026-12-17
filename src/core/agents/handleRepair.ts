@@ -1,41 +1,67 @@
 /**
  * A sentence Citation handle the AI copied with a slip (#4131): it is compared only with the
- * handles this conversation, or this connection of an outside program, was given. Exactly one
- * given handle in reach within one edit, with a sentence that agrees with its quote, is read as
- * that handle; otherwise the answer names the closest given handles, so the AI fixes them all in
- * one call with no search.
+ * handles a Tool's result showed this conversation, or this connection of an outside program.
+ * Exactly one shown handle in reach within one edit, in sentences whose own words are in its
+ * quote, is read as that handle; otherwise the answer names the closest shown handles, so the AI
+ * fixes them all in one call with no search.
  */
+import { findQuote } from "../../shared/quoteMatch";
 import type { SentenceRef } from "./inlineCitations";
 import type { PassageCiteEntry } from "./passageCites";
 import { MAX_SHORT_HANDLE_SENTENCES } from "./shortCiteHandles";
 
 /**
- * Passages one conversation or connection keeps as given, newest kept: the handle registry keeps
- * no more for one program, so an older one could not be read anyway.
+ * Passages one conversation or connection keeps, newest kept: the handle registry keeps no more
+ * for one program, so an older one could not be read anyway.
  */
 export const MAX_GIVEN_PASSAGES = 4_000;
 /** How many closest given handles an unknown handle's answer names. */
 const MAX_CLOSEST = 3;
-/** Words shared in a row that tie a sentence to a quote, for an outside program's connection. */
-const SHARED_RUN = 3;
 
-/** The Passages whose sentence handles one conversation or connection was given. */
+/** The sentence handles one conversation or connection was shown. */
 export interface GivenHandles {
+  /** A Passage indexed here; its handles count once a result shows them. */
   add(entry: PassageCiteEntry): void;
-  entries(): Iterable<PassageCiteEntry>;
+  /** Counts every handle of an indexed Passage that `text`, a Tool's result as sent, holds. */
+  show(text: string): void;
+  shown(): Iterable<{ entry: PassageCiteEntry; index: number }>;
 }
 
+const SHOWN_SHORT = /\[:(\d{1,9})\.(\d{1,3})([a-z]{2})\]/g;
+const SHOWN_LEGACY = /\[cite:([^\].\s]+)\.(\d{1,5})\]/g;
+
 export function createGivenHandles(limit = MAX_GIVEN_PASSAGES): GivenHandles {
-  const byHandle = new Map<string, PassageCiteEntry>();
+  const byHandle = new Map<string, { entry: PassageCiteEntry; shown: Set<number> }>();
+  const byNumber = new Map<number, string>();
+  const mark = (handle: string | undefined, index: number, check?: string) => {
+    const given = handle === undefined ? undefined : byHandle.get(handle);
+    if (!given || index < 1 || index > given.entry.spans.length) return;
+    if (check !== undefined && given.entry.checkOf(index) !== check) return;
+    given.shown.add(index);
+  };
   return {
     add(entry) {
+      const shown = byHandle.get(entry.handle)?.shown ?? new Set<number>();
       byHandle.delete(entry.handle);
-      byHandle.set(entry.handle, entry);
+      byHandle.set(entry.handle, { entry, shown });
+      if (entry.number !== null) byNumber.set(entry.number, entry.handle);
       if (byHandle.size <= limit) return;
-      const oldest = byHandle.keys().next();
-      if (!oldest.done) byHandle.delete(oldest.value);
+      const [oldest] = byHandle.values();
+      if (!oldest) return;
+      byHandle.delete(oldest.entry.handle);
+      if (oldest.entry.number !== null) byNumber.delete(oldest.entry.number);
     },
-    entries: () => byHandle.values(),
+    show(text) {
+      for (const [, number, index, check] of text.matchAll(SHOWN_SHORT)) {
+        mark(byNumber.get(Number(number)), Number(index), check);
+      }
+      for (const [, handle, index] of text.matchAll(SHOWN_LEGACY)) mark(handle, Number(index));
+    },
+    *shown() {
+      for (const { entry, shown } of byHandle.values()) {
+        for (const index of shown) yield { entry, index };
+      }
+    },
   };
 }
 
@@ -83,16 +109,14 @@ const refOf = (entry: PassageCiteEntry, index: number): SentenceRef =>
       }
     : { handle: entry.handle, index };
 
-/** The given sentence handles within `most` edits of `typed`, nearest first. */
+/** The shown sentence handles within `most` edits of `typed`, nearest first. */
 export function givenNear(typed: string, given: GivenHandles, most = 2): NearGiven[] {
   const asTyped = typed.toLowerCase();
   const near: NearGiven[] = [];
-  for (const entry of given.entries()) {
-    for (let index = 1; index <= entry.spans.length; index++) {
-      const cite = entry.shortTag(index);
-      const distance = cite === asTyped ? 0 : slipDistance(cite, asTyped, most);
-      if (distance <= most) near.push({ cite, ref: refOf(entry, index), distance });
-    }
+  for (const { entry, index } of given.shown()) {
+    const cite = entry.shortTag(index);
+    const distance = cite === asTyped ? 0 : slipDistance(cite, asTyped, most);
+    if (distance <= most) near.push({ cite, ref: refOf(entry, index), distance });
   }
   return near.sort((a, b) => a.distance - b.distance);
 }
@@ -119,42 +143,12 @@ export function slipOf<T extends { quote: string }>(
   return { closest: reached.slice(0, MAX_CLOSEST).map(({ now }) => now) };
 }
 
-const QUOTED = /[“"「『]([^”"」』\n]{2,})[”"」』]/gu;
-const FIGURE = /\d[\d,.]*/g;
-const NAME = /(?<=\S\s+)\p{Lu}[\p{L}\p{N}]+/gu;
-const plain = (text: string) =>
-  text
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
-const tokensOf = (text: string) =>
-  plain(text)
-    .replace(/(\p{Script=Han})/gu, " $1 ")
-    .split(/\s+/)
-    .filter((each) => each !== "");
+const SENTENCE_CLOSE = /[\s.!?。！？;；:：,，]+$/u;
 
-/**
- * Whether `sentence` agrees with `quote` as far as it carries the quote: words it puts in
- * quotation marks are the quote's own. On a connection that may serve several chats, it must also
- * share a figure, a name or a run of words with the quote, since the handle may be another chat's.
- */
-export function agreesWithQuote(sentence: string, quote: string, shared: boolean): boolean {
-  const said = plain(quote);
-  for (const [, words] of sentence.matchAll(QUOTED)) {
-    if (!said.includes(plain(words ?? ""))) return false;
-  }
-  if (!shared) return true;
-  const figures = new Set((quote.match(FIGURE) ?? []).map((each) => each.replace(/\D/g, "")));
-  if ((sentence.match(FIGURE) ?? []).some((each) => figures.has(each.replace(/\D/g, "")))) {
-    return true;
-  }
-  if ((sentence.match(NAME) ?? []).some((name) => quote.includes(name))) return true;
-  const words = tokensOf(sentence);
-  const quoted = ` ${tokensOf(quote).join(" ")} `;
-  for (let at = 0; at + SHARED_RUN <= words.length; at++) {
-    if (quoted.includes(` ${words.slice(at, at + SHARED_RUN).join(" ")} `)) return true;
-  }
-  return false;
+/** Whether `sentence`'s own words are in `quote`, by the Check's own quote matching. */
+export function wordsInQuote(sentence: string, quote: string): boolean {
+  const words = sentence.replace(SENTENCE_CLOSE, "");
+  return words.trim() !== "" && findQuote(quote, words) !== null;
 }
 
 const SENTENCE_END = /[.!?]\s|[。！？]|\n/g;
@@ -174,7 +168,7 @@ export function sentencesAround(texts: readonly string[], raw: string): string[]
       found.push(
         text
           .slice(start, end)
-          .replace(/\[(?:cite:|:)[^\]]*\]/g, "")
+          .replace(/`?\[(?:cite:|:)[^\]]*\]`?/g, "")
           .trim(),
       );
     }

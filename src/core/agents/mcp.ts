@@ -454,7 +454,9 @@ export function createAgentServer(
         return refused(error);
       }
     }
-    return ok(result);
+    const sent = ok(result);
+    for (const part of sent.content) if (part.type === "text") access.shown?.(part.text);
+    return sent;
   };
 
   registerTool(

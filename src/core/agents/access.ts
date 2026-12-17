@@ -229,12 +229,12 @@ import { createDraftAnchorResolver } from "./draftAnchor";
 import { fitCheckTaskPassages } from "./fitWorkbookPassages";
 import { type AgentHandedFile, createHandedFileTool, type HandedFileToolDeps } from "./handedFiles";
 import {
-  agreesWithQuote,
   createGivenHandles,
   givenNear,
   type NearGiven,
   sentencesAround,
   slipOf,
+  wordsInQuote,
 } from "./handleRepair";
 import {
   findInlineQuoteTags,
@@ -1397,6 +1397,8 @@ export interface AgentAccess extends AgentPreloadAccess {
   requestTrace?(): import("./requestTrace").RequestTrace | undefined;
   /** Result-size bound for the connected AI program (#3941). */
   readonly resultBound?: ResultBound;
+  /** Notes the sentence handles a Tool's result, as sent, showed the AI (#4131). */
+  shown?(text: string): void;
   /** The bound of a part of many Documents' text for the connected AI program (#3970). */
   readonly partBound?: ResultBound;
   /** Tools advertised on `tools/list` for this connection when narrower than all Tools (#4043). */
@@ -8821,11 +8823,28 @@ export function createAgentAccess(
     };
 
     // One given handle in reach within one edit, with a sentence that agrees: read as it (#4131).
-    const readSlip = (typed: string, key: string, around: string): string | null | undefined => {
-      const sentences = sentencesAround(texts, around);
-      const shared = grant?.kind !== "conversation";
-      const slip = slipOf(givenNear(typed, given()), givenLive(pairing, inScope), (quote) =>
-        sentences.some((each) => agreesWithQuote(each, quote, shared)),
+    // Every sentence a slipped handle stands in must be in its quote: the same typed handle is
+    // written as one Citation wherever it stands.
+    const standsIn = new Map<string, string[]>();
+    for (const tag of foundTags) {
+      const keys =
+        tag.kind === "sentence"
+          ? [sentenceRefKey(tag)]
+          : tag.kind === "sentence-list"
+            ? tag.refs.map(sentenceRefKey)
+            : tag.kind === "malformed"
+              ? [inlineTagKey(tag)]
+              : [];
+      for (const key of keys) standsIn.set(key, [...(standsIn.get(key) ?? []), tag.raw]);
+    }
+    const readSlip = (typed: string, key: string): string | null | undefined => {
+      const sentences = [...new Set(standsIn.get(key))].flatMap((raw) =>
+        sentencesAround(texts, raw),
+      );
+      const slip = slipOf(
+        givenNear(typed, given()),
+        givenLive(pairing, inScope),
+        (quote) => sentences.length > 0 && sentences.every((each) => wordsInQuote(each, quote)),
       );
       if (!("read" in slip)) return undefined;
       const { passage, citation } = slip.read;
@@ -8845,12 +8864,12 @@ export function createAgentAccess(
       return replacement;
     };
 
-    const resolveSentenceRef = (ref: SentenceRef, raw: string, around = raw): string | null => {
+    const resolveSentenceRef = (ref: SentenceRef, raw: string): string | null => {
       const singleKey = sentenceRefKey(ref);
       if (byKey.has(singleKey)) return byKey.get(singleKey) ?? null;
       const looked = resolvePassageCite(pairing, inScope, ref);
       if (looked.status === "unknown") {
-        const read = readSlip(raw, singleKey, around);
+        const read = readSlip(raw, singleKey);
         if (read !== undefined) return read;
         byKey.set(singleKey, null);
         if (deferAdvice) {
@@ -8921,7 +8940,7 @@ export function createAgentAccess(
       const key = inlineTagKey(tag);
       if (byKey.has(key)) continue;
       if (tag.kind === "malformed") {
-        if (readSlip(tag.raw, key, tag.raw) !== undefined) continue;
+        if (readSlip(tag.raw, key) !== undefined) continue;
         byKey.set(key, null);
         if (deferAdvice) {
           const report: AgentCheckedCitation = {
@@ -8963,7 +8982,7 @@ export function createAgentAccess(
         const minted: string[] = [];
         const seenTokens = new Set<string>();
         for (const ref of tag.refs) {
-          const token = resolveSentenceRef(ref, sentenceRefTag(ref), tag.raw);
+          const token = resolveSentenceRef(ref, sentenceRefTag(ref));
           if (token && !seenTokens.has(token)) {
             seenTokens.add(token);
             minted.push(token);
@@ -10782,6 +10801,7 @@ export function createAgentAccess(
 
   return {
     resultBound: bound,
+    shown: (text) => given().show(text),
     get partBound() {
       return currentPartBound();
     },

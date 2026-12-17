@@ -1,9 +1,9 @@
 /**
- * A Citation handle the AI copied with a slip (#4131): when exactly one handle this conversation
- * was given, for a Document still in its reach, is one edit away and the sentence agrees with its
- * quote, the Note lands with that Citation in the same write and the answer says which handle was
- * read as which; otherwise nothing is put in its place and the answer names the closest given
- * handles for every unknown handle, so no search is needed.
+ * A Citation handle the AI copied with a slip (#4131): when exactly one handle a result showed
+ * this conversation, for a Document still in its reach, is one edit away and the sentence's own
+ * words are in its quote, the Note lands with that Citation in the same write and the answer says
+ * which handle was read as which; otherwise nothing is put in its place and the answer names the
+ * closest shown handles for every unknown handle, so no search is needed.
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { CITATION_NODE, type Core } from "../../src/core";
@@ -258,7 +258,7 @@ describe("a Citation handle with a slip (#4131)", () => {
           await propose(
             agent,
             request,
-            `Freight stayed at 40,000 tonnes ${slipsOf(of(FREIGHT), all).last}.`,
+            `Freight volume stayed steady at 40,000 tonnes ${slipsOf(of(FREIGHT), all).last}.`,
           ),
         );
       },
@@ -272,8 +272,8 @@ describe("a Citation handle with a slip (#4131)", () => {
     }
   });
 
-  // protects=three slipped handles in one write all land with the Citations they meant, and a right and a slipped handle in one sentence both land; fails_when=any of them lands uncited
-  it("reads several slips in one write, and a right handle beside a slipped one", async () => {
+  // protects=three slipped handles in one write all land with the Citations they meant; in a sentence holding a right and a slipped handle the right one lands and the slipped one, whose sentence holds more than its quote, is named; fails_when=a slip lands uncited, or the mixed sentence's slip is read or not named
+  it("reads several slips in one write, and names a slip beside a right handle", async () => {
     const program = await outsideProgram();
     try {
       const { all, of } = await readHandles(program.agent, program.docs.harbour);
@@ -289,7 +289,8 @@ describe("a Citation handle with a slip (#4131)", () => {
       const both = await program.write(
         `Harbour fees rose twelve percent ${of(FEES)} while freight stayed at 40,000 tonnes ${slipsOf(of(FREIGHT), all).last}.`,
       );
-      expect(both.quotes).toEqual([FEES, FREIGHT]);
+      expect(both.quotes).toEqual([FEES]);
+      expect(both.answer).toContain(`Closest given: ${of(FREIGHT)}`);
     } finally {
       await program.close();
     }
@@ -405,26 +406,57 @@ describe("a Citation handle with a slip (#4131)", () => {
     }
   });
 
-  // protects=on an outside program's connection, which may carry several chats, a slip is read only when its sentence shares a figure, a name or a run of words with the handle's quote; otherwise the handle is named as the closest; fails_when=another chat's handle is read under an unrelated sentence, or a related sentence's slip is not read
-  it("reads another chat's slip on one connection only when the sentence shares words with the quote", async () => {
+  // protects=a slip is read only where every sentence it stands in has its own words in the handle's quote, by the Check's quote matching: another chat's handle on one connection under an unrelated sentence, a paraphrase, a figure that only shares digits, a quoted part of a word, and the same slip in an agreeing and a contradicting sentence are not read, and the handle is named instead; fails_when=any of them lands a Citation, or the quote's own words are not read
+  it("reads a slip only where each sentence's own words are in its quote", async () => {
     const program = await outsideProgram();
     try {
-      // Two chats on one connection look the same on the wire: one reads the Ledger, the other
-      // writes about dredging with that chat's handle.
-      const { all, of } = await readHandles(program.agent, program.docs.ledger);
-      const typed = slipsOf(of(RECEIPTS), all).last;
-      const unrelated = await program.write(`Dredging finished early this year ${typed}.`);
-      expect(unrelated.quotes).toEqual([]);
-      expect(unrelated.answer).toContain(of(RECEIPTS));
-      expect(unrelated.answer).not.toContain("Read [:");
-      for (const sentence of [
-        `Takings came to 9,100 pounds ${typed}.`,
-        `The Ledger shows takings went up ${typed}.`,
-        `In April receipts reached a new high ${typed}.`,
-      ]) {
-        const related = await program.write(sentence);
-        expect(related.quotes, sentence).toEqual([RECEIPTS]);
+      // Two chats on one connection look the same on the wire: one reads the Documents, the other
+      // writes about something else with that chat's handle.
+      const ledger = await readHandles(program.agent, program.docs.ledger);
+      const harbour = await readHandles(program.agent, program.docs.harbour);
+      const receipts = slipsOf(ledger.of(RECEIPTS), ledger.all).last;
+      const freight = slipsOf(harbour.of(FREIGHT), harbour.all).last;
+      const fees = slipsOf(harbour.of(FEES), harbour.all).last;
+      for (const [markdown, named] of [
+        [`Dredging finished early this year ${receipts}.`, ledger.of(RECEIPTS)],
+        [`Receipts came to 9,100 pounds in April ${receipts}.`, ledger.of(RECEIPTS)],
+        [`The amount was 400.00 ${freight}.`, harbour.of(FREIGHT)],
+        [`Freight volume was measured in “ton” ${freight}.`, harbour.of(FREIGHT)],
+        [
+          `Harbour fees fell fifty percent ${fees}.\n\nHarbour fees rose twelve percent in spring ${fees}.`,
+          harbour.of(FEES),
+        ],
+      ] as const) {
+        const { quotes, answer } = await program.write(markdown);
+        expect(quotes, markdown).toEqual([]);
+        expect(answer, markdown).not.toContain("Read [:");
+        expect(answer, markdown).toContain(named);
       }
+      const own = await program.write(`Ledger receipts reached 9,100 pounds ${receipts}.`);
+      expect(own.quotes).toEqual([RECEIPTS]);
+    } finally {
+      await program.close();
+    }
+  });
+
+  // protects=a handle of a sentence no result showed, though its Passage's other sentence was shown, is never named nor read; fails_when=the answer names the unshown sentence's handle or quote
+  it("names no handle of a sentence no result showed", async () => {
+    const program = await outsideProgram();
+    try {
+      const found = await called(program.agent, "search", {
+        phrases: ["new cranes arrived"],
+        cited: true,
+      });
+      expect(found.refused, found.text).toBe(false);
+      const shown = [...found.text.matchAll(/\[:(\d+)\.(\d+)[a-z]{2}\]/g)];
+      expect(shown, found.text).toHaveLength(1);
+      expect(found.text).not.toContain("Dredging");
+      const [, number, index] = shown[0] ?? [];
+      const next = `[:${number}.${Number(index) + 1}]`;
+      const { quotes, out } = await program.write(`The north channel was finished ${next}.`);
+      expect(quotes).toEqual([]);
+      expect(JSON.stringify(out.citations)).not.toContain("Dredging");
+      expect(JSON.stringify(out.citations)).not.toContain("Closest given");
     } finally {
       await program.close();
     }
@@ -451,11 +483,24 @@ describe("a Citation handle with a slip (#4131)", () => {
     }
   });
 
-  // protects=the record of given handles keeps the newest Passages up to its bound and drops the oldest; fails_when=it grows without bound or drops the newest
-  it("keeps a bounded record of the Passages given", () => {
+  // protects=the record keeps the newest Passages up to its bound and counts only the handles a result showed, of sentences its Passage has; fails_when=it grows without bound, drops the newest, or counts a handle never shown
+  it("keeps a bounded record of the handles shown", () => {
     const given = createGivenHandles(2);
-    const entry = (handle: string) => ({ handle }) as PassageCiteEntry;
+    const entry = (handle: string) =>
+      ({
+        handle,
+        number: null,
+        spans: [{ index: 1 }],
+        checkOf: () => "",
+        shortTag: (index: number) => `[cite:${handle}.${index}]`,
+      }) as unknown as PassageCiteEntry;
     for (const handle of ["a", "b", "c", "b", "d"]) given.add(entry(handle));
-    expect([...given.entries()].map((each) => each.handle)).toEqual(["b", "d"]);
+    given.show("[cite:a.1] [cite:b.1] [cite:c.1] [cite:d.2]");
+    given.add(entry("d"));
+    given.show("[cite:d.1]");
+    expect([...given.shown()].map(({ entry, index }) => entry.shortTag(index))).toEqual([
+      "[cite:b.1]",
+      "[cite:d.1]",
+    ]);
   });
 });

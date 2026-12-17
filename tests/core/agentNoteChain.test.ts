@@ -4928,6 +4928,8 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
 
     const harbourRead = await access.readPassages({ documentId: "doc-harbour", cited: true });
     const soloRead = await access.readPassages({ documentId: "doc-solo", cited: true });
+    // As the Tool server does with every result it sends (#4131).
+    access.shown?.(JSON.stringify([harbourRead, soloRead]));
     const harbourTag2 = /\[:1\.2[a-z]{2}\]/.exec(harbourRead.passages[0]?.text ?? "")?.[0] ?? "";
     const soloTag1 = /\[:2\.1[a-z]{2}\]/.exec(soloRead.passages[0]?.text ?? "")?.[0] ?? "";
     expect(harbourTag2).toBe(`[:1.2${harbourCheck2}]`);
