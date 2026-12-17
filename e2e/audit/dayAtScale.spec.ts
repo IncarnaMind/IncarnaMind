@@ -1,0 +1,809 @@
+/**
+ * A long working day on one window, with everything that merged lately used together, at realistic
+ * sizes, on the scripted AI. Runs only when named (`e2e/audit/` is left out of every other run):
+ *
+ *   node scripts/run-specs.mjs --os linux --grep "switch off" e2e/audit/dayAtScale.spec.ts
+ *
+ * Each part asserts what the person would see and that nothing was lost, and the run writes a table
+ * of parts, times and counts, the longest blocks of the window, memory, and the log's errors,
+ * warnings and repeated lines to `day.json` in its output.
+ */
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
+import { ALL_SHARED_ID, type CoreBridge } from "../../src/core/api";
+import { openAll, openFromAll } from "../all";
+import {
+  addDocuments,
+  coreOf,
+  createDataFolder,
+  dismissChatSetup,
+  enterContent,
+  exportFromMenu,
+  firstTranscriptLine,
+  forceQuit,
+  frontMind,
+  linkFolderFromSidebar,
+  nameMind,
+  newMind,
+  openMeetingSheet,
+  openSavedPage,
+  openShareSheet,
+  pointAndClick,
+  recordMeeting,
+  removeDataFolder,
+  savedPath,
+  setWindowSize,
+  stopMeeting,
+  useOutputLocation,
+} from "../app";
+import {
+  askNoteOwnAi,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+  writeOwnAiCheckConfig,
+  writeOwnAiScenario,
+} from "../ownAiStandIn";
+import { measureMemory, readSavedNoteFingerprint } from "../stress/helpers";
+import { writeScaleFolder } from "../stress/libraryFixtures";
+import { LATE_PDF_NAME, PDF_NAME, writeDayFiles } from "./dayFixtures";
+
+type Row = { part: string; happened: string; measure: string; verdict: "pass" | "fail" };
+
+interface Day {
+  dataDir: string;
+  home: string;
+  sources: string;
+  linked: string;
+  scenarios: string;
+  output: string;
+  rows: Row[];
+  blocks: { ms: number; phase: string }[];
+  started: number;
+}
+
+async function core<T, A>(
+  window: Page,
+  run: (bridge: CoreBridge, arg: A) => Promise<T>,
+  arg: A,
+): Promise<T> {
+  return (await coreOf(window)).evaluate(run as never, arg as never) as Promise<T>;
+}
+
+/** Watches the window's long tasks, each named by the part running then. */
+async function watchBlocks(window: Page): Promise<void> {
+  await window.evaluate(() => {
+    const at = globalThis as unknown as {
+      dayBlocks?: { ms: number; phase: string }[];
+      dayPhase?: string;
+    };
+    if (at.dayBlocks) return;
+    at.dayBlocks = [];
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        at.dayBlocks?.push({ ms: Math.round(entry.duration), phase: at.dayPhase ?? "" });
+      }
+    }).observe({ type: "longtask", buffered: true });
+  });
+}
+
+async function phase(window: Page, name: string): Promise<void> {
+  await window.evaluate((value) => {
+    (globalThis as unknown as { dayPhase?: string }).dayPhase = value;
+  }, name);
+}
+
+async function collectBlocks(window: Page, day: Day): Promise<void> {
+  const found = await window
+    .evaluate(
+      () =>
+        (globalThis as unknown as { dayBlocks?: { ms: number; phase: string }[] }).dayBlocks ?? [],
+    )
+    .catch(() => []);
+  day.blocks.push(...found);
+}
+
+/** Runs one part of the day; a failed assertion marks the part, and the day goes on where it can. */
+async function part(
+  day: Day,
+  window: () => Page,
+  name: string,
+  run: () => Promise<{ happened: string; measure: string }>,
+): Promise<void> {
+  await phase(window(), name).catch(() => undefined);
+  const before = test.info().errors.length;
+  const at = Date.now();
+  let happened = "";
+  let measure = "";
+  await test.step(name, async () => {
+    try {
+      ({ happened, measure } = await run());
+    } catch (error) {
+      happened = `stopped: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`;
+      expect.soft(happened, name).toBe("");
+    }
+  });
+  const failed = test.info().errors.length > before;
+  day.rows.push({
+    part: name,
+    happened,
+    measure: `${measure}${measure ? "; " : ""}${((Date.now() - at) / 1000).toFixed(1)} s`,
+    verdict: failed ? "fail" : "pass",
+  });
+}
+
+const documents = (window: Page) =>
+  core(window, (bridge) => bridge.listDocuments(), null as null) as Promise<
+    {
+      id: string;
+      name: string;
+      status: string;
+      linkedFolderId: string | null;
+      stillReading?: unknown;
+    }[]
+  >;
+
+const idOf = async (window: Page, name: string) => {
+  const found = (await documents(window)).find((each) => each.name === name);
+  if (!found) throw new Error(`No Document named ${name}.`);
+  return found.id;
+};
+
+const tabOf = (window: Page, mindId: string) =>
+  window.locator(`[role="tab"][data-mind-id="${mindId}"]`).first();
+
+async function closeTab(window: Page, mindId: string): Promise<void> {
+  const tab = tabOf(window, mindId);
+  await tab.hover();
+  await pointAndClick(window, tab.locator("..").getByTestId("tab-close"));
+  await expect(tabOf(window, mindId)).toHaveCount(0);
+}
+
+const frontId = async (window: Page) =>
+  (await frontMind(window).getAttribute("data-mind-id")) ?? "";
+
+async function outsideWriter(window: Page) {
+  const launch = await core(
+    window,
+    async (bridge) =>
+      (
+        await bridge.connectAgent({
+          name: "Writer",
+          client: "other",
+          folderIds: ["all"],
+          propose: true,
+        })
+      ).launch,
+    null as null,
+  );
+  const client = new Client({ name: "day-writer", version: "1.0.0" });
+  await client.connect(new StdioClientTransport({ ...launch, stderr: "pipe" }));
+  const call = async <T>(name: string, args: Record<string, unknown>) => {
+    const result = (await client.callTool({ name, arguments: args })) as {
+      isError?: boolean;
+      structuredContent?: unknown;
+      content?: { text?: string }[];
+    };
+    return {
+      ok: !result.isError,
+      value: result.structuredContent as T,
+      text: result.content?.[0]?.text ?? "",
+    };
+  };
+  return { client, call };
+}
+
+/** The first sentence handle of each Document, up to `limit`, as an AI cites one. */
+async function handles(
+  call: Awaited<ReturnType<typeof outsideWriter>>["call"],
+  documentIds: string[],
+  limit: number,
+): Promise<string[]> {
+  const found: string[] = [];
+  for (const documentId of documentIds) {
+    if (found.length >= limit) break;
+    const read = await call<{ passages?: { text?: string }[] }>("read_passages", {
+      documentId,
+      cited: true,
+    });
+    const text = read.value?.passages?.map((each) => each.text ?? "").join(" ") ?? "";
+    const handle = text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0];
+    if (handle) found.push(handle);
+  }
+  return found;
+}
+
+const DRAFT_PARAGRAPH = (n: number, handle: string) =>
+  `Section ${n} of the day report covers the berths, the tide windows and the crane rosters that the operations meetings went over this week, with the figures the survey gives for each quay and the open questions the team still has to settle before the next sailing season ${handle}. The dispatch desk asked for the totals by Friday, so this part lists them as they stand now and marks the ones still being read.`;
+
+async function runDay(conversationFiles: boolean): Promise<void> {
+  const day: Day = {
+    dataDir: await createDataFolder(),
+    home: await createDataFolder(),
+    sources: await createDataFolder(),
+    linked: join(await createDataFolder(), "Harbour archive"),
+    scenarios: await createDataFolder(),
+    output: test.info().outputPath(),
+    rows: [],
+    blocks: [],
+    started: Date.now(),
+  };
+  mkdirSync(day.output, { recursive: true });
+  const files = await writeDayFiles(day.sources);
+  writeScaleFolder(day.linked, 2000);
+
+  const launch = () =>
+    launchWithOwnAi(day.dataDir, {
+      home: day.home,
+      scans: files.scans,
+      scansAtOnce: 1,
+      extraEnv: {
+        INCARNAMIND_STRESS_SCENARIO_DIR: day.scenarios,
+        ...(conversationFiles && { INCARNAMIND_CONVERSATION_FILES: "1" }),
+      },
+    });
+  let running = await launch();
+  let app: ElectronApplication = running.app;
+  let window: Page = running.window;
+  const w = () => window;
+  const memory: Record<string, unknown> = {};
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1440, 900);
+    await connectOwnAiStandIn(window, [ALL_SHARED_ID]);
+    await watchBlocks(window);
+    memory.start = await measureMemory(app);
+
+    // 1. Everything at once; a question about the PDF while it reads; the Linked folder changes.
+    let askId = "";
+    await part(day, w, "1 add everything, ask while it reads", async () => {
+      const at = Date.now();
+      await addDocuments(window, [...files.transcripts, files.pdf, files.workbook, files.bigText]);
+      await linkFolderFromSidebar(app, window, day.linked);
+      const pdfId = await idOf(window, PDF_NAME);
+      await expect
+        .poll(async () => (await documents(window)).find((each) => each.id === pdfId)?.status, {
+          timeout: 180_000,
+        })
+        .toMatch(/ready|embedding/);
+      const stillReading = (await documents(window)).filter(
+        (each) => each.status !== "ready",
+      ).length;
+      await newMind(window, { title: true });
+      await nameMind(window, "Survey questions");
+      askId = await frontId(window);
+      await writeOwnAiScenario(
+        day.scenarios,
+        { mode: "question-cited", docIds: [pdfId], quoteMatch: "north quay" },
+        askId,
+      );
+      const added = ["Added note A.md", "Added note B.md", "Added note C.md"];
+      for (const name of added)
+        writeFileSync(join(day.linked, name), `# ${name}\n\nThe ferry ${name} runs at dawn.\n`);
+      const linkedBefore = (await documents(window)).filter((each) => each.linkedFolderId !== null);
+      const removed = linkedBefore.slice(10, 13).map((each) => each.name);
+      await askNoteOwnAi(window, "What does the harbour survey say about the north quay?", {
+        openReply: true,
+      });
+      const reply = window.getByTestId("note-column-reply").last();
+      await expect.soft(reply).toContainText(/north quay/i);
+      await expect.soft(reply.getByTestId("citation").first()).toBeVisible();
+      for (const name of removed) {
+        const hit = findFile(day.linked, name);
+        if (hit) unlinkSync(hit);
+      }
+      await expect
+        .poll(
+          async () => {
+            const names = new Set((await documents(window)).map((each) => each.name));
+            return (
+              added.every((name) => names.has(name.replace(/\.md$/, ""))) &&
+              removed.every((name) => !names.has(name))
+            );
+          },
+          { timeout: 300_000 },
+        )
+        .toBe(true);
+      await expect
+        .poll(
+          async () =>
+            (await documents(window)).filter(
+              (each) =>
+                each.status !== "ready" && each.status !== "failed" && each.status !== "no-text",
+            ).length,
+          { timeout: 900_000, intervals: [5_000] },
+        )
+        .toBe(0);
+      const all = await documents(window);
+      const failed = all.filter((each) => each.status === "failed").map((each) => each.name);
+      expect.soft(failed, "no Document failed").toEqual([]);
+      expect.soft(all.filter((each) => each.linkedFolderId !== null).length).toBe(2000);
+      return {
+        happened: `${all.length} Documents read; ${stillReading} were still reading when the question was asked; it landed with a Citation; 3 added and 3 deleted in the Linked folder showed up`,
+        measure: `all read in ${((Date.now() - at) / 1000).toFixed(0)} s`,
+      };
+    });
+
+    // 2. A long draft by the AI while the person types, in English and in Chinese with a cancelled composition.
+    let reportId = "";
+    const typed: string[] = [];
+    let citationsSent = 0;
+    await part(day, w, "2 long draft while typing; accept, reject, undo, redo", async () => {
+      await newMind(window, { title: true });
+      await nameMind(window, "Day report");
+      reportId = await frontId(window);
+      await enterContent(window);
+      const own = [
+        "Opening note from the harbour office.",
+        "Questions for the dispatch desk.",
+        "Last line before the draft.",
+      ];
+      for (const [index, line] of own.entries()) {
+        await window.keyboard.insertText(line);
+        if (index < own.length - 1) await window.keyboard.press("Enter");
+      }
+      typed.push(...own);
+      const { client, call } = await outsideWriter(window);
+      try {
+        const linked = (await documents(window))
+          .filter((each) => each.linkedFolderId !== null)
+          .map((each) => each.id);
+        const cites = await handles(call, linked, 150);
+        citationsSent = cites.length;
+        expect.soft(cites.length, "150 Citations to write").toBe(150);
+        let refused = 0;
+        const paragraphs = Array.from({ length: 300 }, (_, i) =>
+          DRAFT_PARAGRAPH(i + 1, i % 2 === 0 ? (cites[i / 2] ?? "") : ""),
+        );
+        const writes = (async () => {
+          for (let at = 0; at < paragraphs.length; at += 10) {
+            for (let attempt = 0; attempt < 5; attempt += 1) {
+              const read = await call<{ version: string }>("read_mind", {
+                mindId: reportId,
+                named: true,
+              });
+              const sent = await call<{ status: string }>("propose_changes", {
+                mindId: reportId,
+                version: read.value.version,
+                changes: [{ paragraph: "¶end+", text: paragraphs.slice(at, at + 10).join("\n\n") }],
+              });
+              if (sent.ok) break;
+              refused += 1;
+            }
+          }
+        })();
+        const second = frontMind(window).getByTestId("mind-editor").locator(":scope > p").nth(1);
+        await pointAndClick(window, second);
+        await window.keyboard.press("End");
+        const words = " Typed while the draft came in.";
+        await window.keyboard.type(words, { delay: 25 });
+        typed.push(`${own[1]}${words}`);
+        await expect
+          .poll(async () => (await readSavedNoteFingerprint(window, reportId)).blocks.length, {
+            timeout: 120_000,
+          })
+          .toBeGreaterThan(40);
+        const last = frontMind(window).getByTestId("mind-editor").locator(":scope > p").last();
+        await pointAndClick(window, last);
+        await window.keyboard.press("End");
+        const inBlock = " Person's words in the Block being written.";
+        await window.keyboard.type(inBlock, { delay: 25 });
+        const cdp = await window.context().newCDPSession(window);
+        await cdp.send("Input.imeSetComposition", {
+          text: "港口",
+          selectionStart: 2,
+          selectionEnd: 2,
+        });
+        await cdp.send("Input.imeSetComposition", { text: "", selectionStart: 0, selectionEnd: 0 });
+        await cdp.detach();
+        await writes;
+        const saved = await readSavedNoteFingerprint(window, reportId);
+        expect.soft(saved.fullText).toContain(inBlock.trim());
+        expect.soft(saved.fullText, "the cancelled composition left nothing").not.toContain("港口");
+        for (const line of typed) expect.soft(saved.fullText).toContain(line);
+        expect
+          .soft(saved.citations.length, "every Citation sent is in the Note")
+          .toBe(citationsSent);
+        typed.push(inBlock.trim());
+
+        const rewrites = [
+          "Opening note from the harbour office, as revised.",
+          "Questions for the dispatch desk, as revised.",
+        ];
+        const read = await call<{ version: string; markdown: string }>("read_mind", {
+          mindId: reportId,
+          named: true,
+        });
+        const proposed = await call<{ status: string }>("propose_changes", {
+          mindId: reportId,
+          version: read.value.version,
+          changes: [
+            { paragraph: "¶0", text: rewrites[0] },
+            { paragraph: "¶1", text: rewrites[1] },
+          ],
+        });
+        const cards = window.getByTestId("change-card");
+        const pending = proposed.ok && (await cards.count()) > 0;
+        if (pending) {
+          await pointAndClick(window, cards.first().getByTestId("change-accept"));
+          await pointAndClick(
+            window,
+            window.getByTestId("change-card").first().getByTestId("change-reject"),
+          );
+        }
+        const before = (await readSavedNoteFingerprint(window, reportId)).fullText;
+        await pointAndClick(
+          window,
+          frontMind(window).getByTestId("mind-editor").locator(":scope > p").first(),
+        );
+        for (let i = 0; i < 4; i += 1) await window.keyboard.press("ControlOrMeta+z");
+        const undone = (await readSavedNoteFingerprint(window, reportId)).fullText;
+        await closeTab(window, reportId);
+        await openFromAll(window, "Day report");
+        await pointAndClick(
+          window,
+          frontMind(window).getByTestId("mind-editor").locator(":scope > p").first(),
+        );
+        for (let i = 0; i < 4; i += 1) await window.keyboard.press("ControlOrMeta+Shift+z");
+        const redone = (await readSavedNoteFingerprint(window, reportId)).fullText;
+        expect
+          .soft(redone, "redo after the tab was closed brings back what undo took")
+          .toBe(before);
+        const end = await readSavedNoteFingerprint(window, reportId);
+        expect.soft(end.citations.length).toBe(citationsSent);
+        return {
+          happened: `300 paragraphs streamed in 30 writes (${refused} refused for the person's typing and written again); typed in another paragraph and in the Block being written; cancelled composition left nothing; changes ${pending ? "shown as cards: one accepted, one rejected" : `applied without cards (${proposed.ok ? "applied" : proposed.text})`}; undo ${undone === before ? "changed nothing" : "took text back"}, redo after closing the tab ${redone === before ? "brought it back" : "did not bring it back"}`,
+          measure: `${end.blocks.length} Blocks, ${end.wordCount} words, ${end.citations.length} Citations`,
+        };
+      } finally {
+        await client.close();
+      }
+    });
+
+    // 3. Check while a PDF's scans are still read; cards from the list; stop one, start another; fix and check again.
+    await part(day, w, "3 check while scans are read; stop, start, fix", async () => {
+      await writeOwnAiCheckConfig(day.scenarios, {
+        mode: "normal",
+        batchDelayMs: 0,
+        truth: [
+          {
+            match: "Last line before the draft",
+            verdict: "unsupported",
+            explanation: "No Document says so.",
+          },
+        ],
+      });
+      await addDocuments(window, [files.latePdf]);
+      const lateId = await idOf(window, LATE_PDF_NAME);
+      await openFromAll(window, "Day report");
+      const check = window.getByTestId("note-check");
+      await pointAndClick(window, check);
+      await expect(check).toHaveAttribute("data-state", "checking", { timeout: 30_000 });
+      const scansReading =
+        (await documents(window)).find((each) => each.id === lateId)?.status !== "ready";
+      await pointAndClick(window, window.getByTestId("note-check-stop"));
+      await expect(check).not.toHaveAttribute("data-state", "checking", { timeout: 60_000 });
+      await pointAndClick(window, check);
+      await expect(check).not.toHaveAttribute("data-state", "checking", { timeout: 600_000 });
+      const rows = window.getByTestId("health-look");
+      const opened = (await rows.count()) > 0;
+      if (opened) {
+        await pointAndClick(window, rows.first());
+        await expect.soft(window.getByTestId("claim-card")).toBeVisible();
+        await window.keyboard.press("Escape");
+      }
+      const target = frontMind(window)
+        .getByTestId("mind-editor")
+        .locator(":scope > p", { hasText: "Last line before the draft" });
+      await pointAndClick(window, target);
+      await window.keyboard.press("End");
+      await window.keyboard.insertText(" Fixed by hand.");
+      typed.push("Fixed by hand.");
+      await writeOwnAiCheckConfig(day.scenarios, { mode: "normal", batchDelayMs: 0 });
+      await pointAndClick(window, check);
+      await expect(check).not.toHaveAttribute("data-state", "checking", { timeout: 300_000 });
+      const saved = await readSavedNoteFingerprint(window, reportId);
+      for (const line of typed) expect.soft(saved.fullText).toContain(line);
+      expect.soft(saved.citations.length).toBe(citationsSent);
+      return {
+        happened: `checked while "${LATE_PDF_NAME}" was ${scansReading ? "still reading its scans" : "already read"}; stopped, started again; ${opened ? "a card opened from the Checks list" : "no row in Need a look to open"}; the fixed sentence was checked again`,
+        measure: `${saved.citations.length} Citations kept`,
+      };
+    });
+
+    // 4. Notes for a meeting twice with two templates; the second undone.
+    await part(day, w, "4 meeting notes twice, undo the second", async () => {
+      await core(
+        window,
+        async (bridge) => {
+          const made = await bridge.createSkill({
+            name: "day-second",
+            description: "Second template.",
+            steps: "## Sections\n\n- Open commitments",
+            meetingTemplate: true,
+          });
+          if (!made.ok) throw new Error("Couldn't make the template.");
+        },
+        null as null,
+      );
+      await recordMeeting(window);
+      await firstTranscriptLine(window);
+      await stopMeeting(window);
+      const meetingId = await core(
+        window,
+        async (bridge) => (await bridge.listMeetings())[0]?.mindId ?? "",
+        null as null,
+      );
+      await pointAndClick(window, window.getByTestId("meeting-write-notes"));
+      const editor = window.locator('[data-testid="mind-editor"]:visible');
+      await expect(editor).toContainText("Meeting notes", { timeout: 60_000 });
+      const sheet = await openMeetingSheet(window);
+      await pointAndClick(window, sheet.getByTestId("meeting-sheet-more"));
+      await pointAndClick(window, window.getByTestId("meeting-writeup-day-second"));
+      await window.keyboard.press("Escape");
+      await expect(editor).toContainText("Open commitments", { timeout: 60_000 });
+      const card = window.getByTestId("applied-change-card");
+      await pointAndClick(window, card.getByTestId("applied-card-undo"));
+      await expect.soft(editor).not.toContainText("Open commitments");
+      await expect.soft(editor).toContainText("Meeting notes");
+      const saved = await readSavedNoteFingerprint(window, meetingId);
+      expect.soft(saved.fullText).not.toContain("Open commitments");
+      return {
+        happened: "two write-ups landed; Undo took back only the second",
+        measure: `${saved.blocks.length} Blocks left`,
+      };
+    });
+
+    // 5. Two Notes ask at once; one's tab closed; its sign when it comes back.
+    await part(day, w, "5 two Notes ask at once, one tab closed", async () => {
+      const ids: string[] = [];
+      for (const name of ["Ask A", "Ask B"]) {
+        await newMind(window, { title: true });
+        await nameMind(window, name);
+        const id = await frontId(window);
+        ids.push(id);
+        await writeOwnAiScenario(
+          day.scenarios,
+          {
+            mode: "concurrent-note",
+            key: name.replace(" ", ""),
+            marker: `MARK-${name.replace(" ", "")}`,
+            gated: true,
+          },
+          id,
+        );
+        await writeFile(join(day.scenarios, `step.${name.replace(" ", "")}`), "0");
+        const input = window.locator('[data-testid="note-ask-input"]:visible').first();
+        await pointAndClick(window, input);
+        await window.keyboard.type(`Write the ${name} line.`);
+        await window.keyboard.press("Enter");
+      }
+      const [a, b] = ids as [string, string];
+      for (const key of ["AskA", "AskB"]) {
+        await expect
+          .poll(() => readFile(join(day.scenarios, `stage.${key}`), "utf8").catch(() => ""), {
+            timeout: 30_000,
+          })
+          .toContain("running");
+      }
+      await closeTab(window, a);
+      await writeFile(join(day.scenarios, "step.AskA"), "1");
+      await writeFile(join(day.scenarios, "step.AskB"), "1");
+      await expect
+        .poll(async () => (await readSavedNoteFingerprint(window, b)).fullText, { timeout: 60_000 })
+        .toContain("MARK-AskB");
+      await expect
+        .poll(async () => (await readSavedNoteFingerprint(window, a)).fullText, { timeout: 60_000 })
+        .toContain("MARK-AskA");
+      expect.soft((await readSavedNoteFingerprint(window, a)).fullText).not.toContain("MARK-AskB");
+      expect.soft((await readSavedNoteFingerprint(window, b)).fullText).not.toContain("MARK-AskA");
+      await openFromAll(window, "Ask A");
+      const status = await tabOf(window, a).getAttribute("data-status");
+      await expect.soft(frontMind(window).getByTestId("mind-editor")).toContainText("MARK-AskA");
+      return {
+        happened: `both landed in their own Note; Ask A's tab on return: ${status ?? "no sign"}`,
+        measure: "",
+      };
+    });
+
+    // 6. Word, a page to share with a Chart, and All filtered by a Tag and a Folder.
+    await part(day, w, "6 Word, shared page with a Chart, All filtered", async () => {
+      const out = join(day.output, "exports");
+      mkdirSync(out, { recursive: true });
+      await useOutputLocation(window, out);
+      await openFromAll(window, "Ask B");
+      await enterContent(window);
+      await window.keyboard.press("ControlOrMeta+End");
+      await window.keyboard.press("Enter");
+      await window.keyboard.insertText("| Quay | Berths |\n");
+      const table = frontMind(window).locator("table").first();
+      const madeTable = (await table.count()) > 0;
+      let chart = false;
+      if (madeTable) {
+        await table.locator("td").first().click({ button: "right" });
+        const item = window.locator('[data-key="chart.fromTable"]');
+        if ((await item.count()) > 0) {
+          await pointAndClick(window, item);
+          chart = (await frontMind(window).locator('[data-testid="chart"]').count()) > 0;
+        }
+      }
+      await exportFromMenu(window, "docx");
+      const word = await savedPath(window, "Ask B");
+      const wordSize = existsSync(word) ? statSync(word).size : 0;
+      expect.soft(wordSize, "the Word file was written").toBeGreaterThan(0);
+      await openShareSheet(window);
+      await pointAndClick(window, window.getByTestId("share-save"));
+      const page = await savedPath(window, "Ask B");
+      const shared = await openSavedPage(app, page);
+      await expect.soft(shared.locator("body")).toContainText("MARK-AskB");
+      await shared.close();
+
+      const ids = await core(
+        window,
+        async (bridge) => {
+          const tag = await bridge.createTag({ name: "Survey", colour: "teal" });
+          const docs = await bridge.listDocuments();
+          const chosen = docs.filter((each) => each.linkedFolderId === null).map((each) => each.id);
+          await bridge.addTagToDocuments(chosen, tag.id);
+          return { tag: tag.id, tagged: chosen.length };
+        },
+        null as null,
+      );
+      await openAll(window);
+      await pointAndClick(window, window.getByTestId("all-filter-button"));
+      const menu = window.getByTestId("all-filter-menu");
+      await pointAndClick(
+        window,
+        menu.locator(`[data-testid="all-filter-tag"][data-value="${ids.tag}"]`),
+      );
+      await window.keyboard.press("Escape");
+      const shown = await window.getByTestId("all-open").count();
+      return {
+        happened: `Word ${wordSize} bytes; table ${madeTable ? "made" : "not made from typed Markdown"}, Chart ${chart ? "made" : "not made"}; shared page opened; All filtered by the Tag`,
+        measure: `${shown} rows shown for ${ids.tagged} tagged Documents`,
+      };
+    });
+
+    // 7. Quit in the middle of a request, start again, go on.
+    await part(day, w, "7 quit mid-request, start again", async () => {
+      const before = await readSavedNoteFingerprint(window, reportId);
+      await newMind(window, { title: true });
+      await nameMind(window, "Quit midway");
+      const quitId = await frontId(window);
+      await writeOwnAiScenario(day.scenarios, { mode: "gate-mid-write", key: "quit" }, quitId);
+      await writeFile(join(day.scenarios, "step.quit"), "0");
+      const input = window.locator('[data-testid="note-ask-input"]:visible').first();
+      await pointAndClick(window, input);
+      await window.keyboard.type("Draft two paragraphs about the quay.");
+      await window.keyboard.press("Enter");
+      await expect
+        .poll(() => readFile(join(day.scenarios, "stage.quit"), "utf8").catch(() => ""), {
+          timeout: 30_000,
+        })
+        .toMatch(/\S/);
+      await collectBlocks(window, day);
+      await forceQuit(app);
+      running = await launch();
+      app = running.app;
+      window = running.window;
+      await watchBlocks(window);
+      await phase(window, "7 quit mid-request, start again");
+      const after = await readSavedNoteFingerprint(window, reportId);
+      expect.soft(after.fullText, "the report is whole after the quit").toBe(before.fullText);
+      expect.soft(after.citations.length).toBe(before.citations.length);
+      const quit = await readSavedNoteFingerprint(window, quitId);
+      expect.soft(quit.fullText, "no half-written draft").not.toContain("streamed draft paragraph");
+      const outcome = await core(
+        window,
+        async (bridge, id) => {
+          const conversation = await bridge.latestNoteConversation(id);
+          return conversation
+            ? ((await bridge.noteConversation(conversation)).at(-1)?.outcome ?? "none")
+            : "none";
+        },
+        quitId,
+      );
+      expect
+        .soft(outcome, "the cut request isn't left running")
+        .not.toMatch(/running|writing|sending/);
+      await openFromAll(window, "Quit midway");
+      await writeOwnAiScenario(
+        day.scenarios,
+        {
+          mode: "question-cited",
+          docIds: [await idOf(window, PDF_NAME)],
+          quoteMatch: "north quay",
+        },
+        quitId,
+      );
+      await askNoteOwnAi(window, "Which quay has fourteen berths?");
+      return {
+        happened: `after the restart the report was whole, the cut request ended "${outcome}", and a new request landed`,
+        measure: `${after.citations.length} Citations`,
+      };
+    });
+
+    memory.end = await measureMemory(app);
+    await collectBlocks(window, day);
+  } finally {
+    await app.close().catch(() => undefined);
+    const log = readLog(day.dataDir);
+    const report = {
+      arm: conversationFiles ? "conversation files on" : "conversation files off",
+      rows: day.rows,
+      longestBlocks: day.blocks.sort((x, y) => y.ms - x.ms).slice(0, 8),
+      blocksOver100ms: day.blocks.filter((each) => each.ms > 100).length,
+      memory,
+      log,
+      minutes: ((Date.now() - day.started) / 60_000).toFixed(1),
+    };
+    writeFileSync(join(day.output, "day.json"), JSON.stringify(report, null, 2));
+    await test.info().attach("day.json", {
+      body: JSON.stringify(report, null, 2),
+      contentType: "application/json",
+    });
+    console.log(`DAY ${JSON.stringify(report)}`);
+    for (const dir of [day.dataDir, day.home, day.sources, day.scenarios])
+      await removeDataFolder(dir).catch(() => undefined);
+  }
+}
+
+function findFile(root: string, name: string): string | null {
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const path = join(root, entry.name);
+    if (entry.isDirectory()) {
+      const hit = findFile(path, name);
+      if (hit) return hit;
+    } else if (entry.name === `${name}.md` || entry.name === name) {
+      return path;
+    }
+  }
+  return null;
+}
+
+/** The log's errors and warnings by event, and the lines repeated most. */
+function readLog(dataDir: string) {
+  const path = join(dataDir, "logs", "incarnamind.log");
+  if (!existsSync(path)) return { missing: true };
+  const lines = readFileSync(path, "utf8").split("\n").filter(Boolean);
+  const count = (level: string) => {
+    const by = new Map<string, number>();
+    for (const line of lines) {
+      const [, found, event] = line.split(" ");
+      if (found === level && event) by.set(event, (by.get(event) ?? 0) + 1);
+    }
+    return Object.fromEntries([...by].sort((x, y) => y[1] - x[1]));
+  };
+  const events = new Map<string, number>();
+  for (const line of lines) {
+    const event = line.split(" ")[2];
+    if (event) events.set(event, (events.get(event) ?? 0) + 1);
+  }
+  return {
+    lines: lines.length,
+    errors: count("ERROR"),
+    warnings: count("WARN"),
+    mostRepeated: [...events].sort((x, y) => y[1] - x[1]).slice(0, 10),
+  };
+}
+
+test.describe("a long day at scale", () => {
+  test.describe.configure({ mode: "serial" });
+  for (const conversationFiles of [false, true]) {
+    test(`the day, with the conversation-files switch ${conversationFiles ? "on" : "off"}`, async () => {
+      test.setTimeout(42 * 60_000);
+      await runDay(conversationFiles);
+    });
+  }
+});
