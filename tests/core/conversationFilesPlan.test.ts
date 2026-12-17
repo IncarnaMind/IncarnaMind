@@ -547,6 +547,16 @@ describe("conversationFilesPlan & store (#4392)", () => {
       expect(
         lookupConversationFile(plan, absNfc, { roots: [convDir], allowRelative: false }),
       ).toMatchObject({ kind: "document", documentId: "d-nfc" });
+      for (const [savedRoot, usedRoot] of [
+        ["Straße", "STRASSE"],
+        ["Cafe\u0301", "Café"],
+      ]) {
+        expect(
+          lookupConversationFile(plan, `${root}/${usedRoot}/library/Alpha/Café.txt`, {
+            roots: [`${root}/${savedRoot}`],
+          }),
+        ).toMatchObject({ kind: "document", documentId: "d-nfc" });
+      }
       expect(
         lookupConversationFile(plan, "library/Alpha/Caf\u00e9.txt", {
           roots: [convDir],

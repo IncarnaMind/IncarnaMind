@@ -87,6 +87,16 @@ export interface ConversationFilesAdapter {
     libraryDir?: string,
     nowMs?: number,
     bindings?: Readonly<Record<string, ConversationFilePathBinding>>,
+    /**
+     * `stopped`: once true, the write stops at its next step, keeps what it wrote for the next
+     * layout and returns nothing, so a removal asked for meanwhile runs first (#4392). Asked once
+     * it has stopped, `readable` says which of the files it wrote the program may still read; the
+     * others are deleted then, not left for the next layout.
+     */
+    write?: {
+      readonly stopped?: () => boolean;
+      readonly readable?: () => (relPath: string) => boolean;
+    },
   ): Promise<{ readonly libraryDir: string } | undefined>;
   clear(conversationKey: string): Promise<void>;
   clearAll(): Promise<void>;
@@ -108,6 +118,21 @@ export interface ConversationFilesAdapter {
   laidOut?(): Promise<readonly LaidOutConversationRecord[]>;
   evict?(options: ConversationFilesEvictOptions): Promise<number>;
   /**
+   * Marks a conversation's files used now, when a Send uses them without a new layout; false when
+   * none are recorded for it any more.
+   */
+  touch?(conversationKey: string, nowMs: number): Promise<boolean | void>;
+  /** The conversations with files recorded on disk, from this launch or an earlier one. */
+  recorded?(): Promise<readonly string[]>;
+  /**
+   * Every conversation that may have a folder on disk: each one recorded, wherever its folder is,
+   * and each conversation's folder in the conversations folder, with the names of the folders a
+   * move kept beside its own. Clear all clears each in its own lane.
+   */
+  onDisk?(): Promise<readonly ConversationOnDisk[]>;
+  /** Clears the copies in `folderName`, a folder a move kept beside the conversation's own. */
+  clearMoved?(conversationKey: string, folderName: string): Promise<void>;
+  /**
    * Starts no new layout or sweep: one running stops at its next write. Removals go on, asked for
    * before or after (#1741).
    */
@@ -119,6 +144,12 @@ export interface ConversationFilesAdapter {
    * with those the core's own unfinished removals name (`EVERY_CONVERSATION` for all).
    */
   markUnfinished?(alsoUnfinished?: ReadonlySet<string>): Promise<void>;
+}
+
+/** A conversation that may have copies on disk, and the folders a move kept beside its own. */
+export interface ConversationOnDisk {
+  readonly id: string;
+  readonly moved: readonly string[];
 }
 
 /**

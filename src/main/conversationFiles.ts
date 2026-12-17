@@ -10,11 +10,9 @@ import {
 } from "../core/agents/conversationFilesAdapter";
 import { createFilesWork, EVERY_CONVERSATION } from "../core/agents/conversationFilesWork";
 import {
-  canSafelyClearDir,
   createSliceYielder,
   isConversationFilesEnabled,
   prepareSyncItems,
-  removeMirroredFolder,
   syncFilesSliced,
   verifySyncConversationDir,
 } from "./conversationFilesDirs";
@@ -25,7 +23,8 @@ import {
 } from "./conversationFilesEvict";
 import { ensureOwnerDir, MANIFEST_FILE, pruneUnexpected } from "./conversationFilesIo";
 import { syncListings } from "./conversationFilesListings";
-import { createCopiesRemover, laidOutRecords } from "./conversationFilesNarrow";
+import { createCopiesRemover } from "./conversationFilesNarrow";
+import { recordedMethods } from "./conversationFilesRecorded";
 import {
   clearAllConversationFolders,
   evictOneConversationKey,
@@ -34,8 +33,9 @@ import {
   markUnfinishedPendingClear,
 } from "./conversationFilesRootSweep";
 import { createConversationFilesState, removeLeftoverTemps } from "./conversationFilesState";
+import { keepStoppedWrite } from "./conversationFilesStopped";
 import type { ConversationFilesStoreOptions } from "./conversationFilesStoreOptions";
-import { finalizeSyncManifest } from "./conversationFilesSyncDir";
+import { finalizeSyncManifest, removeStaleWrite } from "./conversationFilesSyncDir";
 import { targetOfFolder } from "./conversationFilesTarget";
 import { canonicalFolderKey, createKeyedQueue } from "./conversationFilesVerify";
 
@@ -108,6 +108,7 @@ export function createConversationFilesStore(
       requestedDir?: string,
       nowMs?: number,
       bindings?: Readonly<Record<string, ConversationFilePathBinding>>,
+      write?: Parameters<ConversationFilesAdapter["sync"]>[6],
     ) {
       if (closed) return Promise.resolve(undefined);
       knownKeys.add(conversationKey);
@@ -115,6 +116,8 @@ export function createConversationFilesStore(
       const usedAt = nowMs ?? Date.now();
       const laidOut = enqueue(conversationKey, async () => {
         const isStale = () => closed || (generations.get(conversationKey) ?? 0) !== genAtCall;
+        const stopped = () => write?.stopped?.() === true;
+        const halted = () => isStale() || stopped();
         if (isStale()) return;
         const folder = await resolveFolder(conversationKey);
         if (!folder || isStale()) return;
@@ -148,34 +151,24 @@ export function createConversationFilesStore(
           const { libraryDir, prevManifest, readBudget } = prepared;
           const libraryPath = join(folder, libraryDir);
           let dirty = prevManifest === null;
-          const abortIfStale = async (): Promise<boolean> => {
-            if (!isStale()) return false;
-            // Closing: what it has written stays, and the conversation's next layout finishes it.
-            if (closed) return true;
-            const existing = await state.get(conversationKey).catch(() => null);
-            if (!(await canSafelyClearDir(folder, root, folder))) return true;
-            if (!existing?.pendingClear) await state.delete(conversationKey);
-            const outcome = await removeMirroredFolder(
-              folder,
-              { folder, libraryDir, fileCount: readBudget },
-              {
-                root,
-                expectedFolder: folder,
-                loggedUnverifiedFolders,
-                logAmbiguousOrphans: options.logAmbiguousOrphans,
-                log: options.log,
-              },
-            );
-            if (existing?.pendingClear && outcome !== "skipped") {
-              await state.delete(conversationKey);
-            } else if (!existing?.pendingClear && outcome === "skipped" && existing) {
-              await state.set(conversationKey, existing);
-            }
-            return true;
+          const written = {
+            folder,
+            root,
+            libraryDir,
+            readBudget,
+            conversationKey,
+            state,
+            isStale,
+            closed: () => closed,
+            loggedUnverifiedFolders,
+            logAmbiguousOrphans: options.logAmbiguousOrphans,
+            log: options.log,
           };
+          const abortIfStale = () => removeStaleWrite(written);
 
           const { wantedFiles, wantedDirs, preparedItems } = prepareSyncItems(items, libraryPath);
           await maybeYield();
+          if (stopped()) return;
           if (await pruneUnexpected(libraryPath, "", wantedFiles, wantedDirs, maybeYield)) {
             dirty = true;
           }
@@ -184,7 +177,7 @@ export function createConversationFilesStore(
             preparedItems: preparedItems.filter((each) => !each.item.listing),
             prevFiles: prevManifest?.files,
             ensured,
-            isStale,
+            isStale: halted,
             maybeYield,
           });
           if (syncedFiles.dirty) dirty = true;
@@ -195,13 +188,15 @@ export function createConversationFilesStore(
               prevFiles: prevManifest?.files,
               nextFiles,
               ensured,
-              isStale,
+              isStale: halted,
             })
           ) {
             dirty = true;
           }
 
           if (await abortIfStale()) return;
+          const kept = { prevManifest, nextFiles, wantedFiles, readable: write?.readable };
+          if (stopped()) return void (await keepStoppedWrite({ ...written, ...kept }));
           await maybeYield();
 
           const finalized = await finalizeSyncManifest({
@@ -223,6 +218,7 @@ export function createConversationFilesStore(
             conversationKey,
             {
               folder,
+              realFolder,
               libraryDir,
               ...finalized.sizes,
               lastUsedAt: usedAt,
@@ -244,8 +240,6 @@ export function createConversationFilesStore(
       state,
       work,
     }),
-
-    laidOut: () => (closed ? Promise.resolve([]) : work.track(laidOutRecords(state))),
 
     markPendingClear(conversationKey: string) {
       bump(conversationKey);
@@ -274,6 +268,8 @@ export function createConversationFilesStore(
       const cleared = clearAllConversationFolders(clearDeps, bump, enqueue);
       return work.track(cleared, EVERY_CONVERSATION);
     },
+
+    ...recordedMethods(state, enqueue, currentRoot, clearDeps, { work, closed: () => closed }),
 
     evict(evictOptions: ConversationFilesEvictOptions): Promise<number> {
       if (closed) return Promise.resolve(0);

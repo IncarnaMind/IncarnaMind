@@ -29,6 +29,7 @@ import { note, readMind, writeMind } from "../helpers/minds";
 const MAX_FILE_PATH = 259;
 const MAX_DIR_PATH = 247;
 const MAX_NAME = 255;
+const fold = (value: string) => value.normalize("NFC").toLowerCase().toUpperCase().toLowerCase();
 /** Device names Windows opens instead of a file, also before an extension or trailing spaces. */
 const WINDOWS_DEVICE = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³])$/i;
 /** A conversations folder as long as a Windows profile's: C:\Users\<20 characters>\AppData\Roaming\IncarnaMind Own AI conversations. */
@@ -293,9 +294,7 @@ describe("conversation copies' file names on this operating system (#4392)", () 
       problems.push(...nameProblems(String(each.n), each.fullPath, each.rel));
       expect((await stat(each.fullPath)).isFile()).toBe(true);
     }
-    const paths = found.map((each) =>
-      each.rel.normalize("NFC").toLowerCase().toUpperCase().toLowerCase(),
-    );
+    const paths = found.map((each) => fold(each.rel));
     expect(new Set(paths).size, "two titles share one file").toBe(paths.length);
 
     expect(report?.unconfirmed ?? [], "quotes not confirmed").toEqual([]);
@@ -370,7 +369,7 @@ describe("conversation copies' file names on this operating system (#4392)", () 
 
     expect(seen.listings.length, "the index was not split").toBeGreaterThan(0);
     expect(problems).toEqual([]);
-    const folded = seen.indexCopies.map((rel) => rel.toLowerCase());
+    const folded = seen.indexCopies.map(fold);
     expect(new Set(folded).size, "two index titles share one file").toBe(indexTitled.length);
     for (const rel of folded) expect(rel.endsWith("/index.txt"), rel).toBe(false);
   }, 120_000);

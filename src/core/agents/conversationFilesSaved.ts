@@ -1,4 +1,4 @@
-import type { SavedConversationPlan } from "./conversationFilesGather";
+import type { HeldLayout as SavedConversationPlan } from "./conversationFilesPublish";
 
 /** The laid-out file of a Document's current version, as its path in the conversation's folder. */
 export function savedFileOf(

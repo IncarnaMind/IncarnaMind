@@ -140,6 +140,7 @@ import {
 import { recordUnreadForBlocks as recordUnread } from "./recordOutsideMeta";
 import { CLAIM_TIME_LIMIT_MS, checkRunOf, resultOf, runCheck, runClaimChecks } from "./runCheck";
 import { type EarlierCheck, earlierOf, notCheckedMark, settleUnfinishedCheck } from "./runChecks";
+import { markWithScanQuotes } from "./scanQuotes";
 import type { BatchCall } from "./sentenceBatch";
 import {
   markedSentences as allMarks,
@@ -812,12 +813,9 @@ export function createChecks(given: ChecksOptions) {
     const assistant = result.parts && alreadyInNote ? assistantWrote(blocks, check.id) : null;
     if (result.parts && assistant !== null)
       result = { ...result, parts: partsWrittenBy(result.parts, assistant) };
-    return withResult(
-      carried ? judgedAs(check, carried) : check,
+    return markWithScanQuotes(
+      withResult(carried ? judgedAs(check, carried) : check, result, at, sourceText, priorParts),
       result,
-      at,
-      sourceText,
-      priorParts,
     );
   }
   /** The requests running, by id: how to stop each, and its Mind. */

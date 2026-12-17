@@ -5,6 +5,7 @@ const RETRIED: ReadonlySet<NoteTurnProblem> = new Set<NoteTurnProblem>([
   "plan-limit",
   "timeout",
   "stalled",
+  "no-answer",
   "compaction",
   "failed",
   "outside",

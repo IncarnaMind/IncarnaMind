@@ -117,6 +117,46 @@ describe("the conversation's index by Folder (#4392)", () => {
     }
   });
 
+  it("keeps a not-ready Document in no Folder apart from a Folder the User named Unfiled", () => {
+    const plan = planConversationFiles({
+      folders: [{ id: "f-u", name: "Unfiled", parentId: null }],
+      documents: docs(400, () => "f-u"),
+      unreadyDocuments: [
+        { id: "u-loose", name: "Loose scan.pdf", kind: "pdf", folderId: null, reason: "reading" },
+      ],
+      notes: [],
+      notSharedCount: 0,
+      nothingShared: false,
+    });
+
+    const userFolder = plan.listings.find((each) => each.relPath === "Unfiled/INDEX.txt");
+    const loose = plan.listings.find((each) => each.relPath === "Unfiled (2)/INDEX.txt");
+    expect(userFolder?.render(new Map())).not.toContain("Loose scan.pdf");
+    expect(loose?.render(new Map())).toContain("Loose scan.pdf");
+  });
+
+  it("gives no Documents heading when only Notes make the list long", () => {
+    const notes = Array.from({ length: 400 }, (_, i) => ({
+      id: `mind-${i}`,
+      title: `Meeting with the regional team, week ${i}`,
+      folderId: null,
+      contentKey: `n${i}`,
+      size: 900,
+    }));
+    const plan = planConversationFiles({
+      folders: [],
+      documents: [],
+      unreadyDocuments: [],
+      notes,
+      notSharedCount: 0,
+      nothingShared: false,
+    });
+
+    const root = plan.renderIndex(new Map());
+    expect(root).toContain("mindId: mind-399");
+    expect(root).not.toContain("Documents (");
+  });
+
   // protects=split top INDEX.txt keeps the Scope line and "This meeting's Transcript:" section while excluding the own Transcript from Folder sub-indexes (#4392); fails_when=split index drops scopeNotice or ownTranscript or double-lists the Transcript inside a Folder's INDEX.txt
   it("carries the Scope line and This meeting's Transcript into the split top index", () => {
     const documents = docs(400, (i) => (i % 2 === 0 ? "f-a" : "f-b"));

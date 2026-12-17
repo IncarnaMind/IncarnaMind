@@ -46,6 +46,10 @@ const TAKING_AWAY: Op[] = [
   { k: "quitLayout", note: 0, prog: 0 },
   { k: "ask", note: 0, prog: 0, fresh: false },
   { k: "ask", note: 2, prog: 0, fresh: false },
+  { k: "removeOverLayout", pick: 0, note: 0, prog: 0, clear: false },
+  { k: "removeOverLayout", pick: 1, note: 0, prog: 0, clear: true },
+  { k: "local", on: false },
+  { k: "ask", note: 0, prog: 0, fresh: false },
   { k: "quitClear", what: 1, note: 2, prog: 0 },
   { k: "quitClear", what: 0, note: 0, prog: 0 },
 ];
@@ -68,7 +72,7 @@ const SPLIT: Op[] = [
 
 const count = Number(process.env.CONVERSATION_FILES_MODEL_SEQUENCES ?? 2);
 const length = Number(process.env.CONVERSATION_FILES_MODEL_LENGTH ?? 24);
-const firstSeed = Number(process.env.CONVERSATION_FILES_MODEL_SEED ?? 4392);
+const firstSeed = Number(process.env.CONVERSATION_FILES_MODEL_SEED ?? 4338);
 const hunting = process.env.CONVERSATION_FILES_MODEL_SEQUENCES !== undefined;
 
 describe("conversation files keep exactly what the program may read (#4392)", () => {
@@ -81,6 +85,8 @@ describe("conversation files keep exactly what the program may read (#4392)", ()
       6,
     );
     expect(result.outcomes.get("quit during a clear")).toBe(2);
+    expect(result.outcomes.get("removal over a layout")).toBe(1);
+    expect(result.outcomes.get("removal over a layout and a clear")).toBe(1);
   }, 120_000);
 
   it("keeps each Folder's own INDEX.txt true once the index is split", async () => {
@@ -127,6 +133,9 @@ describe("conversation files keep exactly what the program may read (#4392)", ()
         );
       }
       expect(runs).toBeGreaterThan(0);
+      if (!hunting && process.env.CONVERSATION_FILES_MODEL_SEED === undefined && length >= 24) {
+        expect(outcomes.get("split index") ?? 0).toBeGreaterThan(0);
+      }
     },
     hunting ? 6 * 60 * 60 * 1000 : 120_000,
   );

@@ -11,6 +11,7 @@ import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../
 import { NotFoundError } from "../../src/core/errors";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { agentsAdapter } from "./agents";
+import { conversationFolderIn } from "./conversationFilesCore";
 import { createTempDataFolder, startCore } from "./core";
 
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
@@ -58,7 +59,7 @@ export interface World {
     holdClears: boolean;
     /** A clear asked for is lost, as a removal running meanwhile could overwrite it. */
     dropMarks: boolean;
-    /** The next layout waits at its write until `releaseSync`. */
+    /** The next layout waits at its write until `releaseSync`, or until it is told to stop. */
     holdNextSync: boolean;
     /** Each removal of copies waits this long before it starts, as on a slow disk. */
     removeDelayMs: number;
@@ -124,7 +125,9 @@ export async function startWorld(
   reuse?: Partial<Pick<World, "dataDir" | "conversationsDir" | "stateFile">>,
 ): Promise<World> {
   const dataDir = reuse?.dataDir ?? (await createTempDataFolder());
-  const conversationsDir = reuse?.conversationsDir ?? (await createTempDataFolder());
+  const base = reuse?.conversationsDir ?? (await createTempDataFolder());
+  const conversationsDir =
+    reuse?.conversationsDir ?? join(base, "c".repeat(Math.max(1, 77 - base.length)));
   const stateFile = reuse?.stateFile ?? join(dataDir, "conversation-files-dirs.json");
   const events: NoteTurnEvent[] = [];
   const seen: RunSeen[] = [];
@@ -137,10 +140,13 @@ export async function startWorld(
   };
   const gates: { entered: (seen: RunSeen) => void; released: Promise<void> }[] = [];
   const held: ((error: Error) => void)[] = [];
+  const quit = () => new Error("The app quit before the clear ran.");
+  // A clear queued behind a failed one starts while the app quits; it fails as the held ones did.
+  let quitting = false;
   let heldSync: (() => void) | null = null;
   const heldRemoves: (() => void)[] = [];
   const folderOf = async (key: string) => {
-    const dir = join(conversationsDir, key);
+    const dir = conversationFolderIn(conversationsDir, key);
     await mkdir(dir, { recursive: true });
     return dir;
   };
@@ -195,10 +201,12 @@ export async function startWorld(
       for (const release of heldRemoves.splice(0)) release();
     },
     async restart(between) {
-      for (const fail of held.splice(0)) fail(new Error("The app quit before the clear ran."));
+      quitting = true;
+      for (const fail of held.splice(0)) fail(quit());
       await world.core.closingFiles();
       world.core.close();
       await settled();
+      quitting = false;
       await between?.();
       world.core = await launch();
     },
@@ -271,8 +279,14 @@ export async function startWorld(
       sync: async (...args) => {
         if (world.faults.holdNextSync) {
           world.faults.holdNextSync = false;
+          // A real write stops at its next step once told to; the held one lets go then too.
+          const stopped = args[6]?.stopped;
           await new Promise<void>((resolve) => {
             heldSync = resolve;
+            const told = setInterval(() => {
+              if (heldSync !== resolve) clearInterval(told);
+              else if (stopped?.()) world.releaseSync();
+            }, 10);
           });
         }
         return tracked(real.sync(...args));
@@ -280,7 +294,9 @@ export async function startWorld(
       clear: (key) => {
         world.cleared.push(key);
         return world.faults.holdClears
-          ? new Promise<void>((_, reject) => held.push(reject))
+          ? quitting
+            ? Promise.reject(quit())
+            : new Promise<void>((_, reject) => held.push(reject))
           : tracked(real.clear(key));
       },
       ...(real.markPendingClear && {
