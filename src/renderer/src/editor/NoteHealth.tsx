@@ -34,7 +34,7 @@ import { useKeptInsideOf } from "../turnWall";
 import { useCheckUnread } from "../unreadFiles";
 import { AddedDocumentsLine } from "./AddedDocumentsLine";
 import { AnswerError } from "./AnswerView";
-import { CheckCardHead } from "./CheckCardHead";
+import { CheckCardHead, checkedByOf } from "./CheckCardHead";
 import { AskedCheckLine, CheckNotReady } from "./CheckNotReady";
 import { Counted } from "./Counted";
 import { roomBeside, textUnder } from "./checkCardHold";
@@ -392,6 +392,7 @@ export function HealthCard({
     editor,
     selector: ({ editor: current }) => pendingIn(current.state).length,
   });
+  const checkedBy = useEditorState({ editor, selector: checkedByOf });
   const onlyWaiting =
     !running &&
     waitingChanges > 0 &&
@@ -400,7 +401,13 @@ export function HealthCard({
 
   return (
     <>
-      <CheckCardHead stage={stage} doc={doc} mindId={mindId} onNext={goToNext} />
+      <CheckCardHead
+        stage={stage}
+        doc={doc}
+        mindId={mindId}
+        checkedBy={checkedBy}
+        onNext={goToNext}
+      />
       {state === null && health.skipped > 0 && !problem && !onlyWaiting && (
         <p data-testid="health-no-claims" className="mind-health-line">
           {t("checks.problem.no-claims")}

@@ -39,8 +39,9 @@ export const messages = {
   "checks.head.checked.all": "{count} sentences checked against all Documents.",
   "checks.head.checked.all.one": "1 sentence checked against all Documents.",
   "checks.head.checked.one": "1 sentence checked against “{scope}”.",
-  "checks.head.checked.reach": "{count} sentences checked against the Documents {agent} can read.",
-  "checks.head.checked.reach.one": "1 sentence checked against the Documents {agent} can read.",
+  "checks.head.checked.reach":
+    "{count} sentences checked against the Documents {agent} could read.",
+  "checks.head.checked.reach.one": "1 sentence checked against the Documents {agent} could read.",
   "checks.head.done": "Check done",
   "checks.head.notChecked": "Not checked yet",
   "checks.head.progress": "{done} of {total}",

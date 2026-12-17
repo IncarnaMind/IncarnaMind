@@ -1693,18 +1693,19 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
     expect(await lineFor(["doc-a"])).toBe("“BetaSpec.txt” and 1 more weren’t read");
   });
 
-  // protects=with no Search scope of its own, a Note checked on an AI that reaches fewer than every Document says so on the Checks card before and after (#4292); fails_when=the card reads "against your 1 Document" or "against all Documents" for that AI
+  // protects=with no Search scope of its own, a Note checked on an AI that reaches fewer than every Document says so on the Checks card before and after, and a finished check's words come from what it searched, not from what the AI may read now (#4292); fails_when=the card reads "against your 1 Document" or "against all Documents" for that AI, or its finished words change when the AI's reach widens or narrows after the check
   for (const language of ["en", "zh-CN"] as const) {
     it(`says on the Checks card which Documents the AI can read in ${language} (#4292)`, async () => {
       seedStore({ language, withWall: false });
       const { CheckCardHead } = await import("../../src/renderer/src/editor/CheckCardHead");
       const zh = language === "zh-CN";
-      const line = async (stage: Record<string, unknown>) => {
+      const line = async (stage: Record<string, unknown>, checkedBy: string | null = null) => {
         await mountBoxWith(
           createElement(CheckCardHead, {
             stage: stage as never,
             doc: new Y.Doc(),
             mindId: "mind-top",
+            checkedBy,
             onNext: () => undefined,
           }),
         );
@@ -1719,22 +1720,39 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
       expect(await line(before)).toContain(
         zh ? "对照 Claude Code 可读取的 1 个文档" : "against the 1 Document Claude Code can read",
       );
-      expect(await line(clean)).toContain(
-        zh
-          ? "已对照 Claude Code 可读取的文档核对 1 句。"
-          : "1 sentence checked against the Documents Claude Code can read.",
-      );
+      const withinReach = zh
+        ? "已对照 Claude Code 可读取的文档核对 1 句。"
+        : "1 sentence checked against the Documents Claude Code could read.";
+      const acrossAll = zh
+        ? "已对照全部文档核对 1 句。"
+        : "1 sentence checked against all Documents.";
+      expect(await line(clean, "Claude Code")).toContain(withinReach);
+      // A finished check says what it searched, whatever the AI may read now.
+      checkReach = null;
+      expect(await line(clean, "Claude Code")).toContain(withinReach);
+      checkReach = { agent: "Claude Code", documents: 1 };
+      expect(await line(clean, null)).toContain(acrossAll);
       checkReach = { agent: "Claude Code", documents: 2 };
       expect(await line(before)).toContain(
         zh ? "对照 Claude Code 可读取的 2 个文档" : "against the 2 Documents Claude Code can read",
       );
       checkReach = null;
       expect(await line(before)).toContain(zh ? "对照全部 3 个文档" : "against all 3 Documents");
-      expect(await line(clean)).toContain(
-        zh ? "已对照全部文档核对 1 句。" : "1 sentence checked against all Documents.",
-      );
+      expect(await line(clean)).toContain(acrossAll);
     });
   }
+
+  // protects=the Checks card's finished words name the AI whose reach bounded a landed check of a Note with no Search scope, and every Document otherwise (#4292); fails_when=a check that searched every Document, or one bounded by a Search scope, is told as within an AI's reach
+  it("names the AI whose reach bounded a Note's landed checks (#4292)", async () => {
+    const { checkedWithinReach } = await import("../../src/renderer/src/editor/CheckCardHead");
+    const searched = { folderIds: [], tagIds: [], documentIds: ["doc-a"] };
+    const claim = (scope: Record<string, unknown>, agent: string | null = "Claude Code") =>
+      ({ check: { scope: { folderId: null, widened: false, ...scope }, agent } }) as never;
+    expect(checkedWithinReach([claim({}), claim({ searched })])).toBe("Claude Code");
+    expect(checkedWithinReach([claim({})])).toBeNull();
+    expect(checkedWithinReach([claim({ searched, chosen: searched })])).toBeNull();
+    expect(checkedWithinReach([claim({ searched, folderId: "folder-a" })])).toBeNull();
+  });
 
   // protects=useNoteAskUnderFit disconnects both ResizeObserver and MutationObserver when NoteAskInput unmounts; fails_when=unmount cleanup skips disconnecting either observer
   it("disconnects ResizeObserver and MutationObserver when NoteAskInput unmounts", async () => {
