@@ -1,26 +1,67 @@
 /**
  * Quotes of one large Document checked as `report_check` checks them ahead (#4392): its text read a
- * part at a time and each quote looked for a window at a time, with a turn between. No stretch
- * holds the main thread for 50 ms, three runs judged by their median, and a 30 MB Document is
- * checked without holding its whole text's match units. Both ways find the same quotes. Their
- * totals, the two ways taking turns, are printed for the pull request's table, never compared:
- * two timings on a shared runner differ by more than either way's cost.
+ * part at a time and each quote looked for a window at a time, with a turn between. Between two
+ * turns it reads no more than about two parts' text from the store, counts ligatures in no more than
+ * one stretch and normalises no more than a few windows, and a 30 MB Document is checked without
+ * holding its whole text's match units. Both ways find the same quotes. The work between two turns
+ * is counted, as that is what keeps a stretch short on any runner; the longest stretch and both
+ * ways' totals are printed for the pull request's table, never compared.
  */
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { joinedTextOf } from "../../src/core/agents/reportFileQuoteMatch";
 import { createReportFileQuoteResolver } from "../../src/core/agents/reportFileQuoteResolver";
 import { findQuote, lostLigatures } from "../../src/shared/quoteMatch";
 import { buildSyntheticLibrary } from "../helpers/conversationFilesScale";
 import { libraryOf } from "../helpers/documentText";
+import { countingReads, mostBetweenYields } from "../helpers/workBetweenYields";
+
+// The characters each window normalises and each stretch of ligature counting reads, as the search
+// calls them: the whole read calls neither through these exports.
+const work = vi.hoisted(() => ({ normalised: 0, ligatures: 0 }));
+
+vi.mock("../../src/shared/quoteMatch", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/shared/quoteMatch")>();
+  return {
+    ...actual,
+    matchUnits: (...args: Parameters<typeof actual.matchUnits>) => {
+      work.normalised += args[0].length;
+      return actual.matchUnits(...args);
+    },
+    textUnits: (...args: Parameters<typeof actual.textUnits>) => {
+      work.normalised += args[0].length;
+      return actual.textUnits(...args);
+    },
+  };
+});
+
+vi.mock("../../src/shared/lostLigatures", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/shared/lostLigatures")>();
+  return {
+    ...actual,
+    ligatureCounts: (...args: Parameters<typeof actual.ligatureCounts>) => {
+      const [text, from = 0, to = text.length] = args;
+      work.ligatures += to - from;
+      return actual.ligatureCounts(...args);
+    },
+  };
+});
 
 setFlagsFromString("--expose-gc");
 const collect = runInNewContext("gc") as () => void;
 
 const MB = 1024 * 1024;
 const RUNS = 3;
+/**
+ * The most work between two turns, as numbers rather than the code's own sizes, so making a part
+ * larger fails here: about two parts of the store's text, one stretch of ligature counting and a
+ * few windows of normalising. Each is well under 50 ms on each system CI runs.
+ */
+const MOST_STORED = 2 * MB;
+const MOST_LIGATURES = 1_000_001;
+const MOST_NORMALISED = 120_000;
 
 const memory = () => {
   const now = process.memoryUsage();
@@ -28,8 +69,6 @@ const memory = () => {
 };
 const ms = (value: number) => Math.round(value * 10) / 10;
 const mb = (bytes: number) => Math.round(bytes / 1024 / 102.4) / 10;
-const median = (values: readonly number[]) =>
-  [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
 
 /** Lines `buildSyntheticLibrary` writes in Document `doc`, a tenth, half and nine tenths in, and one it never writes. */
 function quotesOf(doc: number, text: string): string[] {
@@ -116,10 +155,19 @@ it("checks quotes of a 1, 3 and 30 MB Document in short stretches, finding what 
         let peak = 0;
         let longest = 0;
         let turns = 0;
+        const most = mostBetweenYields(["stored", "normalised", "ligatures"]);
+        const mark = () => {
+          most.now.normalised = work.normalised;
+          most.now.ligatures = work.ligatures;
+          most.mark();
+          work.normalised = 0;
+          work.ligatures = 0;
+        };
         let last = performance.now();
         const pace = {
           yieldNow: async () => {
             longest = Math.max(longest, performance.now() - last);
+            mark();
             turns += 1;
             if (large && turns % 100 === 0) {
               collect();
@@ -129,19 +177,29 @@ it("checks quotes of a 1, 3 and 30 MB Document in short stretches, finding what 
             last = performance.now();
           },
         };
+        work.normalised = 0;
+        work.ligatures = 0;
         const started = performance.now();
-        for (const quote of quotes) {
-          expect(await resolve.ahead({ file: `Report ${doc}.md`, quote }, pace)).toBeNull();
-        }
+        await countingReads(
+          library.db,
+          (characters) => {
+            most.now.stored += characters;
+          },
+          async () => {
+            for (const quote of quotes) {
+              expect(await resolve.ahead({ file: `Report ${doc}.md`, quote }, pace)).toBeNull();
+            }
+          },
+        );
         const total = performance.now() - started;
         longest = Math.max(longest, performance.now() - last);
+        mark();
         const found = quotes.map(
           (quote) => resolve({ file: `Report ${doc}.md`, quote }).kind === "found",
         );
-        return { ms: total, longest, turns, peak, found };
+        return { ms: total, longest, turns, peak, found, most: most.most };
       };
 
-      const longest: number[] = [];
       for (let run = 0; run < RUNS; run += 1) {
         const before = !large && run % 2 === 0 ? whole() : null;
         const paged = await inParts();
@@ -151,7 +209,6 @@ it("checks quotes of a 1, 3 and 30 MB Document in short stretches, finding what 
         if (asBefore) {
           expect(asBefore.found).toEqual(paged.found);
         }
-        longest.push(paged.longest);
         console.log(
           `[report-file-quote-scale] ${JSON.stringify({
             platform: process.platform,
@@ -162,17 +219,24 @@ it("checks quotes of a 1, 3 and 30 MB Document in short stretches, finding what 
             pagedMs: ms(paged.ms),
             pagedLongestMs: ms(paged.longest),
             turns: paged.turns,
+            mostPerTurn: paged.most,
             ...(large && { pagedPeakMb: mb(paged.peak), textChars }),
           })}`,
         );
+        // A part's Units, and the first part's Units read once to learn they are more than one.
+        expect(paged.most.stored).toBeLessThanOrEqual(MOST_STORED);
+        // One stretch, and the character after it that an "f" at its end is followed by.
+        expect(paged.most.ligatures).toBeLessThanOrEqual(MOST_LIGATURES);
+        // A window, the last one with the short end folded in, read past its edges, and read again
+        // wider where a match needs it.
+        expect(paged.most.normalised).toBeGreaterThan(0);
+        expect(paged.most.normalised).toBeLessThanOrEqual(MOST_NORMALISED);
         if (large) {
           // The text and the Units it is joined from, kept until every quote is found, and a window's units.
           expect(paged.peak).toBeLessThanOrEqual(6 * textChars + 64 * MB);
         }
         collect();
       }
-      // One run on a shared runner can stall for reasons of its own: the median of three is judged.
-      expect(median(longest)).toBeLessThan(50);
     }
   } finally {
     library.close();
