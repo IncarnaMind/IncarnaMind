@@ -19,7 +19,11 @@
 import { gap } from "../../shared/i18n/join";
 import type { HeardWord } from "../../shared/wordTimes";
 import { MEETING_SAMPLE_RATE, type SpeechSegment } from "../adapters";
+import { createLeveler, quietestCut, toFloat } from "./speechAudio";
+import { relativeHeardWords } from "./speechRecovery";
 import { cleanSpeech } from "./speechText";
+
+export { createLeveler, quietestCut, toFloat };
 
 /** Finds speech in one stream. Samples are in [-1, 1], at `MEETING_SAMPLE_RATE`. */
 export interface VoiceDetector {
@@ -38,7 +42,12 @@ export interface Recognizer {
    * hold (the names in the call, #1031), for an engine that can be told them: a final reading is
    * told them, a partial one, soon replaced, is not.
    */
-  decode(samples: Float32Array, stream: string, words: readonly string[]): Promise<string>;
+  decode(
+    samples: Float32Array,
+    stream: string,
+    words: readonly string[],
+    heardWords?: readonly HeardWord[],
+  ): Promise<string>;
 }
 
 /** A streaming model's reading of one stretch of speech, fed its audio as it comes. */
@@ -95,25 +104,14 @@ const LEAD_IN_MS = 400;
 const KEPT_MS = 30_000;
 /** What is decoded before where the detector says speech starts: it cuts a word's first sound otherwise. */
 const PAD_MS = 250;
-/** Long speech is cut at the middle of its quietest `QUIET_MS` in the last `CUT_SEARCH_MS` it may run. */
+/** Long speech is cut in the last `CUT_SEARCH_MS` it may run. */
 const CUT_SEARCH_MS = 4000;
-const QUIET_MS = 100;
-const QUIET_STEP_MS = 10;
 /**
  * For an engine that cuts long speech, audio is looked at this much at a time, however much comes
  * at once (a recording read back after Stop comes 20 s at a time): speech is cut from where it was
  * first heard, so where it starts must be known to within this.
  */
 const LOOK_MS = 100;
-/**
- * Quiet audio is raised before speech is looked for, towards this peak, by
- * at most `MAX_GAIN` (30 dB): the detector misses a quiet voice, such as a
- * meeting app turned down. The level is the recent peak, halving each
- * `LEVEL_HALF_LIFE_MS`.
- */
-const TARGET_PEAK = 0.5;
-const MAX_GAIN = 30;
-const LEVEL_HALF_LIFE_MS = 1500;
 
 /**
  * A final reading is told its stream's words (#1031) only while decoding takes at most this share
@@ -134,57 +132,6 @@ const LIVE_LOAD = 0.5;
 
 const msOf = (samples: number) => (samples * 1000) / MEETING_SAMPLE_RATE;
 const samplesOf = (ms: number) => Math.round((ms * MEETING_SAMPLE_RATE) / 1000);
-
-/** 16-bit PCM as the engines read it. */
-export function toFloat(samples: Int16Array): Float32Array {
-  const out = new Float32Array(samples.length);
-  for (let i = 0; i < samples.length; i++) out[i] = (samples[i] as number) / 32768;
-  return out;
-}
-
-/** One stream's audio raised towards `TARGET_PEAK` by its recent level (see `MAX_GAIN`), chunk by chunk. */
-export function createLeveler(): (samples: Float32Array) => Float32Array {
-  let recent = 0;
-  return (samples) => {
-    let peak = 0;
-    for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
-    const decay = 0.5 ** (samples.length / samplesOf(LEVEL_HALF_LIFE_MS));
-    recent = Math.max(peak, recent * decay);
-    if (recent === 0) return samples;
-    const gain = Math.min(MAX_GAIN, Math.max(1, TARGET_PEAK / recent));
-    if (gain === 1) return samples;
-    return samples.map((sample) => Math.max(-1, Math.min(1, sample * gain)));
-  };
-}
-
-/**
- * The middle of the quietest `QUIET_MS` of `samples` between sample `from` and sample `to`, the
- * latest of equals: where speech is cut. `to` when there is less than `QUIET_MS` between them.
- */
-export function quietestCut(samples: Float32Array, from: number, to: number): number {
-  const step = samplesOf(QUIET_STEP_MS);
-  const width = Math.round(QUIET_MS / QUIET_STEP_MS);
-  const steps = Math.floor(Math.min(to, samples.length) / step);
-  const first = Math.max(0, Math.floor(from / step));
-  if (steps - first < width) return to;
-  const energy: number[] = [];
-  for (let at = first; at < steps; at++) {
-    let sum = 0;
-    for (let i = at * step; i < (at + 1) * step; i++) sum += (samples[i] as number) ** 2;
-    energy.push(sum);
-  }
-  let window = 0;
-  let least = Number.POSITIVE_INFINITY;
-  let quietest = 0;
-  for (const [at, each] of energy.entries()) {
-    window += each - (at >= width ? (energy[at - width] as number) : 0);
-    if (at >= width - 1 && window <= least) {
-      least = window;
-      quietest = at - width + 1;
-    }
-  }
-  return (first + quietest) * step + samplesOf(QUIET_MS) / 2;
-}
 
 /** Where speech as long as one reading may be is cut: in its last `CUT_SEARCH_MS`. */
 const cutOf = (samples: Float32Array) =>
@@ -431,7 +378,8 @@ export function createSpeechHost(
     let failed = false;
     try {
       if (job.samples.length > 0) {
-        text = cleanSpeech(await engine.recognizer.decode(job.samples, job.stream, words));
+        const heard = relativeHeardWords(job.timedWords, msOf(job.start));
+        text = cleanSpeech(await engine.recognizer.decode(job.samples, job.stream, words, heard));
       }
     } catch (error) {
       // A stretch the engine can't read loses its text, not the rest of the stream.

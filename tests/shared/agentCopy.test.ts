@@ -28,6 +28,8 @@ describe("the agent strings in a sentence", () => {
           found: "2.1.100",
           lowest: "2.1.248",
           reason: "disk full",
+          sent: 30,
+          total: 132,
         });
         expect(text).not.toContain("{");
         expect(text).not.toContain("Other agent");

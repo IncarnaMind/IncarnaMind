@@ -2,10 +2,12 @@
  * One-line follow-up input and live status row under an own-AI Change Card (#3655).
  * Sends its line to the Note's conversation with that AI and shows waiting -> working -> new card.
  */
-import { type KeyboardEvent as ReactKeyboardEvent, useRef, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, useId, useRef, useState } from "react";
+import { MAX_NOTE_ASK_CHARS } from "../../../shared/noteAsk";
 import { AskArrowIcon } from "../components/icons";
+import { ProblemMark } from "../components/ProblemLine";
 import { useTabPlace } from "../components/tabs/tabItems";
-import { useT } from "../i18n";
+import { useLanguage, useT } from "../i18n";
 import { type CardFollowUpPhase, sendCardFollowUp } from "./changeCardFollowUp";
 import type { ChangeCardGroup } from "./changeCards";
 
@@ -27,9 +29,13 @@ export function ChangeCardFollowUp({
   onClose(): void;
 }) {
   const t = useT();
+  const language = useLanguage();
+  const limitId = useId();
   const tabId = useTabPlace()?.tabId;
   const [text, setText] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+  const trimmedLength = text.trim().length;
+  const tooLong = trimmedLength > MAX_NOTE_ASK_CHARS;
 
   const busy =
     followUp !== null &&
@@ -43,7 +49,7 @@ export function ChangeCardFollowUp({
 
   const submit = async () => {
     const trimmed = text.trim();
-    if (trimmed === "") return;
+    if (trimmed === "" || trimmed.length > MAX_NOTE_ASK_CHARS) return;
     setText("");
     const ok = await sendCardFollowUp({
       mindId,
@@ -97,6 +103,8 @@ export function ChangeCardFollowUp({
               type="text"
               data-testid="change-card-followup-input"
               aria-label={t("proposal.followup.placeholder")}
+              aria-invalid={tooLong || undefined}
+              aria-describedby={tooLong ? limitId : undefined}
               placeholder={t("proposal.followup.placeholder")}
               value={text}
               onChange={(event) => setText(event.target.value)}
@@ -108,7 +116,7 @@ export function ChangeCardFollowUp({
               data-testid="change-card-followup-send"
               aria-label={t("proposal.followup.send")}
               title={t("proposal.followup.send")}
-              disabled={text.trim() === ""}
+              disabled={trimmedLength === 0 || tooLong}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => void submit()}
               className="change-card-followup-send"
@@ -116,7 +124,21 @@ export function ChangeCardFollowUp({
               <AskArrowIcon className="change-bar-icon" />
             </button>
           </div>
-          {followUp?.phase === "failed" && followUp.problem && (
+          {tooLong && (
+            <p
+              id={limitId}
+              role="alert"
+              data-testid="change-card-followup-too-long"
+              className="note-ask-limit"
+            >
+              <ProblemMark />
+              {t("noteAsk.tooLong", {
+                count: new Intl.NumberFormat(language).format(trimmedLength),
+                max: new Intl.NumberFormat(language).format(MAX_NOTE_ASK_CHARS),
+              })}
+            </p>
+          )}
+          {!tooLong && followUp?.phase === "failed" && followUp.problem && (
             <p
               role="alert"
               data-testid="change-card-followup-error"

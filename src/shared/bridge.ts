@@ -81,8 +81,9 @@ export interface FilesBridge {
     y: number;
     width: number;
     height: number;
-    viewportWidth?: number;
-    viewportHeight?: number;
+    viewportWidth: number;
+    viewportHeight: number;
+    devicePixelRatio: number;
   }): Promise<Uint8Array>;
   /** Shows a file IncarnaMind saved (`CoreApi.saveMindExport`), selected in the system's file manager. */
   showSavedFile(path: string): Promise<void>;

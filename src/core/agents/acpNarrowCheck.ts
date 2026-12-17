@@ -117,10 +117,11 @@ export function createAcpNarrowChecks(options: AcpNarrowChecksOptions) {
       pairingId: string | undefined,
       again: boolean,
       before: OwnAiCheckStart,
+      allDocuments = false,
     ): Promise<OwnAiCheckStart | null> {
       const missingBefore = before.kind === "problem" && before.problem === "missing";
       if (before.kind !== "link" && !missingBefore) return null;
-      const started = await whole.check(mindId, pairingId, again);
+      const started = await whole.check(mindId, pairingId, again, allDocuments);
       if (started !== null || missingBefore) return started;
       const missing = conversationCandidates(mindId).find(
         (each) => pairingId === undefined || each.pairing.id === pairingId,

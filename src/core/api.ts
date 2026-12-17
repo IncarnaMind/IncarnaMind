@@ -1683,8 +1683,8 @@ export interface CommandProblem {
 
 /** What a `run_analysis` call's step says of its Analysis (#447): "Ran an analysis on Sales.xlsx". */
 export interface AnalysisCall {
-  /** Its number among the Answer's Analyses (`ConversationAnswer.analyses`). */
-  number: number;
+  /** Its number among the Answer's Analyses (`ConversationAnswer.analyses`); absent for a "still starting" wait. */
+  number?: number;
   title: string;
   /** The Documents its inputs read, by name, each once. */
   documents: string[];
@@ -11019,6 +11019,8 @@ export const aiUseKinds = [
   "answer",
   /** A Document search completed by the User's own AI for this Note (#4303). */
   "search-documents",
+  /** A Note conversation request that ran with the User's Documents laid out as files (#4392). */
+  "documents-readable",
   /** A web search completed by the User's own AI for this Note (#4303). */
   "search-web",
 ] as const;
@@ -13770,6 +13772,42 @@ export interface NoteReviseProposal {
   ids: string[];
 }
 
+/**
+ * App-composed Note conversation requests carried as structured data so the core builds the words
+ * whole instead of measuring app-written framing against the User's typed-text limit (#822).
+ */
+export type NoteComposedRequest =
+  | {
+      kind: "web-search";
+      sentence: string;
+      language: Language;
+    }
+  | {
+      kind: "update-citation";
+      sentence: string;
+      documentName: string;
+      newQuote: string | null;
+      language: Language;
+    }
+  | {
+      kind: "meeting-notes";
+      memo: boolean;
+      templateTitle?: string;
+      language: Language;
+    }
+  | {
+      kind: "card-followup";
+      change: string;
+      request: string;
+      language: Language;
+    }
+  | {
+      kind: "selection";
+      action: "explain" | "improve" | "shorten" | "translate";
+      language?: string;
+      interfaceLanguage: Language;
+    };
+
 import type { NoteRequestPurpose, UpdateCitationTarget } from "./agents/noteAskPurpose";
 
 export type { NoteRequestPurpose, UpdateCitationTarget };
@@ -13810,6 +13848,8 @@ export interface NoteRequestInput {
   fixAsk?: boolean;
   /** Structured fix sentences gated against the resolved pairing's reach and Folder walls (#4059). */
   fix?: NoteFixRequest;
+  /** Structured app-composed request built whole in the core instead of measured against the typed limit (#822). */
+  composed?: NoteComposedRequest;
   /** Waiting proposal being revised from its Change Card (#3655). */
   reviseProposal?: NoteReviseProposal;
 }
@@ -14049,6 +14089,11 @@ export interface NoteTurn {
   workedMs?: number | null;
   /** True Document reading count and per-Document breakdown for this turn (#3977). */
   reading?: NoteTurnReading | null;
+  /**
+   * Its conversation reads the Library from files (#4392): the reply carries no Citation, yet one
+   * with words offers Check and Put it in the Note.
+   */
+  filesPath?: true;
   pairingId?: string;
   client?: AgentClientId;
   agent?: string;

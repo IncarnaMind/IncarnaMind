@@ -23,6 +23,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Core } from "../../src/core";
 import type { Logger, OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
 import type { ConversationFilesAdapter } from "../../src/core/agents/conversationFilesAdapter";
+import { CLEAR_CONCURRENCY } from "../../src/core/agents/conversationFilesClearMany";
 import {
   CONVERSATION_INDEX_FILE,
   CONVERSATION_INDEX_HEADER,
@@ -31,7 +32,6 @@ import {
   CONVERSATION_LIBRARY_FALLBACK_DIR,
   formatByteSize,
 } from "../../src/core/agents/conversationFilesFormat";
-import { CLEAR_CONCURRENCY } from "../../src/core/agents/conversationFilesHooks";
 import { createAgentServer } from "../../src/core/agents/mcp";
 import { createTurnGatedAccess } from "../../src/core/agents/turnGatedAccess";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";

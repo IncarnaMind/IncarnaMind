@@ -1,5 +1,9 @@
 import { clockTime } from "../../shared/clock";
 import type { UnitText } from "../../shared/units";
+import {
+  type ConversationScopeNotice,
+  formatConversationScopeLine,
+} from "./conversationFilesScopeNotice";
 
 export {
   assertHandedPathAllowed,
@@ -8,6 +12,7 @@ export {
   foldFileKey,
   lookupConversationFile,
 } from "./conversationFilesPaths";
+export { type ConversationScopeNotice, formatConversationScopeLine };
 
 /** Subfolder inside a conversation's working folder holding mirrored Library text files (#4392). */
 export const CONVERSATION_LIBRARY_DIR = "library";
@@ -75,11 +80,12 @@ export function shortFolderHash(id: string): string {
 
 export const isWindowsReservedStem = (name: string): boolean => {
   const dot = name.indexOf(".");
-  return WINDOWS_RESERVED.test(dot === -1 ? name : name.slice(0, dot));
+  return WINDOWS_RESERVED.test((dot === -1 ? name : name.slice(0, dot)).replace(/ +$/, ""));
 };
 
 const UNSAFE_CHARS = /[<>:"/\\|?*]/g;
-const WINDOWS_RESERVED = /^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$/i;
+// Windows also takes "CON .txt", "COM¹" and "CONIN$" for devices (#4392).
+const WINDOWS_RESERVED = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³])$/i;
 const TRAILING_DOTS_SPACES = /[. ]+$/;
 
 function stripControlChars(raw: string): string {
@@ -129,10 +135,7 @@ export function sanitizeFileSegment(raw: string, fallback = "unnamed"): string {
     .trim();
   const clipped = clipSafeSegment(cleaned, MAX_SEGMENT_CHARS, MAX_SEGMENT_UTF8_BYTES);
   if (clipped === "" || clipped === "." || clipped === "..") return fallback;
-  const dot = clipped.indexOf(".");
-  const stem = dot === -1 ? clipped : clipped.slice(0, dot);
-  if (WINDOWS_RESERVED.test(stem)) return `_${clipped}`;
-  return clipped;
+  return isWindowsReservedStem(clipped) ? `_${clipped}` : clipped;
 }
 
 export function formatByteSize(bytes: number): string {
@@ -158,16 +161,30 @@ export interface ConversationIndexFolder {
   readonly size: number;
 }
 
+interface IndexReadyDocument {
+  readonly fullRelPath: string;
+  readonly name: string;
+  readonly documentKind: string;
+  readonly folderLabel: string;
+  readonly size: number;
+}
+
+interface IndexUnreadyDocument {
+  readonly name: string;
+  readonly kind: string;
+  readonly folderLabel: string;
+  readonly reason: keyof typeof UNREADY_REASON_TEXT;
+}
+
 export function formatConversationIndex(input: {
   readonly nothingShared: boolean;
   readonly notSharedCount: number;
-  readonly documents: readonly {
-    readonly fullRelPath: string;
-    readonly name: string;
-    readonly documentKind: string;
-    readonly folderLabel: string;
-    readonly size: number;
-  }[];
+  readonly scopeNotice?: ConversationScopeNotice | null;
+  readonly ownTranscript?:
+    | ({ readonly ready: true } & IndexReadyDocument)
+    | ({ readonly ready: false } & IndexUnreadyDocument)
+    | null;
+  readonly documents: readonly IndexReadyDocument[];
   readonly notes: readonly {
     readonly mindId: string;
     readonly fullRelPath: string;
@@ -175,16 +192,14 @@ export function formatConversationIndex(input: {
     readonly folderLabel: string;
     readonly size: number;
   }[];
-  readonly unready: readonly {
-    readonly name: string;
-    readonly kind: string;
-    readonly folderLabel: string;
-    readonly reason: keyof typeof UNREADY_REASON_TEXT;
-  }[];
+  readonly unready: readonly IndexUnreadyDocument[];
   /** When set, Documents are listed in each Folder's own INDEX.txt and only these lines here. */
   readonly folders?: readonly ConversationIndexFolder[];
 }): string {
   const lines: string[] = CONVERSATION_INDEX_HEADER.split("\n");
+  if (!input.nothingShared && input.scopeNotice) {
+    lines.push(formatConversationScopeLine(input.scopeNotice));
+  }
   if (input.nothingShared) {
     lines.push(
       input.notSharedCount > 0
@@ -197,9 +212,22 @@ export function formatConversationIndex(input: {
         `Not shared: ${input.notSharedCount} ${input.notSharedCount === 1 ? "Document" : "Documents"} outside your shared Folders (the User can share more in Settings > AI).`,
       );
     }
-    if (input.documents.length === 0 && input.notes.length === 0 && input.unready.length === 0) {
+    if (
+      !input.ownTranscript &&
+      input.documents.length === 0 &&
+      input.notes.length === 0 &&
+      input.unready.length === 0
+    ) {
       lines.push("No Documents or other Notes are currently in reach.");
     }
+  }
+  if (input.ownTranscript) {
+    lines.push("", "This meeting's Transcript:");
+    lines.push(
+      input.ownTranscript.ready
+        ? `- ${input.ownTranscript.fullRelPath} | ${input.ownTranscript.name} | ${input.ownTranscript.documentKind} | Folder: ${input.ownTranscript.folderLabel} | ${formatByteSize(input.ownTranscript.size)}`
+        : `- ${input.ownTranscript.name} | ${input.ownTranscript.kind} | Folder: ${input.ownTranscript.folderLabel} | ${UNREADY_REASON_TEXT[input.ownTranscript.reason]}`,
+    );
   }
   if (input.folders) {
     const total = input.folders.reduce((sum, folder) => sum + folder.documents, 0);

@@ -61,6 +61,8 @@ export const messages = {
   "aiStatement.use.edit-with-ai-accepted": "Changes from Edit with AI accepted",
   "aiStatement.use.outside-agent-change-accepted": "Changes from a connected agent accepted",
   "aiStatement.use.search-documents": "Searches of the author’s own Documents",
+  "aiStatement.use.documents-readable":
+    "Requests where the AI could read the author’s own Documents",
   "aiStatement.use.search-sources": "Searches of public scholarly sources (Find sources)",
   "aiStatement.use.search-web": "Web searches",
   "aiStatement.use.sentence-asked": "Sentences a model read to check, left Not checked",

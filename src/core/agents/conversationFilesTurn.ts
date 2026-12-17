@@ -21,12 +21,15 @@ export {
   safeFinalizeTurnReading,
 } from "./conversationFilesReply";
 export {
+  applySentFiles,
   createTurnFilesSession,
   filesTurnHears,
+  isAllDocumentsTurn,
   prepareTurnFiles,
   type SentFilesEntry,
   sentFilesHooks,
   sentFilesPromptOpts,
+  withExamplesLine,
 } from "./conversationFilesSession";
 
 export interface MirroredTurnTarget {
@@ -81,7 +84,9 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
   };
 
   const lookupStep = (step: OwnAiProgress): ConversationFileLookup | null => {
-    if (!deps.files || step.kind !== "own" || step.action.kind !== "read") return null;
+    if (!deps.files || step.kind !== "own" || step.action.kind !== "read" || step.search === true) {
+      return null;
+    }
     return deps.files.lookup(deps.conversationId, step.action.value, {
       allowRelative: step.action.inFolder === true,
     });
@@ -138,6 +143,9 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
           const idx = existing.of.steps.indexOf(existing.step);
           if (idx >= 0) existing.of.steps.splice(idx, 1);
           mirrored.delete(step.id);
+          if (existing.of === now && !deps.keepsDoing(now)) {
+            now.doing = deps.remainingDoing(now);
+          }
         }
         return true;
       }
@@ -175,7 +183,7 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
         if (entry.step.durationMs === undefined) {
           entry.step.durationMs = Math.max(0, Math.round(performance.now() - entry.startedAt));
         }
-        if (step.state === "failed" || step.state === "refused") entry.step.done = false;
+        entry.step.done = step.state === "done";
         if (step.state === "done") {
           const st = stateOf(entry.of);
           if (target.kind === "document") {

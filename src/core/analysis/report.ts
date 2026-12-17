@@ -73,7 +73,9 @@ export function analysisReport(
   notes: readonly string[] = [],
 ): string {
   const { output, end } = analysis;
-  const lines = [`Analysis ${analysis.number}: ${analysis.title}`];
+  const lines = [
+    analysis.number > 0 ? `Analysis ${analysis.number}: ${analysis.title}` : analysis.title,
+  ];
   if (analysis.files) {
     lines.push(
       "Files in ../inputs:",

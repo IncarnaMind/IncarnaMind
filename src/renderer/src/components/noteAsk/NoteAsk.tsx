@@ -14,7 +14,6 @@ import type * as Y from "yjs";
 import type { NoteTurn } from "../../../../core/api";
 import type { MessageKey } from "../../../../shared/i18n";
 import { mindName } from "../../../../shared/naming";
-import { MAX_NOTE_ASK_CHARS } from "../../../../shared/noteAsk";
 import { hasUnreadDocuments } from "../../../../shared/readingCoverage";
 import { askFirstAgent, useReadAgentsToAsk } from "../../askYourAi";
 import { clearFieldUndoPending, hasFieldUndoPending } from "../../commands/edit";
@@ -24,6 +23,7 @@ import { core } from "../../core";
 import { redoInNote, undoInNote } from "../../editor/noteUndoKeys";
 import { useT } from "../../i18n";
 import { meetingNoteViewFor } from "../../meetingViews";
+import { isNoteAskOverLimit } from "../../noteAskSelection";
 import {
   askFromStoredTurn,
   askInNote,
@@ -118,7 +118,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   const minds = useAppStore((state) => state.minds);
   const currentMind = minds.find((each) => each.id === mindId);
   const noteTitle = (currentMind && mindName(currentMind)) || t("mind.untitled");
-  const noteScope = useNoteScopeControl(doc, currentMind?.folderId);
+  const noteScope = useNoteScopeControl(doc, currentMind?.folderId, mindId);
 
   const { pairing, conversationId, sendId, seeded, ask } = useActiveConversation(mindId);
   const pairingId = pairing?.id ?? "";
@@ -305,13 +305,13 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
 
   const send = async (now = false) => {
     const typed = words.trim();
-    if (typed === "" || typed.length > MAX_NOTE_ASK_CHARS) return;
+    const selected = whole || going ? null : selectedForRequest(editor.state);
+    if (typed === "" || isNoteAskOverLimit(typed, selected?.quote)) return;
     const wasOpen = useNoteColumns.getState().open;
     // Sent into a run going, it is about the whole Note: its AI takes no new selection mid-run, so
     // the input shows no quote meanwhile (#3765). While the working chip names another Note, keep
     // sending to that originating Note even if the run finishes moments before the core hears this.
     const targetMindId = going && footAsk?.mindId ? footAsk.mindId : mindId;
-    const selected = whole || going ? null : selectedForRequest(editor.state);
     setNoteDraft(mindId, "");
     // The quote goes with the words, as they leave the input.
     setWhole(true);
