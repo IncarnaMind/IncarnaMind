@@ -1038,9 +1038,7 @@ export function createDocuments(options: DocumentsOptions) {
             reader: textRecognition.reader,
             keep: keptScans(row),
             head: { pages: ROUTING_PAGES, passages: ORGANIZE_PASSAGES },
-            ...(earlyStore(row) && {
-              earlyStored: row.content_hash ?? undefined,
-            }),
+            ...(earlyStore(row) && { earlyStored: row.content_hash ?? undefined }),
           }
         : textRecognition && (row.kind === "web" || row.kind === "image")
           ? { reader: textRecognition.reader, keep: null }

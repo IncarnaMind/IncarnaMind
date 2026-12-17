@@ -105,9 +105,11 @@ export function scannedPagesLanded(now: () => Date) {
   const reading = new Set<string>();
   const landedAt = new Map<string, string>();
   return {
-    changed(document: { id: string; stillReading?: unknown }) {
+    /** Notes `document`'s status change, and gives it back. */
+    changed<D extends { id: string; stillReading?: unknown }>(document: D): D {
       if (document.stillReading) reading.add(document.id);
       else if (reading.delete(document.id)) landedAt.set(document.id, now().toISOString());
+      return document;
     },
     /** The Documents whose scanned pages landed at `since` (an ISO 8601 time) or after. */
     since: (since: string) =>

@@ -2011,10 +2011,7 @@ export function createChecks(given: ChecksOptions) {
     documentsAddedSinceChecks: (mindId: unknown) => mindCheck.documentsAddedSinceChecks(mindId),
 
     /** A Document's status changed: a new version has its Folder's Minds checked for contradictions. */
-    documentChanged: (document: Document) => {
-      landings.changed(document);
-      watch.documentChanged(document);
-    },
+    documentChanged: (document: Document) => watch.documentChanged(landings.changed(document)),
 
     /** A Note joined a Folder: the background watch a change in the Folder's contents starts. */
     mindJoinedFolder: (mindId: string) => watch.mindJoinedFolder(mindId),
