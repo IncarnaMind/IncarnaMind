@@ -224,8 +224,15 @@ describe.each<Decision>(["Reject item", "Reject all"])(
       expect(pendingProposals(blocks)).toEqual([]);
     });
 
-    it("keeps an item the User starts with Enter in the AI's list", () => {
-      const { blocks, mine } = note("list");
+    it.each([
+      ["", false],
+      [", made before Proposals recorded their target", true],
+    ])("keeps an item the User starts with Enter in the AI's list%s", (_when, older) => {
+      const { core, blocks, mine } = note("list");
+      const list = blocks.get(1);
+      if (older && list instanceof Y.XmlElement) {
+        core.transact(() => setProposal(list, { ...AI_CHANGE, kind: "insert" }));
+      }
       clickIn(mine, "alpha bravo.", { end: true });
       pressEnter(mine);
       typeText(mine, "my item");

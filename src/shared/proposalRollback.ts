@@ -62,14 +62,21 @@ const REJECTED: StagedClockRanges = new Map();
 const isTheAis = (item: Y.Item | null, ranges: StagedClockRanges) =>
   ranges === REJECTED || isStagedItem(item, ranges);
 
+const holdsAiWords = (node: Y.XmlElement | Y.XmlText): boolean =>
+  node instanceof Y.XmlText
+    ? collectStagedOrAiSpans(node, REJECTED).length > 0
+    : node.toArray().some((child) => !(child instanceof Y.XmlHook) && holdsAiWords(child));
+
 /**
- * Whether a Reject of what `ref` adds can keep the words the User typed in it, as one of words keeps
- * them (`resolveProposalText`): only when it only adds, as its target says (`addOnly`), since what
- * it writes over the User's text may copy their words, and not from a Word file, which marks none
- * of its words as the AI's.
+ * Whether a Reject of `part`, which `ref` adds, can keep the words the User typed in it, as one of
+ * words keeps them (`resolveProposalText`): not when its target says it takes something out
+ * (`addOnly` holds those that don't), since what it writes over the User's text may copy their
+ * words, nor from a Word file, which marks none of its words as the AI's. One made before targets
+ * were recorded keeps them when `part` holds words marked as the AI's, as main kept a list's items.
  */
-function keepsTyped(ref: ProposalRef, addOnly: ReadonlySet<string>): boolean {
-  return addOnly.has(ref.target ?? "") && !ref.id.startsWith(WORD_CHANGE_ID);
+function keepsTyped(ref: ProposalRef, addOnly: ReadonlySet<string>, part: Y.XmlElement): boolean {
+  if (ref.id.startsWith(WORD_CHANGE_ID)) return false;
+  return ref.target === undefined ? holdsAiWords(part) : addOnly.has(ref.target);
 }
 
 function hasUserContent(node: Y.XmlElement | Y.XmlText, ranges: StagedClockRanges): boolean {
@@ -152,7 +159,7 @@ export function keepTypedColumns(
     for (const cell of row.toArray()) {
       if (!(cell instanceof Y.XmlElement)) continue;
       const ref = newRow ?? added(cell);
-      if (!ref || !(ranges || keepsTyped(ref, addOnly))) continue;
+      if (!ref || !(ranges || keepsTyped(ref, addOnly, newRow ? row : cell))) continue;
       const writing = writings.get(ref.request) ?? { columns: [], typed: false };
       if (!newRow) writing.columns.push(cell);
       writing.typed ||= hasUserContent(cell, ranges ?? REJECTED);
@@ -261,7 +268,7 @@ export function removeRejectedElement(opts: {
   let kept = false;
   if (opts.outcome === "reject" && attribute.kind === "insert") {
     const keeps =
-      keepsTyped(attribute, opts.addOnly) && opts.revisedIds(attribute.request).size === 0;
+      keepsTyped(attribute, opts.addOnly, child) && opts.revisedIds(attribute.request).size === 0;
     const ranges = staged ?? (keeps ? REJECTED : undefined);
     if (ranges)
       kept = pruneStagedElement(child, ranges, opts.wanted, opts.readRef, narrowed, items);
