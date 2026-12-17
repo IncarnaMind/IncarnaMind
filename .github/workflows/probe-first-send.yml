@@ -1,0 +1,96 @@
+name: Probe first Send
+
+# Probe only, never merged: the first Send after a restart on one macOS runner, for main just
+# before #4549 and main at its merge, with their runs alternated.
+on:
+  push:
+    branches: [probe/first-send-4549]
+
+permissions:
+  contents: read
+
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+  BEFORE_SHA: 707d61749758c595c6cfdae385c8a25d9be85c74
+  AT_SHA: 17006c227c9725e3623ece1dbfa0d489f2c1ef57
+  ROUNDS: "10"
+
+jobs:
+  probe:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Make sure Electron is installed
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            node node_modules/electron/install.js && exit 0
+            sleep 20
+          done
+          exit 1
+      - name: Install the recorder's ffmpeg
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            npx playwright install ffmpeg && exit 0
+            sleep 20
+          done
+          exit 1
+      - name: Build the two arms
+        shell: bash
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/before" "$BEFORE_SHA"
+          git worktree add --detach "$RUNNER_TEMP/at" "$AT_SHA"
+          for arm in before at; do
+            ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/$arm/node_modules"
+            cp probe/firstSendProbe.spec.ts "$RUNNER_TEMP/$arm/e2e/"
+            (cd "$RUNNER_TEMP/$arm" && npx --no-install electron-vite build --mode test)
+          done
+      - name: Run the arms alternated
+        shell: bash
+        run: |
+          set -uo pipefail
+          OUT="$RUNNER_TEMP/results.jsonl"
+          : > "$OUT"
+          run_one() {
+            local arm=$1 mode=$2 pause=$3 round=$4
+            (cd "$RUNNER_TEMP/$arm" && PROBE_MODE="$mode" PROBE_ARM="$arm" PROBE_PAUSE_MS="$pause" \
+              PROBE_ROUND="$round" PROBE_OUT="$OUT" PROBE_DATA="$RUNNER_TEMP/data-$arm" \
+              PROBE_SOURCES="$RUNNER_TEMP/sources-$arm" PROBE_BIN="$RUNNER_TEMP/bin-$arm" \
+              npx --no-install playwright test e2e/firstSendProbe.spec.ts --reporter=line)
+          }
+          for arm in before at; do
+            mkdir -p "$RUNNER_TEMP/data-$arm" "$RUNNER_TEMP/sources-$arm" "$RUNNER_TEMP/bin-$arm"
+            run_one "$arm" setup 0 0 || { echo "setup failed: $arm"; exit 1; }
+          done
+          arms=(before at)
+          for round in $(seq 1 "$ROUNDS"); do
+            if [ $((round % 2)) -eq 0 ]; then pauses="2000 300"; else pauses="300 2000"; fi
+            for pause in $pauses; do
+              for k in 0 1; do
+                arm=${arms[$(( (round + k) % 2 ))]}
+                run_one "$arm" sample "$pause" "$round" || echo "run failed: $arm $pause $round" | tee -a "$RUNNER_TEMP/failed.txt"
+              done
+            done
+          done
+          node probe/summarize.mjs "$OUT" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ -f "$RUNNER_TEMP/failed.txt" ]; then cat "$RUNNER_TEMP/failed.txt" >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: probe-first-send
+          path: |
+            ${{ runner.temp }}/results.jsonl
+            ${{ runner.temp }}/failed.txt
+            ${{ runner.temp }}/*/test-results/**
+          if-no-files-found: ignore
