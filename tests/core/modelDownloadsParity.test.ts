@@ -62,6 +62,7 @@ describe.each(["embedding", "speech"] as const)("%s downloads", (kind) => {
             dataDir,
             embedder,
             definition: BUILT_IN_EMBEDDING_MODEL,
+            reportError() {},
             source: server.source,
             emitStatus: (s) => events.push(s),
           });
@@ -189,6 +190,20 @@ describe.each(["embedding", "speech"] as const)("%s downloads", (kind) => {
     }
     model.retry();
     await vi.waitFor(() => expect(model.status().state).toBe("ready"));
+    model.close();
+  });
+
+  test("a listener that fails does not stop the other ready listeners", async () => {
+    const { create } = await fixture();
+    const model = create();
+    const next = vi.fn();
+    model.onReady(() => {
+      throw new Error("listener failed");
+    });
+    model.onReady(next);
+    model.ensure();
+    await vi.waitFor(() => expect(next).toHaveBeenCalledOnce());
+    expect(model.status().state).toBe("ready");
     model.close();
   });
 });
