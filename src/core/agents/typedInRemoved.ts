@@ -27,14 +27,16 @@ function wordsOf(type: { _start: Y.Item | null }, counts: (item: Y.Item) => bool
   return words;
 }
 
-export function createTypedInRemoved() {
+/** `docOf` gives a Note's open Yjs doc, or null when it isn't open. */
+export function createTypedInRemoved(docOf: (mindId: string) => Y.Doc | null) {
   /** The Blocks each Note's last program write removed: their words, by id. */
   const removed = new Map<string, Map<unknown, string>>();
   const kept = new Set<string>();
 
   return {
-    /** Runs a program's write on the Note's `doc`, remembering the Blocks it removed. */
-    wrote<T>(mindId: string, doc: Y.Doc | null, write: () => T): T {
+    /** Runs a program's write on a Note, remembering the Blocks it removed. */
+    wrote<T>(mindId: string, write: () => T): T {
+      const doc = docOf(mindId);
       if (!doc) return write();
       const blocks = new Map<unknown, string>();
       const seen = (transaction: Y.Transaction) => {
@@ -56,12 +58,13 @@ export function createTypedInRemoved() {
     },
 
     /**
-     * Runs a window's update on the Note's `doc`, noting a Block the last write removed coming back
+     * Runs a window's update on a Note, noting a Block the last write removed coming back
      * with other words, as the window that typed in it puts it back; the User's Undo brings it back
      * as it was.
      */
-    applied<T>(mindId: string, doc: Y.Doc | null, apply: () => T): T {
+    applied<T>(mindId: string, apply: () => T): T {
       const blocks = removed.get(mindId);
+      const doc = blocks && docOf(mindId);
       if (!doc || !blocks) return apply();
       const alive = (item: Y.Item) => !item.deleted;
       const look = (transaction: Y.Transaction) => {
