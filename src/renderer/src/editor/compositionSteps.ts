@@ -78,7 +78,7 @@ const emptyText = (item: Y.Item) =>
 function leftBy(doc: Y.Doc, step: UndoStep): "kept" | "typedOver" | "nothing" {
   const written: string[] = [];
   let other = false;
-  const taken: string[] = [];
+  const taken = new Set<Y.Item>();
   doc.transact((tr) => {
     Y.iterateDeletedStructs(tr, step.insertions, (struct) => {
       if (!(struct instanceof Y.Item) || struct.deleted || !struct.countable || emptyText(struct)) {
@@ -93,13 +93,28 @@ function leftBy(doc: Y.Doc, step: UndoStep): "kept" | "typedOver" | "nothing" {
         struct.countable &&
         !Y.isDeleted(step.insertions, struct.id)
       ) {
-        taken.push(struct.content instanceof Y.ContentString ? struct.content.str : "");
+        taken.add(struct);
       }
     });
   });
-  const words = taken.join("");
+  const words = inOrder(taken);
   if (other || !written.every((each) => words.includes(each))) return "kept";
-  return taken.length > 0 ? "typedOver" : "nothing";
+  return taken.size > 0 ? "typedOver" : "nothing";
+}
+
+/** The words of `items` as the Note reads them, each paragraph's on a line of its own. */
+function inOrder(items: ReadonlySet<Y.Item>): string {
+  const parents = new Set<Y.AbstractType<unknown>>();
+  for (const item of items) if (item.parent instanceof Y.AbstractType) parents.add(item.parent);
+  const lines: string[] = [];
+  for (const parent of parents) {
+    let line = "";
+    for (let item = parent._start; item; item = item.right) {
+      if (items.has(item) && item.content instanceof Y.ContentString) line += item.content.str;
+    }
+    lines.push(line);
+  }
+  return lines.join("\n");
 }
 
 /**

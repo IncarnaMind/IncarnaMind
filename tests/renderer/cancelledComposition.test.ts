@@ -444,8 +444,10 @@ describe("a composition over selected words in a paragraph another window delete
 });
 
 describe("a composition over words selected across two paragraphs", () => {
-  it("cancelled gives back the words and the paragraph break, still selected", async () => {
+  it("cancelled gives back the words and the paragraph break, still selected, whoever wrote them", async () => {
     const { editor, other } = note(["One Tide", "Other turns."]);
+    type(editor, at(editor, "Other turns."), " mine");
+    other.commands.insertContentAt(at(other, "Other turns. mine"), " theirs");
     const from = at(editor, "Tide", 0);
     const to = at(editor, "Other");
     select(editor, from, to);
@@ -453,8 +455,8 @@ describe("a composition over words selected across two paragraphs", () => {
     const ime = compose(editor);
     ime.show("c", "chao");
     await ime.cancel();
-    expect(read(editor)).toEqual(["One Tide", "Other turns."]);
-    expect(read(other)).toEqual(["One Tide", "Other turns."]);
+    expect(read(editor)).toEqual(["One Tide", "Other turns. mine theirs"]);
+    expect(read(other)).toEqual(["One Tide", "Other turns. mine theirs"]);
     expect(steps(editor)).toEqual(was);
     expect([editor.state.selection.from, editor.state.selection.to]).toEqual([from, to]);
   });
