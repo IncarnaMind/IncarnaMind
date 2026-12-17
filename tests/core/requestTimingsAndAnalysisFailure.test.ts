@@ -375,7 +375,7 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
       },
       close() {},
     };
-    let toolReport = "";
+    let toolResult: { id: string | null; report: string } | undefined;
     const ctx = await setupConversation({
       client: "antigravity",
       withTraceStore: false,
@@ -391,7 +391,7 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
             code: 'result("n", len(inputs["docs"]))',
           },
         })) as { structuredContent?: { id: string | null; report: string } };
-        toolReport = res.structuredContent?.report ?? "";
+        toolResult = res.structuredContent;
         return { kind: "finished", reply: "Python is still starting." };
       },
     });
@@ -400,7 +400,9 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
     if (start.kind !== "started") throw new Error("Request did not start.");
     const landed = await ctx.ended;
 
-    expect(toolReport).toContain("Python is still starting");
+    expect(toolResult?.id).toBeNull();
+    expect(toolResult?.report).toContain("Python is still starting");
+    expect(toolResult?.report).not.toMatch(/^Run /);
     const step = landed.steps.find(
       (each): each is Extract<NoteStep, { kind: "call" }> =>
         each.kind === "call" && each.tool === "run_analysis",
@@ -420,6 +422,69 @@ describe("Request timing logs, persisted step durations, and run_analysis failur
         s.kind === "call" && s.tool === "run_analysis",
     );
     expect(saved).toMatchObject({ kind: "call", tool: "run_analysis", stillStarting: true });
+    expect(saved?.done).toBeUndefined();
+  });
+
+  // protects=when Python is busy with other analyses, workings.ts treats the wait as not run (no fake Run id, no failed flag, outcome=ok) and Note steps keep pythonBusy:true across restart without marking worked or failed (#4213); fails_when=workings.ts counts a busy wait as a failed Run, mints a Run id, or renders it as worked/failed
+  it("records pythonBusy (no Run id, neither worked nor failed) when Python was busy with other analyses", async () => {
+    const busyRuntime: AnalysisRuntime = {
+      languages: [FAKE_PYTHON],
+      async run() {
+        return endedBefore({
+          kind: "unavailable",
+          reason: "busy",
+          detail: "Python was busy with other analyses.",
+        });
+      },
+      close() {},
+    };
+    let toolResult: { id: string | null; report: string } | undefined;
+    const ctx = await setupConversation({
+      client: "antigravity",
+      withTraceStore: false,
+      analysisRuntime: busyRuntime,
+      async run(request) {
+        request.started?.();
+        const agent = await connectLegacyAgent(request.server);
+        const res = (await agent.callTool({
+          name: "run_analysis",
+          arguments: {
+            title: "Count documents",
+            inputs: [{ name: "docs", library: "documents" }],
+            code: 'result("n", len(inputs["docs"]))',
+          },
+        })) as { structuredContent?: { id: string | null; report: string } };
+        toolResult = res.structuredContent;
+        return { kind: "finished", reply: "Python was busy with other analyses." };
+      },
+    });
+
+    const start = await ctx.core.askInNote({ mindId: ctx.mind.id, words: "Count documents." });
+    if (start.kind !== "started") throw new Error("Request did not start.");
+    const landed = await ctx.ended;
+
+    expect(toolResult?.id).toBeNull();
+    expect(toolResult?.report).toContain("Python was busy with other analyses");
+    expect(toolResult?.report).not.toMatch(/^Run /);
+    const step = landed.steps.find(
+      (each): each is Extract<NoteStep, { kind: "call" }> =>
+        each.kind === "call" && each.tool === "run_analysis",
+    );
+    expect(step).toMatchObject({ kind: "call", tool: "run_analysis", pythonBusy: true });
+    expect(step?.done).toBeUndefined();
+
+    const logText = await ctx.readLog();
+    const analysisLog = logText
+      .split("\n")
+      .find((line) => line.includes(start.turnId) && line.includes("name=run_analysis"));
+    expect(analysisLog).toContain("outcome=ok");
+
+    const turns = await ctx.core.noteConversation(start.conversationId);
+    const saved = turns[0]?.steps?.find(
+      (s): s is Extract<NoteStep, { kind: "call" }> =>
+        s.kind === "call" && s.tool === "run_analysis",
+    );
+    expect(saved).toMatchObject({ kind: "call", tool: "run_analysis", pythonBusy: true });
     expect(saved?.done).toBeUndefined();
   });
 

@@ -1,9 +1,5 @@
 /**
- * Bounded OS-watch retry and replacement-inode lifecycle helper for `fsWatchFolder` (#4407).
- * Keeps the sweep scheduler running when `openOsWatch` fails, pauses retries while the folder or a
- * subfolder is known unreadable, backs off repeating faults exponentially up to `OS_RETRY_MAX_MS`
- * (resetting after a live event or `OS_RETRY_MAX_MS` of healthy watching), and re-arms at once on
- * a clean sweep after unreadability or a replaced root inode.
+ * Healthy siblings wait for the shared restart limit too; full sweeps cover that wait (#4407).
  */
 import { lstat, readdir } from "node:fs/promises";
 import { errorCodeOf, isGone } from "./files";
@@ -28,6 +24,7 @@ export function createResilientOsWatch(opts: ResilientOsWatchOptions) {
   const initialRetryMs = Math.max(250, Math.min(OS_RETRY_MIN_MS, opts.settleMs * 10));
   let closeHandle: (() => void) | undefined;
   let active = false;
+  let waitingForWorker = false;
   let watchedRootId: string | null = null;
   let lastRootId: string | null = null;
   let armedAt = 0;
@@ -49,6 +46,7 @@ export function createResilientOsWatch(opts: ResilientOsWatchOptions) {
 
   const disarm = () => {
     active = false;
+    waitingForWorker = false;
     watchedRootId = null;
     closeHandle?.();
     closeHandle = undefined;
@@ -150,6 +148,9 @@ export function createResilientOsWatch(opts: ResilientOsWatchOptions) {
       },
       onError,
       onDropped,
+      (waiting) => {
+        waitingForWorker = waiting;
+      },
     );
   };
 
@@ -157,8 +158,9 @@ export function createResilientOsWatch(opts: ResilientOsWatchOptions) {
     arm,
     disarm,
     clearRetry,
-    isActive: () => active,
+    isActive: () => active && !waitingForWorker,
     onCleanSweep(rootId: string) {
+      if (waitingForWorker) return;
       if (!active) {
         const sameRoot = lastRootId === null || lastRootId === rootId;
         if ((retryTimer || probing) && (waitingForLimit || quickFaults >= 2) && sameRoot) return;

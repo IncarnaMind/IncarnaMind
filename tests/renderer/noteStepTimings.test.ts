@@ -490,4 +490,55 @@ describe("Note step durations, failed run_analysis wording, and Starting Python 
       expect(row?.textContent).not.toContain(want.failed);
     },
   );
+
+  // protects=a run_analysis step that ended because Python was busy with other analyses reads in plain words (never "Worked out figures" and never failed) in EN and zh-CN (#4213); fails_when=pythonBusy renders as worked or as failed
+  test.each([
+    {
+      language: "en" as const,
+      busy: "Python was busy with other analyses",
+      worked: "Worked out figures",
+      failed: "Couldn’t work out figures",
+    },
+    {
+      language: "zh-CN" as const,
+      busy: "Python 正在处理其他分析",
+      worked: "计算了数字",
+      failed: "未能计算数字",
+    },
+  ])(
+    "renders busy run_analysis step in plain words without marking it worked or failed ($language)",
+    async (want) => {
+      setLanguage(want.language);
+      const turn = makeTurn("turn-python-busy", {
+        outcome: "landed",
+        reply: "Python was busy with other analyses.",
+        workedMs: 300_000,
+        steps: [
+          {
+            kind: "call",
+            tool: "run_analysis",
+            summary: "Totals",
+            pythonBusy: true,
+            durationMs: 300_000,
+          },
+        ],
+      });
+
+      await renderTurns([turn]);
+      expect(container.querySelector('[data-testid="note-column-failed-steps"]')).toBeNull();
+
+      const toggle = container.querySelector(
+        '[data-testid="note-column-steps-toggle"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        toggle?.click();
+      });
+      const row = container.querySelector(
+        '[data-testid="note-column-steps-list"] [data-testid="note-column-tool-row"]',
+      );
+      expect(row?.textContent).toContain(want.busy);
+      expect(row?.textContent).not.toContain(want.worked);
+      expect(row?.textContent).not.toContain(want.failed);
+    },
+  );
 });
