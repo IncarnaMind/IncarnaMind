@@ -27,6 +27,38 @@ export interface HeldEditable {
   sendNowOnStart?: true;
 }
 
+/** Turn ids still held (not yet pressed Send now during preflight). */
+export const activeHeldIds = (list: readonly HeldEditable[] | undefined): string[] =>
+  (list ?? []).filter((each) => !each.sendNowOnStart).map((each) => each.turnId);
+
+/** Turn ids whose Send now was pressed while an earlier turn was still in preflight (#4113). */
+export const deferredSendNowIds = (list: readonly HeldEditable[] | undefined): string[] =>
+  (list ?? []).filter((each) => each.sendNowOnStart).map((each) => each.turnId);
+
+export interface StoppablePairingEntry {
+  readonly pairing: { readonly id: string };
+  readonly stop: AbortController;
+  readonly ended: Promise<unknown>;
+}
+
+/** Stops a pairing's preparations and active runs before closing warm connections (#4113). */
+export async function stopPairingWork(deps: {
+  pairingId: string;
+  running: ReadonlyMap<string, StoppablePairingEntry>;
+  preflighting: ReadonlyMap<string, StoppablePairingEntry>;
+  closeWarm(): Promise<void>;
+}): Promise<void> {
+  const forPairing = (map: ReadonlyMap<string, StoppablePairingEntry>) =>
+    [...map.values()].filter((each) => each.pairing.id === deps.pairingId);
+  const pending = forPairing(deps.preflighting);
+  const active = forPairing(deps.running);
+  for (const each of pending) each.stop.abort();
+  for (const each of active) each.stop.abort();
+  await deps.closeWarm();
+  await Promise.all([...pending.map((each) => each.ended), ...active.map((each) => each.ended)]);
+  await deps.closeWarm();
+}
+
 /** Removes a held message from the per-conversation map, deleting the entry if it becomes empty. */
 export function unholdFromMap<T extends HeldEditable>(
   held: Map<string, T[]>,
@@ -79,7 +111,10 @@ export function markHeldUnsent<T extends HeldEditable>(
   const ids = list.map((each) => each.turnId);
   if (ids.length === 0) return false;
   if (deps.aborted) {
-    deps.held.delete(conversationId);
+    for (const id of ids) {
+      deps.unhold(conversationId, id);
+      deps.cleanup(id);
+    }
     return true;
   }
   try {
@@ -93,7 +128,10 @@ export function markHeldUnsent<T extends HeldEditable>(
       turnIds: ids.join(","),
       error: error instanceof Error ? error.name : "unknown",
     });
-    for (const each of list) each.stays = true;
+    for (const each of list) {
+      each.stays = true;
+      delete each.sendNowOnStart;
+    }
     return false;
   }
   for (const id of ids) {
@@ -111,6 +149,7 @@ export function sendNowHeldMessage<T extends HeldEditable>(
     isPreflighting(conversationId: string): boolean;
     deliverToRunning(conversationId: string, message: T): boolean;
     startHeld(conversationId: string, message: T): boolean;
+    onDeferredSendNow(conversationId: string): void;
   },
   conversationId: string,
   turnId: string,
@@ -120,7 +159,10 @@ export function sendNowHeldMessage<T extends HeldEditable>(
   if (message.editors.size > 0) throw new TranslatableError({ key: "error.noteAsk.heldEditing" });
   if (deps.deliverToRunning(conversationId, message)) return;
   if (deps.isPreflighting(conversationId)) {
-    message.sendNowOnStart = true;
+    if (!message.sendNowOnStart) {
+      message.sendNowOnStart = true;
+      deps.onDeferredSendNow(conversationId);
+    }
     return;
   }
   if (!deps.startHeld(conversationId, message))
@@ -149,10 +191,9 @@ export function editHeldMessage(
   { conversationId, turnId, clientId, edit }: NoteHeldEditInput,
 ): boolean {
   const message = deps.held(conversationId).find((each) => each.turnId === turnId);
-  if (!message) return false;
+  if (!message || message.sendNowOnStart) return false;
   if (edit.kind === "open") {
     message.editors.add(clientId);
-    delete message.sendNowOnStart;
     return true;
   }
   let unmarked = false;

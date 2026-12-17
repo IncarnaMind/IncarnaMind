@@ -203,7 +203,8 @@ export interface CheckFrame extends SentenceFrame {
 export interface CheckTask {
   /**
    * Names the Note's sentences as numbered here, for every report on them: results after any of
-   * their words changed are refused.
+   * their words changed are refused. Empty when read with `peek` and no draw, which gives each
+   * sentence's id, text and result only.
    */
   task: string;
   /** Distinct structural frames referenced by `sentences[i].frame`, sent once per result (#3973). */
@@ -676,12 +677,15 @@ export interface HandoutWorkbook {
 export function createWorkbookSnapshotPool(maxSnapshots = WORKBOOK_SNAPSHOTS_KEPT) {
   const sharedTables = new Map<string, { tables: readonly WorkbookTableInput[]; refs: number }>();
   const sharedSkips = new Map<string, { items: ReadonlySet<string>; refs: number }>();
+  // A Note read once gives each task the same tables: they are hashed once (#1741).
+  const tableKeys = new WeakMap<readonly WorkbookTableInput[], string>();
 
   const acquire = (
     tables: readonly WorkbookTableInput[],
     activeSkippedItems: ReadonlySet<string>,
   ): HandoutWorkbook => {
-    const tableKey = hashWorkbookTables(tables);
+    const tableKey = tableKeys.get(tables) ?? hashWorkbookTables(tables);
+    tableKeys.set(tables, tableKey);
     const existingTable = sharedTables.get(tableKey);
     let keptTables: readonly WorkbookTableInput[];
     if (existingTable) {
@@ -1395,6 +1399,28 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               ? lines.filter((sentence) => !isLineSkipped(sentence, skipped, resolvedBasis))
               : pending(blocks, lines, skipped, scope.reader, resolvedBasis, verified)
         ).filter((sentence) => !unkeptInRun?.has(lineId(sentence)));
+        // Read for the results the sentences hold: each is read in full only when given (#1741).
+        if (peek && !draw) {
+          const carried = marksCarried(blocks);
+          return {
+            ok: true,
+            value: {
+              task: "",
+              sentences: open.map((sentence, index) => {
+                const result = carried(sentence).find(({ check }) => isSettled(check))?.check.id;
+                return {
+                  n: index + 1,
+                  text: perCellWorkbook ? sentence.text : sentence.said,
+                  id: lineId(sentence),
+                  ...(result !== undefined && { result }),
+                };
+              }),
+              skippedIds: lines
+                .filter((line) => isLineSkipped(line, skipped, resolvedBasis))
+                .map(lineId),
+            },
+          };
+        }
         const unheld = draw
           ? open.filter(
               (each) =>

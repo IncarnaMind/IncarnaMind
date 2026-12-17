@@ -1,4 +1,4 @@
-import { expect, onTestFinished, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
 import { createElement } from "../../src/core/answers/blocks";
 import { figuresInMind } from "../../src/core/answers/checks/figureOccurrences";
@@ -1345,4 +1345,40 @@ test("an Analysis table's row opens to its columns whatever it shows (#2378)", (
   expect(rowOpens({ shown: { state: "not-checked", reason: "unread" }, calculated: null })).toBe(
     "notice",
   );
+});
+
+// protects=a Note's Figure schedule reads each figure's checked sentence and each cell's column once, so it grows with the Note (#1741); fails_when=each figure looks through every checked sentence and every cell of its table, as on 4 times the rows it read 15 times as much
+test("reads a table's figures as many times again as the table has rows again, at 40 rows or 160", () => {
+  const readsFor = (rows: number) => {
+    const blocks = note(
+      table(
+        row(
+          cell("h0", "Item", true),
+          cell("h1", "A", true),
+          cell("h2", "B", true),
+          cell("ht", "Total", true),
+        ),
+        ...Array.from({ length: rows }, (_, at) =>
+          row(
+            cell(`l${at}`, `Line ${at}`),
+            cell(`a${at}`, "10"),
+            cell(`b${at}`, "20"),
+            cell(`t${at}`, "30"),
+          ),
+        ),
+      ),
+    );
+    for (const occurrence of figuresInMind(blocks)) markOccurrence(blocks, occurrence);
+    const read = vi.spyOn(Y.XmlElement.prototype, "getAttribute");
+    try {
+      const schedule = project(blocks);
+      return { rows: schedule.rows.length, reads: read.mock.calls.length };
+    } finally {
+      read.mockRestore();
+    }
+  };
+  const small = readsFor(40);
+  const large = readsFor(160);
+  expect(large.rows).toBe(small.rows * 4);
+  expect(large.reads).toBeLessThan(small.reads * 6);
 });

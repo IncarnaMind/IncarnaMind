@@ -64,6 +64,18 @@ describe("the quit waits for what the core still writes (#1741)", () => {
     expect(calls.filter((call) => call === "closingFiles")).toHaveLength(1);
   });
 
+  // protects=the app ends when its files are closed at once; fails_when=quit is asked for in the turn that held `will-quit`, which Electron ignores
+  test("files that finish at once still quit, once the held event is over", async () => {
+    const { core } = fakeCore(Promise.resolve());
+    const wait = createQuitWait(() => core, log);
+    const quit = vi.fn();
+
+    expect(wait.hold(willQuit(), quit)).toBe(true);
+    for (let turn = 0; turn < 100; turn++) await Promise.resolve();
+    expect(quit).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(quit).toHaveBeenCalledTimes(1));
+  });
+
   test("a second quit while it waits is held too, and the wait doesn't start again", async () => {
     const files = gate();
     const { core, calls } = fakeCore(files.shut);

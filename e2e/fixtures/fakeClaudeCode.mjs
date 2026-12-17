@@ -173,6 +173,12 @@ if (args[0] === "auth") {
     }
     process.exit(1);
   }
+  if (mode === "preflight-gated") {
+    while (Number(readOr(`${modeFile}.preflight`, "0")) < 1) {
+      Atomics.wait(atomicPause, 0, 0, 25);
+    }
+    process.exit(0);
+  }
   process.exit(mode === "signed-out" ? 1 : 0);
 }
 // `claude purge <folder> --yes` deletes a project's transcripts; the stand-in keeps none.
