@@ -16,6 +16,10 @@ export interface ExportLabels {
   chart(title: string): string;
   /** With the space that follows it, if any: "Source: ", "数据来源：". */
   chartSources: string;
+  /** Between a Chart's sources in its caption: "; ", "；". */
+  chartSourcesSeparator: string;
+  /** After the last of them, unless it ends a sentence already: ".", "。". */
+  chartSourcesEnd: string;
   chartUncited(count: number): string;
   chartCalculated(count: number): string;
   chartCut(rows: number, total: number): string;
@@ -73,6 +77,8 @@ export function exportLabels(language: Language): ExportLabels {
     chart: (title) => (title ? t("export.chart.titled", { title }) : t("export.chart")),
     // No space after full-width punctuation (docs/agents/zh-CN.md).
     chartSources: t("export.chart.sources").replace(/[^\u3000-\u303f\uff00-\uffef]$/, "$& "),
+    chartSourcesSeparator: t("export.chart.sources.separator"),
+    chartSourcesEnd: t("export.chart.sources.end"),
     chartUncited: (count) =>
       count === 1 ? t("export.chart.uncited.one") : t("export.chart.uncited.other", { count }),
     chartCalculated: (count) =>

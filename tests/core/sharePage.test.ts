@@ -812,3 +812,70 @@ describe("what a web page to share says of its checks", () => {
     expect(card.source).toMatch(/^Your note: Field visit, 12 Oct$/);
   });
 });
+
+describe("a web page to share with a Chart (#2412)", () => {
+  const chartPage = (charted: CitationCard) => {
+    const prose: Footnote = { source: "Tides", unverified: false };
+    const chart: Footnote = { source: charted.source, unverified: charted.check !== "found" };
+    const work = { documentId: null, documentName: null, location: null };
+    const html = renderSharePage({
+      blocks: [
+        { kind: "paragraph", content: [{ kind: "citation", footnote: prose, work }] },
+        {
+          kind: "chart",
+          chart: {
+            kind: "bar",
+            title: "Rainfall",
+            drawn: null,
+            data: {
+              labelHeading: "Month",
+              series: ["mm"],
+              rows: [],
+              cutFrom: null,
+              cutRows: [],
+            },
+            source: { kind: "figures" },
+          },
+          table: [],
+          sources: [{ kind: "citation", footnote: chart, work }],
+          uncited: 0,
+          calculated: 0,
+        },
+      ],
+      labels: exportLabels("en"),
+      language: "en",
+      name: "Tides",
+      at: "2026-10-13T12:00:00.000Z",
+      cards: new Map([
+        [prose, card("found")],
+        [chart, charted],
+      ]),
+      pictures: [],
+      checkedLine: false,
+      font: null,
+      lineSpacing: null,
+    });
+    return { html, document: parseHTML(html).document };
+  };
+
+  test("a source only the Chart cites keeps its card, opened beside its name, and the foot counts it", async () => {
+    const rain = card("not-found", { source: "Rain gauge", spoken: "Rain gauge, page 4" });
+    const { html, document } = chartPage(rain);
+    const caption = document.querySelector(".chart-sources");
+    expect(caption?.textContent).toMatch(/^Source: Rain gauge/);
+    const opener = caption?.querySelector("a.cite");
+    expect(opener?.getAttribute("aria-label")).toBe("Source of the Chart: Rain gauge, page 4");
+    expect(opener?.textContent).toBe("!");
+    const opened = document.getElementById(`card-${opener?.getAttribute("data-card")}`);
+    expect(opened?.querySelector(".card-source")?.textContent).toMatch(/^Rain gauge/);
+    expect(opened?.getAttribute("aria-label")).toBe("Source of the Chart: Rain gauge, page 4");
+    expect([...document.querySelectorAll(".notes li")]).toHaveLength(1);
+    expect(document.querySelector(".shared-foot p")?.textContent).toBe(
+      "Made with IncarnaMind · Checked on 13 Oct 2026: 1 of 2 quotes found on their pages. Each other Citation’s card says why.",
+    );
+    const report = await new HtmlValidate({
+      extends: ["html-validate:recommended"],
+    }).validateString(html);
+    expect(report.results.flatMap((each) => each.messages.map((m) => m.message))).toEqual([]);
+  });
+});

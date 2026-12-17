@@ -262,8 +262,9 @@ describe("exporting a Mind to HTML", () => {
 
     const markers = [...document.querySelectorAll("sup.note-ref")];
     const notes = [...document.querySelectorAll(".notes li")];
-    expect(markers).toHaveLength(6);
-    // Tides' first page is cited three times: one note, whose number each of its markers shows.
+    // The chart names its source under it and takes no marker (#2412).
+    expect(markers).toHaveLength(5);
+    // Tides' first page is cited twice more: one note, whose number each of its markers shows.
     expect(notes).toHaveLength(4);
     const numbers = markers.map((marker) => marker.querySelector("a")?.textContent ?? "");
     expect([...new Set(numbers)]).toEqual(["1", "2", "3", "4"]);
