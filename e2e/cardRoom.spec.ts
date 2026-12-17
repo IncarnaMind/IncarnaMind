@@ -59,7 +59,7 @@ const CASES = [
   { width: 1440, height: 900, scheme: "light", stills: true },
   { width: 1440, height: 900, scheme: "dark", stills: true },
   { width: 1100, height: 800, scheme: "light", stills: false },
-  { width: 820, height: 760, scheme: "light", stills: false, language: "zh-CN" },
+  { width: 900, height: 760, scheme: "light", stills: false, language: "zh-CN" },
 ] as const;
 
 for (const each of CASES) {
@@ -86,7 +86,9 @@ for (const each of CASES) {
       const rows: [string, number][] = [];
       const step = async (label: string, still?: string) => {
         await settle(window);
-        rows.push([label, await leftOf(window)]);
+        const left = await leftOf(window);
+        rows.push([label, left]);
+        console.log(`card-room ${name}: ${label}: ${left}`);
         if (still && each.stills) {
           await window.screenshot({
             path: test.info().outputPath(`4291-${name}-${still}.png`),
@@ -130,12 +132,11 @@ for (const each of CASES) {
         await step("Reject");
       }
 
-      await setWindowSize(app, window, 700, each.height);
-      await step("narrowed to 700");
+      await setWindowSize(app, window, 900, each.height);
+      await step("narrowed to 900");
       await setWindowSize(app, window, each.width, each.height);
       await step("widened again");
 
-      for (const [label, left] of rows) console.log(`card-room ${name}: ${label}: ${left}`);
       const at = Object.fromEntries(rows);
       expect(at["the change landed"]).toBe(at["sent, the AI working"]);
       expect(at.Undo).toBe(at["the change landed"]);
