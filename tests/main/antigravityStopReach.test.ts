@@ -1,7 +1,7 @@
 /**
- * A warm Antigravity run the User stopped, whose Note then leaves the program's reach while the
- * program ignores the cancel: stopped at once, not after the grace period or the wait to set its
- * own mode back (#4144).
+ * A warm Antigravity run whose Note leaves the program's reach, after the User's Stop or without
+ * one, while the program ignores the cancel and the request to set its own mode back: ended at
+ * once, not after the grace period or that wait (#4144).
  */
 import { appendFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -30,9 +30,12 @@ const alive = (pid: number): boolean => {
   }
 };
 
-describe("a warm Antigravity run stopped, then out of reach (#4144)", () => {
-  // protects=a Note leaving the program's reach while the User's Stop waits on an Antigravity run in a mode of its own ends the program at once, without the graceful cancel's wait or the wait to set its own mode back; fails_when=the program lives on through either wait in a Note it no longer reaches
-  it("ends the program at once when its Note leaves reach during the User's Stop", async () => {
+describe("a warm Antigravity run, then out of reach (#4144)", () => {
+  // protects=a Note leaving the program's reach, during the User's Stop or without one, ends an Antigravity run in a mode of its own at once, without the graceful cancel's wait or the wait to set its own mode back; fails_when=the program lives on through either wait in a Note it no longer reaches
+  it.each([
+    ["during the User's Stop", true],
+    ["without a Stop", false],
+  ])("ends the program at once when its Note leaves reach %s", async (_when, pressStop) => {
     const dir = await mkdtemp(join(tmpdir(), "incarnamind-agy-reach-"));
     tempDirs.push(dir);
     const logFile = join(dir, "events.jsonl");
@@ -134,12 +137,14 @@ describe("a warm Antigravity run stopped, then out of reach (#4144)", () => {
         })
         .toBe(true);
       expect((await events()).some((e) => e.modeId === "default")).toBe(true);
-      await core.stopInNote(start.conversationId);
-      await expect
-        .poll(async () => (await events()).some((e) => e.event === "session/cancel"), {
-          timeout: 4_000,
-        })
-        .toBe(true);
+      if (pressStop) {
+        await core.stopInNote(start.conversationId);
+        await expect
+          .poll(async () => (await events()).some((e) => e.event === "session/cancel"), {
+            timeout: 4_000,
+          })
+          .toBe(true);
+      }
       const pid = (await events()).find((e) => e.event === "session/prompt")?.pid ?? 0;
       expect(alive(pid)).toBe(true);
       const elsewhere = await core.createLibraryGroup({ name: "Kept", description: "" });

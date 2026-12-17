@@ -1631,7 +1631,8 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         gracefullyStopping
       ) {
         cancelSession();
-        abortHard();
+        if (run.hardStop?.aborted) hardStop.abort(abortReason());
+        else abortHard();
         return;
       }
       gracefullyStopping = true;
