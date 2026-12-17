@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { AgentPairing, Meeting, Skill } from "../../src/core/api";
+import {
+  type AgentPairing,
+  DEFAULT_ASSISTANT,
+  type Meeting,
+  type Skill,
+  type WindowLayout,
+} from "../../src/core/api";
 import type { askAgent, askFirstAgent } from "../../src/renderer/src/askYourAi";
 import type { checkFromAssistant } from "../../src/renderer/src/mindCheck";
 import type { askInNote, NoteAsk, turnApplied } from "../../src/renderer/src/ownAiInNote";
@@ -48,6 +54,7 @@ const reportError = vi.hoisted(() => vi.fn());
 const storeState = vi.hoisted(() => ({
   skills: [] as Skill[],
   settings: { language: "en" as "en" | "zh-CN" },
+  layout: null as WindowLayout | null,
 }));
 vi.mock("../../src/renderer/src/core", () => ({
   core: { listAgentsToAsk, followMeetingFillUndo, fillMeetingNotes },
@@ -121,8 +128,34 @@ async function pressed() {
   return { press };
 }
 
+/** A window with the meeting's Note in front, in tab "note-tab". */
+const noteInFront = (): WindowLayout => ({
+  groups: [
+    {
+      id: "group",
+      activeTabId: "note-tab",
+      width: 1,
+      tabs: [
+        {
+          id: "note-tab",
+          item: { kind: "mind", mindId: meeting.mindId },
+          preview: false,
+          pinned: false,
+          place: null,
+          opened: 0,
+        },
+      ],
+    },
+  ],
+  focusedGroupId: "group",
+  reopenable: 0,
+  conversationId: null,
+  assistant: DEFAULT_ASSISTANT,
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
+  storeState.layout = null;
   asks.setState({ byConversation: {}, lastByMind: {}, endedByTurn: {} });
   asks.listeners.clear();
   check.mockResolvedValue(undefined);
@@ -163,6 +196,41 @@ describe("Write notes", () => {
     expect(check).toHaveBeenCalledTimes(1);
     expect(link).not.toHaveBeenCalled();
   });
+
+  // protects=pressed in the Note's tab, the request belongs to it, as the Note's input asks; a Note the User closed before the notes land isn't opened again for the Check, and one they opened again in a new tab is checked (#4319); fails_when=the press passes no tab, the Check runs and opens the closed Note, or a Note shown again goes unchecked
+  test.each([
+    ["still open", "kept", true],
+    ["closed", "closed", false],
+    ["closed, then the Note opened in a new tab,", "reopened", true],
+  ] as const)(
+    "pressed in the Note's tab, the tab %s when the notes land",
+    async (_how, tab, checks) => {
+      storeState.layout = noteInFront();
+      const { press } = await pressed();
+      expect(ask.mock.calls[0]?.[2]).toMatchObject({ tabId: "note-tab" });
+      if (tab !== "kept") {
+        const front = noteInFront();
+        const tabs = front.groups.flatMap((group) => group.tabs);
+        storeState.layout = {
+          ...front,
+          groups: [
+            tab === "reopened"
+              ? {
+                  id: "group",
+                  activeTabId: "new-tab",
+                  width: 1,
+                  tabs: tabs.map((each) => ({ ...each, id: "new-tab" })),
+                }
+              : { id: "group", activeTabId: null, width: 1, tabs: [] },
+          ],
+        };
+      }
+      told("turn", "landed", 2);
+      expect(await press).toBe(true);
+      expect(applied).toHaveBeenCalledTimes(1);
+      expect(check).toHaveBeenCalledTimes(checks ? 1 : 0);
+    },
+  );
 
   // protects=the Check starts only once the notes the request wrote are applied in the Note in this window: until then the core holds them as waiting, and a Check planned then finds nothing to check (#3762); fails_when=the Check starts as the request ends, before its notes are in the Note
   test("the Check waits for the notes written to be applied", async () => {
