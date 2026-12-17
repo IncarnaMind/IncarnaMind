@@ -15,6 +15,7 @@ import type { OwnAiCheckEnd } from "../../src/core/api";
 import { translatorFor } from "../../src/core/checkRecord/labels";
 import { readRecord } from "../../src/core/checkRecord/read";
 import { checkReadOf } from "../../src/shared/checkRead";
+import { pendingPart } from "../../src/shared/claimParts";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { createTempDataFolder } from "../helpers/core";
@@ -319,6 +320,42 @@ describe("check reasons a connected program may not see (#4080)", () => {
       const sentence = "Harbour B logged 500 sailings.";
       const lost = "Harbour C logged 500 sailings.";
       const beside = "Harbour D logged 500 sailings.";
+      const noIdSentence = "Harbour E logged 500 sailings.";
+      const noIdLost = "Harbour F logged 500 sailings.";
+      const supporting = (contentHash: string) => ({
+        passageId: "passage-d",
+        documentId: "",
+        documentName: w.ledgerB.name,
+        contentHash,
+        pageFrom: 1,
+        pageTo: 1,
+        location: null,
+        quote: "Harbour D logged 991 sailings.",
+        check: "found" as const,
+        checkReason: null,
+      });
+      const noId = (sentenceText: string, contentHash: string) => ({
+        fromAnswer: undefined,
+        readBeyondEvidence: [],
+        parts: [
+          {
+            ...pendingPart({ span: { start: 0, end: sentenceText.length }, kind: "fact" }),
+            verdict: "contradicted" as const,
+            evidence: [{ ...supporting(w.openA.contentHash), documentId: w.openA.id }],
+            versions: [{ documentId: w.openA.id, contentHash: w.openA.contentHash }],
+            coverage: {
+              unit: "harbours",
+              quantifier: "all" as const,
+              complete: true,
+              members: [],
+              // As an older stored Citation may hold it: no id at all, only its bytes.
+              domainEvidence: [
+                { ...supporting(contentHash), documentId: null as unknown as string },
+              ],
+            },
+          },
+        ],
+      });
       writeMind(w.client, [
         carried(sentence, "HASH-ONLY: the ledger logs 991.", w.ledgerB, {
           fromAnswer: undefined,
@@ -357,21 +394,20 @@ describe("check reasons a connected program may not see (#4080)", () => {
         carried(beside, "BESIDE: the ledger logs 991 too.", w.openA, {
           fromAnswer: undefined,
           readBeyondEvidence: [],
-          replaced: [
-            {
-              passageId: "passage-d",
-              documentId: "",
-              documentName: w.ledgerB.name,
-              contentHash: w.ledgerB.contentHash,
-              pageFrom: 1,
-              pageTo: 1,
-              location: null,
-              quote: "Harbour D logged 991 sailings.",
-              check: "found",
-              checkReason: null,
-            },
-          ],
+          replaced: [supporting(w.ledgerB.contentHash)],
         }),
+        carried(
+          noIdSentence,
+          "NO-ID: the ledger logs 991.",
+          w.openA,
+          noId(noIdSentence, w.ledgerB.contentHash),
+        ),
+        carried(
+          noIdLost,
+          "NO-ID: an old ledger logs 991.",
+          w.openA,
+          noId(noIdLost, "no-document-has-these-bytes"),
+        ),
       ]);
       await w.client.settled();
       const record = readRecord({
@@ -392,6 +428,8 @@ describe("check reasons a connected program may not see (#4080)", () => {
       expect(row(sentence)?.readDocumentIds).toContain(w.ledgerB.id);
       expect(row(lost)?.readSetUnknown).toBe(true);
       expect(row(beside)?.readDocumentIds).toContain(w.ledgerB.id);
+      expect(row(noIdSentence)?.readDocumentIds).toContain(w.ledgerB.id);
+      expect(row(noIdLost)?.readSetUnknown).toBe(true);
     } finally {
       await w.close();
     }

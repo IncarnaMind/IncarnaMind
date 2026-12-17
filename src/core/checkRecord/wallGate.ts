@@ -192,12 +192,13 @@ export function createWallGate(sources: WallGateSources): WallGate {
 
 export function addRef(
   refs: Map<string, ExtraReadRef>,
-  id: string | null | undefined,
+  rawId: string | null | undefined,
   contentHash?: string | null,
 ): void {
+  const id = typeof rawId === "string" ? rawId : "";
   const hash = typeof contentHash === "string" && contentHash !== "" ? contentHash : undefined;
   // Kept when named by its bytes alone: a read set resolves it, or counts as unknown (#4080).
-  if (typeof id !== "string" || (id === "" && !hash) || isLibraryDocumentId(id)) return;
+  if ((id === "" && !hash) || isLibraryDocumentId(id)) return;
   const key = `${id}\u0000${hash ?? ""}`;
   if (!refs.has(key)) refs.set(key, hash ? { id, contentHash: hash } : { id });
 }
