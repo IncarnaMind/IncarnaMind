@@ -1,5 +1,5 @@
-import { lstat, realpath } from "node:fs/promises";
-import { basename, resolve } from "node:path";
+import { lstat, readlink, realpath } from "node:fs/promises";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { Logger } from "../core/adapters";
 import {
   errorCode,
@@ -73,14 +73,18 @@ async function isOwnedByAnotherKey(
   for (const [otherKey, otherFolder] of deps.knownFolders.entries()) {
     if (otherKey === key) continue;
     if (otherFolder === realTarget) return true;
-    const otherReal = await realpath(otherFolder).catch(() => null);
+    const otherReal = await lstat(otherFolder)
+      .then((info) => (info.isSymbolicLink() ? null : realpath(otherFolder)))
+      .catch(() => null);
     if (otherReal === realTarget) return true;
   }
   const all = await deps.state.all().catch(() => []);
   for (const other of all) {
     if (other.key === key) continue;
     if (other.entry.folder === realTarget) return true;
-    const otherReal = await realpath(other.entry.folder).catch(() => null);
+    const otherReal = await lstat(other.entry.folder)
+      .then((info) => (info.isSymbolicLink() ? null : realpath(other.entry.folder)))
+      .catch(() => null);
     if (otherReal === realTarget) return true;
   }
   return false;
@@ -88,6 +92,7 @@ async function isOwnedByAnotherKey(
 
 async function resolveTargetForVerification(
   folder: string,
+  root: string | null,
 ): Promise<
   | { readonly kind: "dir"; readonly realTarget: string; readonly isSymlink: boolean }
   | { readonly kind: "absent" }
@@ -102,9 +107,26 @@ async function resolveTargetForVerification(
     return { kind: "unreachable" };
   }
   if (info.isSymbolicLink()) {
-    let realTarget: string;
     try {
-      realTarget = await realpath(folder);
+      if (!root) return { kind: "unverified" };
+      const realRoot = await realpath(root);
+      const target = resolve(dirname(folder), await readlink(folder));
+      const rootPath = resolve(root);
+      const rel = isStrictlyInside(rootPath, target)
+        ? relative(rootPath, target)
+        : isStrictlyInside(realRoot, target)
+          ? relative(realRoot, target)
+          : null;
+      if (!rel) return { kind: "unverified" };
+      let realTarget = realRoot;
+      for (const part of rel.split(sep)) {
+        realTarget = join(realTarget, part);
+        const targetInfo = await lstat(realTarget);
+        if (targetInfo.isSymbolicLink() || !targetInfo.isDirectory()) {
+          return { kind: "unverified" };
+        }
+      }
+      return { kind: "dir", realTarget, isSymlink: true };
     } catch (error: unknown) {
       const code = errorCode(error);
       return {
@@ -113,13 +135,6 @@ async function resolveTargetForVerification(
             ? "unverified"
             : "unreachable",
       };
-    }
-    try {
-      const targetInfo = await lstat(realTarget);
-      if (targetInfo.isSymbolicLink() || !targetInfo.isDirectory()) return { kind: "unverified" };
-      return { kind: "dir", realTarget, isSymlink: true };
-    } catch {
-      return { kind: "unreachable" };
     }
   }
   if (!info.isDirectory()) return { kind: "unverified" };
@@ -169,7 +184,7 @@ async function tryClearVerifiedUnsafeFolder(
   const { key, recorded, root, dirReason, unsafeTarget, shouldAbort } = params;
   const keepVisible = (reason: "unverified" | "unreachable", restore = params.alreadyDeleted) =>
     keepUnsafeFolderVisible(deps, key, recorded, dirReason, reason, restore);
-  const resolved = await resolveTargetForVerification(recorded.folder);
+  const resolved = await resolveTargetForVerification(recorded.folder, root);
   if (resolved.kind === "absent") {
     if (!params.alreadyDeleted) await deps.state.delete(key);
     deps.knownKeys.delete(key);
@@ -182,6 +197,7 @@ async function tryClearVerifiedUnsafeFolder(
   if (resolved.kind !== "dir") return keepVisible(resolved.kind);
   const { realTarget, isSymlink } = resolved;
   if (
+    (!isSymlink && realTarget !== resolve(recorded.realFolder ?? recorded.folder)) ||
     !(await isAllowedVerifiedTarget(recorded.folder, realTarget, root, dirReason, isSymlink)) ||
     !isCandidateMirroredDir(recorded.libraryDir) ||
     (await isOwnedByAnotherKey(deps, key, realTarget))

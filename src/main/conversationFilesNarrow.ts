@@ -148,6 +148,7 @@ export async function removeConversationCopies(params: {
     params.key,
     {
       folder: params.folder,
+      realFolder,
       libraryDir: params.libraryDir,
       fileCount: Object.keys(manifest.files).length,
       totalBytes,
