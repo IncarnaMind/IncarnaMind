@@ -9,38 +9,7 @@ import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { drawnNoteAskBox, watchDrawnNoteAskBox } from "../components/noteAsk/noteAskBox";
 import { type ChangeBarBox, footBarPlace, narrowCardPlace } from "./changeBarPlace";
 import type { ChangeCardGroup } from "./changeCards";
-
-const toBox = (rect: DOMRect): ChangeBarBox => ({
-  left: rect.left,
-  top: rect.top,
-  right: rect.right,
-  bottom: rect.bottom,
-});
-
-const unionBox = (a: ChangeBarBox, b: ChangeBarBox): ChangeBarBox => ({
-  left: Math.min(a.left, b.left),
-  top: Math.min(a.top, b.top),
-  right: Math.max(a.right, b.right),
-  bottom: Math.max(a.bottom, b.bottom),
-});
-
-function rangeBox(editor: Editor, from: number, to: number): ChangeBarBox | null {
-  try {
-    const start = editor.view.domAtPos(from);
-    const end = editor.view.domAtPos(to);
-    const range = document.createRange();
-    range.setStart(start.node, start.offset);
-    range.setEnd(end.node, end.offset);
-    let box: ChangeBarBox | null = null;
-    for (const rect of range.getClientRects()) {
-      if (rect.width < 1 || rect.height < 1) continue;
-      box = box ? unionBox(box, toBox(rect)) : toBox(rect);
-    }
-    return box;
-  } catch {
-    return null;
-  }
-}
+import { rangeBox, toBox, unionBox } from "./rangeBox";
 
 function paragraphBoxOf(editor: Editor, from: number, to: number): ChangeBarBox | null {
   try {

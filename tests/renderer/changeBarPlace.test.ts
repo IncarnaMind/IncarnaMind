@@ -190,4 +190,24 @@ describe("Where a narrow-window floating Change Card goes (#3655)", () => {
     expect(rect.top).toBeGreaterThanOrEqual(narrowPage.top + GAP_PX);
     expect(rect.bottom).toBeLessThanOrEqual(450 - GAP_PX);
   });
+
+  test("a change taller than the page keeps its words that show: the card goes under the last of them, over the input (#4111)", () => {
+    const narrowPage: ChangeBarBox = { left: 48, top: 44, right: 540, bottom: 892 };
+    const change: ChangeBarBox = { left: 80, top: 69, right: 480, bottom: 1367 };
+    const input = 616;
+    const place = narrowCardPlace({
+      change,
+      paragraph: change,
+      changedBoxes: [change],
+      checkBoxes: [],
+      textColumn: { left: 80, right: 480 },
+      page: narrowPage,
+      card: narrowCard,
+      bottomLimit: input,
+    });
+    const rect = cardBox(place, narrowCard);
+    expect(overlap(rect, { ...change, bottom: input })).toBe(false);
+    expect(rect.top).toBe(input + UNDER_GAP_PX);
+    expect(rect.bottom).toBeLessThanOrEqual(narrowPage.bottom - GAP_PX);
+  });
 });

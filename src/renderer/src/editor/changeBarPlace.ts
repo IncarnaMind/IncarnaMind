@@ -233,10 +233,12 @@ export function narrowCardPlace(options: NarrowCardOptions): ChangeBarPlace {
   }
   if (best) return { kind: best.kind, x: best.x, y: best.y, maxWidth };
 
-  const roomAbove = anchorTop - UNDER_GAP_PX - minTop;
-  const roomBelow = maxBottom - (anchorBottom + UNDER_GAP_PX);
-  if (roomAbove > roomBelow) {
-    return { kind: "above", x: centerX, y: Math.max(minTop, aboveY), maxWidth };
-  }
-  return { kind: "under", x: centerX, y: Math.max(minTop, footY), maxWidth };
+  // Nowhere clear of the change: its words that show win over the Note's input (#4111).
+  const shownBottom = Math.min(anchorBottom, effectiveBottom);
+  const y = clamp(
+    Math.round(shownBottom + UNDER_GAP_PX),
+    minTop,
+    Math.round(page.bottom - GAP_PX - card.height),
+  );
+  return { kind: "under", x: centerX, y, maxWidth };
 }

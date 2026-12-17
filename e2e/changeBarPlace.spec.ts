@@ -182,7 +182,9 @@ test("a waiting change's card stays clear of its words and the Note's input", as
         const input = await boxOf(askBox);
         const page = await boxOf(window.locator(".mind-scroller:visible").first());
         const text = await boxOf(frontMind(window).locator(".mind-editor-frame").first());
-        const overWords = lines.reduce((sum, line) => sum + overlap(card, line), 0);
+        // The words that show: those the input covers are already out of sight.
+        const shown = lines.filter((line) => line.y < input.y);
+        const overWords = shown.reduce((sum, line) => sum + overlap(card, line), 0);
         const overInput = overlap(card, input);
         const wordsReachInput = lines.some((line) => boxBottom(line) > input.y - card.height);
         const beside = card.x >= boxRight(text);
@@ -197,15 +199,6 @@ test("a waiting change's card stays clear of its words and the Note's input", as
             `${where}: card on the page with its change`,
           )
           .toBe(true);
-        const why = await editor.evaluate((board) => {
-          const slot = document.querySelector<HTMLElement>('[data-testid="change-card"]');
-          const frame = slot?.parentElement?.parentElement?.getBoundingClientRect();
-          const parts = [...board.querySelectorAll("[data-proposal-id]")].map((part) =>
-            part.getBoundingClientRect(),
-          );
-          return `anchor ${slot?.dataset.anchorTop} top ${slot?.style.top} frame ${Math.round(frame?.top ?? 0)}; parts ${parts.length} ${Math.round(Math.min(...parts.map((r) => r.top)))} to ${Math.round(Math.max(...parts.map((r) => r.bottom)))}; scrolled ${board.closest(".mind-scroller")?.scrollTop}`;
-        });
-        console.log(`change-bar ${where}: ${why}`);
         await window.screenshot({
           path: test.info().outputPath(`4111-${each.language}-${each.width}-${change.name}.png`),
         });
