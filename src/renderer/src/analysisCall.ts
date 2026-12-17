@@ -1,5 +1,6 @@
 import type { AnswerToolCall, EmbeddingModelError, EmbeddingModelStatus } from "../../core/api";
-import { ANALYSIS_TIME_LIMIT_MS, CRASHED_LINE, UNAVAILABLE_LINES } from "../../shared/analysis";
+import { ANALYSIS_TIME_LIMIT_MS, CRASHED_LINE } from "../../shared/analysis";
+import { UNAVAILABLE_LINES } from "../../shared/analysisUnavailable";
 import type { MessageKey } from "../../shared/i18n";
 import { downloadProgress } from "./modelDownload";
 import type { Translate } from "./objects";

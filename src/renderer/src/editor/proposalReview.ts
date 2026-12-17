@@ -48,6 +48,7 @@ import {
 import { nameOlderCitations } from "../../../shared/signOffs";
 import { iconMarkup } from "../components/icons";
 import { hasCardMarksPlugin } from "./changeStepperState";
+import { outOfDateWithFollowed } from "./followedOutOfDate";
 
 /** A Proposal waiting in the Mind, as the editor shows it. */
 export interface PendingProposal {
@@ -316,6 +317,8 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
   const tables: number[] = [];
   /** Per Proposal: those it was made from (`ProposalAttribute.follows`). */
   const follows = new Map<string, string[]>();
+  /** Inside one top-level Block, those linked by `follows`: out of date together (#4392). */
+  const changes: string[][] = [];
   doc.descendants((node, pos) => {
     const attribute = readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE]);
     if (!attribute && node.type.name === "table") tables.push(pos);
@@ -323,6 +326,7 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
       const proposal = entry(attribute);
       const made = followsOf(node.attrs[PROPOSAL_ATTRIBUTE]);
       if (made.length > 0) follows.set(attribute.id, made);
+      if (made.length > 0 && doc.resolve(pos).depth > 0) changes.push([attribute.id, ...made]);
       extend(proposal, pos, pos + node.nodeSize, attribute.kind);
       // An inline node reads as one character, whatever it holds (a footnote, its text).
       const text = node.isInline
@@ -371,10 +375,7 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
     if (proposal) proposal.outOfDate = apart || !holdsTarget(target, text, before);
   }
   for (const pos of tables) columnPlacesIn(doc, pos, found, targets);
-  for (const [id, made] of follows) {
-    const proposal = found.get(id);
-    if (proposal && made.some((each) => found.get(each)?.outOfDate)) proposal.outOfDate = true;
-  }
+  outOfDateWithFollowed(found, follows, changes);
 
   for (const proposal of found.values()) {
     const added = addedCitations.get(proposal.request);

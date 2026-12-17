@@ -90,6 +90,9 @@ export function createCoreConversationFilesHooks(deps: {
       from: number | null,
       to: number | null,
     ): readonly { page?: number | null; text: string }[];
+    unreadPartial?(
+      documentIds?: readonly string[],
+    ): readonly { readonly id: string; readonly name: string; readonly notRead: string }[];
   };
   minds: { list(): readonly Mind[] };
   mindMarkdown(mindId: string, footnote: (attributes: Record<string, unknown>) => Footnote): string;
@@ -165,7 +168,12 @@ export function createCoreConversationFilesHooks(deps: {
         },
         folders: () => deps.library.folders(),
         folderByDocument,
-        documents: () => readConversationSourceDocs(deps.db, deps.documents.rows()),
+        documents: () =>
+          readConversationSourceDocs(
+            deps.db,
+            deps.documents.rows(),
+            deps.documents.unreadPartial?.(),
+          ),
         minds: () => deps.minds.list(),
         readUnits: (documentId) => deps.documents.readUnits(documentId).units,
         readFallbackPassages: (documentId) =>
@@ -173,6 +181,7 @@ export function createCoreConversationFilesHooks(deps: {
         readNoteText: (mindId) =>
           deps.mindMarkdown(mindId, () => ({ source: "", unverified: false })),
         nowMs: deps.nowMs,
+        ...(deps.activeConversationIds && { activeConversationIds: deps.activeConversationIds }),
         afterLayout: async (conversationId) => {
           if (!store.evict || deps.lifetime?.aborted) return;
           try {
@@ -210,10 +219,12 @@ export function createCoreConversationFilesHooks(deps: {
       sync?.lookup(conversationId, rawPath, options) ?? null,
     lookupPlace: (conversationId, rawPath, options) =>
       sync?.lookupPlace(conversationId, rawPath, options) ?? null,
+    fileOf: (conversationId, documentId) => sync?.fileOf(conversationId, documentId) ?? null,
     forgetPlan: (conversationId) => sync?.forgetPlan(conversationId),
     scopeKey,
     clear: (conversationId) => (sync ? sync.clear(conversationId) : Promise.resolve()),
-    clearMany: (conversationIds) => (sync ? sync.clearMany(conversationIds) : Promise.resolve()),
+    clearMany: (conversationIds, inUse) =>
+      sync ? sync.clearMany(conversationIds, inUse) : Promise.resolve(),
     clearAll: () => (sync ? sync.clearAll() : Promise.resolve()),
     ...(store?.markPendingClear && {
       markPendingClear: (conversationId: string) =>

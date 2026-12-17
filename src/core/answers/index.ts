@@ -112,7 +112,7 @@ import {
   withAnalysisResults,
   withEveryChartPlaced,
 } from "../analysis/markers";
-import { createAnalysisRecorder } from "../analysis/recorder";
+import { createAnalysisRecorder, isUnrunAnalysisWait } from "../analysis/recorder";
 import { analysisTool } from "../analysis/tool";
 import {
   ANSWER_BLOCK,
@@ -3633,11 +3633,10 @@ export function createAnswers(options: AnswersOptions) {
         if (analysis.end.kind === "unavailable" && analysis.end.reason === "python") {
           pythonMissed = true;
         }
-        const stillStarting =
-          analysis.end.kind === "unavailable" && analysis.end.reason === "starting";
-        if (!stillStarting) analyses.push(analysis);
+        const unrunWait = isUnrunAnalysisWait(analysis.end);
+        if (!unrunWait) analyses.push(analysis);
         analysisCalls.set(toolCallId, {
-          ...(!stillStarting && { number: analysis.number }),
+          ...(!unrunWait && { number: analysis.number }),
           title: analysis.title,
           documents: [
             ...new Set([

@@ -297,6 +297,9 @@ function endLine(analysis: AnswerAnalysis, end: AnswerAnalysis["end"]): string {
       if (end.reason === "starting") {
         return "Python is still starting on this computer. Try again in a moment, or answer without an analysis.";
       }
+      if (end.reason === "busy") {
+        return "Python was busy with other analyses on this computer. Try again in a moment, or answer without an analysis.";
+      }
       return "Analyses can't run on this computer. Answer without one, and say so.";
   }
 }

@@ -63,6 +63,7 @@ export type ConversationFileLookup =
       readonly name: string;
       readonly contentHash: string;
       readonly fullRelPath: string;
+      readonly incomplete?: boolean;
     }
   | {
       readonly kind: "note";

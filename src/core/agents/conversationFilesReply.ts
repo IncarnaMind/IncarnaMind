@@ -26,7 +26,8 @@ import type {
 /** Clearing hooks always wired so files laid out under a switch-on launch are removed even when off (#4392). */
 export interface ConversationFilesCleaner {
   clear(conversationId: string): Promise<void>;
-  clearMany(conversationIds: readonly string[]): Promise<void>;
+  /** `inUse`: conversations in use when the change began, cleared first with those in use now. */
+  clearMany(conversationIds: readonly string[], inUse?: ReadonlySet<string>): Promise<void>;
   clearAll(): Promise<void>;
   markPendingClear?(conversationId: string): Promise<void>;
   onClearFailed?(pairingId: string, folderPaths?: readonly string[]): void;
@@ -55,6 +56,8 @@ export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
     options?: { readonly allowRelative?: boolean },
   ): ConversationPlaceLookup | null;
   scopeKey(pairingId: string, mindId: string, scope?: SearchScope, allDocuments?: boolean): string;
+  /** Where a Document's current version is laid out for the conversation, once prepared. */
+  fileOf?(conversationId: string, documentId: string): string | null;
   recordFileRead(pairingId: string, documentId: string, name: string): void;
 }
 
