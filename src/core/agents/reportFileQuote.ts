@@ -246,7 +246,9 @@ export function resolveReportFileQuote(
     const skipped = [...rejectedStarts];
     for (let at = first; at; ) {
       if (onQuotedPage(docText, at.ranges, asked.page)) return { matched: at, page: asked.page };
-      skipped.push(at.ranges[0]?.start ?? -1);
+      const start = at.ranges[0]?.start;
+      if (start === undefined) break;
+      skipped.push(start);
       at = findQuoteOnce(docText.joinedText, asked.quote, docText.matchOptions, skipped);
     }
     return { matched: first, page: null };

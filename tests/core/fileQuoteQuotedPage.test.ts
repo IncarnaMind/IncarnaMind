@@ -3,8 +3,8 @@
  * the quote names, and with the Passage's pages when it names none (#4392).
  */
 import { describe, expect, it } from "vitest";
-import type { Citation } from "../../src/core/api";
 import { resolveReportFileQuote } from "../../src/core/agents/reportFileQuote";
+import type { Citation } from "../../src/core/api";
 
 const PHRASE = "The ferry runs twice a day.";
 const PAGE_1 = `Summer timetable. ${PHRASE} Tickets are sold on board.`;
