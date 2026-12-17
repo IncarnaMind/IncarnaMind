@@ -137,6 +137,13 @@ export function versionActorLabel(
       if (actor.fromName) {
         return t("versions.actor.restore.name", { name: actor.fromName });
       }
+      if (actor.fromAutosaveAt && !Number.isNaN(Date.parse(actor.fromAutosaveAt))) {
+        return t("versions.actor.restore.autosave", {
+          time: formatDateTime(actor.fromAutosaveAt, language, {
+            now: new Date(version.createdAt),
+          }),
+        });
+      }
       return t("versions.actor.restore.plain");
     case "original":
       return t("versions.actor.original");
@@ -172,6 +179,21 @@ export function versionActorLabel(
 }
 
 /** Subtitle line under a row's title: who made it + time (for numbered/web items) or who alone. */
+export function versionRowMetaParts(
+  version: ItemVersion,
+  list: ItemVersionList,
+  language: Language,
+  t: Translate,
+  now = new Date(),
+): { actor: string; time: string } {
+  const actor = versionActorLabel(version, list.versions.length, language, t);
+  const time =
+    !list.numbered && list.storeKind === "document"
+      ? ""
+      : versionMoment(version.createdAt, language, "time", t, now);
+  return { actor, time };
+}
+
 export function versionRowMeta(
   version: ItemVersion,
   list: ItemVersionList,
@@ -179,9 +201,7 @@ export function versionRowMeta(
   t: Translate,
   now = new Date(),
 ): string {
-  const actor = versionActorLabel(version, list.versions.length, language, t);
-  if (!list.numbered && list.storeKind === "document") return actor;
-  const time = versionMoment(version.createdAt, language, "time", t, now);
+  const { actor, time } = versionRowMetaParts(version, list, language, t, now);
   return time ? `${actor} · ${time}` : actor;
 }
 

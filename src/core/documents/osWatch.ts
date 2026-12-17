@@ -35,6 +35,28 @@ let recentRespawns: number[] = [];
 let workerStartedAt: number | null = null;
 let workerStartRecorded = false;
 let respawnTimer: ReturnType<typeof setTimeout> | undefined;
+/** Each watch worker asked to close, until it has exited. */
+const closingWorkers = new Set<Promise<void>>();
+/** A named pipe each watch worker reads after closing, in tests: a close stuck in the OS. */
+let closeStall: string | null = null;
+
+/**
+ * Test-only: each watch worker started from now on, once closed, blocks reading the named pipe at
+ * `path` until something is written to it, as a close waiting on `fseventsd` does (#4407). Null
+ * stops it for the workers started after.
+ */
+export function stallWatchWorkerClose(path: string | null): void {
+  closeStall = path;
+}
+
+/**
+ * The watch workers asked to close that are still running, ended when every one has exited; null
+ * when none is. On macOS a worker's close can wait on `fseventsd` for as long as it is busy, and the
+ * process can't exit before it (#4407).
+ */
+export function watchWorkersClosing(): Promise<void> | null {
+  return closingWorkers.size > 0 ? Promise.all(closingWorkers).then(() => undefined) : null;
+}
 
 export function formatWatchWorkerExit(error: unknown, watchedCount: number): string {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
@@ -76,6 +98,9 @@ function retireIdleWatchWorker(): void {
   sharedWorker = null;
   workerStartedAt = null;
   workerStartRecorded = false;
+  const exited = new Promise<void>((done) => worker.once("exit", () => done()));
+  closingWorkers.add(exited);
+  void exited.then(() => closingWorkers.delete(exited));
   closeWorkerThread(worker);
 }
 
@@ -146,7 +171,10 @@ function startSharedWorker(recordRestart: boolean): Worker {
     workerStartRecorded = false;
   }
   workerStartedAt = now;
-  const worker = startWatchWorker({ name: "incarnamind-watch" });
+  const worker = startWatchWorker({
+    name: "incarnamind-watch",
+    ...(closeStall && { workerData: { closeStall } }),
+  });
   worker.on("message", (message: WatchWorkerMessage) => {
     const sub = workerSubs.get(message.id);
     if (!sub) return;

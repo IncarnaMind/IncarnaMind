@@ -260,6 +260,21 @@ export interface FilesBridge {
   restartForPermission(): void;
   /** Calls `listener` with the guide's state, now and when it changes; null when there is none. Returns how to stop. */
   onPermissionGuide(listener: (state: PermissionGuideState | null) => void): () => void;
+  /** Calls `listener` with the update's card, now and when it changes; null when none shows. Returns how to stop. */
+  onUpdateOffer(listener: (offer: UpdateOffer | null) => void): () => void;
+  /** The card's Restart: quits as quitting does and installs `version`, the one the card shows, if it is still the one ready. */
+  restartToUpdate(version: string): void;
+  /** The card's Download: opens the new version's page in the browser. */
+  openUpdatePage(): void;
+}
+
+/**
+ * A new version (#1042): "ready" has downloaded and installs on Restart or quit; "download" is out,
+ * for a copy that can't install it itself (an unsigned macOS build, the Linux .deb).
+ */
+export interface UpdateOffer {
+  kind: "ready" | "download";
+  version: string;
 }
 
 /** The command the application menu asks the window to run (see src/main/menu.ts). */
@@ -365,6 +380,12 @@ export const FILES_CHANNELS = {
   permissionGuideWanted: "app:permissionGuideWanted",
   /** From the main process: the guide's state (`PermissionGuideState`), or null. */
   permissionGuide: "app:permissionGuide",
+  /** From the main process: the update's card (`UpdateOffer`), or null. */
+  updateOffer: "app:updateOffer",
+  /** From the page: what the update's card is now; the main process answers on `updateOffer`. */
+  updateOfferWanted: "app:updateOfferWanted",
+  updateRestart: "app:updateRestart",
+  updateDownload: "app:updateDownload",
   /** From the main process: prepare or accept an immediate agent write in a mounted Note editor (#3839). */
   openNoteWriteRequest: "app:openNoteWriteRequest",
   /** From the page: answer to `openNoteWriteRequest` (#3839). */

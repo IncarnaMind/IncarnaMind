@@ -16,14 +16,13 @@
  *
  * Events come in bursts (an editor saving, a download being written), and
  * name a path without saying what happened to it. Each path is reported once
- * it has settled: no event for `settleMs`, and its size and modified time the
- * same at two checks `settleMs` apart, so a file still being written is read
- * once it is complete. What changed is for the caller to work out.
+ * it has settled (`./settle`), so a file still being written is read once it
+ * is complete. What changed is for the caller to work out.
  */
-import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { isInside } from "./files";
 import { createResilientOsWatch } from "./osWatchRetry";
+import { createSettler } from "./settle";
 import { type ScheduledSweepTask, type SweepMode, sharedSweepScheduler } from "./sweepScheduler";
 import {
   diffTreeSnapshots,
@@ -47,6 +46,8 @@ export interface FolderWatcher {
   close(): void;
   /** Requests a coalesced safety-net check for changes the OS watcher may have missed (#4407). */
   checkNow?(): void;
+  /** Whether a change at `path` waits to be reported, as a file still being written. */
+  waiting?(path: string): boolean;
 }
 
 export type FolderFailureKind = "list" | "watch";
@@ -69,16 +70,6 @@ export type WatchFolder = (
   options?: WatchOptions,
 ) => FolderWatcher;
 
-/** A path's size, modified time and type, or "gone": what must stay the same for it to have settled. */
-async function signatureOf(path: string): Promise<string> {
-  try {
-    const info = await lstat(path);
-    return `${info.isDirectory() ? "d" : "f"}:${info.size}:${info.mtimeMs}`;
-  } catch {
-    return "gone";
-  }
-}
-
 /**
  * How long after a watch starts its folder is reported as changed once, whatever was heard. macOS
  * can drop the change to a file written just before a watch began (the folder had been read
@@ -95,11 +86,6 @@ const START_LOOK_MS = 2000;
 export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFolder {
   const minSweepMs = Math.max(150, settleMs * 4);
   return (root, listener, options = {}) => {
-    interface Pending {
-      timer?: ReturnType<typeof setTimeout>;
-      signature?: string;
-    }
-    const pending = new Map<string, Pending>();
     let closed = false;
     let startLook: ReturnType<typeof setTimeout> | undefined;
     let snapshot: TreeSnapshot | null = null;
@@ -112,44 +98,21 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
     const unreadableDirPaths = new Set<string>();
     const recursive = options.recursive ?? true;
 
-    const schedule = (path: string, entry: Pending) => {
-      entry.timer = setTimeout(() => void settle(path, entry), settleMs);
-      entry.timer.unref?.();
-    };
-
-    const touched = (path: string, initialSignature?: string) => {
-      if (closed) return;
-      sawActivity = true;
-      sharedSweepScheduler.notifyActivity();
-      if (sweeping) touchedDuringSweep.add(path);
-      const entry = pending.get(path);
-      if (entry) {
-        clearTimeout(entry.timer);
-        entry.signature = undefined;
-        schedule(path, entry);
-      } else {
-        const created: Pending =
-          initialSignature !== undefined ? { signature: initialSignature } : {};
-        pending.set(path, created);
-        schedule(path, created);
-      }
-    };
-
-    const settle = async (path: string, entry: Pending) => {
-      const signature = await signatureOf(path);
-      if (closed || pending.get(path) !== entry) return;
-      if (entry.signature !== signature) {
-        entry.signature = signature;
-        schedule(path, entry);
-        return;
-      }
-      pending.delete(path);
+    const settler = createSettler(settleMs, (path, signature) => {
       if (sweeping) touchedDuringSweep.add(path);
       if (snapshot) {
         if (signature === "gone") snapshot.files.delete(path);
         else if (signature.startsWith("f:")) snapshot.files.set(path, signature);
       }
       listener.onChange([path]);
+    });
+
+    const touched = (path: string, initialSignature?: string) => {
+      if (closed) return;
+      sawActivity = true;
+      sharedSweepScheduler.notifyActivity();
+      if (sweeping) touchedDuringSweep.add(path);
+      settler.touched(path, initialSignature);
     };
 
     const reportUnreadable = (dirs: readonly UnreadableDir[]) => {
@@ -258,7 +221,7 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
       const insideSkipped = (path: string) => skipPaths.some((dir) => isInside(dir, path));
       const changed = diffTreeSnapshots(snapshot.files, scanned.snapshot.files, skipPaths);
       for (const [path, signature] of scanned.snapshot.files) {
-        if (!touchedDuringSweep.has(path) && !pending.has(path)) {
+        if (!touchedDuringSweep.has(path) && !settler.waiting(path)) {
           snapshot.files.set(path, signature);
         }
       }
@@ -267,7 +230,7 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
           !scanned.snapshot.files.has(path) &&
           !insideSkipped(path) &&
           !touchedDuringSweep.has(path) &&
-          !pending.has(path)
+          !settler.waiting(path)
         ) {
           snapshot.files.delete(path);
         }
@@ -277,7 +240,9 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
       for (const dir of [...snapshot.dirs.keys()]) {
         if (!scanned.snapshot.dirs.has(dir) && !insideSkipped(dir)) snapshot.dirs.delete(dir);
       }
-      const toTouch = changed.filter((path) => !touchedDuringSweep.has(path) && !pending.has(path));
+      const toTouch = changed.filter(
+        (path) => !touchedDuringSweep.has(path) && !settler.waiting(path),
+      );
       for (const path of toTouch) touched(path, scanned.snapshot.files.get(path) ?? "gone");
       if (recoveredDirs.length > 0) listener.onChange(recoveredDirs);
       return { changed: toTouch.length > 0 || recoveredDirs.length > 0 };
@@ -299,8 +264,7 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
       sharedSweepScheduler.remove(sweepTask);
       clearTimeout(startLook);
       osWatch.close();
-      for (const entry of pending.values()) clearTimeout(entry.timer);
-      pending.clear();
+      settler.close();
     };
 
     osWatch.arm();
@@ -312,6 +276,7 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
 
     return {
       close: stop,
+      waiting: (path) => settler.waiting(path),
       checkNow() {
         if (closed) return;
         sharedSweepScheduler.requestCheckNow();

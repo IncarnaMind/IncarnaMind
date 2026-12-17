@@ -21,6 +21,7 @@ import {
   type MenuCommand,
   type OpenNoteWriteRequest,
   SERVED_CHANNEL,
+  type UpdateOffer,
 } from "../shared/bridge";
 import type { CanvasFrameNews } from "../shared/canvases";
 import {
@@ -183,6 +184,13 @@ const files: FilesBridge = {
     send(FILES_CHANNELS.permissionGuideWanted);
     return stop;
   },
+  onUpdateOffer: (listener) => {
+    const stop = listen<UpdateOffer | null>(FILES_CHANNELS.updateOffer, listener);
+    send(FILES_CHANNELS.updateOfferWanted);
+    return stop;
+  },
+  restartToUpdate: (version) => send(FILES_CHANNELS.updateRestart, version),
+  openUpdatePage: () => send(FILES_CHANNELS.updateDownload),
 };
 
 // The hidden window that draws a cited page (#133) shows the viewer's views, which need the core,
