@@ -1,6 +1,7 @@
 import type { messages as english } from "../en/share";
 
 export const messages = {
+  "share.card.chart": "图表来源：{source}",
   "share.card.checked": "截至 {date}",
   "share.card.close": "关闭",
   "share.card.label": "引用 {number}：{source}",

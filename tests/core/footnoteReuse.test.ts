@@ -24,7 +24,14 @@ import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { checkWellFormed, footnotesOf, part, unzip } from "../helpers/docx";
+import {
+  checkWellFormed,
+  crossReferences,
+  footnotesOf,
+  part,
+  shownMarks,
+  unzip,
+} from "../helpers/docx";
 import { connectToMind } from "../helpers/mindClient";
 import { readMind, writeMind } from "../helpers/minds";
 import { fakePrinter } from "../helpers/printer";
@@ -33,61 +40,6 @@ import { fakePrinter } from "../helpers/printer";
  * One footnote for a source and place in a Word export, and a cross-reference to it from every
  * later Citation of it (#1552), through the core and through the writer.
  */
-
-const NOTEREF = /NOTEREF (_Ref\d+) \\f \\h /g;
-
-function crossReferences(document: string) {
-  const bookmarks = [
-    ...document.matchAll(
-      /<w:bookmarkStart w:id="(\d+)" w:name="([^"]+)"\/>(<w:r><w:rPr><w:rStyle w:val="[^"]*"\/><\/w:rPr><w:footnoteReference w:id="(\d+)"\/><\/w:r>)<w:bookmarkEnd w:id="\1"\/>/g,
-    ),
-  ].map((found) => ({ id: found[1], name: found[2], note: Number(found[4]) }));
-  const results = [
-    ...document.matchAll(
-      /NOTEREF (_Ref\d+) \\f \\h <\/w:instrText><\/w:r><w:r><w:fldChar w:fldCharType="separate"\/><\/w:r><w:r><w:rPr><w:rStyle w:val="FootnoteReference"\/><\/w:rPr><w:t>(\d+)<\/w:t><\/w:r><w:r><w:fldChar w:fldCharType="end"\/><\/w:r>/g,
-    ),
-  ].map((found) => ({ name: found[1], shows: Number(found[2]) }));
-  return {
-    bookmarks,
-    results,
-    referenced: [...document.matchAll(NOTEREF)].map((found) => found[1]),
-    marks: [...document.matchAll(/<w:footnoteReference w:id="(\d+)"\/>/g)].map((found) =>
-      Number(found[1]),
-    ),
-    begins: [...document.matchAll(/w:fldCharType="begin"/g)].length,
-    ends: [...document.matchAll(/w:fldCharType="end"/g)].length,
-  };
-}
-
-/**
- * What the reader sees at every Citation mark in the text, in order: the note it points at, and
- * the number it shows, whether it is the note's own mark or a cross-reference to it.
- */
-function shownMarks(
-  document: string,
-): { mark: "reference" | "noteref"; note: number; shows: number }[] {
-  const bookmarks = new Map(
-    crossReferences(document).bookmarks.map((each) => [each.name, each.note]),
-  );
-  const marks: { mark: "reference" | "noteref"; note: number; shows: number }[] = [];
-  const pattern =
-    /<w:footnoteReference w:id="(\d+)"\/>|NOTEREF (_Ref\d+) \\f \\h <\/w:instrText><\/w:r><w:r><w:fldChar w:fldCharType="separate"\/><\/w:r><w:r><w:rPr><w:rStyle w:val="FootnoteReference"\/><\/w:rPr><w:t>(\d+)<\/w:t><\/w:r>/g;
-  const numbers = new Map<number, number>();
-  for (const found of document.matchAll(pattern)) {
-    if (found[1] !== undefined) {
-      const note = Number(found[1]);
-      if (!numbers.has(note)) numbers.set(note, numbers.size + 1);
-      marks.push({ mark: "reference", note, shows: numbers.get(note) ?? 0 });
-    } else {
-      marks.push({
-        mark: "noteref",
-        note: bookmarks.get(found[2] as string) ?? -1,
-        shows: Number(found[3]),
-      });
-    }
-  }
-  return marks;
-}
 
 describe("a Word export of a Mind that cites a source again", () => {
   /** The source and place a Citation names, its Document's name and the words quoted. */

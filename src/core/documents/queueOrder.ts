@@ -44,6 +44,22 @@ export function jobStateOf(
   return "idle";
 }
 
+/** Whether a Document's job is on a worker and not waiting its turn in the scan lane. */
+export function isReading(
+  running: Iterable<{
+    readonly job: WorkerJob;
+    readonly cancelled: boolean;
+    readonly lane: string;
+  }>,
+  documentId: string,
+): boolean {
+  for (const run of running) {
+    const its = run.job.task === "process" && run.job.documentId === documentId;
+    if (its && !run.cancelled && run.lane !== "waiting") return true;
+  }
+  return false;
+}
+
 /** Inserts a waiting scan ahead of those that already read their first pages. */
 export function insertScanWaiting(
   scansWaiting: { job: ProcessingJob; stopping: boolean; headRead: boolean }[],
