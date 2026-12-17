@@ -30,6 +30,8 @@ interface Book {
   lines: string[];
   /** A quote with a worked-out value, as the file holds it, with a wrong value, and its row. */
   quote: { filled: string; stored: string; wrong: string; place: string };
+  /** A quote made only of worked-out values: the file holds nothing there. */
+  workedOnly?: string;
 }
 
 const BOOKS: Book[] = [
@@ -44,6 +46,7 @@ const BOOKS: Book[] = [
       wrong: "Fares\t1250\t750\t2001",
       place: "row 4",
     },
+    workedOnly: "125\t75\t200",
   },
   {
     name: "openpyxl 计划.xlsx",
@@ -56,6 +59,7 @@ const BOOKS: Book[] = [
       wrong: "净额\t1125\t675\t1900",
       place: "row 6",
     },
+    workedOnly: "1125\t675\t1800",
   },
   {
     // Excel's own file, its totals' results gone.
@@ -131,14 +135,19 @@ describe("formulas with no saved result read as worked out", { timeout: 180_000 
         await agent.callTool({
           name: "cite",
           arguments: {
-            citations: [book.quote.filled, book.quote.stored, book.quote.wrong].map((quote) => ({
+            citations: [
+              book.quote.filled,
+              book.quote.stored,
+              book.quote.wrong,
+              ...(book.workedOnly ? [book.workedOnly] : []),
+            ].map((quote) => ({
               passageId: passage?.passageId,
               quote,
             })),
           },
         }),
       );
-      const [withValues, asStored, wrong] = citations;
+      const [withValues, asStored, wrong, workedOnly] = citations;
       expect(asStored?.cite, book.name).not.toBeNull();
       expect(withValues?.cite, book.name).not.toBeNull();
       expect(withValues?.location, book.name).toBe(asStored?.location);
@@ -147,6 +156,7 @@ describe("formulas with no saved result read as worked out", { timeout: 180_000 
         book.quote.stored.replace(/\s+/g, " "),
       );
       expect(wrong?.cite, book.name).toBeNull();
+      if (book.workedOnly) expect(workedOnly?.cite, book.name).toBeNull();
     }
 
     // A row quoted as it reads where a formula couldn't be worked out is found too.

@@ -8,6 +8,7 @@
 import { parseCellRef, type UnitText } from "../../shared/units";
 import { gridUnits, type Sheet } from "../documents/formats/grid";
 import { formatNumber } from "../documents/formats/numbers";
+import { errorCodeOf } from "../errors";
 import { cellIndex, workbookModel } from "./model";
 import { placeKey, recalculate, WorkbookEngine } from "./recalculate";
 import { type Scalar, toText } from "./values";
@@ -34,7 +35,48 @@ export async function putWorkedValues(
   readAll: () => Promise<{ sheets: Sheet[] }>,
   ms = WORKED_MS,
 ): Promise<void> {
-  if (!units.some((unit) => unsavedIn(unit))) return;
+  if (!units.some((unit) => unsavedRefs(unit).length > 0)) return;
+  let worked: Worked[];
+  try {
+    worked = await workOut(units, hidden, readAll, ms);
+  } catch (error) {
+    // The workbook's text is read already: a value that can't be worked out shows as none (#3963).
+    console.warn("workbook: formula values couldn't be worked out", {
+      name: error instanceof Error ? error.name : typeof error,
+      code: errorCodeOf(error),
+    });
+    for (const unit of units) {
+      const unsaved = unsavedRefs(unit);
+      if (unit.label && unsaved.length > 0) unit.label.notWorked = unsaved;
+    }
+    return;
+  }
+  for (const { ref, unit, text, from } of worked) {
+    const label = unit.label;
+    if (!label) continue;
+    if (text === undefined) {
+      label.notWorked = [...(label.notWorked ?? []), ref];
+      continue;
+    }
+    label.worked = { ...label.worked, [ref]: text };
+    if (from.length > 0) label.workedFrom = { ...label.workedFrom, [ref]: from };
+  }
+}
+
+interface Worked {
+  ref: string;
+  unit: UnitText;
+  /** The value as its cell shows it; undefined when it couldn't be worked out. */
+  text?: string;
+  from: string[];
+}
+
+async function workOut(
+  units: UnitText[],
+  hidden: readonly string[],
+  readAll: () => Promise<{ sheets: Sheet[] }>,
+  ms: number,
+): Promise<Worked[]> {
   const hiddenUnits =
     hidden.length === 0
       ? []
@@ -43,7 +85,7 @@ export async function putWorkedValues(
           true,
         );
   const model = workbookModel("", "", [...units, ...hiddenUnits]);
-  if (!model) return;
+  if (!model) return [];
   const hiddenNames = new Set(hidden.map((name) => name.toUpperCase()));
   const targets: { key: number; ref: string; unit: UnitText }[] = [];
   for (const unit of units) {
@@ -55,7 +97,7 @@ export async function putWorkedValues(
       if (cell?.unsaved) targets.push({ key: placeKey(sheet, cell.row, cell.column), ref, unit });
     }
   }
-  if (targets.length === 0) return;
+  if (targets.length === 0) return [];
   const engine = new WorkbookEngine(model);
   const run = await recalculate(
     engine,
@@ -66,54 +108,51 @@ export async function putWorkedValues(
       return null;
     throw error;
   });
-  const readsHidden = hiddenReader(engine, hiddenNames);
-  for (const { key, ref, unit } of targets) {
-    const label = unit.label;
-    if (!label) continue;
+  const readsHidden = hiddenReads(engine, run?.order ?? [], hiddenNames);
+  return targets.map(({ key, ref, unit }) => {
     const result = run?.results.get(key);
-    const cell = engine.cellAt(key);
-    if (!result || result.worked === undefined || result.problem?.kind !== "no-saved-value") {
-      label.notWorked = [...(label.notWorked ?? []), ref];
-      continue;
-    }
-    label.worked = {
-      ...label.worked,
-      [ref]: workedText(result.worked, cell?.format, model.date1904),
-    };
-    const from = readsHidden(key);
-    if (from.length > 0) label.workedFrom = { ...label.workedFrom, [ref]: from };
-  }
+    if (!result || result.worked === undefined || result.problem?.kind !== "no-saved-value")
+      return { ref, unit, from: [] };
+    const text = workedText(result.worked, engine.cellAt(key)?.format, model.date1904);
+    return { ref, unit, text, from: [...(readsHidden.get(key) ?? [])] };
+  });
 }
 
-/** The hidden sheets a formula cell reads, itself or through the formulas it reads. */
-function hiddenReader(engine: WorkbookEngine, hidden: ReadonlySet<string>) {
-  const known = new Map<number, Set<string>>();
-  const of = (key: number, seen: Set<number>): Set<string> => {
-    const found = known.get(key);
-    if (found) return found;
-    const names = new Set<string>();
-    if (seen.has(key)) return names;
-    seen.add(key);
+/**
+ * The hidden sheets each formula cell in `order` reads, itself or through the formulas it reads.
+ * `order` has precedents first, so one pass suffices and a long chain needs no deep stack.
+ */
+function hiddenReads(
+  engine: WorkbookEngine,
+  order: readonly number[],
+  hidden: ReadonlySet<string>,
+): Map<number, ReadonlySet<string>> {
+  const reads = new Map<number, ReadonlySet<string>>();
+  if (hidden.size === 0) return reads;
+  const none: ReadonlySet<string> = new Set();
+  for (const key of order) {
+    let names: Set<string> | undefined;
+    const add = (name: string) => {
+      names ??= new Set();
+      names.add(name);
+    };
     for (const read of engine.analysis(key).reads) {
       const sheet = engine.sheetNamed(read.sheet);
-      if (sheet && hidden.has(sheet.name.toUpperCase())) names.add(sheet.name);
+      if (sheet && hidden.has(sheet.name.toUpperCase())) add(sheet.name);
       for (const precedent of engine.formulaCellsIn(read))
-        for (const name of of(precedent, seen)) names.add(name);
+        for (const name of reads.get(precedent) ?? none) add(name);
     }
-    known.set(key, names);
-    return names;
-  };
-  return (key: number): string[] => (hidden.size === 0 ? [] : [...of(key, new Set())]);
+    reads.set(key, names ?? none);
+  }
+  return reads;
 }
 
-/** Whether a Unit holds a formula the file saved no result for: one with nothing shown or saved. */
-function unsavedIn(unit: UnitText): boolean {
-  const { formulas, saved } = unit.label ?? {};
-  if (!formulas) return false;
+/** The formulas a Unit holds that the file saved no result for: nothing shown or saved. */
+function unsavedRefs(unit: UnitText): string[] {
+  const { formulas, saved, rows = [], column: first = 0 } = unit.label ?? {};
+  if (!formulas) return [];
   const lines = unit.text.split("\n");
-  const rows = unit.label?.rows ?? [];
-  const first = unit.label?.column ?? 0;
-  return Object.keys(formulas).some((ref) => {
+  return Object.keys(formulas).filter((ref) => {
     if (saved?.[ref] !== undefined) return false;
     const at = parseCellRef(ref);
     const line = at ? lines[rows.indexOf(at.row)] : undefined;

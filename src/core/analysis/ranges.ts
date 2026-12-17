@@ -1,5 +1,6 @@
 import type { AnalysisCell } from "../../shared/analysis";
 import { cellNumber, columnName, parseCellRef, type UnitText } from "../../shared/units";
+import { isWorkbookTextFigure } from "../../shared/workbookTable";
 import { MAX_CELLS, MAX_ROWS } from "../documents/formats/grid";
 import { readNumbers } from "./columnNumbers";
 
@@ -158,21 +159,60 @@ const isWhole = (bounds: RangeBounds) =>
   bounds.firstColumn === WHOLE.firstColumn &&
   bounds.lastColumn === null;
 
-const filled = (row: readonly AnalysisCell[] | undefined) =>
-  (row ?? []).filter((cell) => cell !== null && cell !== "").length;
+const filledIn = (row: readonly AnalysisCell[] | undefined) =>
+  (row ?? []).flatMap((cell, column) => (cell === null || cell === "" ? [] : [{ cell, column }]));
+
+const YEAR = /^(?:19|20)\d\d$/;
+const yearOf = (cell: AnalysisCell): number | null =>
+  (typeof cell === "number" || typeof cell === "string") && YEAR.test(String(cell).trim())
+    ? Number(String(cell).trim())
+    : null;
+const isFigure = (cell: AnalysisCell) =>
+  typeof cell === "number" || (typeof cell === "string" && isWorkbookTextFigure(cell));
+
+/** Two or more headings: words, or words and years in order ("Region, 2024, 2025"). */
+function readsAsHeadings(row: readonly AnalysisCell[] | undefined): boolean {
+  const cells = filledIn(row);
+  const years = cells.map(({ cell }) => yearOf(cell)).filter((year) => year !== null);
+  return (
+    cells.length >= 2 &&
+    cells.every(({ cell }) => yearOf(cell) !== null || !isFigure(cell)) &&
+    years.length !== 1 &&
+    years.every((year, at) => at === 0 || year > (years[at - 1] ?? year))
+  );
+}
 
 /**
- * How many rows open a sheet as its titles: each holds one cell, as a title merged across the
- * sheet does, above a row of two or more. A sheet of one column has none (#3963).
+ * How many rows open a whole sheet as its titles: each one cell of words in the first column the
+ * sheet uses, over a row that reads as headings with figures under them. Where that isn't clear,
+ * none: an odd heading can be seen, a row taken for a title is lost (#3963).
  */
 function titleRows(
   rows: ReadonlyMap<number, readonly AnalysisCell[]>,
   numbers: readonly number[],
 ): number {
-  const filledAt = (index: number) => filled(rows.get(numbers[index] ?? 0));
+  const at = (index: number) => rows.get(numbers[index] ?? 0);
+  const firstColumn = numbers.reduce(
+    (least, row) => Math.min(least, filledIn(rows.get(row))[0]?.column ?? least),
+    Number.POSITIVE_INFINITY,
+  );
   let count = 0;
-  while (count < numbers.length - 1 && filledAt(count) === 1) count++;
-  return filledAt(count) >= 2 ? count : 0;
+  for (; count < numbers.length - 1; count++) {
+    const cells = filledIn(at(count));
+    const only = cells.length === 1 ? cells[0] : undefined;
+    if (!only || only.column !== firstColumn || isFigure(only.cell) || yearOf(only.cell) !== null)
+      break;
+  }
+  const headings = at(count);
+  if (count === 0 || !readsAsHeadings(headings)) return 0;
+  const headed = new Set(filledIn(headings).map(({ column }) => column));
+  headed.delete(firstColumn);
+  const figuresUnder = numbers
+    .slice(count + 1)
+    .some((row) =>
+      filledIn(rows.get(row)).some(({ cell, column }) => headed.has(column) && isFigure(cell)),
+    );
+  return figuresUnder ? count : 0;
 }
 
 /**

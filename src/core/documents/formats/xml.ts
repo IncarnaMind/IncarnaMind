@@ -198,11 +198,13 @@ export function textOf(node: XmlNode): string {
  * Reads the elements with these names (any prefix) out of XML that arrives in
  * chunks, one complete element at a time, parsed: for parts too large to
  * parse whole, such as a sheet's rows. What comes between them is skipped,
- * and they mustn't nest in each other. Stop early by breaking out of the loop.
+ * and they mustn't nest in each other. Stop early by breaking out of the loop. A part that ends
+ * inside one of them throws, unless `lastMayBeCut`: then that element is left out.
  */
 export async function* streamElements(
   chunks: AsyncIterable<string>,
   names: readonly string[],
+  lastMayBeCut = false,
 ): AsyncGenerator<XmlElement> {
   const open = new RegExp(`<(?:[\\w.-]+:)?(?:${names.join("|")})(?=[\\s/>])`, "g");
   let buffer = "";
@@ -239,6 +241,7 @@ export async function* streamElements(
     }
     buffer = buffer.slice(consumed);
   }
+  if (lastMayBeCut) return;
   open.lastIndex = 0;
   // A part that ends inside an element asked for lost the rest of it (#3963).
   const unclosed = open.exec(buffer);

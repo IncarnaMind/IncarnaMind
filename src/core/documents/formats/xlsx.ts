@@ -178,7 +178,8 @@ export async function readWorkbook(
   const sharedPart = partOfType(rels, "/sharedStrings", "xl/sharedStrings.xml");
   if (zip.has(sharedPart)) {
     const chunks = zip.textChunks(sharedPart, MAX_STREAMED_BYTES);
-    for await (const si of streamElements(chunks, ["si"])) {
+    // A string table cut short loses only its last string; every sheet is still read (#3963).
+    for await (const si of streamElements(chunks, ["si"], true)) {
       if (looks) {
         const runs = stringRuns(si, looks);
         if (runs) sharedRuns.set(shared.length, runs);
