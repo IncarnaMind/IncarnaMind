@@ -438,7 +438,6 @@ function Sheets({
               className="viewer-sheet-tab"
               data-hidden={each.hidden}
               title={each.hidden ? t("viewer.sheet.hidden") : undefined}
-              aria-description={each.hidden ? t("viewer.sheet.hidden") : undefined}
               style={
                 each.layout?.tabColor
                   ? ({ "--sheet-tab-color": each.layout.tabColor } as CSSProperties)

@@ -28,8 +28,16 @@ async function screenshot(window: Page, name: string): Promise<void> {
 }
 
 const WORDS = {
-  en: { row: "Read hidden sheets too", panel: "Read with its hidden sheets" },
-  "zh-CN": { row: "同时读取隐藏工作表", panel: "已连同隐藏工作表一起读取" },
+  en: {
+    row: "Read hidden sheets too",
+    panel: "Read with its hidden sheets",
+    tab: "Hidden in the workbook",
+  },
+  "zh-CN": {
+    row: "同时读取隐藏工作表",
+    panel: "已连同隐藏工作表一起读取",
+    tab: "在工作簿中已隐藏",
+  },
 } as const;
 
 let dataDir: string;
@@ -131,6 +139,7 @@ for (const language of ["en", "zh-CN"] as const) {
       }
       for (const name of ["Q3 raw", "Q4 raw"]) {
         await expect(tabs.filter({ hasText: name })).toHaveAttribute("data-hidden", "true");
+        await expect(tabs.filter({ hasText: name })).toHaveAccessibleDescription(words.tab);
       }
       await screenshot(window, `viewer-${language}-${width}`);
     }
