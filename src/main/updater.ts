@@ -169,11 +169,13 @@ export function startAutoUpdates(
     return loading;
   };
 
+  const automatic = async () => (await core.getPrivacySettings()).automaticUpdateChecks;
   const check = async () => {
     if (restarting || installing || quittingToInstall) return;
     const { language } = await core.getSettings();
     const updater = await load();
-    if (!updater) return;
+    // Switched off, or a restart begun, while the settings and the updater loaded.
+    if (!updater || restarting || !(await automatic())) return;
     const { autoUpdater, installable } = updater;
     const preparing = process.platform === "darwin" && installable ? nativePreparation() : null;
     let fetched: { version: string; language: Language } | undefined;
@@ -184,7 +186,9 @@ export function startAutoUpdates(
     try {
       // Null when the updater is inactive, e.g. on Linux outside an AppImage and a .deb.
       const result = await autoUpdater.checkForUpdates();
-      if (!result?.isUpdateAvailable) return;
+      // Nothing downloads once the User switched checks off or pressed Restart meanwhile: Restart
+      // installs the version its card named.
+      if (!result?.isUpdateAvailable || restarting || !(await automatic())) return;
       const { version } = result.updateInfo;
       if (!installable) {
         offer({ kind: "download", version });
@@ -213,18 +217,24 @@ export function startAutoUpdates(
     }
   };
 
+  /** No check starts while it runs; Keep open or a failed install lets the next press work. */
   const restart = async () => {
     const update = downloaded;
+    // `downloaded` is cleared while a download runs, so Restart never meets one.
     if (!update || restarting) return;
-    const updater = await loading;
-    if (!updater) return;
     restarting = true;
-    const { autoUpdater } = updater;
+    let quitting = false;
     try {
-      await restartToInstall(
+      const updater = await loading;
+      if (!updater) return;
+      const { autoUpdater } = updater;
+      quitting = await restartToInstall(
         {
           quitAndInstall() {
-            const onError = (error: unknown) => failed(error, update.language, true);
+            const onError = (error: unknown) => {
+              restarting = false;
+              failed(error, update.language, true);
+            };
             try {
               prepare(update.version, true);
               if (process.platform !== "darwin") beginInstall(true);
@@ -232,7 +242,7 @@ export function startAutoUpdates(
               autoUpdater.quitAndInstall();
             } catch (error) {
               autoUpdater.removeListener("error", onError);
-              failed(error, update.language, true);
+              onError(error);
             }
           },
         },
@@ -240,13 +250,13 @@ export function startAutoUpdates(
         app,
       );
     } finally {
-      restarting = false;
+      if (!quitting) restarting = false;
     }
   };
 
   const checks = scheduleUpdateChecks({
     check,
-    enabled: async () => (await core.getPrivacySettings()).automaticUpdateChecks,
+    enabled: automatic,
     // Offline, rate-limited, or no release yet: the next turn tries again.
     failed: (error) => console.warn("The update check failed:", error),
     ...(setup.clock && { clock: setup.clock }),

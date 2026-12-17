@@ -6,7 +6,7 @@
 import { EventEmitter } from "node:events";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { app } from "electron";
+import { app, autoUpdater as nativeUpdater } from "electron";
 import type { Updater, UpdateSource } from "./updater";
 
 export function testUpdateSource(spec: string, dataDir: string): UpdateSource {
@@ -17,6 +17,9 @@ export function testUpdateSource(spec: string, dataDir: string): UpdateSource {
     checkForUpdates: async () => ({ isUpdateAvailable: true, updateInfo: { version } }),
     downloadUpdate: async () => {
       events.emit("update-downloaded", { version });
+      // On macOS a signed copy also waits for Squirrel.Mac's own download (`nativePreparation`).
+      if (process.platform === "darwin")
+        queueMicrotask(() => nativeUpdater.emit("update-downloaded"));
       return [];
     },
     quitAndInstall() {
