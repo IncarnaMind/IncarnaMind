@@ -300,8 +300,11 @@ export function removeRejectedElement(opts: {
   const { parent, index, child, blocks, attribute, staged, narrowed, items } = opts;
   let kept = false;
   if (opts.outcome === "reject" && attribute.kind === "insert") {
+    // A cell added to the User's table keeps their words only with its column (`keepTypedColumns`).
+    const inRow = parent instanceof Y.XmlElement && parent.nodeName === "tableRow";
     const keeps =
-      keepsTyped(attribute, opts.addOnly, [child]) && opts.revisedIds(attribute.request).size === 0;
+      (inRow ? opts.kept.has(child) : keepsTyped(attribute, opts.addOnly, [child])) &&
+      opts.revisedIds(attribute.request).size === 0;
     const ranges = staged ?? (keeps ? REJECTED : undefined);
     if (ranges)
       kept = pruneStagedElement(child, ranges, opts.wanted, opts.readRef, narrowed, items);
