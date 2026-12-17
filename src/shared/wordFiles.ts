@@ -6,6 +6,7 @@
  * in the nodes' attributes, as `textOrigins` is (ADR-0003). Shared by the
  * core, the editor and the tests.
  */
+
 import * as Y from "yjs";
 import {
   FOOTNOTE_NODE,
@@ -26,6 +27,7 @@ import {
 } from "../core/api";
 import { countingMarksOf, keyedMarkOf } from "./markKeys";
 import { targetHash } from "./proposals";
+import { isRecord } from "./record";
 
 /** Atoms that show nothing: they only keep their place in the text. */
 export const INVISIBLE_WORD_ATOMS: ReadonlySet<WordAtomKind> = new Set([
@@ -73,9 +75,6 @@ const KINDS: ReadonlySet<string> = new Set<WordAtomKind>([
 ]);
 
 const PARAGRAPH_KEY = /^p[0-9a-z]{1,16}$/;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 

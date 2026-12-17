@@ -9,9 +9,10 @@
 import type { TextRecognizer } from "../core";
 import {
   createChannelTextRecognizer,
+  type TextRecognizerRequest,
   type TextRecognizerResponse,
 } from "../core/documents/scan/channel";
-import { type EngineProcess, startEngineProcess } from "./engineProcess";
+import { type EngineProcess, startEngineChannel } from "./engineProcess";
 import scanReaderProcessPath from "./scanReaderProcess?modulePath";
 
 export const TEXT_RECOGNITION_PROCESS: EngineProcess = {
@@ -33,14 +34,10 @@ export function createUtilityProcessTextRecognizer(
   const args = options.fake
     ? ["--fake", ...(options.fake.script ? [options.fake.script] : [])]
     : [];
-  return createChannelTextRecognizer(() => {
-    const child = startEngineProcess(TEXT_RECOGNITION_PROCESS, args);
-    return {
-      send: (request) => child.postMessage(request),
-      onResponse: (listener) =>
-        child.on("message", (response: TextRecognizerResponse) => listener(response)),
-      onExit: (listener) => child.on("exit", (code) => listener(code)),
-      stop: () => child.kill(),
-    };
-  });
+  return createChannelTextRecognizer(() =>
+    startEngineChannel<TextRecognizerRequest, TextRecognizerResponse>(
+      TEXT_RECOGNITION_PROCESS,
+      args,
+    ),
+  );
 }

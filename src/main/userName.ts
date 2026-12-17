@@ -1,10 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { userInfo } from "node:os";
 import type { Logger } from "../core/adapters";
+import { messageOf } from "../shared/errorMessage";
 
 let known: string | null = null;
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * The User's full name as macOS keeps it for their account ("Priya Raman"),

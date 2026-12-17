@@ -380,7 +380,7 @@ import {
   wordsPrint,
 } from "./readParts";
 import { createReadManyPassages, readStartingRef } from "./readPassageIds";
-import { referencesBeside } from "./referencesBeside";
+import { directLookups, referencesBeside } from "./referencesBeside";
 import {
   AgentRefusedError,
   MAX_PATH_CHARS,
@@ -6424,8 +6424,7 @@ export function createAgentAccess(
       ids: partials.map((each) => each.id),
     };
   };
-  const asks = (part: Pick<DrawnPart, "references">) =>
-    part.references ? `\n${t("agents.check.references")}` : "";
+  const refs = directLookups(deps, deps.checkRuns.direct, () => t("agents.check.references"));
   /** A draw of a check IncarnaMind started, as `check_mind_yourself` gives it (#3946). */
   const drawnTask = (mind: Mind, part: DrawnPart, notRead: string | null): AgentCheckTask => ({
     mindId: mind.id,
@@ -6436,7 +6435,7 @@ export function createAgentAccess(
     ...(part.references && { references: part.references }),
     ...(part.passages !== undefined && { passages: part.passages }),
     left: part.left,
-    how: withSheetNotes(part.how ?? RULES_GIVEN, part.sheetsNext, part.sheetNotes) + asks(part),
+    how: withSheetNotes(part.how ?? RULES_GIVEN, part.sheetsNext, part.sheetNotes) + refs.ask(part),
     ...(part.sheets && part.sheets.length > 0 && { sheets: part.sheets }),
     ...(part.sheetsNext !== undefined && { sheetsNext: part.sheetsNext }),
     ...(notRead !== null && { notRead }),
@@ -7893,9 +7892,9 @@ export function createAgentAccess(
       while (eligible.length > 0) {
         const pageOf = (
           count: number,
-          useSheets: string[] | undefined,
-          sheetsNext: number | undefined,
-          sheetNotes: readonly string[],
+          useSheets?: string[],
+          sheetsNext?: number,
+          sheetNotes: readonly string[] = [],
           how = rules.how,
         ) => {
           const list = eligible.slice(0, count);
@@ -8010,10 +8009,11 @@ export function createAgentAccess(
         check.givenAt.set(task, nextInOrder());
         check.ended = false;
         lastDirectTaskByMind.set(mind.id, task);
+        const asks = refs.beside(check, mind, task, sheets, fitWhile, pageOf(shownCount), handedOn);
         return {
           kind: "page",
           result: packDirectSheets(shown, (useSheets, sheetsNext, sheetNotes) =>
-            handedOn(pageOf(shownCount, useSheets, sheetsNext, sheetNotes)),
+            handedOn(refs.withAsked(pageOf(shownCount, useSheets, sheetsNext, sheetNotes), asks)),
           ),
           count: shownCount,
           ...(rules.sent && { sent: rules.sent }),
@@ -15198,7 +15198,7 @@ export function createAgentAccess(
               reportHookError("citationsMade", mind.id, pairing, error);
             }
           }
-          if (share) deps.answerReferences?.(mind.id, share, task, input.references);
+          refs.answer(share, directKey(pairing.id, mind.id), mind.id, task, input.references);
           const {
             marked,
             unconfirmed,

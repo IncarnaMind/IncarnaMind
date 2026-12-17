@@ -6,6 +6,7 @@
  * tells the model so in a call's result, and the window holds them back, by
  * this one measure.
  */
+
 import * as Y from "yjs";
 import {
   type AnswerToolCall,
@@ -28,6 +29,7 @@ import {
   removesOnlyAsked,
   widerThanAsked,
 } from "./proposals";
+import { isRecord } from "./record";
 import {
   changedText,
   sentenceChanges,
@@ -45,9 +47,6 @@ interface Run {
   insert: string;
   attributes: Record<string, unknown>;
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 function runsOf(text: Y.XmlText): Run[] {
   const delta: unknown = text.toDelta();

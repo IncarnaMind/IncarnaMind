@@ -9,9 +9,11 @@
  * The User signs in in their browser, which comes back to a one-off loopback
  * redirect on 127.0.0.1 (../oauth), and the SDK exchanges the code.
  */
+
 import type { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import type { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { messageOf } from "../../shared/errorMessage";
 import type { Browser } from "../adapters";
 import type {
   ConnectorError,
@@ -189,8 +191,6 @@ function unreachable(error: unknown): boolean {
   }
   return error instanceof TypeError && /fetch failed/i.test(error.message);
 }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Why connecting to a remote server failed, in terms the User can act on. */
 export function remoteError(

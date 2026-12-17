@@ -7,8 +7,10 @@
  * named only by a Markdown heading line its rule proves.
  * A cell no heading names keeps no name: no name is ever one the table doesn't give.
  */
+
 import { readFigures } from "../../shared/figures";
 import { memoized } from "../../shared/memo";
+import { isRecord } from "../../shared/record";
 import type { UnitText } from "../../shared/units";
 import { documentTables } from "../analysis/documentTables";
 import { sheetsOf, shownSheetRows } from "../analysis/ranges";
@@ -283,9 +285,6 @@ function inText(quote: string, said: readonly Word[], unit: UnitText): QuoteCell
     ];
   });
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * A stored Citation's cells, read tolerantly: a list of two or more cells within the caps, each

@@ -5,14 +5,19 @@ interface Fork {
   path: string;
   args: string[];
   env: NodeJS.ProcessEnv | undefined;
+  serviceName: string | undefined;
 }
 
 const forks: Fork[] = vi.hoisted(() => []);
 
 vi.mock("electron", () => ({
   utilityProcess: {
-    fork: (path: string, args: string[], options: { env?: NodeJS.ProcessEnv }) => {
-      forks.push({ path, args, env: options.env });
+    fork: (
+      path: string,
+      args: string[],
+      options: { env?: NodeJS.ProcessEnv; serviceName?: string },
+    ) => {
+      forks.push({ path, args, env: options.env, serviceName: options.serviceName });
       return { postMessage: () => undefined, on: () => undefined, kill: () => undefined };
     },
   },
@@ -88,6 +93,20 @@ describe("engine processes", () => {
     expect(forks[0]?.env?.ORT_DISABLE_TELEMETRY).toBe("1");
     expect(forks[0]?.env?.INCARNAMIND_ENGINE_TEST).toBe("kept");
   });
+});
+
+it("keeps each process name and its fake-model arguments", () => {
+  forks.length = 0;
+  void createUtilityProcessEmbedder({ fake: true }).load(files);
+  void createUtilityProcessCrossEncoder({ fake: true }).load(files);
+  void createUtilityProcessTextRecognizer({ fake: { script: "fake.json" } }).load(files);
+  void createUtilityProcessTranscriber({ fake: {} }).load(files);
+  expect(forks.map(({ serviceName, args }) => ({ serviceName, args }))).toEqual([
+    { serviceName: "IncarnaMind embedding", args: ["--fake"] },
+    { serviceName: "IncarnaMind reranking", args: ["--fake"] },
+    { serviceName: "IncarnaMind text recognition", args: ["--fake", "fake.json"] },
+    { serviceName: "IncarnaMind transcription", args: ["--fake", "--fake-options={}"] },
+  ]);
 });
 
 describe("engineEnvironment", () => {

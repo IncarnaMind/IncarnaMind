@@ -410,9 +410,11 @@ child.on("error", (error) => {
 });
 child.on("close", (code, signal) => {
   logWire({ kind: "proc.close", code: code ?? null, signal: signal ?? null });
-  if (signal) {
-    process.kill(process.pid, signal);
-    return;
-  }
-  process.exit(code ?? 1);
+  // Exiting drops what a slow reader hasn't taken yet: a pipe holds 64 KB, a model catalog is 900.
+  process.stdout.write("", () => {
+    process.stderr.write("", () => {
+      if (signal) process.kill(process.pid, signal);
+      else process.exit(code ?? 1);
+    });
+  });
 });

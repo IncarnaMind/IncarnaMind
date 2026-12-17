@@ -22,6 +22,7 @@
  * Breadcrumbs that can carry the User's content (console output, clicks and
  * keypresses, requests) are dropped.
  */
+
 import type {
   Breadcrumb,
   ErrorEvent,
@@ -33,6 +34,7 @@ import type {
 } from "@sentry/electron/main";
 import { redactMessage } from "../core/redact";
 import { escapeRegExp } from "../shared/escaping";
+import { isRecord } from "../shared/record";
 
 export { MAX_MESSAGE_LENGTH, REDACTED } from "../core/redact";
 export const PATH = "[path]";
@@ -131,9 +133,6 @@ function knownFolders(paths: ScrubPaths): RegExp | null {
   const alternatives = [...variants].sort((a, b) => b.length - a.length).map(escapeRegExp);
   return new RegExp(`(?:${alternatives.join("|")})${PATH_REST}`, "giu");
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Copies only the keys whose values aren't undefined. */
 function defined<T extends object>(value: T): T {
