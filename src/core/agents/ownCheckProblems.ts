@@ -1,4 +1,4 @@
-import type { OwnAiFailure } from "../adapters";
+import type { OwnAiFailure, OwnAiRunner } from "../adapters";
 import type { NoteTurnProblem, OwnAiCheckEnd, OwnAiCheckProblem } from "../api";
 import type { CheckRefusalCause, RunCall } from "./askedChecks";
 
@@ -22,6 +22,7 @@ export const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   outside: "outside",
   unreadable: "unreadable",
   service: "service",
+  offline: "offline",
   update: "failed",
   "bad-config": "bad-config",
   "tools-unavailable": "tools-unavailable",
@@ -34,6 +35,13 @@ export const PROBLEM_OF: Record<OwnAiFailure, OwnAiCheckProblem> = {
   "too-much": "too-much",
   "too-long": "failed",
 };
+
+/** The failures that name no cause of their own: offline, the lost connection is the likely one. */
+const UNNAMED: ReadonlySet<OwnAiFailure> = new Set<OwnAiFailure>(["service", "stalled", "other"]);
+
+/** Whether a run that failed so is told as a lost connection: the computer has none as it ends. */
+export const lostConnection = (failure: OwnAiFailure, runner: OwnAiRunner | undefined) =>
+  failure === "offline" || (UNNAMED.has(failure) && runner?.online?.() === false);
 
 /** Whether a call of a Note's Check brought marks back, or found nothing left to check. */
 export const checkCameBack = (call: RunCall): boolean =>
@@ -58,6 +66,7 @@ export function toCheckProblem(problem: NoteTurnProblem | null | undefined): Own
     case "unreachable":
     case "no-marks":
     case "newer-version":
+    case "offline":
       return problem;
     default:
       return "failed";
@@ -74,6 +83,8 @@ export interface OwnCheckOutcomeState {
   sharedStillHeld: boolean;
   judgedAll: boolean;
   failed: OwnAiFailure | null;
+  /** The computer had no network connection as the run failed. */
+  offline: boolean;
   anyRefused: boolean;
   refusedProblem: CheckRefusalCause | null;
   unkept: number;
@@ -95,7 +106,10 @@ export function resolveOwnCheckOutcome(
     return { outcome: "landed", problem: null, ...(state.unkept > 0 && { unkept: state.unkept }) };
   }
   if (state.outOfTime) return { outcome: "failed", problem: PROBLEM_OF.timeout, ...marked };
-  if (state.failed) return { outcome: "failed", problem: PROBLEM_OF[state.failed], ...marked };
+  if (state.failed) {
+    const problem = state.offline ? "offline" : PROBLEM_OF[state.failed];
+    return { outcome: "failed", problem, ...marked };
+  }
   if (state.landed && state.anyRefused) {
     return {
       outcome: "failed",
