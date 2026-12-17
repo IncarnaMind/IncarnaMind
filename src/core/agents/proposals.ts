@@ -91,7 +91,6 @@ import {
   unescapeOpening,
 } from "../edits/prompt";
 import { codeFence, PICTURE_IN_NOTE } from "../exports/markdown";
-import type { EarlierNotes } from "../meetings/earlierNotes";
 import type { MindContent } from "../mindContent";
 import { createChanges, refusalOf, type WriteReport, type Wrote } from "../proposals/apply";
 import {
@@ -115,7 +114,6 @@ import {
 } from "../proposals/write";
 import { addedColumnLook, movedTableRow, withNeighbourColwidth } from "../tableDimensions";
 import { CITATION_TOKEN } from "./citations";
-import type { MeetingUsers } from "./meetingNotesGuard";
 import * as meetingUsers from "./meetingNotesGuard";
 import { HOLDING_PICTURES, holdPictures } from "./pictures";
 import { hasOwnProposals, matchesOwnProposal, type OwnProposals } from "./reviseProposal";
@@ -212,7 +210,7 @@ export interface NamedNote {
   /** Headings and tables in Note order, each in the named read's own form (#4033). */
   outline: readonly NamedOutlineItem[];
   /** What writing meeting notes again may replace, as `NamedOptions.users` gave it (#4319). */
-  earlier?: EarlierNotes | undefined;
+  earlier?: meetingUsers.MeetingUsers["earlier"];
 }
 
 /** How the agent reads what isn't words. */
@@ -249,7 +247,7 @@ export interface NamedOptions {
    * text mark, which the User's typing never carries. A title line is never marked: the one a Note
    * is made with from its name carries no mark, whoever named it.
    */
-  users?: MeetingUsers;
+  users?: meetingUsers.MeetingUsers;
   /**
    * The requests of this run whose changes apply in the Note once the request ends, as the window
    * that asked applies them (ADR-0034): read with their words in and what they add named in its
