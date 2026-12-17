@@ -846,6 +846,8 @@ export function readRecord(sources: RecordSources): {
     if (walledReason && sources.reach != null) {
       says = sources.t("agents.check.reasonKeptInside");
     }
+    if (shown.state === "not-checked" && shown.reason === "no-text" && evidence)
+      evidence = { ...evidence, quote: null };
     const canShowToCite =
       !staleForReach && toCite !== null && canShowPassage(toCite.passage, gate, staleForReach);
     const toCiteOutcome = toCite !== null ? gate.checkCitation(toCite.passage) : null;

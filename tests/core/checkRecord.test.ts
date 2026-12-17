@@ -2126,6 +2126,49 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     await agent.close();
   });
 
+  // protects=a sentence Not checked because its page has no text shows no quote in the record, as its card shows none, while the Document and page stay (#4346); fails_when=the record prints the quote the card hides
+  test("shows no quote for a sentence whose page has no text, as its card does", async () => {
+    const setup = await setUp();
+    const { client, tides, localModel } = setup;
+    const sentence = "Spring tides come at new moon.";
+    const mark = checked(tides, sentence, "not-checked", localModel, {
+      reason: "no-text",
+      evidence: {
+        passageId: "passage-1",
+        documentId: tides.id,
+        documentName: "Tides",
+        contentHash: tides.contentHash,
+        pageFrom: 1,
+        pageTo: 1,
+        location: null,
+        quote: QUOTE,
+        check: "cant-check",
+        checkReason: "no-text",
+      },
+    });
+    writeMind(client, [
+      paragraph(randomUUID(), text(sentence, { type: "claimCheck", attrs: mark })),
+    ]);
+    await client.settled();
+    const record = readRecord({
+      fragment: client.blocks,
+      language: "en",
+      documents: await setup.core.listDocuments(),
+      kept: [],
+      folderId: setup.folderId,
+      title: "",
+      t: translatorFor("en"),
+      model: () => null,
+      readQuote: (attrs) => attrs.quote ?? null,
+      personId: null,
+      reach: null,
+    });
+    expect(record.sentences[0]).toMatchObject({
+      result: "notChecked",
+      evidence: { name: "Tides", quote: null },
+    });
+  });
+
   // protects=every Passage (primary and further Passages) in a check record is gated by reach and walling so a reader never sees a Passage they could not open in the app (#3973); fails_when=moreEvidence leaks a Passage outside reach or inside a walled Folder.
   test("never includes a further Passage outside reach or inside a walled Folder", async () => {
     const setup = await setUp();
