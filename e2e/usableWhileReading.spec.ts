@@ -89,7 +89,7 @@ for (const language of ["en", "zh-CN"] as const) {
       }),
     );
     await writeOwnAiCheckConfig(scenarioDir, {
-      truth: [{ match: sentence, verdict: "unsupported" }],
+      truth: [{ match: sentence, verdict: "not found" }],
     });
     const { app, window } = await launchApp(dataDir, {
       scans: script,
