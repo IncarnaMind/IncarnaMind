@@ -62,7 +62,7 @@ import type { CheckRow } from "../../shared/noteHealth";
 import { summarizeNoteRead } from "../../shared/noteRead";
 import { noteWriterOf, recordNoteWriter } from "../../shared/noteWriter";
 import { plainText } from "../../shared/plainText";
-import { diffStateVectors } from "../../shared/proposalRollback";
+import { recordStaging } from "../../shared/proposalRollback";
 import {
   addsOnly,
   aiUseOfAccepted,
@@ -13550,8 +13550,7 @@ export function createAgentAccess(
           const requestOwn = hears?.own ?? ownPending;
           const before = countedBy(blocks, requestOwn);
           const isStage = mode === "editor-stage";
-          const beforeStageVector =
-            isStage && blocks.doc ? Y.decodeStateVector(Y.encodeStateVector(blocks.doc)) : null;
+          const staging = isStage ? recordStaging(blocks.doc) : null;
           const proposed = proposeNamed(blocks, note, placed, {
             ...proposeBase,
             made: revise.outsideAgentMade(
@@ -13572,13 +13571,7 @@ export function createAgentAccess(
           });
           const kinds = changeKinds(blocks, mine);
           const isAccept = mode === "core-accept";
-          const stagedRanges =
-            beforeStageVector && blocks.doc
-              ? diffStateVectors(
-                  beforeStageVector,
-                  Y.decodeStateVector(Y.encodeStateVector(blocks.doc)),
-                )
-              : null;
+          const stagedRanges = staging?.();
           const summary = isAccept || isStage ? summarizeProposalChanges(blocks, mine) : null;
           const resolved = isAccept
             ? revise.acceptCoreProposals(blocks, mine, request, pairing.name, deps.now(), summary)
@@ -13702,13 +13695,7 @@ export function createAgentAccess(
                 firstBlockId: null,
               };
               const rollbackStaged = (blocks: Y.XmlFragment) =>
-                resolveProposals(
-                  blocks,
-                  mine,
-                  "reject",
-                  undefined,
-                  staged.stagedRanges ?? undefined,
-                );
+                resolveProposals(blocks, mine, "reject", undefined, staged.stagedRanges);
               let editorOutcome: Awaited<ReturnType<OpenNoteEditor["acceptInEditor"]>>;
               try {
                 const acceptPromise = deps.openNoteEditor.acceptInEditor(

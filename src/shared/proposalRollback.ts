@@ -21,6 +21,17 @@ import {
 
 export { diffStateVectors, isStagedItem, resolveProposalText, type StagedClockRanges };
 
+/**
+ * Starts recording a staged write to `doc`: what it returns, called after the write, gives the
+ * clock ranges the write made, which its rollback removes (`resolveProposals`).
+ */
+export function recordStaging(doc: Y.Doc | null): () => StagedClockRanges | undefined {
+  if (!doc) return () => undefined;
+  const vectorOf = () => Y.decodeStateVector(Y.encodeStateVector(doc));
+  const before = vectorOf();
+  return () => diffStateVectors(before, vectorOf());
+}
+
 const LIST_ITEMS: ReadonlySet<string> = new Set(["listItem", "taskItem"]);
 
 const CONTAINER_ELEMENTS: ReadonlySet<string> = new Set([
@@ -92,11 +103,11 @@ function keepCell(cell: Y.XmlElement): void {
 }
 
 /**
- * Before a staged writing that added columns to the User's table is rolled back: a column stays
- * where the User typed in any of its cells, the new rows' included, empty around their words;
- * otherwise it goes from the new rows too, which stay when the User typed in them. Every row then
- * keeps the same width. The cells that stay go in `kept`; returns what the rest of the decision
- * takes out of the table, which the columns that stay are not.
+ * Before a staged writing that added columns or rows to the User's table is rolled back: when the
+ * User typed in any cell it added, every column it added there stays, empty but for their words,
+ * so no row that stays loses a cell and the table keeps its shape however its cells are merged;
+ * otherwise all it added goes. The cells that stay go in `kept`; returns what the rest of the
+ * decision takes out of the table, which those columns are not.
  */
 export function keepTypedColumns(
   table: Y.XmlElement,
@@ -111,36 +122,27 @@ export function keepTypedColumns(
     const ref = readAttribute(part.getAttribute(PROPOSAL_ATTRIBUTE));
     return ref?.kind === "insert" && wanted(ref) ? ref : null;
   };
-  const elements = (parent: Y.XmlElement) =>
-    parent.toArray().filter((child): child is Y.XmlElement => child instanceof Y.XmlElement);
-  const rows = elements(table).map((row) => ({ row, cells: elements(row) }));
-  const columns = new Map<string, { place: number; width: number }>();
-  for (const { row, cells } of rows) {
-    if (added(row)) continue;
-    cells.forEach((cell, place) => {
-      const id = added(cell)?.id;
-      if (id && !columns.has(id)) columns.set(id, { place, width: cells.length });
-    });
-  }
-  const decided = [...columns].map(([id, { place, width }]) => {
-    const down = rows.flatMap(({ row, cells }) => {
-      const cell = cells[place];
-      const others = !cells.some((each) => added(each)?.id === id);
-      return cell && cells.length === width && (added(cell)?.id === id || others)
-        ? [{ row, cell, own: added(cell)?.id === id }]
-        : [];
-    });
-    const stays = down.some(({ cell }) => hasUserContent(cell, ranges));
-    return { id, place, down, stays };
-  });
-  for (const { down, stays } of decided.sort((a, b) => b.place - a.place)) {
-    for (const { row, cell, own } of down) {
-      if (stays && own) kept.add(cell);
-      else if (!stays && !own && added(row)) row.delete(row.toArray().indexOf(cell), 1);
+  const writings = new Map<string, { columns: Y.XmlElement[]; typed: boolean }>();
+  for (const row of table.toArray()) {
+    if (!(row instanceof Y.XmlElement)) continue;
+    const newRow = added(row);
+    for (const cell of row.toArray()) {
+      if (!(cell instanceof Y.XmlElement)) continue;
+      const ref = newRow ?? added(cell);
+      if (!ref) continue;
+      const writing = writings.get(ref.request) ?? { columns: [], typed: false };
+      if (!newRow) writing.columns.push(cell);
+      writing.typed ||= hasUserContent(cell, ranges);
+      writings.set(ref.request, writing);
     }
   }
-  const staying = new Set(decided.flatMap(({ id, stays }) => (stays ? [id] : [])));
-  return (ref) => wanted(ref) && !staying.has(ref.id);
+  const staying = new Set<string>();
+  for (const [request, { columns, typed }] of writings) {
+    if (!typed) continue;
+    staying.add(request);
+    for (const cell of columns) kept.add(cell);
+  }
+  return (ref) => wanted(ref) && !staying.has(ref.request);
 }
 
 function pruneStagedTable(
