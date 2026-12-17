@@ -735,6 +735,8 @@ export function namedNote(
   const own = words.yours ? options.ownPending : undefined;
   const onceIn = own && hasOwnProposals(own) ? readerOnceIn(blocks, own, words) : null;
   const seen = new Set<string>();
+  // Each paragraph is read on its own: finding it among the Note's every time took a 500-paragraph Note 100 ms (#4392).
+  const textEntries = new Map(textBlocks(blocks).map((each) => [each.element, [each]]));
   const numbering = new Map<Y.XmlElement, HeldIds>();
   const numberedIn = (element: Y.XmlElement) => {
     const table = namedTableOf(element);
@@ -854,7 +856,7 @@ export function namedNote(
     let text = added ? (onceIn?.(blockId) ?? "") : "";
     if (!added) {
       const { from, to } = wholeOf(element, blockId);
-      const read = readSelection(blocks, from, to, null, undefined, true);
+      const read = readSelection(blocks, from, to, null, undefined, true, textEntries.get(element));
       held = read.ok ? null : read.reason === "busy" ? "busy" : "waiting";
       // This run's own change in a paragraph of the Note reads as it will be, or as taken out.
       const changed =
