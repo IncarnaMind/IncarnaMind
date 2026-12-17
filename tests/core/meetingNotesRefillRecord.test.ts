@@ -9,6 +9,7 @@ import type { OwnAiCheckEnd } from "../../src/core/api";
 import { buildAgentShim } from "../helpers/agents";
 import {
   type Agent,
+  acceptAsTheWindow,
   acceptWaiting,
   type MeetingCore,
   noteXml,
@@ -20,6 +21,8 @@ import {
 
 type Note = { markdown: string; version: string };
 type Write = (propose: (changes: unknown[]) => Promise<void>, note: Note) => Promise<void>;
+
+const textOf = (xml: string) => xml.replace(/<[^>]+>/g, "");
 
 const WRITE_NOTES = { kind: "meeting-notes", templateId: null } as const;
 
@@ -103,6 +106,28 @@ describe("what writing the notes again replaces (#4319)", { timeout: 60_000 }, (
     return { core: started.core, mindId: started.meeting.mindId };
   }
 
+  test("notes the window accepted are replaced", async () => {
+    const ai = scriptedAi();
+    const { core, mindId } = await meeting(ai);
+    try {
+      ai.next.push((propose) =>
+        propose([{ paragraph: "¶end+", text: "## Earlier notes\n\n- The venue is booked." }]),
+      );
+      await press(core, mindId, true);
+      await acceptAsTheWindow(core, mindId);
+      expect(await noteXml(core, mindId)).toContain("venue is booked");
+
+      ai.next.push(writeAgain);
+      await press(core, mindId);
+      const after = await noteXml(core, mindId);
+      expect(after).toContain("New notes");
+      expect(after).not.toContain("Earlier notes");
+      expect(after).not.toContain("venue is booked");
+    } finally {
+      core.close();
+    }
+  });
+
   test("notes a Check marked in part are replaced", async () => {
     const ai = scriptedAi();
     const { core, mindId } = await meeting(ai);
@@ -148,7 +173,44 @@ describe("what writing the notes again replaces (#4319)", { timeout: 60_000 }, (
       await press(core, mindId);
       const after = await noteXml(core, mindId);
       expect(after).toContain("New notes");
-      expect(after).toContain("Earlier notes and mine");
+      expect(textOf(after)).toContain("Earlier notes and mine");
+      expect(after).not.toContain("Launch moved to Friday");
+    } finally {
+      core.close();
+    }
+  });
+
+  test("words typed into the notes while the AI still writes them stay when they are written again", async () => {
+    const ai = scriptedAi();
+    const { core, mindId } = await meeting(ai);
+    try {
+      let typed: () => void = () => undefined;
+      const typing = new Promise<void>((resolve) => {
+        typed = resolve;
+      });
+      let proposed: () => void = () => undefined;
+      const written = new Promise<void>((resolve) => {
+        proposed = resolve;
+      });
+      ai.next.push(async (propose) => {
+        await propose([
+          { paragraph: "¶end+", text: "## Earlier notes\n\n- Launch moved to Friday." },
+        ]);
+        proposed();
+        await typing;
+      });
+      const pressed = press(core, mindId, true);
+      await written;
+      await typeInto(core, mindId, "Earlier notes", " and my annotation");
+      typed();
+      await pressed;
+      await acceptAsTheWindow(core, mindId);
+
+      ai.next.push(writeAgain);
+      await press(core, mindId);
+      const after = await noteXml(core, mindId);
+      expect(after).toContain("New notes");
+      expect(textOf(after)).toContain("Earlier notes and my annotation");
       expect(after).not.toContain("Launch moved to Friday");
     } finally {
       core.close();
@@ -174,7 +236,7 @@ describe("what writing the notes again replaces (#4319)", { timeout: 60_000 }, (
       await press(core, mindId);
       const after = await noteXml(core, mindId);
       expect(after).toContain("New notes");
-      expect(after).toContain("First point of the notes. Mine too.");
+      expect(textOf(after)).toContain("First point of the notes. Mine too.");
       expect(after).not.toContain("Second point");
     } finally {
       core.close();

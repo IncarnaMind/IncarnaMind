@@ -157,7 +157,9 @@ export function recordOwnAiTemplateTurn(
 
 /**
  * Reconciles `ownAiTemplates` against the Note's current Yjs `blocks` after any edit, Undo, Redo,
- * Apply, or Discard. Returns updated fill/templateId only when state or templateId changed.
+ * Apply, or Discard. Returns updated fill/templateId only when state or templateId changed. A press
+ * whose changes are gone is kept as undone, never dropped: the window's Accept sets the changes
+ * aside before it writes them accepted, and they come back (#4319).
  */
 export function syncOwnAiTemplateWithBlocks(
   stored: StoredMeetingFill | null,
@@ -173,22 +175,17 @@ export function syncOwnAiTemplateWithBlocks(
     if (entry.state === "held") {
       if (hasPendingRequests(entry, blocks)) {
         next.push(entry);
-      } else if (accepted) {
-        next.push({ ...entry, state: "applied" });
-        dirty = true;
       } else {
-        // Discarded without ever applying: drop silently.
+        next.push({ ...entry, state: accepted ? "applied" : "undone" });
         dirty = true;
       }
       continue;
     }
     if (entry.state === "pending-apply") {
-      if (accepted) {
-        next.push({ ...entry, state: "applied" });
-        dirty = true;
-      } else if (entry.requests.length === 0 || hasPendingRequests(entry, blocks)) {
+      if (!accepted && (entry.requests.length === 0 || hasPendingRequests(entry, blocks))) {
         next.push(entry);
       } else {
+        next.push({ ...entry, state: accepted ? "applied" : "undone" });
         dirty = true;
       }
       continue;

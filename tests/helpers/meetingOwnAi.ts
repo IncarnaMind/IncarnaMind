@@ -5,6 +5,7 @@ import type { CoreAdapters, OwnAiRunner } from "../../src/core/adapters";
 import { createElement } from "../../src/core/answers/blocks";
 import {
   BLOCK_ID_ATTRIBUTE,
+  GENERATED_MARK,
   MIND_CONTENT_FIELD,
   type NoteTurnEvent,
   PROPOSAL_ATTRIBUTE,
@@ -149,6 +150,35 @@ export function acceptWaiting(core: MeetingCore, mindId: string, reading?: strin
   });
 }
 
+/**
+ * The window's Accept of every waiting change, in its two steps: the changes set aside, then the
+ * Note written as accepting them makes it, each step reaching the core on its own.
+ */
+export async function acceptAsTheWindow(core: MeetingCore, mindId: string): Promise<void> {
+  const [snapshot] = await core.readMindContents([mindId]);
+  if (!snapshot) throw new Error("Expected the Note's contents.");
+  const accepted = new Y.Doc();
+  try {
+    Y.applyUpdate(accepted, snapshot.state);
+    decideProposals(accepted.getXmlFragment(MIND_CONTENT_FIELD), () => true, "accept");
+    const written = accepted.getXmlFragment(MIND_CONTENT_FIELD).toArray();
+    await editNote(core, mindId, (blocks) => {
+      decideProposals(blocks, () => true, "reject");
+    });
+    await editNote(core, mindId, (blocks) => {
+      blocks.delete(0, blocks.length);
+      blocks.insert(
+        0,
+        written.flatMap((each) =>
+          each instanceof Y.XmlElement || each instanceof Y.XmlText ? [each.clone()] : [],
+        ),
+      );
+    });
+  } finally {
+    accepted.destroy();
+  }
+}
+
 /** The User types `words` at the end of the first Block that reads `reading`. */
 export function typeInto(
   core: MeetingCore,
@@ -169,6 +199,7 @@ export function typeInto(
     };
     const text = find(blocks);
     if (!text) throw new Error(`No Block reads “${reading}”.`);
-    text.insert(text.length, words);
+    // As the editor types: without the AI's mark of the words before.
+    text.insert(text.length, words, { [GENERATED_MARK]: null });
   });
 }

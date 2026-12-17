@@ -2,7 +2,7 @@ import * as Y from "yjs";
 import type { NodeJSON } from "../../shared/blockJson";
 import { resolveProposals, targetHash } from "../../shared/proposals";
 import { nodeOf } from "../answers/blocks";
-import { BLOCK_ID_ATTRIBUTE, CLAIM_CHECK_MARK, MIND_CONTENT_FIELD } from "../api";
+import { BLOCK_ID_ATTRIBUTE, CLAIM_CHECK_MARK, GENERATED_MARK, MIND_CONTENT_FIELD } from "../api";
 import type { OwnAiTemplateEntry, StoredMeetingFill } from "./ownAiTemplate";
 import { type FillVersion, fillFingerprint } from "./refill";
 
@@ -78,9 +78,29 @@ export const idsOf = (entry: OwnAiTemplateEntry) => [
   ...new Set([...entry.addedIds, ...Object.keys(entry.rewrittenBefore ?? {})]),
 ];
 
+/** Whether the User typed in `element`: words without the AI's mark, typed into it even while it waited. */
+function typedIn(element: Y.XmlElement): boolean {
+  for (const child of element.toArray()) {
+    if (child instanceof Y.XmlElement && typedIn(child)) return true;
+    if (!(child instanceof Y.XmlText)) continue;
+    for (const run of child.toDelta() as {
+      insert: unknown;
+      attributes?: Record<string, unknown>;
+    }[])
+      if (
+        typeof run.insert === "string" &&
+        run.insert.trim() &&
+        run.attributes?.[GENERATED_MARK] == null
+      )
+        return true;
+  }
+  return false;
+}
+
 /**
  * What a press wrote, by Block id, as it lands: its own changes taken as accepted, on a copy, so
- * what the User types before accepting them is never counted as the AI's.
+ * what the User types before accepting them is never counted as the AI's. A Block the User typed in
+ * before the press ended is theirs.
  */
 export function writtenFingerprints(
   ids: readonly string[],
@@ -96,7 +116,7 @@ export function writtenFingerprints(
     const written: [string, string][] = [];
     for (const id of ids) {
       const element = findById(accepted, id);
-      if (element) written.push([id, notesFingerprint(element)]);
+      if (element && !typedIn(element)) written.push([id, notesFingerprint(element)]);
     }
     return Object.fromEntries(written);
   } finally {

@@ -774,7 +774,7 @@ describe("meeting notes protection guard and core-owned template state (#4270)",
     }
   });
 
-  // protects=a held meeting-notes turn leaves writeupTemplateId on the earlier template until applied, drops cleanly on Discard, and moves on Apply (#4270); fails_when=Discard leaves the new template on the control or Apply fails to move it
+  // protects=a held meeting-notes turn leaves writeupTemplateId on the earlier template until applied, stays off the control on Discard, and moves on Apply (#4270); fails_when=Discard leaves the new template on the control or Apply fails to move it
   test("Point 1b: held meeting-notes turn stays on old template on Discard and moves on Apply", () => {
     const doc = new Y.Doc();
     try {
@@ -812,7 +812,7 @@ describe("meeting notes protection guard and core-owned template state (#4270)",
       const afterDiscard = syncOwnAiTemplateWithBlocks(recorded?.fill ?? null, "tpl-a", blocks);
       expect(afterDiscard).not.toBeNull();
       expect(afterDiscard?.templateId).toBeUndefined();
-      expect(afterDiscard?.fill.ownAiTemplates).toBeUndefined();
+      expect(afterDiscard?.fill.ownAiTemplates).toMatchObject([{ state: "undone" }]);
 
       // Applying a held proposal strips PROPOSAL_ATTRIBUTE and moves writeupTemplateId to tpl-b.
       const heldId2 = randomUUID();
