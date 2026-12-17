@@ -126,12 +126,29 @@ export function classifyMeetingBlock(element: Y.XmlElement): "wrote" | "changed"
   return ai > 0 ? null : "wrote";
 }
 
+/** The words read_mind puts before a paragraph that isn't the AI's to replace, and how it tells. */
+export interface MeetingUsers {
+  wrote: string;
+  changed: string;
+  /** Before a Block another request wrote, which writing meeting notes keeps (#4319). */
+  others?: string;
+  allBlocks?: true;
+  /** What writing meeting notes again may replace: every other Block is kept (#4319). */
+  earlier?: EarlierNotes;
+}
+
+export const labelsOf = (users: MeetingUsers | undefined) => [
+  users?.wrote,
+  users?.changed,
+  users?.others,
+];
+
 /**
  * Whose a Block is as a request writing meeting notes reads it (#4319): with the earlier notes
  * known, a Block of theirs is the AI's to replace, and any other is the User's or another
  * request's ("others"), which it keeps.
  */
-export function meetingUsersOf(
+function meetingUsersOf(
   element: Y.XmlElement,
   earlier: EarlierNotes | undefined,
 ): NamedParagraph["users"] {
@@ -139,6 +156,14 @@ export function meetingUsersOf(
   if (earlier(element)) return null;
   return classifyMeetingBlock(element) ?? "others";
 }
+
+/** `NamedParagraph["users"]` for a table, picture, code block, formula or rule on a meeting Note. */
+export const wholeBlockUsers = (
+  element: Y.XmlElement,
+  users: MeetingUsers | undefined,
+  added: boolean,
+): NamedParagraph["users"] =>
+  users?.allBlocks && !added ? meetingUsersOf(element, users.earlier) : null;
 
 /** Whether any of a table's parts holds the User's writing: text, a code block or a figure. */
 const holdsYours = (parts: readonly Y.XmlElement[]): boolean =>
@@ -155,8 +180,8 @@ export function protectedMeetingBlocks(
   blocks: Y.XmlFragment,
   note: NamedNote,
   changes: readonly NamedChange[],
-  earlier?: EarlierNotes,
 ): string[] {
+  const { earlier } = note;
   const seen = new Set<string>();
   const blocked: string[] = [];
   for (const change of changes) {
@@ -252,10 +277,9 @@ export function prepareMeetingWrite(
   note: NamedNote,
   placed: readonly NamedChange[],
   t: (key: MessageKey, params?: MessageParams) => string,
-  earlier?: EarlierNotes,
 ): Record<string, string> | undefined {
   if (!meetingNotes) return undefined;
-  const blocked = protectedMeetingBlocks(blocks, note, placed, earlier);
+  const blocked = protectedMeetingBlocks(blocks, note, placed);
   if (blocked.length > 0) throw meetingProtectedError(t, blocked);
   const taken = tablePartsTaken(blocks, note, placed).find((each) => holdsYours(each.parts));
   if (taken) {

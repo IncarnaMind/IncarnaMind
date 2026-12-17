@@ -115,7 +115,8 @@ import {
 } from "../proposals/write";
 import { addedColumnLook, withNeighbourColwidth } from "../tableDimensions";
 import { CITATION_TOKEN } from "./citations";
-import { blockUsersFor, meetingUsersOf, whoseRun } from "./meetingNotesGuard";
+import type { MeetingUsers } from "./meetingNotesGuard";
+import * as meetingUsers from "./meetingNotesGuard";
 import { HOLDING_PICTURES, holdPictures } from "./pictures";
 import { hasOwnProposals, matchesOwnProposal, type OwnProposals } from "./reviseProposal";
 import {
@@ -210,6 +211,8 @@ export interface NamedNote {
   tables: ReadonlyMap<string, ReadTable>;
   /** Headings and tables in Note order, each in the named read's own form (#4033). */
   outline: readonly NamedOutlineItem[];
+  /** What writing meeting notes again may replace, as `NamedOptions.users` gave it (#4319). */
+  earlier?: EarlierNotes | undefined;
 }
 
 /** How the agent reads what isn't words. */
@@ -246,15 +249,7 @@ export interface NamedOptions {
    * text mark, which the User's typing never carries. A title line is never marked: the one a Note
    * is made with from its name carries no mark, whoever named it.
    */
-  users?: {
-    wrote: string;
-    changed: string;
-    /** Before a Block another request wrote, which writing meeting notes keeps (#4319). */
-    others?: string;
-    allBlocks?: true;
-    /** What writing meeting notes again may replace: every other Block is kept (#4319). */
-    earlier?: EarlierNotes;
-  };
+  users?: MeetingUsers;
   /**
    * The requests of this run whose changes apply in the Note once the request ends, as the window
    * that asked applies them (ADR-0034): read with their words in and what they add named in its
@@ -816,8 +811,7 @@ export function namedNote(
       blockId,
       text: "",
       held: others ? "waiting" : null,
-      users:
-        options.users?.allBlocks && !added ? meetingUsersOf(table, options.users.earlier) : null,
+      users: meetingUsers.wholeBlockUsers(table, options.users, added),
       table: true,
       content: table
         .toArray()
@@ -848,10 +842,7 @@ export function namedNote(
         blockId,
         text: whole,
         held: busy ? "busy" : waits && !taken ? "waiting" : null,
-        users:
-          options.users?.allBlocks && !added
-            ? meetingUsersOf(element, options.users.earlier)
-            : null,
+        users: meetingUsers.wholeBlockUsers(element, options.users, added),
         ...(isVisual ? { visual: true as const } : { whole: true as const }),
         content: wholeBlockContent(element),
         ...(added && { yours: "added" as const }),
@@ -899,7 +890,7 @@ export function namedNote(
       blockId,
       text,
       held,
-      users: blockUsersFor(element, options.users, added, title),
+      users: meetingUsers.blockUsersFor(element, options.users, added, title),
       ...(element.nodeName === "heading" && { heading: true as const }),
       ...(yours && { yours }),
       ...takes,
@@ -944,13 +935,9 @@ export function namedNote(
       ...tabs.map((tab) => `${NOTE_TAB_NODE}\u0000${tab.at}\u0000${tab.text}`),
     ].join("\u0001"),
   );
-  const labels = [
-    words.waiting,
-    words.busy,
-    options.users?.wrote,
-    options.users?.changed,
-    options.users?.others,
-  ].filter((label): label is string => typeof label === "string" && label !== "");
+  const labels = [words.waiting, words.busy, ...meetingUsers.labelsOf(options.users)].filter(
+    (label): label is string => typeof label === "string" && label !== "",
+  );
   const emittedTables = new Set<Y.XmlElement>();
   const shown: { at: number; text: string }[] = [];
   const outlineItems: { at: number; blockId: string; kind: "heading" | "table"; line: string }[] =
@@ -1012,7 +999,7 @@ export function namedNote(
   const outline = outlineItems
     .sort((a, b) => a.at - b.at)
     .map(({ blockId, kind, line: itemLine }) => ({ blockId, kind, line: itemLine }));
-  return { paragraphs, text, version, tables, outline };
+  return { paragraphs, text, version, tables, outline, earlier: options.users?.earlier };
 }
 
 export interface WrittenSummary {
@@ -1187,7 +1174,7 @@ function settledIn(
               ended();
               same = { text: run.insert, look };
             }
-            if (whoseRun(attributes) === "user") users.push(run.insert);
+            if (meetingUsers.whoseRun(attributes) === "user") users.push(run.insert);
           }
           continue;
         }
