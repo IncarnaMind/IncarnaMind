@@ -9,7 +9,6 @@ import {
   groupChangeCards,
   removesWithoutReplacing,
   stackMarginCards,
-  takesOut,
 } from "../../src/renderer/src/editor/changeCards";
 import { MARGIN_CARDS_EDGE, marginCheckEdge } from "../../src/renderer/src/editor/marginMarks";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
@@ -319,14 +318,5 @@ describe("Change Card grouping, description, metadata and margin stacking", () =
     );
     expect(removesWithoutReplacing({ removed: "", added: "new text", block: null })).toBe(false);
     expect(removesWithoutReplacing({ removed: "", added: "", block: "insert" })).toBe(false);
-  });
-
-  test("a card takes the Note's words out when one of its parts removes some or a Block", () => {
-    const part = (removed: string, block: PendingProposal["block"]) =>
-      ({ removed, block }) as PendingProposal;
-    expect(takesOut({ proposals: [part("twice", null)] })).toBe(true);
-    expect(takesOut({ proposals: [part("", "insert"), part("", "delete")] })).toBe(true);
-    expect(takesOut({ proposals: [part("", "insert")] })).toBe(false);
-    expect(takesOut({ proposals: [part(" ", null)] })).toBe(false);
   });
 });

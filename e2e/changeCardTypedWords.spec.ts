@@ -48,7 +48,7 @@ const WORDS = {
   },
   "zh-CN": {
     note: ["潮水一天涨两次。", "港务处每周公布潮汐时间。"],
-    rewrites: ["潮水每天涨落两回。", "每逢周一，港口工作人员发布本周的潮汐时间表。"],
+    rewrites: ["潮水一天涨两回。", "码头职员逢周一贴出下周的涨落表。"],
     added: "小潮出现在上弦月和下弦月的时候，潮差最小。",
     typed: "我自己的笔记。",
   },
@@ -173,15 +173,15 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(bar.getByTestId("change-bar-uncited")).toHaveText(
         translate(language, "proposal.uncited.one"),
       );
-      // "Rewrites most of your text" stands on the cards that rewrite, not on the one that adds.
+      // "Rewrites most of your text" stands only on the card that takes out most of the words it
+      // touches: not on the one that changes one word, nor on the one that adds.
       const cards = window.locator("[data-change-card]");
       await expect(cards).toHaveCount(3);
       await expect(bar.getByTestId("change-bar-held")).toHaveCount(0);
-      for (const at of [0, 2]) {
-        await expect(cards.nth(at).getByTestId("change-bar-held")).toHaveText(
-          translate(language, "proposal.held.mostText"),
-        );
-      }
+      await expect(cards.nth(0).getByTestId("change-bar-held")).toHaveCount(0);
+      await expect(cards.nth(2).getByTestId("change-bar-held")).toHaveText(
+        translate(language, "proposal.held.mostText"),
+      );
       await expect(added).toHaveCSS("text-decoration-line", "none");
       await expect(added.locator(".generated-text").first()).toHaveCSS(
         "text-decoration-line",

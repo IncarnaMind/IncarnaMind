@@ -16,13 +16,13 @@ import { CheckLineIcon, CloseLineIcon, RegenerateSmallIcon } from "../components
 import { regenerateChange, resolveProposalsIn } from "../editWithAi";
 import { useLanguage, useT } from "../i18n";
 import { ChangeCardFollowUp } from "./CardFollowUpRow";
+import { takesOutMost } from "./cardTakesOut";
 import { useCanFollowUpCard, useCardFollowUpState } from "./changeCardFollowUp";
 import {
   type ChangeCardGroup,
   type ChangeCardMeta,
   describeChangeCard,
   removesWithoutReplacing,
-  takesOut,
 } from "./changeCards";
 import { resolveCardsAndAdvance } from "./changeStepper";
 import { editorDoc } from "./proposalReview";
@@ -79,7 +79,7 @@ export function ChangeCardView({
     : { accept: "Ctrl+Enter", reject: "Ctrl+Backspace" };
 
   const heldNote =
-    held === "most-text" && takesOut(card)
+    held === "most-text" && takesOutMost(editor.state.doc, card)
       ? t("proposal.held.mostText")
       : held === "selection" && removesWithoutReplacing(card)
         ? t("proposal.held.selection")

@@ -183,10 +183,6 @@ export function groupChangeCards(
   return groups.map((entry) => entry.group);
 }
 
-/** Whether the card takes out the Note's words or Blocks, replacing them or not. */
-export const takesOut = (group: Pick<ChangeCardGroup, "proposals">): boolean =>
-  group.proposals.some((each) => each.removed.trim() !== "" || each.block === "delete");
-
 /** True only when the card removes text or blocks and puts nothing in their place. */
 export function removesWithoutReplacing(
   group: Pick<ChangeCardGroup, "removed" | "added" | "block">,
