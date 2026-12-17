@@ -193,6 +193,9 @@ export function traceProgram(protocol: Protocol, channel: RequestTraceChannel | 
       const report = object(params.tokenUsage);
       if (report.last) usage(trace, text(params.threadId), report.total ?? report.last);
     }
+    if (protocol === "codex-exec" && method === "turn.completed") {
+      if (Object.keys(object(params.usage)).length > 0) usage(trace, "exec", params.usage);
+    }
     if (!["item/started", "item/completed", "item.started", "item.completed"].includes(method))
       return;
     const item = object(params.item);
