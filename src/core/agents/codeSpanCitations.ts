@@ -6,23 +6,20 @@
  * replies, streamed drafts, and streaming tail trimming.
  */
 
-import { FENCE_LINE, markdownBlockRanges, type TextRange } from "../answers/markdown";
+import { markdownBlockRanges, type TextRange } from "../answers/markdown";
+import { FENCE_LINE } from "../answers/markdownLines";
 import { isIncompleteEscapedTagPrefix } from "./escapedTagPrefix";
 import type { SentenceRef } from "./inlineCitations";
+import { CONTAINER_ONLY, keepLineAsText, restOfLine } from "./tagLineStart";
 
 const MAX_SHORT_TAG_LENGTH = 600;
 const STREAMING_SHORT_PREFIX = /^[ \t]*\d[ \t\d.,，、;；:a-zA-Z_-]*$/;
 const CLOSING_PUNCT = /[.,;:!?)\]。，、；：！？）》】」』]/;
 
-const restOfLine = (source: string, from: number): string => {
-  const nl = source.indexOf("\n", from);
-  const raw = nl === -1 ? source.slice(from) : source.slice(from, nl);
-  return raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-};
-
 /**
  * Removes spacing left behind when a matched tag is stripped, keeping two-space hard line breaks
- * and escaping a following fence opener so stripping a leading tag cannot start a code block.
+ * and escaping a following block marker so stripping a leading tag cannot start a new block
+ * (in a Note write or a deck change, only a fence opener).
  */
 export function stripRemovedTag(
   out: string,
@@ -34,18 +31,14 @@ export function stripRemovedTag(
     after >= source.length ||
     source[after] === "\n" ||
     (source[after] === "\r" && source[after + 1] === "\n");
+  const lineStartIdx = out.lastIndexOf("\n") + 1;
+  const beforeLine = out.slice(lineStartIdx);
+  if (preserveSpacing && !atLineEnd && CONTAINER_ONLY.test(beforeLine)) {
+    const kept = keepLineAsText(source, after);
+    return { out: `${out}${kept.escape}`, next: kept.next };
+  }
   if (preserveSpacing) {
-    const lineStartIdx = out.lastIndexOf("\n") + 1;
-    const beforeLine = out.slice(lineStartIdx);
     const nextChar = source[after];
-    if (/^[ \t]*$/.test(beforeLine)) {
-      const next = nextChar === " " ? after + 1 : after;
-      const escaped =
-        beforeLine.length <= 3 && FENCE_LINE.test(`${beforeLine}${restOfLine(source, next)}`)
-          ? `${out}\\`
-          : out;
-      return { out: escaped, next };
-    }
     const keepHardBreak = atLineEnd && / {2,}$/.test(beforeLine);
     const trimmedOut =
       out[out.length - 1] === " " &&
@@ -225,7 +218,9 @@ export function isIncompleteWrappedTag(
 /** Whether `tail`, from its `[`, may still become a tag; a closing `]` in it is not looked for. */
 export function isIncompleteCitationPrefix(tail: string, options?: { landed?: boolean }): boolean {
   if (tail === "[" || tail === "[:") return tail === "[:" || !options?.landed;
-  if ("[cite:".startsWith(tail) || tail.startsWith("[cite:")) return true;
+  if ("[cite:".startsWith(tail)) return true;
+  // Once the reply is finished, only what could still have been a tag is cut, never words (#4392).
+  if (tail.startsWith("[cite:")) return !options?.landed || isIncompleteEscapedTagPrefix(tail);
   if (tail.startsWith("[:")) {
     return tail.length <= MAX_SHORT_TAG_LENGTH && STREAMING_SHORT_PREFIX.test(tail.slice(2));
   }
