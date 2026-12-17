@@ -1404,4 +1404,190 @@ describe("a change made while the request runs (#3885)", () => {
       bridge.now = null;
     }
   });
+
+  // protects=while a blank Note's first Send is in flight on pairing P, interleaved working events from another Note (or an already-known conversation or another window) on pairing P never switch the active conversation away from the blank Note, and a link failure never wipes the other Note's running conversation (#4113); fails_when=heard() adopts another Note's conversation id or unsent() clears another Note's working state
+  test("interleaved working event from another Note on the same pairing during a blank Send never switches the active conversation (#4113)", async () => {
+    const originalAsk = bridge.askInNote;
+    try {
+      // Note A already has a running conversation (conv-A) on pairing `claude`.
+      tell(
+        event({
+          conversationId: "conv-A",
+          mindId: "mind-A",
+          turnId: "t-A1",
+          pairingId: claude.id,
+          state: "working",
+        }),
+      );
+      // Note B also had an older known conversation (conv-B-old) on the same pairing.
+      tell(
+        event({
+          conversationId: "conv-B-old",
+          mindId: "mind-B",
+          turnId: "t-B-old",
+          pairingId: claude.id,
+          state: "working",
+        }),
+      );
+
+      // User opens Note B on a blank conversation for pairing `claude` and presses Send.
+      useNoteColumns.setState((state) => ({
+        activeByPairing: { ...state.activeByPairing, [claude.id]: null },
+        seeded: { ...state.seeded, [claude.id]: true },
+      }));
+      let resolveBlank!: (value: NoteRequestStart) => void;
+      bridge.askInNote = () =>
+        new Promise<NoteRequestStart>((resolve) => {
+          resolveBlank = resolve;
+        });
+
+      const pendingBlank = askInNote(
+        "mind-B",
+        { words: "Fresh blank question on Note B", quote: "", selection: null },
+        { conversationId: null, pairingId: claude.id },
+      );
+
+      // 1. Interleaved progress from Note A on the same pairing must NOT switch activeByPairing.
+      tell(
+        event({
+          conversationId: "conv-A",
+          mindId: "mind-A",
+          turnId: "t-A1",
+          pairingId: claude.id,
+          state: "working",
+          reply: "Still working on Note A",
+        }),
+      );
+      expect(useNoteColumns.getState().activeByPairing[claude.id]).toBeNull();
+      expect(ask("conv-A")?.reply).toBe("Still working on Note A");
+
+      // 2. Interleaved progress from an already-known conversation on Note B must NOT be adopted.
+      tell(
+        event({
+          conversationId: "conv-B-old",
+          mindId: "mind-B",
+          turnId: "t-B-old",
+          pairingId: claude.id,
+          state: "working",
+          reply: "Old Note B run",
+        }),
+      );
+      expect(useNoteColumns.getState().activeByPairing[claude.id]).toBeNull();
+
+      // 3. Interleaved progress from another window starting a brand-new conversation on Note B must NOT be adopted.
+      tell(
+        event({
+          conversationId: "conv-B-other-win",
+          mindId: "mind-B",
+          turnId: "t-B-other",
+          pairingId: claude.id,
+          state: "working",
+          askedIn: "other-window-client",
+        }),
+      );
+      expect(useNoteColumns.getState().activeByPairing[claude.id]).toBeNull();
+
+      // 4. Note B's own brand-new working event IS adopted immediately.
+      tell(
+        event({
+          conversationId: "conv-B-new",
+          mindId: "mind-B",
+          turnId: "t-B-new",
+          pairingId: claude.id,
+          state: "working",
+        }),
+      );
+      expect(useNoteColumns.getState().activeByPairing[claude.id]).toBe("conv-B-new");
+
+      resolveBlank({
+        kind: "started",
+        pairing: claude,
+        conversationId: "conv-B-new",
+        turnId: "t-B-new",
+      });
+      await pendingBlank;
+      expect(useNoteColumns.getState().activeByPairing[claude.id]).toBe("conv-B-new");
+
+      // 5. A blank Send on Note B that returns { kind: "link" } while Note A is running must neither
+      // switch activeByPairing to conv-A nor wipe conv-A's working state.
+      useNoteColumns.setState((state) => ({
+        activeByPairing: { ...state.activeByPairing, [claude.id]: null },
+      }));
+      let resolveLink!: (value: NoteRequestStart) => void;
+      bridge.askInNote = () =>
+        new Promise<NoteRequestStart>((resolve) => {
+          resolveLink = resolve;
+        });
+      const pendingLink = askInNote(
+        "mind-B",
+        { words: "Another blank Send", quote: "", selection: null },
+        { conversationId: null, pairingId: claude.id },
+      );
+      tell(
+        event({
+          conversationId: "conv-A",
+          mindId: "mind-A",
+          turnId: "t-A1",
+          pairingId: claude.id,
+          state: "working",
+          reply: "Note A keeps running",
+        }),
+      );
+      resolveLink({ kind: "link" });
+      await expect(pendingLink).resolves.toBe("link");
+      expect(useNoteColumns.getState().activeByPairing[claude.id]).toBeNull();
+      expect(ask("conv-A")?.state).toBe("working");
+      expect(ask("conv-A")?.reply).toBe("Note A keeps running");
+
+      // 6. Even when adoptFirstByPairing is on (e.g. a second window opened with zero conversations)
+      // and Note B is closed/not visible, a brand-new conversation started on Note A while Note B's
+      // blank Send is in flight must NOT hijack activeByPairing away from Note B.
+      useNoteColumns.setState((state) => ({
+        activeByPairing: { ...state.activeByPairing, [claude.id]: null },
+        adoptFirstByPairing: { ...state.adoptFirstByPairing, [claude.id]: true },
+        draftByMind: { ...state.draftByMind, "mind-A": "" },
+      }));
+      let resolveAdopt!: (value: NoteRequestStart) => void;
+      bridge.askInNote = () =>
+        new Promise<NoteRequestStart>((resolve) => {
+          resolveAdopt = resolve;
+        });
+      const pendingAdopt = askInNote(
+        "mind-B",
+        { words: "Blank Send with adoptFirst on", quote: "", selection: null },
+        { conversationId: null, pairingId: claude.id },
+      );
+      tell(
+        event({
+          conversationId: "conv-A-fresh",
+          mindId: "mind-A",
+          turnId: "t-A-fresh",
+          pairingId: claude.id,
+          state: "working",
+        }),
+      );
+      expect(useNoteColumns.getState().activeByPairing[claude.id]).toBeNull();
+      tell(
+        event({
+          conversationId: "conv-B-fresh",
+          mindId: "mind-B",
+          turnId: "t-B-fresh",
+          pairingId: claude.id,
+          state: "working",
+        }),
+      );
+      expect(useNoteColumns.getState().activeByPairing[claude.id]).toBe("conv-B-fresh");
+      resolveAdopt({
+        kind: "started",
+        pairing: claude,
+        conversationId: "conv-B-fresh",
+        turnId: "t-B-fresh",
+      });
+      await pendingAdopt;
+      expect(useNoteColumns.getState().activeByPairing[claude.id]).toBe("conv-B-fresh");
+      expect(ask("conv-A-fresh")?.state).toBe("working");
+    } finally {
+      bridge.askInNote = originalAsk;
+    }
+  });
 });
