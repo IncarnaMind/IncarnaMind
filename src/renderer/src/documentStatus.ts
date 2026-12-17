@@ -1,5 +1,6 @@
 import type { Document, DocumentFailureReason, DocumentStatus } from "../../core/api";
 import type { Language } from "../../core/language";
+import { formatLimit } from "../../shared/bytes";
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { unreadPages } from "./scanStatus";
 
@@ -46,7 +47,9 @@ export function documentStatusText(
       reason:
         unread && item.failure
           ? unreadPages(item.failure, t, language, "reason", item.kind)
-          : t(failureMessages[item.failure?.reason ?? "processing-error"]),
+          : item.failure?.limit !== undefined
+            ? t("documents.failure.tooLargeLimit", { limit: formatLimit(item.failure.limit, t) })
+            : t(failureMessages[item.failure?.reason ?? "processing-error"]),
     });
   }
   const percent = Math.floor((item.progress ?? 0) * 100);

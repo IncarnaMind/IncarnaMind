@@ -13,6 +13,7 @@ import { turnQuad } from "./scan/rotation";
 import {
   CJK_EDGE,
   figureColumns,
+  firstRowHoldsValues,
   isDatum,
   isFigure,
   join,
@@ -245,7 +246,8 @@ function cellsOf(row: readonly Fragment[], spans: readonly Span[]): string[] | n
   return cells;
 }
 
-function gridOf(lines: readonly Row[]): { grid: TableGrid; dropped: number } | null {
+/** A table and the rows above it that are text; a null grid when every row is text, none a table's. */
+function gridOf(lines: readonly Row[]): { grid: TableGrid | null; dropped: number } | null {
   const rows = lines.map((line) => line.fragments);
   const hasFigure = (row: readonly Fragment[]) => row.some((fragment) => isFigure(fragment.text));
   // A year names a column more often than it fills one: "2025" over a column of figures.
@@ -317,10 +319,24 @@ function gridOf(lines: readonly Row[]): { grid: TableGrid; dropped: number } | n
     }
     return row.length >= 2 && covered.length >= spans.length - 1;
   };
+  // A table of labels and values has no heading row (#3318): rows of a label and its value, from a
+  // first that holds a year or a date over a column mostly of words, as in a Word file.
+  let valuesFrom = headingLimit;
+  while (valuesFrom > 0) {
+    const cells = cellsOf(rows[valuesFrom - 1] ?? [], spans);
+    if (!cells || cells[0] === "" || cells.slice(1).every((cell) => cell === "")) break;
+    valuesFrom--;
+  }
+  const values =
+    valuesFrom < headingLimit &&
+    firstRowHoldsValues(
+      rows.slice(valuesFrom).map((row) => cellsOf(row, spans) ?? []),
+      1,
+    );
   // The heading rows go up from the row right above the body while each heads columns; a row of
   // the labels' text alone is passed over on the way.
-  let top = headingLimit;
-  let above = headingLimit;
+  let top = values ? valuesFrom : headingLimit;
+  let above = values ? 0 : headingLimit;
   while (above > 0) {
     const row = rows[above - 1] ?? [];
     if (above === headingLimit || headsColumns(above - 1)) top = above - 1;
@@ -352,7 +368,7 @@ function gridOf(lines: readonly Row[]): { grid: TableGrid; dropped: number } | n
     });
   };
   let bottom = top;
-  while (bottom < headingLimit) {
+  while (!values && bottom < headingLimit) {
     const row = rows[bottom] ?? [];
     if (row.some((fragment) => isDatum(fragment.text))) break;
     if (bottom > top) {
@@ -408,7 +424,10 @@ function gridOf(lines: readonly Row[]): { grid: TableGrid; dropped: number } | n
     data.map((row) => row.cells),
     spans.length,
   );
-  if (spans.length < 3 && !numeric.slice(1).some(Boolean)) return null;
+  if (spans.length < 3 && !numeric.slice(1).some(Boolean)) {
+    // Labels and their words are lines, and no row of theirs heads a table below it.
+    return values ? { grid: null, dropped: lines.length } : null;
+  }
   // Words only, most rows have every column: a page of references in columns has gaps.
   const full = data.filter((row) => row.cells.every((text) => text !== "")).length;
   if (!numeric.some(Boolean) && full < data.length * 0.7) return null;
@@ -495,12 +514,13 @@ export function findTables(rows: readonly Row[]): FoundTable[] {
       .slice(at, end)
       .findIndex((row) => row.fragments.some((each) => isDatum(each.text)));
     // Headings in two levels may break the run above its first row (a centred 2025 over Q1 and Q2):
-    // a run that starts with headings may take rows above it, never the table before's.
+    // a run that starts with headings may take rows above it, never the table before's. A table of
+    // labels and values keeps all its rows above the first figure (#3318).
     const lowest = firstBody > 0 ? (found.at(-1)?.last ?? -1) + 1 : at;
-    const first = Math.max(lowest, at + firstBody - MAX_HEADING_ROWS);
+    const first = Math.max(lowest, Math.min(at, at + firstBody - MAX_HEADING_ROWS));
     const made = end - first >= MIN_ROWS ? gridOf(rows.slice(first, end)) : null;
     if (made) {
-      found.push({ first: first + made.dropped, last: end - 1, grid: made.grid });
+      if (made.grid) found.push({ first: first + made.dropped, last: end - 1, grid: made.grid });
       at = end;
     } else {
       at++;
@@ -540,60 +560,4 @@ export function pageTables(rows: readonly Row[]): PageTables {
     before: lines(0, found[0]?.first ?? 0),
     after: lines((found.at(-1)?.last ?? rows.length) + 1, rows.length),
   };
-}
-
-const CONTINUED = /\bcontinued\b|\bcont(?:'|’)?d\b|[(（]续[)）]|续表|接上页/iu;
-const pageNumbersFolded = (line: string) => line.toLowerCase().replace(/\d+/g, "#");
-
-/**
- * Each page's tables, by page number, with a page's first table marked as going on from the last
- * one of the page before (#448): one with as many columns, headed as it is or not at all, with
- * nothing between them but lines more than one page prints (a running header or footer, the
- * register's own title) or a line that says it continues. A caption between them starts a table
- * of its own.
- */
-export function continuedTables(pages: ReadonlyMap<number, PageTables>): Map<number, UnitTable[]> {
-  const pagesWith = (shape: (line: string) => string, lines: (page: PageTables) => string[]) => {
-    const seen = new Map<string, Set<number>>();
-    for (const [page, layout] of pages) {
-      for (const line of lines(layout)) {
-        seen.set(shape(line), (seen.get(shape(line)) ?? new Set()).add(page));
-      }
-    }
-    return (line: string) => (seen.get(shape(line))?.size ?? 0) > 1;
-  };
-  // A line printed as it is on another page is a running one; so is a page's first or last line
-  // printed again with another number (a page's header or footer), but never the line just above
-  // the table, where "Table 4" and "Table 5" differ only by their numbers.
-  const repeated = pagesWith(
-    (line) => line,
-    (page) => [...page.before, ...page.after],
-  );
-  const edges = (page: PageTables) => [
-    ...(page.before.length > 1 ? [page.before[0] ?? ""] : []),
-    ...page.after.slice(-1),
-  ];
-  const renumbered = pagesWith(pageNumbersFolded, edges);
-  const running = (line: string, edge: boolean) =>
-    CONTINUED.test(line) || repeated(line) || (edge && renumbered(line));
-  const tables = new Map<number, UnitTable[]>();
-  for (const [page, layout] of [...pages].sort(([a], [b]) => a - b)) {
-    if (layout.tables.length === 0) continue;
-    const [first, ...rest] = layout.tables;
-    const previous = pages.get(page - 1);
-    const last = previous?.tables.at(-1);
-    const unheaded = first?.headings.every((heading) => heading === "") ?? false;
-    const goesOn =
-      first &&
-      last &&
-      first.headings.length === last.headings.length &&
-      (unheaded || first.headings.join("\t") === last.headings.join("\t")) &&
-      (previous?.after ?? []).every((line, at, after) => running(line, at === after.length - 1)) &&
-      layout.before.every((line, at, before) => running(line, at === 0 && at < before.length - 1));
-    tables.set(page, [
-      ...(first ? [goesOn ? { ...first, continues: true as const } : first] : []),
-      ...rest,
-    ]);
-  }
-  return tables;
 }

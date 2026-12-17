@@ -2,7 +2,7 @@ import { type ReactNode, useState } from "react";
 import type { Document } from "../../../core/api";
 import { commands } from "../commands/registry";
 import { core } from "../core";
-import { canOpenFix, documentFix } from "../documentFix";
+import { canOpenFix, documentFix, fixReason } from "../documentFix";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { ViewerMessage } from "../viewer/ViewerMessage";
@@ -50,7 +50,7 @@ export function DocumentFix({
   const reason =
     convertible && fix.convert
       ? t("skipped.next.convert", { ext: `.${fix.convert}` })
-      : t(fix.reason, fix.params);
+      : fixReason(fix, t);
   const open = () =>
     void commands
       .run("document.openExternally", {

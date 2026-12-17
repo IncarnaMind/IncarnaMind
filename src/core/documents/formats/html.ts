@@ -15,11 +15,11 @@ import {
   readDecoded,
   readText,
 } from "../decode";
-import { ExtractionError } from "./errors";
+import { ExtractionError, tooLargeToOpen } from "./errors";
 import { decodeHtmlEntities } from "./htmlEntities";
 
 /** The most of a page this reads: past it the file is refused, not walked, at every open. */
-const MAX_HTML_BYTES = 64 * 1024 * 1024;
+export const MAX_HTML_BYTES = 64 * 1024 * 1024;
 
 /** Elements whose content is never read as the page's text. */
 const SILENT = new Set(["script", "style", "noscript", "template", "svg", "head"]);
@@ -168,7 +168,7 @@ export function readHtml(
   documentId?: string,
 ): { markdown: string; unsure: boolean; damaged: boolean; encoding: string } {
   if (bytes.byteLength > MAX_HTML_BYTES) {
-    throw new ExtractionError("too-large", "Too large to open (limit 64 MB).");
+    throw tooLargeToOpen(MAX_HTML_BYTES / (1024 * 1024));
   }
   const source = decodeHtml(bytes, textEncoding, documentId);
   if (source === null) {
