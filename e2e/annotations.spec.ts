@@ -549,24 +549,31 @@ test("on a turned page and a page Fit width drew smaller, a highlight lands on i
     await expect(line(words)).toBeInViewport();
 
     // Words selected along their line from inside it, as a person drags over them: down a
-    // turned page's.
-    const box = await line(words).boundingBox();
-    if (!box) throw new Error("The words aren't in view.");
-    const across = box.width >= box.height;
-    const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-    await window.mouse.move(across ? box.x + 2 : middle.x, across ? middle.y : box.y + 2, {
-      steps: 4,
-    });
-    await window.mouse.down();
-    await window.mouse.move(
-      across ? box.x + box.width - 2 : middle.x,
-      across ? middle.y : box.y + box.height - 2,
-      { steps: 12 },
-    );
-    await window.mouse.up();
+    // turned page's. A press that lands between glyphs can anchor the selection elsewhere: again.
+    await expect(async () => {
+      await clearSelection(window);
+      const box = await line(words).boundingBox();
+      if (!box) throw new Error("The words aren't in view.");
+      const across = box.width >= box.height;
+      const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      await window.mouse.move(across ? box.x + 2 : middle.x, across ? middle.y : box.y + 2, {
+        steps: 4,
+      });
+      await window.mouse.down();
+      await window.mouse.move(
+        across ? box.x + box.width - 2 : middle.x,
+        across ? middle.y : box.y + box.height - 2,
+        { steps: 12 },
+      );
+      await window.mouse.up();
+      const selected = (await window.evaluate(() => getSelection()?.toString())) ?? "";
+      expect(selected).toContain("total");
+      expect(words).toContain(selected.trim());
+    }).toPass();
     await pointAndClick(window, window.getByTestId("viewer-selection-highlight-yellow"));
     const mark = page.locator("[data-annotation-id]").first();
     await expect(mark).toContainText("total");
+    await expect(page.locator("[data-annotation-id]")).toHaveCount(1);
     // Kept by its words, the highlight lies on their ink.
     expect(await inkUnder(page, mark)).toBeGreaterThan(20);
 
