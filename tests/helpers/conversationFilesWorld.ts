@@ -44,6 +44,10 @@ export interface World {
   readonly declined: Set<string>;
   /** Every warning and error the core and the store logged. */
   readonly logged: { level: "warn" | "error"; event: string }[];
+  /** Conversations whose copies a removal took away, in the order the removals began. */
+  readonly removed: string[];
+  /** Conversations whose copies were cleared whole, in the order the clears began. */
+  readonly cleared: string[];
   /** The next run waits here instead of finishing at once. */
   gateNext(): RunGate;
   /** Picks which mirrored file a run reports reading, from the files it found. */
@@ -56,6 +60,8 @@ export interface World {
     dropMarks: boolean;
     /** The next layout waits at its write until `releaseSync`. */
     holdNextSync: boolean;
+    /** Each removal of copies waits this long before it starts, as on a slow disk. */
+    removeDelayMs: number;
   };
   /** How many clears are waiting under `holdClears`. */
   heldClears(): number;
@@ -142,6 +148,8 @@ export async function startWorld(
     seen,
     declined,
     logged,
+    removed: [],
+    cleared: [],
     pickRead: (files) => files[0] ?? null,
     gateNext() {
       let entered: (seen: RunSeen) => void = () => undefined;
@@ -164,7 +172,7 @@ export async function startWorld(
         },
       };
     },
-    faults: { holdClears: false, dropMarks: false, holdNextSync: false },
+    faults: { holdClears: false, dropMarks: false, holdNextSync: false, removeDelayMs: 0 },
     heldClears: () => held.length,
     syncHeld: () => heldSync !== null,
     releaseSync() {
@@ -255,10 +263,12 @@ export async function startWorld(
         }
         return tracked(real.sync(...args));
       },
-      clear: (key) =>
-        world.faults.holdClears
+      clear: (key) => {
+        world.cleared.push(key);
+        return world.faults.holdClears
           ? new Promise<void>((_, reject) => held.push(reject))
-          : tracked(real.clear(key)),
+          : tracked(real.clear(key));
+      },
       ...(real.markPendingClear && {
         markPendingClear: (key: string) =>
           world.faults.dropMarks
@@ -267,8 +277,16 @@ export async function startWorld(
       }),
       clearAll: () => tracked(real.clearAll()),
       ...(real.remove && {
-        remove: (...args: Parameters<NonNullable<typeof real.remove>>) =>
-          tracked(real.remove?.(...args) ?? Promise.resolve()),
+        remove: (...args: Parameters<NonNullable<typeof real.remove>>) => {
+          world.removed.push(args[0]);
+          const delayMs = world.faults.removeDelayMs;
+          return tracked(
+            (delayMs > 0
+              ? new Promise((resolve) => setTimeout(resolve, delayMs))
+              : Promise.resolve()
+            ).then(() => real.remove?.(...args)),
+          );
+        },
       }),
     };
     const core = startCore(dataDir, {

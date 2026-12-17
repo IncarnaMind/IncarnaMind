@@ -224,8 +224,7 @@ export function createConversationFilesStore(
             {
               folder,
               libraryDir,
-              fileCount: finalized.fileCount,
-              totalBytes: finalized.totalBytes,
+              ...finalized.sizes,
               lastUsedAt: usedAt,
             },
             { shouldSkip: isStale },

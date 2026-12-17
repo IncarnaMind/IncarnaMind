@@ -360,7 +360,7 @@ describe("Citation handles in inline code spans (#4380)", () => {
     }
   }, 60_000);
 
-  it("streams English and Simplified Chinese replies with backtick-wrapped handles cleanly into real Citations without raw handles or empty code spans", async () => {
+  it("streams English and Simplified Chinese replies with backtick-wrapped handles cleanly into real Citations without raw handles or empty code spans (conversation files switch off)", async () => {
     let language: "en" | "zh" = "en";
     const ticks = () => new Promise<void>((resolve) => setTimeout(resolve, 60));
 
@@ -416,7 +416,11 @@ describe("Citation handles in inline code spans (#4380)", () => {
       },
     };
 
-    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi, conversationFiles: false },
+      { modelSetUp: false },
+    );
     const sources = await createSourceFolder();
     const [enDoc, zhDoc] = await addAndProcess(core, [
       await writeSourceFile(
@@ -905,7 +909,7 @@ describe("Citation handles in inline code spans (#4380)", () => {
   }, 60_000);
 
   // protects=on landing, an unclosed complete given handle drops only the backtick and keeps its Citation, while non-given unclosed spans and wrong-letter examples on held passage numbers stay literal while streaming and on landing (#4383); fails_when=a given handle loses its Citation, a stray backtick lands, or literal code examples are stripped
-  it("keeps Citation on unclosed given handle and preserves literal code examples in streamed and landed replies (#4383)", async () => {
+  it("keeps Citation on unclosed given handle and preserves literal code examples in streamed and landed replies (#4383, conversation files switch off)", async () => {
     let mode: "complete-no-close" | "literal-tail" | "wrong-letters" = "complete-no-close";
     let issuedHandle = "";
     let issuedBad = "";
@@ -948,7 +952,11 @@ describe("Citation handles in inline code spans (#4380)", () => {
       },
     };
 
-    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi, conversationFiles: false },
+      { modelSetUp: false },
+    );
     const sources = await createSourceFolder();
     const [doc] = await addAndProcess(core, [
       await writeSourceFile(
@@ -1051,7 +1059,7 @@ describe("Citation handles in inline code spans (#4380)", () => {
   }, 60_000);
 
   // protects=real streaming preview cache reflects mid-stream not-cited, cite-again, newly issued handle, and folder revoke for both wrapped and bare handles (#4383); fails_when=cite-again stays raw code, not-cited/revoke keeps stale Citations, or newly issued wrapped handle stays raw code
-  it("handles mid-stream not-cited, cite-again, newly issued handle, and revoke in real previews (#4383)", async () => {
+  it("handles mid-stream not-cited, cite-again, newly issued handle, and revoke in real previews (#4383, conversation files switch off)", async () => {
     let stepGate: ((step: string) => Promise<void>) | null = null;
     let h1 = "";
     let h2 = "";
@@ -1100,7 +1108,11 @@ describe("Citation handles in inline code spans (#4380)", () => {
       },
     };
 
-    const { core } = await startAgentsCore(checkingModel({}, []), { ownAi }, { modelSetUp: false });
+    const { core } = await startAgentsCore(
+      checkingModel({}, []),
+      { ownAi, conversationFiles: false },
+      { modelSetUp: false },
+    );
     const sources = await createSourceFolder();
     const [doc1, doc2] = await addAndProcess(core, [
       await writeSourceFile(sources, "Alpha.md", "# Alpha\n\nAlpha pier handled 12 barges.\n"),

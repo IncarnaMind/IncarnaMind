@@ -25,7 +25,7 @@ export async function targetOfFolder(
   const recorded = await state.get(conversationKey);
   if (stopped()) return null;
   const recordedMatches = recorded !== null && recorded.folder === folder;
-  const read = await readManifestStatus(folder, recorded?.fileCount ?? 0);
+  const read = await readManifestStatus(folder, recorded);
   if (stopped()) return null;
   if (!recordedMatches && read.kind === "error") throw read.error;
   const libraryDir =
