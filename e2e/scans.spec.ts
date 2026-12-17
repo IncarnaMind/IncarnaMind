@@ -7,10 +7,12 @@ import type { FakeScanScript } from "../src/core/documents/scan/fake";
 import { buildPdf } from "../tests/helpers/pdf";
 import { documentsInAll, expectDocumentStatus, openAll } from "./all";
 import {
+  checkNote,
   createDataFolder,
   dismissChatSetup,
   documentIdOf,
   launchApp,
+  motionSettled,
   newMind,
   pointAndClick,
   removeDataFolder,
@@ -22,6 +24,7 @@ import {
   connectOwnAiStandIn,
   ensureReplyOpen,
   installOwnAiDriverShim,
+  writeOwnAiCheckConfig,
   writeOwnAiScenario,
 } from "./ownAiStandIn";
 
@@ -369,6 +372,107 @@ for (const language of ["en", "zh-CN"] as const) {
       });
     }
     await expect(status).toHaveCount(0);
+    await app.close();
+  });
+}
+
+/** A Check's words on a sentence whose quote sits on a scan's unsure word (#4346). */
+const SCAN_CHECK = {
+  en: {
+    matches: "Matches the page",
+    checked: "Checked on the page by you",
+    reason: "Can’t check this quote: the scan may have misread “74,450”. Check it on the page.",
+  },
+  "zh-CN": {
+    matches: "原页无误",
+    checked: "已由你对照原页核对",
+    reason: "无法核对这段引文：扫描件中的“74,450”可能识别有误，请对照原页核对。",
+  },
+} as const;
+
+for (const language of ["en", "zh-CN"] as const) {
+  // protects=a Check whose quote sits on a scan's unsure word shows Not checked naming the word with Matches the page; pressing it shows the verdict the Check gave, the card says it was checked on the page, and one undo takes it back, in English and Chinese (#4346); fails_when=the card offers only a new Check, the press asks the AI again, or undo needs more than one step; no_claim=which quotes hold a verdict, which the unit tests cover.
+  test(`a Check on a scan's unsure word shows its verdict once the page is confirmed (${language})`, async () => {
+    test.setTimeout(150_000);
+    const chosen = FIGURES[language];
+    const words = SCAN_CHECK[language];
+    const lines = [{ text: chosen.line }, ...linesOf(chosen.page).slice(1)];
+    const script = join(sources, "scans.json");
+    await writeFile(script, JSON.stringify({ pages: { 1: { lines, unsure: ["74,450"] } } }));
+    const file = join(sources, "Harbour report.pdf");
+    await writeFile(file, buildPdf([{ scan: picture(chosen.page) }]));
+    await writeOwnAiCheckConfig(scenarioDir, {
+      truth: [{ match: chosen.line, verdict: "supported", sourceQuote: chosen.line }],
+    });
+    const { app, window } = await launchApp(dataDir, {
+      scans: script,
+      ownAi: claudeBin,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
+    const still = async (name: string) => {
+      await motionSettled(window);
+      await window.screenshot({ path: test.info().outputPath(`${name}-${language}.png`) });
+    };
+    const appearance = async (theme: "light" | "dark") => {
+      await window.evaluate(async (chosenTheme) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        await bridge.updateSettings({ device: { appearance: chosenTheme } });
+      }, theme);
+      await expect(window.locator("html")).toHaveAttribute("data-theme", theme);
+    };
+    await dismissChatSetup(window);
+    await window.evaluate(async (chosenLanguage) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      await bridge.updateSettings({ user: { language: chosenLanguage } });
+    }, language);
+    await connectOwnAiStandIn(window);
+    await setWindowSize(app, window, 1440, 900);
+    await window.getByTestId("add-documents-input").setInputFiles([file]);
+    await expectDocumentStatus(window, undefined, "ready", { timeout: 20_000 });
+
+    await newMind(window);
+    const editor = window.getByTestId("mind-editor");
+    await editor.click();
+    await window.keyboard.insertText(chosen.line);
+    await checkNote(window);
+    const mark = editor.getByTestId("claim-mark");
+    await expect(mark).toHaveAttribute("data-check", "not-checked", { timeout: 60_000 });
+
+    // Not checked for the word, with the verdict the Check gave kept for the User's look.
+    await pointAndClick(window, mark);
+    const card = window.getByTestId("claim-card");
+    await expect(card.getByTestId("claim-reason")).toHaveText(words.reason);
+    await expect(card.getByTestId("citation-unsure-word")).toHaveText("74,450");
+    const press = card.getByTestId("claim-matches-page");
+    await expect(press).toHaveText(words.matches);
+    await still("scan-check-held-light");
+    await appearance("dark");
+    await still("scan-check-held-dark");
+    await appearance("light");
+    await setWindowSize(app, window, 900, 560);
+    await still("scan-check-held-narrow");
+    await setWindowSize(app, window, 1440, 900);
+
+    // Matches the page shows the verdict at once, with no new Check.
+    await pointAndClick(window, press);
+    await expect(mark).toHaveAttribute("data-check", "supported");
+    await window.keyboard.press("Escape");
+    await pointAndClick(window, mark);
+    await expect(card.getByTestId("claim-page-checked")).toHaveText(words.checked);
+    await expect(card.getByTestId("claim-matches-page")).toHaveCount(0);
+    await still("scan-check-confirmed-light");
+    await appearance("dark");
+    await still("scan-check-confirmed-dark");
+    await appearance("light");
+    await setWindowSize(app, window, 900, 560);
+    await still("scan-check-confirmed-narrow");
+    await window.keyboard.press("Escape");
+    await expect(card).toHaveCount(0);
+
+    // One undo takes the User's word back.
+    await editor.click();
+    await window.keyboard.press("ControlOrMeta+z");
+    await expect(mark).toHaveAttribute("data-check", "not-checked");
     await app.close();
   });
 }
