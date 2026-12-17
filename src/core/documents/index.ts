@@ -816,7 +816,7 @@ export function createDocuments(options: DocumentsOptions) {
     stillReadingOf: (row) => {
       const pages = readingOn(row) ? stillReading.pagesOf(row.id, row.content_hash) : [];
       if (pages.length === 0) return null;
-      const reading = processor.stateOf(row.id) === "running" && scanProgress.has(row.id);
+      const reading = processor.reading(row.id) && scanProgress.has(row.id);
       return { pages, waiting: !reading || textRecognition?.status().state !== "ready" };
     },
     failureOfStored,
@@ -1297,6 +1297,12 @@ export function createDocuments(options: DocumentsOptions) {
   /** Whether a Document was stored while its scanned pages are read, its last store to come (#3289). */
   const earlyStore = (row: DocumentRow): boolean =>
     USABLE_STATUSES.has(row.status) && stillReading.has(row.id, row.content_hash);
+  /**
+   * Being read, or a scan sent to wait its turn in the scan lane, which may finish before its
+   * worker stops (#2080). A job stopped or queued again ends "stopped" and records nothing.
+   */
+  const underWay = (row: DocumentRow | undefined): boolean =>
+    row?.status === "extracting" || row?.status === "queued";
   /** Stored early, its file still there: a moved file's pages aren't being read. */
   const readingOn = (row: DocumentRow) => earlyStore(row) && row.file_status !== "missing";
 
@@ -1339,7 +1345,7 @@ export function createDocuments(options: DocumentsOptions) {
     const recorded = db.transaction((): Recorded | undefined => {
       const row = find(job.documentId);
       const early = row !== undefined && earlyStore(row);
-      if (!row || (row.status !== "extracting" && !early)) return undefined;
+      if (!row || (!underWay(row) && !early)) return undefined;
       indexName(row.id, row.name);
       // The same bytes read again into other text whose encoding couldn't be told for sure
       // (#4032): the text an earlier version read stays, as a User may have cited it; only a
@@ -1859,9 +1865,8 @@ export function createDocuments(options: DocumentsOptions) {
     },
     onWaiting(job) {
       // Queued, a quit doesn't count it as what stopped the app; its scan progress, kept, says
-      // it is a scan waiting its turn.
-      if (find(job.documentId)?.status !== "extracting") return;
-      setStatus(job.documentId, "queued");
+      // it is a scan waiting its turn. Stored already, it stays usable, its pages now waiting.
+      if (find(job.documentId)?.status === "extracting") setStatus(job.documentId, "queued");
       announce(job.documentId);
     },
     onProgress(job, { contentHash, read, of, unit }) {
@@ -1932,7 +1937,7 @@ export function createDocuments(options: DocumentsOptions) {
       }
     },
     onEarly(job, result) {
-      if (find(job.documentId)?.status === "extracting") settle(job, result, true);
+      if (underWay(find(job.documentId))) settle(job, result, true);
     },
     onResult: (job, result) => settle(job, result, false),
     onMetadata(job, result) {
