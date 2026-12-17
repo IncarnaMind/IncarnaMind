@@ -137,6 +137,41 @@ function makeCheckDoc(
   }
 }
 
+function referenceListDoc(documentId: string, contentHash: string, targetId: string): CheckDoc {
+  const doc = new Y.Doc();
+  try {
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const lines = [
+      { type: "heading", text: "References" },
+      { type: "paragraph", text: "Smith, J. (2019). Harbour tides. Journal of Ports, 4, 1-9." },
+      { type: "paragraph", text: "Lee, M. (2021). Ferry crossings. Harbour Press." },
+    ];
+    const pages: Record<string, number> = {};
+    lines.forEach(({ type, text }, index) => {
+      const blockId = `r-${index + 1}`;
+      pages[blockId] = 1;
+      const attrs = { [BLOCK_ID_ATTRIBUTE]: blockId, ...(type === "heading" && { level: 1 }) };
+      blocks.insert(blocks.length, [
+        createYElement({ type, attrs, content: [{ type: "text", text }] }),
+      ]);
+    });
+    writeVerification(doc.getMap(MIND_SETTINGS_FIELD), {
+      documentId,
+      documentName: "Ferry-Study.docx",
+      pages,
+      claims: null,
+      comments: false,
+    });
+    return {
+      targetId,
+      of: { kind: "file", documentId, contentHash },
+      state: Y.encodeStateAsUpdate(doc),
+    };
+  } finally {
+    doc.destroy();
+  }
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((res) => {
@@ -817,6 +852,49 @@ describe("file check counts at start and end (#4374)", () => {
     await flushMicrotasks();
     expect(presses).toBe(3);
     expect(ui.card()).not.toBeNull();
+    ui.stop();
+  });
+
+  // protects=#4244: a file with no sentence to check opens its card on the next press, with its reference list, instead of running the check again; fails_when=every press runs the check and the card never opens
+  test("a press after a check found no sentences opens the card", async () => {
+    const doc = docxDocument("doc-none", "hash-none");
+    let presses = 0;
+    const listed = referenceListDoc(doc.id, doc.contentHash, "file:none");
+    readCheckDocImpl = () => Promise.resolve(listed);
+    checkItemImpl = async () => {
+      presses += 1;
+      return { kind: "app", targetId: "file:none", result: { kind: "nothing" } };
+    };
+    const ui = await mountButton("en", doc);
+    await flushMicrotasks();
+    await act(() => ui.button()?.click());
+    await flushMicrotasks();
+    expect(ui.card()).toBeNull();
+    expect(ui.button()?.getAttribute("data-state")).toBe("check");
+    await act(() => ui.button()?.click());
+    await flushMicrotasks();
+    expect(presses).toBe(1);
+    expect(ui.card()?.textContent).toContain("This file has no sentences to check.");
+    ui.stop();
+  });
+
+  // protects=#4244: Home's press opens the refusal only while it stands: a refusal dismissed before the file is shown opens no card; fails_when=a bare card opens by itself the next time the file is shown
+  test("a Check pressed from elsewhere opens no card once its refusal is dismissed", async () => {
+    const { pressCheckFrom } = await import("../../src/renderer/src/itemCard");
+    const { dismissItemOutcome } = await import("../../src/renderer/src/itemCheck");
+    const doc = docxDocument("doc-gone", "hash-gone");
+    readCheckDocImpl = () => Promise.resolve(null);
+    checkItemImpl = async () => ({
+      kind: "own-ai",
+      targetId: "file:gone",
+      start: { kind: "problem", pairing: CLAUDE_PAIRING, problem: "no-documents" },
+    });
+    const item = { kind: "file", documentId: doc.id } as const;
+    await act(() => pressCheckFrom(item));
+    dismissItemOutcome(item);
+    const ui = await mountButton("en", doc);
+    await flushMicrotasks();
+    expect(ui.card()).toBeNull();
     ui.stop();
   });
 

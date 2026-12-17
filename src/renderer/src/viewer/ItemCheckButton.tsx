@@ -184,7 +184,7 @@ export function ItemCheckButton({
   };
   const onPress = (from: HTMLElement) => {
     anchor.current = from;
-    if (view.kind === "check") runCheck();
+    if (view.kind === "check" && outcome?.kind !== "nothing") runCheck();
     else setOpen((was) => !was);
   };
   const pill = useRef<HTMLButtonElement>(null);
@@ -192,9 +192,10 @@ export function ItemCheckButton({
   useEffect(() => {
     if (!cardWanted || !pill.current) return;
     cardShown(key);
+    if (!cardAfterPress(item)) return;
     anchor.current = pill.current;
     setOpen(true);
-  }, [cardWanted, key]);
+  }, [cardWanted, key, item]);
   const shownAt = (page: number | null, quote: string) => {
     setOpen(false);
     goTo(page, quote);
