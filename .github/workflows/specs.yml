@@ -24,6 +24,11 @@ on:
         description: Only the tests whose title matches this regular expression (optional)
         required: false
         type: string
+      workers:
+        description: Playwright workers on Linux, 1 or 2 (optional; blank uses 2)
+        required: false
+        type: string
+        default: ""
       profile_library_scroll:
         description: Collect a CPU profile during the 2,000-Document Library's downward scroll
         type: boolean
@@ -53,6 +58,7 @@ jobs:
       SPECS: ${{ inputs.specs }}
       REPEAT: ${{ inputs.repeat }}
       GREP: ${{ inputs.grep }}
+      WORKERS: ${{ inputs.workers }}
       PLAYWRIGHT_JSON_OUTPUT_NAME: test-results/report.json
       INCARNAMIND_KEEP_ARTIFACTS: "1"
     steps:
@@ -124,7 +130,7 @@ jobs:
               test -S "/tmp/.X11-unix/X$number"
             done
             export DISPLAY=:98 INCARNAMIND_DISPLAYS=:98,:99
-            args+=(--workers=2)
+            args+=("--workers=${WORKERS:-2}")
           fi
           npm run test:smoke -- $SPECS "${args[@]}"
       # Every test's trace, video and window picture, passed or failed (e2e/app.ts).

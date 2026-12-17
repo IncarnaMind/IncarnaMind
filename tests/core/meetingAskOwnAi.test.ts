@@ -63,9 +63,11 @@ function turnsOf(core: Awaited<ReturnType<typeof startLiveAgentMeeting>>["core"]
   core.on("agents.noteTurn", (turn) => turns.push(turn));
   return {
     turns,
-    ended: () =>
+    ended: (turnId?: string) =>
       vi.waitFor(() => {
-        const end = turns.find((turn) => turn.state !== "working");
+        const end = turns.find(
+          (turn) => turn.state !== "working" && (turnId === undefined || turn.turnId === turnId),
+        );
         if (!end) throw new Error("Still working.");
         return end;
       }),
@@ -1076,12 +1078,14 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
           (state) => state.state === "saved" && !!state.documentId,
         );
         const { ended: memoEnded } = turnsOf(started.core);
-        await started.core.askInNote({
+        const memoStart = await started.core.askInNote({
           mindId: memo.mindId,
           words: translate("en", "meetings.memo.writeNotesRequest"),
           purpose: { kind: "meeting-notes", templateId: builtInTeam.id },
         });
-        await memoEnded();
+        if (memoStart.kind !== "started")
+          throw new Error(`The memo's request is ${memoStart.kind}.`);
+        await memoEnded(memoStart.turnId);
         const memoPrompt = runner.runs.at(-1)?.prompt ?? "";
         expect(memoPrompt).toContain("This note is for a voice memo.");
         expect(memoPrompt).not.toContain("A Meeting template was chosen.");

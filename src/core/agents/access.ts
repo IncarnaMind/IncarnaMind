@@ -227,6 +227,7 @@ import {
   type ProposeDeckChangesInput,
   type ReadDeckToolInput,
 } from "./deckEdits";
+import { createDraftAnchorResolver } from "./draftAnchor";
 import { fitCheckTaskPassages } from "./fitWorkbookPassages";
 import { type AgentHandedFile, createHandedFileTool, type HandedFileToolDeps } from "./handedFiles";
 import {
@@ -277,7 +278,7 @@ import {
   noteWriteProblem,
   refusedChangeProblem,
 } from "./noteWriteRefusal";
-import { resolveBuiltOnTold, validateDraftVersion } from "./noteWriteVersion";
+import { inspectNoteVersion, resolveBuiltOnTold } from "./noteWriteVersion";
 import {
   type JudgingRules,
   OWN_VERDICTS,
@@ -1407,7 +1408,7 @@ export interface AgentAccess extends AgentPreloadAccess {
    */
   draftTarget(
     mindId: string,
-    front: Pick<ConversationRun["front"], "mindId" | "selection">,
+    front: Pick<ConversationRun["front"], "mindId" | "selection" | "reviseProposal">,
     version?: string,
   ): DraftTargetResolver | null;
   search(input: AgentSearchInput, signal?: AbortSignal): Promise<AgentSearchResult>;
@@ -11593,57 +11594,45 @@ export function createAgentAccess(
         throw error;
       }
       const own = wrote(pairing, mind.id);
+      const reviseTarget = front.mindId === mind.id ? (front.reviseProposal ?? null) : null;
       const frontForNote = !own && front.mindId === mind.id ? front : null;
       const inScope = new Set(scopeOf(pairing, undefined));
       const reaches = reachesIn(inScope, deps.liveDocuments());
       const key = versionKey(pairing, mind.id);
+      const cleanVersion = typeof version === "string" ? version.trim() : "";
       const inspected = deps.mindBlocks(mind.id, (blocks) => {
         if (blocks.doc && contentVersionOf(blocks.doc) > CONTENT_SCHEMA_VERSION) return null;
         const forUser = (ref: { request: string }) => !ownPending.has(ref.request);
-        const note = namedNote(blocks, namedWords(pairing, inScope, []), namingOf(own, mind.id));
+        const note = namedNote(
+          blocks,
+          namedWords(pairing, inScope, []),
+          namingOf(own, mind.id, reviseTarget),
+        );
         if (note.paragraphs.length === 0 && waitingChanges(blocks, forUser) > 0) return null;
-        const validated =
-          version !== undefined && version !== ""
-            ? validateDraftVersion({
-                blocks,
-                note,
-                version,
-                versions: deps.versions,
-                key,
-                pairingId: pairing.id,
-                reaches,
-              })
-            : undefined;
-        if (validated === null) return null;
-        return { note, emptyNote: isEmptyNoteForFirstWrite(blocks), validated };
+        const versionState = inspectNoteVersion({
+          blocks,
+          note,
+          version: cleanVersion,
+          versions: deps.versions,
+          key,
+          pairingId: pairing.id,
+          reaches,
+        });
+        if (!versionState.ok) return null;
+        return { note, emptyNote: isEmptyNoteForFirstWrite(blocks), versionState };
       });
       if (!inspected) return null;
-      const { note, emptyNote, validated } = inspected;
+      const { note, emptyNote, versionState } = inspected;
       const indexByBlockId = new Map<string, number>();
-      const currentBlockIds = new Set<string>();
-      const currentByNumber = new Map<number, string>();
       for (let i = 0; i < note.paragraphs.length; i += 1) {
         const p = note.paragraphs[i];
-        if (!p) continue;
-        indexByBlockId.set(p.blockId, i);
-        currentBlockIds.add(p.blockId);
-        const n = Number(p.name.slice(1));
-        if (Number.isInteger(n)) currentByNumber.set(n, p.blockId);
+        if (p) indexByBlockId.set(p.blockId, i);
       }
-      const toldVersion = validated?.told ?? undefined;
-      const blockIdFor = (n: number): string | null => {
-        if (validated !== undefined) {
-          if (!toldVersion) return null;
-          if (toldVersion.known !== null && !toldVersion.known.has(n)) return null;
-          const mapped = toldVersion.blocks.get(n);
-          return mapped !== undefined && currentBlockIds.has(mapped) ? mapped : null;
-        }
-        return currentByNumber.get(n) ?? null;
-      };
       return {
         emptyNote,
         hasSelection: front.selection !== null,
         modeFor(parts) {
+          if (reviseTarget !== null) return "waiting";
           if (own) return "apply";
           if (frontForNote === null) return "waiting";
           if (frontForNote.selection === null) return "apply";
@@ -11669,29 +11658,7 @@ export function createAgentAccess(
           }
           return askedChangeApplies(frontForNote, placed, note) ? "apply" : "waiting";
         },
-        resolveAnchor(paragraph, previous) {
-          const read = PARAGRAPH_NAME.exec(paragraph.trim());
-          if (!read) return null;
-          if (read[3] === "end") return { kind: "end" };
-          const n = read[1] === undefined ? null : Number(read[1]);
-          const plus = read[2] === "+";
-          if (n === null) {
-            if (previous) {
-              return previous.kind === "replace"
-                ? { kind: "after", blockId: previous.blockId }
-                : previous;
-            }
-            if (validated !== undefined) return validated.bareAddAnchor;
-            return { kind: "end" };
-          }
-          if (n === 0 && plus) {
-            const titleId = currentByNumber.get(0);
-            return titleId ? { kind: "after", blockId: titleId } : { kind: "top" };
-          }
-          const blockId = blockIdFor(n);
-          if (!blockId) return null;
-          return plus ? { kind: "after", blockId } : { kind: "replace", blockId };
-        },
+        resolveAnchor: createDraftAnchorResolver(versionState),
       };
     },
 
