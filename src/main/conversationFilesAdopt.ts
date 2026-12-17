@@ -103,6 +103,8 @@ export async function removeOurCopies(folder: string, manifest: ManifestData): P
   const realFolder = await realpath(folder).catch(() => null);
   const libraryInfo = await lstat(library).catch(() => null);
   if (!realFolder || !libraryInfo) return false;
+  // A library that is a link leads outside the folder, so nothing through it is ours (#4553).
+  if (libraryInfo.isSymbolicLink() || !libraryInfo.isDirectory()) return true;
   const indexPath = join(library, CONVERSATION_INDEX_FILE);
   if (!manifest.index || !(await verifyFileForOwnership(indexPath, manifest.index, true)))
     return true;

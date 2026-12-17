@@ -4,7 +4,7 @@
  * quit stops, and the record a quit writes for the next start (#4510).
  */
 import { existsSync, readFileSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -158,6 +158,27 @@ describe("the person's files in a conversation's folder (#4392)", () => {
     expect(await readFile(join(library, "Docs/Report.txt"), "utf8")).toBe(REPORT);
     expect(await readFile(join(library, "my-notes.txt"), "utf8")).toBe(THEIRS);
   });
+
+  for (const first of ["layout", "clear"] as const) {
+    it(`a restored library that is a link to a folder elsewhere is left alone by a ${first}`, async () => {
+      const { root, stateFile, open, folder } = await place();
+      await layOut(open());
+      await rm(stateFile);
+      const library = join(folder, CONVERSATION_LIBRARY_DIR);
+      const moved = join(root, "..", "moved-library");
+      await rename(library, moved);
+      await symlink(moved, library);
+
+      if (first === "layout") {
+        await layOut(open());
+        await open().clear(KEY);
+      } else {
+        await expect(open().clear(KEY)).rejects.toMatchObject({ folderPath: folder });
+      }
+      expect(await readFile(join(moved, "Docs/Report.txt"), "utf8")).toBe(REPORT);
+      expect(existsSync(join(moved, CONVERSATION_INDEX_FILE))).toBe(true);
+    });
+  }
 
   it("a Clear of a restored library takes our copies and leaves the person's own folders as they are", async () => {
     const { stateFile, open, folder } = await place();
