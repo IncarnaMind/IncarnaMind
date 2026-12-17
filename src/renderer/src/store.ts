@@ -307,6 +307,8 @@ export interface AppState extends LayoutSlice {
     /** Null: in no Folder, whichever Mind is in front. */
     folderId?: string | null;
     groupId?: string;
+    /** Made by New note: it goes away if its tab closes before anything is put in it (#1337). */
+    discardIfLeftEmpty?: boolean;
     /** Runs once it is made and shown, with its id. */
     made?(mindId: string): void;
   }): Promise<string | null>;
@@ -1366,6 +1368,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           ...(options?.title && { title: options.title }),
           ...((options?.title || options?.titled) && { headed: true }),
           ...(folderId && { folderId }),
+          ...(options?.discardIfLeftEmpty && { discardIfLeftEmpty: true }),
         });
         set(
           options?.startQuestion
@@ -2102,17 +2105,20 @@ export const useAppStore = create<AppState>()((set, get) => {
         const reread = await core.readHiddenSheets(id, readHidden);
         documentUpdates.flush();
         set((state) => ({ documents: upsert(state.documents, reread) }));
-        if (!readHidden) return;
         const again = async (read: boolean) => {
           const document = await core.readHiddenSheets(id, read);
           documentUpdates.flush();
           set((state) => ({ documents: upsert(state.documents, document) }));
         };
         push({
-          said: (t) => t("undo.readHiddenSheets", { name: displayName(reread) }),
-          name: (t) => t("undo.name.readHiddenSheets"),
-          undo: () => again(false),
-          redo: () => again(true),
+          said: (t) =>
+            t(readHidden ? "undo.readHiddenSheets" : "undo.stopReadingHiddenSheets", {
+              name: displayName(reread),
+            }),
+          name: (t) =>
+            t(readHidden ? "undo.name.readHiddenSheets" : "undo.name.stopReadingHiddenSheets"),
+          undo: () => again(!readHidden),
+          redo: () => again(readHidden),
         });
       }),
 

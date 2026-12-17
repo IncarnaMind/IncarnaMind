@@ -3,7 +3,6 @@ import {
   type CalculatedFigure,
   type CalculatedFigureAttributes,
   type Citation,
-  type CitationCheckReason,
   type CitationLocation,
   type FigureFromAnalysis,
   type FigureFromWorkbook,
@@ -18,6 +17,7 @@ import { citationAttributesOf, parseQuotedWordsCheck } from "./citations";
 import { FORMULA_MAX_LENGTH, type ResultUnit, type ShowAs } from "./formula";
 import { parseLocation } from "./locations";
 import { plainNumber } from "./plainFigures";
+import { QUOTE_REASONS } from "./quoteReasons";
 import { parseCellRef } from "./units";
 
 export const MAX_INPUTS_PER_FIGURE = 30;
@@ -35,16 +35,6 @@ const optionalCount = (value: unknown): number | null | undefined =>
   value == null ? null : count(value) ? value : undefined;
 const currency = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Z]{3}$/.test(value);
-
-const REASONS: readonly CitationCheckReason[] = [
-  "quote-not-on-pages",
-  "quoted-words-not-on-pages",
-  "pages-outside-passage",
-  "too-many-pages",
-  "in-several-places",
-  "no-text",
-  "document-removed",
-];
 
 function locationOf(value: unknown): CitationLocation | null | undefined {
   if (value == null) return null;
@@ -82,7 +72,7 @@ export function readFigureCitation(value: unknown): Citation | null {
   const pageTo = optionalCount(value.pageTo);
   const location = locationOf(value.location);
   const reason =
-    value.checkReason == null ? null : REASONS.find((each) => each === value.checkReason);
+    value.checkReason == null ? null : QUOTE_REASONS.find((each) => each === value.checkReason);
   if (
     !named(read.passageId) ||
     !named(read.documentId) ||

@@ -23,13 +23,7 @@ import { addedDate, documentSummary, showFileLabelKey, userFile } from "../fileI
 import { useLanguage, useT } from "../i18n";
 import { useInfo } from "../info";
 import { folderCounts, organizeModel, organizeState } from "../libraryPage";
-import {
-  fileStatusLabel,
-  folderName,
-  formatCount,
-  linkedFolderRowState,
-  rowStateLabel,
-} from "../linkedFolders";
+import { folderName, formatCount, linkedFolderRowState, rowStateLabel } from "../linkedFolders";
 import { noteOf } from "../meetingTranscript";
 import { type Box, enterFrom, useExitToward } from "../motion";
 import { useNotices } from "../notices";
@@ -37,6 +31,7 @@ import { reviewProblemKind, reviewReason } from "../reviewProblems";
 import { scanWords } from "../scanStatus";
 import { useAppStore } from "../store";
 import { chipsOf } from "../tagEditing";
+import { DocumentStatusLines } from "./DocumentStatusLines";
 import { DocumentLineIcon, FolderLineIcon } from "./icons";
 import { TagDot } from "./TagColour";
 import { buttonClass } from "./ui";
@@ -324,7 +319,6 @@ function DocumentInfo({ document }: { document: Document }) {
   const missing = useMissingFonts(importedAs?.id);
   const chips = chipsOf(document.tags, tags);
   const file = userFile(document);
-  const fileState = fileStatusLabel(document.fileStatus);
   const scanning = scanWords(document, t)?.full ?? null;
   const status = documentStatusText(document, t, language, scanning);
 
@@ -432,11 +426,7 @@ function DocumentInfo({ document }: { document: Document }) {
           {addedDate(document.createdAt, language)}
         </Row>
         <Row label={t("info.status")} testId="info-status">
-          {status}
-          {fileState && <span className="block text-ink-meta">{t(fileState.full)}</span>}
-          {document.failure?.message && document.status === "failed" && (
-            <span className="block text-ink-meta">{document.failure.message}</span>
-          )}
+          <DocumentStatusLines document={document} status={status} />
         </Row>
         {/* Organize never files a meeting's Transcript: its Note is its place (#2528). */}
         {!meetingNote && (

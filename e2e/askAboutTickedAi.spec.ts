@@ -461,7 +461,8 @@ test("deleted scope chips, unfiled-only AI cant-read before typing, and paused N
     await setLanguage(window, "en");
 
     // Item 3: AI given only "Not in a Folder", ticked, asked about an unfiled Document:
-    // Home opens with the chip, NO input box, and says Claude Code can't read new notes BEFORE typing.
+    // Home opens with the chip, NO input box, and says Claude Code reads the Document but not new
+    // notes BEFORE typing (#4292).
     await window.evaluate(
       async ({ claudeCodeId, notInFolder }) => {
         const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -483,11 +484,11 @@ test("deleted scope chips, unfiled-only AI cant-read before typing, and paused N
     await expect(window.getByTestId("home-ask-scope-chip").first()).toContainText("Loose");
     await expect(window.getByTestId("home-ask-input")).toHaveCount(0);
     await expect(window.getByTestId("home-ask-cant-read")).toContainText(
-      "Claude Code can’t read new notes",
+      "Claude Code can read this Document, not new notes",
     );
     await setLanguage(window, "zh-CN");
     await expect(window.getByTestId("home-ask-cant-read")).toContainText(
-      "Claude Code 无法读取新笔记",
+      "Claude Code 能读取这个文档，但无法读取新笔记",
     );
     await setLanguage(window, "en");
     await captureStill(launched.app, window, "item3-unfiled-cant-read-home", 900);

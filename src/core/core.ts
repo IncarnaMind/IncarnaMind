@@ -112,6 +112,7 @@ import {
 import { createFilesClosing } from "./agents/conversationFilesWork";
 import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
+import { createHostedReach } from "./agents/hostedReach";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
 import { classifyMeetingBlock } from "./agents/meetingNotesGuard";
 import { createMeetingNotesContext } from "./agents/meetingNotesTemplate";
@@ -378,6 +379,7 @@ import { turnOnAtFirstStart } from "./firstStart";
 import { createFolders, folderIdFor } from "./folders";
 import { LANGUAGE_NAMES, LANGUAGES, systemRegion } from "./language";
 import { createLayouts, parseLayoutChange } from "./layout";
+import { createLeftEmptyNotes } from "./leftEmptyNotes";
 import { CLASSIFICATION_FLOW_SENDS, createLibrary, SCAN_IMAGES_FLOW_SENDS } from "./library";
 import { automaticGroupClassifier } from "./library/automatic";
 import { createBatches } from "./library/batches";
@@ -447,12 +449,12 @@ import { createMindSnapshots } from "./mindSnapshots";
 import { createMindSources } from "./mindSources";
 import {
   createMinds,
+  madeMindOptions,
   type NewMind,
   parseCreateMindInput,
   parseFolderChoice,
   parseIds,
   parseMindId,
-  parseMindModel,
 } from "./minds";
 import {
   contentWithoutChecks,
@@ -5714,7 +5716,10 @@ export function createCore(adapters: CoreAdapters): Core {
     documentExists: (documentId) => documents.getMany([documentId]).length > 0,
     canvasExists: (canvasId) => canvases.get(canvasId) !== null,
     changed: (windowId, layout) => events.emit("layout.changed", { windowId, layout }),
+    leftEmpty: () => leftEmptyNotes,
   });
+  const parts = { db, content, minds, layouts, recentlyDeleted, removeMind, now };
+  const leftEmptyNotes = createLeftEmptyNotes(parts, () => ownAiConversations);
   // The example Mind: its Citations are checked once its Documents have been read.
   const examples = createExamples({
     source: adapters.paths.examples,
@@ -7655,6 +7660,7 @@ export function createCore(adapters: CoreAdapters): Core {
               : mind,
           ),
       fileCheckTarget: checkTargets.mind,
+      checksAFile: (targetId) => checkTargets.documentOf(targetId) !== null,
       exampleNotes: () => examples.made().mindIds,
       exampleDocuments: (mindId) => examples.documentsOf(mindId),
       duplicatedFrom: (mindId) => minds.duplicatedFrom(mindId),
@@ -8143,30 +8149,17 @@ export function createCore(adapters: CoreAdapters): Core {
       throw error;
     }
   };
-  const hostedHeldBack = (pairing: AgentPairing, mindId: string) => {
-    // Local mode pauses every pairing, so it comes before the reach it takes away.
-    if (embedding.localOnly()) return "local-mode" as const;
-    if (!agents.askable(mindId, undefined, { hosted: true }).some((each) => each.id === pairing.id))
-      return "access" as const;
-    // An acceptance from before the flow grew still counts for what was allowed then.
-    return consent.allows("hosted-agents", serviceOf(pairing)) ? null : ("taken-back" as const);
-  };
-  const onHostedReachChange = (listener: () => void) => {
-    const off = (
-      [
-        "agents.changed",
-        "privacy.changed",
-        "settings.changed",
-        "dataFlows.changed",
-        "minds.changed",
-        "library.changed",
-        "library.assignments",
-      ] as const
-    ).map((event) => events.on(event, listener));
-    return () => {
-      for (const each of off) each();
-    };
-  };
+  const { ownAi } = adapters;
+  const hosted = createHostedReach({
+    agents,
+    minds,
+    checkTargets,
+    documents,
+    embedding,
+    consent,
+    ownAi,
+    events,
+  });
   const hostedTitleOf = (mindId: string) => {
     if (fileCheckIdOf(mindId) !== null) return checkTargets.title(mindId);
     const mind = minds.list().find((each) => each.id === mindId);
@@ -8207,20 +8200,20 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
-    askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
+    askable: hosted.checkAskable,
     checkGrant: agents.checkGrant,
     acquireShare: (mindId) => noteCheckShares.acquire(mindId),
     replyCheckGrant: agents.replyCheckGrant,
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
-    heldBack: hostedHeldBack,
+    heldBack: hosted.checkHeldBack,
     mindReadOnly: (mindId) =>
       replyTurnIdOf(mindId) === null &&
       fileCheckIdOf(mindId) === null &&
       content.contentVersion(mindId) > CONTENT_SCHEMA_VERSION,
-    ...ownCheckCoreFeedback(events, checks),
+    ...ownCheckCoreFeedback(events, checks, hosted.checkReach),
     ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
-    onReachChange: onHostedReachChange,
+    onReachChange: hosted.onReachChange,
     started: (event) => {
       activeOwnChecks.add(event.mindId);
       events.emit("agents.ownCheckStarted", event);
@@ -8247,6 +8240,10 @@ export function createCore(adapters: CoreAdapters): Core {
   let acpNarrowChecks: ReturnType<typeof createAcpNarrowChecks> | undefined;
   onUsageDisabled.push(() => checks.clearUsage());
   onUsageDisabled.push(() => ownAiChecks.clearUsage());
+  const noModelForChecks = async () => {
+    const readiness = await chat.readiness(undefined, "checks");
+    return !readiness.ready && readiness.reason === "no-provider";
+  };
   const checkItems = createCheckItems({
     fileChecks,
     document: (documentId) => documents.get(documentId),
@@ -8254,10 +8251,7 @@ export function createCore(adapters: CoreAdapters): Core {
     canvas: (canvasId) => canvases.get(canvasId),
     checkTarget: (request, signal) =>
       withWholeTableRelease(() => checks.checkTarget(request, { signal })),
-    noModelSetUp: async () => {
-      const readiness = await chat.readiness(undefined, "checks");
-      return !readiness.ready && readiness.reason === "no-provider";
-    },
+    noModelSetUp: noModelForChecks,
     cancel: (requestId) => checks.cancel(requestId),
     runningBuiltIn: () => checks.runningChecks(),
     ownAi: {
@@ -8409,9 +8403,9 @@ export function createCore(adapters: CoreAdapters): Core {
     draftTarget: (pairingId, mindId, front, version) =>
       agents.draftTarget(pairingId, mindId, front, version),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
-    heldBack: hostedHeldBack,
+    heldBack: hosted.heldBack,
     linkable: (mindId) => agents.askable(mindId).length > 0,
-    onReachChange: onHostedReachChange,
+    onReachChange: hosted.onReachChange,
     turned(turn) {
       events.emit("agents.noteTurn", turn);
       notesReady.turned(turn);
@@ -8768,6 +8762,7 @@ export function createCore(adapters: CoreAdapters): Core {
     log: adapters.log ?? silentLogger,
   });
   mindIndex.start();
+  leftEmptyNotes.purge();
 
   // Everything a Task needs is up: those a quit or a crash left go on, or wait for the User.
   tasks.settleOrphans();
@@ -8791,11 +8786,9 @@ export function createCore(adapters: CoreAdapters): Core {
   // Async on purpose: the renderer reaches these over IPC, and a future hosted core may be remote.
   api = {
     createMind: async (input) =>
-      makeMind(parseCreateMindInput(input), {
-        headed: isRecord(input) && input.headed === true,
-        model: isRecord(input) ? parseMindModel(input.model) : null,
-        scope: isRecord(input) && input.scope != null ? parseSearchScope(input.scope) : null,
-      }),
+      leftEmptyNotes.made(input, () =>
+        makeMind(parseCreateMindInput(input), madeMindOptions(input)),
+      ),
     duplicateMind: async (mindId) => {
       const source = minds.get(mindId);
       const name = mindName(source) || translate(settings.get().language, "mind.untitled");
@@ -8941,7 +8934,7 @@ export function createCore(adapters: CoreAdapters): Core {
       return { mind, access: prepared.access, state: content.state(mind.id) };
     },
     applyMindUpdate: async (mindId, update) => {
-      const id = writableMind(mindId).id;
+      const id = writableMind(leftEmptyNotes.written(mindId)).id;
       const apply = () => content.apply(id, update);
       const applied = () =>
         ownAiConversations.noteChanged(
@@ -8991,10 +8984,12 @@ export function createCore(adapters: CoreAdapters): Core {
         throw new InvalidInputError({ key: "error.meeting.callHelpAgentRetry" });
       return answers.regenerateInConversation(input);
     },
-    countScopeDocuments: async (scope) => {
-      const wanted = parseSearchScope(scope);
-      return documents.searchableCount(scopeDocuments(wanted) ?? undefined);
-    },
+    countScopeDocuments: async (scope) =>
+      documents.searchableCount(scopeDocuments(parseSearchScope(scope)) ?? undefined),
+    checkReach: async (mindId) =>
+      typeof mindId === "string" && (await noModelForChecks())
+        ? await hosted.reachOf(mindId)
+        : null,
     stopConversationAnswer: async (input) => answers.stopInConversation(input),
     checkAnswerAgain: (input) => answers.checkAnswerAgain(input),
     estimateAnswerCheck: (input) => answers.estimateAnswerCheck(input),
@@ -9090,6 +9085,7 @@ export function createCore(adapters: CoreAdapters): Core {
     getLayout: async (windowId) => layouts.get(windowId),
     changeLayout: async (windowId, change) =>
       layouts.change(windowId, checkTargets.tabOf(parseLayoutChange(change))),
+    setNotesInUse: async (windowId, mindIds) => leftEmptyNotes.setInUse(windowId, mindIds),
     updateSettings: async (patch) => {
       // Each chat model chosen (default, quick tasks, images) must be on a saved provider.
       const user = isRecord(patch) && isRecord(patch.user) ? patch.user : {};
@@ -11489,7 +11485,7 @@ export function createCore(adapters: CoreAdapters): Core {
     windowCalled: (window, method, input) => windows.called(window, method, input),
     windowGone: (window) => windows.gone(window),
     windowReloaded: (window) => windows.reloaded(window),
-    dropLayout: (windowId) => layouts.drop(windowId),
+    dropLayout: (windowId) => leftEmptyNotes.windowClosed(windowId, () => layouts.drop(windowId)),
     on: (event, listener) => events.on(event, listener),
     onAnyEvent: (listener) => events.onAny(listener),
     dataFlows: consent.registry,
@@ -11500,6 +11496,8 @@ export function createCore(adapters: CoreAdapters): Core {
     prepareChatModel: (choice) => chat.prepareModel(choice),
     close: () => {
       if (lifetime.signal.aborted) return;
+      // As if each tab closed, before anything below stops (#1337).
+      leftEmptyNotes.quitting();
       lifetime.abort();
       // First, so no layout reads a Document after the database below has closed.
       filesClosing.close();

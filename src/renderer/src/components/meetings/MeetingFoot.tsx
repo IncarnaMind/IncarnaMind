@@ -179,6 +179,7 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
   const { stop, resume, openSettings } = useMeetings.getState();
   const keys = shortcutLabel("meeting.nextView");
   const micProblem = live ? MICROPHONE_PROBLEMS[meeting.sources.microphone] : undefined;
+  const micWaiting = live && meeting.sources.microphone === "late";
   useAudioQuestionInSheet(meeting, tabId, open);
   const writable = !live && meeting.fill?.state === "own-ai";
   const notesAsked = useNotesAsked(meeting, writable);
@@ -236,20 +237,24 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
           </div>
         )}
         {/* With the sheet up, its own line says it. */}
-        {micProblem && !open && (
+        {(micProblem || micWaiting) && !open && (
           <div data-testid="meeting-foot-problem" className="meeting-foot-tip meeting-foot-problem">
             <ProblemLine
-              role="alert"
+              role={micProblem ? "alert" : "status"}
               testId="meeting-foot-problem-line"
-              action={{
-                label: t(
-                  isMacOS() ? "meetings.line.openSettings.mac" : "meetings.line.openSettings.other",
-                ),
-                testId: "meeting-foot-problem-settings",
-                onClick: () => void openSettings(meeting.id, "microphone"),
-              }}
+              action={
+                micProblem && {
+                  label: t(
+                    isMacOS()
+                      ? "meetings.line.openSettings.mac"
+                      : "meetings.line.openSettings.other",
+                  ),
+                  testId: "meeting-foot-problem-settings",
+                  onClick: () => void openSettings(meeting.id, "microphone"),
+                }
+              }
             >
-              {t(micProblem)}
+              {t(micProblem ?? "meetings.foot.micWaiting")}
             </ProblemLine>
           </div>
         )}
@@ -264,6 +269,7 @@ function Foot({ mindId, meeting }: { mindId: string; meeting: Meeting }) {
             cards
             fallback={
               !micProblem &&
+              !micWaiting &&
               !meeting.transcript?.problem && (
                 <TranscriptLines
                   meeting={meeting}

@@ -245,6 +245,46 @@ test("Read hidden sheets too is offered for a workbook whose hidden sheets were 
   }
 });
 
+// protects=a workbook read with its hidden sheets shows it as a ticked row, which turns it off, also after a restart (#2338); fails_when=the row is gone once they are read, or doesn't turn them off; no_claim=the re-read itself, tested in the core.
+test("Read hidden sheets too stays, ticked, once they are read, and turns them off", async () => {
+  const { useAppStore } = await import("../../src/renderer/src/store");
+  const before = useAppStore.getState();
+  const readHiddenSheets = vi.fn(async () => undefined);
+  const one = selectionOf([doc("w")], "library");
+  const read: Document = {
+    ...documentOf("w"),
+    kind: "xlsx",
+    readHiddenSheets: true,
+    unreadParts: { hiddenSheets: [], rowsCut: [], sheetsNotRead: [] },
+    properties: { created: null, modified: null, author: null, sheets: { count: 3, hidden: 1 } },
+  };
+  const command = commands.get("document.readHiddenSheets");
+  try {
+    useAppStore.setState({ documents: [read], readHiddenSheets });
+    expect(idsIn(buildMenu("document", one))).toContain("document.readHiddenSheets");
+    expect(command?.checked?.(one)).toBe(true);
+    await commands.run("document.readHiddenSheets", one);
+    expect(readHiddenSheets).toHaveBeenCalledExactlyOnceWith("w", false);
+
+    const unread = {
+      ...read,
+      readHiddenSheets: false,
+      unreadParts: { ...read.unreadParts, hiddenSheets: ["Q3 raw"] },
+    };
+    useAppStore.setState({ documents: [unread as Document] });
+    expect(command?.checked?.(one)).toBe(false);
+
+    // A version with no hidden sheets left has nothing to turn on or off.
+    const none = { ...read, properties: { ...read.properties, sheets: { count: 2, hidden: 0 } } };
+    useAppStore.setState({ documents: [none as Document] });
+    expect(idsIn(buildMenu("document", one))).not.toContain("document.readHiddenSheets");
+    useAppStore.setState({ documents: [{ ...read, fileStatus: "missing" }] });
+    expect(idsIn(buildMenu("document", one))).not.toContain("document.readHiddenSheets");
+  } finally {
+    useAppStore.setState(before);
+  }
+});
+
 test("the assistant is never offered Read hidden sheets too: the opt-in is the User's", async () => {
   const { offeredCommands } = await import("../../src/renderer/src/assistantWindow");
   const entry = offeredCommands(null).find((each) => each.id === "document.readHiddenSheets");

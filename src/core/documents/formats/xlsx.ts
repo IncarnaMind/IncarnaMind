@@ -231,6 +231,7 @@ export async function readWorkbook(
     if (index === activeIndex) activeSheet = sheets.length;
     const sheet: Sheet = {
       name,
+      ...(hidden && { hidden: true }),
       cells: [],
       merges: [],
       rowCount: 0,

@@ -30,6 +30,7 @@ import {
   type PageRange,
   quoteAsIn,
 } from "./citations";
+import { nearIn, nearPassage } from "./longUnitPlace";
 
 /** What citing needs from Documents: Answers' search, and what Citations point to. */
 export interface CitingDocuments {
@@ -227,12 +228,16 @@ export function createCiting(documents: CitingDocuments): Citing {
     const location: CitationLocation | null = !hasUnits
       ? null
       : pages.length > 0
-        ? locationOf(pages, held ? quoteInUnits(pages, quote, matching) : null)
+        ? locationOf(pages, held ? quotePlace(pages, quote, matching) : null)
         : source.documentKind === "pdf" && range.pageFrom !== null && range.pageTo !== null
           ? { kind: "page", from: range.pageFrom, to: range.pageTo }
           : null;
     return citationObject(source, range, quote, result, location);
   };
+
+  /** Where the quote is; looked for near a place, that place: the Unit's Location is the same anywhere. */
+  const quotePlace = (pages: PageText[], quote: string, matching: Matching) =>
+    matching.near ? [matching.near] : quoteInUnits(pages, quote, matching);
 
   const citationObject = (
     source: CitationSource,
@@ -290,6 +295,7 @@ export function createCiting(documents: CitingDocuments): Citing {
       documentDeleted: source.documentDeleted,
       pages,
       ...matching,
+      near: nearIn(pages, at.start, at.end),
     });
     const checked = holds
       ? result
@@ -331,11 +337,16 @@ export function createCiting(documents: CitingDocuments): Citing {
       if (!source) return null;
       const own: PageRange = { pageFrom: source.pageFrom, pageTo: source.pageTo };
       const hasUnits = own.pageFrom !== null && own.pageTo !== null;
-      const matching = matchingFor(source);
       const units = unitsOf(source, own);
+      // A Passage of one Unit: whichever place of the quote in it is found, it cites the same.
+      const near =
+        units.length === 1 && units[0]?.page === own.pageFrom && own.pageFrom === own.pageTo
+          ? nearPassage(units, source.text, at)
+          : undefined;
+      const matching = { ...matchingFor(source), near };
       const quote = quoteAsIn(units, cleanQuote(given), matching);
       let range: PageRange | null =
-        hasUnits && quote !== "" ? locateQuote(units, quote, matching) : null;
+        hasUnits && quote !== "" ? (near ? own : locateQuote(units, quote, matching)) : null;
       if (!range && hasUnits && quote !== "" && at) {
         const placed = spanInUnits(units, source.text, at);
         if (placed && "page" in placed) {

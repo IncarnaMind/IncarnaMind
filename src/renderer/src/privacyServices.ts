@@ -54,7 +54,7 @@ export function decisionOf(uses: readonly ServiceUse[]): ServiceDecision {
     };
   }
   if (accepted.length > 0) return { kind: "partly" };
-  const declined = uses.filter((use) => use.status.consent === "declined");
+  const declined = uses.filter((use) => use.status.consent === "declined" || use.status.takenBack);
   if (declined.length > 0) {
     const dates = declined.flatMap((use) => use.status.decidedAt ?? []).sort();
     return { kind: "declined", at: dates.at(-1) ?? null };

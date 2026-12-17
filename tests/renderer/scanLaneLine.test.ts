@@ -93,3 +93,20 @@ describe.each(["en", "zh-CN"] as const)("the scan line (%s)", (language) => {
     );
   });
 });
+
+// protects=a Document whose file went missing before it was read leaves the sidebar's reading line, as the core's own count of Documents still being read does; fails_when=the sidebar says "Reading 2 Documents…" for good after both files were deleted or moved while they waited.
+describe.each(["en", "zh-CN"] as const)("a file gone before it was read (%s)", (language) => {
+  test("isn't counted as being read", async () => {
+    const gone = documentOf("gone", { kind: "markdown", status: "queued", fileStatus: "missing" });
+    const moved = documentOf("moved", {
+      kind: "markdown",
+      status: "queued",
+      fileStatus: "missing",
+    });
+    const reading = documentOf("reading", { kind: "markdown", status: "extracting" });
+    expect(await lineFor(language, [gone, moved])).toBeUndefined();
+    expect(await lineFor(language, [gone, moved, reading])).toBe(
+      translate(language, "status.processing.one"),
+    );
+  });
+});

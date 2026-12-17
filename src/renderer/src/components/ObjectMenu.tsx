@@ -147,23 +147,16 @@ export function useObjectMenu(
   };
 }
 
-/**
- * "Tags…" opens the Tag picker the Document's row or header already has, once the menu has closed;
- * for several Documents selected, the one beside the selection (the Library's bar, the sidebar's line).
- */
+/** "Tags…" opens the Tag picker the Document's row or header already has, once the menu has closed. */
 function tagsHere(
   target: ObjectRef,
   from: HTMLElement | null,
   selection: readonly ObjectRef[],
 ): CommandContext["here"] {
-  const picker =
-    target.kind !== "document"
-      ? null
-      : selection.length > 1
-        ? from?.closest("[data-surface]")?.querySelector<HTMLButtonElement>("[data-selection-tags]")
-        : from
-            ?.closest(ROW)
-            ?.querySelector<HTMLButtonElement>('[data-testid="document-tags-menu"]');
+  if (target.kind !== "document" || selection.length > 1) return {};
+  const picker = from
+    ?.closest(ROW)
+    ?.querySelector<HTMLButtonElement>('[data-testid="document-tags-menu"]');
   return picker ? { "document.tags": () => requestAnimationFrame(() => picker.click()) } : {};
 }
 

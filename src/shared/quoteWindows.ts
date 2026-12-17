@@ -26,6 +26,7 @@ import {
   type Needle,
   type Occurrence,
   PAD,
+  placeOf,
   QUOTE_WINDOW,
   REACH,
   type Reading,
@@ -40,19 +41,30 @@ export const WHOLE_TEXT = 2 * QUOTE_WINDOW;
 
 /**
  * `findQuote(text, quote, options)`, a window at a time: the generator yields between windows and
- * returns what `findQuote` returns. Matching for uniqueness (`unique`) is not done in windows.
+ * returns what `findQuote` returns. With `near`, only places that start in it are looked for, past
+ * its end no further than the window that holds it: a place found is one the whole text holds
+ * there, not always its first, and none found says nothing of the rest of the text.
  */
 export function* findQuoteInWindows(
   text: string,
   quote: string,
   options: MatchOptions = {},
+  near?: TextRange,
 ): Steps<TextRange[] | null> {
-  if (options.unique) throw new RangeError("A unique match is not looked for in windows.");
+  if (options.unique && (options.acceptMatch || near)) {
+    throw new RangeError("A unique match is looked for in all of the text, with no acceptMatch.");
+  }
   if (text.length <= WHOLE_TEXT) return findQuote(text, quote, options);
   const readings = options.numbers === "if-needed" ? [false, true] : [options.numbers === true];
   const aReading = text.length + windowsIn(text.length) * (4 * PAD + REACH);
   // Only as many readings are kept as fit, or each one's windows push out the other's.
   const keptReadings = Math.floor(KEPT_UNITS / aReading);
+  const scope: Scope = {
+    from: near ? placeOf(near.start, 0) : 0,
+    until: near?.end ?? text.length,
+    unique: options.unique === true,
+    acceptMatch: options.acceptMatch,
+  };
   for (const [index, numbers] of readings.entries()) {
     const kept = index < keptReadings;
     for (const ligatures of options.lostLigatures ? [false, true] : [false]) {
@@ -62,58 +74,101 @@ export function* findQuoteInWindows(
       const needles = (spaced === grouped ? [grouped] : [grouped, spaced])
         .filter((each) => each !== "")
         .map((each) => ({ text: each, numbers }));
-      const found = yield* findNeedles(text, needles, { numbers, ligatures, kept }, options);
+      const found = yield* findNeedles(text, needles, { numbers, ligatures, kept }, scope);
+      if (found === "ambiguous") return null;
       if (found) return found;
     }
   }
   return null;
 }
 
+/**
+ * `findQuote(text, quote, options)` a window at a time for a long text, never all of it at once
+ * (#4595); first `near`, for a caller to whom any place of the quote is as good as its first.
+ * Null for no quote, or a blank text.
+ */
+export function quoteInText(
+  text: string,
+  quote: string,
+  { near, ...options }: MatchOptions & { near?: TextRange },
+): TextRange[] | null {
+  if (!quote || text.trim() === "") return null;
+  const found =
+    near && text.length > WHOLE_TEXT && runSteps(findQuoteInWindows(text, quote, options, near));
+  return found || runSteps(findQuoteInWindows(text, quote, options));
+}
+
+/** Where a search looks: from which place, to which character, and how it takes a match. */
+interface Scope {
+  from: number;
+  until: number;
+  unique: boolean;
+  acceptMatch: MatchOptions["acceptMatch"];
+}
+
+type Found = TextRange[] | "ambiguous" | null;
+
 /** `findNeedle` for each needle in turn, as `findRead` tries them; the first found. */
 function* findNeedles(
   text: string,
   needles: readonly Needle[],
   reading: Reading,
-  options: MatchOptions,
-): Steps<TextRange[] | null> {
+  scope: Scope,
+): Steps<Found> {
   if (needles.length === 0) return null;
-  const firsts = yield* firstOccurrences(text, needles, reading, 0, options.acceptMatch);
+  const firsts = yield* firstOccurrences(text, needles, reading, scope.from, scope);
   for (const [index, needle] of needles.entries()) {
     const first = firsts[index];
-    if (first?.accepted) return [first.accepted.range];
+    if (first?.accepted) {
+      if (!scope.unique) return [first.accepted.range];
+      const again = yield* firstOccurrences(text, [needle], reading, first.accepted.first + 1);
+      return again[0]?.seen ? "ambiguous" : [first.accepted.range];
+    }
     // Found whole, but nowhere accepted: `findNeedle` reads no parts then.
     if (first?.seen) continue;
-    const parts = yield* inParts(text, needle, reading, options.acceptMatch);
+    const parts = yield* inParts(text, needle, reading, scope);
     if (parts) return parts;
   }
   return null;
 }
 
 /** A needle not found whole, part by part across its ellipses, as `findNeedle` reads it. */
-function* inParts(
-  text: string,
-  needle: Needle,
-  reading: Reading,
-  acceptMatch: MatchOptions["acceptMatch"],
-): Steps<TextRange[] | null> {
+function* inParts(text: string, needle: Needle, reading: Reading, scope: Scope): Steps<Found> {
   if (!ELLIPSIS.test(needle.text)) return null;
   const parts = needle.text.split(ELLIPSIS).filter((part) => part !== "");
   if (parts.length === 0) return null;
   if (parts.length > 1 && !parts.every(longEnough)) return null;
   const asNeedles = parts.map((part) => ({ text: part, numbers: needle.numbers }));
-  if (!acceptMatch) {
-    const found: TextRange[] = [];
-    let from = 0;
-    for (const part of asNeedles) {
-      const [first] = yield* firstOccurrences(text, [part], reading, from, undefined);
-      if (!first?.accepted) return null;
-      found.push(first.accepted.range);
-      from = first.accepted.last + 1;
-    }
-    return found;
+  if (scope.acceptMatch) {
+    const all = yield* everyOccurrence(text, asNeedles, reading);
+    return chainOf(all, scope.acceptMatch);
   }
-  const all = yield* everyOccurrence(text, asNeedles, reading);
-  return chainOf(all, acceptMatch);
+  const chain = yield* chainFrom(text, asNeedles, reading, scope.from, scope);
+  if (!chain || !scope.unique) return chain && chain.map((part) => part.range);
+  for (const [index, part] of chain.entries()) {
+    const later = yield* chainFrom(text, asNeedles.slice(index), reading, part.first + 1);
+    if (later) return "ambiguous";
+  }
+  return chain.map((each) => each.range);
+}
+
+/** Each part's first place from `from` on, each after the one before; null when one isn't found. */
+function* chainFrom(
+  text: string,
+  parts: readonly Needle[],
+  reading: Reading,
+  from: number,
+  scope?: Scope,
+): Steps<Occurrence[] | null> {
+  const chain: Occurrence[] = [];
+  let next = from;
+  for (const part of parts) {
+    const [first] = yield* firstOccurrences(text, [part], reading, next, scope);
+    if (!first?.accepted) return null;
+    chain.push(first.accepted);
+    next = first.accepted.last + 1;
+  }
+  return chain;
 }
 
 /**
@@ -172,14 +227,16 @@ interface First {
 /**
  * Each needle's first place from unit `from` on that `acceptMatch` accepts, and whether it
  * has any place: one pass over the windows for all of them, ended once the first needle is found.
+ * A `scope` ends it at its `until`.
  */
 function* firstOccurrences(
   text: string,
   needles: readonly Needle[],
   reading: Reading,
   from: number,
-  acceptMatch: MatchOptions["acceptMatch"],
+  scope?: Scope,
 ): Steps<First[]> {
+  const acceptMatch = scope?.acceptMatch;
   const firsts: First[] = needles.map(() => ({ seen: false }));
   yield* eachWindow(
     text,
@@ -193,6 +250,7 @@ function* firstOccurrences(
       if (!acceptMatch || acceptMatch([place.range])) first.accepted = place;
     },
     () => firsts[0]?.accepted !== undefined || firsts.every((each) => each.accepted),
+    scope?.until,
   );
   return firsts;
 }

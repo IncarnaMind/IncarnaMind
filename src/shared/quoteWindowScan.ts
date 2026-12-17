@@ -36,7 +36,7 @@ export const windowsIn = (length: number) =>
  * A unit's place in the whole text: its start, and which of the units read from one character it
  * is ("ﬁ" reads as two). NFKC makes at most 18 of one character.
  */
-const placeOf = (start: number, nth: number) => start * PER_CHARACTER + nth;
+export const placeOf = (start: number, nth: number) => start * PER_CHARACTER + nth;
 const PER_CHARACTER = 32;
 
 /** Where one needle matched, by its units' places in the whole text (`placeOf`). */
@@ -67,7 +67,7 @@ export type Steps<T> = Generator<void, T, void>;
 
 /**
  * Hands each place of each needle from unit `from` on to `found`, window by window in the text's
- * order, until `done`.
+ * order, until `done` or the window that owns character `until`.
  */
 export function* eachWindow(
   text: string,
@@ -76,12 +76,13 @@ export function* eachWindow(
   from: number,
   found: (needle: number, place: Occurrence) => void,
   done: () => boolean,
+  until = text.length,
 ): Steps<void> {
   const longest = Math.max(...needles.map((needle) => needle.text.length));
   let reachFor = REACH;
   while (reachFor < 2 * longest) reachFor *= 2;
   let next = from;
-  while (next < placeOf(text.length, 0) && !done()) {
+  while (next < placeOf(Math.min(until, text.length), 0) && !done()) {
     const owned = Math.floor(next / PER_CHARACTER / QUOTE_WINDOW) * QUOTE_WINDOW;
     const ownedTo =
       owned + QUOTE_WINDOW + LAST_SHORTEST > text.length ? text.length : owned + QUOTE_WINDOW;

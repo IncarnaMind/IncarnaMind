@@ -337,6 +337,40 @@ describe("A Meeting's live Transcript", { timeout: 60_000 }, () => {
     expect(gaps).toEqual([{ fromMs: 5 * SECOND, toMs: 8 * SECOND, reason: "stalled" }]);
   });
 
+  // protects=a microphone late at the start, or after Resume, leaves the same gap a stall in the middle does, from Record to its first sound, the call's sound coming meanwhile; a normal start leaves none; fails_when=the first words go with nothing said, or a start under a second is a gap; no_claim=the gap's words on screen.
+  test.each([
+    ["a second and a half", 1500, true],
+    ["half a second", 500, false],
+  ] as const)(
+    "the microphone's first sound comes %s after Record, and again after Resume: the wait is a gap when it is a second or longer",
+    async (_what, lateMs, listed) => {
+      const dataDir = await createTempDataFolder();
+      const { core, record } = await transcribingCore(dataDir);
+      const meeting = await core.createMeeting();
+      await core.startMeeting({ meetingId: meeting.id });
+      record(lateMs, ["system"]);
+      record(9 * SECOND);
+      await until(core, meeting.id, (transcript) => transcript.lines >= 4);
+      await core.pauseMeeting(meeting.id);
+      await core.resumeMeeting(meeting.id);
+      const resumedAt = 9 * SECOND + lateMs;
+      record(lateMs, ["system"]);
+      record(4 * SECOND);
+
+      await core.stopMeeting(meeting.id);
+      const saved = await until(core, meeting.id, (transcript) => transcript.state === "saved");
+      const { gaps } = readVtt(readFileSync(saved.savedPath as string, "utf8"));
+      expect(gaps.filter((gap) => gap.reason === "stalled")).toEqual(
+        listed
+          ? [
+              { fromMs: 0, toMs: lateMs, reason: "stalled" },
+              { fromMs: resumedAt, toMs: resumedAt + lateMs, reason: "stalled" },
+            ]
+          : [],
+      );
+    },
+  );
+
   test("a line whose words hold control characters is kept as one line, and the file reads back (#981)", async () => {
     const dataDir = await createTempDataFolder();
     const { core, record } = await transcribingCore(dataDir, {

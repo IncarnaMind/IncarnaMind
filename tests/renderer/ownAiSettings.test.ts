@@ -352,6 +352,19 @@ describe("Settings › AI leads with Your AI (#3645)", () => {
     expect(part("agents-connect-another")).toBeNull();
   });
 
+  test("a program IncarnaMind starts, gone from the computer, says so on its card (#4292)", async () => {
+    const gone = [client("claude-code", "Claude Code"), ...CLIENTS.slice(1)];
+    const ticked = { ...agents([CLAUDE_CODE]), tickedOnly: [CLAUDE_CODE.id] } as AgentSettings;
+    const { part } = await yourAi(ticked, NO_MODEL, "en", false, false, gone);
+    expect(part("agent-pairing-missing")?.textContent).toBe(
+      "Claude Code wasn’t found on this computer",
+    );
+    await unmount?.();
+    unmount = null;
+    const outside = await yourAi(agents([CLAUDE_CODE]), NO_MODEL, "en", false, false, gone);
+    expect(outside.part("agent-pairing-missing")).toBeNull();
+  });
+
   test("a model only: its line and Connect an agent…, folded", async () => {
     const { part, listed } = await yourAi(agents([]), MODEL);
     expect(part("ai-lede")).not.toBeNull();

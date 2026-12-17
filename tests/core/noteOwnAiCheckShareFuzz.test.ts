@@ -572,6 +572,95 @@ describe("Preloaded check offer join invariants", () => {
     expect(convUnreported ?? []).toEqual([]);
   }, 30_000);
 
+  // protects=a report on an offer that another run partly holds tells the AI which of its sentences that run marks, so it neither reports them as missing nor tries them again (#4249); fails_when=the held sentences are dropped from the report without a word
+  it("names the reported sentences another run holds and says that run marks them", async () => {
+    const offerArrived = gate();
+    const buttonHeld = gate();
+    const convReported = gate();
+    let buttonStarted = false;
+    let buttonTexts: string[] = [];
+    let heldNumbers: number[] = [];
+    let convResult = "";
+    let convMarked: number | undefined;
+
+    const harness = await setupFuzz(async (agent, request) => {
+      const readRes = await agent.callTool({
+        name: "read_passages",
+        arguments: { folderId: harness.folderId, part: 1, cited: true },
+      });
+      const handle = JSON.stringify(readRes).match(/\[:[A-Za-z0-9_.:-]+\]/)?.[0];
+      const supported = (sentences: readonly { n: number }[]) =>
+        sentences.map((s) => ({
+          n: s.n,
+          verdict: "supported" as Verdict,
+          ...(handle ? { cites: [handle] } : {}),
+        }));
+      if (request.client === "claude-code") {
+        // One button run draws while the conversation waits; the others draw after its report.
+        const first = !buttonStarted;
+        buttonStarted = true;
+        if (!first) await convReported.shut;
+        const page = await drawPage(agent, harness.mindId);
+        if (first) {
+          buttonTexts = page.sentences.map((s) => s.text);
+          buttonHeld.reached();
+          await convReported.shut;
+        }
+        let current = page;
+        while (current.sentences.length > 0) {
+          const reported = await reportPage(
+            agent,
+            harness.mindId,
+            current.task,
+            supported(current.sentences),
+          );
+          current = { task: reported.task ?? "", sentences: reported.sentences };
+        }
+        return { kind: "finished", reply: "" };
+      }
+      const offer = preloadOf(request.prompt);
+      offerArrived.reached();
+      await buttonHeld.at;
+      const heldSet = new Set(buttonTexts);
+      heldNumbers = (offer?.sentences ?? []).filter((s) => heldSet.has(s.text)).map((s) => s.n);
+      const result = await agent.callTool({
+        name: "report_check",
+        arguments: {
+          mindId: harness.mindId,
+          task: offer?.task ?? "",
+          results: supported(offer?.sentences ?? []),
+        },
+      });
+      convResult = JSON.stringify(result);
+      const sc = (result as { structuredContent?: { marked?: number } }).structuredContent;
+      convMarked = sc?.marked;
+      convReported.open();
+      return { kind: "finished", reply: "Reported the offer." };
+    }, many(40));
+
+    await harness.core.askInNote({
+      mindId: harness.mindId,
+      pairingId: harness.antigravityPairingId,
+      conversationId: null,
+      words: "Check this note against the documents.",
+    });
+    await offerArrived.at;
+    // One sentence at the top: the button's first page holds [S0, S1, S2], the offer [S1, S2, S3].
+    editMind(harness.mindClient, (blocks) => [
+      note("Northwind Logistics hub 0 reported Q3 revenue of $9.2 million."),
+      ...blocks,
+    ]);
+    await harness.mindClient.settled();
+    await harness.core.checkWithOwnAi(harness.mindId);
+    await harness.waitEnd(1);
+
+    expect(heldNumbers).toEqual([1, 2]);
+    expect(convMarked).toBe(1);
+    expect(convResult).toContain(
+      "Sentences 1–2 are being checked by another run, which marks them: nothing needs reporting for them.",
+    );
+  }, 30_000);
+
   // protects=an unused preloaded offer does not advance the conversation's check sentence numbering (#4213); fails_when=real numbering is mutated during preload and new sentences start past 1
   it("keeps sentence numbering at 1 when an earlier preloaded offer was ignored and the Note changed", async () => {
     let turn = 0;

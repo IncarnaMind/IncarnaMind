@@ -1,4 +1,10 @@
-import type { AgentPairing, CheckSentencesResult, MindCheckEarly, OwnAiCheckProblem } from "../api";
+import type {
+  AgentPairing,
+  CheckSentencesResult,
+  MindCheckEarly,
+  OwnAiCheckProblem,
+  SearchScope,
+} from "../api";
 
 /**
  * How a Check pressed with no model set up went to the User's own AI (ADR-0032): "started", in the
@@ -30,6 +36,8 @@ export type OwnAiCheckStart =
       folderId?: string;
       /** For "no-documents": its Documents couldn't be read, so adding more isn't what helps. */
       unsearchable?: "unreadable";
+      /** For "no-documents": the Search scope the User chose for the Note, which holds none (#4292). */
+      chosen?: { scope: SearchScope; onlyLeftOut: boolean };
     };
 
 /**
@@ -52,14 +60,17 @@ export interface OwnAiCheckStarted {
 /** The refusal for a Check with nothing to search, naming the Folder found empty when there is one. */
 export const emptyScopeRefusal = (
   pairing: AgentPairing,
-  empty: Extract<CheckSentencesResult, { kind: "no-documents" }>,
+  empty: Extract<CheckSentencesResult, { kind: "no-documents" }> | { kind: "beyond-reach" },
 ): OwnAiCheckStart =>
-  empty.unsearchable === "reading"
-    ? { kind: "problem", pairing, problem: "reading" }
-    : {
-        kind: "problem",
-        pairing,
-        problem: "no-documents",
-        ...(empty.folderId !== null && { folderId: empty.folderId }),
-        ...(empty.unsearchable === "unreadable" && { unsearchable: "unreadable" }),
-      };
+  empty.kind === "beyond-reach"
+    ? { kind: "problem", pairing, problem: "beyond-reach" }
+    : empty.unsearchable === "reading"
+      ? { kind: "problem", pairing, problem: "reading" }
+      : {
+          kind: "problem",
+          pairing,
+          problem: "no-documents",
+          ...(empty.folderId !== null && { folderId: empty.folderId }),
+          ...(empty.unsearchable === "unreadable" && { unsearchable: "unreadable" }),
+          ...(empty.chosen && { chosen: empty.chosen }),
+        };

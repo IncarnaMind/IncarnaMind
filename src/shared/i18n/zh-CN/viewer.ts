@@ -172,6 +172,7 @@ export const messages = {
   "viewer.sheet.csv": "CSV",
   "viewer.sheet.empty": "这个工作表是空的。",
   "viewer.sheet.grid": "工作表 {name}",
+  "viewer.sheet.hidden": "在工作簿中已隐藏",
   "viewer.sheet.picture": "图片",
   "viewer.sheet.tabs": "工作表",
   "viewer.sheet.truncated": "只读取、搜索并显示前 {rows} 行。",

@@ -27,6 +27,7 @@ import {
   type OwnAiCheckProgress,
   type OwnAiCheckStart,
   type OwnAiCheckStarted,
+  type SearchScope,
 } from "../../core/api";
 import { backgroundStartedEntry, backgroundStartResultEntry } from "./askedAgentBackground";
 import { askedCheckEndProblem, ownCheckEndProblem } from "./askedEndProblem";
@@ -37,6 +38,7 @@ import { hydrateEarlyCheck } from "./earlyChecks";
 import { afterCheckDocRefresh, notifyOwnCheckSettled } from "./fileCheckStore";
 import { useT } from "./i18n";
 import { noModelSetUp } from "./noModelSetUp";
+import { useEmptyScopeLine } from "./scopeDocuments";
 import { useAppStore } from "./store";
 
 export type AskedFor =
@@ -71,6 +73,8 @@ export interface AgentAsked extends inConversation.AskedInConversation {
     versions?: { found: string; lowest: string };
     count?: number;
     marked?: true;
+    /** The Note's own Search scope, which held nothing to check against (#4292). */
+    chosen?: { scope: SearchScope; onlyLeftOut: boolean };
   };
 }
 
@@ -439,6 +443,7 @@ export function useAskedAgent(
   const t = useT();
   const key = asked ? keyOf(asked) : null;
   const now = useAgentAsked((state) => (key === null ? undefined : state.byKey[key]));
+  const emptyScope = useEmptyScopeLine(now?.problem?.chosen ?? null);
   if (!now || now.state === "landed") return null;
   const agent = runnerName(now);
   // A file's or a Canvas's check is kept under `file:` (#4170).
@@ -452,7 +457,8 @@ export function useAskedAgent(
   });
   const why =
     now.state === "failed"
-      ? t(problemKey, {
+      ? (problem === "no-documents" && emptyScope) ||
+        t(problemKey, {
           agent,
           found: now.problem?.versions?.found ?? "",
           lowest: now.problem?.versions?.lowest ?? "",

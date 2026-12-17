@@ -22,6 +22,7 @@ import type {
 
 export type { FigureScheduleModel, FigureScheduleReason, NoteActionLibrary };
 
+import type { CreateMindInput } from "./createMindInput";
 import type {
   DeckProposal,
   DeckProposalAccepted,
@@ -121,8 +122,19 @@ export type {
   OrganizeReviewTarget,
 } from "./organizeReview/types";
 export type { DecisionHost } from "./providers/catalog/decisions";
+
+import type { ConsentRequest, DataFlow, DataFlowStatus, RegisteredDataFlow } from "./dataFlowTypes";
+
 export type { TagKind } from "./tags/kinds";
-export type { CustomAcpInvalidReason, CustomAcpProbeResult, CustomAcpSetResult };
+export type {
+  ConsentRequest,
+  CustomAcpInvalidReason,
+  CustomAcpProbeResult,
+  CustomAcpSetResult,
+  DataFlow,
+  DataFlowStatus,
+  RegisteredDataFlow,
+};
 
 import type {
   CheckDoc,
@@ -231,25 +243,7 @@ export type MindKind = (typeof MIND_KINDS)[number];
 /** The kind of every Mind made before kinds existed, and of a new Mind by default. */
 export const DEFAULT_MIND_KIND: MindKind = "mind";
 
-export interface CreateMindInput {
-  title?: string;
-  /**
-   * Its text starts with its title as a Heading 1, as a Mind made with its
-   * name does (#908); with no title, an empty one, its title to be typed.
-   */
-  headed?: boolean;
-  /** Defaults to `"mind"`. */
-  kind?: MindKind;
-  /** The Folder to make it in; none, or null: Not in a Folder. */
-  folderId?: string | null;
-  /**
-   * The model it is made from a conversation with (#2836): it becomes the Note's own pick, unless
-   * it is the Answers default or its provider isn't saved.
-   */
-  model?: ChatModelChoice | null;
-  /** The Search scope the Note starts with, stored in its Yjs settings (`setMindScope`, #4275). */
-  scope?: SearchScope | null;
-}
+export type { CreateMindInput } from "./createMindInput";
 
 /**
  * The newest content schema this version understands: the node types, marks
@@ -2679,6 +2673,8 @@ export type CitationCheckReason =
   | "picture"
   /** Can't check: the quote covers a word the text recognition may have misread (#535). */
   | "unsure-word"
+  /** Can't check: the cited sheet is hidden in the workbook, and its hidden sheets aren't read (#2338). */
+  | "hidden-sheet"
   /** Can't check from this Note: the Document stays inside a walled Folder. */
   | "kept-inside"
   /** Can't check: the Document was deleted. */
@@ -2716,6 +2712,7 @@ export const CITATION_CHECK_REASONS = [
   "no-text",
   "picture",
   "unsure-word",
+  "hidden-sheet",
   "kept-inside",
   "document-removed",
   "answer-limit",
@@ -8763,7 +8760,10 @@ export interface ClaimCheckScope {
   folderId: string | null;
   widened: boolean;
   chosen?: SearchScope;
-  /** Subset actually searched when an outside AI checked an unfiled, unscoped Note within its reach (#4292). */
+  /**
+   * What the check really searched when less than its scope (#4292): within an outside AI's reach
+   * for an unfiled, unscoped Note, or `chosen` without the Documents it couldn't search.
+   */
   searched?: SearchScope;
 }
 
@@ -10729,58 +10729,6 @@ export const CHOSEN_PROVIDER_FLOWS = [
 
 export type ChosenProviderFlow = (typeof CHOSEN_PROVIDER_FLOWS)[number];
 
-/** Data leaving this computer: what one flow sends to one service. */
-export interface DataFlow {
-  id: DataFlowId;
-  service: ExternalService;
-  /** Everything the flow sends to the service. */
-  sends: DataKind[];
-}
-
-/** The core is waiting for the User to accept or decline a data flow. Nothing is sent until they do. */
-export interface ConsentRequest {
-  requestId: string;
-  flow: DataFlow;
-  /** What the User hasn't accepted yet: everything the first time, only the new kinds when a flow starts sending more. */
-  newKinds: DataKind[];
-}
-
-export interface DataFlowStatus {
-  flow: DataFlow;
-  /** "not-asked" also covers a flow that started sending a new kind of data since the User accepted it. */
-  consent: "accepted" | "declined" | "not-asked";
-  /**
-   * When the User decided, ISO 8601, UTC. Null when never asked; set with
-   * "not-asked" when they allowed the flow before it started sending more.
-   */
-  decidedAt: string | null;
-  /**
-   * Allowed when the User chose the service, where a line said what goes to
-   * it (ADR-0022), rather than in a dialog or in Settings › Privacy.
-   */
-  chosen: boolean;
-  /**
-   * The flow goes to the service with no decision of its own: another flow the User allowed
-   * already sends the same there (#3118). `decidedAt` is then when it first did; null: not yet.
-   */
-  byDefault?: true;
-  /** What the flow sends now that the User's acceptance didn't cover, when it has grown since. */
-  added?: DataKind[];
-}
-
-/** A registered external data flow, for the Privacy page: what it sends, and where. */
-export interface RegisteredDataFlow {
-  id: DataFlowId;
-  /** Everything the flow sends. */
-  sends: DataKind[];
-  /**
-   * The flow to each service it currently goes to and each service the User
-   * has decided on, with that decision. Empty when nothing is sent on it now,
-   * e.g. chat with a model on this computer.
-   */
-  services: DataFlowStatus[];
-}
-
 // ---------------------------------------------------------------------------
 // Page setup
 // ---------------------------------------------------------------------------
@@ -12554,6 +12502,8 @@ export type MeetingKind = "meeting" | "memo";
  * - "waiting": the system's permission prompt is open, and nothing is captured until it is answered.
  * - "starting": asked for, not heard from yet.
  * - "recording": its audio is coming in.
+ * - "late": the microphone has given nothing but silence in the two seconds since it opened, as a
+ *   headset still waking does; it records once its sound comes.
  * - "silent": the computer's sound has been nothing but silence for a minute,
  *   which is what macOS gives when IncarnaMind isn't allowed to record it; or
  *   the microphone for fifteen seconds, which a muted or wrong one gives.
@@ -12567,6 +12517,7 @@ export type MeetingSourceState =
   | "waiting"
   | "starting"
   | "recording"
+  | "late"
   | "silent"
   | "denied"
   | "unavailable"
@@ -15251,6 +15202,12 @@ export interface CoreApi extends VersionsApi {
    * scope of none (null), every Document's. 0: the scope holds none (#748).
    */
   countScopeDocuments(scope?: SearchScope | null): Promise<number>;
+  /**
+   * For the Check of a Note or file with no Search scope of its own, run on the User's AI: that
+   * AI's name and how many Documents it may search, when fewer than every Document; else null
+   * (#4292).
+   */
+  checkReach(mindId: string): Promise<{ agent: string; documents: number } | null>;
   /** Stops an Answer of a conversation being written, keeping what it has, or the judgement of its sentences. */
   stopConversationAnswer(input: ConversationAnswerInput): Promise<void>;
   /**
@@ -15386,6 +15343,11 @@ export interface CoreApi extends VersionsApi {
    * NotFoundError for a Mind that isn't there.
    */
   changeLayout(windowId: string, change: LayoutChange): Promise<WindowLayout>;
+  /**
+   * The Notes whose box holds words or a choice for the next Question, in a window, all of them
+   * each time: a Note made by New note is never discarded while one is (#1337).
+   */
+  setNotesInUse(windowId: string, mindIds: string[]): Promise<void>;
   /**
    * Adds PDF, TXT and Markdown files on their own, given their absolute
    * paths. Each is indexed where it is, never copied, and queued for
@@ -17959,6 +17921,7 @@ const methods: Record<CoreApiMethod, true> = {
   askInConversation: true,
   regenerateConversationAnswer: true,
   countScopeDocuments: true,
+  checkReach: true,
   stopConversationAnswer: true,
   checkAnswerAgain: true,
   estimateAnswerCheck: true,
@@ -17987,6 +17950,7 @@ const methods: Record<CoreApiMethod, true> = {
   updateSettings: true,
   getLayout: true,
   changeLayout: true,
+  setNotesInUse: true,
   addDocuments: true,
   saveWebPage: true,
   keepWebPageLook: true,

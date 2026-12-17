@@ -3,7 +3,8 @@
  * (tests/fixtures/eval-citations-2026-10-07.json, eval-format-citations.json), found a window at a
  * time where the whole search finds them (#4392). Each quote is looked for in its Document's text
  * as the Check joins it, placed in a longer text so that a window's cut falls on the quote's first
- * letters and on its middle, and again with its first place refused.
+ * letters and on its middle, and again with its first place refused, as a quote that must stand
+ * once, and looked for near its place, as a long Unit's Citation looks for it (#4595).
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -67,10 +68,16 @@ describe("The evaluation's quotes, a window at a time", { timeout: 240_000 }, ()
   test("are found where the whole search finds them, with a window's cut inside each", async () => {
     const differ: string[] = [];
     let searched = 0;
-    const compare = (name: string, text: string, quote: string, options: MatchOptions) => {
+    const compare = (
+      name: string,
+      text: string,
+      quote: string,
+      options: MatchOptions,
+      near?: { start: number; end: number },
+      whole = findQuote(text, quote, options),
+    ) => {
       searched += 1;
-      const whole = findQuote(text, quote, options);
-      const windowed = runSteps(findQuoteInWindows(text, quote, options));
+      const windowed = runSteps(findQuoteInWindows(text, quote, options, near));
       if (JSON.stringify(windowed) !== JSON.stringify(whole)) {
         differ.push(JSON.stringify({ name, quote: quote.slice(0, 80), options, whole, windowed }));
       }
@@ -88,16 +95,20 @@ describe("The evaluation's quotes, a window at a time", { timeout: 240_000 }, ()
           const before = (QUOTE_WINDOW - (cut % QUOTE_WINDOW)) % QUOTE_WINDOW || QUOTE_WINDOW;
           const text = filler(before) + document + filler(2 * QUOTE_WINDOW);
           const found = compare(name, text, quote, options);
-          const first = found?.[0]?.start;
-          if (first !== undefined) {
-            compare(name, text, quote, { ...options, acceptMatch: refusing([first]) });
+          compare(name, text, quote, { ...options, unique: true });
+          const first = found?.[0];
+          const last = found?.at(-1);
+          if (first && last) {
+            compare(name, text, quote, { ...options, acceptMatch: refusing([first.start]) });
+            const near = { start: first.start - 50, end: last.end + 50 };
+            compare(name, text, quote, options, near, found);
           }
         }
       }
     }
     for (const line of differ) console.log(`[quote-windows-fixtures-differ] ${line}`);
     console.log(`[quote-windows-fixtures] ${JSON.stringify({ searched, differ: differ.length })}`);
-    expect(searched).toBeGreaterThan(300);
+    expect(searched).toBeGreaterThan(600);
     expect(differ).toEqual([]);
   });
 });

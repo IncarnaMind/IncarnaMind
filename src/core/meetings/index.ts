@@ -92,6 +92,7 @@ import type { CaptureHealthRecords } from "./health";
 import type { StoredMeetingSummary } from "./liveSummary";
 import type { StoredMeetingFill } from "./ownAiTemplate";
 import type { SharedScreens } from "./screens";
+import { OPEN, openSourceState, samplesIn } from "./sourceStates";
 import {
   acceptedSummaryCandidates,
   addTranscriptAction as appendTranscriptAction,
@@ -110,6 +111,7 @@ import {
 } from "./summaryCorrections";
 import type { TranscriptActionLine } from "./summarySources";
 import type { Transcripts } from "./transcript";
+import { createTranscriptRetries } from "./transcriptRetries";
 
 /** The longest stretch of audio read at once for playing: the player asks for the next as it goes. */
 const MAX_STRETCH_MS = 30_000;
@@ -117,17 +119,8 @@ const MAX_STRETCH_MS = 30_000;
 /** Samples arriving this much later than the ones before them could have: a new run starts where they belong. */
 const DISCONTINUITY_MS = 1000;
 
-/** The computer's sound, all silence for this long, is said to be silent: macOS gives silence when it isn't allowed. */
-const SILENT_SAMPLES = MEETING_SAMPLE_RATE * 60;
-/** The microphone, all silence for this long, is said to be silent: a muted one, or the wrong one, gives none. */
-const MICROPHONE_SILENT_SAMPLES = MEETING_SAMPLE_RATE * 15;
 /** How often a recording looks for a source that is open and gives no audio at all. */
 const NOTHING_HEARD_EVERY_MS = 1000;
-
-const samplesIn = (ms: number) => Math.round((ms * MEETING_SAMPLE_RATE) / 1000);
-
-/** The states of a source whose audio is expected. */
-const OPEN: ReadonlySet<MeetingSourceState> = new Set(["starting", "recording", "silent"]);
 
 /** How often audio past its day is looked for. */
 const SWEEP_INTERVAL_MS = 60_000;
@@ -227,6 +220,8 @@ interface Live {
   silent: number;
   /** All-silent samples in a row from the microphone. */
   micSilent: number;
+  /** Since when the open microphone has given nothing but silence, in the Meeting's time; null once it gave sound, or while it is paused. */
+  micWaitFrom: number | null;
   /** Some sound has come from the computer's sound: without it, a macOS that isn't allowing it can't be told from a quiet call. */
   systemSignal: boolean;
   saveError: MeetingSaveProblem | null;
@@ -673,7 +668,7 @@ export function createMeetings(options: MeetingsOptions) {
         stalledFrom ?? overdueFrom(current, source, run.startMs),
         run.startMs,
       );
-      if (stalledFrom !== null && unheard > 0) {
+      if (source === "system" && stalledFrom !== null && unheard > 0) {
         transcripts?.captureStalled(current.meetingId, stalledFrom, run.startMs);
       }
     }
@@ -684,6 +679,7 @@ export function createMeetings(options: MeetingsOptions) {
       if (!quiet) current.systemSignal = true;
     } else {
       current.micSilent = quiet ? current.micSilent + silentFor : 0;
+      if (!quiet) current.micWaitFrom = null;
     }
     transcripts?.hear(current.meetingId, source, samples, run.startMs + msOf(run.samples));
     tellLevel(current, source, samples);
@@ -694,13 +690,11 @@ export function createMeetings(options: MeetingsOptions) {
     while (run.waitingSamples >= PART_SAMPLES) {
       savePart(current, source, run, take(run, PART_SAMPLES));
     }
+    const silent = source === "system" ? current.silent : current.micSilent;
     setSource(
       current,
       source,
-      (source === "system" && current.silent >= SILENT_SAMPLES) ||
-        (source === "microphone" && current.micSilent >= MICROPHONE_SILENT_SAMPLES)
-        ? "silent"
-        : "recording",
+      openSourceState(source, silent, current.micWaitFrom, arrived, "recording"),
     );
   }
 
@@ -725,6 +719,8 @@ export function createMeetings(options: MeetingsOptions) {
       atMs: fromMs,
       durationMs: toMs - fromMs,
     });
+    // The User's own words are what a stretch without the microphone loses, at the start too.
+    if (source === "microphone") transcripts?.captureStalled(current.meetingId, fromMs, toMs);
     return toMs - fromMs;
   }
 
@@ -744,12 +740,11 @@ export function createMeetings(options: MeetingsOptions) {
     for (const source of ["microphone", "system"] as const) {
       if (!OPEN.has(current.sources[source])) continue;
       const overdue = overdueFrom(current, source, at);
-      if (overdue === null) continue;
-      const [silent, limit] =
-        source === "system"
-          ? [current.silent, SILENT_SAMPLES]
-          : [current.micSilent, MICROPHONE_SILENT_SAMPLES];
-      if (silent + samplesIn(at - overdue) >= limit) setSource(current, source, "silent");
+      const silent =
+        (source === "system" ? current.silent : current.micSilent) +
+        (overdue === null ? 0 : samplesIn(at - overdue));
+      const state = current.sources[source];
+      setSource(current, source, openSourceState(source, silent, current.micWaitFrom, at, state));
     }
   }
 
@@ -786,11 +781,15 @@ export function createMeetings(options: MeetingsOptions) {
     const at = meetingTime(current);
     if (current.runs.has(source) || state !== "recording") stopWaiting(current, source, at);
     endRun(current, source);
-    const paused = source === "microphone" && microphonePausedAt.has(current.meetingId);
+    const microphone = source === "microphone";
+    const paused = microphone && microphonePausedAt.has(current.meetingId);
+    if (microphone && state !== "recording") current.micWaitFrom = null;
     if (state === "recording" && !paused && !current.due.has(source)) {
       current.due.set(source, at);
+      if (microphone) current.micWaitFrom ??= at;
     }
-    if (state === "recording" && current.sources[source] === "silent") return;
+    const waiting = current.sources[source];
+    if (state === "recording" && (waiting === "silent" || waiting === "late")) return;
     // The microphone's permission prompt holds up the capture of both sources, so its wait is the
     // Meeting's, and nothing is captured until it is answered.
     if (source === "microphone") {
@@ -824,6 +823,7 @@ export function createMeetings(options: MeetingsOptions) {
       watching: null,
       silent: 0,
       micSilent: 0,
+      micWaitFrom: null,
       systemSignal: false,
       saveError: null,
       levels: { microphone: 0, system: 0 },
@@ -836,9 +836,13 @@ export function createMeetings(options: MeetingsOptions) {
     live = current;
     options.onCapturingChange(true);
     transcripts?.begin(row.id, period.offsetMs, () => current.systemSignal);
+    retries.recorded(row.id);
     const silenced = microphonePausedAt.has(row.id);
     if (silenced) transcripts?.microphonePaused(row.id, period.offsetMs);
-    if (!silenced) current.due.set("microphone", period.offsetMs);
+    if (!silenced) {
+      current.due.set("microphone", period.offsetMs);
+      current.micWaitFrom = period.offsetMs;
+    }
     if (current.sources.system === "starting") current.due.set("system", period.offsetMs);
     current.watching = setInterval(() => watchForNothing(current), NOTHING_HEARD_EVERY_MS);
     current.watching.unref?.();
@@ -975,17 +979,15 @@ export function createMeetings(options: MeetingsOptions) {
     deleteAudio(row.id, "discarded");
   }
 
+  const retries = createTranscriptRetries(transcripts, db);
+
   /** Deletes audio a day past its Meeting's last stretch, in Recently deleted too. */
   function sweep(): void {
     const at = now();
-    const due = db.all<{ id: string }>(
-      `SELECT id FROM meetings
-       WHERE audio_expires_at IS NOT NULL AND audio_expires_at <= ?
-         AND status IN ('paused', 'stopped')`,
-      [at],
-    );
+    retries.tick(Date.parse(at), live !== null);
+    const due = retries.audioDueBy(at);
     if (due.length === 0) return;
-    for (const { id } of due) {
+    for (const id of due) {
       try {
         deleteAudio(id, "expired");
       } catch (error) {
@@ -993,7 +995,7 @@ export function createMeetings(options: MeetingsOptions) {
         log.error("meeting.expireFailed", { meetingId: id, code: errorCodeOf(error) });
         continue;
       }
-      save(id, { audio_deleted_at: at, audio_expires_at: null });
+      retries.audioGone(id, at);
     }
     changed();
   }
@@ -1798,7 +1800,7 @@ export function createMeetings(options: MeetingsOptions) {
         changed();
         throw new TranslatableError({ key: "error.meeting.audioNotDeleted" }, { cause: error });
       }
-      save(row.id, { audio_deleted_at: now(), audio_expires_at: null });
+      retries.audioGone(row.id, now());
       changed();
       return toMeeting(rowOf(row.id));
     },
@@ -1982,6 +1984,7 @@ export function createMeetings(options: MeetingsOptions) {
       if (paused) {
         microphonePausedAt.set(row.id, atMs);
         if (capturing) {
+          capturing.micWaitFrom = null;
           endRun(capturing, "microphone");
           stopWaiting(capturing, "microphone", atMs);
           capturing.session?.setMicrophone(false);
@@ -1993,7 +1996,10 @@ export function createMeetings(options: MeetingsOptions) {
         endMicrophonePause(row.id, atMs);
         if (capturing) {
           transcripts?.microphoneResumed(row.id, atMs);
-          if (OPEN.has(capturing.sources.microphone)) capturing.due.set("microphone", atMs);
+          if (OPEN.has(capturing.sources.microphone)) {
+            capturing.due.set("microphone", atMs);
+            capturing.micWaitFrom = atMs;
+          }
           capturing.session?.setMicrophone(true);
         }
         log.info("meeting.microphoneResumed", { meetingId: row.id });
