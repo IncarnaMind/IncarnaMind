@@ -4,7 +4,8 @@ import { createDataFolder, dismissChatSetup, launchApp, newMind, removeDataFolde
 /*
  * One visit to a formula's LaTeX field is one Undo step (#4105): a formula made from the slash
  * menu and typed with pauses goes with one ⌘Z, the query coming back as typed, and ⇧⌘Z brings it
- * back whole; Esc puts the query back and leaves nothing to Undo or Redo.
+ * back whole; Esc puts the query back and leaves nothing to Undo or Redo, and never takes words
+ * typed in the Note while the field was open.
  */
 
 const KINDS = [
@@ -112,5 +113,38 @@ for (const kind of KINDS) {
     await expect(line).toHaveText(kind.line);
     await window.keyboard.type("Q");
     await expect(line).toHaveText(kind.line.replace(kind.query, `${kind.query}Q`));
+  });
+}
+
+for (const kind of KINDS) {
+  test(`Esc in ${kind.name}'s field keeps words typed in the Note at once after the field wrote`, async () => {
+    const launched = await launchApp(dataDir);
+    app = launched.app;
+    const { window } = launched;
+    await dismissChatSetup(window);
+    await newMind(window);
+    const editor = window.getByTestId("mind-editor");
+    await editor.click();
+    const other = editor.locator("p").first();
+    const field = window.getByTestId("math-editor");
+
+    await window.keyboard.type("Other.");
+    await window.keyboard.press("Enter");
+    await kind.typeBefore(window);
+    await window.keyboard.type(kind.query);
+    await expect(window.getByTestId(kind.item)).toHaveAttribute("aria-selected", "true");
+    await window.keyboard.press("Enter");
+    await expect(field).toBeFocused();
+    await window.keyboard.type("x");
+    await window.keyboard.press("Shift+Tab");
+    await window.keyboard.press(process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home");
+    await window.keyboard.press("End");
+    await window.keyboard.type(" Mine.");
+    await expect(other).toHaveText("Other. Mine.");
+    await expect(field).toHaveCount(1);
+    await field.focus();
+    await window.keyboard.press("Escape");
+    await expect(field).toHaveCount(0);
+    await expect(other).toHaveText("Other. Mine.");
   });
 }

@@ -105,6 +105,8 @@ export function visitMath(editor: Editor): MathVisit {
     const result = change();
     const now = history.undoStack.at(-1);
     if (now !== top) step = now;
+    // Only the visit's own changes join its step: one typed in the Note meanwhile is its own.
+    history.stopCapturing();
     return result;
   };
   return {

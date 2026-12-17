@@ -311,6 +311,16 @@ describe.each(Object.entries(KINDS))("a formula made with %s", (_, kind) => {
     expect(read(editor)).toEqual([kind.before[0].replace(kind.typed, ""), "Other. Mine."]);
     expect(undoStackOf(editor)?.undoStack).toContain(mine);
   });
+
+  it("with words typed in the Note at once after the field writes, Esc keeps them", () => {
+    const { editor, other, opened } = note(kind.before);
+    slash(editor, kind.id, kind.typed);
+    typeInField(editor, opened(), "x");
+    editor.commands.insertContentAt(endOf(editor, "Other."), " Mine.");
+    opened().cancel();
+    expect(read(editor)).toEqual([kind.before[0].replace(kind.typed, ""), "Other. Mine."]);
+    expect(read(other)).toEqual(read(editor));
+  });
 });
 
 describe("a formula already in the Note", () => {
@@ -385,6 +395,15 @@ describe("a formula already in the Note", () => {
     opened().cancel();
     expect(read(editor)).toEqual(["Tide", "$$a+b$$", "Other. Mine."]);
     expect(undoStackOf(editor)?.undoStack).toContain(mine);
+  });
+
+  it("with words typed in the Note at once after the field writes, Esc keeps them", () => {
+    const { editor, other, opened } = open();
+    typeInField(editor, opened(), "^2", "a+b");
+    editor.commands.insertContentAt(endOf(editor, "Other."), " Mine.");
+    opened().cancel();
+    expect(read(editor)).toEqual(["Tide", "$$a+b$$", "Other. Mine."]);
+    expect(read(other)).toEqual(read(editor));
   });
 });
 
