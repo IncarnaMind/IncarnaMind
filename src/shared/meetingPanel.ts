@@ -3,6 +3,7 @@
  * app, with the help buttons and the latest suggestion. It shares the app's
  * preload, which gives its page the core and this bridge for the argument.
  */
+import type { Meeting } from "../core/api";
 import type { GeneralHelpKind, HelpShortcut } from "./meetingHelp";
 
 export const MEETING_PANEL_ARGUMENT = "--incarnamind-meeting-panel";
@@ -80,4 +81,21 @@ export interface MeetingPanelBridge {
   state(state: Omit<PanelState, "shown">): void;
   onCommand(listener: (command: PanelCommand) => void): () => void;
   keyboard(take: boolean): void;
+}
+
+/**
+ * True once a recording Meeting's capture sources have finished opening, so the floating panel's
+ * window doesn't compete with the capture window for renderer startup and microphone open (#1741).
+ */
+export function panelReadyForMeeting(
+  meeting: Pick<Meeting, "status" | "microphonePausedAtMs" | "systemAudio" | "sources"> | undefined,
+): boolean {
+  if (meeting?.status !== "recording") return false;
+  if (
+    meeting.microphonePausedAtMs === null &&
+    (meeting.sources.microphone === "starting" || meeting.sources.microphone === "waiting")
+  ) {
+    return false;
+  }
+  return !meeting.systemAudio || meeting.sources.system !== "starting";
 }

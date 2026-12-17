@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
-import type { Core } from "../../src/core";
+import type { AudioCapture, AudioSink, Core } from "../../src/core";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { FILES_CHANNELS } from "../../src/shared/bridge";
 import type { HelpKeys } from "../../src/shared/meetingHelp";
@@ -456,5 +456,63 @@ describe("A line left unsent in the panel's field when it closes (#2925)", () =>
       text: "Kept for the field",
       atMs: 1000,
     });
+  });
+});
+
+describe("Opening the call-help panel when recording starts (#1741)", () => {
+  test("waits to open automatically until capture has opened, while explicit open still works", async () => {
+    let capturedSink: AudioSink | null = null;
+    const audioCapture: AudioCapture = {
+      systemAudio: true,
+      start(_request, nextSink) {
+        capturedSink = nextSink;
+        return { setMicrophone: () => undefined, stop: async () => undefined };
+      },
+      openSettings: async () => undefined,
+    };
+    const core = startCore(await createTempDataFolder(), {
+      audioCapture,
+      now: manualClock().now,
+    });
+    await core.updateSettings({
+      device: { meetingNoticeAccepted: true, meetingPanel: true, meetingSystemAudio: true },
+    });
+    serveMeetingPanel(core, {
+      rendererUrl: undefined,
+      appWindows: () => [],
+      trusted: () => true,
+      mac: true,
+      log: recordingLog().log,
+      testHooks: true,
+    });
+    const first = await core.createMeeting();
+    await core.startMeeting({ meetingId: first.id });
+    const sink = capturedSink as AudioSink | null;
+    if (!sink) throw new Error("Capture did not start.");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(electron.made).toHaveLength(0);
+
+    // Waiting for macOS permission or for system audio still keeps the panel out of capture's way.
+    sink.state("microphone", "waiting");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(electron.made).toHaveLength(0);
+
+    sink.state("microphone", "recording");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(electron.made).toHaveLength(0);
+
+    sink.state("system", "recording");
+    await vi.waitFor(() => expect(electron.made).toHaveLength(1));
+
+    await core.stopMeeting(first.id);
+    await vi.waitFor(() => expect(electron.made[0]?.destroyed).toBe(true));
+
+    // Explicit User request still opens immediately even while capture is still starting.
+    const second = await core.createMeeting();
+    await core.startMeeting({ meetingId: second.id });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(electron.made).toHaveLength(1);
+    electron.listeners.get(FILES_CHANNELS.showMeetingPanel)?.({}, true);
+    await vi.waitFor(() => expect(electron.made).toHaveLength(2));
   });
 });

@@ -257,7 +257,10 @@ test.afterEach(async () => {
   // The packaged app's own log says why its engine stopped; CI keeps no data folder. Its capture
   // and transcript lines give the decoding speed and where live text fell behind (#1700).
   if (testInfo.status !== testInfo.expectedStatus && dataDir) {
-    const lines = await packagedLogLines(dataDir, /ERROR|WARN|\b(meeting|capture|transcript)\./);
+    const lines = await packagedLogLines(
+      dataDir,
+      /ERROR|WARN|\b(meeting|capture|transcript|speakers)\./,
+    );
     await testInfo.attach("app log", { body: lines.join("\n"), contentType: "text/plain" });
     console.log(lines.slice(-40).join("\n"));
     await attachMeetingArtifacts(dataDir, testInfo);

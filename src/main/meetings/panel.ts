@@ -44,6 +44,7 @@ import {
   MEETING_PANEL_ARGUMENT,
   MEETING_PANEL_CHANNELS,
   type PanelState,
+  panelReadyForMeeting,
 } from "../../shared/meetingPanel";
 import { themeWindow, windowColour } from "../appearance";
 import { handle } from "../ipc";
@@ -362,9 +363,8 @@ export function serveMeetingPanel(core: Core, options: MeetingPanelOptions): voi
   function sync(): void {
     const meeting = liveMeeting();
     if (!meeting) choice = null;
-    // A Meeting recovered as paused at launch opens no panel: it opens only once one records.
-    const byDefault =
-      !!settings?.device.meetingPanel && (meeting?.status === "recording" || !!panel);
+    // A Meeting recovered as paused at launch opens no panel; a new recording waits for capture to open (#1741).
+    const byDefault = !!settings?.device.meetingPanel && (!!panel || panelReadyForMeeting(meeting));
     const wanted = !!meeting && (choice?.meetingId === meeting.id ? choice.shown : byDefault);
     if (wanted && !panel) open();
     else if (!wanted && panel) panel.destroy();
