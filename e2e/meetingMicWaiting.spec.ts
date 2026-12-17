@@ -159,6 +159,8 @@ test("a microphone 5 seconds late is waited for over the control until its sound
     await expect(line).toHaveCount(0, { timeout: 10_000 });
     expect(await control.boundingBox()).toEqual(before);
   }
+  // Under 1,000px the Transcript opens over the Note, not beside it: the wide window keeps Stop in sight.
+  await setWindowSize(app, window, WIDE.width, WIDE.height);
   const gaps = await stopWithGaps(window);
   await setLanguage(window, "zh-CN");
   await expect(gaps).toHaveCount(rounds.length);
@@ -186,5 +188,6 @@ test("a microphone 20 seconds late is waited for, isn't heard from 15 seconds, a
     await expect(line).toHaveCount(0, { timeout: 15_000 });
     expect(await control.boundingBox()).toEqual(before);
   }
+  await setWindowSize(app, window, WIDE.width, WIDE.height);
   await expect(await stopWithGaps(window)).toHaveCount(2);
 });
