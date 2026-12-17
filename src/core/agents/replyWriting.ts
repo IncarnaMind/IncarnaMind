@@ -18,6 +18,7 @@ import {
   applyReplyWritingDelta,
   createActiveReplyWriting,
   finalWritingTail,
+  keepTailInReply,
   nextWritingDelta,
 } from "./replyWritingText";
 import {
@@ -287,8 +288,11 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
         active = null;
         stateOf(of).endedInWriting = true;
         const tail = finalWritingTail(entry, end.reply);
-        if (tail !== null) applyDelta(entry, tail);
-        await finishEntry(entry, true);
+        const streamed = entry.chunks.join("").trim();
+        if (tail !== null) applyDelta(entry, tail.text);
+        const finished = finishEntry(entry, true);
+        if (tail?.alsoReply) keepTailInReply(entry, stateOf(of), streamed, tail.text);
+        await finished;
       }
       if (state && state.inFlight.size > 0) await Promise.all(state.inFlight);
     },
