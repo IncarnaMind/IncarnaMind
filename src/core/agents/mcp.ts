@@ -37,13 +37,7 @@ import {
 import { DOCUMENT_KINDS } from "../../shared/libraryFacts";
 import type { AgentPeerProcess } from "../adapters";
 import type { AgentToolName } from "../api";
-import {
-  type AgentAccess,
-  AgentRefusedError,
-  MAX_AROUND,
-  MAX_CHANGE_CHARS,
-  MAX_DRAFT_CHARS,
-} from "./access";
+import { type AgentAccess, MAX_AROUND, MAX_CHANGE_CHARS, MAX_DRAFT_CHARS } from "./access";
 import { type AgentToolsListOutcome, observeAgentTransport } from "./agentTransport";
 import { CONVERSATION_LIBRARY_DIR } from "./conversationFilesFormat";
 import {
@@ -54,6 +48,7 @@ import {
   conversationFilesServerInstructions,
   FILES_MODE_TOOL_TEXT,
 } from "./conversationFilesPrompt";
+import { ok, refused } from "./mcpResults";
 import { startWritingToolConfig } from "./mcpStartWriting";
 import { reportCheckInputSchema, reportCheckInputSchemaForFiles } from "./reportCheckInputs";
 import {
@@ -302,21 +297,6 @@ const ALWAYS_LOAD = { "anthropic/alwaysLoad": true } as const;
  */
 const SEARCHED_FOR = { "anthropic/alwaysLoad": false } as const;
 
-/** A result an agent reads: typed, and the same JSON as text. */
-function ok(result: object): CallToolResult {
-  return {
-    content: [{ type: "text", text: JSON.stringify(result) }],
-    structuredContent: result as Record<string, unknown>,
-  };
-}
-
-/** A refusal, in plain words the agent can pass on. */
-function refused(error: unknown): CallToolResult {
-  const message =
-    error instanceof AgentRefusedError ? error.message : "IncarnaMind couldn't do that.";
-  return { content: [{ type: "text", text: message }], isError: true };
-}
-
 /** A Tool's result that passed the bound, by the Tool's name and its sizes: never its content. */
 export type OversizedResult = (tool: AgentToolName, size: ReturnType<typeof resultSize>) => void;
 
@@ -454,7 +434,7 @@ export function createAgentServer(
         return refused(error);
       }
     }
-    return ok(result);
+    return ok(result, (text) => access.shown?.(text));
   };
 
   registerTool(

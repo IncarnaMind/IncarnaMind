@@ -472,12 +472,16 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
     expect(malformedReports.map((each) => each.cite)).toEqual(
       expect.arrayContaining([
         `[cite:${tidesPassageId}: broken [bracket`,
-        `[:${p}.0${c1}]`,
-        `[:${p}.${n1}]`,
         "[cite:abcde]",
         `[cite:${tidesPassageId}: unclosed quote`,
       ]),
     );
+    // A slip of a handle this connection was given names that handle instead (#4131).
+    for (const slip of [`[:${p}.0${c1}]`, `[:${p}.${n1}]`]) {
+      const report = created.citations.find((each) => each.cite === slip);
+      expect(report?.check, slip).toBe("unknown");
+      expect(report?.text, slip).toContain(`[:${p}.${n1}${c1}]`);
+    }
     expect(created.uncited).toEqual([
       "Keep the literal bracket \\] in this example.",
       "Zero index and bare handles strip cleanly.",
