@@ -210,6 +210,9 @@ export const messages = {
   "noteAsk.problem.refused": "{agent} 已停止，因为同一份报告无法接受。",
   "noteAsk.problem.restricted-mode":
     "{agent} 无法启动：环境中设置了 GEMINI_RESTRICTED_MODE=true。取消设置并重启 IncarnaMind。",
+  "noteAsk.problem.declined": "你已拒绝向 {agent} 发送数据，因此没有发送任何内容。",
+  "noteAsk.problem.settings-invalid": "{agent} 无法用当前的设置启动。在 {agent} 中修正后再发送。",
+  "noteAsk.problem.settings-unreadable": "无法读取 {agent} 的设置，没有发送任何内容。再试一次。",
   "noteAsk.problem.service": "{agent} 未完成就停止了。",
   "noteAsk.problem.signed-out": "{agent} 尚未在这台电脑上登录。",
   "noteAsk.problem.signed-out.custom": "{agent} 尚未在这台电脑上登录。请先在终端中登录 {agent}。",

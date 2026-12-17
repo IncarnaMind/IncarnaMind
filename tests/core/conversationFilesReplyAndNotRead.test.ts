@@ -940,7 +940,8 @@ describe("conversationFiles end-to-end reply preservation and partly read Docume
           const deadline = Date.now() + 15_000;
           while (Date.now() < deadline) {
             const live = (await core.listDocuments()).find((d) => d.id === partialDoc.id);
-            if (live?.status === "ready") break;
+            // Read whole: usable by its text pages while its scan is read is not yet (#3289).
+            if (live?.status === "ready" && !live.stillReading) break;
             await new Promise<void>((resolve) => setTimeout(resolve, 40));
           }
           expect((await core.listDocuments()).find((d) => d.id === partialDoc.id)?.status).toBe(

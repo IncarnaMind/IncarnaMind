@@ -5,7 +5,12 @@
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import type * as Y from "yjs";
-import { type AgentNoteChange, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from "../../core/api";
+import {
+  type AgentNoteChange,
+  type ItemVersion,
+  MIND_CONTENT_FIELD,
+  MIND_SETTINGS_FIELD,
+} from "../../core/api";
 import {
   type AppliedBlockRevertEntry,
   applyExactRevertBlocks,
@@ -17,6 +22,7 @@ import {
   attachAppliedCheckpoint,
   writeAppliedChangeRecord,
 } from "../../shared/appliedChangeRecord";
+import { originMaps, restoreOrigins } from "../../shared/blockOrigins";
 import { proposalRequestOf } from "../../shared/proposals";
 import type { AppliedChange, ChangedBlocks } from "./editor/appliedEditLine";
 import { asOneStep, undoStackOf } from "./editor/editorUndo";
@@ -133,6 +139,7 @@ export function persistAppliedChange(
     }),
     checkpointId: null,
     ...(params.revert && params.revert.length > 0 && { revert: params.revert }),
+    requests: [...new Set(params.requests)],
   };
   doc.transact(() => {
     writeAppliedChangeRecord(settings, record);
@@ -211,6 +218,19 @@ export function appliedRecordUndoState(
     : "edited-since";
 }
 
+/** Whether the version list holds a version of the Note from before `record`'s change. */
+export function hasVersionFromBefore(
+  versions: readonly Pick<ItemVersion, "id" | "current" | "canPutBack" | "createdAt">[],
+  record: Pick<AppliedChangeRecord, "checkpointId" | "appliedAt">,
+): boolean {
+  return versions.some(
+    (version) =>
+      !version.current &&
+      version.canPutBack &&
+      (version.id === record.checkpointId || version.createdAt <= record.appliedAt),
+  );
+}
+
 /** Whether `record` can be undone exactly (either via its live Undo step or exact block revert). */
 export function canUndoAppliedRecord(
   doc: Y.Doc,
@@ -245,10 +265,18 @@ export async function undoPersistedAppliedChange(
   if (editor.isDestroyed || !record.revert || record.revert.length === 0) return false;
   const stack = undoStackOf(editor);
   stack?.addTrackedOrigin(RevertingAppliedChange);
+  stack?.addToScope(originMaps(doc));
+  const revert = record.revert;
   const reverted = asOneStep(editor, () => {
     let ok = false;
     doc.transact(() => {
-      ok = applyExactRevertBlocks(doc.getXmlFragment(MIND_CONTENT_FIELD), record.revert);
+      ok = applyExactRevertBlocks(doc.getXmlFragment(MIND_CONTENT_FIELD), revert);
+      if (!ok) return;
+      restoreOrigins(
+        doc,
+        record.requests ?? [],
+        revert.map((entry) => entry.id),
+      );
     }, new RevertingAppliedChange());
     return ok;
   });

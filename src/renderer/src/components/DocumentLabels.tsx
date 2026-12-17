@@ -3,7 +3,7 @@ import type { MessageKey } from "../../../shared/i18n";
 import { documentStatusText } from "../documentStatus";
 import { useLanguage, useT } from "../i18n";
 import { fileStatusLabel } from "../linkedFolders";
-import { scanningStatus } from "../scanStatus";
+import { scanWords } from "../scanStatus";
 
 /** A Document's status as its row's end shows it: nothing once it's ready. */
 const shortStatusMessages: Record<DocumentStatus, MessageKey | null> = {
@@ -89,7 +89,7 @@ export function DocumentStatusLabel({ item }: { item: Document }) {
     );
   }
   // Its scanned pages being read, or some that couldn't be (#397).
-  const scanning = item.status === "extracting" && item.scan ? scanningStatus(item.scan, t) : null;
+  const scanning = scanWords(item, t);
   const unread = item.status === "failed" && item.failure?.reason === "pages-unread";
   const full = documentStatusText(item, t, language, scanning?.full ?? null);
   const percent = Math.floor((item.progress ?? 0) * 100);
@@ -98,7 +98,10 @@ export function DocumentStatusLabel({ item }: { item: Document }) {
       ? "documents.statusShort.pictureUnread"
       : "documents.statusShort.pagesUnread"
     : shortStatusMessages[item.status];
-  const short = shortKey && (scanning?.short ?? t(shortKey, { percent }));
+  // Its text can be used while its scanned pages are read: the row says that instead (#3289).
+  const short = item.stillReading
+    ? scanning?.short
+    : shortKey && (scanning?.short ?? t(shortKey, { percent }));
   const title = item.failure?.message ? `${full}\n${item.failure.message}` : full;
   if (!short) return null;
   return (

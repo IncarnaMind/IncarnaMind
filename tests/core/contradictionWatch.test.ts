@@ -4,12 +4,14 @@
  * them arrives. Only a contradiction is marked, and its marks go "needs
  * re-check" as #96's do.
  */
+import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
-import { type Core, createOllamaModels, type Document } from "../../src/core";
+import { type Core, createOllamaModels, type Document, type TextRecognizer } from "../../src/core";
 import type { Logger } from "../../src/core/adapters";
 import {
   type CalculatedFigure,
@@ -17,6 +19,7 @@ import {
   CONTENT_SCHEMA_VERSION_KEY,
   MIND_SETTINGS_FIELD,
 } from "../../src/core/api";
+import { createFakeTextRecognizer } from "../../src/core/documents/scan/fake";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
 import { claimCheckShown } from "../../src/shared/claimChecks";
@@ -37,6 +40,7 @@ import {
   createTempDataFolder,
   type MemoryKeychain,
   manualClock,
+  NO_MODEL_FILES,
   startCore,
 } from "../helpers/core";
 import {
@@ -50,6 +54,7 @@ import { connectToMind, type MindClient, typeInto } from "../helpers/mindClient"
 import { editMind, question, readMind, writeMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
 import { startOllamaServer } from "../helpers/ollama";
+import { buildPdf, type PdfPage } from "../helpers/pdf";
 import { wordFile, paragraph as wordParagraph } from "../helpers/word";
 import { importWordBytes } from "../helpers/wordMinds";
 
@@ -62,6 +67,7 @@ const OFFICE = {
   contents:
     "# Harbour office\n\nThe harbour office publishes the times of high water every week.\n",
 };
+const SCANNED = readFileSync(join(import.meta.dirname, "../fixtures/scans/en-clean.jpg"));
 const QUIET_OFFICE = "# Harbour office\n\nThe harbour office opens at nine in the morning.\n";
 
 const YEARLY = "Harbours publish the times of high water every year.";
@@ -803,6 +809,124 @@ describe("A new version of a Document in the Folder", { timeout: 30_000 }, () =>
     expect(asked).not.toHaveBeenCalled();
     expect(calls).toEqual([]);
     expect(contradictionWatchOf(client.doc)).toBeNull();
+  });
+
+  // protects=a new version usable while its scanned pages are still read is watched once, when they land, so the run reads what they say (#3289); fails_when=the watch runs on the text pages alone and misses what a scanned page contradicts, or runs again on the same version; no_claim=a version filed into the Folder while it is read, which the User's move watches at once.
+  test("still being read, is watched once its scanned pages are read", async () => {
+    const calls: ModelCall[] = [];
+    let open = () => {};
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const fake = createFakeTextRecognizer({
+      script: { pages: { 2: { lines: [OFFICE.contents.split("\n\n")[1]?.trim() ?? ""] } } },
+    });
+    const recognizer: TextRecognizer = {
+      load: (files) => fake.load(files),
+      read: async (picture, page) => {
+        await opened;
+        return fake.read(picture, page);
+      },
+      readFile: (file, page) => fake.readFile(file, page),
+      close: () => fake.close(),
+    };
+    const core = startCore(await createTempDataFolder(), {
+      createChatModel: scriptedModels(checkingModel(PLANS, calls)).createChatModel,
+      contradictionWatch: { delayMs: 0 },
+      textRecognizer: recognizer,
+      textRecognitionModelSource: NO_MODEL_FILES,
+    });
+    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+    const sources = await createTempDataFolder();
+    const cover: PdfPage = {
+      lines: ["Harbour office", "The harbour office opens at nine in the morning."],
+    };
+    const [tides, office] = (await addAndProcess(core, [
+      await writeSourceFile(sources, TIDES.name, TIDES.contents),
+      await writeSourceFile(sources, "Harbour office.pdf", buildPdf([cover])),
+    ])) as [Document, Document];
+    const folder = await core.createLibraryGroup({ name: "Harbours", description: "" });
+    await core.moveToFolder({ documentIds: [tides.id, office.id], folderId: folder.id });
+    const { client } = await mindCiting(core, tides, folder.id);
+
+    await writeFile(office.path, buildPdf([cover, { scan: SCANNED }]));
+    await core.reconcileDocuments();
+    await vi.waitFor(
+      async () =>
+        expect(
+          (await core.listDocuments()).find((each) => each.id === office.id)?.stillReading,
+        ).toBeDefined(),
+      { timeout: 10_000 },
+    );
+    open();
+
+    await vi.waitFor(
+      () =>
+        expect(contradictionWatchOf(client.doc)).toMatchObject({
+          documentName: "Harbour office",
+          checked: 2,
+          contradicted: 1,
+        }),
+      { timeout: 10_000 },
+    );
+    expect((await shownChecks(core, client, folder.id)).map((each) => each.shown)).toEqual([
+      { state: "contradicted" },
+    ]);
+    // One run of the sentence: its first request holds only the search it was handed.
+    const runs = calls.filter((call) => sentenceOf(call) === YEARLY && call.results.length === 1);
+    expect(runs).toHaveLength(1);
+  });
+
+  // protects=quit while a new version's scanned pages are read, the next start still watches it once they land (#3289); fails_when=the start counts the version as seen and its landing starts nothing; no_claim=the Document's name in the run, which the quit forgets.
+  test("still being read at a quit, is watched once its scanned pages are read after the start", async () => {
+    const dataDir = await createTempDataFolder();
+    const calls: ModelCall[] = [];
+    const fake = createFakeTextRecognizer({
+      script: { pages: { 2: { lines: [OFFICE.contents.split("\n\n")[1]?.trim() ?? ""] } } },
+    });
+    const holding: TextRecognizer = {
+      load: (files) => fake.load(files),
+      read: () => new Promise(() => {}),
+      readFile: (file, page) => fake.readFile(file, page),
+      close: () => fake.close(),
+    };
+    const adapters = (textRecognizer: TextRecognizer) => ({
+      createChatModel: scriptedModels(checkingModel(PLANS, calls)).createChatModel,
+      contradictionWatch: { delayMs: 0 },
+      textRecognizer,
+      textRecognitionModelSource: NO_MODEL_FILES,
+    });
+    const core = startCore(dataDir, adapters(holding));
+    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+    const sources = await createTempDataFolder();
+    const cover: PdfPage = {
+      lines: ["Harbour office", "The harbour office opens at nine in the morning."],
+    };
+    const [tides, office] = (await addAndProcess(core, [
+      await writeSourceFile(sources, TIDES.name, TIDES.contents),
+      await writeSourceFile(sources, "Harbour office.pdf", buildPdf([cover])),
+    ])) as [Document, Document];
+    const folder = await core.createLibraryGroup({ name: "Harbours", description: "" });
+    await core.moveToFolder({ documentIds: [tides.id, office.id], folderId: folder.id });
+    const { mind } = await mindCiting(core, tides, folder.id);
+    await writeFile(office.path, buildPdf([cover, { scan: SCANNED }]));
+    await core.reconcileDocuments();
+    await vi.waitFor(
+      async () =>
+        expect(
+          (await core.listDocuments()).find((each) => each.id === office.id)?.stillReading,
+        ).toBeDefined(),
+      { timeout: 10_000 },
+    );
+    core.close();
+
+    const again = startCore(dataDir, adapters(fake));
+    const client = await connectToMind(again, mind.id);
+    await vi.waitFor(
+      () => expect(contradictionWatchOf(client.doc)).toMatchObject({ contradicted: 1 }),
+      { timeout: 10_000 },
+    );
+    again.close();
   });
 });
 

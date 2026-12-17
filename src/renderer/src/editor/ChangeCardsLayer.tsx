@@ -34,7 +34,7 @@ import {
   type VerticalSlot,
 } from "./changeCards";
 import { setChangeCardsLayoutInfo, useAppliedChangeRecord } from "./changeCardsLayout";
-import { activeChangeCardId } from "./changeStepperState";
+import { activeChangeCardId, narrowCardWithBar } from "./changeStepperState";
 import { NarrowAnchoredCard, NarrowAppliedDock } from "./NarrowChangeCard";
 import { focusProposal } from "./ProposalBars";
 import {
@@ -123,18 +123,17 @@ export function ChangeCardsLayer({
     return () => setChangeCardsLayoutInfo(mindId, null);
   }, [mindId, beside, hasAnyCards, nonTheirsCount, appliedRecord]);
 
-  const activeCardId = useMemo(
-    () =>
-      activeChangeCardId({
-        cards,
-        selectedIds,
-        steppedIds,
-        shortcutTargetIds,
-        shownId: shown?.id ?? null,
-        atSelIds: atSel.map((p) => p.id),
-      }),
-    [cards, selectedIds, steppedIds, shortcutTargetIds, shown, atSel],
-  );
+  const { activeCardId, narrowCardId } = useMemo(() => {
+    const reach = {
+      cards,
+      selectedIds,
+      steppedIds,
+      shortcutTargetIds,
+      shownId: shown?.id ?? null,
+      atSelIds: atSel.map((p) => p.id),
+    };
+    return { activeCardId: activeChangeCardId(reach), narrowCardId: narrowCardWithBar(reach) };
+  }, [cards, selectedIds, steppedIds, shortcutTargetIds, shown, atSel]);
 
   const overCard = useRef(false);
   const focusedCard = useRef(false);
@@ -391,7 +390,7 @@ export function ChangeCardsLayer({
     );
   }
 
-  const narrowCardIndex = activeCardId ? cards.findIndex((c) => c.id === activeCardId) : -1;
+  const narrowCardIndex = narrowCardId ? cards.findIndex((c) => c.id === narrowCardId) : -1;
   const narrowCard = narrowCardIndex >= 0 ? cards[narrowCardIndex] : null;
   const showNarrowApplied = shouldShowNarrowApplied(
     narrowCard !== null,

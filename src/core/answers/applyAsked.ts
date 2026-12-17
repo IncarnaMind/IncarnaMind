@@ -1,5 +1,4 @@
 import * as Y from "yjs";
-import { diffFragmentSnapshots, snapshotFragment } from "../../shared/appliedBlockRevert";
 import {
   type AppliedChangeRecord,
   appliedChangeRecordOf,
@@ -7,6 +6,7 @@ import {
 } from "../../shared/appliedChangeRecord";
 import { askedFor, checkpointBeforeAccept, waitsForUser } from "../../shared/askedChanges";
 import { originMaps } from "../../shared/blockOrigins";
+import { revertOfChange } from "../../shared/changeRevert";
 import { summarizeProposalChanges } from "../../shared/changeSummary";
 import { markMindCheckUncheckedBlocks } from "../../shared/mindCheck";
 import { fingerprintOfMind, transitionOfMind } from "../../shared/mindState";
@@ -162,7 +162,6 @@ export function createAskedChanges(content: MindContent, options: AskedChangesOp
             trackedOrigins: new Set([origin]),
           });
           const touched = outsideProposalBlockIds(doc, blocks, picked);
-          const beforeSnap = snapshotFragment(blocks, picked);
           const summary = summarizeProposalChanges(blocks, picked);
           let agent: string | null = null;
           for (const req of requests) {
@@ -172,7 +171,10 @@ export function createAskedChanges(content: MindContent, options: AskedChangesOp
               break;
             }
           }
-          const resolved = resolveProposals(blocks, picked, "accept");
+          let resolved: ResolvedProposal[] = [];
+          const revert = revertOfChange(blocks, picked, "asked", () => {
+            resolved = resolveProposals(blocks, picked, "accept");
+          });
           if (resolved.length === 0) {
             manager.destroy();
             return null;
@@ -181,7 +183,6 @@ export function createAskedChanges(content: MindContent, options: AskedChangesOp
           if (touched.size > 0) {
             markMindCheckUncheckedBlocks(doc.getMap(MIND_SETTINGS_FIELD), touched);
           }
-          const revert = diffFragmentSnapshots(beforeSnap, snapshotFragment(blocks));
           recordCoreAppliedChange(doc, undoId, agent, options.now(), summary, resolved, revert);
           const savedRecord = appliedChangeRecordOf(doc);
           const afterVector = Y.encodeStateVector(doc);
