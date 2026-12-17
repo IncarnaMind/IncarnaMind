@@ -159,8 +159,8 @@ async function expectWholeLine(
   const last = await lastLineBoxOf(message);
   expect(last.width).toBeGreaterThan(0);
   expect(undoBox.x).toBeGreaterThanOrEqual(last.x + last.width - 0.5);
-  expect(Math.abs(undoBox.y + undoBox.height / 2 - (last.y + last.height / 2))).toBeLessThan(
-    last.height,
+  expect(Math.abs(undoBox.y + undoBox.height / 2 - (last.y + last.height / 2))).toBeLessThanOrEqual(
+    1,
   );
 }
 

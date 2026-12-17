@@ -424,7 +424,12 @@ async function dragAreaOver(
   await window.mouse.up();
 }
 
-/** Draws an area over part of a page of the viewer, with the header's dashed square. */
+async function startArea(window: Page): Promise<void> {
+  await pointAndClick(window, window.getByTestId("document-file-menu").last());
+  await pointAndClick(window, window.getByTestId("viewer-menu-area-select").last());
+}
+
+/** Draws an area over part of a page of the viewer. */
 async function dragArea(
   window: Page,
   page: number,
@@ -434,7 +439,7 @@ async function dragArea(
   const before = await areaChip(window).count();
   await motionSettled(window);
   const select = window.getByTestId("viewer-area-select");
-  await pointAndClick(window, select);
+  await startArea(window);
   await expect(select).toHaveAttribute("aria-pressed", "true");
   await dragAreaOver(window, page, from, to);
   await expectAddedChip(window, before);
@@ -454,7 +459,7 @@ async function dragAreaAcross(window: Page, first: Locator, last: Locator): Prom
   const before = await areaChip(window).count();
   await motionSettled(window);
   const select = window.getByTestId("viewer-area-select");
-  await pointAndClick(window, select);
+  await startArea(window);
   await expect(select).toHaveAttribute("aria-pressed", "true");
   await motionSettled(window);
   const start = await first.boundingBox();
@@ -607,7 +612,9 @@ test("the sheet, slide and area controls and their chips read in Chinese", async
   await expect(slide.getByTestId("viewer-slide-ask")).toHaveText("就这张幻灯片提问");
 
   await openDocument(window, /Board pack/);
-  await expect(window.getByTestId("viewer-area-select")).toHaveAttribute("aria-label", "选择区域");
+  await pointAndClick(window, window.getByTestId("document-file-menu").last());
+  await expect(window.getByTestId("viewer-menu-area-select")).toContainText("选择区域");
+  await window.keyboard.press("Escape");
   // A sheet picks cells instead: no area control (#118).
   await openDocument(window, /Revenue/);
   await expect(window.getByTestId("viewer-area-select")).toHaveCount(0);
@@ -899,7 +906,7 @@ test("the keyboard picks the page in view as an area", async () => {
   });
   await openDocument(window, /Chart/);
   await expect(window.getByTestId("viewer").locator(".textLayer")).toContainText("Northwind");
-  await pointAndClick(window, window.getByTestId("viewer-area-select"));
+  await startArea(window);
   // The button hands the viewer the focus, so Enter takes the page in view.
   await expect(window.getByTestId("viewer-area-select")).toHaveAttribute("aria-pressed", "true");
   await window.keyboard.press("Enter");
@@ -912,7 +919,7 @@ test("the arrows make part of a page, and Enter takes it", async () => {
   const { window } = await setUp({ files: [{ name: "Chart.pdf", bytes: buildPdf([CHART]) }] });
   await openDocument(window, /Chart/);
   await expect(window.getByTestId("viewer").locator(".textLayer")).toContainText("Northwind");
-  await pointAndClick(window, window.getByTestId("viewer-area-select"));
+  await startArea(window);
   await window.keyboard.press("ArrowRight");
   await expect(window.getByTestId("viewer-area-drawing")).toBeVisible();
   await window.keyboard.press("Shift+ArrowDown");
@@ -948,7 +955,7 @@ test("a zoomed page's keyboard area catches only the part in view", async () => 
   if (!scroller || !page) throw new Error("The page isn't in view.");
   expect(page.width).toBeGreaterThan(scroller.width + 20);
 
-  await pointAndClick(window, window.getByTestId("viewer-area-select"));
+  await startArea(window);
   await window.keyboard.press("Enter");
   await expect(areaChip(window)).toBeVisible();
   const width = await window
@@ -1118,7 +1125,7 @@ test("中文：侧边有笔记时，520–540 像素宽的 PDF 工具栏也放�
   await expect
     .poll(() => window.getByTestId("viewer").evaluate((el) => el.getBoundingClientRect().width))
     .toBeCloseTo(528, 0);
-  await pointAndClick(window, window.getByTestId("viewer-area-select"));
+  await startArea(window);
   await expect(window.getByTestId("viewer-header")).toContainText("共 6 页");
   const header = window.getByTestId("viewer-header");
   const scroll = await header.evaluate((el) => el.scrollWidth - el.clientWidth);

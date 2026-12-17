@@ -9,6 +9,7 @@ const range = () => viewerHandleInUse("range", useAppStore.getState().layout);
 const slide = () => viewerHandleInUse("slide", useAppStore.getState().layout);
 
 const area = () => viewerHandleInUse("area", useAppStore.getState().layout);
+const markdown = () => viewerHandleInUse("markdown", useAppStore.getState().layout);
 
 const selected = () => selection() !== null;
 
@@ -29,6 +30,16 @@ const offersCite = () => (selection()?.cite ?? range()?.cite) !== undefined;
 /** The viewer's selection menu in ⌘K (#101), while text is selected in a Document, and its
  *  slide and area actions (#118). */
 export const viewerSelectionCommands: readonly Command[] = [
+  {
+    id: "document.markdownSource",
+    label: "viewer.markdown.source",
+    group: "main",
+    appliesTo: ["document"],
+    reversible: true,
+    when: (ctx) => ctx.focus?.kind === "document" && ctx.focus.id === markdown()?.documentId,
+    checked: () => markdown()?.source === true,
+    run: () => markdown()?.toggle(),
+  },
   {
     id: "viewer.selection.useAsCitation",
     // It answers a sentence's card in the User's own window, words they selected there (#1554).

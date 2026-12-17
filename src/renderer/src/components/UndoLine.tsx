@@ -228,7 +228,7 @@ function ChangeLine({
       </span>
       <span className="whitespace-nowrap">
         <span aria-hidden="true">{"\u00A0·\u00A0"}</span>
-        <span className="-my-1 inline-block align-middle">{undo}</span>
+        <span className="-my-1 inline-block align-baseline">{undo}</span>
       </span>
     </div>
   );

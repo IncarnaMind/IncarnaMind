@@ -38,7 +38,8 @@ import {
   writtenBy,
 } from "./sentenceChanges";
 
-const MOST_OF_YOUR_TEXT = 0.5;
+/** The share of the User's own text a change takes out above which it is "most of" it. */
+export const MOST_OF_YOUR_TEXT = 0.5;
 
 const TRANSLATION =
   /\btranslat|\bin(?:to)? (?:chinese|english)\b|翻译|译成|(?:改成|用)(?:中文|英文)/i;
@@ -70,10 +71,11 @@ interface OwnTextMeasurement {
   removed: number;
 }
 
-const wordCharacters = (text: string) => text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
+/** Letters, digits and Han characters: what the User's text is measured in, English and Chinese alike. */
+export const wordCharacters = (text: string) => text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
 
 /** How many word characters of `out` the words of `back` don't write again, in order. */
-function notWrittenBack(out: string, back: string): number {
+export function notWrittenBack(out: string, back: string): number {
   if (back === "") return wordCharacters(out);
   const old = splitWords(out);
   let at = 0;

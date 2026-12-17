@@ -33,6 +33,7 @@ import {
   newMind,
   openDocumentAt,
   removeDataFolder,
+  runCommand,
   savedLine,
   setWindowSize,
   useOutputLocation,
@@ -772,13 +773,20 @@ test("previews look like the files: a workbook's own styles and panes, a Word fi
   await expect(text.locator("td [data-quote-highlight]")).toHaveText("Mid estuary");
   await expect(text.locator('li input[type="checkbox"]')).toBeChecked();
   // "Source" shows the text as written, the quote still washed; again, formatted.
-  const source = viewer.getByTestId("viewer-markdown-source");
+  await viewer.getByTestId("document-file-menu").click();
+  const source = window.getByTestId("document.markdownSource");
+  await expect(source).toHaveAttribute("aria-checked", "false");
   await source.click();
-  await expect(source).toHaveAttribute("aria-pressed", "true");
   await expect(text).toHaveAttribute("data-view", "source");
   await expect(text.locator("pre")).toContainText("![The site](site%20map.png)");
   await expect(text.locator("[data-quote-highlight]")).toHaveText("Mid estuary");
+  await viewer.getByTestId("document-file-menu").click();
+  await expect(source).toHaveAttribute("aria-checked", "true");
   await source.click();
+  await expect(text).toHaveAttribute("data-view", "formatted");
+  await runCommand(window, "document.markdownSource", "Source");
+  await expect(text).toHaveAttribute("data-view", "source");
+  await runCommand(window, "document.markdownSource", "Source");
   await expect(text).toHaveAttribute("data-view", "formatted");
   await screenshot(window, "markdown-formatted");
   await app.close();
