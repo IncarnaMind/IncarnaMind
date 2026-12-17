@@ -291,10 +291,24 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
     await expect(dialog).toContainText(
       "To start your own AI on this computer when you press Check, ask in a note, or ask call help",
     );
+    await expect(dialog).toContainText(
+      "Passages or the full text read in parts from Documents in shared Folders",
+    );
+    await expect(dialog).not.toContainText("For sorting");
+    await test.info().attach("background-consent-en", {
+      body: await dialog.screenshot(),
+      contentType: "image/png",
+    });
     await both(app, window, "background-consent", async () => {
       await expect(dialog).toContainText(
         "在你点“核对”、在笔记底部提问或在通话中使用通话助手时，在这台电脑上启动你自己的 AI",
       );
+      await expect(dialog).toContainText("共享文件夹中文档的段落或分段读取的全文");
+      await expect(dialog).not.toContainText("整理时会读取");
+      await test.info().attach("background-consent-zh-CN", {
+        body: await dialog.screenshot(),
+        contentType: "image/png",
+      });
     });
     await pointAndClick(window, dialog.getByTestId("consent-decline"));
     await expect.poll(() => urlsOpened(app)).toHaveLength(2);

@@ -30,6 +30,33 @@ describe("OpenCode hosted-model detection", () => {
 });
 
 describe("OpenCode connect/consent disclosure and NoteModelChoice copy", () => {
+  test.each([
+    {
+      language: "en" as const,
+      passages:
+        "Passages or the full text read in parts from Documents in shared Folders, with each Document’s name and internal id, each Passage’s location and internal id, nearby Passage ids, search result pages and whether more follow; and the numbers, tables and printed text code works out on this computer from a sheet or CSV file in those Folders",
+      minds:
+        "The note’s title and internal id, its sentences and their context, and the Document names, locations and quotes already in its Citations; and the numbers code works out on this computer from shared Documents, Folders and notes, never the lists themselves",
+    },
+    {
+      language: "zh-CN" as const,
+      passages:
+        "共享文件夹中文档的段落或分段读取的全文，每段连同文档名称、内部 ID、位置和段落内部 ID；相邻段落的内部 ID，搜索结果的页码和是否还有更多；代码在这台电脑上处理这些文件夹中的表格或 CSV 文件后给出的数字、表格和打印文字",
+      minds:
+        "笔记的标题、内部 ID、句子及其上下文，以及已有引用中的文档名称、位置和引文；代码在这台电脑上根据共享文档、文件夹和笔记算出的数字，不含列表本身",
+    },
+  ])(
+    "uses Check disclosure only in the hosted dialog ($language)",
+    ({ language, passages, minds }) => {
+      expect(translate(language, dataKindKey("hosted-agents", "scoped-passages"))).toBe(passages);
+      expect(translate(language, dataKindKey("hosted-agents", "scoped-minds"))).toBe(minds);
+      for (const kind of ["scoped-passages", "scoped-minds"] as const) {
+        const unchanged = translate(language, `consent.data.${kind}`);
+        expect(translate(language, dataKindKey("agents", kind))).toBe(unchanged);
+        expect(translate(language, dataKindKey(null, kind))).toBe(unchanged);
+      }
+    },
+  );
   // protects=a tools/list timeout offers Try again while a path OpenCode can't take does not, since sending again can't mend it (#3966); fails_when=unusable-path shows a dead Try again or tools-unavailable loses it
   test("offers Try again for a tools timeout but not for an unusable path", () => {
     expect(sendsAgain("tools-unavailable")).toBe(true);

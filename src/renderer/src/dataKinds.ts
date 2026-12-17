@@ -6,6 +6,10 @@ const FLOW_WORDS: Readonly<Record<string, Partial<Record<DataKind, MessageKey>>>
   // During a recorded meeting a Question also goes with the newest of its transcript, whatever
   // it asks, and the text of the window the User chose to read (#144, ADR-0031).
   chat: { passages: "consent.data.chat.passages" },
+  "hosted-agents": {
+    "scoped-passages": "consent.data.hosted.scoped-passages",
+    "scoped-minds": "consent.data.hosted.scoped-minds",
+  },
 };
 
 /** Where an agent's own words for what a Note's conversation sends differ from Claude Code's (#3653). */
