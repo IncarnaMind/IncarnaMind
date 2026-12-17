@@ -15146,6 +15146,7 @@ export function createAgentAccess(
             unconfirmed,
             unreported,
             unknown,
+            heldElsewhere = [],
             changed,
             unknownCites = [],
             changedCites = [],
@@ -15358,6 +15359,16 @@ export function createAgentAccess(
                       ? "agents.check.alreadyReported.one"
                       : "agents.check.alreadyReported",
                     { sentences: numberRuns([...landedBefore]) },
+                  ),
+                ]
+              : []),
+            ...(heldElsewhere.length > 0
+              ? [
+                  t(
+                    heldElsewhere.length === 1
+                      ? "agents.check.heldElsewhere.one"
+                      : "agents.check.heldElsewhere",
+                    { sentences: numberRuns(heldElsewhere) },
                   ),
                 ]
               : []),
