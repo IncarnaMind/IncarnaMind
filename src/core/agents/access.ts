@@ -276,7 +276,7 @@ import {
 import {
   InvalidNoteWrite,
   invalidNoteWrite,
-  noteWriteProblem,
+  noteWriteProblemForTool,
   refusedChangeProblem,
 } from "./noteWriteRefusal";
 import { inspectNoteVersion, resolveBuiltOnTold } from "./noteWriteVersion";
@@ -3807,7 +3807,7 @@ export function createAgentAccess(
       if (error instanceof AgentRefusedError && error.problem !== "unpaired") {
         record("refused", {
           problem: error.problem,
-          ...(tool === "propose_changes" && { writeProblem: noteWriteProblem(error) }),
+          ...noteWriteProblemForTool(tool, error),
         });
       }
       throw error;
@@ -3921,7 +3921,7 @@ export function createAgentAccess(
         }
         record(error.problem === "failed" ? "failed" : "refused", {
           problem: error.problem,
-          ...(tool === "propose_changes" && { writeProblem: noteWriteProblem(error) }),
+          ...noteWriteProblemForTool(tool, error),
           ...summaryField,
         });
         throw error instanceof NotReachedError ? withNotShared(error) : error;
@@ -3929,7 +3929,7 @@ export function createAgentAccess(
       deps.reportError(error);
       record("failed", {
         problem: "failed",
-        ...(tool === "propose_changes" && { writeProblem: "failed" }),
+        ...noteWriteProblemForTool(tool, error),
         ...summaryField,
       });
       throw new AgentRefusedError("failed", t("agents.problem.failed"));
@@ -9140,7 +9140,7 @@ export function createAgentAccess(
   const draftText = (value: unknown): string => {
     const draft = typeof value === "string" ? value : "";
     if (draft.length > MAX_DRAFT_CHARS + inlinePictureChars(draft)) {
-      throw new AgentRefusedError("invalid", t("agents.create.tooLong", { max: MAX_DRAFT_CHARS }));
+      throw invalidNoteWrite(t, "too-long", "agents.create.tooLong", { max: MAX_DRAFT_CHARS });
     }
     const written = text(value, "markdown", MAX_DRAFT_CHARS + inlinePictureChars(draft));
     refuseCallMarkup(written, "markdown", t);
@@ -9159,9 +9159,9 @@ export function createAgentAccess(
         notFound: t("agents.answer.notFound"),
         visuals,
       });
-    } catch (error) {
-      if (!(error instanceof ChangeRefused)) throw error;
-      throw new AgentRefusedError("invalid", t(error.key, { name: error.paragraph }));
+    } catch (e) {
+      if (!(e instanceof ChangeRefused)) throw e;
+      throw new InvalidNoteWrite(t(e.key, { name: e.paragraph }), refusedChangeProblem(e.key));
     }
   };
 

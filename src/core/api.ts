@@ -9,6 +9,7 @@ import type {
 } from "./agents/customAcpTypes";
 import type { NoteAnswer, NoteQuestion } from "./agents/noteAskOptions";
 import type { NoteActionLibrary, NoteStep } from "./agents/noteStep";
+import type { NoteWriteProblem } from "./agents/noteWriteProblems";
 import type { OwnAiCheckStart, OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
 import type { OwnAiEnvProblem, OwnAiScopeProblem } from "./agents/ownAiProblems";
 import type { ClaimCheckFailure } from "./answers/checks/claimFailureTypes";
@@ -55,6 +56,7 @@ import type { VersionsApi, VersionTarget } from "./versions/types";
 
 export type { AgentSettings } from "./agents/agentSettingsTypes";
 export type * from "./agents/noteAskOptions";
+export { NOTE_WRITE_PROBLEMS, type NoteWriteProblem } from "./agents/noteWriteProblems";
 export type { OwnAiCheckStart, OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
 export type * from "./versions/types";
 
@@ -14406,30 +14408,6 @@ export interface NoteHeldEditInput {
 }
 
 export type { NoteReadBatch, NoteStep };
-
-export const NOTE_WRITE_PROBLEMS = [
-  "too-long",
-  "change-count",
-  "paragraph",
-  "empty-text",
-  "markup",
-  "formula",
-  "citation",
-  "preserve-text",
-  "keep-yours",
-  "table",
-  "visual",
-  "figure",
-  "reread",
-  "waiting",
-  "read-only",
-  "newer-version",
-  "unavailable",
-  "connection",
-  "invalid",
-  "failed",
-] as const;
-export type NoteWriteProblem = (typeof NOTE_WRITE_PROBLEMS)[number];
 
 /** A file an agent's call saved in the Output location: where it is, and its name. */
 export interface AgentSavedFile {
