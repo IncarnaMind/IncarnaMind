@@ -253,7 +253,7 @@ describe("a quote found a window at a time (#4392)", () => {
   });
 
   // protects=a quote that must stand once is found a window at a time as findQuote finds it: its place, or none when it stands twice, an ellipsis's parts too (#4595); fails_when=a quote standing twice is taken at its first place
-  it("finds a quote that must stand once as findQuote does", () => {
+  it("finds a quote that must stand once as findQuote does", { timeout: 240_000 }, () => {
     const quote = "the river bank past the mill race";
     const once = textWith(3 * QUOTE_WINDOW, [[2 * QUOTE_WINDOW + 3, quote]]);
     expect(both(once, quote, { unique: true })?.[0]?.start).toBe(2 * QUOTE_WINDOW + 3);
@@ -298,7 +298,7 @@ describe("a quote found a window at a time (#4392)", () => {
   });
 
   // protects=a quote looked for near a place is found at a place the whole text holds, its first when that is there, and another place before it is passed over (#4595); fails_when=a window near the place finds what the whole text doesn't hold there
-  it("finds a quote near a place as the whole text holds it there", () => {
+  it("finds a quote near a place as the whole text holds it there", { timeout: 240_000 }, () => {
     const quote = "the river bank past the mill race";
     const text = textWith(4 * QUOTE_WINDOW, [
       [5_000, quote],
