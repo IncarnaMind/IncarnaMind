@@ -210,10 +210,16 @@ export function proposalRollbackUndoPlugin(): Plugin {
       },
     },
     view: (view) => ({
-      destroy: () => {
-        const undo = undoOf(view.state);
-        if (undo) watching.get(undo)?.();
-      },
+      // Registering a plugin remakes every plugin view; the watch holds the writings staged so far,
+      // so it ends only with the editor, which is destroyed only once its plugin views are.
+      destroy: () =>
+        queueMicrotask(() => {
+          const undo = undoOf(view.state);
+          const stop = undo && watching.get(undo);
+          if (!view.isDestroyed || !undo || !stop) return;
+          watching.delete(undo);
+          stop();
+        }),
     }),
   });
 }

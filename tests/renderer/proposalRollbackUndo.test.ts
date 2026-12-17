@@ -4,9 +4,9 @@
  * other edits, Accept and Reject undo as ever. An empty paragraph left by Undo is fine.
  */
 import type { Editor } from "@tiptap/core";
-import { TextSelection } from "@tiptap/pm/state";
+import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import {
   BLOCK_ID_ATTRIBUTE,
@@ -26,6 +26,7 @@ import {
   resolveProposals,
 } from "../../src/shared/proposals";
 import { boundEditorTo, pressEnter, typeText } from "../helpers/editor";
+import { stubEditorDom } from "../helpers/editorDom";
 
 const REQUEST = "req-staged-undo";
 const OPENING = "Opening harbour note.";
@@ -188,6 +189,8 @@ function createUndoHarness(
   windowCount = 1,
   /** The first window gets the writing only with the next sync, with what came after it. */
   late = false,
+  /** Drawn in a page, so plugin views run as in the app. */
+  mounted = false,
 ): UndoHarness {
   const core = new Y.Doc();
   const coreBlocks = core.getXmlFragment(MIND_CONTENT_FIELD);
@@ -199,7 +202,7 @@ function createUndoHarness(
     const d = new Y.Doc();
     Y.applyUpdate(d, Y.encodeStateAsUpdate(core), "from-core");
     docs.push(d);
-    editors.push(boundEditorTo(d, [ProposalReview, MyNotesHistory]));
+    editors.push(boundEditorTo(d, [ProposalReview, MyNotesHistory], mounted));
   }
 
   const toEditors = (to = docs) => {
@@ -315,6 +318,38 @@ describe("Undo after a staged writing is stopped (#4392)", () => {
       expectNoWriting(h);
     } finally {
       h.destroy();
+    }
+  });
+
+  // protects=a plugin registered while the Note is open, as a menu does, leaves the stopped writing out of Undo and stops nothing twice; fails_when=Undo brings back the AI's words, or Yjs reports a removed observer
+  it("a plugin registered twice while the Note is open, type over an AI word, Stop, then Undo", async () => {
+    stubEditorDom();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const h = createUndoHarness(
+      (blocks) => blocks.insert(0, [makeParagraph("p-open", OPENING)]),
+      stageAiParagraph,
+      1,
+      false,
+      true,
+    );
+    try {
+      h.editor.registerPlugin(new Plugin({ key: new PluginKey("late-menu") }));
+      h.editor.registerPlugin(new Plugin({ key: new PluginKey("late-hint") }));
+      await new Promise((settled) => setTimeout(settled, 0));
+      step(h.editor, () => {
+        selectWord(h.editor, AI_WORD);
+        typeText(h.editor, USER_INSERT);
+      });
+      h.rollback();
+      expect(wordsOf(h.editor)).toEqual([OPENING, USER_INSERT]);
+      expect(h.editor.commands.undo()).toBe(true);
+      expect(wordsOf(h.editor)).toEqual([OPENING]);
+      expectNoWriting(h);
+      h.destroy();
+      expect(errors.mock.calls).toEqual([]);
+    } finally {
+      errors.mockRestore();
+      vi.unstubAllGlobals();
     }
   });
 
