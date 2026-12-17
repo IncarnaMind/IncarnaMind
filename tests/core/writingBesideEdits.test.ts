@@ -482,6 +482,48 @@ describe("a writing in a table beside the User's edits (#4392)", () => {
     expect(linesOf(client).includes("1,200")).toBe(lands);
   });
 
+  // protects=a table sent under one cell's name rewrites its other cells too, so it needs them as the AI read them, while one cell's words still land beside an edit to another cell; fails_when=a table or its rows sent under a cell's name write over another cell the User changed
+  it.each([
+    { sent: "| Licence | 1,200 |\n| --- | --- |\n| Payback | 14 months |", typed: "14 months" },
+    { sent: "Licence | 1,200\nPayback | 14 months", typed: "14 months" },
+    { sent: "| Licence | 1,200 |", typed: "1,150" },
+  ])("$sent under the cell Licence, with $typed edited", async ({ sent, typed }) => {
+    const { agent, mindId, client } = await paired(TABLES);
+    const { version, markdown } = await read(agent, mindId);
+    typeIn(client, typed, "!");
+    await client.settled();
+    const answer = told(
+      await propose(agent, mindId, version, [
+        { paragraph: nameOf(markdown, "Licence"), text: sent },
+      ]),
+    );
+    expect(answer).toEqual({ refused: say("agents.problem.changedByUser") });
+    await client.settled();
+    expect(linesOf(client)).toContain(`${typed}!`);
+    expect(linesOf(client)).not.toContain("1,200");
+  });
+
+  it("a table sent under a cell's name lands beside an edit to another table", async () => {
+    const { agent, mindId, client } = await paired(TABLES);
+    const { version, markdown } = await read(agent, mindId);
+    typeIn(client, "Cranes", "!");
+    await client.settled();
+    const answer = told(
+      await propose(agent, mindId, version, [
+        {
+          paragraph: nameOf(markdown, "Licence"),
+          text: "| Licence | 1,200 |\n| --- | --- |\n| Payback | 14 months |",
+        },
+      ]),
+    );
+    expect(answer).toEqual({
+      status: "applied",
+      elsewhere: say("agents.propose.elsewhere.user"),
+    });
+    await expect.poll(() => linesOf(client)).toContain("1,200");
+    expect(linesOf(client)).toContain("Cranes!");
+  });
+
   // protects=an add after a paragraph the User emptied that follows a tab's start or a table is refused, never written into the other tab or into the table; fails_when=the add lands in the tab before or in the table's rows
   it.each([
     {

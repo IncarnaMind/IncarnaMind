@@ -7,7 +7,8 @@ import {
   versionFromOtherAgent,
   versionFromOtherNote,
 } from "./namedNotePlaces";
-import { type Settled, settledOf } from "./proposals";
+import type { AskedChange } from "./noteWritePlace";
+import { type NamedNote, type Settled, settledOf } from "./proposals";
 
 export type ChangedCause =
   | "changedByYou"
@@ -85,4 +86,17 @@ export function besideOf(
     cause: () => changedCause(input),
     after: (blockId) => afterUnnamed(input.blocks, input.now, blockId),
   };
+}
+
+/** The Blocks a change to `blockId` may write over, each of which must be as the AI read it. */
+export function writtenOver(change: AskedChange, blockId: string, note: NamedNote): string[] {
+  if (change.kind === "add") return [];
+  if (change.kind === "remove" || !/[|｜]/.test(change.text)) return [blockId];
+  // A table or its rows sent under a cell's name write the table's other cells too.
+  const table = [...note.tables].find(([, { rows }]) =>
+    rows.some(({ cells }) =>
+      cells.some((cell) => cell.at.some((at) => note.paragraphs[at]?.blockId === blockId)),
+    ),
+  );
+  return table ? [blockId, table[0]] : [blockId];
 }

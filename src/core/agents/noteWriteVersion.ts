@@ -7,7 +7,7 @@ import {
   type ToldVersionEntry,
   type ToldVersionsState,
 } from "./namedNotePlaces";
-import { type Beside, besideOf, changedCause, wroteSince } from "./noteWriteCause";
+import { type Beside, besideOf, changedCause, writtenOver, wroteSince } from "./noteWriteCause";
 import {
   type AskedChange,
   isFirstWriteAddOnly,
@@ -254,9 +254,9 @@ export function resolveVersionedChanges(
     }
     const blockId = then.blocks.get(change.n);
     if (blockId === undefined) return change;
-    if (change.kind !== "add") {
-      const was = then.kept.get(blockId);
-      const is = settled.kept.get(blockId);
+    for (const id of writtenOver(change, blockId, note)) {
+      const was = then.kept.get(id);
+      const is = settled.kept.get(id);
       if (beside && (was === undefined || was.content !== is?.content)) throw changedHere();
       if (was?.users !== is?.users) {
         throw new AgentRefusedError("changed", t("agents.problem.changedByUser"));
