@@ -347,6 +347,56 @@ describe("Analysis bounded-wait start coordinator (#4213)", () => {
 });
 
 describe("traceProgram ACP & stderr hygiene (#4213)", () => {
+  it("counts Codex exec usage at turn completion and keeps app-server usage deduplication", () => {
+    const entries: Array<{ event: string; fields?: Record<string, unknown> }> = [];
+    const log: Logger = {
+      info: (event, fields) => entries.push({ event, fields }),
+      warn() {},
+      error() {},
+    };
+    const channel = createRequestTraceChannel(
+      { log, conversationId: "conversation", program: "codex", mode: "default" },
+      "exec",
+      new AbortController().signal,
+    );
+    const exec = traceProgram("codex-exec", channel);
+    exec?.send({ prompt: "A request" });
+    exec?.receive({ type: "turn.completed" });
+    exec?.receive({ type: "turn.completed", usage: null });
+    exec?.receive({ type: "turn.completed", usage: {} });
+    exec?.receive({ type: "turn.completed", usage: { input_tokens: 10, output_tokens: 4 } });
+    exec?.receive({ type: "turn.completed", usage: { input_tokens: 10, output_tokens: 4 } });
+    channel.close("landed");
+    expect(entries.find((entry) => entry.event === "request.end")?.fields?.modelRequests).toBe(1);
+
+    const other = createRequestTraceChannel(
+      { log, conversationId: "conversation", program: "codex", mode: "default" },
+      "app-server",
+      new AbortController().signal,
+    );
+    const appServer = traceProgram("codex", other);
+    appServer?.send({ method: "turn/start", params: {} });
+    const update = {
+      method: "thread/tokenUsage/updated",
+      params: {
+        threadId: "thread",
+        tokenUsage: { last: { totalTokens: 4 }, total: { totalTokens: 4 } },
+      },
+    };
+    appServer?.receive(update);
+    appServer?.receive(update);
+    appServer?.receive({
+      ...update,
+      params: {
+        ...update.params,
+        tokenUsage: { last: { totalTokens: 3 }, total: { totalTokens: 7 } },
+      },
+    });
+    other.close("landed");
+    expect(
+      entries.filter((entry) => entry.event === "request.end").at(-1)?.fields?.modelRequests,
+    ).toBe(2);
+  });
   // protects=when timing logs run without a JSONL trace store (e.g. Antigravity), traceProgram does not double-log our MCP server calls as request.program, emits one line per step across streamed chunks, and does not attach stderr listeners (#4213); fails_when=incarnamind_note calls log both request.tool and request.program or stderr attaches without recording
   it("skips incarnamind_note MCP tools in acp() and attaches no stderr listener when recording is false", () => {
     const entries: Array<{ event: string; fields?: Record<string, unknown> }> = [];
