@@ -42,8 +42,6 @@ export const messages = {
     "Not attached: this quote wasn’t found word for word in that file.",
   "agents.propose.citationNotFoundShort":
     "Not attached: this quote wasn’t found word for word in that passage.",
-  "agents.propose.citationReadAs":
-    "Read {typed} as {given}, the one handle given here that it is a slip of: “{quote}” (“{document}”).",
   "agents.propose.citationSentenceOutOfRange":
     "Not attached: sentence {index} is out of range for “{document}”, which has sentences 1–{count}. Read that paragraph again with cited: true to get the right sentence handle.",
   "agents.propose.citationSentenceOutOfRangeLocated":

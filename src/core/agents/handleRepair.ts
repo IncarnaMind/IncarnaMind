@@ -1,11 +1,10 @@
 /**
  * A sentence Citation handle the AI copied with a slip (#4131): it is compared only with the
- * handles a Tool's result showed this conversation, or this connection of an outside program.
- * Exactly one shown handle in reach within one edit, in sentences whose own words are in its
- * quote, is read as that handle; otherwise the answer names the closest shown handles, so the AI
- * fixes them all in one call with no search.
+ * handles a Tool's result showed this conversation, or this connection of an outside program, and
+ * the answer names the closest shown handles in reach, so the AI fixes them all in one call with no
+ * search. A slipped handle is never read as another: no rule tells a sentence that agrees with a
+ * quote from one that only shares its first words.
  */
-import { findQuote } from "../../shared/quoteMatch";
 import type { SentenceRef } from "./inlineCitations";
 import type { PassageCiteEntry } from "./passageCites";
 import { MAX_SHORT_HANDLE_SENTENCES } from "./shortCiteHandles";
@@ -121,57 +120,13 @@ export function givenNear(typed: string, given: GivenHandles, most = 2): NearGiv
   return near.sort((a, b) => a.distance - b.distance);
 }
 
-/** What a slipped handle comes to: the one handle it is read as, or the closest to name. */
-export type Slip<T> = { read: T } | { closest: T[] };
-
-/**
- * The one given handle in reach within one edit whose quote the sentence agrees with, or else the
- * closest given handles in reach. `live` gives a handle's quote while its Document is in reach.
- */
-export function slipOf<T extends { quote: string }>(
-  near: readonly NearGiven[],
-  live: (each: NearGiven) => T | null,
-  agrees: (quote: string) => boolean,
-): Slip<T> {
-  const reached = near.flatMap((each) => {
+/** The closest given handles near a slipped one whose Documents are in reach, nearest first. */
+export function closestOf<T>(near: readonly NearGiven[], live: (each: NearGiven) => T | null): T[] {
+  const reached: T[] = [];
+  for (const each of near) {
     const now = live(each);
-    return now ? [{ each, now }] : [];
-  });
-  const oneEdit = reached.filter(({ each }) => each.distance <= 1);
-  const [only] = oneEdit;
-  if (oneEdit.length === 1 && only && agrees(only.now.quote)) return { read: only.now };
-  return { closest: reached.slice(0, MAX_CLOSEST).map(({ now }) => now) };
-}
-
-const SENTENCE_CLOSE = /[\s.!?。！？;；:：,，]+$/u;
-
-/** Whether `sentence`'s own words are in `quote`, by the Check's own quote matching. */
-export function wordsInQuote(sentence: string, quote: string): boolean {
-  const words = sentence.replace(SENTENCE_CLOSE, "");
-  return words.trim() !== "" && findQuote(quote, words) !== null;
-}
-
-const SENTENCE_END = /[.!?]\s|[。！？]|\n/g;
-
-/** The sentences of `texts` each place `raw` stands in, its tags left out. */
-export function sentencesAround(texts: readonly string[], raw: string): string[] {
-  const found: string[] = [];
-  for (const text of texts) {
-    for (let at = text.indexOf(raw); at !== -1; at = text.indexOf(raw, at + raw.length)) {
-      let start = 0;
-      for (const end of text.slice(0, at).matchAll(SENTENCE_END)) {
-        start = (end.index ?? 0) + end[0].length;
-      }
-      const rest = text.slice(at + raw.length);
-      const after = rest.search(/[.!?](\s|$)|[。！？]|\n/);
-      const end = at + raw.length + (after === -1 ? rest.length : after + 1);
-      found.push(
-        text
-          .slice(start, end)
-          .replace(/`?\[(?:cite:|:)[^\]]*\]`?/g, "")
-          .trim(),
-      );
-    }
+    if (now) reached.push(now);
+    if (reached.length === MAX_CLOSEST) break;
   }
-  return found;
+  return reached;
 }

@@ -195,7 +195,6 @@ import {
   formatClosestAdvice,
   formatNearCitationAdvice,
   formatOutOfRangeSentenceAdvice,
-  formatReadAs,
   matchCitationParagraphs,
   type NearCitationCandidate,
 } from "./citationAdvice";
@@ -228,14 +227,7 @@ import {
 import { createDraftAnchorResolver } from "./draftAnchor";
 import { fitCheckTaskPassages } from "./fitWorkbookPassages";
 import { type AgentHandedFile, createHandedFileTool, type HandedFileToolDeps } from "./handedFiles";
-import {
-  createGivenHandles,
-  givenNear,
-  type NearGiven,
-  sentencesAround,
-  slipOf,
-  wordsInQuote,
-} from "./handleRepair";
+import { closestOf, createGivenHandles, givenNear, type NearGiven } from "./handleRepair";
 import {
   findInlineQuoteTags,
   type InlineScanOptions,
@@ -8227,8 +8219,6 @@ export function createAgentAccess(
             cite: each.cite,
             quote: now.citation.quote,
             document: now.citation.documentName,
-            passage: now.passage,
-            citation: now.citation,
           }
         : null;
     };
@@ -8240,8 +8230,8 @@ export function createAgentAccess(
     typed: string,
     most = 2,
   ) => {
-    const slip = slipOf(givenNear(typed, given(), most), givenLive(pairing, inScope), () => false);
-    const text = "closest" in slip ? formatClosestAdvice(typed, slip.closest, t) : null;
+    const closest = closestOf(givenNear(typed, given(), most), givenLive(pairing, inScope));
+    const text = formatClosestAdvice(typed, closest, t);
     return text === null ? null : { text };
   };
 
@@ -8822,55 +8812,11 @@ export function createAgentAccess(
       return null;
     };
 
-    // One given handle in reach within one edit, with a sentence that agrees: read as it (#4131).
-    // Every sentence a slipped handle stands in must be in its quote: the same typed handle is
-    // written as one Citation wherever it stands.
-    const standsIn = new Map<string, string[]>();
-    for (const tag of foundTags) {
-      const keys =
-        tag.kind === "sentence"
-          ? [sentenceRefKey(tag)]
-          : tag.kind === "sentence-list"
-            ? tag.refs.map(sentenceRefKey)
-            : tag.kind === "malformed"
-              ? [inlineTagKey(tag)]
-              : [];
-      for (const key of keys) standsIn.set(key, [...(standsIn.get(key) ?? []), tag.raw]);
-    }
-    const readSlip = (typed: string, key: string): string | null | undefined => {
-      const sentences = [...new Set(standsIn.get(key))].flatMap((raw) =>
-        sentencesAround(texts, raw),
-      );
-      const slip = slipOf(
-        givenNear(typed, given()),
-        givenLive(pairing, inScope),
-        (quote) => sentences.length > 0 && sentences.every((each) => wordsInQuote(each, quote)),
-      );
-      if (!("read" in slip)) return undefined;
-      const { passage, citation } = slip.read;
-      const replacement = recordPassageCitation(typed, passage, citation);
-      byKey.set(key, replacement);
-      const report: AgentCheckedCitation = {
-        cite: clip(typed, 120),
-        check: "found",
-        document: citation.documentName,
-        location: null,
-        quote: citation.quote,
-        changed: false,
-        text: formatReadAs(typed, slip.read, t),
-      };
-      extraReportSources.set(report, { documentId: passage.documentId });
-      if (replacement !== null) failedReports.push(report);
-      return replacement;
-    };
-
     const resolveSentenceRef = (ref: SentenceRef, raw: string): string | null => {
       const singleKey = sentenceRefKey(ref);
       if (byKey.has(singleKey)) return byKey.get(singleKey) ?? null;
       const looked = resolvePassageCite(pairing, inScope, ref);
       if (looked.status === "unknown") {
-        const read = readSlip(raw, singleKey);
-        if (read !== undefined) return read;
         byKey.set(singleKey, null);
         if (deferAdvice) {
           const report: AgentCheckedCitation = {
@@ -8940,7 +8886,6 @@ export function createAgentAccess(
       const key = inlineTagKey(tag);
       if (byKey.has(key)) continue;
       if (tag.kind === "malformed") {
-        if (readSlip(tag.raw, key) !== undefined) continue;
         byKey.set(key, null);
         if (deferAdvice) {
           const report: AgentCheckedCitation = {

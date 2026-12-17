@@ -1,9 +1,8 @@
 /**
- * A Citation handle the AI copied with a slip (#4131): when exactly one handle a result showed
- * this conversation, for a Document still in its reach, is one edit away and the sentence's own
- * words are in its quote, the Note lands with that Citation in the same write and the answer says
- * which handle was read as which; otherwise nothing is put in its place and the answer names the
- * closest shown handles for every unknown handle, so no search is needed.
+ * A Citation handle the AI copied with a slip (#4131): nothing is put in its place, and the answer
+ * names the closest handles a result showed this conversation, for Documents still in its reach,
+ * so the AI fixes every one in its next call with no search. A slip is never read as a handle,
+ * even beside the words of that handle's quote.
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import { CITATION_NODE, type Core } from "../../src/core";
@@ -118,8 +117,7 @@ function slipsOf(tag: string, given: readonly string[]) {
   return Object.fromEntries(chosen) as Record<keyof typeof variants, string>;
 }
 
-const readAs = (typed: string, given: string, answer: string) =>
-  answer.includes(`Read ${typed} as ${given}`);
+const named = (given: string, answer: string) => answer.includes(`Closest given: ${given}`);
 
 /** An outside program connected to Harbour, writing Notes there. */
 async function outsideProgram() {
@@ -226,8 +224,8 @@ describe("a Citation handle with a slip (#4131)", () => {
     await buildAgentShim();
   }, 60_000);
 
-  // protects=each one-edit slip of a given handle (its check character, a middle character, one missing, one added, two neighbours swapped) and the handle in other letter case lands with the Citation it meant in the same write, and the answer says which handle was read as which; fails_when=a slipped sentence lands uncited or the answer doesn't say what it was read as
-  it("reads a one-character slip of a given handle as that handle", async () => {
+  // protects=each one-edit slip of a given handle (its check character, a middle character, one missing, one added, two neighbours swapped) and the handle in other letter case lands uncited and the answer names the handle it was a slip of; fails_when=a slip lands a Citation or the answer doesn't name the given handle
+  it("names the given handle for each one-character slip, and attaches nothing", async () => {
     const program = await outsideProgram();
     try {
       const { all, of } = await readHandles(program.agent, program.docs.harbour);
@@ -237,20 +235,22 @@ describe("a Citation handle with a slip (#4131)", () => {
         const { quotes, answer } = await program.write(
           `Harbour fees rose twelve percent in spring ${typed}.`,
         );
-        expect(quotes, `${kind} ${given} ${typed} ${answer}`).toEqual([FEES]);
-        expect(readAs(typed, given, answer), `${kind}: ${answer}`).toBe(true);
+        expect(quotes, `${kind} ${given} ${typed} ${answer}`).toEqual([]);
+        expect(named(given, answer), `${kind}: ${answer}`).toBe(true);
       }
     } finally {
       await program.close();
     }
   });
 
-  // protects=a Note's conversation with its files off reads a slipped handle as the one it was given, in a new Note's first write and in an edit of a Note that already has Citations, keeping those; fails_when=the slipped sentence lands uncited or an existing Citation is lost
-  it("reads a slip in a Note's conversation, also in an edit of a Note with Citations", async () => {
+  // protects=a Note's conversation with its files off keeps a Note's Citations when an edit holds a slipped handle, lands that sentence uncited and names the handle; fails_when=an existing Citation is lost, the slip lands a Citation, or the answer doesn't name the handle
+  it("names a slip in a Note's conversation, keeping the Note's Citations", async () => {
     const answers: string[] = [];
+    let freight = "";
     const { core, minds } = await noteConversations([
       async (agent, request, lib) => {
         const { all, of } = await readHandles(agent, lib.docs.harbour);
+        freight = of(FREIGHT);
         answers.push(
           await propose(agent, request, `Harbour fees rose twelve percent ${of(FEES)}.`),
         );
@@ -258,22 +258,22 @@ describe("a Citation handle with a slip (#4131)", () => {
           await propose(
             agent,
             request,
-            `Freight volume stayed steady at 40,000 tonnes ${slipsOf(of(FREIGHT), all).last}.`,
+            `Freight volume stayed steady at 40,000 tonnes ${slipsOf(freight, all).last}.`,
           ),
         );
       },
     ]);
     try {
       const [mind] = minds;
-      expect(await quotesOf(core, mind ?? "")).toEqual([FEES, FREIGHT]);
-      expect(answers[1]).toContain("Read [:");
+      expect(await quotesOf(core, mind ?? "")).toEqual([FEES]);
+      expect(named(freight, answers[1] ?? "")).toBe(true);
     } finally {
       await core.close();
     }
   });
 
-  // protects=three slipped handles in one write all land with the Citations they meant; in a sentence holding a right and a slipped handle the right one lands and the slipped one, whose sentence holds more than its quote, is named; fails_when=a slip lands uncited, or the mixed sentence's slip is read or not named
-  it("reads several slips in one write, and names a slip beside a right handle", async () => {
+  // protects=three slipped handles in one write are each named in one answer, so one call fixes them all; a right handle beside a slipped one lands; fails_when=a slip lands a Citation, one goes unnamed, or the right handle is lost
+  it("names several slips in one write, and lands a right handle beside a slip", async () => {
     const program = await outsideProgram();
     try {
       const { all, of } = await readHandles(program.agent, program.docs.harbour);
@@ -284,20 +284,22 @@ describe("a Citation handle with a slip (#4131)", () => {
           `Three new cranes arrived in May ${slipsOf(of(CRANES), all).swapped}.`,
         ].join("\n\n"),
       );
-      expect(three.quotes, three.answer).toEqual([FEES, FREIGHT, CRANES]);
-      expect(three.answer.match(/Read \[:/g)).toHaveLength(3);
+      expect(three.quotes, three.answer).toEqual([]);
+      for (const sentence of [FEES, FREIGHT, CRANES]) {
+        expect(named(of(sentence), three.answer), three.answer).toBe(true);
+      }
       const both = await program.write(
         `Harbour fees rose twelve percent ${of(FEES)} while freight stayed at 40,000 tonnes ${slipsOf(of(FREIGHT), all).last}.`,
       );
       expect(both.quotes).toEqual([FEES]);
-      expect(both.answer).toContain(`Closest given: ${of(FREIGHT)}`);
+      expect(named(of(FREIGHT), both.answer)).toBe(true);
     } finally {
       await program.close();
     }
   });
 
-  // protects=a slipped handle in backticks, one edit from a given handle, lands as the Citation it meant (#4380); fails_when=it stays code or lands uncited
-  it("reads a slipped handle written in backticks", async () => {
+  // protects=a slipped handle in backticks is named as one outside them is (#4380); fails_when=it stays code unnamed or lands a Citation
+  it("names a slipped handle written in backticks", async () => {
     const program = await outsideProgram();
     try {
       const { all, of } = await readHandles(program.agent, program.docs.harbour);
@@ -305,15 +307,38 @@ describe("a Citation handle with a slip (#4131)", () => {
       const { quotes, answer } = await program.write(
         `Harbour fees rose twelve percent in spring \`${typed}\`.`,
       );
-      expect(quotes, `${typed} ${answer}`).toEqual([FEES]);
-      expect(readAs(typed, of(FEES), answer)).toBe(true);
+      expect(quotes, `${typed} ${answer}`).toEqual([]);
+      expect(named(of(FEES), answer)).toBe(true);
     } finally {
       await program.close();
     }
   });
 
-  // protects=a slip within one edit of two given handles is read as neither, and the answer names both with their Document and first words, so the model fixes it with no search; fails_when=it is read as one of them, or the answer doesn't name both
-  it("reads a slip one edit from two given handles as neither, and names both", async () => {
+  // protects=a slip is never read as a handle, whatever its sentence says: its quote's own words, a sentence cut off inside a figure or word of it, a paraphrase, a figure that only shares digits; each is named instead; fails_when=any of them lands a Citation
+  it("attaches no slip, even beside the words of its quote", async () => {
+    const program = await outsideProgram();
+    try {
+      const { all, of } = await readHandles(program.agent, program.docs.harbour);
+      const freight = slipsOf(of(FREIGHT), all).last;
+      for (const markdown of [
+        `Freight volume stayed steady at 40,000 tonnes ${freight}.`,
+        `Freight volume stayed steady at 4 ${freight}.`,
+        `Freight volume stayed steady at 40,000 t ${freight}.`,
+        `Freight volume stayed steady ${freight}.`,
+        `Freight held at about forty thousand tonnes ${freight}.`,
+        `The amount was 400.00 ${freight}.`,
+      ]) {
+        const { quotes, answer } = await program.write(markdown);
+        expect(quotes, markdown).toEqual([]);
+        expect(named(of(FREIGHT), answer), `${markdown} ${answer}`).toBe(true);
+      }
+    } finally {
+      await program.close();
+    }
+  });
+
+  // protects=a slip within one edit of two given handles lands uncited and the answer names both with their Document and first words, so the model fixes it with no search; fails_when=it lands a Citation, or the answer doesn't name both
+  it("names both handles a slip is one edit from", async () => {
     const program = await outsideProgram();
     try {
       const { all } = await readHandles(program.agent, program.docs.log);
@@ -337,7 +362,6 @@ describe("a Citation handle with a slip (#4131)", () => {
       if (!typed) throw new Error("No slip falls between two given handles.");
       const { quotes, answer } = await program.write(`Berth readings were logged ${typed}.`);
       expect(quotes).toEqual([]);
-      expect(answer).not.toContain("Read [:");
       for (const each of near) expect(answer).toContain(each);
       expect(answer).toContain("“Log”");
     } finally {
@@ -364,8 +388,8 @@ describe("a Citation handle with a slip (#4131)", () => {
     }
   });
 
-  // protects=a slip of a handle whose Document has since moved out of the program's reach is not read as it, nor named; fails_when=the Citation lands or the answer names its words
-  it("reads nothing as a handle whose Document left the program's reach", async () => {
+  // protects=a slip of a handle whose Document has since moved out of the program's reach is not named; fails_when=a Citation lands or the answer names its words
+  it("names no handle whose Document left the program's reach", async () => {
     const program = await outsideProgram();
     try {
       const { all, of } = await readHandles(program.agent, program.docs.ledger);
@@ -380,8 +404,8 @@ describe("a Citation handle with a slip (#4131)", () => {
     }
   });
 
-  // protects=a handle given in another Note's conversation of the same program is never read as, nor named in, this conversation's answer, though the app keeps handles per program; fails_when=the slip lands as the other conversation's handle or the answer suggests it
-  it("never reads a slip as a handle given in another conversation", async () => {
+  // protects=a handle given in another Note's conversation of the same program is never named in this conversation's answer, though the app keeps handles per program; fails_when=a Citation lands or the answer suggests the other conversation's handle
+  it("never names a handle given in another conversation", async () => {
     let fromFirst = "";
     let answer = "";
     const { core, minds } = await noteConversations([
@@ -406,40 +430,7 @@ describe("a Citation handle with a slip (#4131)", () => {
     }
   });
 
-  // protects=a slip is read only where every sentence it stands in has its own words in the handle's quote, by the Check's quote matching: another chat's handle on one connection under an unrelated sentence, a paraphrase, a figure that only shares digits, a quoted part of a word, and the same slip in an agreeing and a contradicting sentence are not read, and the handle is named instead; fails_when=any of them lands a Citation, or the quote's own words are not read
-  it("reads a slip only where each sentence's own words are in its quote", async () => {
-    const program = await outsideProgram();
-    try {
-      // Two chats on one connection look the same on the wire: one reads the Documents, the other
-      // writes about something else with that chat's handle.
-      const ledger = await readHandles(program.agent, program.docs.ledger);
-      const harbour = await readHandles(program.agent, program.docs.harbour);
-      const receipts = slipsOf(ledger.of(RECEIPTS), ledger.all).last;
-      const freight = slipsOf(harbour.of(FREIGHT), harbour.all).last;
-      const fees = slipsOf(harbour.of(FEES), harbour.all).last;
-      for (const [markdown, named] of [
-        [`Dredging finished early this year ${receipts}.`, ledger.of(RECEIPTS)],
-        [`Receipts came to 9,100 pounds in April ${receipts}.`, ledger.of(RECEIPTS)],
-        [`The amount was 400.00 ${freight}.`, harbour.of(FREIGHT)],
-        [`Freight volume was measured in “ton” ${freight}.`, harbour.of(FREIGHT)],
-        [
-          `Harbour fees fell fifty percent ${fees}.\n\nHarbour fees rose twelve percent in spring ${fees}.`,
-          harbour.of(FEES),
-        ],
-      ] as const) {
-        const { quotes, answer } = await program.write(markdown);
-        expect(quotes, markdown).toEqual([]);
-        expect(answer, markdown).not.toContain("Read [:");
-        expect(answer, markdown).toContain(named);
-      }
-      const own = await program.write(`Ledger receipts reached 9,100 pounds ${receipts}.`);
-      expect(own.quotes).toEqual([RECEIPTS]);
-    } finally {
-      await program.close();
-    }
-  });
-
-  // protects=a handle of a sentence no result showed, though its Passage's other sentence was shown, is never named nor read; fails_when=the answer names the unshown sentence's handle or quote
+  // protects=a handle of a sentence no result showed, though its Passage's other sentence was shown, is never named; fails_when=the answer names the unshown sentence's handle or quote
   it("names no handle of a sentence no result showed", async () => {
     const program = await outsideProgram();
     try {
@@ -459,27 +450,6 @@ describe("a Citation handle with a slip (#4131)", () => {
       expect(JSON.stringify(out.citations)).not.toContain("Closest given");
     } finally {
       await program.close();
-    }
-  });
-
-  // protects=in a Note's conversation, a slip is not read as a handle whose quote differs from the words the sentence puts in quotation marks; fails_when=it is read anyway
-  it("reads no slip whose quote the sentence's quoted words contradict", async () => {
-    let answer = "";
-    const { core, minds } = await noteConversations([
-      async (agent, request, lib) => {
-        const { all, of } = await readHandles(agent, lib.docs.harbour);
-        answer = await propose(
-          agent,
-          request,
-          `The report says “fees fell sharply” ${slipsOf(of(FEES), all).last}.`,
-        );
-      },
-    ]);
-    try {
-      expect(await quotesOf(core, minds[0] ?? "")).toEqual([]);
-      expect(answer).not.toContain("Read [:");
-    } finally {
-      await core.close();
     }
   });
 

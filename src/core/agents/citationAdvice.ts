@@ -73,16 +73,6 @@ const firstWords = (quote: string) => {
   return clean.length <= FIRST_WORDS ? clean : `${clean.slice(0, FIRST_WORDS - 1).trimEnd()}…`;
 };
 
-/** What a slipped handle was read as (#4131). */
-export function formatReadAs(typed: string, given: GivenSaid, t: Say): string {
-  return t("agents.propose.citationReadAs", {
-    typed,
-    given: given.cite,
-    quote: firstWords(given.quote),
-    document: given.document,
-  });
-}
-
 /** An unknown handle with the closest handles given, or null when none given is close (#4131). */
 export function formatClosestAdvice(typed: string, closest: readonly GivenSaid[], t: Say) {
   if (closest.length === 0) return null;
