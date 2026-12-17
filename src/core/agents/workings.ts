@@ -18,8 +18,8 @@ import {
   writtenIn,
 } from "../analysis/tool";
 import { answerLanguage, givenList } from "../answers/calculations";
+import { endedAs, rowsOf, workingOf } from "../answers/checks/analysisWorking";
 import { libraryRead } from "../answers/checks/checkSetup";
-import { endedAs, rowsOf, workingOf } from "../answers/checks/claimCheck";
 import type { Worked } from "../answers/checks/judgedOutside";
 import type { AnswerDocuments } from "../answers/citations";
 import type { AnswerAnalysis, Citation } from "../api";

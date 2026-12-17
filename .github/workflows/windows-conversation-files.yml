@@ -80,6 +80,12 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: npx --no-install vitest run tests/core/conversationFilesTakenAwayScale.test.ts --silent=false
+      - name: Clear a junction without changing its target
+        if: runner.os == 'Windows'
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: npx --no-install vitest run tests/core/conversationFilesEvictHardening.test.ts -t "junction without changing its target"
 
   # A layout's time is mostly the file system's, so each system's numbers are its own (#4392).
   conversation-files-scale:

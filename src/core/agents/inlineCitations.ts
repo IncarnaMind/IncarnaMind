@@ -490,7 +490,7 @@ function matchWrappedCodeSpan(
   if (tag.kind === "sentence-list") {
     return options.isGivenCodeSpanHandle &&
       tag.refs.length > 0 &&
-      tag.refs.every((ref) => options.isGivenCodeSpanHandle?.(ref))
+      tag.refs.some((ref) => options.isGivenCodeSpanHandle?.(ref))
       ? tag
       : null;
   }

@@ -47,6 +47,7 @@ import {
 import { firstReadingOf } from "../../../shared/claimParts";
 import { type InlineTextPiece, inlineRange, projectInlineText } from "../../../shared/inlineText";
 import { ySyncOf } from "../../../shared/markKeys";
+import { withPageConfirmed } from "../../../shared/scanConfirmed";
 import { sameScope } from "../../../shared/searchScope";
 import { INLINE_NODE, sentenceSpans } from "../../../shared/sentences";
 import { onlyNamesItsSource } from "../../../shared/sourceNames";
@@ -725,7 +726,7 @@ function shownClaim(
   if (shown.state === "kept") return "kept";
   return {
     shown,
-    reads: asCitedNow(span.check, citations, span.sentence.text),
+    reads: asCitedNow(withPageConfirmed(span.check), citations, span.sentence.text),
     citations,
     ...(holdsWithItsText !== null && {
       holdsWithItsText:
