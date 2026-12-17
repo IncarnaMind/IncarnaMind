@@ -90,6 +90,20 @@ export function formatDay(moment: Moment, language: Language, options: DateOptio
   return format(moment, language, options, { day: "numeric", month: "long" });
 }
 
+/** A source date with the full month and year; an invalid date throws. */
+export function formatLongDate(
+  moment: Moment,
+  language: Language,
+  options: DateOptions = {},
+): string {
+  return formatterFor(LOCALES[language], {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: options.timeZone,
+  }).format(toDate(moment));
+}
+
 /** "12 Oct 2026", "2026年10月12日": always with the year. */
 export function formatDate(moment: Moment, language: Language, options: DateOptions = {}): string {
   return format(moment, language, options, { day: "numeric", month: "short", year: "numeric" });

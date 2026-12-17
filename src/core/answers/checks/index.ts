@@ -115,6 +115,7 @@ import type { AnswerEngine } from "../engine";
 import { type AnswerCheckInput, createAnswerCheck } from "./answerCheck";
 import { lookResult } from "./answerLook";
 import { inCheck } from "./checkedText";
+import { checkingMark } from "./checkingMark";
 import { asPassage, checkSession, NO_DATE } from "./checkSetup";
 import {
   type CheckedCitation,
@@ -1222,28 +1223,17 @@ export function createChecks(given: ChecksOptions) {
       owner?.check ?? (priorOwners.length === 1 ? priorOwners[0]?.check : undefined);
     const prior = physicalPrior?.text === sentence.text ? physicalPrior : undefined;
     const previous = earlierOf(owner ? owner.check : prior, owner?.parts ?? prior?.parts);
-    const check: ClaimCheckAttributes = {
+    const check: ClaimCheckAttributes = checkingMark({
       id: input.part?.id ?? randomUUID(),
       request: input.requestId,
       action: input.action,
-      state: "checking",
-      reason: null,
-      detail: null,
       providerId: prepared.provider.id,
       modelId: prepared.modelId,
       text: sentence.text,
-      evidence: null,
-      says: null,
-      unsupported: null,
-      calculation: null,
-      citedCaseUnchecked: false,
-      citedCaseFound: false,
       scope: owner?.check?.scope ?? scope,
-      versions: [],
-      excluded: [],
       checkedAt: startedAt,
       judgedWith: { framing },
-    };
+    });
     const priorFigures =
       allMarks(blocks).find(
         (mark) =>

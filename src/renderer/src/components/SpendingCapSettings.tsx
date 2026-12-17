@@ -13,6 +13,7 @@ import type { SettingsPage, SettingsTarget } from "../settingsPages";
 import { useSettingsTarget } from "../settingsTarget";
 import { useAppStore } from "../store";
 import { ProblemMark } from "./ProblemLine";
+import { Switch } from "./Switch";
 import { PopUpSelect } from "./settings/PopUpButton";
 import { SettingsRow } from "./settings/SettingsGroup";
 import { errorTextClass, rowFieldClass } from "./ui";
@@ -188,22 +189,18 @@ export function SpendingCapRow() {
               />
             </>
           )}
-          <input
+          <Switch
             id={id}
-            type="checkbox"
-            role="switch"
-            aria-checked={cap !== null}
-            aria-describedby={`${id}-tip`}
-            data-testid="spending-cap-switch"
+            describedBy={`${id}-tip`}
+            testId="spending-cap-switch"
             checked={cap !== null}
-            onChange={(event) =>
+            onChange={(checked) =>
               save(
-                event.target.checked
+                checked
                   ? { amount: valid && typed > 0 ? typed : FIRST_CAP[currency], currency }
                   : null,
               )
             }
-            className="switch"
           />
         </>
       }

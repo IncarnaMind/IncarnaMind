@@ -1,10 +1,11 @@
 import type { EditorState } from "@tiptap/pm/state";
 import { ANSWER_BLOCK, type CitationAttributes, QUESTION_BLOCK } from "../../../core/api";
 import { citationSubject, footnoteSubjectKey } from "../../../shared/citations";
+import { MIN_PARAGRAPH_CHARACTERS } from "../../../shared/suggestionLimits";
 import { citationFormOf, citationLiveOf, numberFootnotes } from "./citationNumbers";
 
 /** A paragraph shorter than this gets no suggestion (the core's limit too). */
-export const MIN_PARAGRAPH_CHARACTERS = 40;
+export { MIN_PARAGRAPH_CHARACTERS };
 
 /** Where a suggestion would go: the end of a paragraph of the User's body text, and its text. */
 export interface SuggestionPlace {
