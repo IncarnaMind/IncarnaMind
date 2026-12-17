@@ -15950,6 +15950,60 @@ describe("the names a run reads after its own change, in a Note's conversation (
   });
 
   const [HEADER = [], LARKMOOR_ROW = [], BRINDLE = [], KESTREL = []] = SAILINGS;
+  it("keeps each row's height when an AI change reverses a table", async () => {
+    let afterRequest = 0;
+    let heights: unknown[] = [];
+    const talk = await conversations({
+      after: (client) => {
+        const table = client.blocks
+          .toArray()
+          .find((each) => each instanceof Y.XmlElement && each.nodeName === "table");
+        if (!(table instanceof Y.XmlElement)) throw new Error("Expected table");
+        const rows = table
+          .toArray()
+          .filter((each): each is Y.XmlElement => each instanceof Y.XmlElement);
+        if (afterRequest++ === 0) {
+          client.doc.transact(() => {
+            for (const [index, row] of rows.slice(1).entries()) {
+              const height = [56, 72, 88][index];
+              if (height === undefined) throw new Error("Unexpected row");
+              row.setAttribute("height", height as unknown as string);
+              row.setAttribute("heightRule", "exact");
+            }
+          });
+        } else {
+          heights = rows
+            .slice(1)
+            .map((row) => [row.getAttribute("height"), row.getAttribute("heightRule")]);
+        }
+      },
+    });
+    const shown = await talk(
+      ["Ferries ran late in March."],
+      [
+        async (ai) => {
+          const read = await ai.read();
+          await ai.propose(read.version, [{ paragraph: "¶1+", text: tableOf(SAILINGS) }]);
+        },
+        async (ai) => {
+          const read = await ai.read();
+          await ai.propose(read.version, [
+            { paragraph: "¶2", text: tableOf([HEADER, KESTREL, BRINDLE, LARKMOOR_ROW]) },
+          ]);
+        },
+      ],
+    );
+    expect(shown).toEqual([
+      "Ferries ran late in March.",
+      ...[HEADER, KESTREL, BRINDLE, LARKMOOR_ROW].flat(),
+    ]);
+    expect(heights).toEqual([
+      [88, "exact"],
+      [72, "exact"],
+      [56, "exact"],
+    ]);
+  });
+
   const REORDERED: { what: string; rows: string[][]; removed: string | undefined }[] = [
     {
       what: "its rows reversed",
