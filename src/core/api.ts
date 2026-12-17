@@ -2672,6 +2672,8 @@ export type CitationCheckReason =
   | "picture"
   /** Can't check: the quote covers a word the text recognition may have misread (#535). */
   | "unsure-word"
+  /** Can't check: the cited sheet is hidden in the workbook, and its hidden sheets aren't read (#2338). */
+  | "hidden-sheet"
   /** Can't check from this Note: the Document stays inside a walled Folder. */
   | "kept-inside"
   /** Can't check: the Document was deleted. */
@@ -2709,6 +2711,7 @@ export const CITATION_CHECK_REASONS = [
   "no-text",
   "picture",
   "unsure-word",
+  "hidden-sheet",
   "kept-inside",
   "document-removed",
   "answer-limit",
