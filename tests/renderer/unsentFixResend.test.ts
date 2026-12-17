@@ -301,6 +301,19 @@ describe("Resending stored Fix and composed turns in renderer (#822)", () => {
     expect(failureProblemText(zh, "zh-CN", unsharedAsk)).toBe(
       "这个文档现在未共享给 Antigravity，没有发送任何内容。",
     );
+    const unverifiableTurn: NoteTurn = {
+      ...turn,
+      id: "turn-unverifiable",
+      problem: "quote-unverifiable",
+    };
+    expect(isUnsentRowProblem(unverifiableTurn.problem)).toBe(true);
+    const unverifiableAsk = askFromStoredTurn(unverifiableTurn, "conv-1", "Antigravity", "p1");
+    expect(failureProblemText(en, "en", unverifiableAsk)).toBe(
+      "This request can’t be checked any more. Ask again from the sentence.",
+    );
+    expect(failureProblemText(zh, "zh-CN", unverifiableAsk)).toBe(
+      "无法再核对这条请求，请从原句重新发起。",
+    );
     expect(useNoteColumns.getState().draftByMind["mind-1"]).toBe("User is typing here");
   });
 

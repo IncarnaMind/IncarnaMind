@@ -47,15 +47,22 @@ export function createNoteQuoteGate(deps: {
     return canShowPassage({ documentId }, wallGateFor(pairingId, mindId));
   };
 
+  const fixQuoteVerifiable = (mindId: string, sentence: AskedSentence): boolean => {
+    if (!sentence.checkId) return false;
+    return deps.peekMind(mindId, (fragment) =>
+      checkedSentences(fragment).some((each) => each.check.id === sentence.checkId),
+    );
+  };
+
   const allowFixQuote = (pairingId: string, mindId: string, sentence: AskedSentence): boolean => {
     const gate = wallGateFor(pairingId, mindId);
     if (gate.seesAllDocuments) {
-      if (!sentence.checkId) return true;
+      if (!sentence.checkId) return false;
       return deps.peekMind(mindId, (fragment) => {
         const marked = checkedSentences(fragment).find(
           (each) => each.check.id === sentence.checkId,
         );
-        if (!marked) return true;
+        if (!marked) return false;
         const markWall = evaluateSentenceMarkWall(fragment.doc, marked.check, gate);
         if (markWall.withholdReason || markWall.candidatesBlocked) return false;
         return marked.citations.every((cite) => canShowPassage(cite, gate));
@@ -97,5 +104,5 @@ export function createNoteQuoteGate(deps: {
     });
   };
 
-  return { allowDocumentQuote, allowFixQuote };
+  return { allowDocumentQuote, allowFixQuote, fixQuoteVerifiable };
 }

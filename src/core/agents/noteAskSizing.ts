@@ -39,6 +39,7 @@ export function createNoteRequestSizing(deps: {
   titleOf(mindId: string): string;
   language?(): string | null;
   allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
+  fixQuoteVerifiable?(mindId: string, sentence: AskedSentence): boolean;
   allowDocumentQuote?(pairingId: string, mindId: string, documentId: string | undefined): boolean;
   conversationFiles?: ConversationFilesTurnHooks;
   noteSearchScope?: NoteSearchScopeReader;
@@ -125,8 +126,7 @@ export function createNoteRequestSizing(deps: {
   ): void => {
     if (!quoteCheck) return;
     if (quoteCheck.kind === "unverifiable") {
-      refuseDocumentNotShared(pairing);
-      return;
+      throw new InvalidInputError({ key: "error.noteAsk.quoteUnverifiable" });
     }
     if (quoteCheck.kind === "document") {
       if (deps.allowDocumentQuote?.(pairing.id, targetMindId, quoteCheck.documentId) !== true) {
@@ -135,6 +135,9 @@ export function createNoteRequestSizing(deps: {
       return;
     }
     for (const sentence of quoteCheck.sentences) {
+      if (sentence.quote && deps.fixQuoteVerifiable?.(targetMindId, sentence) === false) {
+        throw new InvalidInputError({ key: "error.noteAsk.quoteUnverifiable" });
+      }
       if (deps.allowFixQuote?.(pairing.id, targetMindId, sentence) !== true) {
         refuseDocumentNotShared(pairing);
       }

@@ -24,13 +24,13 @@ import {
   createConversationFilesCleaner,
 } from "./conversationFilesCleaner";
 import { readConversationSourceDocs, readFolderByDocument } from "./conversationFilesGather";
+import { laidOutConversations } from "./conversationFilesLaidOut";
 import type { LiveMeetingTranscript } from "./conversationFilesMeeting";
 import type { ConversationFileFolderMeta } from "./conversationFilesPlan";
 import type { ConversationReachOptions } from "./conversationFilesReach";
 import {
   type ConversationFilesReachWatch,
   createConversationFilesReachWatch,
-  laidOutConversations,
   type ReachEvents,
   wireReachWatch,
 } from "./conversationFilesReachWatch";
@@ -40,6 +40,7 @@ import {
   type ConversationReachSnapshot,
   createConversationFilesSync,
 } from "./conversationFilesSync";
+import type { FilesWork } from "./conversationFilesWork";
 
 export {
   CLEAR_CONCURRENCY,
@@ -107,6 +108,10 @@ export function createCoreConversationFilesHooks(deps: {
   /** Copies taken away that a clear and its retry left; the pairing is unknown once it is gone. */
   onClearFailed?: (pairingId: string | undefined, error: unknown) => void;
   lifetime?: AbortSignal;
+  /** Aborted once the files start closing, before the core does (#1741). */
+  filesClosing?: AbortSignal;
+  /** The core's removals followed from their start, which a quit waits for (#1741). */
+  filesWork?: FilesWork;
 }):
   | (ConversationFilesTurnHooks & {
       forgetPlan(conversationId: string): void;
@@ -209,6 +214,7 @@ export function createCoreConversationFilesHooks(deps: {
             });
           }
         },
+        closing: deps.filesClosing ?? deps.lifetime,
         log: deps.adapters.log,
       }
     : null;
@@ -287,7 +293,7 @@ export function createCoreConversationFiles(
   const watch = conversationFiles?.reachWatch;
   if (watch) {
     wireReachWatch(watch, deps.events, deps.lifetime, () =>
-      laidOutConversations(deps.db, deps.adapters.conversationFilesStore),
+      laidOutConversations(deps.db, deps.adapters.conversationFilesStore, deps.lifetime),
     );
   }
   const conversationFilesClear = createConversationFilesCleaner(

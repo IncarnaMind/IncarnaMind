@@ -27,6 +27,7 @@ import { translate } from "../../src/shared/i18n";
 import { MAX_NOTE_ASK_CHARS } from "../../src/shared/noteAsk";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { createFixQuoteDocument, writeFixQuoteMarks } from "../helpers/fixQuoteMarks";
 
 const utf8 = new TextEncoder();
 
@@ -319,6 +320,8 @@ describe("Resending stored Fix/composed requests and oversized held/carried turn
       folderId = folder.id;
       const mind = await core.createMind({ title: "Audit Note", folderId });
       mindId = mind.id;
+      const document = await createFixQuoteDocument(core, folderId, sentences);
+      await writeFixQuoteMarks(core, mindId, document, sentences);
       await core.setAgentsEnabled(true);
       const { pairing } = await core.connectAgent({
         name: "Claude Code",
@@ -398,6 +401,7 @@ describe("Resending stored Fix/composed requests and oversized held/carried turn
       expect(heldFix.kind).toBe("sent");
 
       const mind2 = await core.createMind({ title: "Running Fix Note", folderId });
+      await writeFixQuoteMarks(core, mind2.id, document, sentences);
       runStarted = gate();
       const runningFix = await core.askInNote({
         mindId: mind2.id,
