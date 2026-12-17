@@ -206,4 +206,39 @@ describe("one line for one press of Write notes (#4319)", { timeout: 60_000 }, (
       [PRESS, "unsent", "signed-out"],
     ]);
   });
+
+  test.each([
+    ["as pressed", PRESS],
+    ["with its words edited", EDITED],
+  ])(
+    "a waiting press that goes by its link when it starts keeps its line, %s",
+    async (_how, words) => {
+      const own = program();
+      let finish = () => {};
+      own.state.running = new Promise((done) => {
+        finish = done;
+      });
+      const { core, ask, lines } = await stoppedMeeting(own);
+      expect(await ask("Add the owners to each point")).toMatchObject({ kind: "started" });
+      const waiting = await ask(PRESS, WRITE_NOTES);
+      if (waiting.kind !== "sent") throw new Error(`The press did not wait: ${waiting.kind}.`);
+      if (words !== PRESS) {
+        const edit = {
+          conversationId: waiting.conversationId,
+          turnId: waiting.turnId,
+          clientId: "w",
+        };
+        await core.editHeldInNote({ ...edit, edit: { kind: "open" } });
+        await core.editHeldInNote({ ...edit, edit: { kind: "save", words } });
+      }
+      own.state.fresh = false;
+      own.state.status = { kind: "unsupported" };
+      finish();
+      await vi.waitFor(async () => expect((await lines())[1]?.[1]).toBe("unsent"));
+      expect(await lines()).toEqual([
+        ["Add the owners to each point", "landed", null],
+        [words, "unsent", null],
+      ]);
+    },
+  );
 });
