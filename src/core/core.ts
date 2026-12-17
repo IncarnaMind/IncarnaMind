@@ -8153,14 +8153,7 @@ export function createCore(adapters: CoreAdapters): Core {
       throw error;
     }
   };
-  const hostedReach = createHostedReach({
-    agents,
-    minds,
-    checkTargets,
-    documents,
-    embedding,
-    consent,
-  });
+  const hosted = createHostedReach({ agents, minds, checkTargets, documents, embedding, consent });
   const onHostedReachChange = (listener: () => void) => {
     const off = (
       [
@@ -8217,18 +8210,18 @@ export function createCore(adapters: CoreAdapters): Core {
   const ownAiChecks = createOwnAiChecks({
     runner: adapters.ownAi,
     ...(adapters.requestTraces && { requestTraces: adapters.requestTraces }),
-    askable: hostedReach.checkAskable,
+    askable: hosted.checkAskable,
     checkGrant: agents.checkGrant,
     acquireShare: (mindId) => noteCheckShares.acquire(mindId),
     replyCheckGrant: agents.replyCheckGrant,
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
-    heldBack: hostedReach.checkHeldBack,
+    heldBack: hosted.checkHeldBack,
     mindReadOnly: (mindId) =>
       replyTurnIdOf(mindId) === null &&
       fileCheckIdOf(mindId) === null &&
       content.contentVersion(mindId) > CONTENT_SCHEMA_VERSION,
-    ...ownCheckCoreFeedback(events, checks, hostedReach.checkReach),
+    ...ownCheckCoreFeedback(events, checks, hosted.checkReach),
     ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
     onReachChange: onHostedReachChange,
     started: (event) => {
@@ -8420,7 +8413,7 @@ export function createCore(adapters: CoreAdapters): Core {
     draftTarget: (pairingId, mindId, front, version) =>
       agents.draftTarget(pairingId, mindId, front, version),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
-    heldBack: hostedReach.heldBack,
+    heldBack: hosted.heldBack,
     onReachChange: onHostedReachChange,
     turned: (turn) => events.emit("agents.noteTurn", turn),
     drafted: (draft) => events.emit("agents.noteDraft", draft),
@@ -9002,7 +8995,7 @@ export function createCore(adapters: CoreAdapters): Core {
       const wanted = parseSearchScope(scope);
       const ids = scopeDocuments(wanted) ?? undefined;
       const own = typeof checkOf === "string" && wanted === null && (await noModelForChecks());
-      return documents.searchableCount((own && hostedReach.searchedBy(checkOf, ids)) || ids);
+      return documents.searchableCount((own && hosted.searchedBy(checkOf, ids)) || ids);
     },
     stopConversationAnswer: async (input) => answers.stopInConversation(input),
     checkAnswerAgain: (input) => answers.checkAnswerAgain(input),
