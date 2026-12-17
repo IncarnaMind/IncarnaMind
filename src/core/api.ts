@@ -15225,10 +15225,14 @@ export interface CoreApi extends VersionsApi {
   /**
    * How many Documents a Search scope covers that can be searched now; for a
    * scope of none (null), every Document's. 0: the scope holds none (#748).
-   * `checkOf`: the Note or file whose Check this counts for, which searches only
-   * what the User's AI that runs it was given (#4292).
    */
-  countScopeDocuments(scope?: SearchScope | null, checkOf?: string): Promise<number>;
+  countScopeDocuments(scope?: SearchScope | null): Promise<number>;
+  /**
+   * For the Check of a Note or file with no Search scope of its own, run on the User's AI: that
+   * AI's name and how many Documents it may search, when fewer than every Document; else null
+   * (#4292).
+   */
+  checkReach(mindId: string): Promise<{ agent: string; documents: number } | null>;
   /** Stops an Answer of a conversation being written, keeping what it has, or the judgement of its sentences. */
   stopConversationAnswer(input: ConversationAnswerInput): Promise<void>;
   /**
@@ -17933,6 +17937,7 @@ const methods: Record<CoreApiMethod, true> = {
   askInConversation: true,
   regenerateConversationAnswer: true,
   countScopeDocuments: true,
+  checkReach: true,
   stopConversationAnswer: true,
   checkAnswerAgain: true,
   estimateAnswerCheck: true,

@@ -55,15 +55,15 @@ export function createHostedReach(deps: HostedReachDeps) {
     checkReach,
 
     /**
-     * Of these Documents (undefined: all), those the program a Check of `mindId` would run on may
-     * search; null when no program would run it.
+     * The program a Check of `mindId` would run on and how many Documents it may search, when that
+     * is fewer than every Document; null otherwise.
      */
-    searchedBy(mindId: string, documentIds?: readonly string[]): string[] | null {
+    reachOf(mindId: string): { agent: string; documents: number } | null {
       const pairing = checkable(mindId)[0];
       if (!pairing) return null;
-      const reach = checkReach(pairing.id, mindId);
-      if (documentIds === undefined) return [...reach];
-      return documentIds.filter((id) => reach.has(id));
+      const every = deps.documents.searchableBySize(undefined).length;
+      const documents = checkReach(pairing.id, mindId).size;
+      return documents < every ? { agent: pairing.name, documents } : null;
     },
   };
 }

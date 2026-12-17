@@ -239,9 +239,9 @@ describe("a Check pressed on a Note in no Folder (#4292)", () => {
       await env.core.updateAgent(env.pairing.id, { folderIds: [env.harbor.id] });
       const mindId = await env.noteIn(null, "Unfiled plan");
       expect(await env.core.countScopeDocuments(null)).toBe(2);
-      expect(await env.core.countScopeDocuments(null, mindId)).toBe(1);
+      expect(await env.core.checkReach(mindId)).toEqual({ agent: env.pairing.name, documents: 1 });
       await env.core.updateAgent(env.pairing.id, { folderIds: ["all"] });
-      expect(await env.core.countScopeDocuments(null, mindId)).toBe(2);
+      expect(await env.core.checkReach(mindId)).toBeNull();
     } finally {
       await env.core.close();
     }

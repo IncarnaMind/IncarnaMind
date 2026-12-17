@@ -73,7 +73,10 @@ const bridge = {
     offeredModes: [],
   }),
   listTagDocuments: async () => [],
+  countScopeDocuments: async () => 3,
+  checkReach: async (): Promise<{ agent: string; documents: number } | null> => checkReach,
 };
+let checkReach: { agent: string; documents: number } | null = null;
 
 const methods = new Proxy(bridge, {
   get: (each, name) =>
@@ -1689,6 +1692,49 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
     expect(await lineFor(["doc-a", "doc-gone"])).toBe("“BetaSpec.txt” wasn’t read");
     expect(await lineFor(["doc-a"])).toBe("“BetaSpec.txt” and 1 more weren’t read");
   });
+
+  // protects=with no Search scope of its own, a Note checked on an AI that reaches fewer than every Document says so on the Checks card before and after (#4292); fails_when=the card reads "against your 1 Document" or "against all Documents" for that AI
+  for (const language of ["en", "zh-CN"] as const) {
+    it(`says on the Checks card which Documents the AI can read in ${language} (#4292)`, async () => {
+      seedStore({ language, withWall: false });
+      const { CheckCardHead } = await import("../../src/renderer/src/editor/CheckCardHead");
+      const zh = language === "zh-CN";
+      const line = async (stage: Record<string, unknown>) => {
+        await mountBoxWith(
+          createElement(CheckCardHead, {
+            stage: stage as never,
+            doc: new Y.Doc(),
+            mindId: "mind-top",
+            onNext: () => undefined,
+          }),
+        );
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        return host?.querySelector('[data-testid="check-card-line"]')?.textContent ?? "";
+      };
+      const before = { kind: "not-checked", sentences: 1, inRow: false };
+      const clean = { kind: "clean", at: null, sentences: 1 };
+      checkReach = { agent: "Claude Code", documents: 1 };
+      expect(await line(before)).toContain(
+        zh ? "对照 Claude Code 可读取的 1 个文档" : "against the 1 Document Claude Code can read",
+      );
+      expect(await line(clean)).toContain(
+        zh
+          ? "已对照 Claude Code 可读取的文档核对 1 句。"
+          : "1 sentence checked against the Documents Claude Code can read.",
+      );
+      checkReach = { agent: "Claude Code", documents: 2 };
+      expect(await line(before)).toContain(
+        zh ? "对照 Claude Code 可读取的 2 个文档" : "against the 2 Documents Claude Code can read",
+      );
+      checkReach = null;
+      expect(await line(before)).toContain(zh ? "对照全部 3 个文档" : "against all 3 Documents");
+      expect(await line(clean)).toContain(
+        zh ? "已对照全部文档核对 1 句。" : "1 sentence checked against all Documents.",
+      );
+    });
+  }
 
   // protects=useNoteAskUnderFit disconnects both ResizeObserver and MutationObserver when NoteAskInput unmounts; fails_when=unmount cleanup skips disconnecting either observer
   it("disconnects ResizeObserver and MutationObserver when NoteAskInput unmounts", async () => {

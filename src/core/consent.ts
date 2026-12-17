@@ -93,6 +93,9 @@ const isDataKind = (value: unknown): value is DataKind => dataKinds.some((kind) 
 const isDataFlowId = (value: unknown): value is DataFlowId =>
   dataFlowIds.some((id) => id === value);
 
+const REVOKED = `SELECT 1 AS found FROM data_flow_consents
+  WHERE flow = ? AND service_id = ? AND deleted_at IS NOT NULL LIMIT 1`;
+
 export function createConsent(
   db: Database,
   events: ReturnType<typeof createEventHub>,
@@ -143,11 +146,7 @@ export function createConsent(
 
   /** Whether a decision on the flow to the service was taken back (`revoke`). */
   const revoked = (flowId: DataFlowId, serviceId: string) =>
-    db.get(
-      `SELECT 1 AS found FROM data_flow_consents
-       WHERE flow = ? AND service_id = ? AND deleted_at IS NOT NULL LIMIT 1`,
-      [flowId, serviceId],
-    ) !== undefined;
+    db.get(REVOKED, [flowId, serviceId]) !== undefined;
 
   /** The User's decision on a flow, and what it sends that they haven't accepted. */
   const statusOf = (flow: DataFlow) => {
@@ -310,6 +309,10 @@ export function createConsent(
         const flow = flowFor(definition.id, service);
         const { consent, decidedAt, chosen, missing } = statusOf(flow);
         const grown = consent === "not-asked" && decidedAt !== null && missing.length > 0;
+        // Only a program's paused line says the User turned it off in Privacy (#4292); saving a
+        // provider again also forgets its other flows, which the User didn't take back.
+        const takenBack =
+          definition.id === "hosted-agents" && decidedAt === null && revoked(flow.id, service.id);
         return {
           flow,
           consent,
@@ -317,7 +320,7 @@ export function createConsent(
           chosen,
           ...(definition.byDefault?.(service.id) && { byDefault: true as const }),
           ...(grown && { added: [...missing] }),
-          ...(decidedAt === null && revoked(flow.id, service.id) && { takenBack: true as const }),
+          ...(takenBack && { takenBack: true as const }),
         };
       });
       result.push({ id: definition.id, sends: [...definition.sends], services });
