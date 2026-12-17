@@ -6,6 +6,7 @@ import type {
   RecordAiUseInput,
 } from "../../api";
 import type { CheckVerdictEntry } from "../../ownAiUsage";
+import { checkingMark } from "./checkingMark";
 
 export interface OutsidePendingMarkInput {
   id: string;
@@ -21,30 +22,19 @@ export interface OutsidePendingMarkInput {
 /** Builds a pending outside-agent `ClaimCheckAttributes` mark carrying program name and optional model (#4303). */
 export function outsidePendingMark(input: OutsidePendingMarkInput): ClaimCheckAttributes {
   const cleanModel = input.modelId?.trim() || null;
-  return {
+  return checkingMark({
     id: input.id,
     request: input.request,
     action: "check-against-documents",
-    state: "checking",
-    reason: null,
-    detail: null,
     providerId: null,
     modelId: cleanModel,
     agent: input.agent,
     text: input.text,
-    evidence: null,
-    says: null,
-    unsupported: null,
-    calculation: null,
-    citedCaseUnchecked: false,
-    citedCaseFound: false,
     scope: input.scope,
-    versions: [],
-    excluded: [],
     checkedAt: input.checkedAt,
     outside: true,
     ...(input.judgedWith && { judgedWith: input.judgedWith }),
-  };
+  });
 }
 
 /** Records `ai_use` rows for sentence checks landed by the User's own AI (#4303). */

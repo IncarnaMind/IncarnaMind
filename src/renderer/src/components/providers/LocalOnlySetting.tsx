@@ -5,6 +5,7 @@ import { localModeChosen } from "../../localMode";
 import { useSettingsTarget } from "../../settingsTarget";
 import { useAppStore } from "../../store";
 import { DetailsLine } from "../DetailsLine";
+import { Switch } from "../Switch";
 import { SettingsRow } from "../settings/SettingsGroup";
 import { UndoLineAt } from "../UndoLine";
 import { noticeClass } from "../ui";
@@ -63,18 +64,14 @@ export function LocalOnlyRow() {
         </>
       }
       control={
-        <input
+        <Switch
           ref={field}
           id={id}
-          type="checkbox"
-          role="switch"
-          data-testid="local-only"
-          aria-describedby={`${id}-description`}
+          testId="local-only"
+          describedBy={`${id}-description`}
           checked={localOnly}
-          aria-checked={localOnly}
-          aria-busy={busy}
-          onChange={(event) => void change(event.target.checked)}
-          className="switch"
+          busy={busy}
+          onChange={(checked) => void change(checked)}
         />
       }
     >
