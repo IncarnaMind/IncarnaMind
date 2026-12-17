@@ -1,7 +1,17 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { chmod, copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import {
+  chmod,
+  copyFile,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  rename,
+  writeFile,
+} from "node:fs/promises";
+import { basename, join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge, Document } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
@@ -104,6 +114,11 @@ async function writeFolder(folder: string) {
   await chmod(readOnly, 0o444);
   const locked = join(folder, "Open in another program.md");
   await writeFile(locked, `# Locked\n\n${sentence(405)}\n`);
+  await writeFile(join(folder, "Tide 🌊 notes.md"), `# Tide\n\n${sentence(406)}\n`);
+  await writeFile(join(folder, "Berth 9 – summary.md"), `# Summary\n\n${sentence(407)}\n`);
+  await writeFile(join(folder, "UPPER CASE.PDF"), buildPdf([{ lines: ["Upper", sentence(408)] }]));
+  await writeFile(join(folder, "Empty.md"), "");
+  await writeFile(join(folder, "Broken.docx"), "not a Word file at all");
   return { deep, chinese, locked, longest: join(deep, "Deep reading with a long path.md") };
 }
 
@@ -112,6 +127,39 @@ function holdOpen(path: string): ChildProcess | null {
   if (process.platform !== "win32") return null;
   const script = `$f=[System.IO.File]::Open('${path.replace(/'/g, "''")}','Open','ReadWrite','None'); Start-Sleep -Seconds 900`;
   return spawn("powershell.exe", ["-NoProfile", "-Command", script], { stdio: "ignore" });
+}
+
+/** Waits until `path` can't be opened, and says how the folder walk's `lstat` sees it. */
+async function heldState(path: string) {
+  const started = performance.now();
+  let openCode = "opened";
+  while (performance.now() - started < 20_000) {
+    try {
+      const handle = await open(path, "r");
+      await handle.close();
+    } catch (error) {
+      openCode = (error as NodeJS.ErrnoException).code ?? String(error);
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  let lstatCode = "ok";
+  try {
+    await lstat(path);
+  } catch (error) {
+    lstatCode = (error as NodeJS.ErrnoException).code ?? String(error);
+  }
+  return { ms: Math.round(performance.now() - started), openCode, lstatCode };
+}
+
+async function filesOnDisk(folder: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const entry of await readdir(folder, { withFileTypes: true })) {
+    const path = join(folder, entry.name);
+    if (entry.isDirectory()) found.push(...(await filesOnDisk(path)));
+    else found.push(path);
+  }
+  return found;
 }
 
 const documentsOf = (window: Page) =>
@@ -172,6 +220,9 @@ for (const language of ["en", "zh-CN"] as const) {
     const { deep, chinese, locked, longest } = await writeFolder(folder);
     console.log(`STEP ${JSON.stringify({ name: "longest path", detail: longest.length })}`);
     holder = holdOpen(locked);
+    if (holder) step("held open", performance.now(), await heldState(locked));
+    const onDisk = await filesOnDisk(folder);
+    console.log(`STEP ${JSON.stringify({ name: "files on disk", detail: onDisk.length })}`);
     const messages: string[] = [];
 
     let started = performance.now();
@@ -209,6 +260,9 @@ for (const language of ["en", "zh-CN"] as const) {
         SETTLED.map((status) => [status, read.filter((each) => each.status === status).length]),
       ),
       notReady: read.filter((each) => each.status !== "ready"),
+      noDocument: onDisk
+        .map((path) => basename(path))
+        .filter((name) => !read.some((each) => each.path && basename(each.path) === name)),
     });
     await window.screenshot({ path: test.info().outputPath(`library-${language}.png`) });
 
@@ -222,6 +276,31 @@ for (const language of ["en", "zh-CN"] as const) {
       return hits;
     });
     step("search", started, found);
+    holder?.kill();
+    holder = null;
+    const lockedLater = join(folder, "Notes 3.md");
+    holder = holdOpen(lockedLater);
+    if (holder) {
+      started = performance.now();
+      const held = await heldState(lockedLater);
+      await new Promise((resolve) => setTimeout(resolve, 15_000));
+      const whileRunning = (await documentsOf(window)).filter((each) => each.name === "Notes 3");
+      const lockedFirst = (await documentsOf(window)).filter((each) =>
+        each.name.startsWith("Open in another program"),
+      );
+      await app.close();
+      ({ app, window } = await launchApp(dataDir));
+      listen(window, app, messages);
+      await settle(window, 50, 300_000);
+      await new Promise((resolve) => setTimeout(resolve, 10_000));
+      const afterRestart = (await documentsOf(window)).filter((each) => each.name === "Notes 3");
+      step("read file held open by another program", started, {
+        held,
+        whileRunning,
+        afterRestart,
+        lockedFirstAfterRelease: lockedFirst,
+      });
+    }
     await app.close();
     holder?.kill();
     holder = null;
