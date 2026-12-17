@@ -23,7 +23,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import { ALL_SHARED_ID, type CoreBridge } from "../../src/core/api";
-import { openAll, openFromAll } from "../all";
+import { openAll } from "../all";
 import {
   addDocuments,
   coreOf,
@@ -155,7 +155,8 @@ const documents = (window: Page) =>
   >;
 
 const idOf = async (window: Page, name: string) => {
-  const found = (await documents(window)).find((each) => each.name === name);
+  const bare = name.replace(/\.[^.]+$/, "");
+  const found = (await documents(window)).find((each) => each.name === name || each.name === bare);
   if (!found) throw new Error(`No Document named ${name}.`);
   return found.id;
 };
@@ -197,7 +198,7 @@ async function outsideWriter(window: Page) {
     };
     return {
       ok: !result.isError,
-      value: result.structuredContent as T,
+      value: (result.structuredContent ?? parsed(result.content?.[0]?.text)) as T,
       text: result.content?.[0]?.text ?? "",
     };
   };
@@ -222,6 +223,40 @@ async function handles(
     if (handle) found.push(handle);
   }
   return found;
+}
+
+const parsed = (text: string | undefined): unknown => {
+  try {
+    return text ? JSON.parse(text) : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/** Sends a request from the box of the Note in front, as a person types it. */
+async function sendInNote(window: Page, words: string): Promise<void> {
+  const input = window
+    .locator('[data-testid="tab-group"][data-focused]')
+    .getByTestId("note-ask-input");
+  await pointAndClick(window, input);
+  await input.fill(words);
+  await window.keyboard.press("Enter");
+}
+
+/** Opens a Note by its name from the search, as a person does in a Library too long to scroll. */
+async function openNote(window: Page, name: string): Promise<void> {
+  const mindId = await core(
+    window,
+    async (bridge, wanted) =>
+      (await bridge.listMinds()).find((each) => each.title === wanted)?.id ?? "",
+    name,
+  );
+  await pointAndClick(window, window.getByTestId("sidebar-search"));
+  await expect(window.getByTestId("palette-search")).toBeFocused();
+  await window.keyboard.type(name);
+  const item = window.getByTestId("palette").locator(`[data-key="note:${mindId}"]`);
+  await pointAndClick(window, item);
+  await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
 
 const DRAFT_PARAGRAPH = (n: number, handle: string) =>
@@ -383,12 +418,14 @@ async function runDay(conversationFiles: boolean): Promise<void> {
             }
           }
         })();
-        const second = frontMind(window).getByTestId("mind-editor").locator(":scope > p").nth(1);
+        const second = frontMind(window)
+          .getByTestId("mind-editor")
+          .locator(":scope > p", { hasText: own[1] ?? "" });
         await pointAndClick(window, second);
         await window.keyboard.press("End");
         const words = " Typed while the draft came in.";
         await window.keyboard.type(words, { delay: 25 });
-        typed.push(`${own[1]}${words}`);
+        typed.push(words.trim());
         await expect
           .poll(async () => (await readSavedNoteFingerprint(window, reportId)).blocks.length, {
             timeout: 120_000,
@@ -397,7 +434,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
         const last = frontMind(window).getByTestId("mind-editor").locator(":scope > p").last();
         await pointAndClick(window, last);
         await window.keyboard.press("End");
-        const inBlock = " Person's words in the Block being written.";
+        const inBlock = " Words typed in the Block being written.";
         await window.keyboard.type(inBlock, { delay: 25 });
         const cdp = await window.context().newCDPSession(window);
         await cdp.send("Input.imeSetComposition", {
@@ -450,7 +487,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
         for (let i = 0; i < 4; i += 1) await window.keyboard.press("ControlOrMeta+z");
         const undone = (await readSavedNoteFingerprint(window, reportId)).fullText;
         await closeTab(window, reportId);
-        await openFromAll(window, "Day report");
+        await openNote(window, "Day report");
         await pointAndClick(
           window,
           frontMind(window).getByTestId("mind-editor").locator(":scope > p").first(),
@@ -486,7 +523,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       });
       await addDocuments(window, [files.latePdf]);
       const lateId = await idOf(window, LATE_PDF_NAME);
-      await openFromAll(window, "Day report");
+      await openNote(window, "Day report");
       const check = window.getByTestId("note-check");
       await pointAndClick(window, check);
       await expect(check).toHaveAttribute("data-state", "checking", { timeout: 30_000 });
@@ -584,10 +621,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
           id,
         );
         await writeFile(join(day.scenarios, `step.${name.replace(" ", "")}`), "0");
-        const input = window.locator('[data-testid="note-ask-input"]:visible').first();
-        await pointAndClick(window, input);
-        await window.keyboard.type(`Write the ${name} line.`);
-        await window.keyboard.press("Enter");
+        await sendInNote(window, `Write the ${name} line.`);
       }
       const [a, b] = ids as [string, string];
       for (const key of ["AskA", "AskB"]) {
@@ -608,7 +642,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
         .toContain("MARK-AskA");
       expect.soft((await readSavedNoteFingerprint(window, a)).fullText).not.toContain("MARK-AskB");
       expect.soft((await readSavedNoteFingerprint(window, b)).fullText).not.toContain("MARK-AskA");
-      await openFromAll(window, "Ask A");
+      await openNote(window, "Ask A");
       const status = await tabOf(window, a).getAttribute("data-status");
       await expect.soft(frontMind(window).getByTestId("mind-editor")).toContainText("MARK-AskA");
       return {
@@ -622,7 +656,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       const out = join(day.output, "exports");
       mkdirSync(out, { recursive: true });
       await useOutputLocation(window, out);
-      await openFromAll(window, "Ask B");
+      await openNote(window, "Ask B");
       await enterContent(window);
       await window.keyboard.press("ControlOrMeta+End");
       await window.keyboard.press("Enter");
@@ -683,10 +717,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       const quitId = await frontId(window);
       await writeOwnAiScenario(day.scenarios, { mode: "gate-mid-write", key: "quit" }, quitId);
       await writeFile(join(day.scenarios, "step.quit"), "0");
-      const input = window.locator('[data-testid="note-ask-input"]:visible').first();
-      await pointAndClick(window, input);
-      await window.keyboard.type("Draft two paragraphs about the quay.");
-      await window.keyboard.press("Enter");
+      await sendInNote(window, "Draft two paragraphs about the quay.");
       await expect
         .poll(() => readFile(join(day.scenarios, "stage.quit"), "utf8").catch(() => ""), {
           timeout: 30_000,
@@ -717,7 +748,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       expect
         .soft(outcome, "the cut request isn't left running")
         .not.toMatch(/running|writing|sending/);
-      await openFromAll(window, "Quit midway");
+      await openNote(window, "Quit midway");
       await writeOwnAiScenario(
         day.scenarios,
         {
@@ -780,14 +811,14 @@ function readLog(dataDir: string) {
   const count = (level: string) => {
     const by = new Map<string, number>();
     for (const line of lines) {
-      const [, found, event] = line.split(" ");
+      const [, found, event] = line.match(/^\S+\s+(\S+)\s+(\S+)/) ?? [];
       if (found === level && event) by.set(event, (by.get(event) ?? 0) + 1);
     }
     return Object.fromEntries([...by].sort((x, y) => y[1] - x[1]));
   };
   const events = new Map<string, number>();
   for (const line of lines) {
-    const event = line.split(" ")[2];
+    const event = line.match(/^\S+\s+\S+\s+(\S+)/)?.[1];
     if (event) events.set(event, (events.get(event) ?? 0) + 1);
   }
   return {
