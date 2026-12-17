@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { CoreBridge, Document } from "../src/core/api";
@@ -16,17 +16,14 @@ import {
 /**
  * A workbook read with its hidden sheets says so after a restart, and turns them off (#2338): its
  * menu's row is ticked and turns them off with Undo, its details say it in one line, and the
- * viewer's tabs say which sheets the workbook hides. English and Chinese, 1440 and 900 wide. Set
- * INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
+ * viewer's tabs say which sheets the workbook hides. English and Chinese, 1440 and 900 wide, with
+ * a still of each.
  */
-const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 async function screenshot(window: Page, name: string): Promise<void> {
-  if (!SCREENSHOTS) return;
-  await mkdir(SCREENSHOTS, { recursive: true });
   await window.waitForFunction(() =>
     document.getAnimations().every((animation) => animation.playState !== "running"),
   );
-  await window.screenshot({ path: join(SCREENSHOTS, `${name}.png`) });
+  await window.screenshot({ path: test.info().outputPath(`${name}.png`) });
 }
 
 const WORDS = {
