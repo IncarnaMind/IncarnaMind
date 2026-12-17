@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { buildPdf, type PdfPage } from "../tests/helpers/pdf";
-import { documentsInAll, openAll } from "./all";
+import { documentsInAll, openAll, showAllAs } from "./all";
 import {
   checkNote,
   createDataFolder,
@@ -113,7 +113,26 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(row.getByTestId("document-status").locator('[aria-hidden="true"]')).toHaveText(
         words.row,
       );
+      // The status has the card's line to itself while the pages are read.
+      await expect(row.getByTestId("all-meta")).toHaveCount(0);
       await still(window, `row-${language}`);
+      // The list has room for the kind, the date and the status, whole, at 900 px.
+      await setWindowSize(app, window, 900, 760);
+      await showAllAs(window, "list");
+      const listed = documentsInAll(window).filter({ hasText: "Harbour plan" });
+      await expect(
+        listed.getByTestId("document-status").locator('[aria-hidden="true"]'),
+      ).toHaveText(words.row);
+      const cut = await listed.evaluate((item) =>
+        [...item.querySelectorAll<HTMLElement>("*")]
+          .filter((each) => each.childElementCount === 0 && each.textContent?.trim())
+          .filter((each) => each.scrollWidth > each.clientWidth + 1)
+          .map((each) => each.textContent),
+      );
+      expect(cut).toEqual([]);
+      await still(window, `list-900-${language}`);
+      await showAllAs(window, "grid");
+      await setWindowSize(app, window, 1440, 900);
 
       await row.locator("[data-row-main]").focus();
       await window.keyboard.press("ControlOrMeta+i");
