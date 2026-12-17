@@ -18,7 +18,6 @@ import { errorCode } from "./conversationFilesIo";
 import { throwIfSkipped, throwWithLeftBehind } from "./conversationFilesLeft";
 import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
 import type { ClearOneDeps } from "./conversationFilesStoreOptions";
-import { noticeFolderPath } from "./conversationFilesVerify";
 import { CONVERSATION_KEY, conversationOfFolder } from "./conversationsFolder";
 
 export interface RootSweepDeps {
@@ -225,7 +224,7 @@ async function clearRootConversations(
       const found = persisted.find((each) => each.entry.folder === child);
       if (found) {
         if (!(await canSafelyClearDir(child, root))) {
-          throw new UnverifiedConversationFolderError(await noticeFolderPath(child));
+          throw new UnverifiedConversationFolderError(child);
         }
         await deleteKey(found.key);
       }
@@ -238,7 +237,7 @@ async function clearRootConversations(
       });
       if (outcome === "skipped") {
         if (found) await restoreKey?.(found.key, found.entry).catch(() => undefined);
-        throw new UnverifiedConversationFolderError(await noticeFolderPath(child));
+        throw new UnverifiedConversationFolderError(child);
       }
     },
   );
@@ -294,7 +293,7 @@ export async function clearAllConversationFolders(
     );
   }
   if (errors.length === 0) await deps.state.clear();
-  await throwWithLeftBehind(errors, left);
+  throwWithLeftBehind(errors, left);
 }
 
 /**
