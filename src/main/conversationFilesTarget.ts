@@ -34,7 +34,9 @@ export async function targetOfFolder(
       : recordedMatches
         ? recorded.libraryDir
         : await chooseLibraryDir(folder, null);
+  if (stopped()) return null;
   const realConversationDir = verified ?? (await realpath(folder).catch(() => folder));
+  if (stopped()) return null;
   return {
     libraryDir,
     conversationDir: folder,

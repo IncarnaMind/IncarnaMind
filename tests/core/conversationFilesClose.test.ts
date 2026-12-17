@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Logger } from "../../src/core/adapters";
@@ -9,6 +9,9 @@ import type {
 } from "../../src/core/agents/conversationFilesAdapter";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
+import { createConversationFilesState } from "../../src/main/conversationFilesState";
+import { targetOfFolder } from "../../src/main/conversationFilesTarget";
+import { CONVERSATION_KEY } from "../../src/main/conversationsFolder";
 import { createTempDataFolder, startCore } from "../helpers/core";
 
 const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
@@ -465,5 +468,71 @@ describe("removing conversation files when the app quits (#1741)", () => {
     held.open();
     // Gone at the next start, the folder these were working on is no longer there for them.
     await Promise.allSettled([removing]);
+  });
+});
+
+describe("the start sweep and a folder named as no conversation is (#1741)", () => {
+  for (const localOnly of [false, true]) {
+    for (const switchOn of [false, true]) {
+      it(`removes our copies from "conversation-1 (moved)" and keeps one not ours (Local mode ${localOnly ? "on" : "off"}, switch ${switchOn ? "on" : "off"})`, async () => {
+        const files = await conversationsRoot();
+        await laidOut(files, ["conversation-1"]);
+        const moved = join(files.root, "conversation-1 (moved)");
+        await rename(join(files.root, "conversation-1"), moved);
+        await rm(files.stateFile);
+        const notOurs = join(files.root, "conversation-2 (moved)");
+        await mkdir(notOurs);
+        await writeFile(join(notOurs, "Notes.txt"), "Mine.");
+        const dataFolder = await createTempDataFolder();
+        if (localOnly) {
+          const before = startCore(dataFolder);
+          await before.setLocalOnly(true);
+          before.close();
+        }
+        // As the program runner does, which has no folder for a name that is no conversation key.
+        const store = createConversationFilesStore({
+          folderOf: (key) => {
+            if (!CONVERSATION_KEY.test(key)) throw new Error("Not a conversation key.");
+            return files.folderOf(key);
+          },
+          conversationsRoot: () => files.root,
+          stateFile: files.stateFile,
+        });
+        const core = startCore(dataFolder, {
+          conversationFiles: switchOn,
+          conversationFilesStore: store,
+        });
+        try {
+          const left = () => (existsSync(moved) ? readdirSync(moved, { recursive: true }) : []);
+          await expect.poll(left, { timeout: 5_000 }).toEqual([]);
+          expect(readFileSync(join(notOurs, "Notes.txt"), "utf8")).toBe("Mine.");
+        } finally {
+          await core.closingFiles();
+          core.close();
+        }
+      });
+    }
+  }
+});
+
+describe("a conversation's folder looked up as the store closes (#1741)", () => {
+  it("gives no folder once closed, after any of the lookup's steps", async () => {
+    const files = await conversationsRoot();
+    const folder = await files.folderOf("conversation-1");
+    const state = createConversationFilesState(files.stateFile);
+    let looked = 0;
+    const steps = async (closedAfter: number) => {
+      looked = 0;
+      return targetOfFolder("conversation-1", folder, files.root, state, () => {
+        looked += 1;
+        return looked > closedAfter;
+      });
+    };
+    expect(await steps(Number.POSITIVE_INFINITY)).not.toBeNull();
+    const all = looked;
+    for (let closedAfter = 0; closedAfter < all; closedAfter++) {
+      expect(await steps(closedAfter)).toBeNull();
+    }
+    expect(all).toBe(5);
   });
 });

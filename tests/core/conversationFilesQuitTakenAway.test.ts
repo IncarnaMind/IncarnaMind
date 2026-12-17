@@ -47,7 +47,7 @@ async function setUp() {
   if (start.kind !== "started") throw new Error(`Not started: ${start.kind}`);
   await turnEnd(world, start);
   await expect.poll(() => traces(world)).not.toEqual([]);
-  return { world, harbour, alpha };
+  return { world, harbour, alpha, pairingId };
 }
 
 describe("copies taken away just before the quit (#1741)", () => {
@@ -75,6 +75,42 @@ describe("copies taken away just before the quit (#1741)", () => {
 });
 
 describe("what the quit's limit cuts short (#1741)", () => {
+  it("marks every idle conversation a deleted Document's removal is waiting for", async () => {
+    const { world, harbour, alpha, pairingId } = await setUp();
+    try {
+      for (const title of ["Brief 2", "Brief 3", "Brief 4"]) {
+        const mind = await world.core.createMind({ title, folderId: alpha.id });
+        const start = await world.core.askInNote({ mindId: mind.id, pairingId, words: "Go." });
+        if (start.kind !== "started") throw new Error(`Not started: ${start.kind}`);
+        await turnEnd(world, start);
+      }
+      expect(new Set(world.seen.map((each) => each.conversationKey)).size).toBe(4);
+      world.faults.holdNextSync = true;
+      const fifth = await world.core.createMind({ title: "Brief 5", folderId: alpha.id });
+      await world.core.askInNote({ mindId: fifth.id, pairingId, words: "Go." });
+      await expect.poll(() => world.syncHeld()).toBe(true);
+      world.faults.holdRemoves = true;
+
+      await world.core.deleteDocument(harbour.id);
+      void world.core.closingFiles();
+      await world.core.markFilesUnfinished();
+      world.core.close();
+
+      const next = createConversationFilesStore({
+        folderOf: async (key) => join(world.conversationsDir, key),
+        conversationsRoot: () => world.conversationsDir,
+        stateFile: world.stateFile,
+      });
+      await next.evict?.({ nowMs: Date.now(), idleMs: 24 * 60 * 60 * 1000 });
+      expect(await traces(world)).toEqual([]);
+    } finally {
+      world.faults.holdRemoves = false;
+      world.releaseRemoves();
+      world.releaseSync();
+      await world.close();
+    }
+  });
+
   it("marks every conversation for a removal of all the core started, saved state or not", async () => {
     const root = await createTempDataFolder();
     const stateFile = join(root, "conversation-files-dirs.json");

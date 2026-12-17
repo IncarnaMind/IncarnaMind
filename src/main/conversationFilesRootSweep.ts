@@ -18,6 +18,7 @@ import { errorCode } from "./conversationFilesIo";
 import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
 import type { ClearOneDeps } from "./conversationFilesStoreOptions";
 import { noticeFolderPath } from "./conversationFilesVerify";
+import { CONVERSATION_KEY } from "./conversationsFolder";
 
 export interface RootSweepDeps {
   readonly state: ConversationFilesState;
@@ -82,6 +83,9 @@ async function keyForChildFolder(
   for (const [key, folder] of deps.knownFolders.entries()) {
     if (await folderMatches(folder, child, realChild)) return key;
   }
+  // A name that is no conversation key, such as "<key> (moved)", is no conversation's: the
+  // manifest alone decides whether the folder is ours.
+  if (!CONVERSATION_KEY.test(entryName)) return null;
   const byName = await deps.folderOf(entryName);
   if (byName && (await folderMatches(byName, child, realChild))) return entryName;
   return null;

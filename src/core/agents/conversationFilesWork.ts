@@ -8,21 +8,27 @@ export const EVERY_CONVERSATION = "*";
  * by the conversation it is for, `EVERY_CONVERSATION` for all of them.
  */
 export function createFilesWork() {
-  const running = new Map<Promise<unknown>, string>();
+  // One record per call: one promise can be the work of several conversations, such as a lane's
+  // pass for each conversation it runs for (#1741).
+  const running = new Set<{ started: Promise<unknown>; conversation: string }>();
   return {
     track<T>(started: Promise<T>, conversation = ""): Promise<T> {
-      running.set(started, conversation);
-      const settled = () => running.delete(started);
+      const record = { started, conversation };
+      running.add(record);
+      const settled = () => running.delete(record);
       started.then(settled, settled);
       return started;
     },
     /** Settles once nothing runs, what starts meanwhile too; null when nothing runs now. */
     settled(): Promise<void> | null {
-      return settledAll([() => (running.size > 0 ? Promise.allSettled(running.keys()) : null)]);
+      return settledAll([
+        () =>
+          running.size > 0 ? Promise.allSettled([...running].map((each) => each.started)) : null,
+      ]);
     },
     /** The conversations whose work is still running. */
     unfinished(): ReadonlySet<string> {
-      return new Set([...running.values()].filter((each) => each !== ""));
+      return new Set([...running].map((each) => each.conversation).filter((each) => each !== ""));
     },
   };
 }
