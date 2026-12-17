@@ -1,7 +1,6 @@
-/** What a Reject of a Block the AI adds reads first (#4392). */
+/** What a Reject of a Block the AI adds reads before any decision (#4392). */
 import * as Y from "yjs";
 import {
-  GENERATED_MARK,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   type ProposalAttribute,
@@ -10,19 +9,6 @@ import {
 import { markValueOf } from "./markKeys";
 
 type Run = { insert: unknown; attributes?: Record<string, unknown> };
-
-/** Whether `node` holds words marked as the AI's. */
-export function holdsAiWords(node: Y.XmlElement): boolean {
-  for (const child of node.toArray()) {
-    if (child instanceof Y.XmlElement && holdsAiWords(child)) return true;
-    if (!(child instanceof Y.XmlText)) continue;
-    for (const run of child.toDelta() as Run[]) {
-      const words = typeof run.insert === "string" && run.insert.trim() !== "";
-      if (words && run.attributes?.[GENERATED_MARK] != null) return true;
-    }
-  }
-  return false;
-}
 
 /** The requests with a change waiting that takes something out: a Block, or words. */
 export function removingRequests(

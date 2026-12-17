@@ -400,8 +400,8 @@ describe.each<Decision>(["Reject item", "Reject all"])("%s of a list the AI writ
     expect(pendingProposals(blocks)).toEqual([]);
   });
 
-  it("takes a waiting list with none of its words marked as the AI's out whole", () => {
-    const { blocks, mine } = note("list", { id: "change-old", request: "req-old" });
+  it("takes a list a Word file's change adds out whole, none of its words marked as the AI's", () => {
+    const { blocks, mine } = note("list", WORD_CHANGE);
     clickIn(mine, "alpha bravo.", { end: true });
     pressEnter(mine);
     typeText(mine, "my item");

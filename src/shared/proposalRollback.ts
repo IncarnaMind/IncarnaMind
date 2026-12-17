@@ -9,8 +9,8 @@ import {
   PROPOSAL_ATTRIBUTE,
   type ProposalAttribute,
   type ProposalRef,
+  WORD_CHANGE_ID,
 } from "../core/api";
-import { holdsAiWords } from "./proposalListItems";
 import {
   collectStagedOrAiSpans,
   diffStateVectors,
@@ -60,6 +60,15 @@ const REJECTED: StagedClockRanges = new Map();
 
 const isTheAis = (item: Y.Item | null, ranges: StagedClockRanges) =>
   ranges === REJECTED || isStagedItem(item, ranges);
+
+/**
+ * Whether a Reject of what `ref` adds can keep the words the User typed in it, as one of words keeps
+ * them (`resolveProposalText`): not when it is written over the User's text, which it may copy, or
+ * comes from a Word file, which marks none of its words as the AI's.
+ */
+function keepsTyped(ref: ProposalRef, replacing: ReadonlySet<string>): boolean {
+  return !replacing.has(ref.request) && !ref.id.startsWith(WORD_CHANGE_ID);
+}
 
 function hasUserContent(node: Y.XmlElement | Y.XmlText, ranges: StagedClockRanges): boolean {
   if (node instanceof Y.XmlText) {
@@ -116,7 +125,7 @@ function keepCell(cell: Y.XmlElement): void {
  * Before a writing that added columns or rows to the User's table is rejected or rolled back: when
  * the User typed in any cell it added, every column it added there stays, empty but for their words,
  * so no row that stays loses a cell and the table keeps its shape however its cells are merged;
- * otherwise all it added goes, as it does on a Reject of a writing that takes something out. The
+ * otherwise all it added goes, as it does on a Reject that can't tell their words (`keepsTyped`). The
  * cells that stay go in `kept`; returns what the rest of the decision takes out of the table, which
  * those columns are not.
  */
@@ -134,24 +143,23 @@ export function keepTypedColumns(
     const ref = readAttribute(part.getAttribute(PROPOSAL_ATTRIBUTE));
     return ref?.kind === "insert" && wanted(ref) ? ref : null;
   };
-  const writings = new Map<string, { columns: Y.XmlElement[]; typed: boolean; ai: boolean }>();
+  const writings = new Map<string, { columns: Y.XmlElement[]; typed: boolean }>();
   for (const row of table.toArray()) {
     if (!(row instanceof Y.XmlElement)) continue;
     const newRow = added(row);
     for (const cell of row.toArray()) {
       if (!(cell instanceof Y.XmlElement)) continue;
       const ref = newRow ?? added(cell);
-      if (!ref) continue;
-      const writing = writings.get(ref.request) ?? { columns: [], typed: false, ai: !!ranges };
+      if (!ref || !(ranges || keepsTyped(ref, replacing))) continue;
+      const writing = writings.get(ref.request) ?? { columns: [], typed: false };
       if (!newRow) writing.columns.push(cell);
       writing.typed ||= hasUserContent(cell, ranges ?? REJECTED);
-      writing.ai ||= !replacing.has(ref.request) && holdsAiWords(cell);
       writings.set(ref.request, writing);
     }
   }
   const staying = new Set<string>();
-  for (const [request, { columns, typed, ai }] of writings) {
-    if (!typed || !ai) continue;
+  for (const [request, { columns, typed }] of writings) {
+    if (!typed) continue;
     staying.add(request);
     for (const cell of columns) kept.add(cell);
   }
@@ -250,11 +258,9 @@ export function removeRejectedElement(opts: {
   const { parent, index, child, blocks, attribute, staged, narrowed, items } = opts;
   let kept = false;
   if (opts.outcome === "reject" && attribute.kind === "insert") {
-    const replaces =
-      opts.replacing.has(attribute.request) || opts.revisedIds(attribute.request).size > 0;
-    // Written over the User's text, it may hold copies of their words; with no words marked as the
-    // AI's (a Word file's change, or a Note from before the mark), theirs can't be told: both go whole.
-    const ranges = staged ?? (!replaces && holdsAiWords(child) ? REJECTED : undefined);
+    const keeps =
+      keepsTyped(attribute, opts.replacing) && opts.revisedIds(attribute.request).size === 0;
+    const ranges = staged ?? (keeps ? REJECTED : undefined);
     if (ranges)
       kept = pruneStagedElement(child, ranges, opts.wanted, opts.readRef, narrowed, items);
     if (opts.kept.has(child)) {
