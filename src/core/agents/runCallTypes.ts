@@ -6,7 +6,41 @@ import type {
   NoteReadBatch,
 } from "../api";
 import type { CheckReportUsage } from "../ownAiUsage";
+import type { NotePartRead } from "./noteStep";
 import type { RunCallDeclaredScope, RunCallRead } from "./readCoverage";
+
+/**
+ * Where a `read_passages` call goes on from, and where it starts again if delivery is cut (#3948):
+ * a part read starts again from its part (#4132).
+ */
+export interface ReadCursor {
+  next?: string;
+  restart?: string;
+  replay?: NotePartRead;
+}
+
+/**
+ * A part read's cursor: its first Document's next cursor, and its part to read again whole with
+ * every argument the call narrowed it by.
+ */
+export function partReadCursor(
+  result: { plan: string; part: number; documents: readonly { next?: string }[] },
+  asked: Omit<NotePartRead, "plan" | "part">,
+): ReadCursor {
+  const next = result.documents.find((each) => each.next !== undefined)?.next;
+  const { folderId, documentIds, documentId, cited } = asked;
+  return {
+    ...(next !== undefined && { next }),
+    replay: {
+      plan: result.plan,
+      part: result.part,
+      ...(folderId !== undefined && { folderId }),
+      ...(documentIds !== undefined && { documentIds: [...documentIds] }),
+      ...(documentId !== undefined && { documentId }),
+      ...(cited !== undefined && { cited }),
+    },
+  };
+}
 
 /** A call of a run, as its activity row records it, and any file it saved or handed over. */
 export type RunCall = Pick<
@@ -20,7 +54,7 @@ export type RunCall = Pick<
   handed?: AgentHandedFileInfo;
   readBatch?: NoteReadBatch;
   /** Continuation and restart cursors for a `read_passages` call, used if delivery is cut (#3948). */
-  readCursor?: { next?: string; restart?: string };
+  readCursor?: ReadCursor;
   nothingLeft?: true;
   /** Exact Document coverage delivered by read Tools during this call (#3977). */
   reads?: readonly RunCallRead[];
