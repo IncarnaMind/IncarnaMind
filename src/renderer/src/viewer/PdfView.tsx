@@ -60,6 +60,7 @@ import {
   openPdfBytes,
   type PdfJs,
 } from "./pdfjs";
+import { pageIndexAt, usePdfPageJump } from "./pdfPageJump";
 import { PlaceMemoryContext } from "./place";
 import { CitationMark, type QuoteMark, quoteMarkOf, quoteTone } from "./quoteMark";
 import {
@@ -166,19 +167,6 @@ type Loaded =
   | { kind: "failed"; message: string };
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
-
-/** The first of the pages (in order, top to bottom) whose bottom edge is below `y`, by its index. */
-function pageIndexAt(elements: readonly (HTMLElement | null)[], y: number): number {
-  let low = 0;
-  let high = elements.length - 1;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    const element = elements[middle];
-    if (element && element.offsetTop + element.offsetHeight <= y) low = middle + 1;
-    else high = middle;
-  }
-  return low;
-}
 
 /**
  * A PDF Document, rendered with pdf.js: pages are drawn only while near the
@@ -512,6 +500,10 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
    */
   const shownHighlight = useRef<number | null>(null);
   const appliedRequest = useRef<number | null>(null);
+  const firstRequest = useRef(target.request);
+  const deferredHighlight = useRef<{ page: number; request: number; element: HTMLElement } | null>(
+    null,
+  );
   /** The quote is found and drawn after the page opens: a place the User went to before it stays. */
   const keepUsersPlace = useCallback(() => {
     pendingHighlight.current = null;
@@ -550,12 +542,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
   );
   const pageElement = (page: number) => pageElements.current[page - 1] ?? null;
 
-  /** Pages whose canvas is painted in the DOM right now. */
-  const drawnPages = useRef(new Set<number>());
-  /** Pages pre-rendered offscreen so a page jump never flashes a bare white sheet. */
-  const [preRenderPages, setPreRenderPages] = useState<Set<number>>(() => new Set());
-  /** A page jump waiting for its target page's canvas to paint before scrolling there. */
-  const pendingJump = useRef<{ page: number; fromScrollTop: number } | null>(null);
+  const onPainted = useRef<(page: number) => boolean>(() => false);
   const [findOpen, setFindOpen] = useState(false);
   const findOpenRef = useRef(findOpen);
   findOpenRef.current = findOpen;
@@ -606,33 +593,16 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
     [pageCount],
   );
 
-  /** Jumps to `page`, keeping the current page in view until `page` has painted. */
-  const jumpToPage = useCallback(
-    (page: number) => {
-      const targetPage = clamp(page, 1, pageCount);
-      const container = scroller.current;
-      if (!container || drawnPages.current.has(targetPage)) {
-        pendingJump.current = null;
-        scrollToPage(targetPage);
-        return;
-      }
-      pendingJump.current = { page: targetPage, fromScrollTop: container.scrollTop };
-      setPreRenderPages(new Set([targetPage]));
-    },
-    [pageCount, scrollToPage],
-  );
-
-  const onPageDrawn = useCallback(
-    (page: number, isDrawn: boolean) => {
-      if (isDrawn) drawnPages.current.add(page);
-      else drawnPages.current.delete(page);
-      if (isDrawn && pendingJump.current?.page === page) {
-        pendingJump.current = null;
-        scrollToPage(page);
-      }
-    },
-    [scrollToPage],
-  );
+  const {
+    drawnPages,
+    pendingJump,
+    preRenderPages,
+    setPreRenderPages,
+    jumpToPage,
+    onPageDrawn,
+    cancelJump,
+    cancelIfMoved,
+  } = usePdfPageJump(scroller, pageCount, scrollToPage, keepUsersPlace, onPainted);
 
   const goToPage = scrollToPage;
   const goToPageAsked = useCallback(
@@ -657,10 +627,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
       page: low + 1,
       fraction: (scrollTop - top.offsetTop) / top.offsetHeight,
     };
-    if (pendingJump.current && Math.abs(scrollTop - pendingJump.current.fromScrollTop) > 4) {
-      pendingJump.current = null;
-      setPreRenderPages((previous) => (previous.size === 0 ? previous : new Set()));
-    }
+    cancelIfMoved(scrollTop);
     if (placed.current && Math.abs(placed.current.scrollTop - scrollTop) < 2) {
       setCurrentPage(placed.current.page);
       return;
@@ -683,7 +650,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
       }
     }
     setCurrentPage(best);
-  }, [keepUsersPlace]);
+  }, [keepUsersPlace, cancelIfMoved]);
 
   const onScroll = () => {
     if (frame.current) return;
@@ -788,12 +755,14 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
     if (appliedRequest.current === target.request) return;
     const first = appliedRequest.current === null;
     appliedRequest.current = target.request;
+    cancelJump();
     if (first && recalled) {
       shownHighlight.current = target.request;
       goToPage(recalled.page);
-    } else if (target.pageFrom !== undefined || target.quote) goToPage(target.pageFrom ?? 1);
+    } else if (target.pageFrom !== undefined || target.quote)
+      (first ? goToPage : jumpToPage)(target.pageFrom ?? 1);
     else if (first) goToPage(1);
-  }, [target.request, target.pageFrom, target.quote, goToPage, recalled]);
+  }, [target.request, target.pageFrom, target.quote, goToPage, jumpToPage, cancelJump, recalled]);
 
   useEffect(() => {
     places.remember({ page: currentPage, zoom: zoom.fit ? null : zoom.zoom });
@@ -859,7 +828,8 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
       if (shownHighlight.current !== target.request) {
         pendingHighlight.current = target.request;
         const landed = Math.min(...byPage.keys());
-        if (landed !== from) goToPage(landed);
+        if (landed !== from)
+          (target.request === firstRequest.current ? goToPage : jumpToPage)(landed);
       }
       setHighlights(byPage);
     })().catch((error: unknown) => {
@@ -874,6 +844,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
     scanned,
     placeGone,
     goToPage,
+    jumpToPage,
     target.request,
     target.quote,
     target.quotes,
@@ -933,7 +904,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
     );
     for (const element of pageElements.current) if (element) observer.observe(element);
     return () => observer.disconnect();
-  }, []);
+  }, [setPreRenderPages]);
 
   const onPageSize = useCallback((page: number, size: PageSize) => {
     setSizes((previous) => {
@@ -973,6 +944,10 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
       }
       if (page !== openingPage) return;
       if (pendingHighlight.current !== target.request) return;
+      if (!drawnPages.current.has(page) || pendingJump.current) {
+        deferredHighlight.current = { page, request: target.request, element };
+        return;
+      }
       pendingHighlight.current = null;
       shownHighlight.current = target.request;
       const box = container.getBoundingClientRect();
@@ -982,8 +957,22 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
       placed.current = { page, scrollTop: container.scrollTop };
       setCurrentPage(page);
     },
-    [openingPage, target.request],
+    [openingPage, target.request, drawnPages, pendingJump],
   );
+  onPainted.current = (page) => {
+    const wait = deferredHighlight.current;
+    if (
+      !wait ||
+      wait.page !== page ||
+      wait.request !== target.request ||
+      !wait.element.isConnected ||
+      pendingHighlight.current !== target.request
+    )
+      return false;
+    deferredHighlight.current = null;
+    onHighlightShown(page, wait.element);
+    return true;
+  };
 
   const setPageElement = useCallback((page: number, element: HTMLElement | null) => {
     pageElements.current[page - 1] = element;

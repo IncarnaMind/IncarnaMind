@@ -32,22 +32,34 @@ const pdfMocks = vi.hoisted(() => {
   }
   return {
     pageText: "Spring tides happen at new and full moon.",
+    pageCount: 1,
+    firstOnly: false,
+    held: new Set<number>(),
+    release: new Map<number, () => void>(),
+    texts: new Map<number, string>(),
   };
 });
 
 vi.mock("../../src/renderer/src/viewer/pdfjs", () => {
-  const fakePage = {
+  const fakePage = (page: number) => ({
     getViewport: ({ scale }: { scale: number }) => ({ width: 400 * scale, height: 600 * scale }),
-    render: () => ({ promise: Promise.resolve(), cancel: () => undefined }),
+    render: () => ({
+      promise: pdfMocks.held.has(page)
+        ? new Promise<void>((resolve) => pdfMocks.release.set(page, resolve))
+        : Promise.resolve(),
+      cancel: () => undefined,
+    }),
     getTextContent: async () => ({
-      items: [{ str: pdfMocks.pageText, hasEOL: true }],
+      items: [{ str: pdfMocks.texts.get(page) ?? pdfMocks.pageText, hasEOL: true }],
     }),
     getAnnotations: async () => [],
     cleanup: () => undefined,
-  };
+  });
   const fakePdf = {
-    numPages: 1,
-    getPage: async () => fakePage,
+    get numPages() {
+      return pdfMocks.pageCount;
+    },
+    getPage: async (page: number) => fakePage(page),
     getOutline: async () => null,
     getSignatures: async () => [],
   };
@@ -57,15 +69,20 @@ vi.mock("../../src/renderer/src/viewer/pdfjs", () => {
       textDivs: HTMLElement[] = [];
       textContentItemsStr: string[] = [];
       private container: HTMLElement;
-      constructor({ container }: { container: HTMLElement }) {
+      private text: string;
+      constructor({
+        container,
+        textContentSource,
+      }: { container: HTMLElement; textContentSource: { items: { str?: string }[] } }) {
         this.container = container;
+        this.text = textContentSource.items[0]?.str ?? "";
       }
       async render() {
         const span = this.container.ownerDocument.createElement("span");
-        span.textContent = pdfMocks.pageText;
+        span.textContent = this.text;
         this.container.append(span);
         this.textDivs = [span];
-        this.textContentItemsStr = [pdfMocks.pageText];
+        this.textContentItemsStr = [this.text];
       }
       cancel() {}
     },
@@ -160,12 +177,18 @@ const bridge = {
 
 describe("one Check renderer follow-ups (#4188)", () => {
   let mounted: ReturnType<typeof mountViewerDom> | null = null;
+  let restoreGeometry: () => void = () => undefined;
   const dom = () => {
     if (!mounted) throw new Error("viewer DOM not mounted");
     return mounted;
   };
 
   beforeEach(() => {
+    pdfMocks.pageCount = 1;
+    pdfMocks.firstOnly = false;
+    pdfMocks.held.clear();
+    pdfMocks.release.clear();
+    pdfMocks.texts.clear();
     bridge.readCheckDoc = async () => null;
     bridge.readVersionText = async () => null;
     bridge.readCitedPage = async () => null;
@@ -239,7 +262,13 @@ describe("one Check renderer follow-ups (#4188)", () => {
         }
         observe(target: Element) {
           this.callback(
-            [{ isIntersecting: true, target } as IntersectionObserverEntry],
+            [
+              {
+                isIntersecting:
+                  !pdfMocks.firstOnly || (target as HTMLElement).dataset.pageNumber === "1",
+                target,
+              } as IntersectionObserverEntry,
+            ],
             this as unknown as IntersectionObserver,
           );
         }
@@ -256,6 +285,8 @@ describe("one Check renderer follow-ups (#4188)", () => {
       await mounted.unmount();
       mounted = null;
     }
+    restoreGeometry();
+    restoreGeometry = () => undefined;
     vi.unstubAllGlobals();
   });
 
@@ -449,6 +480,216 @@ describe("one Check renderer follow-ups (#4188)", () => {
       (el) => el.textContent,
     );
     expect(markedTexts).toEqual(["Older version claim."]);
+  });
+
+  test("a Citation to an undrawn page keeps the old page until the new page paints", async () => {
+    pdfMocks.pageCount = 12;
+    pdfMocks.firstOnly = true;
+    for (const page of [6, 7, 8, 9, 11]) pdfMocks.held.add(page);
+    bridge.readScannedText = async () => ({
+      pages: [
+        {
+          page: 8,
+          text: pdfMocks.pageText,
+          anchors: [
+            {
+              start: 0,
+              end: pdfMocks.pageText.length,
+              quad: [0.1, 0.2, 0.8, 0.2, 0.8, 0.3, 0.1, 0.3],
+            },
+          ],
+        },
+      ],
+    });
+    const { commands } = await import("../../src/renderer/src/commands/registry");
+    if (!commands.get("viewer.find")) {
+      commands.register({
+        id: "viewer.find",
+        label: "viewer.find.label",
+        shortcut: { keys: "CmdOrCtrl+F" },
+        group: "open",
+        reversible: true,
+        run: () => undefined,
+      });
+    }
+    const doc = pdfDocument();
+    const { useAppStore } = await import("../../src/renderer/src/store");
+    const { useAnnotations } = await import("../../src/renderer/src/annotations");
+    const { useConversations } = await import("../../src/renderer/src/conversations");
+    await act(() => {
+      useConversations.setState({ list: [], openId: null } as never);
+      useAppStore.setState({
+        status: { kind: "ready" },
+        documents: [doc],
+        keptCitationTexts: [],
+        settings: { language: "en", device: {} } as never,
+      });
+      useAnnotations.setState({ byDocument: { [doc.id]: [] } });
+    });
+    const prototype = HTMLElement.prototype;
+    const names = [
+      "offsetTop",
+      "offsetHeight",
+      "clientHeight",
+      "clientWidth",
+      "getContext",
+      "getBoundingClientRect",
+    ];
+    const originals = names.map(
+      (name) => [name, Object.getOwnPropertyDescriptor(prototype, name)] as const,
+    );
+    restoreGeometry = () => {
+      for (const [name, descriptor] of originals) {
+        if (descriptor) Object.defineProperty(prototype, name, descriptor);
+        else Reflect.deleteProperty(prototype, name);
+      }
+    };
+    Object.defineProperty(HTMLElement.prototype, "offsetTop", {
+      configurable: true,
+      get() {
+        return ((Number(this.dataset.pageNumber) || 1) - 1) * 800;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+      configurable: true,
+      get: () => 600,
+    });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get: () => 200,
+    });
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get: () => 400,
+    });
+    Object.assign(HTMLElement.prototype, { getContext: () => null });
+    const pdfPath = "../../src/renderer/src/viewer/PdfView.tsx";
+    const headerPath = "../../src/renderer/src/viewer/ViewerHeader.tsx";
+    const { PdfView } = await import(pdfPath);
+    const { ViewerFrameContext } = await import(headerPath);
+    const { root, container } = dom();
+    const show = async (
+      request: number,
+      pageFrom: number,
+      quote?: string,
+      pageTo?: number,
+      wait = true,
+    ) => {
+      const target = {
+        documentId: doc.id,
+        request,
+        pageFrom,
+        ...(quote && { quote }),
+        ...(pageTo && { pageTo }),
+      };
+      await act(() =>
+        root.render(
+          createElement(
+            ViewerFrameContext.Provider,
+            {
+              value: {
+                document: doc,
+                target,
+                tabId: "tab-1",
+                preview: false,
+                keep: () => undefined,
+              },
+            },
+            createElement(PdfView, { document: doc, target }),
+          ),
+        ),
+      );
+      if (wait) await settled();
+    };
+    await show(1, 1);
+    const scroller = container.querySelector<HTMLElement>('[data-testid="pdf-scroller"]');
+    if (!scroller) throw new Error("Missing PDF view");
+    Object.assign(HTMLElement.prototype, {
+      getBoundingClientRect(this: HTMLElement) {
+        const page = this.closest<HTMLElement>("[data-page-number]");
+        const top = page
+          ? ((Number(page.dataset.pageNumber) || 1) - 1) * 800 + 400 - scroller.scrollTop
+          : 0;
+        return {
+          x: 0,
+          y: top,
+          top,
+          bottom: top + (page ? 20 : 200),
+          left: 0,
+          right: 400,
+          width: 400,
+          height: page ? 20 : 200,
+        };
+      },
+    });
+    scroller.scrollTop = 0;
+    await show(2, 9);
+    expect(scroller.scrollTop).toBe(0);
+    expect(pdfMocks.release.has(9)).toBe(true);
+    await act(async () => pdfMocks.release.get(9)?.());
+    await settled();
+    expect(scroller.scrollTop).toBe(6384);
+
+    // An already drawn page moves at once.
+    expect(container.querySelector('[data-page-number="9"]')?.getAttribute("data-drawn")).toBe(
+      "true",
+    );
+    scroller.scrollTop = 0;
+    await show(3, 9, undefined, undefined, false);
+    expect(scroller.scrollTop).toBe(6384);
+    await settled();
+
+    // The second request replaces the first while both paints are held.
+    await show(4, 7);
+    expect(pdfMocks.release.has(7)).toBe(true);
+    expect(scroller.scrollTop).toBe(6384);
+    await show(5, 11);
+    expect(pdfMocks.release.has(11)).toBe(true);
+    await act(async () => pdfMocks.release.get(7)?.());
+    await settled();
+    expect(scroller.scrollTop).toBe(6384);
+    await act(async () => pdfMocks.release.get(11)?.());
+    await settled();
+    expect(scroller.scrollTop).toBe(7984);
+
+    // Scrolling by hand cancels the pending jump and its quote's later scroll.
+    await show(6, 6, "Spring tides happen");
+    expect(pdfMocks.release.has(6)).toBe(true);
+    await act(() => {
+      scroller.scrollTop = 7000;
+    });
+    await act(async () => pdfMocks.release.get(6)?.());
+    await settled();
+    expect(scroller.scrollTop).toBe(7000);
+
+    // A page past the end lands at the last page.
+    await show(7, 99);
+    expect(scroller.scrollTop).toBe(8784);
+
+    // A scanned page's quote is found while paint waits, then centered once drawn.
+    await show(8, 8, "Spring tides happen");
+    expect(pdfMocks.release.has(8)).toBe(true);
+    expect(scroller.scrollTop).toBe(8784);
+    await act(async () => pdfMocks.release.get(8)?.());
+    await settled();
+    expect(container.querySelector('[data-page-number="8"] [data-quote-highlight]')).not.toBeNull();
+    expect(scroller.scrollTop).toBeCloseTo(5600 + 400 - 200 / 3);
+
+    // A quote found on a later page of the range waits for that page, too.
+    pdfMocks.texts.set(4, "A different page.");
+    pdfMocks.held.add(4);
+    pdfMocks.held.add(5);
+    const beforeRange = scroller.scrollTop;
+    await show(9, 4, "Spring tides happen", 5);
+    expect(pdfMocks.release.has(4)).toBe(true);
+    expect(pdfMocks.release.has(5)).toBe(true);
+    await act(async () => pdfMocks.release.get(4)?.());
+    await settled();
+    expect(scroller.scrollTop).toBe(beforeRange);
+    await act(async () => pdfMocks.release.get(5)?.());
+    await settled();
+    expect(container.querySelector('[data-page-number="5"] [data-quote-highlight]')).not.toBeNull();
+    expect(scroller.scrollTop).toBeCloseTo(3200 + 400 - 200 / 3);
   });
 
   // protects=PDF check underlines are redrawn after quote, annotation, and Find in Document highlights redraw the page's text layer, and after clearing them (#4188); fails_when=mark[data-file-check] disappears after any highlight or after closing Find
