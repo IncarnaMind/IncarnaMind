@@ -284,6 +284,9 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
       expect(ended?.reading?.documents.find((d) => d.name === "alpha")?.state).toBe("untouched");
       expect(ended?.reading?.documents.find((d) => d.name === "beta")?.state).toBe("earlier");
       expect(ended?.reading?.documents.find((d) => d.name === "gamma")?.state).toBe("read");
+      expect(
+        (await ctx.core.noteConversation(first.conversationId)).map((turn) => turn.id),
+      ).toEqual([first.turnId, earlier.turnId, later.turnId]);
       await ctx.core.close();
       const reopened = startCore(ctx.dataDir, {
         ownAi: makeRunner(async (agent) => {
