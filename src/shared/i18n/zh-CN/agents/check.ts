@@ -152,6 +152,8 @@ export const messages = {
   "agents.check.offLatestPage.one":
     "第 {sentences} 句已不在这个任务最新的一页里，结果未保存；等之后的页面再给出它时再交回。",
   "agents.check.offerTaken": "这些句子正在由其他运行核对或已核对完成，无需再交回结果。",
+  "agents.check.quotedRemoved":
+    "{files} 对应的文档已删除；{index} 列出了现在的文件，请改从含有这段原文的文件中引用。",
   "agents.check.readSheetPartsFirst":
     "提交判断前请先读完工作簿的其余部分：请用 mindId 和 sheetsFrom: {from} 调用 check_mind_yourself（并按每个 sheetsNext 继续读取），读完后再调用 report_check。",
   "agents.check.reading": "用来核对这篇笔记的文档仍在读取中，请过一分钟再试。",

@@ -16,6 +16,7 @@
  *   the model's service, never asks, respects the monthly cap, and records
  *   what it found and cost in the Mind (src/shared/contradictionWatch.ts).
  */
+
 import { randomUUID } from "node:crypto";
 import type * as Y from "yjs";
 import { writeContradictionWatch } from "../../../shared/contradictionWatch";
@@ -48,6 +49,7 @@ import type { MindContent } from "../../mindContent";
 import type { PreparedChatModel } from "../../providers/chat";
 import type { RecordCitePlace } from "../../recordCites/referents";
 import { currentTask } from "../../runs/current";
+import { checkingMark } from "./checkingMark";
 import type { ClaimCheckRequest } from "./claimCheck";
 import {
   type CheckOutcome,
@@ -335,28 +337,17 @@ export function createContradictionWatch(options: WatchOptions) {
         unmarkSentence(sentence.element, sentence.from, sentence.to, ACTION);
         return true;
       }
-      const check: ClaimCheckAttributes = {
+      const check: ClaimCheckAttributes = checkingMark({
         id: randomUUID(),
         request,
         action: ACTION,
-        state: "checking",
-        reason: null,
-        detail: null,
         providerId: prepared.provider.id,
         modelId: prepared.modelId,
         text: sentence.text,
-        evidence: null,
-        says: null,
-        unsupported: null,
-        calculation: null,
-        citedCaseUnchecked: false,
-        citedCaseFound: false,
         scope: { folderId, widened: false },
-        versions: [],
-        excluded: [],
         checkedAt: at,
         ...(claim.framing !== undefined && { judgedWith: { framing: claim.framing } }),
-      };
+      });
       const pending = check;
       markSentence(
         sentence.element,

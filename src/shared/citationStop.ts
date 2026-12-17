@@ -13,20 +13,15 @@ import {
 } from "../core/api";
 import type { NodeJSON } from "./blockJson";
 import { sameContent } from "./citationOverlap";
+import { citationSeparatorChanges } from "./citationSeparators";
+import { citationClosingLength, LIST_NUMBER_STOP, SENTENCE_STOP, stopOf } from "./citationStopTail";
 import { citationAttributesOf } from "./citations";
 import { INLINE_NODE, sentenceSpans } from "./sentences";
 import { isCjk, normaliseText } from "./text";
 
-const CLOSING = /[\s.!?。！？…;；:："'”’)）\]】」』]+$/u;
 const CLOSING_AFTER_CHIPS = /["'”’)）\]】」』]/u;
-const TAIL = new RegExp(
-  `[\\s${INLINE_NODE}]*${INLINE_NODE}[\\s${INLINE_NODE}"'”’)）\\]】」』]*$`,
-  "u",
-);
-const SENTENCE_STOP = /[.!?。！？…]/u;
 const STOP_ABBREVIATION =
   /(?:^|\s)(?:mr|mrs|ms|dr|prof|st|sr|jr|vs|etc|fig|no|inc|ltd|co|corp|p|pp|e\.g|i\.e|u\.s)\.$/iu;
-const LIST_NUMBER_STOP = /^\s*\d+\.$/u;
 const NEXT_SENTENCE_NUMBER = /^[([“"'-]?\d/u;
 const HORIZONTAL_SPACE = /[^\S\r\n]/u;
 /** A space between a Citation and the punctuation after it is not kept (#612). */
@@ -261,25 +256,6 @@ export function dedupeCoveredCitations<T>(
     }
   }
   return items.filter((_, index) => !dropped.has(index));
-}
-
-/** How many characters at the end of `words` are closing punctuation, with the spaces among and after it. */
-const citationClosingLength = (words: string): number => CLOSING.exec(words)?.[0].length ?? 0;
-
-/**
- * Where the closing punctuation of a sentence's `words` (an inline node being one U+FFFC) starts,
- * and where the inline nodes after it start; null when none stands after its stop. Closing quotes
- * and brackets after those inline nodes are allowed. Inline nodes at the end of a sentence with
- * no stop ("a total of 5[=1]", "Note: [1]") are its own words, not after anything.
- */
-function stopOf(words: string): { stop: number; after: number } | null {
-  const tail = TAIL.exec(words)?.[0] ?? "";
-  if (!tail.includes(INLINE_NODE)) return null;
-  const head = words.slice(0, words.length - tail.length);
-  if (LIST_NUMBER_STOP.test(head)) return null;
-  const closing = citationClosingLength(head);
-  if (!SENTENCE_STOP.test(head.slice(head.length - closing))) return null;
-  return { stop: head.length - closing, after: head.length };
 }
 
 /**
@@ -531,6 +507,16 @@ export function citationsBeforeTheStop(
       put.push(unit.node);
       takeOut(at);
     }
+
+    const separators = citationSeparatorChanges(
+      text,
+      positions,
+      droppedPositions,
+      span.from,
+      span.to,
+    );
+    for (const at of separators.remove) gone.add(at);
+    for (const at of separators.preserve) gone.delete(at);
 
     if (put.length === 0 && gone.size === 0) continue;
     moved.push(...put);

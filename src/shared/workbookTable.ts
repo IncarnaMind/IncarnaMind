@@ -135,6 +135,8 @@ export function isWorkbookPeriodOrScaleCell(shown: string, colHeading = ""): boo
 /** One cell of a workbook table row as shared rules read it. */
 export interface WorkbookRowCell {
   readonly text: string;
+  /** Its first paragraph, where it has paragraphs after it: what says whether it holds a figure (#4021). */
+  readonly head?: string;
   readonly isFormula: boolean;
   readonly isTyped: boolean;
 }
@@ -460,7 +462,7 @@ export interface ResolvedWorkbookBasis {
 }
 
 const isNumericCell = (cell: WorkbookRowCell): boolean =>
-  cell.isTyped || cell.isFormula || isWorkbookTextFigure(cell.text);
+  cell.isTyped || cell.isFormula || isWorkbookTextFigure(cell.head ?? cell.text);
 
 const hasNonQualifierFigureInValueCol = (
   row: { cells: readonly WorkbookRowCell[] },
@@ -470,7 +472,7 @@ const hasNonQualifierFigureInValueCol = (
     (cell, col) =>
       col > 0 &&
       isNumericCell(cell) &&
-      !isWorkbookPeriodOrScaleCell(cell.text, headings[col] ?? ""),
+      !isWorkbookPeriodOrScaleCell(cell.head ?? cell.text, headings[col] ?? ""),
   );
 
 /**

@@ -3,6 +3,7 @@ import {
   type OmittedChosenDocuments,
   omittedChosenNotices,
 } from "../answers/checks/chosenScopeReach";
+import { CONVERSATION_INDEX_REL } from "./conversationFilesFormat";
 import { AgentRefusedError } from "./refusals";
 import type { ReportCiteOutcome } from "./reportCiteOutcome";
 
@@ -74,14 +75,26 @@ export function changedCiteLines(
   ];
 }
 
-/** A report's lines for sentences whose Citations changed, went, or aren't known. */
+/**
+ * A report's lines for sentences whose Citations changed, went, or aren't known, and for files
+ * quoted by a path whose Document was deleted: the index lists what is there now (#4392).
+ */
 export function reportCiteLines(
   changed: readonly ({ n: number } & ChangedCite)[],
   unknown: readonly number[],
   say: CiteSay,
+  removedFiles: readonly string[] = [],
 ): string[] {
   return [
     ...changedCiteLines(changed, say),
+    ...(removedFiles.length > 0
+      ? [
+          say.t("agents.check.quotedRemoved", {
+            files: say.units(removedFiles),
+            index: CONVERSATION_INDEX_REL,
+          }),
+        ]
+      : []),
     ...(unknown.length > 0
       ? [
           say.t(
@@ -107,16 +120,22 @@ export function createMovedFiles(
   const bySentence = new Map<number, readonly string[]>();
   let files: ReadonlyMap<string, string> = new Map();
   const gone = new Map<string, "deleted" | "unshared">();
+  const removed = new Set<string>();
   return {
-    track<Q>(resolve: (quote: Q) => ReportCiteOutcome): (quote: Q) => ReportCiteOutcome {
+    track<Q extends { file: string }>(
+      resolve: (quote: Q) => ReportCiteOutcome,
+    ): (quote: Q) => ReportCiteOutcome {
       return (quote) => {
         const outcome = resolve(quote);
         if (outcome.kind === "changed" && outcome.documentId !== null) {
           moved.set(outcome.documentId, outcome.document ?? "");
         }
+        if (outcome.kind === "document-removed") removed.add(quote.file);
         return outcome;
       };
     },
+    /** The paths quoted whose Document was deleted: the AI may quote what is there now instead. */
+    removed: (): readonly string[] => [...removed],
     sentence(n: number, outcomes: readonly ReportCiteOutcome[]): void {
       const ids = outcomes.flatMap((outcome) =>
         outcome.kind === "changed" && outcome.documentId !== null && moved.has(outcome.documentId)

@@ -17,6 +17,7 @@
  *
  * One file check runs at a time.
  */
+
 import { randomUUID } from "node:crypto";
 import * as Y from "yjs";
 import { checkedSentence } from "../../../shared/claimChecks";
@@ -78,6 +79,7 @@ import type { WorkbookSheet } from "../../workbooks/model";
 import { cellName } from "../../workbooks/parse";
 import { createElement } from "../blocks";
 import { markdownToBlocks } from "../markdown";
+import { checkingMark } from "./checkingMark";
 import type { ClaimCheckRequest } from "./claimCheck";
 import type { DocumentPage } from "./claims";
 import { fileCheckIdOf } from "./fileChecks";
@@ -631,31 +633,20 @@ export function createVerify(options: VerifyOptions) {
             );
             const priorParts = owners.length === 1 ? owners[0]?.check.parts : undefined;
             const said = saidOf(sentence, verification, liveSheets, tableCache, liveFramingSheets);
-            const attrs: ClaimCheckAttributes = {
+            const attrs: ClaimCheckAttributes = checkingMark({
               id: randomUUID(),
               request: requestId,
               action: "check-against-documents",
-              state: "checking",
-              reason: null,
-              detail: null,
               providerId: ready.prepared.provider.id,
               modelId: ready.prepared.modelId,
               text: sentence.text,
-              evidence: null,
-              says: null,
-              unsupported: null,
-              calculation: null,
-              citedCaseUnchecked: false,
-              citedCaseFound: false,
               scope: check.marked,
-              versions: [],
-              excluded: [],
               checkedAt: startedAt,
               ...(reach !== null && { outside: true as const }),
               judgedWith: {
                 file: judgedWithOf(sentence, verification, undefined, resolvedBasis, tableCache),
               },
-            };
+            });
             // A line whose sort couldn't be read is shown not checked, never as checked (#3506).
             if (claim.unsorted) {
               markSentence(
