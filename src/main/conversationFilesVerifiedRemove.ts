@@ -17,7 +17,7 @@ import {
   toSafeSegments,
 } from "./conversationFilesIo";
 import type { MirrorRemovalResult } from "./conversationFilesSafe";
-import { isCopyTemp } from "./conversationFilesWritePieces";
+import { isListedCopyTemp } from "./conversationFilesWritePieces";
 
 const INDEX_HEADER_BYTES = Buffer.from(CONVERSATION_INDEX_HEADER, "utf8");
 const HASH_READ_FLAGS =
@@ -33,7 +33,7 @@ export interface VerifiedMirroredFolder {
   readonly manifestDev: bigint;
   readonly manifestIno: bigint;
   readonly target: string;
-  /** Without `entry`, a copy being written or left part written (see `isCopyTemp`). */
+  /** Without `entry`, a copy being written or left part written (see `isListedCopyTemp`). */
   readonly files: ReadonlyArray<{
     readonly rel: string;
     readonly absPath: string;
@@ -193,8 +193,9 @@ export async function verifyManifestOwnsDirWithIds(
         continue;
       }
       if (!entry.isFile()) return false;
-      if (rel === CONVERSATION_INDEX_FILE || isCopyTemp(name)) {
-        files.push({ rel, absPath: abs, ...(!isCopyTemp(name) && { entry: verifiedIndex }) });
+      const temp = isListedCopyTemp(normalizedFiles, relPrefix, name);
+      if (rel === CONVERSATION_INDEX_FILE || temp) {
+        files.push({ rel, absPath: abs, ...(!temp && { entry: verifiedIndex }) });
         continue;
       }
       const expected = normalizedFiles.get(rel);

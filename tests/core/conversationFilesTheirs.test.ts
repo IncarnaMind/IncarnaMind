@@ -4,7 +4,7 @@
  * quit stops, and the record a quit writes for the next start (#4510).
  */
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -17,6 +17,7 @@ import {
 } from "../../src/core/agents/conversationFilesFormat";
 import { createFilesClosing } from "../../src/core/agents/conversationFilesWork";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
 import { MAX_UNSAFE_RECORD_SKIPS } from "../../src/main/conversationFilesUnsafeSkip";
 
 const KEY = "conv-theirs";
@@ -122,6 +123,68 @@ describe("the person's files in a conversation's folder (#4392)", () => {
     expect(existsSync(join(library, "Empty"))).toBe(true);
     expect(await readFile(namedLikeOurs, "utf8")).toBe(THEIRS);
   });
+
+  it("a Clear of a restored library leaves a file named like a copy being written for one it doesn't list", async () => {
+    const { stateFile, open, folder } = await place();
+    await layOut(open());
+    await rm(stateFile);
+    const library = join(folder, CONVERSATION_LIBRARY_DIR);
+    const theirs = join(library, ".my-notes.txt.1.2.incarnamind-part");
+    const ours = join(library, "Docs", ".Report.txt.1.2.incarnamind-part");
+    await writeFile(theirs, THEIRS, "utf8");
+    await writeFile(ours, REPORT, "utf8");
+
+    await open().clear(KEY);
+    expect(await readFile(theirs, "utf8")).toBe(THEIRS);
+    expect(existsSync(ours)).toBe(false);
+    expect(existsSync(join(library, "Docs"))).toBe(false);
+  });
+
+  it("a Clear of a restored library whose manifest names no index removes nothing and keeps naming it", async () => {
+    const { stateFile, open, folder } = await place();
+    await layOut(open());
+    await rm(stateFile);
+    const library = join(folder, CONVERSATION_LIBRARY_DIR);
+    await writeFile(join(library, "my-notes.txt"), THEIRS, "utf8");
+    const manifestPath = join(folder, MANIFEST_FILE);
+    const { index: _index, ...noIndex } = JSON.parse(await readFile(manifestPath, "utf8"));
+    await writeFile(manifestPath, JSON.stringify(noIndex), "utf8");
+
+    await expect(open().clear(KEY)).rejects.toMatchObject({ folderPath: folder });
+    expect(await readFile(join(library, "Docs/Report.txt"), "utf8")).toBe(REPORT);
+    expect(existsSync(manifestPath)).toBe(true);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "a Clear stopped by a copy it can't remove yet keeps the index, so the next Clear removes the rest",
+    async () => {
+      const { stateFile, open, folder } = await place();
+      await open().sync(
+        KEY,
+        [
+          { relPath: "Docs/Report.txt", contentKey: "report", readContent: () => REPORT },
+          { relPath: "Notes/Plan.txt", contentKey: "plan", readContent: () => REPORT },
+        ],
+        `${CONVERSATION_INDEX_HEADER}\n- Docs/Report.txt\n- Notes/Plan.txt\n`,
+      );
+      await rm(stateFile);
+      const library = join(folder, CONVERSATION_LIBRARY_DIR);
+      await writeFile(join(library, "my-notes.txt"), THEIRS, "utf8");
+      // A folder whose files can't be removed yet, as a file another program holds open is.
+      await chmod(join(library, "Notes"), 0o555);
+      await open()
+        .clear(KEY)
+        .catch(() => undefined);
+      await chmod(join(library, "Notes"), 0o755);
+      expect(existsSync(join(library, CONVERSATION_INDEX_FILE))).toBe(true);
+      expect(existsSync(join(library, "Notes/Plan.txt"))).toBe(true);
+
+      await open().clear(KEY);
+      expect(existsSync(join(library, "Notes/Plan.txt"))).toBe(false);
+      expect(existsSync(join(library, CONVERSATION_INDEX_FILE))).toBe(false);
+      expect(await readFile(join(library, "my-notes.txt"), "utf8")).toBe(THEIRS);
+    },
+  );
 
   it("an eviction a quit stops after its record was deleted keeps the record, so the copies go later", async () => {
     const { stateFile, open, folder } = await place();

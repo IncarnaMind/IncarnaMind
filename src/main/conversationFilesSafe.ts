@@ -255,6 +255,7 @@ export async function removeMirroredFolder(
     !options?.manifestOnly &&
     !visited.has(manifest.libraryDir)
   ) {
+    if (options?.shouldAbort?.()) return "skipped";
     visited.add(manifest.libraryDir);
     oursKept = await manifest.removeOurs();
     oursGone = !oursKept;
