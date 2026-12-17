@@ -65,6 +65,7 @@ import {
   segmentedClass,
   successTextClass,
 } from "../ui";
+import { SecretStorageProblem, useSecretStorage } from "../useSecretStorage";
 import { KeyHelp } from "./KeyHelp";
 import { KeyCheckLine, useKeyCheck } from "./keyCheck";
 import { LocalServerLine, useLocalServer } from "./LocalServerLine";
@@ -285,14 +286,11 @@ export function ProviderForm({
   const [testedRegion, setTestedRegion] = useState<string | null>(null);
   const hasDefault = useAppStore((state) => (state.settings?.user.chatModel ?? null) !== null);
   const [error, setError] = useState<string | null>(null);
-  const [secretStorage, setSecretStorage] = useState<SecretStorageStatus | null>(null);
+  const secretState = useSecretStorage();
+  const { storage: secretStorage, accept: acceptPlainText } = secretState;
   const [switchedFrom, setSwitchedFrom] = useState<{ kind: CatalogId; region: string } | null>(
     null,
   );
-
-  useEffect(() => {
-    core.getSecretStorage().then(setSecretStorage, () => undefined);
-  }, []);
 
   const { main, more } = keyProviderGroups();
   const offered = [...main, ...more];
@@ -519,14 +517,6 @@ export function ProviderForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!keyCheck.blocked) void run();
-  };
-
-  const acceptPlainText = async () => {
-    try {
-      setSecretStorage(await core.acceptPlainTextSecretStorage());
-    } catch (failure) {
-      setError(errorMessage(failure, t));
-    }
   };
 
   const siteOf = (url: string | undefined) => {
@@ -907,6 +897,7 @@ export function ProviderForm({
           </SettingsHelp>
         </SettingsSection>
 
+        <SecretStorageProblem state={secretState} />
         {secretStorage && !secretStorage.canSave && (
           <SecretStorageNotice status={secretStorage} onAccept={() => void acceptPlainText()} />
         )}
@@ -1111,6 +1102,7 @@ export function ProviderForm({
             />
           )}
 
+          <SecretStorageProblem state={secretState} />
           {secretStorage && !secretStorage.canSave && (
             <SecretStorageNotice status={secretStorage} onAccept={() => void acceptPlainText()} />
           )}

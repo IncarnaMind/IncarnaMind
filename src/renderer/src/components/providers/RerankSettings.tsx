@@ -5,7 +5,6 @@ import {
   type RerankingModelStatus,
   type RerankServiceKind,
   type RerankSettings,
-  type SecretStorageStatus,
 } from "../../../../core/api";
 import { core } from "../../core";
 import { errorMessage } from "../../errors";
@@ -13,6 +12,7 @@ import { useT } from "../../i18n";
 import { KeyCharacterLine } from "../KeyCharacterLine";
 import { ProblemMark } from "../ProblemLine";
 import { buttonStyle, errorTextClass, hintClass, rowFieldClass } from "../ui";
+import { SecretStorageProblem, useSecretStorage } from "../useSecretStorage";
 import { SecretStorageNotice, TestResult } from "./ProviderForm";
 import { useProviderKey } from "./shared";
 
@@ -108,11 +108,8 @@ export function RerankKeyForm({
   const [busy, setBusy] = useState<"testing" | "saving" | null>(null);
   const [test, setTest] = useState<ConnectionTestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [secretStorage, setSecretStorage] = useState<SecretStorageStatus | null>(null);
-
-  useEffect(() => {
-    core.getSecretStorage().then(setSecretStorage, () => undefined);
-  }, []);
+  const secretState = useSecretStorage();
+  const { storage: secretStorage, accept: acceptPlainText } = secretState;
 
   const keySaved = sameKind && current.hasApiKey;
   const hasKey = key.stray === null && (key.text !== "" || keySaved);
@@ -145,14 +142,6 @@ export function RerankKeyForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     void run("saving");
-  };
-
-  const acceptPlainText = async () => {
-    try {
-      setSecretStorage(await core.acceptPlainTextSecretStorage());
-    } catch (failure) {
-      setError(errorMessage(failure, t));
-    }
   };
 
   return (
@@ -205,6 +194,7 @@ export function RerankKeyForm({
       <p data-testid="rerank-sends" className={`${hintClass} mt-0`}>
         {t("rerank.settings.sends", { service })}
       </p>
+      <SecretStorageProblem state={secretState} />
       {secretStorage && !secretStorage.canSave && (
         <SecretStorageNotice status={secretStorage} onAccept={() => void acceptPlainText()} />
       )}
