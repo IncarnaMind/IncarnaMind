@@ -144,7 +144,12 @@ import {
 } from "./noteRequestPrompt";
 import { activeCallDoing, analysisPhaseHandler, createNoteRunSteps } from "./noteRunSteps";
 import { type NoteScopeReaders, noteStartResult, resolvePromptScope } from "./noteSearchScope";
-import { landedSnapshotOf, noteChangesOf, recordNoteChange } from "./noteTurnChanges";
+import {
+  landedSnapshotOf,
+  noteChangesOf,
+  recordNoteChange,
+  recordProposeChangesCall,
+} from "./noteTurnChanges";
 import { decideOwnAiPreflight, shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import { discardTurn, persistFinishedTurn, recordTurnModel } from "./ownAiTurnPersist";
 import { type ActiveCall, changedNothing, landedIn, type Taken, taking } from "./ownAiTurnState";
@@ -3697,8 +3702,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           const { outcome, reply } = replyWriting.finalizeTurn(
             before,
             syntheticEnd,
-            (effective, used) =>
-              used ? answeredOf(before, effective) : outcomeOf(before, effective),
+            (effective, used, cleanlyLanded) =>
+              used
+                ? endedTurnOutcome(
+                    lost,
+                    signal.aborted,
+                    syntheticEnd,
+                    () => answeredOf(before, effective),
+                    cleanlyLanded,
+                  )
+                : outcomeOf(before, effective),
             () => "",
           );
           close(before, outcome, reply);
@@ -3934,7 +3947,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             const { outcome, reply } = replyWriting.finalizeTurn(
               closing,
               answered,
-              (e) => endedTurnOutcome(lost, signal.aborted, answered, () => answeredOf(closing, e)),
+              (e, _used, cleanlyLanded) =>
+                endedTurnOutcome(
+                  lost,
+                  signal.aborted,
+                  answered,
+                  () => answeredOf(closing, e),
+                  cleanlyLanded,
+                ),
               () => (answered.kind === "finished" ? answered.reply.trim() : ""),
             );
             close(
@@ -4511,8 +4531,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     front.folder = folder;
     // What a call did goes to the request the run was on as the call started: the AI may take one
     // sent meanwhile before the call ends (#3765).
+    const recordProposeCall = (of: Taken, call: RunCall) =>
+      recordProposeChangesCall(of, call, mindId, (targetId, title) => {
+        touchNote(conversation.id, targetId, title, options.now());
+        options.changed?.(conversation.id);
+      });
     const heardCall = (of: Taken, call: RunCall, started?: Extract<NoteStep, { kind: "call" }>) => {
-      if (signal.aborted || over) return;
+      if (over) return;
+      if (signal.aborted) {
+        recordProposeCall(of, call);
+        return;
+      }
       if (
         call.tool === "check_this_note" &&
         (of.wholeCheck?.pending || runSteps.hasRecordedCall(of.steps, "check_this_note"))
@@ -4653,56 +4682,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           savedPath: call.saved?.path ?? null,
         });
       }
-      if (call.outcome === "done" && call.tool === "propose_changes") {
-        for (const { scope } of call.effects) {
-          if (scope.kind !== "mind") continue;
-          if (call.count) {
-            let addedWaiting = call.count;
-            if (call.changeRequest) of.waitingRequests.add(call.changeRequest);
-            if (call.heldRequests) {
-              for (const held of call.heldRequests) {
-                if (!of.waitingRequests.has(held.request)) {
-                  of.waitingRequests.add(held.request);
-                  addedWaiting += held.count;
-                }
-              }
-            }
-            const was = of.waiting.get(scope.mindId);
-            of.waiting.set(scope.mindId, {
-              mindId: scope.mindId,
-              title: call.summary,
-              count: (was?.count ?? 0) + addedWaiting,
-            });
-            if (scope.mindId !== mindId) {
-              touchNote(conversation.id, scope.mindId, call.summary, options.now());
-              options.changed?.(conversation.id);
-            }
-            recordNoteChange(of, {
-              mindId: scope.mindId,
-              title: call.summary,
-              ...(call.changeRequest && { request: call.changeRequest }),
-              waiting: addedWaiting,
-              ...(call.blockIds && { blockIds: call.blockIds }),
-            });
-          } else if (call.changeCounts) {
-            if (scope.mindId === mindId) {
-              delete of.checkAtSend;
-              delete of.wholeCheck;
-            } else {
-              touchNote(conversation.id, scope.mindId, call.summary, options.now());
-              options.changed?.(conversation.id);
-            }
-            recordNoteChange(of, {
-              mindId: scope.mindId,
-              title: call.summary,
-              ...(call.changeRequest && { request: call.changeRequest }),
-              counts: call.changeCounts,
-              ...(call.changeFilled && { filled: true as const }),
-              ...(call.blockIds && { blockIds: call.blockIds }),
-            });
-          }
-        }
-      }
+      recordProposeCall(of, call);
       const ids = call.documentIds ?? [];
       const uniqueIds = [...new Set(ids)];
       if (call.tool === "read_passages") {
@@ -5402,8 +5382,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const neverTaken = unsent();
     if (current) {
       const finishedTurn = current;
-      const { outcome, reply } = replyWriting.finalizeTurn(finishedTurn, finalEnd, (e) =>
-        endedTurnOutcome(lost, signal.aborted, finalEnd, () => answeredOf(finishedTurn, e)),
+      const { outcome, reply } = replyWriting.finalizeTurn(
+        finishedTurn,
+        finalEnd,
+        (e, _used, cleanlyLanded) =>
+          endedTurnOutcome(
+            lost,
+            signal.aborted,
+            finalEnd,
+            () => answeredOf(finishedTurn, e),
+            cleanlyLanded,
+          ),
       );
       close(
         finishedTurn,
