@@ -174,9 +174,22 @@ async function follow(
         setOutcome(itemKey(item), start.result, startHash ?? currentHashOf(item));
       return true;
     case "own-ai":
-      return item.kind === "reply"
-        ? heardReplyStart(item.turnId, start.start)
-        : heardOwnAiStart(start.targetId, start.start);
+      if (item.kind === "reply") return heardReplyStart(item.turnId, start.start);
+      // Nothing to check a file against is no failure of the AI: its card says so, as when the
+      // built-in check finds none (#4244).
+      if (
+        item.kind !== "note" &&
+        start.start.kind === "problem" &&
+        start.start.problem === "no-documents"
+      ) {
+        setOutcome(
+          itemKey(item),
+          { kind: "not-asked", reason: "no-documents" },
+          startHash ?? currentHashOf(item),
+        );
+        return true;
+      }
+      return heardOwnAiStart(start.targetId, start.start);
     case "ask": {
       if (item.kind === "reply") return heardReplyStart(item.turnId, null);
       const asked = await askFirstAgent(start.targetId, { kind: "check" });

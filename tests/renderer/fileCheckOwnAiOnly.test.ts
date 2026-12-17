@@ -18,6 +18,7 @@ import { checkingModel } from "../helpers/checks";
 import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { docxOf, xlsxOf } from "../helpers/office";
+import { runner } from "../helpers/ownRunShared";
 
 const page = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
 Object.defineProperty(page, "styleSheets", { value: [] });
@@ -215,5 +216,43 @@ describe("a file's Check with only a conversation program ticked (#4371)", () =>
     }
     expect(asked).toEqual([]);
     expect(run.runs).toEqual([]);
+  }, 90_000);
+});
+
+describe("a file with nothing to check it against, on the User's own AI (#4244)", () => {
+  beforeAll(async () => {
+    await buildAgentShim();
+  }, 60_000);
+
+  // protects=a Word file whose Folder holds only a copy of it, checked on the User's own Claude Code, keeps the Check pill and says in its card there is nothing to check it against, with Try again, in English and Chinese, and nothing is run; fails_when=the press shows "Check failed" with the words only behind it, or the AI is started
+  test("says so in the card and keeps the Check pill", async () => {
+    const own = runner(async () => ({ kind: "finished", reply: "" }));
+    const { core } = await startAgentsCore(
+      checkingModel({}),
+      { ownAi: own.adapter },
+      { modelSetUp: false },
+    );
+    const sources = await createSourceFolder();
+    const report = docxOf([{ text: OFFICE }]);
+    const [word] = await addAndProcess(core, [
+      await writeSourceFile(sources, "Office hours.docx", report),
+      await writeSourceFile(sources, "Office hours (2).docx", report),
+    ]);
+    if (!word) throw new Error("The Word file was not added.");
+    const bay = await core.createLibraryGroup({ name: "Kestrel Bay", description: "" });
+    for (const each of await core.listDocuments()) await core.assignDocumentGroup(each.id, bay.id);
+    await core.setAgentsEnabled(true);
+    await core.connectAgent({ name: "Claude Code", client: "claude-code", folderIds: [bay.id] });
+    current = core;
+    const shown = await pressedInWindow({ kind: "file", documentId: word.id });
+    expect(shown("en")).toEqual({
+      card: { words: "Nothing to check against: add Documents first", next: "again" },
+      button: "check",
+    });
+    expect(shown("zh-CN")).toEqual({
+      card: { words: "没有可核对的文档：请先添加文档", next: "again" },
+      button: "check",
+    });
+    expect(own.runs).toEqual([]);
   }, 90_000);
 });
