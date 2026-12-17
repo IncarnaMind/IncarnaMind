@@ -241,9 +241,15 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
 
     changedMeanwhile,
 
-    /** Runs `job` in the conversation's lane, after every layout and clear asked for before it. */
+    /**
+     * Runs `job` in the conversation's lane, after every layout and clear asked for before it. It
+     * holds no slot: its disk work takes one in `inSlot`, so a wait in it holds none (#4392).
+     */
     inLane: <T>(conversationId: string, job: () => Promise<T>): Promise<T> =>
-      registry.queue(conversationId, () => slots(job)),
+      registry.queue(conversationId, job),
+
+    /** Runs `job` in one of the slots every conversation's disk work shares. */
+    inSlot: <T>(job: () => Promise<T>): Promise<T> => slots(job),
 
     readDocumentText: (id: string, notRead?: string): string => documentTextOf(deps, id, notRead),
 
@@ -259,12 +265,13 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
      * Clears within the lane turn it is called from, so the layouts asked before it run after it
      * and lay out again, rather than before a clear queued behind them (#4392).
      */
-    async clearInTurn(conversationId: string): Promise<void> {
-      drop(conversationId);
-      await markPending(conversationId);
-      await deps.store.clear(conversationId);
-      registry.disown(conversationId);
-    },
+    clearInTurn: (conversationId: string): Promise<void> =>
+      slots(async () => {
+        drop(conversationId);
+        await markPending(conversationId);
+        await deps.store.clear(conversationId);
+        registry.disown(conversationId);
+      }),
 
     /** Cancels every layout asked for so far: each ends with nothing laid out. */
     cancelAsked: (conversationId: string): void => registry.cancel(conversationId),

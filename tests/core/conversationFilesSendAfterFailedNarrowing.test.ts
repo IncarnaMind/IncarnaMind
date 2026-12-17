@@ -4,6 +4,7 @@
  * with every file it may read and none it may not. Each case reads what the program found in its
  * folder as it started, or the conversations folder once the layout is done.
  */
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildAgentShim } from "../helpers/agents";
 import {
@@ -64,6 +65,7 @@ async function sendHeld(world: World, pairingId: string, mindIds: readonly strin
 const reset = (world: World) => {
   world.faults.failRemoves = false;
   world.faults.failClears = false;
+  world.faults.refusing.clear();
   world.faults.holdRemoves = false;
   world.releaseRemoves();
   world.releaseSync();
@@ -181,6 +183,36 @@ describe("a layout waiting behind a removal of copies that fails (#4392)", () =>
         .toBe(false);
     } finally {
       reset(world);
+      await world.close();
+    }
+  });
+
+  // protects=removals that fail in many conversations at once, each waiting to clear again, hold none of the slots the conversations share while they wait, so a conversation whose folder can be written has its copy taken away at once (#4392); fails_when=that copy is still on disk after the first retry would have started
+  it("takes a copy away at once while other conversations wait to clear again", async () => {
+    const { world, harbour, pairingId, conversations } = await setUp(17);
+    const [writable, ...refusing] = conversations;
+    if (!writable) throw new Error("No conversation");
+    const running: { start: Awaited<ReturnType<World["core"]["askInNote"]>>; release(): void }[] =
+      [];
+    try {
+      // Each with a request running, so each is passed over at once rather than in turn.
+      for (const { mindId } of conversations) {
+        const gate = world.gateNext();
+        const start = await world.core.askInNote({ mindId, pairingId, words: "Go on." });
+        if (start.kind !== "started") throw new Error(`Not started: ${start.kind}`);
+        await gate.entered;
+        running.push({ start, release: gate.release });
+      }
+      for (const each of refusing) world.faults.refusing.add(each.conversationId);
+      await world.core.assignDocumentGroup(harbour.id, null);
+      const folder = join(world.conversationsDir, writable.conversationId);
+      await expect
+        .poll(async () => holds(await filesUnder(folder, folder), HARBOUR), { timeout: 1_500 })
+        .toBe(false);
+    } finally {
+      reset(world);
+      for (const each of running) each.release();
+      await Promise.all(running.map((each) => turnEnd(world, each.start)));
       await world.close();
     }
   });

@@ -196,7 +196,7 @@ export function createConversationFilesReachWatch(deps: {
       await sync.inLane(conversationId, async () => {
         turnCame();
         try {
-          await narrow(conversationId);
+          await sync.inSlot(() => narrow(conversationId));
         } catch (error) {
           log?.warn("agents.conversationFiles.narrowFailed", { error: nameOf(error) });
           // Copies we could not narrow are removed whole, in this turn: a layout waiting behind

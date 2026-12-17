@@ -69,6 +69,8 @@ export interface World {
     failRemoves: boolean;
     /** Each clear fails, as a disk that refuses the write would. */
     failClears: boolean;
+    /** Conversations whose removals and clears fail, as folders the disk refuses would. */
+    refusing: Set<string>;
   };
   /** How many clears are waiting under `holdClears`. */
   heldClears(): number;
@@ -195,6 +197,7 @@ export async function startWorld(
       holdRemoves: false,
       failRemoves: false,
       failClears: false,
+      refusing: new Set(),
     },
     heldClears: () => held.length,
     syncHeld: () => heldSyncs.size > 0,
@@ -303,7 +306,7 @@ export async function startWorld(
       },
       clear: (key) => {
         world.cleared.push(key);
-        if (world.faults.failClears)
+        if (world.faults.failClears || world.faults.refusing.has(key))
           return Promise.reject(new Error("The disk refused the clear."));
         return world.faults.holdClears
           ? quitting
@@ -329,7 +332,8 @@ export async function startWorld(
                 ? new Promise((resolve) => setTimeout(resolve, delayMs))
                 : Promise.resolve()
             ).then(() => {
-              if (world.faults.failRemoves) throw new Error("The disk refused the removal.");
+              if (world.faults.failRemoves || world.faults.refusing.has(args[0]))
+                throw new Error("The disk refused the removal.");
               return real.remove?.(...args);
             }),
           );
