@@ -7660,9 +7660,9 @@ export function createCore(adapters: CoreAdapters): Core {
       liveDocuments: () => documents.names(),
       mindBlocks: checkTargets.peek,
       mindReadOnly: (mindId) =>
-        checkTargets.peek(mindId, (blocks) =>
-          Boolean(blocks.doc && contentVersionOf(blocks.doc) > CONTENT_SCHEMA_VERSION),
-        ),
+        replyTurnIdOf(mindId) === null &&
+        fileCheckIdOf(mindId) === null &&
+        content.contentVersion(mindId) > CONTENT_SCHEMA_VERSION,
       editMind: (mindId, change) => content.edit(mindId, change),
       editOwnMind: (mindId, change) => agentChanges.write(mindId, change),
       checkpoint: (mindId) => {
@@ -8183,6 +8183,10 @@ export function createCore(adapters: CoreAdapters): Core {
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
+    mindReadOnly: (mindId) =>
+      replyTurnIdOf(mindId) === null &&
+      fileCheckIdOf(mindId) === null &&
+      content.contentVersion(mindId) > CONTENT_SCHEMA_VERSION,
     ...ownCheckCoreFeedback(events, checks),
     ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
     onReachChange: onHostedReachChange,

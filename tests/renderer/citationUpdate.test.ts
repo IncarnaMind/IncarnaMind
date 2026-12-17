@@ -125,8 +125,13 @@ vi.mock("../../src/renderer/src/walls", () => ({
   rendererWallGate: () => ({ seesAllDocuments: true }),
 }));
 
-const { canUpdateCitedSentence, citationQuoteGone, citationUpdateKey, followNewVersion } =
-  await import("../../src/renderer/src/citationUpdate");
+const {
+  canUpdateCitedSentence,
+  citationQuoteGone,
+  citationUpdateKey,
+  followNewVersion,
+  openUpdatedCitationTarget,
+} = await import("../../src/renderer/src/citationUpdate");
 const { finishCitationUpdate, ownAiUpdateOf, startCitationUpdate, TURN_APPLY_WAIT_MS } =
   await import("../../src/renderer/src/citationUpdateState");
 const { goneCitationPositions, showLook } = await import(
@@ -892,5 +897,43 @@ describe("patchDiscardedTurn & promote-instant discard race (#4285 B2)", () => {
       view: { phase: "working", agent: "Claude Code", problem: null },
       clear: false,
     });
+  });
+});
+
+describe("the new version opened beside the Note on Update the sentence… (#4392)", () => {
+  const opened = (marked: boolean) => {
+    openCited.mockReset();
+    openUpdatedCitationTarget({
+      attributes: {
+        documentId: "doc-1",
+        documentName: "Amendment",
+        contentHash: "v1",
+        quote: "The closing period is sixty (60) days from signing.",
+        check: "found",
+      } as never,
+      newVersion: {
+        contentHash: "v2",
+        quote: "The closing period is forty-five (45) days from signing.",
+        check: "found",
+        location: { kind: "section", heading: "Notice" },
+      } as never,
+      documentId: "doc-1",
+      lookedAt: "v2",
+      origin: { kind: "mind", mindId: "mind" } as never,
+      number: 1,
+      from: undefined,
+      speakers: null,
+      t: ((key: string) => key) as never,
+      marked,
+    });
+    return openCited.mock.calls[0]?.[1] as { number?: number; label?: string | null };
+  };
+
+  // protects=a rewrite asked of the User's AI opens the new words with no Citation mark, as it may end with no Citation there (the conversation-files path always does); a Citation switched to the new version keeps its numbered mark; fails_when=the viewer shows a found Citation 1 beside words no Citation of the Note quotes
+  test("marks the new words with the Citation only once the Citation is on them", () => {
+    expect(opened(false)).toMatchObject({ label: null });
+    expect(opened(false)).not.toHaveProperty("number");
+    expect(opened(true)).toMatchObject({ number: 1 });
+    expect(opened(true).label).not.toBeNull();
   });
 });

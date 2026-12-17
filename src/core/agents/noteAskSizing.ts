@@ -14,6 +14,7 @@ import {
   conversationInstructions,
   conversationPrompt,
 } from "./conversationFilesReply";
+import { filesRequestWords } from "./conversationFilesSession";
 import { requestBytesFor } from "./hostResultLimits";
 import {
   assertFitsHostRequest,
@@ -23,6 +24,7 @@ import {
 } from "./noteAskComposed";
 import { formatFixRequest, parseFixRequest, syncFixRequestInDb } from "./noteAskFix";
 import { parseQuoteCheck } from "./noteAskPayload";
+import type { NoteRequestPurpose } from "./noteAskPurpose";
 import { type OwnAiLiveMeeting, withMeetingTemplate } from "./noteRequestPrompt";
 import { type NoteSearchScopeReader, resolvePromptScope } from "./noteSearchScope";
 
@@ -206,6 +208,48 @@ export function createNoteRequestSizing(deps: {
     return resolvedWords;
   };
 
+  /**
+   * A request's words at delivery: checked and formatted as `formatOrCheckTurn` does, and where
+   * Documents are files, the file Update the sentence reads (#4392, #822).
+   */
+  const syncSentRequest = (
+    sent: {
+      turnId: string;
+      words: string;
+      fix?: NoteFixRequest;
+      composed?: NoteComposedRequest;
+      quoteCheck?: NoteQuoteCheck;
+      purpose?: NoteRequestPurpose;
+    },
+    pairing: BoundPairing,
+    targetMindId: string,
+    conversationId: string,
+    ctx?: HostRequestContext,
+    quoteText = "",
+    caretText = "",
+  ): string => {
+    const formatted = sent.fix
+      ? fixWordsFor(pairing, targetMindId, sent.fix, ctx)
+      : formatOrCheckTurn(
+          pairing,
+          targetMindId,
+          sent.words,
+          undefined,
+          ctx,
+          quoteText,
+          caretText,
+          sent.composed,
+          sent.quoteCheck,
+        );
+    const files = filesRequestWords(
+      deps.conversationFiles,
+      conversationId,
+      formatted,
+      sent.purpose,
+    );
+    return syncFixRequestInDb(deps.db, deps.now, sent.turnId, sent.words, files);
+  };
+
   const parseIncoming = (input: {
     fix?: unknown;
     composed?: unknown;
@@ -252,5 +296,11 @@ export function createNoteRequestSizing(deps: {
     return { fixInput, composedInput, quoteCheckInput, request, quote, requestFor };
   };
 
-  return { fixWordsFor, formatOrCheckTurn, syncFixRequest, parseIncoming };
+  return {
+    fixWordsFor,
+    formatOrCheckTurn,
+    syncFixRequest,
+    syncSentRequest,
+    parseIncoming,
+  };
 }

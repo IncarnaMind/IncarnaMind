@@ -124,7 +124,8 @@ async function setupEnv(
     checkingModel({}, []),
     {
       ownAi: adapter,
-      ...(enabled && { conversationFiles: true, conversationFilesStore: store }),
+      conversationFiles: enabled,
+      ...(enabled && { conversationFilesStore: store }),
     },
     { modelSetUp: false },
   );
@@ -555,7 +556,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     expect((await readNoteText(selEnv.core, selMind.id)).pendingCount).toBeGreaterThan(0);
   });
 
-  // protects=Stop, failed request, or program exit mid-writing clears the draft and writes nothing; empty writing lands nothing and ends as changed-nothing (#4392); fails_when=partial draft lands after Stop/fail or empty writing leaves stale draft
+  // protects=Stop mid-writing clears the draft, writes nothing to the Note, and keeps the streamed words in the stopped reply; failed request mid-writing writes nothing and keeps no reply; empty writing lands nothing and ends as changed-nothing (#4392); fails_when=partial draft lands after Stop/fail, Stop loses streamed words, or empty writing leaves stale draft
   it("clears draft and writes nothing on Stop, failure, or empty text after start_writing", async () => {
     const hold = gate();
     const stopEnv = await setupEnv(async (agent, request) => {
@@ -586,7 +587,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     await stopEnv.core.stopInNote(convId);
     const stopped = await stopEnv.waitEnd(stopStart);
     expect(stopped.state).toBe("stopped");
-    expect(stopped.reply).toBe("");
+    expect(stopped.reply).toBe("Half-written draft that must not land");
     expect(await stopEnv.core.noteDrafts()).toEqual([]);
     expect(stopEnv.drafts.some((d) => d.kind === "clear")).toBe(true);
     expect((await readNoteText(stopEnv.core, stopMind.id)).blocks.map((b) => b.text)).toEqual([]);
@@ -1409,8 +1410,8 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     expect(end.reply).not.toContain("Ferries carried 212,000 passengers.");
   });
 
-  // protects=when a writing is cut off by Stop, a deleted Note, lost access, or Local mode, none of the written text leaks into the reply whether the program ends finished or failed (#4392); fails_when=cut-off written text appears in the request reply
-  it("never leaks written text into the reply on Stop, deleted Note, lost access, or Local mode (finished or failed end)", async () => {
+  // protects=Stop mid-writing keeps only the text streamed before Stop (never post-Stop text), while deleted Note, lost access, and Local mode keep no written text in the reply whether the program ends finished or failed (#4392); fails_when=Stop loses pre-Stop text or keeps post-Stop text, or deleted Note/lost access/Local mode leaks written text
+  it("keeps pre-Stop text on Stop and never leaks written text on deleted Note, lost access, or Local mode (finished or failed end)", async () => {
     const causes = ["deleteMind", "lostAccess", "localMode", "stop"] as const;
     const endKinds = ["finished", "failed"] as const;
 
@@ -1470,13 +1471,14 @@ describe("Live Note writing from the reply stream (#4392)", () => {
         acted.open();
 
         const end = await env.waitEnd(start);
-        expect(end.reply, `${cause}/${endKind}`).toBe("");
         expect(end.applied, `${cause}/${endKind}`).toEqual([]);
         expect(await env.core.noteDrafts(), `${cause}/${endKind}`).toEqual([]);
         if (cause === "stop") {
           expect(end.state, `${cause}/${endKind}`).toBe("stopped");
+          expect(end.reply, `${cause}/${endKind}`).toBe("Half of the writing");
         } else {
           expect(end.state, `${cause}/${endKind}`).toBe("failed");
+          expect(end.reply, `${cause}/${endKind}`).toBe("");
         }
       }
     }

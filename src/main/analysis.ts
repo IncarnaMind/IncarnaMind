@@ -439,6 +439,7 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
         pending = existing;
         alreadyWaiting = true;
       } else if (existing) {
+        if (lastPhase === "starting") emitPhase?.("running");
         const stop = await waitBehindPendingJob({
           existing,
           budgets,
@@ -450,7 +451,6 @@ export function createElectronAnalysisRuntime(options: ElectronAnalysisOptions):
               signal,
               alreadyWaiting: true,
               isOwner: false,
-              onPhase: emitPhase,
               log,
             }),
           finalize: (outcome, ms) => finalizePending(sandbox, handle, existing, outcome, ms),

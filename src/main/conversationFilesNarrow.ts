@@ -57,7 +57,7 @@ export async function removeConversationCopies(params: {
   const manifestPath = join(params.folder, MANIFEST_FILE);
   const read = await readOwnerFileStatus(
     manifestPath,
-    manifestReadLimit(recorded?.fileCount ?? params.relPaths.length),
+    manifestReadLimit(recorded?.fileCount ?? params.relPaths.length, recorded?.manifestBytes),
   );
   const manifest = read.kind === "ok" ? parseManifest(read.text) : null;
   if (read.kind !== "ok" || !manifest || manifest.libraryDir !== params.libraryDir) {
@@ -139,7 +139,8 @@ export async function removeConversationCopies(params: {
     sha256(indexText),
   );
   totalBytes += (raw.index as { size: number }).size;
-  await writeOwnerFileAtomic(manifestPath, JSON.stringify(raw));
+  const manifestText = JSON.stringify(raw);
+  await writeOwnerFileAtomic(manifestPath, manifestText);
   // A clear marked while this ran must outlive it, or the next start lays the copies out again.
   await params.state.set(
     params.key,
@@ -148,6 +149,7 @@ export async function removeConversationCopies(params: {
       libraryDir: params.libraryDir,
       fileCount: Object.keys(manifest.files).length,
       totalBytes,
+      manifestBytes: Buffer.byteLength(manifestText, "utf8"),
       ...((params.usedAt ?? recorded?.lastUsedAt) !== undefined && {
         lastUsedAt: params.usedAt ?? recorded?.lastUsedAt,
       }),

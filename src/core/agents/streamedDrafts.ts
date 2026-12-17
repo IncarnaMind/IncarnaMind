@@ -12,11 +12,16 @@ import type {
   NoteDraftSnapshot,
   OwnAiDraftChangeDelta,
 } from "../api";
+import { canDrawWithoutVersion, replayDrawnParts } from "./draftAnchor";
 
 export interface DraftTargetResolver {
   emptyNote: boolean;
   hasSelection: boolean;
-  resolveAnchor(paragraph: string, previous: NoteDraftAnchor | null): NoteDraftAnchor | null;
+  resolveAnchor(
+    paragraph: string,
+    previous: NoteDraftAnchor | null,
+    remove?: boolean,
+  ): NoteDraftAnchor | null;
   modeFor(
     parts: readonly { anchor: NoteDraftAnchor; remove: boolean; text: string }[],
   ): NoteDraftMode;
@@ -24,6 +29,7 @@ export interface DraftTargetResolver {
 
 interface StoredPart {
   index: number;
+  paragraph: string;
   anchor: NoteDraftAnchor;
   remove: boolean;
   text: string;
@@ -61,20 +67,7 @@ export interface StreamedDraftDeltaInput {
   resolveTarget: (mindId: string, version?: string) => DraftTargetResolver | null;
 }
 
-const END_ADD = /^¶end\+$/;
-const ZERO_ADD = /^¶0\+$/;
 const BARE_ADD = /^¶\+$/;
-
-function canDrawWithoutVersion(
-  paragraph: string,
-  remove: boolean,
-  emptyNote: boolean,
-  hasHeld: boolean,
-): boolean {
-  if (remove || hasHeld || !emptyNote) return false;
-  const trimmed = paragraph.trim();
-  return END_ADD.test(trimmed) || ZERO_ADD.test(trimmed) || BARE_ADD.test(trimmed);
-}
 
 /**
  * Coordinates live Note drafts across all running own-AI conversations:
@@ -192,25 +185,31 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
         return true;
       };
 
-      // If `version` arrived after changes were held back, re-resolve against that version now.
+      // If `version` arrived after changes were held back or drawn without one, re-check now.
       if (cleanVersion !== undefined && draft.version === undefined) {
         const nextResolver = input.resolveTarget(input.mindId, cleanVersion);
         if (!nextResolver) {
           clearDraft(draft);
           return false;
         }
+        const replayed = replayDrawnParts(draft.parts.values(), nextResolver.resolveAnchor);
+        if (!replayed.ok) {
+          clearDraft(draft);
+          return false;
+        }
+        let anchorCursor = replayed.lastAnchor;
+        draft.lastAnchor = anchorCursor;
         draft.version = cleanVersion;
         draft.resolver = nextResolver;
         const heldOrdered = [...draft.held.values()].sort((a, b) => a.index - b.index);
         draft.held.clear();
         const resolved: { held: HeldPart; anchor: NoteDraftAnchor }[] = [];
-        let anchorCursor = draft.lastAnchor;
         for (const held of heldOrdered) {
           if (draft.skippedSelectionRewrite && BARE_ADD.test(held.paragraph.trim())) {
             draft.skipped.add(held.index);
             continue;
           }
-          const anchor = draft.resolver.resolveAnchor(held.paragraph, anchorCursor);
+          const anchor = draft.resolver.resolveAnchor(held.paragraph, anchorCursor, held.remove);
           if (!anchor) {
             clearDraft(draft);
             return false;
@@ -222,6 +221,7 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
         for (const { held, anchor } of resolved) {
           const part: StoredPart = {
             index: held.index,
+            paragraph: held.paragraph,
             anchor,
             remove: held.remove,
             text: held.text,
@@ -269,7 +269,11 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
             });
             continue;
           }
-          const anchor = draft.resolver.resolveAnchor(change.paragraph, draft.lastAnchor);
+          const anchor = draft.resolver.resolveAnchor(
+            change.paragraph,
+            draft.lastAnchor,
+            change.remove === true,
+          );
           if (!anchor) {
             clearDraft(draft);
             return false;
@@ -277,6 +281,7 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
           if (skipForSelection(change.index, anchor, change.remove === true)) continue;
           part = {
             index: change.index,
+            paragraph: change.paragraph,
             anchor,
             remove: change.remove === true,
             text: "",
@@ -284,6 +289,10 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
           draft.parts.set(change.index, part);
           draft.lastAnchor = anchor;
         } else if (change.remove === true) {
+          if (part.anchor.kind !== "replace") {
+            clearDraft(draft);
+            return false;
+          }
           if (draft.resolver.hasSelection) {
             draft.parts.delete(change.index);
             draft.skippedSelectionRewrite = true;

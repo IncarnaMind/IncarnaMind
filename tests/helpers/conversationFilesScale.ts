@@ -58,6 +58,7 @@ export async function buildSyntheticLibrary(
   sourceDir: string,
   count: number,
   folderCount = 40,
+  sizes: readonly number[] = documentTextBytes(count),
 ): Promise<SyntheticLibrary> {
   const folderIds: string[] = [];
   for (let f = 0; f < folderCount; f += 1) {
@@ -67,7 +68,6 @@ export async function buildSyntheticLibrary(
     });
     folderIds.push(folder.id);
   }
-  const sizes = documentTextBytes(count);
   const documentIds: string[] = [];
   let textBytes = 0;
   const db = openDatabase(join(dataDir, DATABASE_FILE));

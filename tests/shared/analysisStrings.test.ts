@@ -1,10 +1,10 @@
 import { describe, expect, test } from "vitest";
+import { CRASHED_LINE } from "../../src/shared/analysis";
 import {
   type AnalysisUnavailableReason,
-  CRASHED_LINE,
   LINUX_SANDBOX_HELP_URL,
   UNAVAILABLE_LINES,
-} from "../../src/shared/analysis";
+} from "../../src/shared/analysisUnavailable";
 import { translate } from "../../src/shared/i18n";
 
 /*

@@ -106,6 +106,31 @@ test.each([
 );
 
 test.each([
+  ["en", "Analysis couldn’t run: Python was busy with other analyses. Try again in a moment."],
+  ["zh-CN", "无法运行数据分析：Python 正在处理其他分析，请稍后再试。"],
+] as const)(
+  "%s: an analysis call whose wait ran out behind other analyses says Python was busy",
+  (language, said) => {
+    const t: Translate = (key, params) => translate(language, key, params);
+    const call: AnswerToolCall = {
+      id: "analysis-busy",
+      tool: "run_analysis",
+      source: "analysis",
+      input: { title: "Revenue" },
+      status: "done",
+      resultCount: null,
+      analysis: {
+        title: "Revenue",
+        documents: ["sales.csv"],
+        end: "unavailable",
+        reason: "busy",
+      },
+    };
+    expect(textOf(t, call)).toBe(said);
+  },
+);
+
+test.each([
   ["en", "Analysis couldn’t get Python: it doesn’t run on this computer."],
   ["zh-CN", "无法获取数据分析所需的 Python：无法在这台电脑上启动。"],
 ] as const)(
