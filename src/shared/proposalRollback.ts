@@ -10,6 +10,7 @@ import {
   type ProposalAttribute,
   type ProposalRef,
 } from "../core/api";
+import { keepUsersItems } from "./proposalListItems";
 import {
   collectStagedOrAiSpans,
   diffStateVectors,
@@ -235,26 +236,33 @@ export function removeRejectedElement(opts: {
   items: Set<Y.XmlElement>;
   /** Cells of added columns that stay (`keepTypedColumns`). */
   kept: ReadonlySet<Y.XmlElement>;
+  /** The requests that take something out of the Note (`removingRequests`), read before any decision. */
+  replacing: ReadonlySet<string>;
 }): void {
   const { parent, index, child, blocks, attribute, staged, narrowed, items } = opts;
+  let kept = false;
   if (opts.outcome === "reject" && attribute.kind === "insert" && staged) {
-    const kept = pruneStagedElement(child, staged, opts.wanted, opts.readRef, narrowed, items);
+    kept = pruneStagedElement(child, staged, opts.wanted, opts.readRef, narrowed, items);
     if (opts.kept.has(child)) {
       keepCell(child);
       return;
     }
-    if (kept) {
-      if (parent === blocks) {
-        const currentId = child.getAttribute(BLOCK_ID_ATTRIBUTE);
-        if (typeof currentId === "string" && opts.revisedIds(attribute.request).has(currentId)) {
-          // Give the preserved User-typed block a fresh id so restoreRevised can put back the original block.
-          child.setAttribute(BLOCK_ID_ATTRIBUTE, globalThis.crypto.randomUUID());
-          opts.removedAt.set(attribute.request, index);
-          opts.removedFrom.set(attribute.request, opts.answerOf(child));
-        }
+  } else if (opts.outcome === "reject" && attribute.kind === "insert") {
+    const replaces =
+      opts.replacing.has(attribute.request) || opts.revisedIds(attribute.request).size > 0;
+    kept = keepUsersItems(child, replaces);
+  }
+  if (kept) {
+    if (parent === blocks) {
+      const currentId = child.getAttribute(BLOCK_ID_ATTRIBUTE);
+      if (typeof currentId === "string" && opts.revisedIds(attribute.request).has(currentId)) {
+        // Give the preserved User-typed block a fresh id so restoreRevised can put back the original block.
+        child.setAttribute(BLOCK_ID_ATTRIBUTE, globalThis.crypto.randomUUID());
+        opts.removedAt.set(attribute.request, index);
+        opts.removedFrom.set(attribute.request, opts.answerOf(child));
       }
-      return;
     }
+    return;
   }
   if (parent === blocks) {
     opts.removedAt.set(attribute.request, index);
@@ -263,4 +271,14 @@ export function removeRejectedElement(opts: {
   parent.delete(index, 1);
   if (parent instanceof Y.XmlElement) narrowed.add(parent);
   if (parent instanceof Y.XmlElement && LIST_ITEMS.has(parent.nodeName)) items.add(parent);
+}
+
+/** List items, the most deeply nested first: each lifts out of its parent before that one does. */
+export function deepestFirst(items: Iterable<Y.XmlElement>): Y.XmlElement[] {
+  const depth = (element: Y.XmlElement) => {
+    let count = 0;
+    for (let at: unknown = element; at instanceof Y.XmlElement; at = at.parent) count++;
+    return count;
+  };
+  return [...items].sort((a, b) => depth(b) - depth(a));
 }
