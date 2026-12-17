@@ -116,16 +116,21 @@ for (const language of ["en", "zh-CN"] as const) {
       // The status has the card's line to itself while the pages are read.
       await expect(row.getByTestId("all-meta")).toHaveCount(0);
       await still(window, `row-${language}`);
-      // The list has room for the kind, the date and the status, whole, at 900 px.
+      // The list has room for the status, whole, at 900 px.
       await setWindowSize(app, window, 900, 760);
       await showAllAs(window, "list");
       const listed = documentsInAll(window).filter({ hasText: "Harbour plan" });
       await expect(
         listed.getByTestId("document-status").locator('[aria-hidden="true"]'),
       ).toHaveText(words.row);
+      // Nothing cut, and nothing running past its column into the next.
       const cut = await listed.evaluate((item) =>
         [...item.querySelectorAll<HTMLElement>("*")]
-          .filter((each) => each.childElementCount === 0 && each.textContent?.trim())
+          .filter(
+            (each) =>
+              each.getAttribute("role") === "gridcell" ||
+              (each.childElementCount === 0 && each.textContent?.trim()),
+          )
           .filter((each) => !each.classList.contains("sr-only"))
           .filter((each) => each.scrollWidth > each.clientWidth + 1)
           .map((each) => each.textContent),
