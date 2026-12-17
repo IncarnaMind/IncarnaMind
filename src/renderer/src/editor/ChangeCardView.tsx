@@ -16,6 +16,7 @@ import { CheckLineIcon, CloseLineIcon, RegenerateSmallIcon } from "../components
 import { regenerateChange, resolveProposalsIn } from "../editWithAi";
 import { useLanguage, useT } from "../i18n";
 import { ChangeCardFollowUp } from "./CardFollowUpRow";
+import { takesOutMost } from "./cardTakesOut";
 import { useCanFollowUpCard, useCardFollowUpState } from "./changeCardFollowUp";
 import {
   type ChangeCardGroup,
@@ -78,7 +79,7 @@ export function ChangeCardView({
     : { accept: "Ctrl+Enter", reject: "Ctrl+Backspace" };
 
   const heldNote =
-    held === "most-text"
+    held === "most-text" && takesOutMost(editor.state.doc, card)
       ? t("proposal.held.mostText")
       : held === "selection" && removesWithoutReplacing(card)
         ? t("proposal.held.selection")
@@ -258,15 +259,8 @@ export function ChangeCardView({
 
       {notes.length > 0 && (
         <div className="change-card-notes">
-          {notes.map(({ key, node }, at) => (
-            <Fragment key={key}>
-              {at > 0 && (
-                <span aria-hidden="true" className="proposal-dot">
-                  ·
-                </span>
-              )}
-              {node}
-            </Fragment>
+          {notes.map(({ key, node }) => (
+            <Fragment key={key}>{node}</Fragment>
           ))}
         </div>
       )}

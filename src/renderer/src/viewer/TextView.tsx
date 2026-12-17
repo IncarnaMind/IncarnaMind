@@ -15,6 +15,7 @@ import { rtfMarkdown } from "../../../core/documents/formats/rtf";
 import { lineUnits, markdownUnits, type SourceUnit } from "../../../core/documents/formats/text";
 import { findQuote, type TextRange } from "../../../shared/quoteMatch";
 import { useAnnotations, useDocumentAnnotations } from "../annotations";
+import { useViewerHandle } from "../commands/handles";
 import { DocumentFix } from "../components/DocumentFix";
 import { OutlineButton, type OutlineEntry, OutlinePanel } from "../components/OutlinePanel";
 import { logCaught } from "../errorLog";
@@ -137,6 +138,14 @@ export function TextView({ document, target }: { document: Document; target: Vie
   const markdown = document.kind !== "text";
   const literal = document.kind !== "markdown";
   const written = document.kind === "markdown";
+  const markdownHandle = useMemo(
+    () =>
+      written && loaded.kind === "ready"
+        ? { documentId: document.id, source, toggle: () => setSource((shown) => !shown) }
+        : null,
+    [written, loaded.kind, document.id, source],
+  );
+  useViewerHandle("markdown", markdownHandle);
   const units = useMemo(
     () =>
       loaded.kind !== "ready"
@@ -159,20 +168,7 @@ export function TextView({ document, target }: { document: Document; target: Vie
           )
         }
         placeGone={loaded.kind === "ready" && citedPlaceGone(target, units.length)}
-      >
-        {written && loaded.kind === "ready" && (
-          <button
-            type="button"
-            data-testid="viewer-markdown-source"
-            aria-pressed={source}
-            title={source ? t("viewer.markdown.showFormatted") : t("viewer.markdown.showSource")}
-            onClick={() => setSource((shown) => !shown)}
-            className="viewer-text-button"
-          >
-            {t("viewer.markdown.source")}
-          </button>
-        )}
-      </ViewerHeader>
+      />
       {loaded.kind === "loading" ? (
         <OpeningDocument key={attempt} retry={reload} />
       ) : loaded.kind === "missing" ? (

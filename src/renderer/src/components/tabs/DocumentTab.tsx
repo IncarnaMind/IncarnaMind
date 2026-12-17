@@ -288,12 +288,7 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
   const closeList = () => {
     togglePanel(false, viewerId);
     requestAnimationFrame(() => {
-      const toggle = section?.querySelector<HTMLElement>(
-        '[data-testid="viewer-annotations-toggle"]',
-      );
-      (
-        toggle ?? section?.querySelector<HTMLElement>('[data-testid="document-file-menu"]')
-      )?.focus();
+      section?.querySelector<HTMLElement>('[data-testid="document-file-menu"]')?.focus();
     });
   };
   const showPage = () => {

@@ -22,6 +22,7 @@ import {
   documentIdOf,
   launchApp,
   openDocumentAt,
+  openViewerVersions,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -381,7 +382,7 @@ test("a file that can't be written keeps the edit and saves it as a copy beside 
       .poll(async () => slideOnDisk(path, 1))
       .not.toBe(part(unzip(DECK), "ppt/slides/slide1.xml"));
     const edited = await readFile(path);
-    await pointAndClick(window, viewer.getByTestId("version-chip"));
+    await openViewerVersions(window, viewer);
     const list = window.getByTestId("version-list-popover");
     await expect(list).toBeVisible();
     await pointAndClick(
@@ -579,7 +580,7 @@ test("a look at another tab keeps the sitting going, so Put back reaches the dec
     await expect
       .poll(async () => placeOf(await slideOnDisk(path, 1), 4).y)
       .toBe(placeOf(SLIDE_ONE, 4).y + 10 * 9525);
-    await pointAndClick(window, viewer.getByTestId("version-chip"));
+    await openViewerVersions(window, viewer);
     const list = window.getByTestId("version-list-popover");
     await expect(list).toBeVisible();
     await pointAndClick(
@@ -905,7 +906,7 @@ test("after a second sitting, the deck as it was before IncarnaMind first change
     await editor().locator('[data-shape-id="4"]').click();
     await window.keyboard.press("Shift+ArrowDown");
     await expect.poll(async () => Buffer.compare(await readFile(path), before)).not.toBe(0);
-    await pointAndClick(window, viewer.getByTestId("version-chip"));
+    await openViewerVersions(window, viewer);
     const list = window.getByTestId("version-list-popover");
     await expect(list).toBeVisible();
     await expect(list).toContainText("Original file");

@@ -1,3 +1,4 @@
+import { markdownBlockRanges } from "../answers/markdown";
 import type {
   ActiveReplyWriting,
   ReplySegment,
@@ -141,27 +142,28 @@ export function nextWritingDelta<TTurn extends ReplyWritingTurn>(
 
 const BLOCK_SEP = /^\r?\n\r?\n/;
 
+const leadingSpace = (text: string): string => text.slice(0, text.length - text.trimStart().length);
+
 function stripLeadingSequence(
   text: string,
   items: readonly string[],
   mustStartWith?: string,
-): { rest: string; stripped: boolean; hadBlockSep: boolean } | null {
+): { rest: string; stripped: boolean; gap: string } | null {
   let rest = text.trimStart();
   let stripped = false;
-  let hadBlockSep = false;
+  let gap = "";
   for (const item of items) {
     if (!rest.startsWith(item)) return null;
     const after = rest.slice(item.length);
-    const blockSep = BLOCK_SEP.test(after);
+    gap = leadingSpace(after);
     // Without a streamed writing to anchor against, only strip an earlier prose part when it is
     // separated as its own joined block, never when the writing itself starts with the same
     // sentence on the same line (#4392).
-    if (mustStartWith === undefined && !blockSep) return null;
+    if (mustStartWith === undefined && !BLOCK_SEP.test(gap)) return null;
     rest = after.trimStart();
     stripped = true;
-    hadBlockSep = blockSep;
   }
-  if (mustStartWith === undefined) return { rest, stripped, hadBlockSep };
+  if (mustStartWith === undefined) return { rest, stripped, gap };
   // A runner that sent the same prose twice without partIds collapses into one prior segment;
   // keep stripping leading copies of the last prior segment while the remainder still starts
   // with the streamed writing (#4392).
@@ -172,29 +174,54 @@ function stripLeadingSequence(
     if (!after.startsWith(mustStartWith)) break;
     rest = after;
     stripped = true;
-    hadBlockSep = BLOCK_SEP.test(afterRaw);
+    gap = leadingSpace(afterRaw);
   }
-  return rest.startsWith(mustStartWith) ? { rest, stripped, hadBlockSep } : null;
+  return rest.startsWith(mustStartWith) ? { rest, stripped, gap } : null;
 }
 
+/** `gap` is what the final reply puts between the parts before the writing; null when no part shows it. */
 function stripJoinedPrefix(
   finalText: string,
   prior: readonly string[],
   mustStartWith?: string,
-): { text: string; stripped: boolean; hadBlockSep: boolean } {
-  if (prior.length === 0) return { text: finalText, stripped: false, hadBlockSep: false };
+): { text: string; stripped: boolean; gap: string | null } {
   for (let start = 0; start < prior.length; start += 1) {
     const res = stripLeadingSequence(finalText, prior.slice(start), mustStartWith);
-    if (res !== null)
-      return { text: res.rest, stripped: res.stripped, hadBlockSep: res.hadBlockSep };
+    if (res !== null) return { text: res.rest, stripped: res.stripped, gap: res.gap };
   }
-  return { text: finalText, stripped: false, hadBlockSep: false };
+  return { text: finalText, stripped: false, gap: null };
 }
 
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+
+/**
+ * Whether words the final reply holds after the streamed writing could be a part of their own,
+ * the only shape in which closing words and the writing's last part look alike. Words that go on
+ * with a word, a line or an open code block, follow a line break the stream already gave, or
+ * don't begin with the reply's own part separator can only be the writing (#4392).
+ */
+function couldStartNewPart(written: string, tail: string, gap: string | null): boolean {
+  if (/\s$/.test(written)) return false;
+  const at = written.length;
+  const whole = `${written}${tail}`;
+  const fenced = markdownBlockRanges(whole).fenced;
+  if (fenced.some((range) => range.start < at && /\S/.test(whole.slice(at, range.end)))) {
+    return false;
+  }
+  if (WORD_CHAR.test(written.at(-1) ?? "") && WORD_CHAR.test(tail[0] ?? "")) return false;
+  if (gap === null) return /^(?:\r?\n)+\S/.test(tail);
+  return tail.startsWith(gap) && /^\S/.test(tail.slice(gap.length));
+}
+
+/**
+ * Words the final reply holds beyond the streamed writing, which land in the Note; `alsoReply`
+ * when they could as well be closing words, so they stay in the reply too rather than be lost
+ * from either (#4392).
+ */
 export function finalWritingTail<TTurn extends ReplyWritingTurn>(
   entry: ActiveReplyWriting<TTurn>,
   finalText: string,
-): string | null {
+): { text: string; alsoReply: boolean } | null {
   if (entry.receivedSaid) {
     const earlierParts = (entry.segment.parts ?? [])
       .slice(0, -1)
@@ -203,15 +230,15 @@ export function finalWritingTail<TTurn extends ReplyWritingTurn>(
     const {
       text: candidate,
       stripped,
-      hadBlockSep,
+      gap,
     } = stripJoinedPrefix(finalText, [...entry.priorSegments, ...earlierParts], entry.segmentText);
     if (candidate.length > entry.segmentText.length && candidate.startsWith(entry.segmentText)) {
       const tail = candidate.slice(entry.segmentText.length);
-      // In a joined multi-part reply, words separated as a new block (or glued without a block
-      // break) after the streamed writing are closing reply prose, not an unstreamed writing tail (#4392).
-      if (stripped && (!hadBlockSep || BLOCK_SEP.test(tail))) return null;
+      if (couldStartNewPart(entry.segmentText, tail, stripped ? gap : null)) {
+        return { text: tail, alsoReply: true };
+      }
       updateCurrentPart(entry, candidate, undefined);
-      return tail;
+      return { text: tail, alsoReply: false };
     }
     return null;
   }
@@ -226,9 +253,20 @@ export function finalWritingTail<TTurn extends ReplyWritingTurn>(
     entry.segmentLength = afterPrior.length;
     entry.segmentText = afterPrior;
     entry.segment.parts = [{ text: afterPrior }];
-    return afterPrior;
+    return { text: afterPrior, alsoReply: false };
   }
   return null;
+}
+
+/** Leaves `tail` in the reply as well once the writing has taken it, after `finishEntry` (#4392). */
+export function keepTailInReply<TTurn extends ReplyWritingTurn>(
+  entry: ActiveReplyWriting<TTurn>,
+  state: TurnReplyWritingState,
+  streamed: string,
+  tail: string,
+): void {
+  entry.segment.text = streamed;
+  appendProseSegment(state, tail.trim());
 }
 
 export function applyReplyWritingDelta<TTurn extends ReplyWritingTurn>(

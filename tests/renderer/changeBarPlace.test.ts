@@ -190,4 +190,41 @@ describe("Where a narrow-window floating Change Card goes (#3655)", () => {
     expect(rect.top).toBeGreaterThanOrEqual(narrowPage.top + GAP_PX);
     expect(rect.bottom).toBeLessThanOrEqual(450 - GAP_PX);
   });
+
+  describe("a change taller than the page, with no place clear of it (#4111)", () => {
+    const narrowPage: ChangeBarBox = { left: 48, top: 44, right: 540, bottom: 892 };
+    const change: ChangeBarBox = { left: 80, top: 69, right: 480, bottom: 1367 };
+    const firstLine: ChangeBarBox = { ...change, bottom: change.top + 26 };
+    const placeOf = (bottomLimit: number, page = narrowPage) =>
+      narrowCardPlace({
+        change,
+        paragraph: change,
+        changedBoxes: [change],
+        checkBoxes: [],
+        textColumn: { left: 80, right: 480 },
+        page,
+        card: narrowCard,
+        bottomLimit,
+      });
+    const place = (bottomLimit: number, page = narrowPage) =>
+      cardBox(placeOf(bottomLimit, page), narrowCard);
+
+    test.each([
+      ["the input at its tallest", 616],
+      ["the input at one line", 800],
+      ["the bulk bar above the input", 560],
+      ["no input", narrowPage.bottom],
+    ])("docks just above %s, its first line clear", (_, bottomLimit) => {
+      const rect = place(bottomLimit);
+      expect(rect.bottom).toBe(bottomLimit - UNDER_GAP_PX);
+      expect(overlap(rect, firstLine)).toBe(false);
+      expect(rect.left + rect.right).toBe(80 + 480);
+      expect(placeOf(bottomLimit)).toMatchObject({ docked: true });
+    });
+
+    test("on a page too short for it, stays at the page's top gap", () => {
+      const short: ChangeBarBox = { ...narrowPage, bottom: 200 };
+      expect(place(150, short).top).toBe(short.top + GAP_PX);
+    });
+  });
 });

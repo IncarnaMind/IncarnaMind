@@ -238,6 +238,26 @@ function sanitizeComparisonQuestions(raw: unknown): ComparisonQuestion[] | null 
   return out;
 }
 
+const objectOf = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
+/**
+ * The quotes a verdict stands on beyond the one it shows, on a mark and on the verdict it keeps
+ * while a scan's unsure quote holds it back (#4346).
+ */
+const verdictCites = (rec: Record<string, unknown>): unknown[] => [
+  objectOf(rec.unsupported)?.quoted,
+  ...listOf(objectOf(objectOf(rec.calculation)?.figure)?.inputs).map(
+    (input) => objectOf(input)?.citation,
+  ),
+  ...listOf(objectOf(rec.correction)?.choices).map((choice) => objectOf(choice)?.evidence),
+  ...listOf(rec.found),
+  ...listOf(rec.scanQuotes),
+];
+
 /** Whether a `claimCheck` mark or node attribute touches any walled Document (or is unproven). */
 function isClaimCheckWalled(raw: unknown, gate: WallGate, libraryLoaded: boolean): boolean {
   if (!libraryLoaded) return true;
@@ -265,26 +285,8 @@ function isClaimCheckWalled(raw: unknown, gate: WallGate, libraryLoaded: boolean
       if (Array.isArray(evidence) && evidence.some(blockedCite)) return true;
     }
   }
-  if (rec.unsupported && typeof rec.unsupported === "object") {
-    if (blockedCite((rec.unsupported as Record<string, unknown>).quoted)) return true;
-  }
-  if (rec.calculation && typeof rec.calculation === "object") {
-    const figure = (rec.calculation as Record<string, unknown>).figure;
-    if (figure && typeof figure === "object") {
-      const inputs = (figure as Record<string, unknown>).inputs;
-      if (Array.isArray(inputs)) {
-        for (const input of inputs) {
-          if (
-            input &&
-            typeof input === "object" &&
-            blockedCite((input as Record<string, unknown>).citation)
-          ) {
-            return true;
-          }
-        }
-      }
-    }
-  }
+  const given = objectOf(rec.given);
+  if ([...verdictCites(rec), ...(given ? verdictCites(given) : [])].some(blockedCite)) return true;
   if (Array.isArray(rec.figures)) {
     for (const finding of rec.figures) {
       if (!finding || typeof finding !== "object") continue;

@@ -46,12 +46,16 @@ import {
   shownProposal,
   sourcesRemoved,
 } from "./proposalReview";
+import { rangeBox } from "./rangeBox";
 import { uncitedSentences } from "./uncitedSentences";
 import { blockAt } from "./writingPlace";
 
 const LEAVE_MS = 300;
 
-function anchorTopOf(editor: Editor, frameTop: number, pos: number): number {
+function anchorTopOf(editor: Editor, frameTop: number, pos: number, end = pos): number {
+  // A rewritten paragraph hides its struck words, so the change starts where its first line shows.
+  const shown = end > pos ? rangeBox(editor, pos, end) : null;
+  if (shown) return Math.max(0, shown.top - frameTop);
   try {
     const safe = Math.max(0, Math.min(pos, editor.state.doc.content.size));
     const coords = editor.view.coordsAtPos(safe);
@@ -348,7 +352,7 @@ export function ChangeCardsLayer({
     return (
       <div className="change-cards-layer" ref={layerRef} data-testid="change-cards-layer">
         {cards.map((card, index) => {
-          const anchorTop = anchorTopOf(editor, frameTop, card.from);
+          const anchorTop = anchorTopOf(editor, frameTop, card.from, card.end);
           const top = placed.find((each) => each.id === card.id)?.top ?? anchorTop;
           const active = activeCardId === card.id || (activeCardId === null && cards.length === 1);
           return (

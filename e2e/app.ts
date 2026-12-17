@@ -1949,6 +1949,11 @@ export async function openDocumentTags(item: Locator): Promise<Locator> {
   return menu.getByTestId("tag-token");
 }
 
+export async function openViewerVersions(window: Page, viewer: Locator): Promise<void> {
+  await pointAndClick(window, viewer.getByTestId("document-file-menu"));
+  await pointAndClick(window, window.getByTestId("document-versions"));
+}
+
 /**
  * Sets where new files go (the Output location) through the core's bridge, as
  * Settings › General would, so the next save goes there without asking.

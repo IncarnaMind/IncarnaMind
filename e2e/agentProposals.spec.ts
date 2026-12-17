@@ -250,7 +250,14 @@ test("an agent's small change lands at once with Undo, and a rewrite of most of 
     await pointAndClick(window, editor.locator("ins.proposal-insert").first());
     const bar = window.getByTestId("change-bar");
     await expect(bar.getByTestId("change-bar-author")).toHaveCount(0);
-    await expect(bar.getByTestId("change-bar-held")).toHaveText("Rewrites most of your text");
+    // "Rewrites most of your text" stands on the card that takes out most of the words it touches,
+    // not on the one that changes one word of five.
+    const cards = window.locator("[data-change-card]");
+    await expect(cards).toHaveCount(3);
+    await expect(bar.getByTestId("change-bar-held")).toHaveCount(0);
+    await expect(cards.nth(2).getByTestId("change-bar-held")).toHaveText(
+      "Rewrites most of your text",
+    );
     await expect(bar.getByTestId("change-bar-uncited")).toHaveText("1 with no Citation");
     await shot(window, "agent-proposals-waiting-en");
 
@@ -280,11 +287,12 @@ test("an agent's small change lands at once with Undo, and a rewrite of most of 
 
     await setLanguage(window, "zh-CN");
     await cycles("2 句无引用");
-    await expect(bar.getByTestId("change-bar-held")).toHaveText("会改写大部分内容");
+    await expect(bar.getByTestId("change-bar-held")).toHaveCount(0);
     await expect(footBar.getByTestId("changes-foot-from")).toHaveText(
       "来自 Research assistant agent",
     );
     await shot(window, "agent-proposals-uncited-zh");
+    await expect(cards.nth(2).getByTestId("change-bar-held")).toHaveText("会改写大部分内容");
 
     // The User edits the word the rewrite replaces: out of date, it can only be rejected, since
     // IncarnaMind can't ask the agent to make it again.

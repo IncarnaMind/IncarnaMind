@@ -181,7 +181,8 @@ test("a web page added from the + menu is a Document named by its title, opened 
   await screenshot(window, "web-page-viewer");
 
   // The header opens the live page; the menu fetches it again, opens it and copies its address.
-  await viewer.getByTestId("viewer-open-externally").click();
+  await viewer.getByTestId("document-file-menu").click();
+  await window.getByTestId("document.openLivePage").click();
   await openAll(window);
   const menu = await openAllItemMenu(window, row);
   await expect(menu.getByTestId("document.fetchAgain")).toBeVisible();

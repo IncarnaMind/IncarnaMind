@@ -10,7 +10,6 @@ import {
   PROPOSAL_ATTRIBUTE,
   type ProposalAttribute,
   type ProposalRef,
-  WORD_CHANGE_ID,
 } from "../core/api";
 import {
   collectStagedOrAiSpans,
@@ -21,6 +20,7 @@ import {
   type StagedClockRanges,
 } from "./proposalRollbackText";
 import { byColumns, dropRows } from "./tableRows";
+import { holdsAiWords, keepsTypedWords } from "./typedWords";
 
 export { diffStateVectors, isStagedItem, resolveProposalText, type StagedClockRanges };
 
@@ -63,27 +63,12 @@ const REJECTED: StagedClockRanges = new Map();
 const isTheAis = (item: Y.Item | null, ranges: StagedClockRanges) =>
   ranges === REJECTED || isStagedItem(item, ranges);
 
-const holdsAiWords = (node: Y.XmlElement | Y.XmlText): boolean =>
-  node instanceof Y.XmlText
-    ? collectStagedOrAiSpans(node, REJECTED).length > 0
-    : node.toArray().some((child) => !(child instanceof Y.XmlHook) && holdsAiWords(child));
-
-/**
- * Whether a Reject of `part`, which `ref` adds, can keep the words the User typed in it, as one of
- * words keeps them (`resolveProposalText`): not when its target says it takes something out
- * (`addOnly` holds those that don't), since what it writes over the User's text may copy their
- * words, nor from a Word file, which marks none of its words as the AI's. One made before targets
- * were recorded keeps them when one of its `parts` holds words marked as the AI's, as main kept a
- * list's items.
- */
-function keepsTyped(
+/** Whether a Reject of `part`, which `ref` adds, can keep the words the User typed in it. */
+const keepsTyped = (
   ref: ProposalRef,
   addOnly: ReadonlySet<string>,
   parts: readonly Y.XmlElement[],
-): boolean {
-  if (ref.id.startsWith(WORD_CHANGE_ID)) return false;
-  return ref.target === undefined ? parts.some(holdsAiWords) : addOnly.has(ref.target);
-}
+): boolean => keepsTypedWords(ref, addOnly, () => parts.some(holdsAiWords));
 
 function hasUserContent(node: Y.XmlElement | Y.XmlText, ranges: StagedClockRanges): boolean {
   if (node instanceof Y.XmlText) {
