@@ -14,11 +14,7 @@ import { ended } from "../helpers/conversationFilesCore";
 type Warm = Parameters<OwnAiRunner["status"]>[1];
 
 /** A program whose check main's runner would run: one probe shared by callers, only a pass kept. */
-async function startProgram(
-  client: OwnAiClient,
-  script: { installed?: boolean; status?: OwnAiStatus; consent?: boolean } = {},
-) {
-  await buildAgentShim();
+function programOf(script: { installed?: boolean; status?: OwnAiStatus } = {}) {
   const cache = createOwnAiPreflightCache<OwnAiClient>();
   const counts = { installed: 0, probes: 0, runs: 0, closedWarm: 0 };
   const warms: NonNullable<Warm>[] = [];
@@ -47,24 +43,6 @@ async function startProgram(
       return { kind: "finished", reply: "Ready." };
     },
   };
-  const { core } = await startAgentsCore(
-    checkingModel({}),
-    { ownAi: runner },
-    { modelSetUp: false },
-  );
-  core.on("consent.requested", (request) => {
-    void core.respondToConsent(request.requestId, script.consent ?? true);
-  });
-  await core.setAgentsEnabled(true);
-  const events: NoteTurnEvent[] = [];
-  core.on("agents.noteTurn", (event) => events.push(event));
-  const { pairing } = await core.connectAgent({
-    name: "Agent",
-    client,
-    folderIds: [ALL_SHARED_ID],
-    propose: true,
-  });
-  const mind = await core.createMind({ title: "Typed Note" });
   const holdChecks = () => {
     const held = Promise.withResolvers<void>();
     hold = held.promise;
@@ -73,9 +51,54 @@ async function startProgram(
       held.resolve();
     };
   };
+  return { runner, counts, warms, holdChecks };
+}
+
+async function openCore(runner: OwnAiRunner, consent: boolean, dataDir?: string) {
+  const opened = await startAgentsCore(
+    checkingModel({}),
+    { ownAi: runner },
+    { modelSetUp: false, ...(dataDir && { dataDir }) },
+  );
+  const asked = { consent: 0 };
+  opened.core.on("consent.requested", (request) => {
+    asked.consent += 1;
+    void opened.core.respondToConsent(request.requestId, consent);
+  });
+  const events: NoteTurnEvent[] = [];
+  opened.core.on("agents.noteTurn", (event) => events.push(event));
+  return { ...opened, asked, events };
+}
+
+/**
+ * The app reopened after a Send that asked for the consent (given unless `consent` is false), with
+ * `script` the program now: what a first character typed after a restart finds.
+ */
+async function startProgram(
+  client: OwnAiClient,
+  script: { installed?: boolean; status?: OwnAiStatus; consent?: boolean } = {},
+) {
+  await buildAgentShim();
+  const consent = script.consent ?? true;
+  const before = await openCore(programOf().runner, consent);
+  await before.core.setAgentsEnabled(true);
+  const { pairing } = await before.core.connectAgent({
+    name: "Agent",
+    client,
+    folderIds: [ALL_SHARED_ID],
+    propose: true,
+  });
+  const mind = await before.core.createMind({ title: "Typed Note" });
+  const first = await before.core.askInNote({ mindId: mind.id, words: "Hello?" });
+  if (first.kind === "started") await ended(before.core, first, before.events);
+  await before.core.closingFiles();
+  before.core.close();
+
+  const program = programOf(script);
+  const { core, asked, events } = await openCore(program.runner, consent, before.dataDir);
   const ask = (mindId = mind.id) => core.askInNote({ mindId, words: "What changed?" });
   const land = async (start: NoteRequestStart) => (await ended(core, start, events)).state;
-  return { core, pairing, mind, counts, warms, events, holdChecks, ask, land };
+  return { core, pairing, mind, asked, events, ask, land, ...program };
 }
 
 const until = async (done: () => boolean) => {
@@ -136,11 +159,12 @@ describe("the program checked at the first character typed (#4392)", { timeout: 
     expect(env.counts.probes).toBe(1);
   });
 
-  it("without the consent nothing of the program starts", async () => {
+  it("without the consent typing asks nothing and nothing of the program starts", async () => {
     const env = await startProgram("codex", { consent: false });
 
     await env.core.typedInNote({ mindId: env.mind.id });
 
+    expect(env.asked.consent).toBe(0);
     expect(env.counts.probes).toBe(0);
     expect(env.warms).toEqual([]);
     expect(env.counts.runs).toBe(0);

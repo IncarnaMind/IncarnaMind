@@ -5599,14 +5599,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
 
   const filesCleanup = convFiles.conversationFilesCleanup(db, options);
   // The first character typed checks the program a Send would use, so the Send finds it checked or
-  // joins the check under way (#4392). The same steps as the Send's preflight, in its order: nothing
-  // of the program starts before the consent. A failed check says nothing; the Send reports it.
+  // joins the check under way (#4392). The same steps as the Send's preflight, in its order. A
+  // failed check says nothing; the Send reports it.
   const checkTyped = async (pairing: AgentPairing, conversationId: string, mindId: string) => {
     const client = clientOf(pairing);
     const runner = options.runner;
     if (!runner || !client || preflightReady.has(client)) return;
+    // Background work never asks: only a consent already given lets the program start.
     if (options.heldBack(pairing, mindId) !== null || !(await runner.installed(client))) return;
-    if (!(await options.consented(pairing)) || options.lifetime.aborted) return;
+    if (options.lifetime.aborted) return;
     // The Send reports a socket it can't reach when it asks for it.
     const reachable = await (options.ensureReachable?.() ?? Promise.resolve()).then(
       () => true,
