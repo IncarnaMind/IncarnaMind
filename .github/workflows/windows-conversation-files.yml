@@ -12,6 +12,8 @@ on:
       - tests/main/conversationFilesWindowsPath.test.ts
       - tests/core/conversationFilesNames.test.ts
       - tests/core/conversationFilesModel.test.ts
+      - tests/core/conversationFilesTakenAway.test.ts
+      - tests/main/conversationFilesNarrow.test.ts
       - tests/helpers/conversationFiles*.ts
       - tests/core/conversationFilesScale.test.ts
       - tests/core/conversationFilesTypedScale.test.ts
@@ -65,7 +67,9 @@ jobs:
           npx --no-install vitest run --reporter verbose \
             tests/main/conversationFilesWindowsPath.test.ts \
             tests/core/conversationFilesNames.test.ts \
-            tests/core/conversationFilesModel.test.ts
+            tests/core/conversationFilesModel.test.ts \
+            tests/core/conversationFilesTakenAway.test.ts \
+            tests/main/conversationFilesNarrow.test.ts
 
   # A layout's time is mostly the file system's, so each system's numbers are its own (#4392).
   conversation-files-scale:

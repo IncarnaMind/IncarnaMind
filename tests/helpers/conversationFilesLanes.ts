@@ -258,6 +258,13 @@ export async function startLaneWorld(
   const type = (note: number) =>
     env.core.typedInNote({ mindId: notes[note] ?? "", pairingId: allowed.pairingId });
 
+  /** A removal the reach watch started before a quit still writes once the core is closed. */
+  const writesEnded = async () => {
+    for (let waited = 0; (hooks.writing ?? 0) > 0 && waited < 30_000; waited += 20) {
+      await sleep(20);
+    }
+  };
+
   const settle = async () => {
     for (let round = 0; round < 50 && pending.size > 0; round += 1) {
       release();
@@ -362,6 +369,7 @@ export async function startLaneWorld(
       await settle();
       holds.push(...kept);
       await env.core.close();
+      await writesEnded();
       env = await startConversationFilesCore({
         dataDir: env.dataDir,
         conversationsDir: env.conversationsDir,
@@ -477,6 +485,7 @@ export async function startLaneWorld(
     async close() {
       await settle();
       await env.core.close();
+      await writesEnded();
     },
     hold,
     release,

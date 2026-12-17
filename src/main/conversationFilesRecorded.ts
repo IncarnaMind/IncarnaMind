@@ -7,6 +7,7 @@ import {
 } from "../core/agents/conversationFilesAdapter";
 import { removeMirroredFolder } from "./conversationFilesDirs";
 import { isStrictlyInside } from "./conversationFilesIo";
+import { laidOutRecords } from "./conversationFilesNarrow";
 import type { ConversationFilesState } from "./conversationFilesState";
 import { noticeFolderPath } from "./conversationFilesVerify";
 import { CONVERSATION_KEY, conversationOfFolder } from "./conversationsFolder";
@@ -109,6 +110,7 @@ export function recordedMethods(
       enqueue(conversationKey, () => touchRecorded(state, conversationKey, nowMs)),
     recorded: async () => recordedInside(state, await currentRoot()),
     onDisk: async () => onDiskKeys(state, await currentRoot()),
+    laidOut: () => laidOutRecords(state),
     clearMoved: (conversationKey: string, folderName: string) =>
       enqueue(conversationKey, async () =>
         clearMovedFolder({ ...clearing, root: await currentRoot() }, conversationKey, folderName),

@@ -11,6 +11,49 @@ import { describe, expect, it } from "vitest";
 import { buildAgentShim } from "../helpers/agents";
 import { generate, type Op, runSequence, shrink } from "../helpers/conversationFilesModel";
 
+/** Every step that takes text away, idle and during a running request, and every way of quitting. */
+const TAKING_AWAY: Op[] = [
+  { k: "addDoc", folder: 0, name: 0 },
+  { k: "addDoc", folder: 1, name: 1 },
+  { k: "addDoc", folder: 2, name: 2 },
+  { k: "addDoc", folder: 3, name: 4 },
+  { k: "addDoc", folder: 0, name: 5 },
+  { k: "addDoc", folder: 2, name: 3 },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "ask", note: 1, prog: 1, fresh: false },
+  { k: "deleteDoc", doc: 0 },
+  { k: "purgeDoc", doc: 0 },
+  { k: "wall", on: true },
+  { k: "moveDoc", doc: 2, folder: 1 },
+  { k: "share", how: 2 },
+  { k: "share", how: 0 },
+  { k: "wall", on: false },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "ask", note: 1, prog: 1, fresh: false },
+  { k: "during", what: 0, pick: 0, note: 0, prog: 0 },
+  { k: "during", what: 1, pick: 1, note: 0, prog: 0 },
+  { k: "during", what: 4, pick: 0, note: 0, prog: 0 },
+  { k: "during", what: 3, pick: 0, note: 1, prog: 1 },
+  { k: "during", what: 2, pick: 2, note: 1, prog: 1 },
+  { k: "writeNote", note: 1 },
+  { k: "writeNote", note: 2 },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "during", what: 5, pick: 0, note: 0, prog: 0 },
+  { k: "wall", on: false },
+  { k: "addDoc", folder: 2, name: 1 },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "quitSoon", doc: 0 },
+  { k: "quitLayout", note: 0, prog: 0 },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "ask", note: 2, prog: 0, fresh: false },
+  { k: "removeOverLayout", pick: 0, note: 0, prog: 0, clear: false },
+  { k: "removeOverLayout", pick: 1, note: 0, prog: 0, clear: true },
+  { k: "local", on: false },
+  { k: "ask", note: 0, prog: 0, fresh: false },
+  { k: "quitClear", what: 1, note: 2, prog: 0 },
+  { k: "quitClear", what: 0, note: 0, prog: 0 },
+];
+
 /** Enough Documents for the index to be split by Folder, then changes to them (#4392). */
 const SPLIT: Op[] = [
   { k: "bulk", folder: 0 },
@@ -33,6 +76,19 @@ const firstSeed = Number(process.env.CONVERSATION_FILES_MODEL_SEED ?? 4392);
 const hunting = process.env.CONVERSATION_FILES_MODEL_SEQUENCES !== undefined;
 
 describe("conversation files keep exactly what the program may read (#4392)", () => {
+  it("takes away text the User took away, while a request runs and across a quit", async () => {
+    await buildAgentShim();
+    const result = await runSequence(TAKING_AWAY);
+    expect(result.error).toBeNull();
+    expect(result.violations).toEqual([]);
+    expect([...result.outcomes.keys()].filter((what) => what.startsWith("during "))).toHaveLength(
+      6,
+    );
+    expect(result.outcomes.get("quit during a clear")).toBe(2);
+    expect(result.outcomes.get("removal over a layout")).toBe(1);
+    expect(result.outcomes.get("removal over a layout and a clear")).toBe(1);
+  }, 120_000);
+
   it("keeps each Folder's own INDEX.txt true once the index is split", async () => {
     await buildAgentShim();
     const result = await runSequence(SPLIT);

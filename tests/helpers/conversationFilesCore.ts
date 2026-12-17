@@ -152,6 +152,16 @@ export async function startConversationFilesCore(
         }) ?? Promise.resolve(0)
       );
     },
+    ...(base.remove && {
+      async remove(...args: Parameters<NonNullable<typeof base.remove>>) {
+        hooks.writing = (hooks.writing ?? 0) + 1;
+        try {
+          await base.remove?.(...args);
+        } finally {
+          hooks.writing -= 1;
+        }
+      },
+    }),
     clearAll: () => base.clearAll(),
     onDisk: () => base.onDisk?.() ?? Promise.resolve([]),
     markPendingClear(key) {

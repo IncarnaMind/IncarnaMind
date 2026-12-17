@@ -5,6 +5,7 @@ import * as Y from "yjs";
 import type { Core } from "../../src/core";
 import { createFakeAnalysisRuntime, type FakeAnswer } from "../../src/core/analysis/fake";
 import { nodeOf } from "../../src/core/answers/blocks";
+import { toolRecord } from "../../src/core/answers/toolRecord";
 import { plainText } from "../../src/core/mindText";
 import { type AnalysisJob, noAnalysisOutput } from "../../src/shared/analysis";
 import { answerBlocks, pageBlocks } from "../../src/shared/answerBlocks";
@@ -1057,6 +1058,21 @@ describe("an Analysis an Answer runs", () => {
     );
     expect(results[6]).toContain("Analysis 1:");
     expect(results.at(-1)).toContain("You have run 6 analyses for this Question");
+    // A still-starting wait is not an analysis: it gets no number and no line in earlier turns' record (#4213).
+    const waitingCalls = answer.toolCalls.filter(
+      (call) =>
+        call.source === "analysis" &&
+        call.analysis?.end === "unavailable" &&
+        call.analysis.reason === "starting",
+    );
+    expect(waitingCalls).toHaveLength(6);
+    expect(waitingCalls.every((call) => call.analysis?.number === undefined)).toBe(true);
+    const record = toolRecord(answer.toolCalls, () => null);
+    expect(record).not.toContain("Analysis 0");
+    expect(record).not.toContain(": unavailable");
+    expect(record).toContain("Analysis 1");
+    expect(record).toContain("Analysis 6");
+    expect(toolRecord(waitingCalls, () => null)).toBe("");
   });
 
   test("a sheet longer than an Analysis reads is read only in part, and the model is told to say so", async () => {

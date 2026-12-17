@@ -60,6 +60,19 @@ export interface ConversationFilesBounds {
   readonly maxTotalBytes?: number;
 }
 
+/** A Folder's own INDEX.txt, rendered from the sizes of the files laid out (#4392). */
+export interface ConversationFolderListingItem {
+  readonly relPath: string;
+  render(sizes: ReadonlyMap<string, number>): string;
+}
+
+/** A conversation the store holds copies for, as its record says (#4392). */
+export interface LaidOutConversationRecord {
+  readonly key: string;
+  readonly lastUsedAt?: number;
+  readonly pendingClear: boolean;
+}
+
 /**
  * Host filesystem capability for mirroring reachable Documents and other Notes into a Note
  * conversation's working folder under owner-only permissions (#4392).
@@ -78,6 +91,21 @@ export interface ConversationFilesAdapter {
   clear(conversationKey: string): Promise<void>;
   clearAll(): Promise<void>;
   markPendingClear?(conversationKey: string): Promise<void>;
+  /**
+   * Removes these copies and Folder listings, if the record lists them as ours, then writes
+   * `listings` and the index, leaving every other copy as it is; queued behind the conversation's
+   * other writes.
+   */
+  remove?(
+    conversationKey: string,
+    relPaths: readonly string[],
+    listings: readonly ConversationFolderListingItem[],
+    renderIndex: (sizes: ReadonlyMap<string, number>) => string,
+    libraryDir: string,
+    nowMs?: number,
+  ): Promise<void>;
+  /** Every conversation whose copies an earlier run recorded, for the pass at the next start. */
+  laidOut?(): Promise<readonly LaidOutConversationRecord[]>;
   evict?(options: ConversationFilesEvictOptions): Promise<number>;
   /**
    * Marks a conversation's files used now, when a Send uses them without a new layout; false when
@@ -109,8 +137,8 @@ export interface ConversationOnDisk {
  */
 export class UnverifiedConversationFolderError extends Error {
   readonly folderPath: string;
-  constructor(folderPath: string) {
-    super("Mirrored Library folder could not be verified or cleared.");
+  constructor(folderPath: string, options?: { readonly cause?: unknown }) {
+    super("Mirrored Library folder could not be verified or cleared.", options);
     this.name = "UnverifiedConversationFolderError";
     this.folderPath = folderPath;
   }

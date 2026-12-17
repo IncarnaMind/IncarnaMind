@@ -1,7 +1,13 @@
 import type { SearchScope } from "../api";
+import { createKeptBindings } from "./conversationFilesBindingsKept";
 import { createSlots, throwSettled } from "./conversationFilesClearMany";
-import { type ConversationBindingsMap, lookupHistoricalBinding } from "./conversationFilesPaths";
-import { type ConversationFileLookup, lookupConversationFile } from "./conversationFilesPlan";
+import { documentTextOf } from "./conversationFilesGather";
+import { lookupHistoricalBinding } from "./conversationFilesPaths";
+import {
+  type ConversationFileLookup,
+  type ConversationFilePlan,
+  lookupConversationFile,
+} from "./conversationFilesPlan";
 import {
   type ConversationFilesSyncDeps,
   createConversationLayOut,
@@ -13,7 +19,10 @@ export type {
   ConversationFileSourceDoc,
   ConversationReachSnapshot,
 } from "./conversationFilesGather";
-export type { ConversationFilesSyncDeps } from "./conversationFilesPublish";
+export type {
+  ConversationFilesSyncDeps,
+  HeldLayout as SavedConversationPlan,
+} from "./conversationFilesPublish";
 
 /**
  * Coordinates per-conversation mirrored Library files in core without Node built-ins (#4392):
@@ -23,8 +32,7 @@ export type { ConversationFilesSyncDeps } from "./conversationFilesPublish";
  */
 export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
   const plans = new Map<string, HeldLayout>();
-  const bindings = new Map<string, ConversationBindingsMap>();
-  const reserved = new Map<string, Set<string>>();
+  const kept = createKeptBindings();
   const registry = createConversationFilesRegistry();
   const inFlight = new Set<string>();
   /** The newest layout asked for as the User types, per conversation, and what each one published was planned from. */
@@ -37,8 +45,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
   const drop = (conversationId: string): void => {
     plans.delete(conversationId);
     warmed.delete(conversationId);
-    bindings.delete(conversationId);
-    reserved.delete(conversationId);
+    kept.forget(conversationId);
   };
 
   /**
@@ -75,8 +82,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     warmed,
     registry,
     inFlight,
-    bindings,
-    reserved,
+    kept,
   });
 
   const asked = (conversationId: string, pairingId: string, mindId: string): number => {
@@ -103,6 +109,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       mindId: string,
       scope?: SearchScope,
       stillAllowed?: () => boolean,
+      usedAt = deps.nowMs?.(),
     ): Promise<{ libraryDir: string; documentCount: number } | null> {
       const generation = asked(conversationId, pairingId, mindId);
       return queueLayout(conversationId, () =>
@@ -113,6 +120,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           scope,
           generation,
           warm: false,
+          usedAt,
           superseded: () => stillAllowed?.() === false,
         }),
       );
@@ -138,6 +146,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           scope,
           generation,
           warm: true,
+          usedAt: deps.nowMs?.(),
           superseded,
           allowed,
         }),
@@ -176,9 +185,24 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
 
     forgetPlan(conversationId: string): void {
       plans.delete(conversationId);
-      bindings.delete(conversationId);
-      reserved.delete(conversationId);
+      kept.forget(conversationId);
     },
+
+    saved: (conversationId: string): HeldLayout | undefined => plans.get(conversationId),
+
+    plannedIds: (): string[] => [...plans.keys()],
+
+    /** Swaps in `next` only while `base` is still the conversation's plan (#4392). */
+    replacePlan(conversationId: string, base: ConversationFilePlan, next: ConversationFilePlan) {
+      const saved = plans.get(conversationId);
+      if (saved?.plan === base) plans.set(conversationId, { ...saved, plan: next });
+    },
+
+    /** Runs `job` in the conversation's lane, after every layout and clear asked for before it. */
+    inLane: <T>(conversationId: string, job: () => Promise<T>): Promise<T> =>
+      registry.queue(conversationId, () => slots(job)),
+
+    readDocumentText: (documentId: string): string => documentTextOf(deps, documentId),
 
     inFlightIds(): ReadonlySet<string> {
       return new Set([...inFlight, ...layouts.keys()]);
@@ -248,9 +272,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
   };
 }
 
+export { createConversationFilesCleaner } from "./conversationFilesCleaner";
 export { createCoreConversationFilesLifecycle } from "./conversationFilesCleanup";
-export {
-  createConversationFilesCleaner,
-  createCoreConversationFilesHooks,
-} from "./conversationFilesHooks";
+export { createCoreConversationFilesHooks } from "./conversationFilesHooks";
 export type ConversationFilesSync = ReturnType<typeof createConversationFilesSync>;

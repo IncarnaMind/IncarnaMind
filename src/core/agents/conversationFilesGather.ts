@@ -1,12 +1,14 @@
 import { isListedMind } from "../../shared/listedMinds";
 import { targetHash } from "../../shared/proposals";
+import type { UnitText } from "../../shared/units";
 import type { DocumentFileStatus, DocumentKind, DocumentStatus, Mind, SearchScope } from "../api";
 import { collectSyncDocuments } from "./conversationFilesLayout";
-import type {
-  ConversationFileDocMeta,
-  ConversationFileFolderMeta,
-  ConversationFileNoteMeta,
-  ConversationFileUnreadyMeta,
+import {
+  type ConversationFileDocMeta,
+  type ConversationFileFolderMeta,
+  type ConversationFileNoteMeta,
+  type ConversationFileUnreadyMeta,
+  formatDocumentUnitsText,
 } from "./conversationFilesPlan";
 
 export interface ConversationReachSnapshot {
@@ -120,4 +122,23 @@ export function conversationFilesInputsKey(
     inputs.unreadyDocuments,
     inputs.notes,
   ]);
+}
+
+export function documentTextOf(
+  source: {
+    readUnits(documentId: string): readonly UnitText[];
+    readFallbackPassages?(documentId: string): readonly { page?: number | null; text: string }[];
+  },
+  documentId: string,
+): string {
+  const units = source.readUnits(documentId);
+  if (units.length > 0) return formatDocumentUnitsText(units);
+  const fallback = source.readFallbackPassages?.(documentId) ?? [];
+  return fallback
+    .map((each) =>
+      each.page !== null && each.page !== undefined
+        ? `[Page ${each.page}]\n${each.text}`
+        : each.text,
+    )
+    .join("\n\n");
 }

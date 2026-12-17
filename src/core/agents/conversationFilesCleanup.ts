@@ -111,6 +111,13 @@ export async function clearMindsConversationFiles(
   const pairingById = new Map(
     rows.flatMap((row) => (row.pairing_id ? [[row.id, row.pairing_id] as const] : [])),
   );
+  // Marked first: a clear cut short by a quit is finished at the next start, not laid out again
+  // (#4392).
+  await markPendingClearMany(
+    files,
+    rows.map((row) => row.id),
+    aborted,
+  );
   const { failedIds, errors } = await clearManyCollectingFailures(
     rows.map((row) => row.id),
     (id) => files.clear(id),

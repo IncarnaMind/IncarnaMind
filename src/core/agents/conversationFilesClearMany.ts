@@ -1,3 +1,4 @@
+/** Clears many conversations' copies at once without letting one failure stop the rest (#4392). */
 export const CLEAR_CONCURRENCY = 8;
 
 /** Runs `clearOne` with bounded concurrency, never stopping on failure and reporting every failed id. */

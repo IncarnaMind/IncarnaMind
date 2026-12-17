@@ -6,52 +6,27 @@ import type { Database } from "../storage";
 import {
   CONVERSATION_FILES_MAX_TOTAL_BYTES,
   type ConversationFilesAdapter,
+  unverifiedFolderPathsOf,
 } from "./conversationFilesAdapter";
-import { clearManySettled } from "./conversationFilesClearMany";
+import { createConversationFilesCleaner } from "./conversationFilesCleaner";
 import type { ConversationFileFolderMeta } from "./conversationFilesPlan";
-import type {
-  ConversationFilesCleaner,
-  ConversationFilesTurnHooks,
-} from "./conversationFilesReply";
+import {
+  type ConversationFilesReachWatch,
+  createConversationFilesReachWatch,
+  laidOutConversations,
+  type ReachEvents,
+  wireReachWatch,
+} from "./conversationFilesReachWatch";
+import type { ConversationFilesTurnHooks } from "./conversationFilesReply";
 import { removeTypedOnlyAtStart } from "./conversationFilesRestart";
 import {
+  type ConversationFilesSyncDeps,
   type ConversationReachSnapshot,
   createConversationFilesSync,
 } from "./conversationFilesSync";
 
-export { CLEAR_CONCURRENCY } from "./conversationFilesClearMany";
-
 const canonicalScopeKey = (scope: SearchScope): string =>
   `${[...scope.folderIds].sort().join(",")}|${[...scope.documentIds].sort().join(",")}|${[...scope.tagIds].sort().join(",")}`;
-
-/** Builds a cleaner wired even when the switch is off so earlier mirrored files are still removed (#4392). */
-export function createConversationFilesCleaner(
-  store: ConversationFilesAdapter | undefined,
-  active: ConversationFilesTurnHooks | undefined,
-  onClearFailed?: (pairingId: string, folderPaths?: readonly string[]) => void,
-  onClearLeftBehind?: (folderPaths: readonly string[]) => void,
-): ConversationFilesCleaner | undefined {
-  if (active) {
-    return onClearFailed || onClearLeftBehind
-      ? {
-          ...active,
-          ...(onClearFailed && { onClearFailed }),
-          ...(onClearLeftBehind && { onClearLeftBehind }),
-        }
-      : active;
-  }
-  if (!store) return undefined;
-  return {
-    clear: (id) => store.clear(id),
-    clearMany: (ids) => clearManySettled(ids, (id) => store.clear(id)),
-    clearAll: () => store.clearAll(),
-    ...(store.markPendingClear && {
-      markPendingClear: (id: string) => store.markPendingClear?.(id) ?? Promise.resolve(),
-    }),
-    ...(onClearFailed && { onClearFailed }),
-    ...(onClearLeftBehind && { onClearLeftBehind }),
-  };
-}
 
 /** Builds the `ConversationFilesTurnHooks` wired from `core.ts` into `createOwnAiConversations` (#4392). */
 export function createCoreConversationFilesHooks(deps: {
@@ -97,8 +72,17 @@ export function createCoreConversationFilesHooks(deps: {
   mindMarkdown(mindId: string, footnote: (attributes: Record<string, unknown>) => Footnote): string;
   nowMs?: () => number;
   activeConversationIds?: () => ReadonlySet<string>;
+  /** Whether a program may hold copies now: consent given and Local mode off. */
+  mayHoldFiles?: (pairingId: string) => boolean;
+  /** Copies taken away that a clear and its retry left; the pairing is unknown once it is gone. */
+  onClearFailed?: (pairingId: string | undefined, error: unknown) => void;
   lifetime?: AbortSignal;
-}): (ConversationFilesTurnHooks & { forgetPlan(conversationId: string): void }) | undefined {
+}):
+  | (ConversationFilesTurnHooks & {
+      forgetPlan(conversationId: string): void;
+      reachWatch: ConversationFilesReachWatch | null;
+    })
+  | undefined {
   if (deps.adapters.conversationFiles !== true) return undefined;
   const hasScope = (s: SearchScope) =>
     s.folderIds.length > 0 || s.documentIds.length > 0 || s.tagIds.length > 0;
@@ -135,8 +119,8 @@ export function createCoreConversationFilesHooks(deps: {
     if (justLaidOut) set.add(justLaidOut);
     return set;
   };
-  sync = store
-    ? createConversationFilesSync({
+  const syncDeps: ConversationFilesSyncDeps | null = store
+    ? {
         store,
         reach: (pairingId, mindId, scope) => {
           const effective = deps.askScope(pairingId, mindId, scope);
@@ -204,15 +188,22 @@ export function createCoreConversationFilesHooks(deps: {
           }
         },
         log: deps.adapters.log,
-      })
+      }
     : null;
+  sync = syncDeps ? createConversationFilesSync(syncDeps) : null;
+  const reachWatch =
+    sync && syncDeps && createConversationFilesReachWatch({ ...deps, sync, source: syncDeps });
   if (sync && store && !deps.lifetime?.aborted) {
     const clearUnclaimed = sync.clearUnclaimed;
     void removeTypedOnlyAtStart({ store, db: deps.db, clearUnclaimed, log: deps.adapters.log });
   }
   return {
-    prepare: async (conversationId, pairingId, mindId, scope, stillAllowed) =>
-      sync ? sync.prepare(conversationId, pairingId, mindId, scope, stillAllowed) : null,
+    reachWatch,
+    prepare: async (conversationId, pairingId, mindId, scope, stillAllowed) => {
+      if (!sync) return null;
+      await reachWatch?.ready(conversationId);
+      return sync.prepare(conversationId, pairingId, mindId, scope, stillAllowed);
+    },
     warm: (conversationId, pairingId, mindId, allowed) =>
       sync ? sync.warm(conversationId, pairingId, mindId, undefined, allowed) : Promise.resolve(),
     owned: () => sync?.owned() ?? [],
@@ -244,13 +235,13 @@ export function createCoreConversationFiles(
     };
     onClearLeftBehind?: (path: string) => void;
     lifetime: AbortSignal;
+    events: ReachEvents;
   },
 ) {
   const nowMs = () => (deps.adapters.now?.() ?? new Date()).getTime();
-  const conversationFiles = createCoreConversationFilesHooks({ ...deps, nowMs });
   const reportedLeftBehind = new Set<string>();
   const reportClearLeftBehind = (folderPaths: readonly string[]): void => {
-    if (!conversationFiles || deps.lifetime.aborted) return;
+    if (deps.adapters.conversationFiles !== true || deps.lifetime.aborted) return;
     for (const raw of folderPaths) {
       const path = raw.trim();
       if (!path || reportedLeftBehind.has(path)) continue;
@@ -258,17 +249,33 @@ export function createCoreConversationFiles(
       deps.onClearLeftBehind?.(path);
     }
   };
+  const recordClearFailed = (pairingId: string, folderPaths?: readonly string[]): void => {
+    if (deps.lifetime.aborted) return;
+    if (deps.adapters.conversationFiles === true && folderPaths && folderPaths.length > 0) {
+      for (const path of folderPaths) deps.agents.recordFilesClearFailed(pairingId, path);
+      return;
+    }
+    deps.agents.recordFilesClearFailed(pairingId);
+  };
+  const conversationFiles = createCoreConversationFilesHooks({
+    ...deps,
+    nowMs,
+    onClearFailed: (pairingId, error) => {
+      const paths = unverifiedFolderPathsOf(error);
+      if (pairingId) recordClearFailed(pairingId, paths);
+      reportClearLeftBehind(paths);
+    },
+  });
+  const watch = conversationFiles?.reachWatch;
+  if (watch) {
+    wireReachWatch(watch, deps.events, deps.lifetime, () =>
+      laidOutConversations(deps.db, deps.adapters.conversationFilesStore),
+    );
+  }
   const conversationFilesClear = createConversationFilesCleaner(
     deps.adapters.conversationFilesStore,
     conversationFiles,
-    (id, folderPaths) => {
-      if (deps.lifetime.aborted) return;
-      if (conversationFiles && folderPaths && folderPaths.length > 0) {
-        for (const path of folderPaths) deps.agents.recordFilesClearFailed(id, path);
-        return;
-      }
-      deps.agents.recordFilesClearFailed(id);
-    },
+    recordClearFailed,
     conversationFiles ? reportClearLeftBehind : undefined,
   );
   return { conversationFiles, conversationFilesClear, reportClearLeftBehind, nowMs };
