@@ -7,7 +7,7 @@ import {
 } from "@tiptap/y-tiptap";
 import { type Undoable, useUndo } from "../undo";
 import { redoNoteHistory, undoNoteHistory } from "./comparisonStructureUndo";
-import { compositionEnded, compositionStarted } from "./compositionSteps";
+import { compositionEnded, compositionEnds, compositionStarted } from "./compositionSteps";
 import { type UndoStack, undoStackOf } from "./editorUndo";
 import { keptHistory } from "./keptHistories";
 import { noteOwnerOf } from "./noteUndoOwners";
@@ -37,7 +37,6 @@ function noteAppChange(editor: Editor, step: "undo" | "redo"): Undoable | undefi
  * to this Note. Never falls through to Library or other-Note changes.
  */
 export function undoInNote(editor: Editor): Promise<void> | undefined {
-  compositionEnds.get(editor)?.();
   if (undoNoteHistory(editor) || editor.commands.undo()) return undefined;
   const change = noteAppChange(editor, "undo");
   return change ? useUndo.getState().undo(change) : undefined;
@@ -45,14 +44,10 @@ export function undoInNote(editor: Editor): Promise<void> | undefined {
 
 /** Redo in a Note's text, the same way round: the Note's own first, then this Note's core changes. */
 export function redoInNote(editor: Editor): Promise<void> | undefined {
-  compositionEnds.get(editor)?.();
   if (redoNoteHistory(editor) || editor.commands.redo()) return undefined;
   const change = noteAppChange(editor, "redo");
   return change ? useUndo.getState().redo(change) : undefined;
 }
-
-/** A composition's end not read yet, which ⌘Z or ⇧⌘Z pressed at once reads first. */
-const compositionEnds = new WeakMap<Editor, () => void>();
 
 type Selected = ReturnType<typeof getRelativeSelection>;
 
