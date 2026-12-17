@@ -382,6 +382,20 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
               writeProblem: "too-long",
             },
             {
+              kind: "call",
+              tool: "propose_changes",
+              summary: "",
+              done: false,
+              writeProblem: "table-align",
+            },
+            {
+              kind: "call",
+              tool: "create_mind",
+              summary: "",
+              done: false,
+              writeProblem: "no-folders",
+            },
+            {
               kind: "own",
               action: { kind: "command", value: "python3 totals.py" },
               failed: true,
@@ -410,6 +424,8 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(visibleFailures?.textContent).toContain(
       "Couldn’t change the note. The AI sent too much text at once. Ask it to write one section at a time.",
     );
+    expect(visibleFailures?.textContent).toContain("The table’s alignment wasn’t changed.");
+    expect(visibleFailures?.textContent).toContain("Share a Folder with it in Settings › AI");
     expect(visibleFailures?.textContent).toContain("Couldn’t finish a command");
     expect(visibleFailures?.textContent).not.toContain("python3 totals.py");
     expect(

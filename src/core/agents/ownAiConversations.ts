@@ -5008,7 +5008,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           callSignal,
           () => lost === "access",
         ),
-      ...convFiles.filesTurnHears(filesHooks, conversation.id),
+      ...convFiles.filesTurnHears(filesHooks, conversation.id, () => ({
+        pairingId: pairing.id,
+        mindId: front.mindId,
+        ...((current ?? latest).scope && { scope: (current ?? latest).scope }),
+        allDocuments: convFiles.isAllDocumentsTurn(turn),
+      })),
       ...replyWriting.hearsFor(() => current ?? latest),
       ...(turn.narrow && { narrow: turn.narrow }),
       ...(convFiles.isAllDocumentsTurn(turn) && { allDocuments: true }),
