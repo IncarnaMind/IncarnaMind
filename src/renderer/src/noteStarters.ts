@@ -17,11 +17,15 @@ export function nothingWritten(doc: ProseMirrorNode): boolean {
   return written === false;
 }
 
+/** Over this many Documents, a first request over all of them would be too wide to suggest. */
+const MANY_DOCUMENTS = 20;
+
 /** The requests an empty Note offers for what its box can read: fixed words, never a model's. */
 export function startersFor(read: StartersRead): readonly MessageKey[] {
   if (read.kind === "transcript") return read.writeNotesShown ? [] : ["noteAsk.starter.meeting"];
   if (read.count === 1)
-    return ["noteAsk.starter.document.summary", "noteAsk.starter.document.points"];
+    return ["noteAsk.starter.document.summary", "noteAsk.starter.document.figures"];
+  if (read.count > MANY_DOCUMENTS) return ["noteAsk.starter.documents.about"];
   if (read.count > 1)
     return ["noteAsk.starter.documents.summary", "noteAsk.starter.documents.disagree"];
   return [];

@@ -23,13 +23,19 @@ describe("what an empty Note offers to ask", () => {
     [
       "one Document",
       { kind: "documents", count: 1 },
-      ["Summarize this Document", "What are its main points?"],
+      ["Summarize this Document", "What are the key numbers and dates?"],
     ],
     [
       "several Documents",
       { kind: "documents", count: 3 },
       ["Summarize these Documents", "What do these Documents disagree on?"],
     ],
+    [
+      "20 Documents",
+      { kind: "documents", count: 20 },
+      ["Summarize these Documents", "What do these Documents disagree on?"],
+    ],
+    ["21 Documents", { kind: "documents", count: 21 }, ["What are these Documents about?"]],
     [
       "its meeting's Transcript",
       { kind: "transcript", writeNotesShown: false },

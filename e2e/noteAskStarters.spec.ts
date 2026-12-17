@@ -1,6 +1,6 @@
-import { chmod, realpath, writeFile } from "node:fs/promises";
+import { chmod, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge, SearchScope } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { openFromAllByKey } from "./all";
@@ -40,67 +40,274 @@ test.afterEach(async () => {
   for (const folder of [dataDir, sources, home, bin]) await removeDataFolder(folder);
 });
 
-async function seedDocuments(window: Page): Promise<string[]> {
-  const names = ["Harbour Report.md", "Throughput Summary.md", "Safety Review.md"];
+async function seedDocuments(window: Page, count: number, ai = true): Promise<string[]> {
   const paths: string[] = [];
-  for (const [index, name] of names.entries()) {
-    const file = join(sources, name);
-    await writeFile(file, `# ${name}\n\nIt records ${100 + index} ship calls.\n`);
+  for (let index = 0; index < count; index++) {
+    const file = join(sources, `Harbour Report ${index + 1}.md`);
+    await writeFile(
+      file,
+      `# Harbour Report ${index + 1}\n\nIt records ${100 + index} ship calls.\n`,
+    );
     paths.push(file);
   }
-  const ids = await window.evaluate(async (filePaths) => {
-    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    const added = await bridge.addDocuments(filePaths);
-    await bridge.setOwnAiProgram("claude-code", true);
-    return added.added;
-  }, paths);
-  await expectReadyDocuments(window, names.length);
+  const ids = await window.evaluate(
+    async ({ filePaths, ai }) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const added = await bridge.addDocuments(filePaths);
+      if (ai) await bridge.setOwnAiProgram("claude-code", true);
+      return added.added;
+    },
+    { filePaths: paths, ai },
+  );
+  await expectReadyDocuments(window, count);
   return ids;
 }
 
-const createNote = (window: Page, title: string, scope: SearchScope): Promise<string> =>
+const createNote = (window: Page, scope?: SearchScope): Promise<string> =>
+  window.evaluate(async (scope) => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    return (await bridge.createMind({ title: "Ship calls", headed: true, scope })).id;
+  }, scope);
+
+/** A meeting recorded and stopped: its Note's box reads its Transcript. */
+async function recordedMeeting(window: Page): Promise<string> {
+  const meeting = await window.evaluate(async () => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const made = await bridge.createMeeting({ folderId: null });
+    await bridge.startMeeting({ meetingId: made.id, systemAudio: false });
+    return made;
+  });
+  await expect
+    .poll(
+      () =>
+        window.evaluate(async (id) => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          return (await bridge.listMeetings()).find((each) => each.id === id)?.transcript?.lines;
+        }, meeting.id),
+      { timeout: 35_000 },
+    )
+    .toBeGreaterThan(0);
+  await window.evaluate(async (id) => {
+    await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.stopMeeting(id);
+  }, meeting.id);
+  return meeting.mindId;
+}
+
+const scopeOf = (documentIds: string[]): SearchScope => ({
+  folderIds: [],
+  tagIds: [],
+  documentIds,
+});
+
+const MODE_FILE = () => join(bin, "mode");
+
+async function launch() {
+  const launched = await launchApp(dataDir, {
+    home,
+    ownAi: join(bin, "claude"),
+    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: MODE_FILE() },
+  });
+  await acceptPlainTextKeys(launched.window);
+  await dismissChatSetup(launched.window);
+  await setWindowSize(launched.app, launched.window, 1440, 900);
+  return launched;
+}
+
+async function openNote(window: Page, mindId: string): Promise<void> {
+  await openFromAllByKey(window, `mind:${mindId}`);
+  await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
+}
+
+const inFront = (window: Page, testId: string) =>
+  window.locator(`[data-testid="tab-group"][data-focused] [data-testid="${testId}"]`);
+
+const topOf = async (locator: Locator): Promise<number> =>
+  Math.round((await locator.boundingBox())?.y ?? Number.NaN);
+
+const rememberedGone = (window: Page): Promise<string[]> =>
   window.evaluate(
-    async ({ title, scope }) => {
-      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      return (await bridge.createMind({ title, headed: true, scope })).id;
-    },
-    { title, scope },
+    () => JSON.parse(localStorage.getItem("incarnamind.noteStarters.gone") ?? "[]") as string[],
   );
 
-test("An empty Note offers two things to ask about what its box can read", async () => {
-  test.setTimeout(120_000);
-  const { app, window } = await launchApp(dataDir, { home, ownAi: join(bin, "claude") });
-  await acceptPlainTextKeys(window);
+async function requestsSent(): Promise<string[]> {
   try {
-    await dismissChatSetup(window);
-    await setWindowSize(app, window, 1440, 900);
-    const ids = await seedDocuments(window);
+    const raw = await readFile(`${MODE_FILE()}.prompts`, "utf8");
+    return raw
+      .split("\n")
+      .filter((line) => line.trim() !== "")
+      .map((line) => JSON.parse(line) as string);
+  } catch {
+    return [];
+  }
+}
+
+test("An empty Note offers what to ask about what its box can read, in both languages and widths", async () => {
+  test.setTimeout(240_000);
+  const { app, window } = await launch();
+  try {
+    const ids = await seedDocuments(window, 21);
     const cases = [
-      { key: "documents", scope: { folderIds: [], tagIds: [], documentIds: ids } },
-      { key: "document", scope: { folderIds: [], tagIds: [], documentIds: ids.slice(0, 1) } },
+      {
+        key: "several",
+        mindId: await createNote(window, scopeOf(ids.slice(0, 3))),
+        words: ["Summarize these Documents", "What do these Documents disagree on?"],
+      },
+      {
+        key: "one",
+        mindId: await createNote(window, scopeOf(ids.slice(0, 1))),
+        words: ["Summarize this Document", "What are the key numbers and dates?"],
+      },
+      {
+        key: "over-20",
+        mindId: await createNote(window),
+        words: ["What are these Documents about?"],
+      },
+      {
+        key: "meeting",
+        mindId: await recordedMeeting(window),
+        words: ["Write notes from this meeting"],
+      },
     ];
+    const starters = inFront(window, "note-ask-starter");
     for (const each of cases) {
-      const mindId = await createNote(window, "Ship calls", each.scope);
       await setLanguage(window, "en");
-      await openFromAllByKey(window, `mind:${mindId}`);
-      await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
-      const starters = window.locator(
-        '[data-testid="tab-group"][data-focused] [data-testid="note-ask-starter"]',
-      );
-      await expect(starters).toHaveText(
-        each.key === "documents"
-          ? ["Summarize these Documents", "What do these Documents disagree on?"]
-          : ["Summarize this Document", "What are its main points?"],
-      );
-      for (const lang of ["en", "zh-CN"] as const) {
-        await setLanguage(window, lang);
-        await expect(starters).toHaveCount(2);
+      await setWindowSize(app, window, 1440, 900);
+      await openNote(window, each.mindId);
+      if (each.key === "meeting" && (await inFront(window, "meeting-write-notes").isVisible())) {
+        await expect(starters).toHaveCount(0);
+      } else {
+        await expect(starters).toHaveText(each.words);
+      }
+      if (each.key === "several") {
+        await starters.first().hover();
         await window.screenshot({
-          path: test.info().outputPath(`starters-${each.key}-${lang}-1440x900.png`),
+          path: test.info().outputPath("starters-several-en-1440-pointer.png"),
           animations: "disabled",
         });
+        await window.mouse.move(0, 0);
+      }
+      for (const lang of ["en", "zh-CN"] as const) {
+        await setLanguage(window, lang);
+        for (const width of [1440, 900]) {
+          await setWindowSize(app, window, width, 900);
+          await window.screenshot({
+            path: test.info().outputPath(`starters-${each.key}-${lang}-${width}.png`),
+            animations: "disabled",
+          });
+        }
       }
     }
+  } finally {
+    await app.close();
+  }
+});
+
+test("A suggestion is reached by Tab after the box and sends as Send would", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launch();
+  try {
+    const ids = await seedDocuments(window, 3);
+    const mindId = await createNote(window, scopeOf(ids));
+    await openNote(window, mindId);
+    const starters = inFront(window, "note-ask-starter");
+    await expect(starters).toHaveCount(2);
+    await inFront(window, "note-ask-input").focus();
+    for (let presses = 0; presses < 8; presses++) {
+      if (await starters.first().evaluate((each) => each === document.activeElement)) break;
+      await window.keyboard.press("Tab");
+    }
+    await expect(starters.first()).toBeFocused();
+    await window.keyboard.press("Enter");
+    await expect
+      .poll(
+        async () =>
+          (await requestsSent()).some((each) => each.includes("Summarize these Documents")),
+        {
+          timeout: 20_000,
+        },
+      )
+      .toBe(true);
+    await expect(starters).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});
+
+test("Pressed while its AI isn't signed in, a suggestion ends where Send ends, its words kept", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launch();
+  try {
+    const ids = await seedDocuments(window, 1);
+    await openNote(window, await createNote(window, scopeOf(ids)));
+    await writeFile(MODE_FILE(), "signed-out");
+    await inFront(window, "note-ask-starter").first().click();
+    await expect(inFront(window, "note-ask-problem")).toContainText(
+      "Claude Code isn’t signed in on this computer.",
+    );
+    await expect(inFront(window, "note-ask-input")).toHaveValue("Summarize this Document");
+    await expect(inFront(window, "note-ask-starter")).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});
+
+test("With no AI program chosen, a Note has no box and so no suggestions", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launch();
+  try {
+    const ids = await seedDocuments(window, 3, false);
+    await openNote(window, await createNote(window, scopeOf(ids)));
+    await expect(inFront(window, "note-ask-no-ai")).toBeVisible();
+    await expect(inFront(window, "note-ask-starter")).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});
+
+test("Suggestions go at the first character in the Note or the box, nothing moves, and they stay gone", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launch();
+  try {
+    const ids = await seedDocuments(window, 1);
+    const starters = inFront(window, "note-ask-starter");
+
+    const typedInNote = await createNote(window, scopeOf(ids));
+    await openNote(window, typedInNote);
+    await expect(starters).toHaveCount(2);
+    const page = inFront(window, "mind-editor");
+    const pageTop = await topOf(page);
+    const boxTop = await topOf(inFront(window, "note-ask"));
+    await page.locator(".ProseMirror").click();
+    await window.keyboard.press("ControlOrMeta+End");
+    await window.keyboard.type("H");
+    await expect(starters).toHaveCount(0);
+    expect(await topOf(page)).toBe(pageTop);
+    expect(await topOf(inFront(window, "note-ask"))).toBe(boxTop);
+    await window.keyboard.press("Backspace");
+    await expect(starters).toHaveCount(0);
+
+    const typedInBox = await createNote(window, scopeOf(ids));
+    await openNote(window, typedInBox);
+    await expect(starters).toHaveCount(2);
+    await inFront(window, "note-ask-input").fill("W");
+    await expect(starters).toHaveCount(0);
+    await inFront(window, "note-ask-input").fill("");
+    await expect(starters).toHaveCount(0);
+
+    const emptyFolder = await window.evaluate(async () => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await bridge.createLibraryGroup({ name: "Nothing yet", description: "" })).id;
+    });
+    const neverShown = await createNote(window, {
+      folderIds: [emptyFolder],
+      tagIds: [],
+      documentIds: [],
+    });
+    await openNote(window, neverShown);
+    await expect(inFront(window, "note-ask-input")).toBeVisible();
+    await expect(starters).toHaveCount(0);
+    await inFront(window, "note-ask-input").fill("W");
+    expect((await rememberedGone(window)).sort()).toEqual([typedInBox, typedInNote].sort());
   } finally {
     await app.close();
   }
