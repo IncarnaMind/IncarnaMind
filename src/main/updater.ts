@@ -40,6 +40,12 @@ interface SettingsSource {
 let installing = false;
 let quittingToInstall = false;
 let reopening = false;
+let downloadedUpdate = false;
+
+/** Whether quitting installs a downloaded update: the updater acts at the app's own `quit`. */
+export function updateInstallsAtQuit(): boolean {
+  return downloadedUpdate || installing || quittingToInstall;
+}
 
 export function canReopenAfterUpdate(): boolean {
   if (installing || quittingToInstall) return false;
@@ -143,6 +149,7 @@ async function checkForUpdates(
   const preparing = process.platform === "darwin" && installable ? nativePreparation() : null;
   const onDownloaded = (info: { version: string }) => {
     downloaded = { version: info.version, language };
+    downloadedUpdate = true;
   };
   if (installable) autoUpdater.on("update-downloaded", onDownloaded);
   try {
