@@ -236,7 +236,7 @@ describe("a Note an outside agent writes (#3306)", () => {
   });
 
   it("is refused in plain words: no leave to write, another Folder, no Folder named, text it can't keep", async () => {
-    const { core, agent, coast } = await paired();
+    const { core, agent, coast, pairing } = await paired();
     const finance = await core.createLibraryGroup({ name: "Finance", description: "Money." });
     const fine = { title: "Report", markdown: "The quay is 40 m long." };
     expect(refusal(await create(agent, { ...fine, folderId: finance.id }))).toBe(
@@ -251,6 +251,12 @@ describe("a Note an outside agent writes (#3306)", () => {
       "In the text, a Citation sits where it can’t stay one, such as in a formula or a link’s address: write it after the words it cites.",
     );
     expect(await core.listMinds()).toHaveLength(0);
+    const reasons = (await core.listAgentActivity(pairing.id))
+      .filter((item) => item.tool === "create_mind" && item.outcome === "refused")
+      .map((item) => item.writeProblem);
+    expect(reasons).toEqual(
+      expect.arrayContaining(["unavailable", "invalid", "too-long", "formula"]),
+    );
 
     const other = await core.connectAgent({
       name: "Codex",
@@ -267,6 +273,11 @@ describe("a Note an outside agent writes (#3306)", () => {
     const reader = await paired({ propose: false });
     expect(refusal(await create(reader.agent, fine))).toBe(
       "This agent may only read. To let it write new notes and propose changes to your notes, allow it in Settings → AI.",
+    );
+    expect(await reader.core.listAgentActivity(reader.pairing.id)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ tool: "create_mind", writeProblem: "read-only" }),
+      ]),
     );
     expect(await reader.core.listMinds()).toHaveLength(0);
   });
@@ -330,6 +341,7 @@ describe("a Note an outside agent writes (#3306)", () => {
     expect(activity.find((each) => each.outcome === "refused")).toMatchObject({
       tool: "create_mind",
       problem: "too-many",
+      writeProblem: "too-many",
     });
   });
 });
