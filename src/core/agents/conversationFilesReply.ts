@@ -40,6 +40,7 @@ export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
     mindId: string,
     scope?: SearchScope,
     stillAllowed?: () => boolean,
+    allDocuments?: boolean,
   ): Promise<{ libraryDir: string; documentCount?: number } | null>;
   libraryDir(conversationId: string): string | null;
   lookup(
@@ -47,7 +48,7 @@ export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
     rawPath: string,
     options?: { readonly allowRelative?: boolean; readonly includeHistorical?: boolean },
   ): ConversationFileLookup | null;
-  scopeKey(pairingId: string, mindId: string, scope?: SearchScope): string;
+  scopeKey(pairingId: string, mindId: string, scope?: SearchScope, allDocuments?: boolean): string;
   recordFileRead(pairingId: string, documentId: string, name: string): void;
 }
 

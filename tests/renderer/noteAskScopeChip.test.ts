@@ -1,0 +1,1475 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { DOMParser } from "linkedom";
+import { act, type ComponentType, createElement, useRef } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it } from "vitest";
+import * as Y from "yjs";
+import type {
+  AgentSettings,
+  Document,
+  DocumentGroupAssignment,
+  LibraryGroup,
+  Mind,
+  SearchScope,
+} from "../../src/core/api";
+import { mindScopeOf, setMindScope } from "../../src/shared/mindScope";
+import { NO_SCOPE, splitDocumentMiddle } from "../../src/shared/searchScope";
+
+const page = new DOMParser().parseFromString(
+  "<html><head></head><body></body></html>",
+  "text/html",
+);
+Object.defineProperty(page, "styleSheets", { value: [] });
+const view = page.defaultView;
+Object.assign(view.HTMLElement.prototype, {
+  getClientRects: () => [{ width: 100, height: 20 }],
+  setSelectionRange: () => undefined,
+  scrollIntoView: () => undefined,
+});
+
+const listeners = new Map<string, Set<(payload: unknown) => void>>();
+const baseAgentSettings = (conversationFiles: boolean): AgentSettings => ({
+  enabled: true,
+  paused: null,
+  pairings: [],
+  skills: [],
+  skillsOutOfDate: [],
+  awaitingInstall: [],
+  shimsOutOfDate: [],
+  ...(conversationFiles && { conversationFiles: true }),
+});
+let agentSettings: AgentSettings = baseAgentSettings(true);
+
+const emit = (channel: string, payload: unknown) => {
+  for (const listener of listeners.get(channel) ?? []) listener(payload);
+};
+
+const bridge = {
+  on: (channel: string, listener: (payload: unknown) => void) => {
+    const set = listeners.get(channel) ?? new Set();
+    set.add(listener);
+    listeners.set(channel, set);
+    return () => set.delete(listener);
+  },
+  getAgents: async () => agentSettings,
+  listApprovalRequests: async () => [],
+  listUserQuestions: async () => [],
+  listAgentsToAsk: async () => [],
+  listNoteAgents: async () => [],
+  noteConversations: async () => [],
+  noteRunningTurns: async () => [],
+  noteUnseenTurns: async () => [],
+  noteTurnNow: async () => null,
+  latestNoteConversation: async () => null,
+  noteModels: async () => ({
+    pairingId: null,
+    client: null,
+    models: [],
+    chosenModel: null,
+    mode: null,
+    chosen: null,
+    refused: false,
+    offeredModes: [],
+  }),
+  listTagDocuments: async () => [],
+};
+
+const methods = new Proxy(bridge, {
+  get: (each, name) =>
+    name in each ? each[name as keyof typeof each] : () => Promise.resolve(undefined),
+});
+
+Object.assign(view, {
+  incarnamind: methods,
+  incarnamindFiles: methods,
+  reportError: () => undefined,
+  ResizeObserver: class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  },
+});
+
+for (const [key, value] of Object.entries({
+  document: page,
+  window: view,
+  HTMLElement: view.HTMLElement,
+  HTMLTextAreaElement: view.HTMLTextAreaElement,
+  Element: view.Element,
+  Event: view.Event,
+  CustomEvent: view.CustomEvent,
+  Node: view.Node,
+  ResizeObserver: view.ResizeObserver,
+  navigator: { languages: ["en-US"], language: "en-US", userAgent: "mac" },
+  getComputedStyle: () => ({ paddingTop: "0px", paddingBottom: "0px", maxHeight: "none" }),
+  requestAnimationFrame: (cb: () => void) => setTimeout(cb, 0),
+  cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) => clearTimeout(id),
+  IS_REACT_ACT_ENVIRONMENT: true,
+})) {
+  Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+}
+
+const { useAppStore } = await import("../../src/renderer/src/store");
+const askScopeChipsPath = "../../src/renderer/src/components/AskScopeChips.tsx";
+const { useNoteScopeControl } = (await import(/* @vite-ignore */ askScopeChipsPath)) as {
+  useNoteScopeControl: (
+    doc: Y.Doc | undefined,
+    folderId: string | null | undefined,
+    mindId?: string,
+  ) => {
+    scope: SearchScope | null;
+    allScopeFallback: { label: string; title: string } | undefined;
+    onScopeChange: ((next: SearchScope | null) => void) | undefined;
+    walledFolderId: string | null;
+  };
+};
+const noteAskInputPath = "../../src/renderer/src/components/noteAsk/NoteAskInput.tsx";
+const { NoteAskInput } = (await import(/* @vite-ignore */ noteAskInputPath)) as {
+  NoteAskInput: ComponentType<Record<string, unknown>>;
+};
+
+const makeGroup = (id: string, name: string, extra: Partial<LibraryGroup> = {}): LibraryGroup => ({
+  id,
+  name,
+  description: "",
+  parentId: null,
+  countsOwnFiles: false,
+  boundFolderId: null,
+  keepInside: false,
+  createdAt: "2026-11-22T09:00:00.000Z",
+  updatedAt: "2026-11-22T09:00:00.000Z",
+  ...extra,
+});
+
+const makeDoc = (id: string, name: string, extra: Partial<Document> = {}): Document =>
+  ({
+    id,
+    name,
+    kind: "text",
+    contentHash: `hash-${id}`,
+    path: `/docs/${name}`,
+    fileStatus: "available",
+    keptByApp: false,
+    linkedFolderId: null,
+    size: 100,
+    pageCount: 1,
+    status: "ready",
+    progress: null,
+    scan: null,
+    failure: null,
+    unreadParts: null,
+    unreadPartsUnknown: false,
+    readHiddenSheets: false,
+    folderId: null,
+    tags: [],
+    tagging: "tagged",
+    taggingError: null,
+    creationDate: null,
+    modifiedAt: null,
+    fileCreatedAt: null,
+    createdAt: "2026-11-22T09:00:00.000Z",
+    updatedAt: "2026-11-22T09:00:00.000Z",
+    ...extra,
+  }) as Document;
+
+const makeMind = (id: string, title: string, folderId: string | null): Mind => ({
+  id,
+  title,
+  autoTitle: "",
+  folderId,
+  createdAt: "2026-11-22T09:00:00.000Z",
+  updatedAt: "2026-11-22T09:00:00.000Z",
+  kind: "note",
+});
+
+const makeAssignment = (documentId: string, groupId: string): DocumentGroupAssignment => ({
+  documentId,
+  groupId,
+  source: "user",
+  status: "classified",
+  error: null,
+  model: null,
+});
+
+function BoxHarness({
+  mindId,
+  doc,
+  folderId,
+}: {
+  mindId: string;
+  doc: Y.Doc;
+  folderId: string | null;
+}) {
+  const carry = useRef(null);
+  const scope = useNoteScopeControl(doc, folderId, mindId);
+  return createElement(NoteAskInput, {
+    mindId,
+    conversationId: null,
+    noteTitle: "Note",
+    quote: "",
+    onWholeNote: () => undefined,
+    words: "",
+    onWords: () => undefined,
+    onSend: () => undefined,
+    onStop: () => undefined,
+    working: false,
+    workingMindId: null,
+    canStop: false,
+    carry,
+    onKeyDown: () => undefined,
+    scope: scope.scope,
+    allScopeFallback: scope.allScopeFallback,
+    onScopeChange: scope.onScopeChange,
+    walledFolderId: scope.walledFolderId,
+  });
+}
+
+let host: HTMLElement | null = null;
+let root: Root | null = null;
+
+async function setConversationFiles(enabled: boolean) {
+  agentSettings = baseAgentSettings(enabled);
+  await act(async () => {
+    emit("agents.changed", agentSettings);
+    await Promise.resolve();
+  });
+}
+
+async function mountBox(mindId: string, doc: Y.Doc, folderId: string | null) {
+  if (root) {
+    await act(async () => {
+      root?.unmount();
+    });
+  }
+  host?.remove();
+  const container = page.createElement("div", undefined) as HTMLElement;
+  host = container;
+  page.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => {
+    root?.render(createElement(BoxHarness, { mindId, doc, folderId }));
+    await Promise.resolve();
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
+afterEach(async () => {
+  if (root) {
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+  }
+  host?.remove();
+  host = null;
+});
+
+function seedStore(options: { language: "en" | "zh-CN"; withWall: boolean }) {
+  const folderA = makeGroup("folder-a", "Project A");
+  const folderB = makeGroup("folder-b", "Project B");
+  const emptyFolder = makeGroup("folder-empty", "Empty Folder");
+  const wall = makeGroup("folder-wall", "Client Wall", { keepInside: true });
+  const wallSub = makeGroup("folder-wall-sub", "Wall Sub", { parentId: wall.id });
+  const groups = options.withWall
+    ? [folderA, folderB, emptyFolder, wall, wallSub]
+    : [folderA, folderB, emptyFolder];
+
+  const docA = makeDoc("doc-a", "AlphaSpec.txt");
+  const docB = makeDoc("doc-b", "BetaSpec.txt");
+  const docWall = makeDoc("doc-wall", "WallBrief.txt");
+  const transcript = makeDoc("doc-transcript", "Harbour Standup", {
+    meetingMindId: "mind-meeting",
+  });
+  const documents = options.withWall ? [docA, docB, docWall, transcript] : [docA, docB, transcript];
+
+  const assignments = options.withWall
+    ? [
+        makeAssignment(docA.id, folderA.id),
+        makeAssignment(docB.id, folderB.id),
+        makeAssignment(docWall.id, wall.id),
+      ]
+    : [makeAssignment(docA.id, folderA.id), makeAssignment(docB.id, folderB.id)];
+
+  const prevSettings = useAppStore.getState().settings;
+  useAppStore.setState({
+    settings: prevSettings
+      ? { ...prevSettings, language: options.language }
+      : ({ language: options.language } as NonNullable<typeof prevSettings>),
+    documents,
+    folders: [],
+    linkedFolders: [],
+    tags: [],
+    minds: [
+      makeMind("mind-a", "Note A", folderA.id),
+      makeMind("mind-empty", "Empty Note", emptyFolder.id),
+      makeMind("mind-top", "Top Note", null),
+      makeMind("mind-wall", "Wall Note", wall.id),
+      makeMind("mind-wall-sub", "Wall Sub Note", wallSub.id),
+      makeMind("mind-meeting", "Harbour Standup", null),
+      makeMind("mind-docs", "Chosen Docs Note", null),
+      makeMind("mind-saved", "Saved Folder Note", folderA.id),
+    ],
+    library: {
+      groups,
+      deletedGroups: [],
+      assignments,
+      settings: {
+        classifier: { kind: "automatic" },
+        organizeWith: null,
+        automatic: false,
+        taggingStopped: [],
+      },
+      asksFor: [],
+      reviewCount: 0,
+    },
+  });
+}
+
+describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
+  for (const language of ["en", "zh-CN"] as const) {
+    it(`renders all 8 scope states and remove/narrow transitions in ${language}`, async () => {
+      await setConversationFiles(true);
+      seedStore({ language, withWall: false });
+
+      const chip = () => host?.querySelector('[data-testid="note-ask-scope-chip"]');
+      const removeBtn = () =>
+        host?.querySelector('[data-testid="note-ask-scope-remove"]') as HTMLButtonElement | null;
+
+      // 1. Note in Folder with Documents
+      const docFolder = new Y.Doc();
+      await mountBox("mind-a", docFolder, "folder-a");
+      expect(chip()?.textContent).toBe("Project A");
+      expect(chip()?.getAttribute("data-scope-kind")).toBe("folder");
+      expect(chip()?.hasAttribute("data-walled")).toBe(false);
+      expect(chip()?.getAttribute("title")).toBe(
+        language === "zh-CN"
+          ? "文件夹“Project A”，包括其中的子文件夹"
+          : "Folder “Project A”, with its sub-Folders",
+      );
+      expect(removeBtn()).not.toBeNull();
+
+      // Removing chip widens to All Documents and persists NO_SCOPE on the Note
+      await act(async () => {
+        removeBtn()?.click();
+        await Promise.resolve();
+      });
+      expect(mindScopeOf(docFolder)).toEqual(NO_SCOPE);
+      expect(chip()?.getAttribute("data-scope-kind")).toBe("all");
+      expect(chip()?.textContent).toBe(language === "zh-CN" ? "全部文档" : "All Documents");
+      expect(removeBtn()).toBeNull();
+
+      // Narrowing scope to a single Document updates the chip immediately
+      await act(async () => {
+        setMindScope(docFolder, { folderIds: [], tagIds: [], documentIds: ["doc-a"] });
+        await Promise.resolve();
+      });
+      expect(chip()?.getAttribute("data-scope-kind")).toBe("document");
+      expect(chip()?.textContent).toBe("AlphaSpec.txt");
+      expect(removeBtn()).not.toBeNull();
+
+      // 2. Note in empty Folder (no walled Folder in Library)
+      await mountBox("mind-empty", new Y.Doc(), "folder-empty");
+      expect(chip()?.getAttribute("data-scope-kind")).toBe("all");
+      expect(chip()?.textContent).toBe(language === "zh-CN" ? "全部文档" : "All Documents");
+      expect(chip()?.getAttribute("title")).toBe(
+        language === "zh-CN"
+          ? "“Empty Folder”中还没有文档，因此搜索全部文档。"
+          : "“Empty Folder” has no Documents yet, so all your Documents are searched.",
+      );
+      expect(removeBtn()).toBeNull();
+
+      // 3. Note at top level (no walled Folder in Library)
+      await mountBox("mind-top", new Y.Doc(), null);
+      expect(chip()?.getAttribute("data-scope-kind")).toBe("all");
+      expect(chip()?.textContent).toBe(language === "zh-CN" ? "全部文档" : "All Documents");
+      expect(chip()?.getAttribute("title")).toBe(
+        language === "zh-CN" ? "搜索全部文档" : "Searches All Documents",
+      );
+      expect(removeBtn()).toBeNull();
+
+      // 6. Unfiled meeting Note -> own Transcript chip; removing widens to All Documents (not snapping back)
+      const docMeeting = new Y.Doc();
+      await mountBox("mind-meeting", docMeeting, null);
+      expect(chip()?.getAttribute("data-scope-kind")).toBe("document");
+      expect(chip()?.textContent).toBe("Harbour Standup");
+      expect(removeBtn()).not.toBeNull();
+      await act(async () => {
+        removeBtn()?.click();
+        await Promise.resolve();
+      });
+      expect(mindScopeOf(docMeeting)).toEqual(NO_SCOPE);
+      expect(chip()?.getAttribute("data-scope-kind")).toBe("all");
+      expect(chip()?.textContent).toBe(language === "zh-CN" ? "全部文档" : "All Documents");
+      expect(removeBtn()).toBeNull();
+
+      // 7. Note made from chosen Documents [doc-a, doc-b]
+      const docChosen = new Y.Doc();
+      setMindScope(docChosen, { folderIds: [], tagIds: [], documentIds: ["doc-a", "doc-b"] });
+      await mountBox("mind-docs", docChosen, null);
+      expect(chip()?.getAttribute("data-scope-kind")).toBe("documents");
+      expect(chip()?.textContent).toBe(language === "zh-CN" ? "2 个文档" : "2 Documents");
+      expect(chip()?.getAttribute("title")).toBe(
+        language === "zh-CN" ? "AlphaSpec.txt、BetaSpec.txt" : "AlphaSpec.txt, BetaSpec.txt",
+      );
+      expect(removeBtn()).not.toBeNull();
+
+      // 8. Note with saved Folder scope [folder-b] while filed in folder-a
+      const docSaved = new Y.Doc();
+      setMindScope(docSaved, { folderIds: ["folder-b"], tagIds: [], documentIds: [] });
+      await mountBox("mind-saved", docSaved, "folder-a");
+      expect(chip()?.getAttribute("data-scope-kind")).toBe("folder");
+      expect(chip()?.textContent).toBe("Project B");
+      expect(removeBtn()).not.toBeNull();
+
+      // Now add a walled Folder to check cases 4, 5, and left-out count on All Documents
+      seedStore({ language, withWall: true });
+
+      // 4. Note in walled Folder
+      await mountBox("mind-wall", new Y.Doc(), "folder-wall");
+      expect(chip()?.getAttribute("data-scope-kind")).toBe("folder");
+      expect(chip()?.textContent).toBe("Client Wall");
+      expect(chip()?.hasAttribute("data-walled")).toBe(true);
+      expect(chip()?.getAttribute("title")).toBe(
+        language === "zh-CN"
+          ? "“Client Wall”只在本文件夹内工作"
+          : "Folder “Client Wall” keeps its work inside it",
+      );
+      expect(removeBtn()).toBeNull();
+
+      // 5. Note in sub-Folder of walled Folder -> shows walled Folder chip without remove button
+      await mountBox("mind-wall-sub", new Y.Doc(), "folder-wall-sub");
+      expect(chip()?.getAttribute("data-scope-kind")).toBe("folder");
+      expect(chip()?.textContent).toBe("Client Wall");
+      expect(chip()?.hasAttribute("data-walled")).toBe(true);
+      expect(removeBtn()).toBeNull();
+
+      // Top-level Note when a walled Folder exists shows "All Documents · 1 Folder left out"
+      await mountBox("mind-top", new Y.Doc(), null);
+      expect(chip()?.getAttribute("data-scope-kind")).toBe("all");
+      expect(chip()?.textContent).toBe(
+        language === "zh-CN" ? "全部文档 · 已排除 1 个文件夹" : "All Documents · 1 Folder left out",
+      );
+    });
+  }
+
+  it("keeps the Note box unchanged (no default chip) when the conversation-files switch is off", async () => {
+    await setConversationFiles(false);
+    seedStore({ language: "en", withWall: true });
+
+    const chip = () => host?.querySelector('[data-testid="note-ask-scope-chip"]');
+
+    // Default Folder Note shows no chip when switch is off
+    await mountBox("mind-a", new Y.Doc(), "folder-a");
+    expect(chip()).toBeNull();
+
+    // Top-level Note shows no chip when switch is off
+    await mountBox("mind-top", new Y.Doc(), null);
+    expect(chip()).toBeNull();
+
+    // Walled Folder Note shows no chip when switch is off
+    await mountBox("mind-wall", new Y.Doc(), "folder-wall");
+    expect(chip()).toBeNull();
+
+    // Saved scope still shows its chip when switch is off (existing main behaviour)
+    const docSaved = new Y.Doc();
+    setMindScope(docSaved, { folderIds: ["folder-b"], tagIds: [], documentIds: [] });
+    await mountBox("mind-saved", docSaved, "folder-a");
+    expect(chip()?.textContent).toBe("Project B");
+  });
+
+  // protects=saved scopes crossing a work wall clamp in both directions without rewriting Y.Doc, and a walled child Folder's Documents do not count as held by its unwalled parent (#4392); fails_when=walled Folder name leaks outside the wall, outside scope shows behind a wall, or Y.Doc is mutated on render
+  it("clamps saved scopes across walls without rewriting saved scope and excludes nested walls from parent counts", async () => {
+    await setConversationFiles(true);
+    seedStore({ language: "en", withWall: true });
+    const chip = () => host?.querySelector('[data-testid="note-ask-scope-chip"]');
+    const removeBtn = () =>
+      host?.querySelector('[data-testid="note-ask-scope-remove"]') as HTMLButtonElement | null;
+
+    // Direction 1: Note behind wall with saved outside Folder "Project B" -> shows "Client Wall" with no cross; saved Y.Doc untouched.
+    const walledDoc = new Y.Doc();
+    const outsideScope = { folderIds: ["folder-b"], tagIds: [], documentIds: [] };
+    setMindScope(walledDoc, outsideScope);
+    await mountBox("mind-wall-moved", walledDoc, "folder-wall");
+    expect(chip()?.textContent).toBe("Client Wall");
+    expect(chip()?.hasAttribute("data-walled")).toBe(true);
+    expect(removeBtn()).toBeNull();
+    expect(mindScopeOf(walledDoc)).toEqual(outsideScope);
+
+    // Direction 2: Outside Note (in Project A and at top level) with saved walled sub-Folder "Wall Sub" -> never shows "Wall Sub"; saved Y.Doc untouched.
+    const movedOutDoc = new Y.Doc();
+    const walledSubScope = { folderIds: ["folder-wall-sub"], tagIds: [], documentIds: [] };
+    setMindScope(movedOutDoc, walledSubScope);
+    await mountBox("mind-moved-out-a", movedOutDoc, "folder-a");
+    expect(chip()?.textContent).toBe("Project A");
+    expect(chip()?.textContent).not.toContain("Wall Sub");
+    expect(mindScopeOf(movedOutDoc)).toEqual(walledSubScope);
+
+    await mountBox("mind-moved-out-top", movedOutDoc, null);
+    expect(chip()?.getAttribute("data-scope-kind")).toBe("all");
+    expect(chip()?.textContent).toBe("All Documents · 1 Folder left out");
+    expect(chip()?.textContent).not.toContain("Wall Sub");
+    expect(mindScopeOf(movedOutDoc)).toEqual(walledSubScope);
+
+    // Nested wall inside an unwalled parent Folder: parent holds no un-walled Documents -> falls back to All Documents.
+    useAppStore.setState((prev) => ({
+      ...prev,
+      library: prev.library
+        ? {
+            ...prev.library,
+            groups: [
+              ...prev.library.groups,
+              {
+                id: "folder-outer",
+                name: "Outer",
+                description: "",
+                parentId: null,
+                keepInside: false,
+                countsOwnFiles: false,
+                boundFolderId: null,
+                createdAt: "2026-01-01T00:00:00.000Z",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+              },
+              {
+                id: "folder-inner-wall",
+                name: "Inner Wall",
+                description: "",
+                parentId: "folder-outer",
+                keepInside: true,
+                countsOwnFiles: false,
+                boundFolderId: null,
+                createdAt: "2026-01-01T00:00:00.000Z",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+              },
+            ],
+            assignments: [
+              ...prev.library.assignments,
+              makeAssignment("doc-in-inner-wall", "folder-inner-wall"),
+            ],
+            documentWalls: {
+              ...(prev.library.documentWalls ?? {}),
+              "doc-in-inner-wall": { wallId: "folder-inner-wall", byUser: true },
+            },
+          }
+        : prev.library,
+      documents: [
+        ...prev.documents,
+        {
+          id: "doc-in-inner-wall",
+          name: "Secret.pdf",
+          kind: "pdf" as const,
+          status: "ready" as const,
+          fileStatus: "ok" as const,
+          folderId: null,
+          linkedFolderId: null,
+          meetingMindId: null,
+          tags: [],
+        } as unknown as (typeof prev.documents)[number],
+      ],
+    }));
+    await mountBox("mind-outer", new Y.Doc(), "folder-outer");
+    expect(chip()?.getAttribute("data-scope-kind")).toBe("all");
+  });
+
+  // protects=with switch off, clicking × preserves main's exact saved values across all states; with switch on, clicking × saves values where box, library/, and claimScope agree (#4392); fails_when=switch-off mutates saved scope differently from main or walled sub-Folder saves null instead of NO_SCOPE
+  it("pins exact saved values on × click with switch off (exact main) and switch on (agreeing with claimScope)", async () => {
+    const removeBtn = () =>
+      host?.querySelector('[data-testid="note-ask-scope-remove"]') as HTMLButtonElement | null;
+    const chip = () => host?.querySelector('[data-testid="note-ask-scope-chip"]');
+
+    // Switch OFF: exact main behaviour (chosenScope(NO_SCOPE, folder)) for every state.
+    await setConversationFiles(false);
+    seedStore({ language: "en", withWall: true });
+
+    const offMeetingDoc = new Y.Doc();
+    setMindScope(offMeetingDoc, { folderIds: ["folder-b"], tagIds: [], documentIds: [] });
+    await mountBox("mind-meeting", offMeetingDoc, null);
+    await act(async () => {
+      removeBtn()?.click();
+    });
+    expect(mindScopeOf(offMeetingDoc)).toBeNull();
+
+    const offWalledDoc = new Y.Doc();
+    setMindScope(offWalledDoc, { folderIds: ["folder-wall-sub"], tagIds: [], documentIds: [] });
+    await mountBox("mind-wall", offWalledDoc, "folder-wall");
+    await act(async () => {
+      removeBtn()?.click();
+    });
+    expect(mindScopeOf(offWalledDoc)).toEqual({ folderIds: [], tagIds: [], documentIds: [] });
+
+    const offFolderDoc = new Y.Doc();
+    setMindScope(offFolderDoc, { folderIds: ["folder-b"], tagIds: [], documentIds: [] });
+    await mountBox("mind-a", offFolderDoc, "folder-a");
+    await act(async () => {
+      removeBtn()?.click();
+    });
+    expect(mindScopeOf(offFolderDoc)).toEqual({ folderIds: [], tagIds: [], documentIds: [] });
+
+    // Switch ON: walled sub-Folder Note with saved sub-Folder scope saves NO_SCOPE so box, library/, and claimScope all resolve to Client Wall.
+    await setConversationFiles(true);
+    const onWalledSubDoc = new Y.Doc();
+    setMindScope(onWalledSubDoc, { folderIds: ["folder-wall-sub"], tagIds: [], documentIds: [] });
+    await mountBox("mind-wall-sub", onWalledSubDoc, "folder-wall-sub");
+    expect(chip()?.textContent).toBe("Wall Sub");
+    await act(async () => {
+      removeBtn()?.click();
+    });
+    expect(mindScopeOf(onWalledSubDoc)).toEqual({ folderIds: [], tagIds: [], documentIds: [] });
+    expect(chip()?.textContent).toBe("Client Wall");
+    expect(chip()?.hasAttribute("data-walled")).toBe(true);
+    expect(removeBtn()).toBeNull();
+
+    // Switch ON: top-level non-meeting Note with saved scope saves null -> All Documents.
+    const onTopDoc = new Y.Doc();
+    setMindScope(onTopDoc, { folderIds: ["folder-b"], tagIds: [], documentIds: [] });
+    await mountBox("mind-top", onTopDoc, null);
+    await act(async () => {
+      removeBtn()?.click();
+    });
+    expect(mindScopeOf(onTopDoc)).toBeNull();
+    expect(chip()?.getAttribute("data-scope-kind")).toBe("all");
+
+    // Switch ON: unfiled meeting Note saves NO_SCOPE so box, library/, and claimScope all widen to All Documents.
+    const onMeetingDoc = new Y.Doc();
+    await mountBox("mind-meeting", onMeetingDoc, null);
+    await act(async () => {
+      removeBtn()?.click();
+    });
+    expect(mindScopeOf(onMeetingDoc)).toEqual({ folderIds: [], tagIds: [], documentIds: [] });
+    expect(chip()?.getAttribute("data-scope-kind")).toBe("all");
+  });
+
+  // protects=scope chip splits left-out suffix as non-shrinking and middle-truncates long Document names while keeping endings and full tooltips (#4392); fails_when=left-out suffix lacks non-shrinking span or Document name does not preserve its ending
+  it("keeps left-out suffix non-shrinking and middle-splits long Document names in en and zh-CN", async () => {
+    await setConversationFiles(true);
+    const chip = () => host?.querySelector('[data-testid="note-ask-scope-chip"]');
+
+    for (const language of ["en", "zh-CN"] as const) {
+      seedStore({ language, withWall: true });
+      await mountBox("mind-top", new Y.Doc(), null);
+      expect(chip()?.querySelector(".note-ask-scope-name")?.textContent).toBe(
+        language === "zh-CN" ? "全部文档" : "All Documents",
+      );
+      expect(chip()?.querySelector(".note-ask-scope-noun")?.textContent).toBe(
+        language === "zh-CN" ? "文件夹" : "Folder ",
+      );
+      expect(chip()?.textContent).toBe(
+        language === "zh-CN" ? "全部文档 · 已排除 1 个文件夹" : "All Documents · 1 Folder left out",
+      );
+      expect(chip()?.getAttribute("title")).toBe(
+        language === "zh-CN" ? "全部文档 · 已排除 1 个文件夹" : "All Documents · 1 Folder left out",
+      );
+    }
+
+    // Long Document name middle-splits while keeping ending; short Document and Folder do not middle-split.
+    seedStore({ language: "en", withWall: false });
+    useAppStore.setState((prev) => ({
+      ...prev,
+      documents: [
+        ...prev.documents,
+        {
+          id: "doc-long-en",
+          name: "Annual Maritime Operations and Port Expansion Report 2026.pdf",
+          kind: "pdf" as const,
+          status: "ready" as const,
+          fileStatus: "ok" as const,
+          folderId: null,
+          linkedFolderId: null,
+          meetingMindId: null,
+          tags: [],
+        } as unknown as (typeof prev.documents)[number],
+        {
+          id: "doc-long-zh",
+          name: "2026年第一季度港口与航运运营综合评估报告终稿.pdf",
+          kind: "pdf" as const,
+          status: "ready" as const,
+          fileStatus: "ok" as const,
+          folderId: null,
+          linkedFolderId: null,
+          meetingMindId: null,
+          tags: [],
+        } as unknown as (typeof prev.documents)[number],
+        {
+          id: "doc-short",
+          name: "Memo.pdf",
+          kind: "pdf" as const,
+          status: "ready" as const,
+          fileStatus: "ok" as const,
+          folderId: null,
+          linkedFolderId: null,
+          meetingMindId: null,
+          tags: [],
+        } as unknown as (typeof prev.documents)[number],
+      ],
+    }));
+
+    const docLongEn = new Y.Doc();
+    setMindScope(docLongEn, { folderIds: [], tagIds: [], documentIds: ["doc-long-en"] });
+    await mountBox("mind-long-en", docLongEn, null);
+    expect(chip()?.textContent).toBe(
+      "Annual Maritime Operations and Port Expansion Report 2026.pdf",
+    );
+    expect(chip()?.querySelector(".note-ask-scope-tail")?.textContent).toContain("2026.pdf");
+
+    const docLongZh = new Y.Doc();
+    setMindScope(docLongZh, { folderIds: [], tagIds: [], documentIds: ["doc-long-zh"] });
+    await mountBox("mind-long-zh", docLongZh, null);
+    expect(chip()?.textContent).toBe("2026年第一季度港口与航运运营综合评估报告终稿.pdf");
+    expect(chip()?.querySelector(".note-ask-scope-tail")?.textContent).toContain("终稿.pdf");
+
+    const docShort = new Y.Doc();
+    setMindScope(docShort, { folderIds: [], tagIds: [], documentIds: ["doc-short"] });
+    await mountBox("mind-short", docShort, null);
+    expect(chip()?.textContent).toBe("Memo.pdf");
+    expect(chip()?.querySelector(".note-ask-scope-tail")).toBeNull();
+
+    await mountBox("mind-a", new Y.Doc(), "folder-a");
+    expect(chip()?.querySelector(".note-ask-scope-tail")).toBeNull();
+
+    // Long Folder names also middle-split to preserve their ending (#4392).
+    useAppStore.setState((prev) => ({
+      ...prev,
+      library: prev.library
+        ? {
+            ...prev.library,
+            groups: [
+              ...prev.library.groups,
+              makeGroup("folder-long", "Maritime Logistics and Port Operations Review 2026"),
+            ],
+            assignments: [
+              ...prev.library.assignments,
+              makeAssignment("doc-long-en", "folder-long"),
+            ],
+          }
+        : prev.library,
+    }));
+    await mountBox("mind-long-folder", new Y.Doc(), "folder-long");
+    expect(chip()?.textContent).toBe("Maritime Logistics and Port Operations Review 2026");
+    expect(chip()?.querySelector(".note-ask-scope-tail")?.textContent).toContain("2026");
+  });
+
+  // protects=the Note box row gives way in strict order (program to mark alone -> Note to 8-letter floor -> Folder/Document to 6-letter+ending floor -> model to first-word/6-letter floor -> Note icon alone) while keeping <=12-letter scope names and fixed words whole and preserving the Working-in exception (#4392, #4442); fails_when=a later step shrinks before an earlier step reaches its floor, a name drops below its floor, a <=12-letter Folder/Document name cuts, fixed scope words shrink, or Working-in loses its main-branch exception
+  it("computes the strict six-step give-way order with readable character floors", async () => {
+    const { computeNoteAskUnderFit } = await import(
+      "../../src/renderer/src/components/noteAsk/noteAskUnderFit"
+    );
+
+    function mockRow(opts: {
+      avail: number;
+      noteText: string;
+      noteWidth: number;
+      scopeText?: string;
+      scopeTail?: string;
+      scopeNoun?: string;
+      scopeNounWidth?: number;
+      scopeWidth?: number;
+      scopeNameWidth?: number;
+      scopeFixed?: boolean;
+      agentName: number;
+      agentButton?: boolean;
+      modelText: string;
+      modelNameWidth: number;
+      modelButton?: boolean;
+      mode: number;
+      working?: boolean;
+    }) {
+      const setRect = (el: HTMLElement, width: number, scrollWidth = width) => {
+        Object.defineProperty(el, "getBoundingClientRect", {
+          configurable: true,
+          value: () => ({ width, height: 24, top: 0, bottom: 24, left: 0, right: width }),
+        });
+        Object.defineProperty(el, "clientWidth", { configurable: true, value: width });
+        Object.defineProperty(el, "scrollWidth", { configurable: true, value: scrollWidth });
+      };
+      const row = document.createElement("div");
+      row.className = "note-ask-under";
+      setRect(row, opts.avail);
+      const about = document.createElement("div");
+      about.className = opts.working
+        ? "note-ask-input-about note-ask-input-about--working"
+        : "note-ask-input-about";
+      const note = document.createElement(opts.working ? "button" : "span");
+      note.dataset.testid = opts.working ? "note-ask-working-note" : "note-ask-note-chip";
+      const noteText = document.createElement("span");
+      noteText.className = "truncate";
+      noteText.textContent = opts.noteText;
+      setRect(noteText, opts.noteWidth - 39, opts.noteWidth - 39);
+      note.appendChild(noteText);
+      setRect(note, opts.noteWidth);
+      about.appendChild(note);
+
+      if (opts.scopeWidth !== undefined) {
+        const scope = document.createElement("span");
+        scope.dataset.testid = "note-ask-scope-chip";
+        if (opts.scopeFixed) scope.setAttribute("data-scope-fixed", "");
+        const scopeName = document.createElement("span");
+        scopeName.className = "note-ask-scope-name";
+        scopeName.textContent = opts.scopeText ?? "";
+        const sName = opts.scopeNameWidth ?? opts.scopeWidth - 40;
+        setRect(scopeName, sName, sName);
+        scope.appendChild(scopeName);
+        if (opts.scopeTail) {
+          const tail = document.createElement("span");
+          tail.className = "note-ask-scope-tail";
+          tail.textContent = opts.scopeTail;
+          setRect(tail, 60, 60);
+          scope.appendChild(tail);
+        }
+        if (opts.scopeNoun) {
+          const noun = document.createElement("span");
+          noun.className = "note-ask-scope-noun";
+          noun.textContent = opts.scopeNoun;
+          const nw = opts.scopeNounWidth ?? 54;
+          setRect(noun, nw, nw);
+          scope.appendChild(noun);
+        }
+        setRect(scope, opts.scopeWidth);
+        about.appendChild(scope);
+      }
+      row.appendChild(about);
+
+      const agent = document.createElement(opts.agentButton ? "button" : "span");
+      agent.className = "note-ask-agent";
+      const mark = document.createElement("span");
+      mark.className = "note-ask-agent-mark";
+      setRect(mark, 14);
+      const agentName = document.createElement("span");
+      agentName.className = "note-ask-model-name";
+      setRect(agentName, opts.agentName, opts.agentName);
+      agent.append(mark, agentName);
+      row.appendChild(agent);
+
+      const model = document.createElement(opts.modelButton ? "button" : "span");
+      model.dataset.testid = opts.modelButton ? "note-ask-model" : "note-ask-model-only";
+      const modelName = document.createElement("span");
+      modelName.className = "note-ask-model-name";
+      modelName.textContent = opts.modelText;
+      setRect(modelName, opts.modelNameWidth, opts.modelNameWidth);
+      model.appendChild(modelName);
+      row.appendChild(model);
+
+      const mode = document.createElement("button");
+      mode.dataset.testid = "note-ask-mode-choice";
+      setRect(mode, opts.mode);
+      row.appendChild(mode);
+      return row;
+    }
+
+    // Long Note + long Folder + long single-word model ("gemini-4-neon"):
+    // transitions strictly full -> agent-mark -> cut-note -> cut-scope -> cut-model -> note-icon.
+    const longBase = {
+      noteText: "Harbour quarterly summary",
+      noteWidth: 210,
+      scopeText: "Maritime Logistics and Port Operations R",
+      scopeTail: "eview 2026",
+      scopeWidth: 340,
+      scopeNameWidth: 240,
+      scopeFixed: false,
+      agentName: 80,
+      modelText: "gemini-4-neon",
+      modelNameWidth: 104,
+      mode: 88,
+    };
+    expect(computeNoteAskUnderFit(mockRow({ ...longBase, avail: 920 })).fit).toBe("full");
+    expect(computeNoteAskUnderFit(mockRow({ ...longBase, avail: 780 })).fit).toBe("agent-mark");
+    expect(computeNoteAskUnderFit(mockRow({ ...longBase, avail: 700 })).fit).toBe("cut-note");
+    expect(computeNoteAskUnderFit(mockRow({ ...longBase, avail: 560 })).fit).toBe("cut-scope");
+    expect(computeNoteAskUnderFit(mockRow({ ...longBase, avail: 440 })).fit).toBe("cut-model");
+    const iconStep = computeNoteAskUnderFit(mockRow({ ...longBase, avail: 370 }));
+    expect(iconStep.fit).toBe("note-icon");
+    expect(iconStep.noteMinPx).toBeGreaterThan(39);
+    expect(iconStep.scopeMinPx).toBeGreaterThan(100);
+    expect(iconStep.modelMinPx).toBeGreaterThan(40);
+
+    // 98-char Note title with no scope chip and Sonnet 5.5 (main's e2e/noteAsk.spec.ts:401):
+    // Note cuts down to its floor first while Sonnet 5.5 stays whole at 1440 and 900.
+    const longTitleNoScope = {
+      noteText:
+        "Harbour interviews: what the pilots, the deckhands and the commuters said about the 07:40 crossing",
+      noteWidth: 610,
+      agentName: 80,
+      modelText: "Sonnet 5.5",
+      modelNameWidth: 74,
+      modelButton: true,
+      mode: 88,
+    };
+    expect(computeNoteAskUnderFit(mockRow({ ...longTitleNoScope, avail: 656 })).fit).toBe(
+      "cut-note",
+    );
+    expect(computeNoteAskUnderFit(mockRow({ ...longTitleNoScope, avail: 520 })).fit).toBe(
+      "cut-note",
+    );
+
+    // Folder name <= 12 letters ("Project A", 9 chars) stays whole: skips cut-scope cleanly.
+    const shortFolder = {
+      noteText: "Quarterly Maritime Operations and Berth Allocation Review Notes",
+      noteWidth: 420,
+      scopeText: "Project A",
+      scopeWidth: 104,
+      scopeNameWidth: 64,
+      scopeFixed: false,
+      agentName: 80,
+      modelText: "Sonnet 5.5",
+      modelNameWidth: 74,
+      mode: 88,
+    };
+    expect(computeNoteAskUnderFit(mockRow({ ...shortFolder, avail: 500 })).fit).toBe("cut-note");
+    const shortFolderTight = computeNoteAskUnderFit(mockRow({ ...shortFolder, avail: 380 }));
+    expect(shortFolderTight.fit).toBe("cut-model");
+    expect(shortFolderTight.scopeMinPx).toBe(104);
+    expect(computeNoteAskUnderFit(mockRow({ ...shortFolder, avail: 345 })).fit).toBe("note-icon");
+
+    // Fixed scope ("All Documents · 1 Folder left out"): skips cut-scope, cuts note -> model -> note-icon.
+    const fixedBase = {
+      noteText: "Top level note",
+      noteWidth: 132,
+      scopeText: "All Documents · 1 Folder left out",
+      scopeWidth: 257,
+      scopeFixed: true,
+      agentName: 80,
+      modelText: "Sonnet 5.5",
+      modelNameWidth: 74,
+      mode: 88,
+    };
+    expect(computeNoteAskUnderFit(mockRow({ ...fixedBase, avail: 680 })).fit).toBe("full");
+    expect(computeNoteAskUnderFit(mockRow({ ...fixedBase, avail: 600 })).fit).toBe("agent-mark");
+    expect(computeNoteAskUnderFit(mockRow({ ...fixedBase, avail: 565 })).fit).toBe("cut-note");
+    expect(computeNoteAskUnderFit(mockRow({ ...fixedBase, avail: 545 })).fit).toBe("cut-model");
+    expect(computeNoteAskUnderFit(mockRow({ ...fixedBase, avail: 520 })).fit).toBe("note-icon");
+
+    // zh-CN Note and Folder names compute floors in CJK character units, not ASCII pixels.
+    const zhRow = computeNoteAskUnderFit(
+      mockRow({
+        avail: 535,
+        noteText: "港口季度运营会议纪要与排班汇总",
+        noteWidth: 235,
+        scopeText: "海事物流与港口运营年",
+        scopeTail: "度复盘报告",
+        scopeWidth: 235,
+        scopeNameWidth: 130,
+        agentName: 80,
+        modelText: "Sonnet 5.5",
+        modelNameWidth: 74,
+        mode: 62,
+      }),
+    );
+    expect(zhRow.fit).toBe("cut-scope");
+    // 8 CJK chars out of 15 + ellipsis is roughly 60% of the Note name width + 39px chrome.
+    expect(zhRow.noteMinPx).toBeGreaterThan(130);
+    // 6 CJK chars out of 10 + ellipsis + 105px chrome (icon, 5-char tail, ×).
+    expect(zhRow.scopeMinPx).toBeGreaterThan(175);
+
+    // Working-in chip stays on one row while its minimum fits, and splits to two rows when too narrow.
+    expect(
+      computeNoteAskUnderFit(
+        mockRow({
+          ...longTitleNoScope,
+          noteText:
+            "Working in “Harbour interviews: what the pilots, the deckhands and the commuters said”",
+          avail: 420,
+          working: true,
+        }),
+      ),
+    ).toMatchObject({ rows: 1, fit: null });
+    expect(
+      computeNoteAskUnderFit(
+        mockRow({
+          ...longTitleNoScope,
+          noteText: "Working in “Harbour crossings review 2025”",
+          noteWidth: 260,
+          avail: 240,
+          mode: 132,
+          agentButton: true,
+          working: true,
+        }),
+      ),
+    ).toMatchObject({ rows: 2, r1: "full" });
+
+    // When the five floors do not fit with a scope chip (e.g. meeting Note at 900 px),
+    // splits into two rows and restores full readable names on each row (no scope-start step).
+    const meetingRow = mockRow({
+      avail: 350,
+      noteText: "Meeting 2026-12-16 06:09",
+      noteWidth: 200,
+      scopeText: "Transcript · Meeting 2026-",
+      scopeTail: "12-16 06:09",
+      scopeWidth: 310,
+      scopeNameWidth: 160,
+      agentName: 80,
+      modelText: "Sonnet 5.5",
+      modelNameWidth: 74,
+      modelButton: true,
+      mode: 92,
+    });
+    const meetingTwoRows = computeNoteAskUnderFit(meetingRow);
+    expect(meetingTwoRows.rows).toBe(2);
+    expect(meetingTwoRows.r1).toBe("cut-scope");
+    expect(meetingTwoRows.r2).toBe("full");
+
+    // Two-row Row 1 last step (scope-short): drops the left-out noun at 328 px (avail 278 px),
+    // and stays stable on re-measure with zero oscillation.
+    const leftOutRow = mockRow({
+      avail: 278,
+      noteText: "Top level note",
+      noteWidth: 132,
+      scopeText: "All Documents",
+      scopeNoun: "Folders ",
+      scopeNounWidth: 54,
+      scopeWidth: 260,
+      scopeFixed: true,
+      agentName: 80,
+      agentButton: true,
+      modelText: "Sonnet 5.5",
+      modelNameWidth: 74,
+      modelButton: true,
+      mode: 132,
+    });
+    const shortRes = computeNoteAskUnderFit(leftOutRow);
+    expect(shortRes.rows).toBe(2);
+    expect(shortRes.r1).toBe("scope-short");
+    expect(shortRes.r2).toBe("agent-mark");
+    leftOutRow.dataset.rows = "2";
+    leftOutRow.dataset.fitR1 = "scope-short";
+    const nounEl = leftOutRow.querySelector<HTMLElement>(".note-ask-scope-noun");
+    const scopeEl = leftOutRow.querySelector<HTMLElement>('[data-testid="note-ask-scope-chip"]');
+    if (nounEl && scopeEl) {
+      Object.defineProperty(nounEl, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({ width: 0, height: 0, top: 0, bottom: 0, left: 0, right: 0 }),
+      });
+      Object.defineProperty(scopeEl, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({ width: 206, height: 24, top: 0, bottom: 24, left: 0, right: 206 }),
+      });
+    }
+    expect(computeNoteAskUnderFit(leftOutRow)).toMatchObject({
+      rows: 2,
+      r1: "scope-short",
+      r2: "agent-mark",
+    });
+
+    // Row 2 last step (model-arrow): only when 2 programs + longest mode still exceed row 2;
+    // single model with no menu (note-ask-model-only) has no arrow and keeps its floor.
+    const tightRow2Btn = computeNoteAskUnderFit(
+      mockRow({
+        avail: 230,
+        noteText: "Top level note",
+        noteWidth: 132,
+        scopeText: "All Documents",
+        scopeWidth: 128,
+        scopeFixed: true,
+        agentName: 80,
+        agentButton: true,
+        modelText: "LongNameModel 5.5",
+        modelNameWidth: 130,
+        modelButton: true,
+        mode: 132,
+      }),
+    );
+    expect(tightRow2Btn.rows).toBe(2);
+    expect(tightRow2Btn.r2).toBe("model-arrow");
+
+    const tightRow2Only = computeNoteAskUnderFit(
+      mockRow({
+        avail: 230,
+        noteText: "Top level note",
+        noteWidth: 132,
+        scopeText: "All Documents",
+        scopeWidth: 128,
+        scopeFixed: true,
+        agentName: 80,
+        agentButton: true,
+        modelText: "LongNameModel 5.5",
+        modelNameWidth: 130,
+        modelButton: false,
+        mode: 132,
+      }),
+    );
+    expect(tightRow2Only.rows).toBe(2);
+    expect(tightRow2Only.r2).toBe("cut-model");
+
+    // Exhaustive width sweep from 328 px to 760 px in steps of 8 px across EN and zh-CN,
+    // no scope / All Documents / 2 Folders left out / long Document / meeting Note,
+    // 1 and 2 programs, shortest and longest mode: nothing overflows, nothing below floor,
+    // at most 2 rows, no scope always stays on 1 row, and zero oscillation at every width.
+    const sweepCases = [
+      {
+        name: "en-no-scope",
+        noteText: "Harbour crossings review 2025",
+        noteWidth: 225,
+        agentName: 82,
+        modelText: "Sonnet 5.5",
+        modelNameWidth: 74,
+        modes: [92, 132],
+      },
+      {
+        name: "en-all-docs",
+        noteText: "Top level note",
+        noteWidth: 132,
+        scopeText: "All Documents",
+        scopeWidth: 128,
+        scopeFixed: true,
+        agentName: 82,
+        modelText: "Sonnet 5.5",
+        modelNameWidth: 74,
+        modes: [92, 132],
+      },
+      {
+        name: "en-two-left-out",
+        noteText: "Top level note",
+        noteWidth: 132,
+        scopeText: "All Documents",
+        scopeNoun: "Folders ",
+        scopeNounWidth: 54,
+        scopeWidth: 260,
+        scopeFixed: true,
+        agentName: 82,
+        modelText: "Sonnet 5.5",
+        modelNameWidth: 74,
+        modes: [92, 132],
+      },
+      {
+        name: "en-long-doc",
+        noteText: "Harbour quarterly summary",
+        noteWidth: 205,
+        scopeText: "Annual Maritime Operations and Port Expansion Re",
+        scopeTail: "port 2026.pdf",
+        scopeWidth: 370,
+        scopeNameWidth: 240,
+        scopeFixed: false,
+        agentName: 82,
+        modelText: "gemini-4-neon",
+        modelNameWidth: 104,
+        modes: [92, 132],
+      },
+      {
+        name: "en-meeting",
+        noteText: "Meeting 2026-12-16 06:09",
+        noteWidth: 196,
+        scopeText: "Transcript · Meeting 2026-",
+        scopeTail: "12-16 06:09",
+        scopeWidth: 300,
+        scopeNameWidth: 155,
+        scopeFixed: false,
+        agentName: 82,
+        modelText: "Sonnet 5.5",
+        modelNameWidth: 74,
+        modes: [92, 132],
+      },
+      {
+        name: "zh-no-scope",
+        noteText: "港口季度运营会议纪要与排班汇总",
+        noteWidth: 240,
+        agentName: 82,
+        modelText: "Sonnet 5.5",
+        modelNameWidth: 74,
+        modes: [72, 114],
+      },
+      {
+        name: "zh-all-docs",
+        noteText: "顶层工作笔记标题",
+        noteWidth: 152,
+        scopeText: "全部文档",
+        scopeWidth: 94,
+        scopeFixed: true,
+        agentName: 82,
+        modelText: "Sonnet 5.5",
+        modelNameWidth: 74,
+        modes: [72, 114],
+      },
+      {
+        name: "zh-two-left-out",
+        noteText: "顶层工作笔记标题",
+        noteWidth: 152,
+        scopeText: "全部文档",
+        scopeNoun: "文件夹",
+        scopeNounWidth: 42,
+        scopeWidth: 234,
+        scopeFixed: true,
+        agentName: 82,
+        modelText: "Sonnet 5.5",
+        modelNameWidth: 74,
+        modes: [72, 114],
+      },
+      {
+        name: "zh-long-doc",
+        noteText: "港口季度运营会议纪要与排班汇总",
+        noteWidth: 240,
+        scopeText: "2026年第一季度港口与航运运营综合评估",
+        scopeTail: "报告终稿.pdf",
+        scopeWidth: 340,
+        scopeNameWidth: 210,
+        scopeFixed: false,
+        agentName: 82,
+        modelText: "gemini-4-neon",
+        modelNameWidth: 104,
+        modes: [72, 114],
+      },
+    ];
+
+    for (const sc of sweepCases) {
+      const hasScope = sc.scopeWidth !== undefined;
+      for (const agentButton of [false, true]) {
+        for (const mode of sc.modes) {
+          for (let colWidth = 328; colWidth <= 760; colWidth += 8) {
+            const avail = colWidth - 50; // 24 column pad + 2 border + 24 under pad
+            const row = mockRow({
+              avail,
+              noteText: sc.noteText,
+              noteWidth: sc.noteWidth,
+              scopeText: sc.scopeText,
+              scopeTail: sc.scopeTail,
+              scopeNoun: sc.scopeNoun,
+              scopeNounWidth: sc.scopeNounWidth,
+              scopeWidth: sc.scopeWidth,
+              scopeNameWidth: sc.scopeNameWidth,
+              scopeFixed: sc.scopeFixed,
+              agentName: sc.agentName,
+              agentButton,
+              modelText: sc.modelText,
+              modelNameWidth: sc.modelNameWidth,
+              modelButton: true,
+              mode,
+            });
+            const res = computeNoteAskUnderFit(row);
+            const tag = `${sc.name} prog=${agentButton ? 2 : 1} mode=${mode} col=${colWidth}`;
+            expect(res.rows <= 2, `${tag} at most 2 rows`).toBe(true);
+            if (!hasScope) expect(res.rows, `${tag} no scope stays 1 row`).toBe(1);
+
+            const agentMark = 14 + (agentButton ? 14 : 0);
+            const agentFull = 14 + 2 + sc.agentName + 2 + 12;
+            const modelFull = sc.modelNameWidth + 14;
+            const modelArrow = 12;
+            const modelMin = res.modelMinPx ?? modelFull;
+            const noteMin = res.noteMinPx ?? sc.noteWidth;
+            const scopeFull = sc.scopeWidth ?? 0;
+            const scopeMin = res.scopeMinPx ?? scopeFull;
+            const scopeShort = sc.scopeNounWidth ? scopeFull - sc.scopeNounWidth : scopeFull;
+
+            if (res.rows === 1) {
+              const gaps = 3 * 4 + (hasScope ? 6 : 0);
+              const noteW =
+                res.fit === "note-icon" || res.fit === "model-arrow"
+                  ? 24
+                  : res.fit === "cut-note" || res.fit === "cut-scope" || res.fit === "cut-model"
+                    ? noteMin
+                    : sc.noteWidth;
+              const scopeW =
+                res.fit === "cut-scope" ||
+                res.fit === "cut-model" ||
+                (res.fit === "note-icon" && (res.trim === "scope" || res.trim === "model"))
+                  ? scopeMin
+                  : scopeFull;
+              const agentW = res.fit === "full" ? agentFull : agentMark;
+              const modelW =
+                res.fit === "model-arrow"
+                  ? modelArrow
+                  : res.fit === "cut-model" || (res.fit === "note-icon" && res.trim === "model")
+                    ? modelMin
+                    : modelFull;
+              expect(
+                noteW + scopeW + agentW + modelW + gaps + mode,
+                `${tag} fits 1 row`,
+              ).toBeLessThanOrEqual(avail);
+            } else {
+              const r1NoteW =
+                res.r1 === "note-icon" || res.r1 === "scope-short"
+                  ? 24
+                  : res.r1 === "cut-note" || res.r1 === "cut-scope"
+                    ? noteMin
+                    : sc.noteWidth;
+              const r1ScopeW =
+                res.r1 === "scope-short"
+                  ? scopeShort
+                  : res.r1 === "cut-scope" || (res.r1 === "note-icon" && res.r1Trim === "scope")
+                    ? scopeMin
+                    : scopeFull;
+              expect(r1NoteW + r1ScopeW + 6, `${tag} fits row 1`).toBeLessThanOrEqual(avail);
+              const r2AgentW = res.r2 === "full" ? agentFull : agentMark;
+              const r2ModelW =
+                res.r2 === "model-arrow"
+                  ? modelArrow
+                  : res.r2 === "cut-model"
+                    ? modelMin
+                    : modelFull;
+              expect(r2AgentW + r2ModelW + 8 + mode, `${tag} fits row 2`).toBeLessThanOrEqual(
+                avail,
+              );
+            }
+
+            // Re-evaluating with the chosen dataset applied must never flip rows or steps.
+            if (res.rows === 2) row.dataset.rows = "2";
+            if (res.fit) row.dataset.fit = res.fit;
+            if (res.r1) row.dataset.fitR1 = res.r1;
+            if (res.r2) row.dataset.fitR2 = res.r2;
+            if (res.r1 === "scope-short") {
+              const nEl = row.querySelector<HTMLElement>(".note-ask-scope-noun");
+              const sEl = row.querySelector<HTMLElement>('[data-testid="note-ask-scope-chip"]');
+              if (nEl && sEl) {
+                Object.defineProperty(nEl, "getBoundingClientRect", {
+                  configurable: true,
+                  value: () => ({ width: 0, height: 0, top: 0, bottom: 0, left: 0, right: 0 }),
+                });
+                Object.defineProperty(sEl, "getBoundingClientRect", {
+                  configurable: true,
+                  value: () => ({
+                    width: scopeShort,
+                    height: 24,
+                    top: 0,
+                    bottom: 24,
+                    left: 0,
+                    right: scopeShort,
+                  }),
+                });
+              }
+            }
+            const again = computeNoteAskUnderFit(row);
+            expect(again, `${tag} stable on re-measure`).toEqual(res);
+          }
+        }
+      }
+    }
+  });
+
+  // protects=a single Folder or Document whose middle-cut boundary falls on a space ("Harbour Standup") keeps that space visible inside the inline-flex chip instead of collapsing it to "HarbourStandup"; fails_when=.note-ask-scope-name uses white-space: nowrap
+  it("preserves a trailing space at the middle-cut boundary in NoteScopeChip and styles.css", async () => {
+    expect(splitDocumentMiddle("Harbour Standup")).toEqual({
+      head: "Harbour ",
+      tail: "Standup",
+    });
+
+    await setConversationFiles(true);
+    const folder = makeGroup("g-space", "Harbour Standup");
+    const doc = makeDoc("d-space", "Notes");
+    const mind = makeMind("m-space", "Space Note", folder.id);
+    useAppStore.setState({
+      documents: [doc],
+      minds: [mind],
+      folders: [],
+      linkedFolders: [],
+      tags: [],
+      library: {
+        groups: [folder],
+        deletedGroups: [],
+        assignments: [makeAssignment(doc.id, folder.id)],
+        settings: {
+          classifier: { kind: "automatic" },
+          organizeWith: null,
+          automatic: false,
+          taggingStopped: [],
+        },
+        asksFor: [],
+        reviewCount: 0,
+      },
+    });
+    const ydoc = new Y.Doc();
+    await mountBox(mind.id, ydoc, folder.id);
+    const nameEl = host?.querySelector(".note-ask-scope-name");
+    const tailEl = host?.querySelector(".note-ask-scope-tail");
+    expect(nameEl?.textContent).toBe("Harbour ");
+    expect(tailEl?.textContent).toBe("Standup");
+
+    const css = readFileSync(resolve(process.cwd(), "src/renderer/src/styles.css"), "utf8");
+    const rule = css.match(/\.note-ask-scope-name\s*\{([^}]*)\}/);
+    expect(rule?.[1]).toMatch(/white-space:\s*pre\b/);
+    expect(rule?.[1]).not.toMatch(/white-space:\s*nowrap\b/);
+  });
+
+  // protects=useNoteAskUnderFit disconnects both ResizeObserver and MutationObserver when NoteAskInput unmounts; fails_when=unmount cleanup skips disconnecting either observer
+  it("disconnects ResizeObserver and MutationObserver when NoteAskInput unmounts", async () => {
+    const origRO = globalThis.ResizeObserver;
+    const origMO = globalThis.MutationObserver;
+    const roObserved: Element[] = [];
+    let roDisconnected = 0;
+    const moObserved: Node[] = [];
+    let moDisconnected = 0;
+
+    class SpyResizeObserver {
+      observe(target: Element) {
+        roObserved.push(target);
+      }
+      unobserve() {}
+      disconnect() {
+        roDisconnected += 1;
+      }
+    }
+    class SpyMutationObserver {
+      observe(target: Node) {
+        moObserved.push(target);
+      }
+      disconnect() {
+        moDisconnected += 1;
+      }
+      takeRecords() {
+        return [];
+      }
+    }
+
+    Object.defineProperty(globalThis, "ResizeObserver", {
+      value: SpyResizeObserver,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "MutationObserver", {
+      value: SpyMutationObserver,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      await setConversationFiles(true);
+      const folder = makeGroup("g-obs", "Project A");
+      const doc = makeDoc("d-obs", "Alpha");
+      const mind = makeMind("m-obs", "Obs Note", folder.id);
+      useAppStore.setState({
+        documents: [doc],
+        minds: [mind],
+        folders: [],
+        linkedFolders: [],
+        tags: [],
+        library: {
+          groups: [folder],
+          deletedGroups: [],
+          assignments: [makeAssignment(doc.id, folder.id)],
+          settings: {
+            classifier: { kind: "automatic" },
+            organizeWith: null,
+            automatic: false,
+            taggingStopped: [],
+          },
+          asksFor: [],
+          reviewCount: 0,
+        },
+      });
+      const ydoc = new Y.Doc();
+      await mountBox(mind.id, ydoc, folder.id);
+      const under = host?.querySelector('[data-testid="note-ask-under"]');
+      expect(under).not.toBeNull();
+      expect(roObserved).toContain(under);
+      expect(moObserved).toContain(under);
+      expect(roDisconnected).toBe(0);
+      expect(moDisconnected).toBe(0);
+
+      await act(async () => {
+        root?.unmount();
+      });
+      root = null;
+
+      expect(roDisconnected).toBeGreaterThanOrEqual(1);
+      expect(moDisconnected).toBeGreaterThanOrEqual(1);
+    } finally {
+      Object.defineProperty(globalThis, "ResizeObserver", {
+        value: origRO,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "MutationObserver", {
+        value: origMO,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+});

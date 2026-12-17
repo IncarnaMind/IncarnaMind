@@ -555,6 +555,7 @@ export function createAgents(options: AgentsOptions) {
       ...(listenProblem !== null && { listenerUnavailable: true as const }),
       ...(disconnectedNames && { disconnectedNames }),
       customAcpCommand,
+      ...(options.conversationFiles && { conversationFiles: true as const }),
     };
   };
 
