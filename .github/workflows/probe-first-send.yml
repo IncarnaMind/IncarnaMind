@@ -61,15 +61,17 @@ jobs:
           set -uo pipefail
           OUT="$RUNNER_TEMP/results.jsonl"
           : > "$OUT"
+          # The app runs only on data folders inside the system's temporary folder.
+          TOP=$(node -e 'const fs=require("fs"),os=require("os"),path=require("path");process.stdout.write(fs.mkdtempSync(path.join(os.tmpdir(),"incarnamind-probe-")))')
           run_one() {
             local arm=$1 mode=$2 pause=$3 round=$4
             (cd "$RUNNER_TEMP/$arm" && PROBE_MODE="$mode" PROBE_ARM="$arm" PROBE_PAUSE_MS="$pause" \
-              PROBE_ROUND="$round" PROBE_OUT="$OUT" PROBE_DATA="$RUNNER_TEMP/data-$arm" \
-              PROBE_SOURCES="$RUNNER_TEMP/sources-$arm" PROBE_BIN="$RUNNER_TEMP/bin-$arm" \
+              PROBE_ROUND="$round" PROBE_OUT="$OUT" PROBE_DATA="$TOP/data-$arm" \
+              PROBE_SOURCES="$TOP/sources-$arm" PROBE_BIN="$TOP/bin-$arm" \
               npx --no-install playwright test e2e/firstSendProbe.spec.ts --reporter=line)
           }
           for arm in before at; do
-            mkdir -p "$RUNNER_TEMP/data-$arm" "$RUNNER_TEMP/sources-$arm" "$RUNNER_TEMP/bin-$arm"
+            mkdir -p "$TOP/data-$arm" "$TOP/sources-$arm" "$TOP/bin-$arm"
             run_one "$arm" setup 0 0 || { echo "setup failed: $arm"; exit 1; }
           done
           arms=(before at)
