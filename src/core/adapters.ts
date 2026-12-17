@@ -835,7 +835,8 @@ export interface AudioCapture {
   /**
    * Starts capturing the microphone, and the computer's sound when
    * `systemAudio` is true. Never throws: each source's state reaches the sink,
-   * including a source that can't start.
+   * including a source that can't start. No sound reaches the sink before it returns: a Meeting
+   * writes its start in the same transaction, and nothing rolled back may have heard anything.
    */
   start(request: { systemAudio: boolean }, sink: AudioSink): CaptureSession;
   /** Opens the system's settings where the User allows IncarnaMind to record this source. */
