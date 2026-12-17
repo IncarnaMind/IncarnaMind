@@ -111,6 +111,7 @@ import { matchingTerms } from "../answers/citing";
 import { estimateTokens, tokenParts, tokensOfParts } from "../answers/context";
 import { saidBetween, withCueMarks } from "../answers/cueMarks";
 import { repeatedLength, withoutOverlap } from "../answers/documentText";
+import { sheetRowsGivenOut } from "../answers/wideRows";
 import {
   type AgentActivity,
   type AgentCitationShown,
@@ -298,7 +299,12 @@ import {
   sentenceSpansOf,
   sentenceTag,
 } from "./passageCites";
-import { createPassageWindowFormatter, excerpt, PASSAGE_CHARS } from "./passageWindowFormat";
+import {
+  createPassageWindowFormatter,
+  excerpt,
+  PASSAGE_CHARS,
+  type PassageReading,
+} from "./passageWindowFormat";
 import {
   type DocumentHits,
   documentHits,
@@ -4103,16 +4109,28 @@ export function createAgentAccess(
   const passageReading = (
     passage: WindowedPassage,
     window = { start: 0, end: passage.text.length },
-  ) => {
-    if (passage.documentKind !== "transcript")
-      return {
-        location: label(
-          deps.citing.locate(passage),
-          passage.pageFrom,
-          passage.pageTo,
-          passage.documentId,
-        ),
-      };
+  ): PassageReading => {
+    if (passage.documentKind !== "transcript") {
+      const location = label(
+        deps.citing.locate(passage),
+        passage.pageFrom,
+        passage.pageTo,
+        passage.documentId,
+      );
+      const { pageFrom, pageTo } = passage;
+      const sheet = passage.documentKind === "xlsx" || passage.documentKind === "csv";
+      if (!sheet || pageFrom === null || pageTo === null) return { location };
+      // A sheet's rows set aside or out of view are marked, and its wide rows labelled, as an agent reads them (#3963).
+      const sheetRows = (shown: string, start: number, focus?: number) =>
+        sheetRowsGivenOut(
+          shown,
+          passage.text,
+          deps.pageTexts(passage.documentId, passage.contentHash, pageFrom, pageTo),
+          start,
+          focus,
+        );
+      return { location, sheetRows };
+    }
     if (passage.pageFrom === null || passage.pageTo === null) return { location: null };
     const units = deps.pageTexts(
       passage.documentId,
@@ -4266,6 +4284,7 @@ export function createAgentAccess(
         timedShown = formatCitedTimedText(timedShown, indexed);
       }
     }
+    if (reading.sheetRows) textShown = reading.sheetRows(textShown, window.start);
     return {
       passageId: passage.passageId,
       location: reading.location,
@@ -5643,9 +5662,12 @@ export function createAgentAccess(
             })),
           });
         }
-        const given = entries.map(({ passage, window }) =>
-          readEntry(pairing, passage, window, cited, measuring ? standIn : undefined),
-        );
+        // A wide sheet's Passage that held only its header repeated gives nothing (#3963).
+        const given = entries
+          .map(({ passage, window }) =>
+            readEntry(pairing, passage, window, cited, measuring ? standIn : undefined),
+          )
+          .filter((entry) => entry.text.trim() !== "" || entry.timedText !== undefined);
         return {
           documentId: each.documentId,
           document: each.document,
@@ -15124,6 +15146,7 @@ export function createAgentAccess(
             unconfirmed,
             unreported,
             unknown,
+            heldElsewhere = [],
             changed,
             unknownCites = [],
             changedCites = [],
@@ -15336,6 +15359,16 @@ export function createAgentAccess(
                       ? "agents.check.alreadyReported.one"
                       : "agents.check.alreadyReported",
                     { sentences: numberRuns([...landedBefore]) },
+                  ),
+                ]
+              : []),
+            ...(heldElsewhere.length > 0
+              ? [
+                  t(
+                    heldElsewhere.length === 1
+                      ? "agents.check.heldElsewhere.one"
+                      : "agents.check.heldElsewhere",
+                    { sentences: numberRuns(heldElsewhere) },
                   ),
                 ]
               : []),

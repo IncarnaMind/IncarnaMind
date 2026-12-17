@@ -3167,7 +3167,14 @@ export type CitationLocation =
       lines?: { from: number; to: number };
     } & MaybeArea)
   | ({ kind: "slide"; from: number; to: number } & MaybeArea)
-  | ({ kind: "rows"; sheet: string | null; from: number; to: number } & MaybeArea)
+  | ({
+      kind: "rows";
+      sheet: string | null;
+      from: number;
+      to: number;
+      /** Every row quoted is one the workbook hides by hand (#3963). */
+      hidden?: true;
+    } & MaybeArea)
   | ({ kind: "lines"; from: number; to: number } & MaybeArea)
   | ({ kind: "time"; from: number; to: number; speaker?: string } & MaybeArea)
   | ({
@@ -6322,6 +6329,8 @@ export interface UnreadParts {
   rowsCut: { sheet: string; from: number }[];
   /** Sheets after the limit was reached, from which nothing was read. */
   sheetsNotRead: string[];
+  /** Sheets whose part is missing or broken, so the file may be damaged (#3963). */
+  damagedSheets?: string[];
   /** Some bytes could not be decoded and became the replacement character (#4032). */
   characters?: true;
   /** The encoding label used when a text file's encoding couldn't be told for sure (#4032). */
@@ -13997,6 +14006,13 @@ export interface NoteConversationSummary {
   updatedAt: string;
   /** Whether a request of this conversation is running now. */
   running: boolean;
+  /**
+   * How its newest request the User hasn't seen ended, when it finished or failed while its Note
+   * wasn't in front; absent once the Note is opened, and for one the User stopped (#4603).
+   */
+  ended?: "landed" | "failed";
+  /** The Note that request was asked in: opening it marks the request seen. */
+  endedIn?: string;
 }
 
 /** A change in the Note asked from that applied at once: its request, and what it changed (#3627). */
@@ -17421,8 +17437,12 @@ export interface CoreApi extends VersionsApi {
   noteRunningTurns(): Promise<NoteTurnEvent[]>;
   /** Finished own-AI turns the User has not yet seen, newest per Note. */
   noteUnseenTurns(): Promise<NoteUnseenTurn[]>;
-  /** Marks finished own-AI turns seen by Note id or turn id. */
-  markNoteTurnsSeen(target: { mindId?: string; turnId?: string }): Promise<void>;
+  /** Marks finished own-AI turns seen by Note id, conversation id or turn id. */
+  markNoteTurnsSeen(target: {
+    mindId?: string;
+    turnId?: string;
+    conversationId?: string;
+  }): Promise<void>;
   /** Every live streamed Note draft active right now, for a window or Note opened mid-write (#4046). */
   noteDrafts(): Promise<NoteDraftSnapshot[]>;
   /** The conversation's turns with the User's own AI, as IncarnaMind keeps them, oldest first. */

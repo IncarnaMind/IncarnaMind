@@ -209,6 +209,11 @@ import { checkTaskAtDelivery, createSentHanding, type SentRequest } from "./sent
 import { createConversationSessions } from "./sessionState";
 import { createStartLimit, START_MS } from "./startLimit";
 import { createStreamedDrafts, type DraftTargetResolver } from "./streamedDrafts";
+import {
+  CONVERSATION_ENDED_COLUMN,
+  CONVERSATION_ENDED_IN_COLUMN,
+  unseenEndedWhere,
+} from "./unseenEnd";
 import { settleUnsentWriteNotes } from "./unsentWriteNotes";
 
 /**
@@ -5873,14 +5878,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                 t.created_at, c.pairing_id
          FROM own_ai_turns t
          JOIN own_ai_conversations c ON c.id = t.conversation_id AND c.deleted_at IS NULL
-         WHERE t.deleted_at IS NULL
-           AND t.seen_at IS NULL
-           AND t.mind_id != ''
-           AND (
-             t.outcome IN ('landed', 'failed')
-             OR (t.outcome = 'stopped' AND (t.changed_count > 0 OR t.problem = 'app-closed'))
-             OR (t.outcome = 'unsent' AND t.problem IS NOT NULL)
-           )
+         WHERE ${unseenEndedWhere("t")}
          ORDER BY t.updated_at DESC, t.rowid DESC`,
       );
       if (rows.length === 0) return [];
@@ -5942,46 +5940,24 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return out;
     },
 
-    markSeen(target: { mindId?: string; turnId?: string }): void {
+    markSeen(target: { mindId?: string; turnId?: string; conversationId?: string }): void {
       if (options.lifetime.aborted) return;
+      const [column, value] = target.turnId
+        ? ["id", target.turnId]
+        : target.conversationId
+          ? ["conversation_id", target.conversationId]
+          : ["mind_id", target.mindId];
+      if (!value) return;
       const at = options.now();
-      let found = false;
-      if (target.turnId) {
-        found =
-          db.get<{ found: number }>(
-            `SELECT 1 AS found FROM own_ai_turns
-             WHERE id = ? AND deleted_at IS NULL AND seen_at IS NULL
-               AND outcome IN ('landed', 'stopped', 'failed', 'unsent')
-             LIMIT 1`,
-            [target.turnId],
-          ) !== undefined;
-        if (found) {
-          db.run(
-            `UPDATE own_ai_turns SET seen_at = ?, updated_at = ?
-             WHERE id = ? AND deleted_at IS NULL AND seen_at IS NULL
-               AND outcome IN ('landed', 'stopped', 'failed', 'unsent')`,
-            [at, at, target.turnId],
-          );
-        }
-      } else if (target.mindId) {
-        found =
-          db.get<{ found: number }>(
-            `SELECT 1 AS found FROM own_ai_turns
-             WHERE mind_id = ? AND deleted_at IS NULL AND seen_at IS NULL
-               AND outcome IN ('landed', 'stopped', 'failed', 'unsent')
-             LIMIT 1`,
-            [target.mindId],
-          ) !== undefined;
-        if (found) {
-          db.run(
-            `UPDATE own_ai_turns SET seen_at = ?, updated_at = ?
-             WHERE mind_id = ? AND deleted_at IS NULL AND seen_at IS NULL
-               AND outcome IN ('landed', 'stopped', 'failed', 'unsent')`,
-            [at, at, target.mindId],
-          );
-        }
-      }
-      if (found) options.changed?.();
+      const which = `${column} = ? AND deleted_at IS NULL AND seen_at IS NULL
+               AND outcome IN ('landed', 'stopped', 'failed', 'unsent')`;
+      const found =
+        db.get<{ found: number }>(`SELECT 1 AS found FROM own_ai_turns WHERE ${which} LIMIT 1`, [
+          value,
+        ]) !== undefined;
+      if (!found) return;
+      db.run(`UPDATE own_ai_turns SET seen_at = ?, updated_at = ? WHERE ${which}`, [at, at, value]);
+      options.changed?.();
     },
 
     /** Clears the streamed drafts on a Note that its latest change leaves unable to land (#4392). */
@@ -6257,11 +6233,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         title: string | null;
         first_request: string;
         last_at: string;
+        ended: "landed" | "failed" | null;
+        ended_in: string | null;
       }>(
         `SELECT c.id, c.pairing_id, c.title,
                 (SELECT t1.request FROM own_ai_turns t1
                  WHERE t1.conversation_id = c.id AND t1.deleted_at IS NULL
                  ORDER BY t1.created_at ASC, t1.rowid ASC LIMIT 1) AS first_request,
+                ${CONVERSATION_ENDED_COLUMN} AS ended,
+                ${CONVERSATION_ENDED_IN_COLUMN} AS ended_in,
                 MAX(t.created_at) AS last_at
          FROM own_ai_conversations c
          JOIN own_ai_turns t ON t.conversation_id = c.id AND t.deleted_at IS NULL
@@ -6301,6 +6281,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           notes: notesByConversation.get(row.id) ?? [],
           updatedAt: row.last_at,
           running: running.has(row.id) || preflighting.has(row.id),
+          ...(row.ended !== null &&
+            row.ended_in !== null && { ended: row.ended, endedIn: row.ended_in }),
         };
       });
     },

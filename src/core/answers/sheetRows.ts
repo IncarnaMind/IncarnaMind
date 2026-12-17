@@ -13,6 +13,8 @@ import { laidOut } from "../documents/passages";
 const LINE_MARK = /\[row \d+(?:, (?:struck through|hidden))+\]/;
 /** How a Passage starts whose set-aside rows couldn't be marked line by line. */
 export const UNPLACED_MARK = "[rows the file sets aside, not marked line by line:";
+/** How a read starts when some of its rows are current rows the file keeps out of view (#3963). */
+const OUT_OF_VIEW = "[rows out of view in the file but current:";
 
 /** A mark this module puts in a Passage, as the model reads it. */
 export const SET_ASIDE_MARK = new RegExp(
@@ -32,17 +34,23 @@ export function withLineMark(text: string, start: number, excerpt: string): stri
   const mark =
     lineStart < start ? SET_ASIDE_LINE.exec(text.slice(lineStart, start))?.[1] : undefined;
   const marked = mark ? `${mark} ${excerpt}` : excerpt;
-  // Cut below it, a Passage's warning that its set-aside rows aren't marked would go.
-  const end = text.indexOf("\n");
-  const warning = text.startsWith(UNPLACED_MARK) && end > 0 ? text.slice(0, end) : "";
-  return warning && start > 0 && !marked.startsWith(UNPLACED_MARK)
-    ? `${warning}\n${marked}`
-    : marked;
+  // Cut below them, a Passage's lines naming rows out of view or not marked line by line would go.
+  const leads: string[] = [];
+  let at = 0;
+  for (const lead of [OUT_OF_VIEW, UNPLACED_MARK]) {
+    const end = text.indexOf("\n", at);
+    if (!text.startsWith(lead, at) || end < 0) continue;
+    if (start > at && !marked.startsWith(lead)) leads.push(text.slice(at, end));
+    at = end + 1;
+  }
+  return [...leads, marked].join("\n");
 }
 
 interface LaidLine {
   row: number | null;
   marks: readonly string[];
+  /** Why a current row is out of view in the file (#3963). */
+  out?: "filter" | "group";
 }
 
 /** Each line of the Units' text as Passages are built from it (`laidOut`), with its row. */
@@ -55,6 +63,8 @@ function laidLines(units: readonly UnitText[]): LaidLine[] {
     const label = unit.kind === "rows" ? unit.label : undefined;
     const struck = new Set(label?.struckRows ?? []);
     const hidden = new Set(label?.hiddenRows ?? []);
+    const filtered = new Set(label?.filteredRows ?? []);
+    const collapsed = new Set(label?.collapsedRows ?? []);
     const before = unit.text.slice(0, unit.text.length - unit.text.trimStart().length);
     const skipped = before.split("\n").length - 1;
     trimmed.split("\n").forEach((_, index) => {
@@ -68,6 +78,8 @@ function laidLines(units: readonly UnitText[]): LaidLine[] {
                 ...(struck.has(row) ? ["struck through"] : []),
                 ...(hidden.has(row) ? ["hidden"] : []),
               ],
+        ...(row !== null && filtered.has(row) && { out: "filter" as const }),
+        ...(row !== null && collapsed.has(row) && { out: "group" as const }),
       });
     });
   }
@@ -97,27 +109,21 @@ function unplacedMark(lines: readonly LaidLine[]): string {
  * starts), with each line of a row the file sets aside marked. `text` is the Passage's own text,
  * line for line, and `units` the Units it is in: it is found in their laid-out text, as it was
  * cut from it. When it is found more than once with other marks, or not at all, its lines aren't
- * marked, and it starts with the rows the file sets aside instead.
+ * marked, and it starts with the rows the file sets aside instead. Above them goes the line naming
+ * its current rows a filter or a collapsed group keeps out of view (#3963).
  */
 export function withSetAsideMarks(shown: string, text: string, units: readonly UnitText[]): string {
   const lines = laidLines(units);
-  if (!lines.some((line) => line.marks.length > 0)) return shown;
-  const laid = laidOut(units);
+  if (!lines.some((line) => line.marks.length > 0 || line.out)) return shown;
   const own = text.split("\n");
   const shownLines = shown.split("\n");
-  const placings: string[][] = [];
-  if (text !== "" && own.length === shownLines.length) {
-    for (let at = laid.indexOf(text); at >= 0; at = laid.indexOf(text, at + 1)) {
-      const first = laid.slice(0, at).split("\n").length - 1;
-      placings.push(own.map((_, index) => markOf(lines[first + index])));
-    }
-  }
-  const [placed] = placings;
-  const agreed =
-    placed !== undefined &&
-    placings.every((each) => each.every((mark, index) => mark === placed[index]));
-  if (!agreed) return `${unplacedMark(lines)}\n${shown}`;
-  return shownLines
+  const placedLaid = own.length === shownLines.length ? placedLines(text, units, lines) : null;
+  const out = outOfViewLine(placedLaid ?? lines);
+  const lead = out ? `${out}\n` : "";
+  const placed = placedLaid?.map(markOf);
+  if (!lines.some((line) => line.marks.length > 0)) return `${lead}${shown}`;
+  if (!placed) return `${lead}${unplacedMark(lines)}\n${shown}`;
+  return `${lead}${shownLines
     .map((line, index) => {
       const mark = placed[index];
       if (!mark) return line;
@@ -127,7 +133,111 @@ export function withSetAsideMarks(shown: string, text: string, units: readonly U
         return `${line.slice(0, line.length - plain.length)}${mark} ${plain}`;
       return `${mark} ${line}`;
     })
+    .join("\n")}`;
+}
+
+/**
+ * The laid-out line of the Units each line of `text` is, as it was cut from their laid-out text;
+ * null when it is found nowhere, or in places that would mark it differently.
+ */
+function placedLines(
+  text: string,
+  units: readonly UnitText[],
+  lines: readonly LaidLine[],
+): LaidLine[] | null {
+  if (text === "") return null;
+  const laid = laidOut(units);
+  const own = text.split("\n");
+  let placed: LaidLine[] | null = null;
+  for (let at = laid.indexOf(text); at >= 0; at = laid.indexOf(text, at + 1)) {
+    const first = laid.slice(0, at).split("\n").length - 1;
+    const here = own.map((_, index) => lines[first + index] ?? { row: null, marks: [] });
+    const same = (a: LaidLine, b: LaidLine) => markOf(a) === markOf(b) && a.out === b.out;
+    if (placed && !here.every((line, index) => same(line, placed?.[index] ?? line))) return null;
+    placed ??= here;
+  }
+  return placed;
+}
+
+function outOfViewLine(lines: readonly LaidLine[]): string | null {
+  const rowsOut = (why: LaidLine["out"]) =>
+    lines.flatMap((line) => (line.row !== null && line.out === why ? [line.row] : []));
+  const said = [
+    ...(rowsOut("filter").length > 0
+      ? [`${rowsText(rowRuns(rowsOut("filter")))} filtered out`]
+      : []),
+    ...(rowsOut("group").length > 0
+      ? [`${rowsText(rowRuns(rowsOut("group")))} in a collapsed group`]
+      : []),
+  ];
+  return said.length > 0 ? `${OUT_OF_VIEW} ${said.join("; ")}]` : null;
+}
+
+/**
+ * `shown`, a part of a Passage's `text` as an agent reads it, from `start` on, with
+ * each line of a row the file strikes through or hides by hand marked as the assistant marks it,
+ * and above them a line naming those of its rows a filter or a collapsed group keeps out of view:
+ * current rows, which the agent reads as data (#3963). Marks it can't place line by line it says
+ * at the start instead.
+ */
+export function withSheetRowMarks(
+  shown: string,
+  text: string,
+  units: readonly UnitText[],
+  start: number,
+): string {
+  const lines = laidLines(units);
+  if (!lines.some((line) => line.marks.length > 0 || line.out)) return shown;
+  const shownLines = shown.split("\n");
+  // A part cut from inside the text is shown trimmed, so it starts at the next line with words.
+  let at = start;
+  while (!/^[ \t]*\n/.test(shown) && at < text.length && /\s/.test(text[at] ?? "")) at++;
+  const firstLine = text.slice(0, at).split("\n").length - 1;
+  const placed = placedLines(text, units, lines)?.slice(firstLine, firstLine + shownLines.length);
+  const out = outOfViewLine(placed ?? lines);
+  const marked = placed
+    ? shownLines.map((line, index) => {
+        const mark = markOf(placed[index]);
+        return mark ? `${mark} ${line}` : line;
+      })
+    : lines.some((line) => line.marks.length > 0)
+      ? [unplacedMark(lines), ...shownLines]
+      : shownLines;
+  return [...(out ? [out] : []), ...marked].join("\n");
+}
+
+/** A rows Unit's text as a file of its Document gives it: each row it sets aside marked. */
+export function unitWithSheetRowMarks(unit: UnitText): string {
+  const label = unit.kind === "rows" ? unit.label : undefined;
+  if (!label?.struckRows && !label?.hiddenRows) return unit.text;
+  return unit.text
+    .split("\n")
+    .map((line, index) => {
+      const row = label.rows?.[index] ?? null;
+      const marks = [
+        ...(row !== null && label.struckRows?.includes(row) ? ["struck through"] : []),
+        ...(row !== null && label.hiddenRows?.includes(row) ? ["hidden"] : []),
+      ];
+      const mark = markOf({ row, marks });
+      return mark ? `${mark} ${line}` : line;
+    })
     .join("\n");
+}
+
+/**
+ * Where a sheet's first rows Unit starts among `units`, the line naming the current rows the whole
+ * sheet keeps out of view and a line break; "" anywhere else (#3963).
+ */
+export function sheetOutOfViewAt(units: readonly UnitText[], index: number): string {
+  const unit = units[index];
+  if (unit?.kind !== "rows") return "";
+  const sheet = unit.label?.sheet ?? null;
+  const ofSheet = (each: UnitText | undefined) =>
+    each?.kind === "rows" && (each.label?.sheet ?? null) === sheet;
+  if (index > 0 && ofSheet(units[index - 1])) return "";
+  const end = units.findIndex((each, at) => at > index && !ofSheet(each));
+  const line = outOfViewLine(laidLines(units.slice(index, end < 0 ? undefined : end)));
+  return line ? `${line}\n` : "";
 }
 
 /**

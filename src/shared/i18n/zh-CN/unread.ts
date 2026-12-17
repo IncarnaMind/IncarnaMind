@@ -15,6 +15,9 @@ export const messages = {
   "unread.parts.charactersCount.one": "1 个文件有字符未能读取",
   "unread.parts.charactersCount.other": "{count} 个文件有字符未能读取",
   "unread.parts.charactersLinked": "有些字符未能读取：请另存为 UTF-8 编码",
+  "unread.parts.damaged": "“{names}”：未能完整读取，文件可能已损坏",
+  "unread.parts.damagedCount.one": "1 个工作表未能完整读取",
+  "unread.parts.damagedCount.other": "{count} 个工作表未能完整读取",
   "unread.parts.embedded.one": "嵌入的文件{names}未读取",
   "unread.parts.embedded.other": "嵌入的文件{names}未读取",
   "unread.parts.encoding":

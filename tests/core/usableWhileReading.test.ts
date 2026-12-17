@@ -389,6 +389,131 @@ describe("a PDF with a text layer is usable while its scanned pages are read (#3
     expect(rows(dataDir, document.id).passages).toEqual([]);
   });
 
+  // protects=deleted while its picture is read and brought back at once (Undo), it reads the picture and keeps its text as it was; fails_when=it stays "waiting until the next start" and its scanned page is never read; no_claim=none beyond protects.
+  test("deleted between the two stores and restored at once, it reads its picture on", async () => {
+    const dataDir = await createTempDataFolder();
+    const held = heldRecognizer();
+    const core = startCore(dataDir, scanning(held.recognizer));
+    onTestFinished(() => core.close());
+    const { document } = await addMixed(core);
+    await usable(core, document.id);
+    const before = rows(dataDir, document.id);
+    await core.deleteDocument(document.id);
+    await core.restore([{ kind: "document", id: document.id }]);
+    expect(one(await core.listDocuments(), document.id)?.stillReading?.pages).toEqual([3]);
+    expect(await found(core, "wombat2")).toEqual([document.id]);
+
+    held.open();
+    await read(core, document.id);
+    expect(await found(core, "quokka3")).toEqual([document.id]);
+    expect(rows(dataDir, document.id).pages.filter((each) => each.page !== 3)).toEqual(
+      before.pages.filter((each) => each.page !== 3),
+    );
+  });
+
+  // protects=deleted while its picture is read, the app restarted, then restored from Recently deleted, it reads the picture on; fails_when=the start that didn't see it deleted never learns its pages are pending; no_claim=none beyond protects.
+  test("deleted between the two stores, restored after a restart, it reads its picture on", async () => {
+    const dataDir = await createTempDataFolder();
+    const held = heldRecognizer();
+    const core = startCore(dataDir, scanning(held.recognizer));
+    const { document } = await addMixed(core);
+    await usable(core, document.id);
+    await core.deleteDocument(document.id);
+    core.close();
+
+    const second = heldRecognizer();
+    const again = startCore(dataDir, scanning(second.recognizer));
+    onTestFinished(() => again.close());
+    await again.restore([{ kind: "document", id: document.id }]);
+    expect(one(await again.listDocuments(), document.id)?.stillReading?.pages).toEqual([3]);
+    second.open();
+    await read(again, document.id);
+    expect(second.read).toEqual([3]);
+    expect(await found(again, "quokka3")).toEqual([document.id]);
+    expect(await found(again, "wombat2")).toEqual([document.id]);
+  });
+
+  // protects=its Linked folder unlinked while its picture is read and linked again, the Document comes back and reads its picture on; fails_when=it comes back with its page pending for good; no_claim=none beyond protects.
+  test("its Linked folder unlinked between the two stores and linked again, it reads its picture on", async () => {
+    const dataDir = await createTempDataFolder();
+    const held = heldRecognizer();
+    const core = startCore(dataDir, scanning(held.recognizer));
+    onTestFinished(() => core.close());
+    const sources = await createSourceFolder();
+    await writeSourceFile(sources, "Harbour plan.pdf", buildPdf(MIXED));
+    const linked = await core.addLinkedFolder(sources);
+    await core.reconcileDocuments();
+    const document = (await core.listDocuments()).find((each) => each.name === "Harbour plan");
+    if (!document) throw new Error("The linked PDF wasn't added.");
+    await usable(core, document.id);
+
+    await core.removeLinkedFolder(linked.id);
+    await core.addLinkedFolder(sources);
+    await core.reconcileDocuments();
+    held.open();
+    const back = await waitForState(core, (documents) => {
+      const again = documents.find((each) => each.name === "Harbour plan");
+      expect(again?.status).toBe("ready");
+      expect(again?.stillReading).toBeUndefined();
+    });
+    const again = back.find((each) => each.name === "Harbour plan");
+    expect(await found(core, "quokka3")).toEqual([again?.id]);
+    expect(await found(core, "wombat2")).toEqual([again?.id]);
+  });
+
+  // protects=its file moved out of its Linked folder while its picture is read and back again, it reads its picture on; fails_when=it is back with its page pending for good; no_claim=none beyond protects.
+  test("its file moved away between the two stores and back, it reads its picture on", async () => {
+    const dataDir = await createTempDataFolder();
+    const held = heldRecognizer();
+    const core = startCore(dataDir, scanning(held.recognizer));
+    onTestFinished(() => core.close());
+    const sources = await createSourceFolder();
+    const files = join(sources, "linked");
+    await mkdir(files);
+    const elsewhere = join(sources, "elsewhere");
+    await mkdir(elsewhere);
+    const file = await writeSourceFile(files, "Harbour plan.pdf", buildPdf(MIXED));
+    await core.addLinkedFolder(files);
+    await core.reconcileDocuments();
+    const document = (await core.listDocuments()).find((each) => each.name === "Harbour plan");
+    if (!document) throw new Error("The linked PDF wasn't added.");
+    await usable(core, document.id);
+
+    await rename(file, join(elsewhere, "Harbour plan.pdf"));
+    await core.reconcileDocuments();
+    expect(one(await core.listDocuments(), document.id)?.fileStatus).toBe("missing");
+    await rename(join(elsewhere, "Harbour plan.pdf"), file);
+    await core.reconcileDocuments();
+    held.open();
+    await read(core, document.id);
+    expect(await found(core, "quokka3")).toEqual([document.id]);
+  });
+
+  // protects=its file replaced by a new version while its picture is read, the new version is read from its first page and the old pending page is dropped; fails_when=the new version waits on the old one's pages, or keeps its text; no_claim=none beyond protects.
+  test("its file replaced between the two stores, the new version is read whole", async () => {
+    const dataDir = await createTempDataFolder();
+    const held = heldRecognizer();
+    const core = startCore(dataDir, scanning(held.recognizer));
+    onTestFinished(() => core.close());
+    const sources = await createSourceFolder();
+    await writeSourceFile(sources, "Harbour plan.pdf", buildPdf(MIXED));
+    await core.addLinkedFolder(sources);
+    await core.reconcileDocuments();
+    const document = (await core.listDocuments()).find((each) => each.name === "Harbour plan");
+    if (!document) throw new Error("The linked PDF wasn't added.");
+    await usable(core, document.id);
+
+    await writeSourceFile(sources, "Harbour plan.pdf", buildPdf([textPage(8), { scan: picture }]));
+    await core.reconcileDocuments();
+    held.open();
+    await waitForState(core, (documents) => {
+      expect(one(documents, document.id)?.stillReading).toBeUndefined();
+      expect(one(documents, document.id)?.status).toBe("ready");
+    });
+    await expect.poll(() => found(core, "wombat8")).toEqual([document.id]);
+    expect(await found(core, "wombat1")).toEqual([]);
+  });
+
   // protects=moved out of its Linked folder while its picture is read, the last store doesn't bring it back within reach; fails_when=it is searchable again, or its row still says it reads; no_claim=the text kept for a missing file, as for any file read when it went.
   test("moved out of its Linked folder between the two stores, it stays out of reach", async () => {
     const dataDir = await createTempDataFolder();

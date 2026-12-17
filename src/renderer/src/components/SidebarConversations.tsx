@@ -8,7 +8,13 @@ import {
   useState,
 } from "react";
 import type { NoteConversationSummary } from "../../../core/api";
-import { conversationRows, drawnConversationIndices, scrollTopForRow } from "../conversationRows";
+import {
+  conversationRows,
+  drawnConversationIndices,
+  endedSignOf,
+  scrollTopForRow,
+} from "../conversationRows";
+import { core } from "../core";
 import { useT } from "../i18n";
 import {
   openColumnAt,
@@ -18,7 +24,7 @@ import {
   setSelectedPairingForMind,
   useNoteConversations,
 } from "../noteConversations";
-import { isGoing, useNoteAsks } from "../ownAiInNote";
+import { isGoing, listen as listenToNoteAsks, useNoteAsks } from "../ownAiInNote";
 import { useRequests } from "../requests";
 import { useAppStore } from "../store";
 import { isTreeDeleteKey, TREE_ROW } from "../treeKeys";
@@ -41,6 +47,13 @@ export interface ConversationsNav {
 }
 
 function open(conversation: NoteConversationSummary, mindId: string): void {
+  // The row may be named by a Note its request made: opening it shows what this conversation
+  // ended with, and nothing of the asking Note's other conversations (#4603).
+  if (conversation.endedIn && conversation.endedIn !== mindId) {
+    void core
+      .markNoteTurnsSeen({ conversationId: conversation.id })
+      .catch(useAppStore.getState().reportError);
+  }
   setSelectedPairingForMind(mindId, conversation.pairingId);
   selectConversation(conversation.pairingId, conversation.id);
   useAppStore.getState().openMind(mindId);
@@ -64,6 +77,7 @@ function ConversationRow({
   const liveAsk = useNoteAsks((state) => state.byConversation[conversation.id]);
   const liveState =
     liveAsk && isGoing(liveAsk) ? (liveAsk.questions.length > 0 ? "waiting" : "working") : null;
+  const ended = useAppStore((state) => endedSignOf(conversation, mindId, state.layout));
   const askDelete = () => useRequests.getState().ask({ deleteNoteConversation: conversation });
   return (
     <div
@@ -97,13 +111,25 @@ function ConversationRow({
           }}
           className={`${rowButtonClass} ${clearsActions.menu}`}
         >
-          {liveState && (
+          {liveState ? (
             <span
               data-testid="conversation-live-dot"
               data-state={liveState}
               aria-hidden="true"
               className="conversation-live-dot"
             />
+          ) : (
+            ended && (
+              <>
+                <span
+                  data-testid="conversation-ended-dot"
+                  data-state={ended}
+                  aria-hidden="true"
+                  className="conversation-ended-dot"
+                />
+                <span className="sr-only">{t(`sidebar.conversation.ended.${ended}`)}</span>
+              </>
+            )
           )}
           <span className="min-w-0 flex-1 truncate">{name}</span>
         </button>
@@ -175,6 +201,8 @@ export function SidebarConversations({ navRef }: { navRef?: RefObject<Conversati
   const pendingFocus = useRef<number | null>(null);
   const body = useRef<HTMLUListElement>(null);
   useEffect(() => {
+    // Hears requests end, and marks a Note seen once it is in front, from launch (#4603).
+    listenToNoteAsks();
     void refreshNoteConversations().catch(useAppStore.getState().reportError);
   }, []);
   const rows = conversationRows(list, minds, t("noteColumn.title"));
