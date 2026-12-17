@@ -2,6 +2,7 @@ import { holdsText } from "../../shared/searchScope";
 import type { UnitText } from "../../shared/units";
 import type { Logger } from "../adapters";
 import type { Document, Mind, SearchScope, TranscriptSpeakers } from "../api";
+import type { UnitsInPages, UnitsReadPace } from "../documents/unitsInPages";
 import type { Footnote } from "../mindText";
 import type { Database } from "../storage";
 import {
@@ -83,6 +84,7 @@ export function createCoreConversationFilesHooks(deps: {
       "id" | "name" | "kind" | "contentHash" | "status" | "fileStatus"
     >[];
     readUnits(documentId: string): { units: readonly UnitText[] };
+    readUnitsInPages?(documentId: string, pace: UnitsReadPace): Promise<UnitsInPages>;
     speakersOf?(documentId: string): TranscriptSpeakers | null;
     passagesCovering(
       documentId: string,
@@ -178,6 +180,9 @@ export function createCoreConversationFilesHooks(deps: {
         minds: () => deps.minds.list(),
         readUnits: (documentId) =>
           unitsUnlessDeleted(() => deps.documents.readUnits(documentId).units),
+        ...(deps.documents.readUnitsInPages && {
+          readUnitsInPages: deps.documents.readUnitsInPages,
+        }),
         ...(deps.documents.speakersOf && {
           speakersOf: (documentId: string) => deps.documents.speakersOf?.(documentId) ?? null,
         }),

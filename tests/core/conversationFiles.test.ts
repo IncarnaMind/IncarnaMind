@@ -1180,13 +1180,24 @@ describe("conversationFiles end-to-end (#4392)", () => {
           ...base,
           sync(key, items, renderIndex, dir, nowMs) {
             readsInTurn = 0;
-            const counted = items.map((item) => ({
-              ...item,
-              readContent: () => {
-                readsInTurn += 1;
-                return item.readContent();
-              },
-            }));
+            const counted = items.map((item) => {
+              const paged = item.readContentInPages;
+              return {
+                ...item,
+                readContent: () => {
+                  readsInTurn += 1;
+                  return item.readContent();
+                },
+                ...(paged && {
+                  readContentInPages: async (pace: Parameters<typeof paged>[0]) => {
+                    const text = await paged(pace);
+                    // One the source reads at once is read with `readContent`, which counts it.
+                    if (text !== undefined) readsInTurn += 1;
+                    return text;
+                  },
+                }),
+              };
+            });
             return base.sync(key, counted, renderIndex, dir, nowMs);
           },
         }),
