@@ -14,6 +14,7 @@ import {
   markShownFor,
   mindNode,
   motionSettled,
+  noteCheck,
   openCardMenu,
   openExample,
   openPrivacySettings,
@@ -140,7 +141,7 @@ for (const language of ["en", "zh-CN"] as const) {
           { title, folderId, scope, update },
         );
         await openFromAllByKey(window, `mind:${id}`);
-        await expect(pane().getByTestId("note-ask-input")).toBeVisible({ timeout: 15_000 });
+        await expect(noteCheck(pane())).toBeVisible({ timeout: 15_000 });
         await window.waitForTimeout(1200);
         return id;
       };
@@ -229,7 +230,9 @@ for (const language of ["en", "zh-CN"] as const) {
             ),
           { pairing: p.pairing },
         );
+        await setLanguage(window, "en");
         await openPrivacySettings(window);
+        await setLanguage(window, language);
         await window.waitForTimeout(1000);
         await shot("d1-privacy-taken-back");
         await window.keyboard.press("Escape");
@@ -239,7 +242,9 @@ for (const language of ["en", "zh-CN"] as const) {
         await window.evaluate(async () =>
           (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.getAgents(),
         );
+        await setLanguage(window, "en");
         await openSettings(window, "ai");
+        await setLanguage(window, language);
         await window.waitForTimeout(1500);
         const missing = window.getByTestId("agent-pairing-missing").first();
         await missing.scrollIntoViewIfNeeded().catch(() => undefined);
