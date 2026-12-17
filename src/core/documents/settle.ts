@@ -8,6 +8,7 @@
  * drive, is looked at less and less often until it is finished, and reported anyway once it has
  * stood still for `GIVE_UP_MS`, as a copy that ended early never finishes.
  */
+import type { Stats } from "node:fs";
 import { lstat, open } from "node:fs/promises";
 import { extname } from "node:path";
 
@@ -62,15 +63,19 @@ async function tailHas(path: string, size: number, length: number, mark: string)
 
 /**
  * Whether the file at `path` is finished: not being copied by Finder, not locked by the program
- * writing it (Windows), and, for a PDF or a zip (Office files), ending as one does.
+ * writing it (Windows), and, for a PDF or a zip (Office files), ending as one does. A file with a
+ * size but nothing on disk is a cloud placeholder on macOS, left to the library, which never reads
+ * one: reading its end would download it.
  */
-async function finished(path: string, size: number, birthtimeMs: number): Promise<boolean> {
-  if (process.platform === "darwin" && birthtimeMs === FINDER_BUSY_BIRTH_MS) return false;
+async function finished(path: string, info: Stats): Promise<boolean> {
+  const mac = process.platform === "darwin";
+  if (mac && info.birthtimeMs === FINDER_BUSY_BIRTH_MS) return false;
+  if (mac && info.size > 0 && info.blocks === 0) return true;
   const kind = extname(path).toLowerCase();
   try {
-    if (kind === ".pdf") return await tailHas(path, size, PDF_TAIL, "%%EOF");
-    if (ZIP_FILES.has(kind)) return await tailHas(path, size, ZIP_TAIL, "PK\x05\x06");
-    await (await open(path, "r")).close();
+    if (kind === ".pdf") return await tailHas(path, info.size, PDF_TAIL, "%%EOF");
+    if (ZIP_FILES.has(kind)) return await tailHas(path, info.size, ZIP_TAIL, "PK\x05\x06");
+    if (process.platform === "win32") await (await open(path, "r")).close();
     return true;
   } catch (error) {
     // Anything else is for the reader to say, as a Problem with the file.
@@ -84,7 +89,7 @@ export async function lookAt(path: string): Promise<Look> {
     const info = await lstat(path);
     const signature = `${info.isDirectory() ? "d" : "f"}:${info.size}:${info.mtimeMs}`;
     if (!info.isFile()) return { signature, finished: true };
-    return { signature, finished: await finished(path, info.size, info.birthtimeMs) };
+    return { signature, finished: await finished(path, info) };
   } catch {
     return { signature: "gone", finished: true };
   }

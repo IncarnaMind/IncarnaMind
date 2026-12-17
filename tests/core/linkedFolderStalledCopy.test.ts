@@ -1,4 +1,4 @@
-import { mkdir, utimes, writeFile } from "node:fs/promises";
+import { mkdir, truncate, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { createSettler, GIVE_UP_MS, type Look, lookAt } from "../../src/core/documents/settle";
@@ -229,6 +229,17 @@ describe("what the system says of a file being written (#4407)", () => {
       const done = join(folder, "Done.txt");
       await writeFile(done, "Copied text\n");
       expect((await lookAt(done)).finished).toBe(true);
+    },
+  );
+
+  test.runIf(process.platform === "darwin")(
+    "on macOS a PDF with a size but nothing on disk, as a cloud placeholder, isn't read to look for its end",
+    async () => {
+      const folder = await createSourceFolder();
+      const path = join(folder, "InTheCloud.pdf");
+      await writeFile(path, "");
+      await truncate(path, 200_000);
+      expect((await lookAt(path)).finished).toBe(true);
     },
   );
 
