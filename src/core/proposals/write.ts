@@ -490,8 +490,8 @@ export function readSelection(
   missingNumber: string | null = null,
   swap?: Swap,
   figures = false,
+  all = textBlocks(blocks),
 ): ReadResult {
-  const all = textBlocks(blocks);
   const first = all.findIndex(
     ({ element }) => element.getAttribute(BLOCK_ID_ATTRIBUTE) === from.blockId,
   );

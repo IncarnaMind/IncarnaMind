@@ -954,6 +954,8 @@ export interface AgentProposed extends AgentToldCitations {
   unreadDocuments?: string;
   /** In a conversation, when no follow-up work remains, tells the AI the write is done (#4213). */
   done?: string;
+  /** Who changed other parts of the Note since the version the call named, when someone did (#4392). */
+  elsewhere?: string;
 }
 
 export interface AgentCreateInput {
@@ -11607,6 +11609,7 @@ export function createAgentAccess(
           versions: deps.versions,
           key,
           pairingId: pairing.id,
+          mindId: mind.id,
           reaches,
         });
         if (!versionState.ok) return null;
@@ -13398,14 +13401,7 @@ export function createAgentAccess(
         assertEditableMind(mind.id);
         const assertVersionAndPlace = (blocks: Y.XmlFragment) => {
           const note = namedNote(blocks, namedWords(pairing, inScope, []), naming);
-          const {
-            changes,
-            read,
-            prevKnown,
-            prevMovedFrom,
-            placedAtEndFromRead,
-            placedAfterAccepted,
-          } = resolveBuiltOnTold({
+          const { changes, ...built } = resolveBuiltOnTold({
             blocks,
             note,
             version,
@@ -13422,14 +13418,10 @@ export function createAgentAccess(
           }
           const placed = placeChanges(changes, note, t);
           return {
+            ...built,
             note,
             placed,
             rewrittenBefore: prepareMeetingWrite(madeFor?.meetingNotes, blocks, note, placed, t),
-            read,
-            prevKnown,
-            prevMovedFrom,
-            placedAtEndFromRead,
-            placedAfterAccepted,
           };
         };
         /** The Note as the call leaves it, as it tells the agent so. */
@@ -13497,6 +13489,7 @@ export function createAgentAccess(
             prevMovedFrom,
             placedAtEndFromRead,
             placedAfterAccepted,
+            elsewhere,
           } = assertVersionAndPlace(blocks);
           askedHere =
             mode === "standard" && reviseTarget === null && askedChangeApplies(front, placed, note);
@@ -13620,6 +13613,7 @@ export function createAgentAccess(
             prevMovedFrom,
             placedAtEndFromRead,
             placedAfterAccepted,
+            elsewhere,
             emptyNote,
             removalNeighbors,
             beforeLastParagraph: note.paragraphs.at(-1)?.name ?? null,

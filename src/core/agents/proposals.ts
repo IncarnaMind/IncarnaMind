@@ -735,6 +735,8 @@ export function namedNote(
   const own = words.yours ? options.ownPending : undefined;
   const onceIn = own && hasOwnProposals(own) ? readerOnceIn(blocks, own, words) : null;
   const seen = new Set<string>();
+  // Each paragraph is read on its own: finding it among the Note's every time took a 500-paragraph Note 100 ms (#4392).
+  const textEntries = new Map(textBlocks(blocks).map((each) => [each.element, [each]]));
   const numbering = new Map<Y.XmlElement, HeldIds>();
   const numberedIn = (element: Y.XmlElement) => {
     const table = namedTableOf(element);
@@ -854,7 +856,7 @@ export function namedNote(
     let text = added ? (onceIn?.(blockId) ?? "") : "";
     if (!added) {
       const { from, to } = wholeOf(element, blockId);
-      const read = readSelection(blocks, from, to, null, undefined, true);
+      const read = readSelection(blocks, from, to, null, undefined, true, textEntries.get(element));
       held = read.ok ? null : read.reason === "busy" ? "busy" : "waiting";
       // This run's own change in a paragraph of the Note reads as it will be, or as taken out.
       const changed =
@@ -1068,6 +1070,8 @@ export interface KeptParagraph {
   users: string;
   /** Per Citation in it, in order, whether the pairing reaches its Document: "1" or "0". */
   reach: string;
+  /** What the version reads of this Block alone, so a write can tell it apart from the rest (#4392). */
+  content: string;
 }
 
 /** The Note as `settledOf` reads it. */
@@ -1184,8 +1188,7 @@ function settledIn(
           reach.push(reaches(attributes) ? "1" : "0");
           continue;
         }
-        const latex = child.getAttribute("latex");
-        words.push(`<${child.nodeName}${typeof latex === "string" ? latex : ""}>`);
+        words.push(`<${child.nodeName}${wholeBlockContent(child)}>`);
         read(child);
         ended();
         words.push(`</${child.nodeName}>`);
@@ -1196,11 +1199,11 @@ function settledIn(
     if (inline === 0 && words.join("").trim() === "") return;
     const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
     const level = element.getAttribute("level");
-    parts.push(
-      `${path}/${element.nodeName}${level ?? ""}:${proposalOf(element)}#${typeof id === "string" ? id : ""}`,
-      ...words,
-    );
-    if (typeof id === "string") kept.set(id, { users: users.join(""), reach: reach.join("") });
+    const head = `${path}/${element.nodeName}${level ?? ""}:${proposalOf(element)}#`;
+    parts.push(`${head}${typeof id === "string" ? id : ""}`, ...words);
+    const content = targetHash([head, ...words].join("\u0001"));
+    if (typeof id === "string")
+      kept.set(id, { users: users.join(""), reach: reach.join(""), content });
   };
   // Only what `namedNote` reads of a Block: a container's attributes (an Answer's state, a
   // list's), a Block's checks and the ids a window may give a container leave it as it was.
@@ -1215,10 +1218,11 @@ function settledIn(
         (!table && NON_PROSE_BLOCKS.has(child.nodeName))
       ) {
         const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
-        parts.push(
-          `${path}/${child.nodeName}:${proposalOf(child)}#${typeof id === "string" ? id : ""}`,
-          wholeBlockContent(child),
-        );
+        const head = `${path}/${child.nodeName}:${proposalOf(child)}#`;
+        const whole = wholeBlockContent(child);
+        parts.push(`${head}${typeof id === "string" ? id : ""}`, whole);
+        const content = targetHash(`${head}\u0001${whole}`);
+        if (typeof id === "string") kept.set(id, { users: "", reach: "", content });
       } else if (child.nodeName === NOTE_TAB_NODE) {
         const title = child.getAttribute(NOTE_TAB_TITLE_ATTRIBUTE);
         parts.push(
@@ -1228,14 +1232,16 @@ function settledIn(
         // Named as `namedNote` names it, a table holds what its cells hold (#3958).
         const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
         const named = typeof id === "string" && id !== "" && !kept.has(id) ? id : null;
-        if (named) kept.set(named, { users: "", reach: "" });
+        if (named) kept.set(named, { users: "", reach: "", content: "" });
         const from = kept.size;
+        const at = parts.length;
         visit(child, `${path}/${child.nodeName}:${proposalOf(child)}`, true);
         if (!named) continue;
         const cells = [...kept.values()].slice(from);
         kept.set(named, {
           users: cells.map((cell) => cell.users).join("\u0000"),
           reach: cells.map((cell) => cell.reach).join(""),
+          content: targetHash(parts.slice(at).join("\u0001")),
         });
       } else {
         const place = `${path}/${child.nodeName}:${proposalOf(child)}`;
