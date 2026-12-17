@@ -370,12 +370,12 @@ test("at the smallest window, a card docked over a change that fills the page le
     extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
   });
   try {
-    const { editor, propose } = await openHarbourLog(window);
+    const { editor, growInput, propose } = await openHarbourLog(window);
     await setWindowSize(app, window, 900, 560);
     await setLanguage(window, "en");
     await propose(
       { paragraph: "¶10", text: LONG },
-      { paragraph: "¶20+", text: "The pilots meet on Fridays." },
+      { paragraph: "¶end+", text: LONG.replaceAll("long rewrite", "closing note") },
     );
     await editor.evaluate((board) => {
       const scroller = board.closest<HTMLElement>(".mind-scroller");
@@ -414,6 +414,42 @@ test("at the smallest window, a card docked over a change that fills the page le
     await window.screenshot({ path: test.info().outputPath("4111-en-900x560-two-changes.png") });
     expect.soft(unreachable, "900 x 560: bulk controls under the card").toEqual([]);
     expect.soft(boxBottom(card), "900 x 560: over the bulk bar").toBeLessThanOrEqual(footTop);
+
+    // The long change at the Note's end, its card open: scrolled to the end, its last line shows
+    // whole above the docked card.
+    const toEnd = () =>
+      editor.evaluate((board) => {
+        const scroller = board.closest<HTMLElement>(".mind-scroller");
+        if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      });
+    for (const height of [560, 900]) {
+      await setWindowSize(app, window, 900, height);
+      await growInput();
+      await toEnd();
+      await window.waitForTimeout(400);
+      const closing = editor.getByText("Line 70 of the closing note", { exact: false });
+      await pointAndClick(window, closing);
+      await expect(bar).toBeVisible();
+      await toEnd();
+      await window.waitForTimeout(400);
+      const docked = await boxOf(bar);
+      const last = (await changeLines(window)).sort((a, b) => boxBottom(b) - boxBottom(a))[0];
+      console.log(
+        `change-bar 900x${height} the Note's end: ${await placeOf(window)}, card ${Math.round(docked.y)} to ${Math.round(boxBottom(docked))}; last line ${last ? `${Math.round(last.y)} to ${Math.round(boxBottom(last))}` : "not shown"}`,
+      );
+      await window.screenshot({
+        path: test.info().outputPath(`4111-en-900x${height}-the-notes-end.png`),
+      });
+      expect.soft(last, `900 x ${height}: the last line shows`).toBeDefined();
+      if (height === 900) {
+        expect.soft(await placeOf(window), "900 x 900: under the last line").toBe("under");
+      }
+      if (last) {
+        expect
+          .soft(boxBottom(last), `900 x ${height}: the last line under the card`)
+          .toBeLessThanOrEqual(docked.y);
+      }
+    }
   } finally {
     await app.close();
   }
