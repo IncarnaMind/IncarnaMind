@@ -1,0 +1,168 @@
+/**
+ * A large Document's copy read a part at a time (#4392): no stretch of its reading holds the main
+ * thread for 50 ms, its memory peak is no higher than one read of it, and an ordinary Library of
+ * 2,000 Documents reads no slower than with one read each. Three runs of each, the two ways
+ * taking turns; the clock numbers are printed for the pull request's table.
+ */
+import { createHash } from "node:crypto";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
+import { expect, it } from "vitest";
+import { documentTextOf } from "../../src/core/agents/conversationFilesGather";
+import { documentTextInPages } from "../../src/core/agents/conversationFilesPagedText";
+import { createSliceYielder } from "../../src/main/conversationFilesDirs";
+import { buildSyntheticLibrary } from "../helpers/conversationFilesScale";
+import { libraryOf, oneUnit } from "../helpers/documentText";
+
+setFlagsFromString("--expose-gc");
+const collect = runInNewContext("gc") as () => void;
+
+const MB30 = 30 * 1024 * 1024;
+const RUNS = 3;
+
+const memory = () => {
+  const now = process.memoryUsage();
+  return now.heapUsed + now.external;
+};
+const mb = (bytes: number) => Math.round(bytes / 1024 / 102.4) / 10;
+const ms = (value: number) => Math.round(value * 10) / 10;
+const median = (values: readonly number[]) =>
+  [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+
+it("reads a 30 MB Document in stretches under 50 ms, with no more memory", {
+  timeout: 600_000,
+}, async () => {
+  const library = await libraryOf(async (core, sourceDir, dataDir) => {
+    const built = await buildSyntheticLibrary(core, dataDir, sourceDir, 2, 1, [MB30, MB30]);
+    return [...built.documentIds];
+  });
+  try {
+    const [pages = "", long = ""] = library.ids;
+    oneUnit(library.db, long);
+    const rows: Record<string, unknown>[] = [];
+    for (const [shape, id] of [
+      ["7,500 pages", pages],
+      ["one Unit", long],
+    ] as const) {
+      const wholePeaks: number[] = [];
+      const pagedPeaks: number[] = [];
+      for (let run = 0; run < RUNS; run += 1) {
+        collect();
+        let base = memory();
+        let started = performance.now();
+        let whole: string | null = documentTextOf(library.source, id);
+        const wholeMs = performance.now() - started;
+        const wholePeak = memory() - base;
+        started = performance.now();
+        const bytes = Buffer.from(whole, "utf8");
+        const encodeMs = performance.now() - started;
+        started = performance.now();
+        createHash("sha256").update(bytes).digest("hex");
+        const hashMs = performance.now() - started;
+        const wholeSha = sha(whole);
+        whole = null;
+        collect();
+
+        base = memory();
+        let pagedPeak = 0;
+        let longest = 0;
+        let parts = 0;
+        let last = performance.now();
+        const pace = {
+          yieldNow: async () => {
+            longest = Math.max(longest, performance.now() - last);
+            pagedPeak = Math.max(pagedPeak, memory() - base);
+            parts += 1;
+            await nextTurn();
+            last = performance.now();
+          },
+        };
+        started = performance.now();
+        const paged = await documentTextInPages(library.source, id, undefined, pace);
+        const pagedMs = performance.now() - started;
+        longest = Math.max(longest, performance.now() - last);
+        pagedPeak = Math.max(pagedPeak, memory() - base);
+        expect(paged === null ? null : sha(paged)).toBe(wholeSha);
+        expect(parts).toBeGreaterThanOrEqual(30);
+        rows.push({
+          shape,
+          run,
+          wholeBlockMs: ms(wholeMs),
+          pagedLongestMs: ms(longest),
+          pagedTotalMs: ms(pagedMs),
+          parts,
+          encodeMs: ms(encodeMs),
+          sha256Ms: ms(hashMs),
+          wholePeakMb: mb(wholePeak),
+          pagedPeakMb: mb(pagedPeak),
+        });
+        expect(longest).toBeLessThan(50);
+        wholePeaks.push(wholePeak);
+        pagedPeaks.push(pagedPeak);
+        collect();
+      }
+      expect(median(pagedPeaks)).toBeLessThanOrEqual(median(wholePeaks) * 1.05 + 2 * 1024 * 1024);
+    }
+    console.log(`[document-text-in-pages] ${JSON.stringify({ platform: process.platform, rows })}`);
+  } finally {
+    library.close();
+  }
+});
+
+it("reads an ordinary Library of 2,000 Documents no slower", { timeout: 600_000 }, async () => {
+  const library = await libraryOf(async (core, sourceDir, dataDir) => {
+    const built = await buildSyntheticLibrary(core, dataDir, sourceDir, 2000);
+    return [...built.documentIds];
+  });
+  try {
+    // As the write reads them: a yield of the write's own before each, and the paged reading
+    // yielding through the same yielder.
+    const wholeRun = async () => {
+      const maybeYield = createSliceYielder();
+      const started = performance.now();
+      let bytes = 0;
+      for (const id of library.ids) {
+        await maybeYield();
+        bytes += documentTextOf(library.source, id).length;
+      }
+      return { ms: performance.now() - started, bytes };
+    };
+    const pagedRun = async () => {
+      const maybeYield = createSliceYielder();
+      const started = performance.now();
+      let bytes = 0;
+      for (const id of library.ids) {
+        await maybeYield();
+        const text = await documentTextInPages(library.source, id, undefined, {
+          yieldNow: maybeYield,
+        });
+        bytes += text?.length ?? 0;
+      }
+      return { ms: performance.now() - started, bytes };
+    };
+    const whole: number[] = [];
+    const paged: number[] = [];
+    for (let run = 0; run < RUNS; run += 1) {
+      const arms = run % 2 === 0 ? [wholeRun, pagedRun] : [pagedRun, wholeRun];
+      for (const arm of arms) {
+        collect();
+        const result = await arm();
+        (arm === wholeRun ? whole : paged).push(result.ms);
+        expect(result.bytes).toBeGreaterThan(100 * 1024 * 1024);
+      }
+    }
+    console.log(
+      `[document-text-in-pages-library] ${JSON.stringify({
+        platform: process.platform,
+        documents: library.ids.length,
+        wholeMs: whole.map(ms),
+        pagedMs: paged.map(ms),
+      })}`,
+    );
+    expect(median(paged)).toBeLessThanOrEqual(median(whole) * 1.1);
+  } finally {
+    library.close();
+  }
+});

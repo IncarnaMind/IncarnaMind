@@ -1,0 +1,62 @@
+import type { UnitText } from "../../shared/units";
+import type { TranscriptSpeakers } from "../api";
+import type { UnitsInPages, UnitsReadPace } from "../documents/unitsInPages";
+import { NotFoundError } from "../errors";
+import { formatDocumentUnitsText } from "./conversationFilesFormat";
+
+/** Where a Document's copy takes its text from, besides its Units. */
+export interface DocumentTextSource {
+  speakersOf?(documentId: string): TranscriptSpeakers | null;
+  readFallbackPassages?(documentId: string): readonly { page?: number | null; text: string }[];
+}
+
+/** A Document's text as its copy holds it, from its Units as read (see `documentTextOf`). */
+export function copyTextOf(
+  source: DocumentTextSource,
+  documentId: string,
+  units: readonly UnitText[],
+  notRead?: string,
+): string {
+  const text =
+    units.length > 0
+      ? formatDocumentUnitsText(units, source.speakersOf?.(documentId))
+      : (source.readFallbackPassages?.(documentId) ?? [])
+          .map((each) =>
+            each.page !== null && each.page !== undefined
+              ? `[Page ${each.page}]\n${each.text}`
+              : each.text,
+          )
+          .join("\n\n");
+  if (!notRead) return text;
+  return text !== "" ? `[Not read: ${notRead}]\n\n${text}` : `[Not read: ${notRead}]`;
+}
+
+/** How many times a Document whose kept text changed while it was read is read again. */
+const READS_OF_A_CHANGING_DOCUMENT = 3;
+
+/**
+ * `documentTextOf`, its Units read a part at a time with a yield between parts (#4392): the same
+ * text, read again from the start when another version was kept meanwhile, and null when the
+ * Document went, the reading was stopped, or it kept changing: then no copy of it is written.
+ */
+export async function documentTextInPages(
+  source: DocumentTextSource & {
+    readUnitsInPages(documentId: string, pace: UnitsReadPace): Promise<UnitsInPages>;
+  },
+  documentId: string,
+  notRead: string | undefined,
+  pace: UnitsReadPace,
+): Promise<string | null> {
+  for (let read = 0; read < READS_OF_A_CHANGING_DOCUMENT; read += 1) {
+    let units: UnitsInPages;
+    try {
+      units = await source.readUnitsInPages(documentId, pace);
+    } catch (error) {
+      if (error instanceof NotFoundError) return null;
+      throw error;
+    }
+    if (units.kind === "stopped") return null;
+    if (units.kind === "read") return copyTextOf(source, documentId, units.units, notRead);
+  }
+  return null;
+}

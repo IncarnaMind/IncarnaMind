@@ -1,3 +1,5 @@
+import type { UnitsReadPace } from "../documents/unitsInPages";
+
 /** One mirrored Library text file to keep current inside a conversation's folder (#4392). */
 export interface ConversationFileSyncItem {
   /** POSIX-style path relative to the conversation's mirrored library subfolder. */
@@ -6,6 +8,11 @@ export interface ConversationFileSyncItem {
   readonly contentKey: string;
   /** Lazy reader invoked only when the file is missing, changed, or modified on disk. */
   readContent(): string;
+  /**
+   * `readContent` a part at a time with a yield between parts, for a Document's copy (#4392):
+   * null when no copy of it is to be written, because its Document went or the write stopped.
+   */
+  readContentInPages?(pace: UnitsReadPace): Promise<string | null>;
   /**
    * A Folder's own INDEX.txt: rendered after every other file is laid out, from their sizes on
    * disk keyed by `relPath`, in place of `readContent` (#4392).

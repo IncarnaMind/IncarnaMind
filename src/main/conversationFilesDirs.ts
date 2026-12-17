@@ -7,6 +7,7 @@ import {
   CONVERSATION_LIBRARY_DIR,
   CONVERSATION_LIBRARY_FALLBACK_DIR,
 } from "../core/agents/conversationFilesFormat";
+import { textToWrite } from "./conversationFilesCopyText";
 import {
   ensureOwnerDir,
   errorCode,
@@ -216,11 +217,17 @@ export async function syncFilesSliced(params: {
     for (const entry of batch) {
       await params.maybeYield();
       if (params.isStale()) return { nextFiles, dirty };
+      const text = await textToWrite(entry, {
+        yieldNow: params.maybeYield,
+        stopped: params.isStale,
+      });
+      if (params.isStale()) return { nextFiles, dirty };
+      if (text === null) continue;
       prepared.push({
         normRel: entry.normRel,
         absPath: entry.absPath,
         contentKey: entry.item.contentKey,
-        text: entry.item.readContent(),
+        text,
       });
     }
     if (params.isStale()) return { nextFiles, dirty };
