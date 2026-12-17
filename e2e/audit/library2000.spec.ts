@@ -130,7 +130,7 @@ const phase = (window: Page, name: string, ticking = false) =>
     { name, ticking },
   );
 
-/** One measured action: its input, then the frame where `shown` first holds. */
+/** One measured action: its input, then the paint of the frame where `shows` first holds. */
 interface Timed {
   phase: string;
   paint: number | null;
@@ -138,20 +138,50 @@ interface Timed {
 }
 const results: Timed[] = [];
 
-async function timed(
-  window: Page,
-  name: string,
-  act: () => Promise<void>,
-  shown: () => Promise<void>,
-): Promise<void> {
+/** `count` elements match `selector` with `text` in each; "some" is one or more. */
+type Shows = { selector: string; count: number | "some"; text?: string };
+
+/**
+ * The page checks `shows` every frame from before the input, so the time doesn't include how long
+ * the driver takes to hand back after pressing.
+ */
+async function timed(window: Page, name: string, act: () => Promise<void>, shows: Shows) {
   await phase(window, name);
-  await window.evaluate(() => {
-    const state = (globalThis as unknown as { lib2000: Recorder }).lib2000;
-    state.mark = performance.now();
-    state.doneAt = 0;
-  });
+  await window.evaluate(
+    ({ selector, count, text }) => {
+      const state = (globalThis as unknown as { lib2000: Recorder }).lib2000;
+      const mark = performance.now();
+      state.mark = mark;
+      state.doneAt = 0;
+      const holds = () => {
+        const found = [...document.querySelectorAll(selector)].filter((each) =>
+          (each.textContent ?? "").includes(text),
+        ).length;
+        return count === "some" ? found > 0 : found === count;
+      };
+      const frame = () => {
+        if (state.mark !== mark || performance.now() - mark > 60_000) return;
+        const begun = state.inputs.some((each) => each.at >= mark && each.type !== "input");
+        if (!begun || !holds()) {
+          requestAnimationFrame(frame);
+          return;
+        }
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => {
+          if (state.mark === mark) state.doneAt = performance.now();
+        };
+        channel.port2.postMessage(0);
+      };
+      requestAnimationFrame(frame);
+    },
+    { ...shows, text: shows.text ?? "" },
+  );
   await act();
-  await shown();
+  await window.waitForFunction(
+    () => (globalThis as unknown as { lib2000: Recorder }).lib2000.doneAt > 0,
+    undefined,
+    { polling: "raf", timeout: 60_000 },
+  );
   const { inputs, mark, doneAt } = await rec(window);
   const first = inputs.find(
     (input) => input.phase === name && input.at >= mark && input.type !== "input",
@@ -161,30 +191,8 @@ async function timed(
     (await rec(window)).inputs.find((input) => input.at === first.at && input.type === first.type)
       ?.paint;
   await expect.poll(paintOf, { timeout: 10_000 }).toBeDefined();
-  results.push({
-    phase: name,
-    paint: (await paintOf()) ?? null,
-    result: Math.max(0, (doneAt || performance.now()) - first.at),
-  });
+  results.push({ phase: name, paint: (await paintOf()) ?? null, result: doneAt - first.at });
 }
-
-/** Waits, frame by frame, until `selector` matches `count` elements whose text has `text`. */
-const until = (window: Page, selector: string, count: number | "some", text = "") =>
-  window.waitForFunction(
-    ({ selector, count, text }) => {
-      const found = [...document.querySelectorAll(selector)].filter((each) =>
-        (each.textContent ?? "").includes(text),
-      ).length;
-      const ok = count === "some" ? found > 0 : found === count;
-      if (ok) {
-        const state = (globalThis as unknown as { lib2000: Recorder }).lib2000;
-        if (!state.doneAt) state.doneAt = performance.now();
-      }
-      return ok;
-    },
-    { selector, count, text },
-    { polling: "raf", timeout: 60_000 },
-  );
 
 const bridge = (window: Page) =>
   window.evaluateHandle(() => (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind);
@@ -227,14 +235,10 @@ async function documentRow(window: Page, index: number): Promise<{ key: string; 
 async function singles(window: Page, label: string, times: number, folders: readonly string[]) {
   for (let turn = 0; turn < times; turn++) {
     const { key, row } = await documentRow(window, turn + 2);
-    await timed(
-      window,
-      `${label}open`,
-      () => row.getByTestId("all-open").click(),
-      async () => {
-        await until(window, '[data-testid="viewer"]', "some");
-      },
-    );
+    await timed(window, `${label}open`, () => row.getByTestId("all-open").click(), {
+      selector: '[data-testid="viewer"]',
+      count: "some",
+    });
     await window.keyboard.press("ControlOrMeta+w");
     await expect(allPage(window)).toBeVisible();
 
@@ -244,14 +248,11 @@ async function singles(window: Page, label: string, times: number, folders: read
     const field = window.getByTestId("all-rename");
     await expect(field).toBeFocused();
     await field.fill(name);
-    await timed(
-      window,
-      `${label}rename`,
-      () => window.keyboard.press("Enter"),
-      async () => {
-        await until(window, `${rowSelector(key)} [data-testid="all-open"]`, 1, name);
-      },
-    );
+    await timed(window, `${label}rename`, () => window.keyboard.press("Enter"), {
+      selector: `${rowSelector(key)} [data-testid="all-open"]`,
+      count: 1,
+      text: name,
+    });
 
     const folder = folders[turn % folders.length] as string;
     await row.hover();
@@ -266,9 +267,7 @@ async function singles(window: Page, label: string, times: number, folders: read
       window,
       `${label}move`,
       () => picker.getByTestId("move-to-option").filter({ hasText: folder }).first().click(),
-      async () => {
-        await until(window, `${rowSelector(key)} [data-testid="all-folder"]`, 1, folder);
-      },
+      { selector: `${rowSelector(key)} [data-testid="all-folder"]`, count: 1, text: folder },
     );
 
     await row.locator("[data-row-main]").focus();
@@ -280,35 +279,24 @@ async function singles(window: Page, label: string, times: number, folders: read
     await expect(input).toBeFocused();
     const tag = `Seen ${label}${turn}`;
     await input.fill(tag);
-    await timed(
-      window,
-      `${label}tag`,
-      () => window.keyboard.press("Enter"),
-      async () => {
-        await until(window, '[data-testid="peek"] [data-testid="tag-chip"]', "some", tag);
-      },
-    );
+    await timed(window, `${label}tag`, () => window.keyboard.press("Enter"), {
+      selector: '[data-testid="peek"] [data-testid="tag-chip"]',
+      count: "some",
+      text: tag,
+    });
     await window.keyboard.press("Escape");
     await window.keyboard.press("Escape");
     await expect(peek).toHaveCount(0);
 
     await row.locator("[data-row-main]").focus();
-    await timed(
-      window,
-      `${label}delete`,
-      () => window.keyboard.press("ControlOrMeta+Backspace"),
-      async () => {
-        await until(window, rowSelector(key), 0);
-      },
-    );
-    await timed(
-      window,
-      `${label}undo`,
-      () => window.keyboard.press("ControlOrMeta+z"),
-      async () => {
-        await until(window, rowSelector(key), 1);
-      },
-    );
+    await timed(window, `${label}delete`, () => window.keyboard.press("ControlOrMeta+Backspace"), {
+      selector: rowSelector(key),
+      count: 0,
+    });
+    await timed(window, `${label}undo`, () => window.keyboard.press("ControlOrMeta+z"), {
+      selector: rowSelector(key),
+      count: 1,
+    });
   }
 }
 
@@ -337,27 +325,17 @@ async function fifties(window: Page, folders: readonly string[]) {
       window,
       "fifty move",
       () => picker.getByTestId("move-to-option").filter({ hasText: folder }).first().click(),
-      async () => {
-        await until(window, `${rowSelector(seen)} [data-testid="all-folder"]`, 1, folder);
-      },
+      { selector: `${rowSelector(seen)} [data-testid="all-folder"]`, count: 1, text: folder },
     );
     const gone = await selectFifty(window, turn * 3);
-    await timed(
-      window,
-      "fifty delete",
-      () => window.getByTestId("all-selection-delete").click(),
-      async () => {
-        await until(window, rowSelector(gone), 0);
-      },
-    );
-    await timed(
-      window,
-      "fifty undo",
-      () => window.keyboard.press("ControlOrMeta+z"),
-      async () => {
-        await until(window, rowSelector(gone), 1);
-      },
-    );
+    await timed(window, "fifty delete", () => window.getByTestId("all-selection-delete").click(), {
+      selector: rowSelector(gone),
+      count: 0,
+    });
+    await timed(window, "fifty undo", () => window.keyboard.press("ControlOrMeta+z"), {
+      selector: rowSelector(gone),
+      count: 1,
+    });
     await window.keyboard.press("Escape");
     await window.mouse.wheel(0, -100_000);
   }
@@ -453,14 +431,10 @@ async function filters(window: Page, label: string, tag: string, folder: string)
     await expect(window.getByTestId("all-folder-line")).toHaveCount(0);
   }
   for (let turn = 0; turn < 4; turn++) {
-    await timed(
-      window,
-      `${label}open ⌘K`,
-      () => window.keyboard.press("ControlOrMeta+k"),
-      async () => {
-        await until(window, '[data-testid="palette"]', 1);
-      },
-    );
+    await timed(window, `${label}open ⌘K`, () => window.keyboard.press("ControlOrMeta+k"), {
+      selector: '[data-testid="palette"]',
+      count: 1,
+    });
     await window.keyboard.press("Escape");
     await expect(window.getByTestId("palette")).toHaveCount(0);
   }
@@ -628,156 +602,6 @@ test("the Library at 2,000 Documents and 300 Notes", async () => {
       console.log(
         `long ${frame.duration.toFixed(0)} ms (blocking ${frame.blocking.toFixed(0)}) in ${frame.phase}: ${frame.scripts.map((s) => `${s.fn || s.invoker}@${s.src} ${s.ms}`).join(", ")}`,
       );
-    }
-  } finally {
-    await app.close();
-    await removeDataFolder(dataDir);
-    await removeDataFolder(root);
-  }
-});
-
-/** From now, a line for every change to the page: the time, the rows drawn, `key`'s row and the undo line. */
-const traceFrom = (window: Page, key: string) =>
-  window.evaluate((key) => {
-    const trace: string[] = [];
-    const started = performance.now();
-    const holder = globalThis as unknown as {
-      trace2000: string[];
-      observer2000?: MutationObserver;
-    };
-    holder.trace2000 = trace;
-    let last = "";
-    const note = (why: string) => {
-      const row = document.querySelector(`[data-item="${key}"]`);
-      const state = `rows ${
-        document.querySelectorAll('[data-testid="all-row"][data-item^="document:"]').length
-      }, row ${row ? (row.querySelector('[data-testid="all-folder"]')?.textContent ?? "shown") : "absent"}, line ${
-        document.querySelector('[data-testid="undo-line"]')?.textContent?.slice(0, 48) ?? ""
-      }`;
-      if (why === "mutation" && state === last) return;
-      last = state;
-      trace.push(`${(performance.now() - started).toFixed(0)} ms ${why}: ${state}`);
-    };
-    for (const type of ["keydown", "pointerdown"]) {
-      globalThis.addEventListener(
-        type,
-        (event) => note(`${type} ${(event as KeyboardEvent).key ?? ""}`),
-        {
-          capture: true,
-        },
-      );
-    }
-    holder.observer2000?.disconnect();
-    holder.observer2000 = new MutationObserver(() => note("mutation"));
-    holder.observer2000.observe(document.body, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-    });
-  }, key);
-
-test("Move, delete and Undo of fifty, traced", async () => {
-  const dataDir = await createDataFolder();
-  const root = await createDataFolder();
-  const { app, window } = await launchApp(dataDir);
-  try {
-    await setWindowSize(app, window, 1440, 900);
-    await dismissChatSetup(window);
-    const { folders } = await fillLibrary(window, root);
-    await openAll(window);
-    await showAllAs(window, "list");
-    await expect(documentsInAll(window).first()).toBeVisible();
-    for (let turn = 0; turn < 3; turn++) {
-      const seen = await selectFifty(window, turn * 3);
-      const folder = folders[(turn + 1) % folders.length] as string;
-      await window.getByTestId("all-selection-move").click();
-      const picker = window.getByTestId("move-to-picker");
-      await picker.getByTestId("move-to-option").filter({ hasText: folder }).first().click();
-      await expect(byKey(window, seen).getByTestId("all-folder")).toHaveText(folder);
-      const gone = await selectFifty(window, turn * 3);
-      await traceFrom(window, gone);
-      await window.getByTestId("all-selection-delete").click();
-      await expect(byKey(window, gone)).toHaveCount(0);
-      await window.keyboard.press("ControlOrMeta+z");
-      await expect(byKey(window, gone)).toHaveCount(1, { timeout: 30_000 });
-      await window.waitForTimeout(1500);
-      const trace = await window.evaluate(
-        () => (globalThis as unknown as { trace2000: string[] }).trace2000,
-      );
-      console.log(
-        `fifty ${turn + 1}, ${process.platform}, same row ${gone === seen}:\n${trace.slice(0, 80).join("\n")}`,
-      );
-      await window.keyboard.press("Escape");
-    }
-  } finally {
-    await app.close();
-    await removeDataFolder(dataDir);
-    await removeDataFolder(root);
-  }
-});
-
-test("Undo of deleting fifty, traced", async () => {
-  const dataDir = await createDataFolder();
-  const root = await createDataFolder();
-  const { app, window } = await launchApp(dataDir);
-  try {
-    await setWindowSize(app, window, 1440, 900);
-    await dismissChatSetup(window);
-    await fillLibrary(window, root);
-    await record(window);
-    await openAll(window);
-    await showAllAs(window, "list");
-    await expect(documentsInAll(window).first()).toBeVisible();
-    for (let turn = 0; turn < 3; turn++) {
-      const gone = await selectFifty(window, turn * 3);
-      await window.getByTestId("all-selection-delete").click();
-      await expect(byKey(window, gone)).toHaveCount(0);
-      // The last turn waits for the delete to settle, the others press ⌘Z at once, as the run does.
-      if (turn === 2) await window.waitForTimeout(1000);
-      await window.evaluate((gone) => {
-        const page = document.querySelector('[data-testid="all-page"]');
-        const trace: string[] = [];
-        const started = performance.now();
-        (globalThis as unknown as { trace2000: string[] }).trace2000 = trace;
-        const scrolled = () =>
-          [page, ...(page?.querySelectorAll("*") ?? [])]
-            .filter((each): each is Element => each instanceof Element && each.scrollTop > 0)
-            .map((each) => `${each.getAttribute("data-testid") ?? each.tagName}:${each.scrollTop}`)
-            .join(",");
-        const note = (why: string) =>
-          trace.push(
-            `${(performance.now() - started).toFixed(0)} ms ${why}: rows ${
-              document.querySelectorAll('[data-testid="all-row"][data-item^="document:"]').length
-            }, gone ${document.querySelector(`[data-item="${gone}"]`) ? "shown" : "absent"}, line ${
-              document.querySelector('[data-testid="undo-line"]')?.textContent?.slice(0, 40) ?? ""
-            }, scrolled ${scrolled()}`,
-          );
-        globalThis.addEventListener("keydown", () => note("keydown"), {
-          capture: true,
-          once: true,
-        });
-        const holder = globalThis as unknown as { observer2000?: MutationObserver };
-        holder.observer2000?.disconnect();
-        holder.observer2000 = new MutationObserver(() => note("mutation"));
-        holder.observer2000.observe(document.body, {
-          childList: true,
-          subtree: true,
-          characterData: true,
-        });
-        const frame = () => {
-          if (performance.now() - started > 3000) return;
-          requestAnimationFrame(frame);
-        };
-        requestAnimationFrame(frame);
-      }, gone);
-      await window.keyboard.press("ControlOrMeta+z");
-      await expect(byKey(window, gone)).toHaveCount(1, { timeout: 30_000 });
-      await window.waitForTimeout(300);
-      const trace = await window.evaluate(
-        () => (globalThis as unknown as { trace2000: string[] }).trace2000,
-      );
-      console.log(`fifty undo ${turn + 1}, ${process.platform}:\n${trace.slice(0, 40).join("\n")}`);
-      await window.keyboard.press("Escape");
     }
   } finally {
     await app.close();
