@@ -28,6 +28,8 @@ export interface AppliedChangeRecord {
   checkpointId: string | null;
   /** Exact before/after snapshots of only the Blocks this change touched, for safe in-place Undo. */
   revert?: AppliedBlockRevertEntry[];
+  /** The requests it accepted: its Undo puts back the origins they gave Blocks (`restoreOrigins`). */
+  requests?: string[];
 }
 
 const isNonEmptyString = (value: unknown): value is string =>
@@ -57,6 +59,7 @@ export function readAppliedChangeRecord(
     return null;
   }
   const blockIds = rec.blockIds.filter(isNonEmptyString);
+  const requests = Array.isArray(rec.requests) ? rec.requests.filter(isNonEmptyString) : [];
   const revert =
     Array.isArray(rec.revert) && rec.revert.every(isAppliedBlockRevertEntry)
       ? rec.revert
@@ -75,6 +78,7 @@ export function readAppliedChangeRecord(
     ...(typeof rec.namedAdded === "boolean" && { namedAdded: rec.namedAdded }),
     checkpointId: rec.checkpointId,
     ...(revert && revert.length > 0 && { revert }),
+    ...(requests.length > 0 && { requests }),
   };
 }
 
@@ -105,6 +109,7 @@ export function writeAppliedChangeRecord(
     ...(record.namedAdded !== undefined && { namedAdded: record.namedAdded }),
     checkpointId: record.checkpointId,
     ...(record.revert && record.revert.length > 0 && { revert: record.revert }),
+    ...(record.requests && record.requests.length > 0 && { requests: [...record.requests] }),
   });
 }
 

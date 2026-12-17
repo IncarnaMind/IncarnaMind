@@ -17,6 +17,7 @@ import {
   attachAppliedCheckpoint,
   writeAppliedChangeRecord,
 } from "../../shared/appliedChangeRecord";
+import { originMaps, restoreOrigins } from "../../shared/blockOrigins";
 import { proposalRequestOf } from "../../shared/proposals";
 import type { AppliedChange, ChangedBlocks } from "./editor/appliedEditLine";
 import { asOneStep, undoStackOf } from "./editor/editorUndo";
@@ -133,6 +134,7 @@ export function persistAppliedChange(
     }),
     checkpointId: null,
     ...(params.revert && params.revert.length > 0 && { revert: params.revert }),
+    requests: [...new Set(params.requests)],
   };
   doc.transact(() => {
     writeAppliedChangeRecord(settings, record);
@@ -245,10 +247,18 @@ export async function undoPersistedAppliedChange(
   if (editor.isDestroyed || !record.revert || record.revert.length === 0) return false;
   const stack = undoStackOf(editor);
   stack?.addTrackedOrigin(RevertingAppliedChange);
+  stack?.addToScope(originMaps(doc));
+  const revert = record.revert;
   const reverted = asOneStep(editor, () => {
     let ok = false;
     doc.transact(() => {
-      ok = applyExactRevertBlocks(doc.getXmlFragment(MIND_CONTENT_FIELD), record.revert);
+      ok = applyExactRevertBlocks(doc.getXmlFragment(MIND_CONTENT_FIELD), revert);
+      if (!ok) return;
+      const blockIds = revert.map((entry) => entry.id);
+      // Newest first: each request kept the origin it found, which the one before it had given.
+      for (const request of [...(record.requests ?? [])].reverse()) {
+        restoreOrigins(doc, request, blockIds);
+      }
     }, new RevertingAppliedChange());
     return ok;
   });

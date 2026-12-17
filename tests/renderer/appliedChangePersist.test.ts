@@ -12,11 +12,17 @@ import {
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
 } from "../../src/core/api";
-import { snapshotHash } from "../../src/shared/appliedBlockRevert";
+import { messageReference } from "../../src/core/references";
+import {
+  diffFragmentSnapshots,
+  snapshotFragment,
+  snapshotHash,
+} from "../../src/shared/appliedBlockRevert";
 import {
   appliedChangeRecordOf,
   writeAppliedChangeRecord,
 } from "../../src/shared/appliedChangeRecord";
+import { originOf, setOrigins, setOriginsOf } from "../../src/shared/blockOrigins";
 import { markKeyOf } from "../../src/shared/markKeys";
 import { recordProposalRequest } from "../../src/shared/proposals";
 
@@ -72,6 +78,7 @@ import { setProposal } from "../../src/core/proposals/write";
 import {
   appliedRecordUndoState,
   canUndoAppliedRecord,
+  persistAppliedChange,
   undoPersistedAppliedChange,
 } from "../../src/renderer/src/appliedChangePersist";
 import {
@@ -780,5 +787,112 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
     expect(css).toContain(
       '.mind-editor-frame:is([data-unified-top-theirs], [data-unified-top-foot]) .applied-line[data-applied-kind="applied"]',
     );
+  });
+
+  describe("the card's Undo puts back where a Block came from (#4200)", () => {
+    const answer = { from: messageReference("conv-earlier", "answer-1"), question: "When?" };
+    const editing = {
+      from: messageReference("conv-editing", "answer-2"),
+      question: "Say it louder.",
+    };
+    const cameFrom = (doc: Y.Doc) => originOf(doc, "blk-1")?.from.artifactId;
+
+    /** A Block from an earlier Answer, rewritten by another conversation as its rewrite does. */
+    function rewrittenFromAnAnswer() {
+      const made = createEditor([
+        { id: "blk-1", text: "Tides rise twice a day." },
+        { id: "blk-2", text: "Harbour staff post the schedule." },
+      ]);
+      setOrigins(made.doc, ["blk-1"], answer);
+      addProposalOnFirstBlock(
+        made.doc,
+        "req-o",
+        "Tides rise twice a day.",
+        "Tides rise TWICE a day.",
+      );
+      setOriginsOf(made.doc, "req-o", ["blk-1"], editing);
+      expect(cameFrom(made.doc)).toBe("conv-editing");
+      return made;
+    }
+
+    test("applied in the window: Undo, then Cmd+Z and Shift+Cmd+Z take the text and its origin together", async () => {
+      const { editor, doc } = rewrittenFromAnAnswer();
+      expect(
+        applyArrived(
+          editor,
+          "mind-1",
+          new Set(["req-o"]),
+          { created: false, changed: 1, wrote: 0, tables: 0 },
+          { holds: false },
+        ),
+      ).toBe("applied");
+      await Promise.resolve();
+      editor.commands.insertContentAt(editor.state.doc.content.size - 1, " Updated.");
+
+      expect(await undoAppliedChange(editor, "mind-1", doc)).toBe(true);
+      expect(paragraphTexts(editor)[0]).toBe("Tides rise twice a day.");
+      expect(cameFrom(doc)).toBe("conv-earlier");
+
+      const stack = undoStackOf(editor);
+      stack?.undo();
+      expect(paragraphTexts(editor)[0]).toBe("Tides rise TWICE a day.");
+      expect(cameFrom(doc)).toBe("conv-editing");
+      stack?.redo();
+      expect(paragraphTexts(editor)[0]).toBe("Tides rise twice a day.");
+      expect(cameFrom(doc)).toBe("conv-earlier");
+      expect(paragraphTexts(editor)[1]).toBe("Harbour staff post the schedule. Updated.");
+    });
+
+    test("two requests in one change, the later over the earlier: Undo puts back the origin from before both", async () => {
+      const { editor, doc } = rewrittenFromAnAnswer();
+      setOriginsOf(doc, "req-later", ["blk-1"], {
+        from: messageReference("conv-later", "answer-3"),
+        question: "Again.",
+      });
+      const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+      const before = snapshotFragment(blocks);
+      doc.transact(() => ((blocks.get(0) as Y.XmlElement).get(0) as Y.XmlText).insert(0, "Now "));
+      persistAppliedChange(doc, "mind-1", {
+        requests: ["req-o", "req-later"],
+        blockIds: ["blk-1"],
+        blocks: { paragraphs: 1, tables: 0 },
+        revert: diffFragmentSnapshots(before, snapshotFragment(blocks)),
+      });
+
+      const reverted = await undoPersistedAppliedChange(
+        editor,
+        "mind-1",
+        doc,
+        async () => "unavailable",
+      );
+      expect(reverted).toBe(true);
+      expect(cameFrom(doc)).toBe("conv-earlier");
+    });
+
+    test("applied in the core: the card's Undo puts the origin back with the text, and Cmd+Z takes both", async () => {
+      const { editor, doc } = rewrittenFromAnAnswer();
+      acceptCoreProposals(
+        doc.getXmlFragment(MIND_CONTENT_FIELD),
+        (ref) => ref.request === "req-o",
+        "undo-o",
+        "Claude Code",
+        "2026-12-17T10:00:00.000Z",
+        { changed: 1, added: 0, tables: 0, firstBlockId: "blk-1" },
+      );
+      expect(paragraphTexts(editor)[0]).toBe("Tides rise TWICE a day.");
+
+      expect(await undoAppliedChange(editor, "mind-1", doc)).toBe(true);
+      expect(paragraphTexts(editor)[0]).toBe("Tides rise twice a day.");
+      expect(cameFrom(doc)).toBe("conv-earlier");
+
+      // As in a Note opened since: its Undo has never held the change.
+      const stack = undoStackOf(editor);
+      stack?.undo();
+      expect(paragraphTexts(editor)[0]).toBe("Tides rise TWICE a day.");
+      expect(cameFrom(doc)).toBe("conv-editing");
+      stack?.redo();
+      expect(paragraphTexts(editor)[0]).toBe("Tides rise twice a day.");
+      expect(cameFrom(doc)).toBe("conv-earlier");
+    });
   });
 });

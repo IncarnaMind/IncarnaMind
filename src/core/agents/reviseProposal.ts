@@ -263,6 +263,7 @@ export function recordCoreAppliedChange(
     }),
     checkpointId: null,
     ...(revert && revert.length > 0 && { revert }),
+    requests: [...new Set(resolved.map((item) => item.request))],
   };
   writeAppliedChangeRecord(doc.getMap<unknown>(MIND_SETTINGS_FIELD), record);
 }
