@@ -77,7 +77,7 @@ async function launch(testInfo: TestInfo, language: "en" | "zh-CN", examples = f
     const after = await bridge.setOwnAiProgram("claude-code", true);
     return after.pairings.find((each) => each.client === "claude-code")?.id ?? "";
   });
-  return { window, bin, step, shot, pairing, save };
+  return { window, bin, step, shot, pairing, save, seen };
 }
 
 for (const language of ["en", "zh-CN"] as const) {
@@ -86,7 +86,7 @@ for (const language of ["en", "zh-CN"] as const) {
     test.setTimeout(500_000);
     const sources = await mkdtemp(join(tmpdir(), "incarnamind-4292-stills-"));
     const p = await launch(testInfo, language);
-    const { window, step, shot } = p;
+    const { window, step, shot, seen } = p;
     const pane = () => window.locator('[data-testid="tab-group"][data-focused]');
     try {
       const texts: Record<string, string> = {
@@ -159,6 +159,13 @@ for (const language of ["en", "zh-CN"] as const) {
         );
         await noteWith("Unfiled plan", null, null);
         await shot("a1-unfiled-note");
+        const ready = await checkCard(window, pane());
+        await window.waitForTimeout(1500);
+        await shot("a1b-unfiled-card-before");
+        const readyText = (await ready.textContent())?.replace(/\s+/g, " ").slice(0, 300);
+        await window.keyboard.press("Escape");
+        await expect(ready).toBeHidden();
+        seen.readyCard = readyText;
         await checkNote(window, pane());
         await marksLanded();
         const card = await checkCard(window, pane());
