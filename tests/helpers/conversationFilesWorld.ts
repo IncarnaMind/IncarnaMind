@@ -65,12 +65,20 @@ export interface World {
     removeDelayMs: number;
     /** Each removal of copies waits before it starts until `releaseRemoves`. */
     holdRemoves: boolean;
+    /** Each removal of copies fails, as a disk that refuses the write would. */
+    failRemoves: boolean;
+    /** Each clear fails, as a disk that refuses the write would. */
+    failClears: boolean;
+    /** Conversations whose removals and clears fail, as folders the disk refuses would. */
+    refusing: Set<string>;
   };
   /** How many clears are waiting under `holdClears`. */
   heldClears(): number;
   /** Whether a layout waits under `holdNextSync`. */
   syncHeld(): boolean;
-  /** Lets the layout held by `holdNextSync` write. */
+  /** How many layouts wait under `holdNextSync`. */
+  syncsHeld(): number;
+  /** Lets the layouts held by `holdNextSync` write. */
   releaseSync(): void;
   /** Lets the removals held by `holdRemoves` start. */
   releaseRemoves(): void;
@@ -143,7 +151,7 @@ export async function startWorld(
   const quit = () => new Error("The app quit before the clear ran.");
   // A clear queued behind a failed one starts while the app quits; it fails as the held ones did.
   let quitting = false;
-  let heldSync: (() => void) | null = null;
+  const heldSyncs = new Set<() => void>();
   const heldRemoves: (() => void)[] = [];
   const folderOf = async (key: string) => {
     const dir = conversationFolderIn(conversationsDir, key);
@@ -189,13 +197,17 @@ export async function startWorld(
       holdNextSync: false,
       removeDelayMs: 0,
       holdRemoves: false,
+      failRemoves: false,
+      failClears: false,
+      refusing: new Set(),
     },
     heldClears: () => held.length,
-    syncHeld: () => heldSync !== null,
+    syncHeld: () => heldSyncs.size > 0,
+    syncsHeld: () => heldSyncs.size,
     releaseSync() {
-      const release = heldSync;
-      heldSync = null;
-      release?.();
+      const releases = [...heldSyncs];
+      heldSyncs.clear();
+      for (const release of releases) release();
     },
     releaseRemoves() {
       for (const release of heldRemoves.splice(0)) release();
@@ -282,10 +294,13 @@ export async function startWorld(
           // A real write stops at its next step once told to; the held one lets go then too.
           const stopped = args[6]?.stopped;
           await new Promise<void>((resolve) => {
-            heldSync = resolve;
+            heldSyncs.add(resolve);
             const told = setInterval(() => {
-              if (heldSync !== resolve) clearInterval(told);
-              else if (stopped?.()) world.releaseSync();
+              if (!heldSyncs.has(resolve)) clearInterval(told);
+              else if (stopped?.()) {
+                heldSyncs.delete(resolve);
+                resolve();
+              }
             }, 10);
           });
         }
@@ -293,6 +308,8 @@ export async function startWorld(
       },
       clear: (key) => {
         world.cleared.push(key);
+        if (world.faults.failClears || world.faults.refusing.has(key))
+          return Promise.reject(new Error("The disk refused the clear."));
         return world.faults.holdClears
           ? quitting
             ? Promise.reject(quit())
@@ -316,7 +333,11 @@ export async function startWorld(
               : delayMs > 0
                 ? new Promise((resolve) => setTimeout(resolve, delayMs))
                 : Promise.resolve()
-            ).then(() => real.remove?.(...args)),
+            ).then(() => {
+              if (world.faults.failRemoves || world.faults.refusing.has(args[0]))
+                throw new Error("The disk refused the removal.");
+              return real.remove?.(...args);
+            }),
           );
         },
       }),

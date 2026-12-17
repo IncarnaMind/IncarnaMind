@@ -979,3 +979,157 @@ describe("Citations after a sentence's stop", () => {
     );
   });
 });
+
+describe("comma-separated repeated Citations (#4112)", () => {
+  const source = (id: string, quote: string, documentId = "one"): NodeJSON => ({
+    type: CITATION_NODE,
+    attrs: {
+      id,
+      documentId,
+      contentHash: documentId,
+      pageFrom: 1,
+      pageTo: 1,
+      quote,
+      check: "found",
+    },
+  });
+  const placed = (content: NodeJSON[]) =>
+    read(placeCitationsInBlocks([{ type: "paragraph", content }]).blocks[0]?.content ?? []);
+  const narrow1 = () => source("narrow1", "alpha");
+  const narrow2 = () => source("narrow2", "beta");
+  const wide = () => source("wide", "alpha beta");
+
+  test("keeps the clause comma when its covered Citation goes", () => {
+    expect(
+      placed([
+        text("The harbour reopened "),
+        narrow1(),
+        text(", "),
+        narrow1(),
+        text(" but the east quay stayed shut."),
+      ]),
+    ).toBe("The harbour reopened [narrow1], but the east quay stayed shut.");
+  });
+
+  test("keeps a clause comma before a parenthesized clause", () => {
+    expect(
+      placed([
+        text("The harbour reopened "),
+        wide(),
+        text(", "),
+        narrow1(),
+        text(" (except the east quay)."),
+      ]),
+    ).toBe("The harbour reopened [wide], (except the east quay).");
+    expect(
+      placed([
+        text("The harbour reopened "),
+        wide(),
+        text(", "),
+        narrow1(),
+        text(" — but not the east quay."),
+      ]),
+    ).toBe("The harbour reopened [wide], — but not the east quay.");
+  });
+
+  test("keeps the clause comma when an entire later Citation run is covered", () => {
+    expect(
+      placed([
+        text("The report "),
+        wide(),
+        text(" says losses "),
+        narrow1(),
+        text(", "),
+        narrow2(),
+        text(" but risks remain."),
+      ]),
+    ).toBe("The report [wide] says losses, but risks remain.");
+  });
+
+  test.each([
+    [", ", "."],
+    ["，", "。"],
+    ["、", "。"],
+  ])("removes leading separators in %s", (separator, stop) => {
+    expect(
+      placed([narrow1(), text(separator), narrow2(), text(separator), wide(), text(stop)]),
+    ).toBe(`[wide]${stop}`);
+  });
+
+  test.each([", ", "，", "、"])(
+    "retains only the separators between surviving Citations in %s",
+    (separator) => {
+      expect(
+        placed([narrow1(), text(separator), wide(), text(separator), narrow2(), text(".")]),
+      ).toBe("[wide].");
+      expect(
+        placed([wide(), text(separator), narrow1(), text(separator), narrow2(), text(".")]),
+      ).toBe("[wide].");
+      const a = source("a", "alpha");
+      const b = source("b", "gamma", "two");
+      expect(
+        placed([a, text(separator), source("duplicate", "alpha"), text(separator), b, text(".")]),
+      ).toBe(`[a]${separator}[b].`);
+    },
+  );
+
+  test("randomised Citation runs preserve commas in surrounding prose", () => {
+    let seed = 921;
+    const next = (max: number) => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed % max;
+    };
+    const separators = [", ", "，", "、"];
+    const prefixes = [
+      "The harbour, east of town, reopened ",
+      "Beyond, near the gate, it opened ",
+      "港口，东侧，重新开放",
+    ];
+    const suffixes = [", and the quay, west of it, stayed shut.", "，随后，东码头仍关闭。", "."];
+    for (let round = 0; round < 120; round++) {
+      const separator = separators[next(separators.length)] ?? ", ";
+      const prefix = prefixes[next(prefixes.length)] ?? "";
+      const suffix = suffixes[next(suffixes.length)] ?? ".";
+      const count = 2 + next(5);
+      const broadAt = next(count);
+      const content: NodeJSON[] = [text(prefix)];
+      for (let i = 0; i < count; i++) {
+        if (i > 0) content.push(text(separator));
+        content.push(i === broadAt ? wide() : i % 2 ? narrow1() : narrow2());
+      }
+      content.push(text(suffix));
+      expect(placed(content)).toBe(`${prefix}[wide]${suffix}`);
+
+      const mixed: NodeJSON[] = [text(prefix)];
+      for (let i = 0; i < count; i++) {
+        if (i > 0) mixed.push(text(separator));
+        const choice = next(4);
+        mixed.push(
+          choice === 0
+            ? narrow1()
+            : choice === 1
+              ? wide()
+              : choice === 2
+                ? source("other-narrow", "gamma", "two")
+                : source("other-wide", "gamma delta", "two"),
+        );
+      }
+      mixed.push(text(suffix));
+      const result =
+        placeCitationsInBlocks([{ type: "paragraph", content: mixed }]).blocks[0]?.content ?? [];
+      const prose = result
+        .map((node, index) => {
+          if (node.type !== "text") return "";
+          const left = result[index - 1];
+          const right = result[index + 1];
+          return left?.type === CITATION_NODE &&
+            right?.type === CITATION_NODE &&
+            /^[^\S\r\n]*[,，、][^\S\r\n]*$/u.test(node.text ?? "")
+            ? ""
+            : (node.text ?? "");
+        })
+        .join("");
+      expect(prose).toBe(prefix + suffix);
+    }
+  });
+});

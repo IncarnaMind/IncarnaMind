@@ -10,6 +10,7 @@
  * know, gives null, and the export keeps the LaTeX as text.
  */
 import katex from "katex";
+import { escapeXmlForWord as escapeXml } from "../../shared/escaping";
 
 /** Office Math's namespace, for the `m:` prefix. */
 export const MATH_NAMESPACE = "http://schemas.openxmlformats.org/officeDocument/2006/math";
@@ -160,19 +161,8 @@ const isFence = (node: XmlElement | undefined) =>
 // ---------------------------------------------------------------------------
 // OMML, written
 
-/** Characters XML can't hold at all, even escaped. */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: these are the characters it removes.
-const NOT_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g;
 /** Function application, invisible times, separator and plus: MathML's, never shown. */
 const INVISIBLE = /[⁡-⁤]/g;
-
-const escapeXml = (text: string) =>
-  text
-    .replace(NOT_XML, "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 
 /** Word's maths font, which Word writes on every run of an equation. */
 const MATH_FONT = '<w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/></w:rPr>';

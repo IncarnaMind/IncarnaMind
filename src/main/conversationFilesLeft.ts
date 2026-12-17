@@ -2,7 +2,7 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { UnverifiedConversationFolderError } from "../core/agents/conversationFilesAdapter";
 import type { MirrorRemovalResult } from "./conversationFilesDirs";
-import { hasOurIndexHeader, noticeFolderPath } from "./conversationFilesVerify";
+import { hasOurIndexHeader } from "./conversationFilesVerify";
 
 async function holdsAnyFile(dir: string): Promise<boolean> {
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
@@ -40,15 +40,8 @@ export function throwIfSkipped(
  * Ends a clear the User asked for: throws its errors together with each folder it left holding
  * files of ours, so no press says all is gone while one still holds them (#4392).
  */
-export async function throwWithLeftBehind(
-  errors: readonly unknown[],
-  left: ReadonlySet<string>,
-): Promise<void> {
-  const told = await Promise.all(
-    [...left].map(
-      async (folder) => new UnverifiedConversationFolderError(await noticeFolderPath(folder)),
-    ),
-  );
+export function throwWithLeftBehind(errors: readonly unknown[], left: ReadonlySet<string>): void {
+  const told = [...left].map((folder) => new UnverifiedConversationFolderError(folder));
   const all = [...errors, ...told];
   if (all.length === 1) throw all[0];
   if (all.length > 1) {

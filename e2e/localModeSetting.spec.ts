@@ -85,6 +85,7 @@ test("typing “local” in ⌘K finds it and opens Settings › AI at its switc
     const settings = window.getByTestId("settings");
     await expect(settings).toHaveAttribute("data-page", "ai");
     await expect(settings.getByTestId("local-only")).toBeFocused();
+    await expect(settings.getByRole("switch", { name: label })).toHaveCount(1);
     // Space turns it on or off, and the focus stays on it.
     const before = await localOnly(window);
     await window.keyboard.press("Space");
