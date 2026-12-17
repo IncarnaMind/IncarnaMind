@@ -2169,6 +2169,64 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     });
   });
 
+  // protects=a scan's quote the User confirmed reads behind a Folder wall exactly as a found quote of the same Document does, in the one record the CSV, the record page and an AI read (#4346); fails_when=the confirmed verdict is worked out past the wall and shows more, or less, than a found quote's row
+  test("reads a confirmed scan quote behind a wall as it reads a found quote", async () => {
+    const setup = await setUp();
+    const { client, tides, localModel, folderId } = setup;
+    const plain = checked(tides, "Spring tides come at new moon.", "supported", localModel);
+    if (!plain.evidence) throw new Error("No found quote.");
+    const confirmed = checked(
+      tides,
+      "Spring tides come at the new moon.",
+      "not-checked",
+      localModel,
+      {
+        reason: "unsure-word",
+        detail: "new",
+        evidence: {
+          ...plain.evidence,
+          check: "cant-check",
+          checkReason: "unsure-word",
+          unsure: ["new"],
+          pageChecked: true,
+        },
+        given: {
+          verdict: "supported",
+          says: plain.says,
+          unsupported: null,
+          calculation: null,
+          found: [],
+        },
+      },
+    );
+    writeMind(client, [
+      paragraph(randomUUID(), text(plain.text, { type: "claimCheck", attrs: plain })),
+      paragraph(randomUUID(), text(confirmed.text, { type: "claimCheck", attrs: confirmed })),
+    ]);
+    await client.settled();
+    const walled = readRecord({
+      fragment: client.blocks,
+      language: "en",
+      documents: await setup.core.listDocuments(),
+      kept: [],
+      folderId,
+      title: "",
+      t: translatorFor("en"),
+      model: () => null,
+      readQuote: (attrs) => attrs.quote ?? null,
+      personId: null,
+      reach: null,
+      keptInside: (id) => (id === tides.id ? "Private Folder" : null),
+    });
+    const [found, held] = walled.sentences;
+    expect(held).toEqual({ ...found, text: confirmed.text });
+    expect(found).toMatchObject({
+      result: "supported",
+      says: null,
+      evidence: { name: "Kept inside Private Folder", quote: null },
+    });
+  });
+
   // protects=every Passage (primary and further Passages) in a check record is gated by reach and walling so a reader never sees a Passage they could not open in the app (#3973); fails_when=moreEvidence leaks a Passage outside reach or inside a walled Folder.
   test("never includes a further Passage outside reach or inside a walled Folder", async () => {
     const setup = await setUp();
