@@ -404,6 +404,12 @@ import {
 } from "./reportCiteOutcome";
 import { createReportFileQuoteResolver, parseReportFileQuote } from "./reportFileQuote";
 import { refreshQuotedLiveTranscripts } from "./reportFileQuoteLive";
+import {
+  type ChangedCite,
+  createMovedFiles,
+  noDocumentsRefusal,
+  reportCiteLines,
+} from "./reportMovedFiles";
 import type {
   AgentRequests,
   KeptRequest,
@@ -1309,7 +1315,7 @@ interface Redo {
   /** By sentence id, what the working or run the report gave for it got wrong. */
   problems: ReadonlyMap<string, readonly string[]>;
   /** By sentence id, the Documents whose cited Passage changed since it was read (#4040). */
-  changedCites: ReadonlyMap<string, readonly string[]>;
+  changedCites: ReadonlyMap<string, ChangedCite>;
   /** The sentences whose Citations aren't known, by id (#4040). */
   unknownCites: ReadonlySet<string>;
 }
@@ -1810,6 +1816,8 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi> {
   refreshLiveTranscripts(
     documentIds: readonly string[],
   ): Promise<readonly string[] | undefined> | undefined;
+  /** A Transcript Document's text key as it stands now (#4392). */
+  transcriptKeyNow?(documentId: string): string | null;
   /** The search Answers use, without reranking, over these Documents. */
   search(
     query: string,
@@ -5188,40 +5196,14 @@ export function createAgentAccess(
    * and handles that aren't known.
    */
   const citeLines = (
-    changed: readonly { n: number; documents: readonly string[] }[],
+    changed: readonly ({ n: number } & ChangedCite)[],
     unknown: readonly number[],
-  ): string[] => {
-    const docs = [...new Set(changed.flatMap((each) => each.documents))];
-    return [
-      ...(changed.length > 0
-        ? [
-            t(
-              changed.length === 1 ? "agents.check.changedCites.one" : "agents.check.changedCites",
-              {
-                sentences: unitsOf(
-                  changed.map((each) => String(each.n)),
-                  deps.language(),
-                ),
-                documents:
-                  docs.length > 0
-                    ? namesSaid(docs)
-                    : t("agents.check.changedCites.fallbackDocument"),
-              },
-            ),
-          ]
-        : []),
-      ...(unknown.length > 0
-        ? [
-            t(
-              unknown.length === 1 ? "agents.check.unknownCites.one" : "agents.check.unknownCites",
-              {
-                sentences: unitsOf(unknown.map(String), deps.language()),
-              },
-            ),
-          ]
-        : []),
-    ];
-  };
+  ) =>
+    reportCiteLines(changed, unknown, {
+      t,
+      units: (items) => unitsOf(items, deps.language()),
+      names: namesSaid,
+    });
 
   /** What a part of a plan says to a call whose `cited` is not the plan's (#3970). */
   const handlesSaid = (cited: boolean) =>
@@ -6868,8 +6850,8 @@ export function createAgentAccess(
       ]),
       ...citeLines(
         entries.flatMap((each) => {
-          const documents = redo.changedCites.get(each.id);
-          return documents ? [{ n: each.n, documents }] : [];
+          const cite = redo.changedCites.get(each.id);
+          return cite ? [{ n: each.n, ...cite }] : [];
         }),
         entries.flatMap((each) => (redo.unknownCites.has(each.id) ? [each.n] : [])),
       ),
@@ -6886,7 +6868,7 @@ export function createAgentAccess(
     unconfirmed: readonly number[],
     workings: readonly { n: number; problem: string }[],
     cites: {
-      changed: readonly { n: number; documents: readonly string[] }[];
+      changed: readonly ({ n: number } & ChangedCite)[];
       unknown: readonly number[];
     },
   ): Redo => {
@@ -6900,10 +6882,10 @@ export function createAgentAccess(
       const id = byNumber?.get(n);
       if (id !== undefined) why.set(id, "unconfirmed");
     }
-    const changedCites = new Map<string, readonly string[]>();
-    for (const { n, documents } of cites.changed) {
+    const changedCites = new Map<string, ChangedCite>();
+    for (const { n, ...cite } of cites.changed) {
       const id = byNumber?.get(n);
-      if (id !== undefined) changedCites.set(id, documents);
+      if (id !== undefined) changedCites.set(id, cite);
     }
     const unknownCites = new Set(
       cites.unknown.flatMap((n) => {
@@ -7649,7 +7631,7 @@ export function createAgentAccess(
       runKey,
       deps.checkRuns.direct.get(directKey(pairing.id, mind.id))?.again?.apart,
     );
-    if (!found.ok) throw notJudged(found.reason, mind);
+    if (!found.ok) throw notJudged(found.reason, mind, pairing);
     workOut.checks(pairing.id, mind.id);
     const {
       task,
@@ -7841,7 +7823,7 @@ export function createAgentAccess(
           ns,
           libraryVersionOf(pairing, scopeMindId),
         );
-        if (!markedLong.ok) throw notJudged(markedLong.reason, mind);
+        if (!markedLong.ok) throw notJudged(markedLong.reason, mind, pairing);
         if (doneInAgain) {
           for (const each of batch) doneInAgain.ids.add(sentenceIdOf(each));
         }
@@ -9227,32 +9209,33 @@ export function createAgentAccess(
     return run;
   };
 
-  /** Nothing to check a Note against: deleted/walled chosen Documents, empty Folder, or none at all. */
-  const noDocuments = (mind: Mind) => {
-    const omitted = omittedChosenNotices(deps.chosenScopeOmitted?.(mind.id), t, true);
-    return new AgentRefusedError(
-      "invalid",
-      omitted.length > 0
-        ? omitted.join(" ")
-        : t(
-            mind.folderId === null
-              ? "agents.check.noDocuments.unfiled"
-              : "agents.check.noDocuments",
-          ),
+  const noDocuments = (mind: Mind, pairing: AdmittedPairing) =>
+    noDocumentsRefusal(
+      mind,
+      { t, names: namesSaid },
+      {
+        omitted: deps.chosenScopeOmitted?.(mind.id),
+        documentsLaidOut: (grant?.kind === "conversation" && grant.documentsLaidOut) || null,
+        liveDocuments: deps.liveDocuments,
+        reach: () => checkReach(deps.reachOf(pairing.id)),
+      },
     );
-  };
   /** The Documents are there, only not read yet (#3906): the agent may try again in a while. */
   const stillReading = () => new AgentRefusedError("invalid", t("agents.check.reading"));
 
   /** Why a Check of `mind` sent nothing, in plain words. */
-  const notAsked = (reason: NotAskedReason, mind: Mind): AgentRefusedError => {
+  const notAsked = (
+    reason: NotAskedReason,
+    mind: Mind,
+    pairing: AdmittedPairing,
+  ): AgentRefusedError => {
     switch (reason) {
       case "local-mode":
         return new AgentRefusedError("local-mode", t("agents.problem.local-mode"));
       case "beyond-reach":
         return new AgentRefusedError("outside-scope", t("agents.check.beyondReach"));
       case "no-documents":
-        return noDocuments(mind);
+        return noDocuments(mind, pairing);
       case "consent-needed":
         return new AgentRefusedError("chat-not-ready", t("agents.check.consent"));
       case "not-ready":
@@ -9308,12 +9291,16 @@ export function createAgentAccess(
     return ownNote(pairing, mindId);
   };
 
-  const notJudged = (reason: NotJudgedReason, mind: Mind): AgentRefusedError => {
+  const notJudged = (
+    reason: NotJudgedReason,
+    mind: Mind,
+    pairing: AdmittedPairing,
+  ): AgentRefusedError => {
     switch (reason) {
       case "beyond-reach":
         return new AgentRefusedError("outside-scope", t("agents.check.beyondReach"));
       case "no-documents":
-        return noDocuments(mind);
+        return noDocuments(mind, pairing);
       case "reading":
         return stillReading();
       case "changed":
@@ -14254,10 +14241,10 @@ export function createAgentAccess(
         const outcome = await within(run, deps.checkWaitMs ?? CHECK_WAIT_MS);
         // Its end is told once: the call after starts a Check of what changed since.
         if (outcome && running.get(mind.id) === run) running.delete(mind.id);
-        if (outcome && !outcome.asked) throw notAsked(outcome.reason, mind);
+        if (outcome && !outcome.asked) throw notAsked(outcome.reason, mind, pairing);
         const result = outcome?.result ?? null;
-        if (result?.kind === "not-ready") throw notAsked("not-ready", mind);
-        if (result?.kind === "local-mode") throw notAsked("local-mode", mind);
+        if (result?.kind === "not-ready") throw notAsked("not-ready", mind, pairing);
+        if (result?.kind === "local-mode") throw notAsked("local-mode", mind, pairing);
         if (result?.kind === "failed") {
           throw new AgentRefusedError(
             "failed",
@@ -14265,7 +14252,7 @@ export function createAgentAccess(
           );
         }
         if (result?.kind === "no-documents") {
-          throw result.unsearchable === "reading" ? stillReading() : noDocuments(mind);
+          throw result.unsearchable === "reading" ? stillReading() : noDocuments(mind, pairing);
         }
         const stopped =
           result?.kind === "cancelled"
@@ -14442,13 +14429,13 @@ export function createAgentAccess(
               activeDelivery = found;
             }
             if (activeDelivery.stale) {
-              throw notJudged("changed", mind);
+              throw notJudged("changed", mind, pairing);
             }
             if (activeDelivery.sheetsKey !== "" && sheetsNow) {
-              if (!sheetsNow.ok) throw notJudged(sheetsNow.reason, mind);
+              if (!sheetsNow.ok) throw notJudged(sheetsNow.reason, mind, pairing);
               if (JSON.stringify(sheetsNow.value.sheets) !== activeDelivery.sheetsKey) {
                 activeDelivery.stale = true;
-                throw notJudged("changed", mind);
+                throw notJudged("changed", mind, pairing);
               }
             }
             const deliveryPlan = planOfDelivery(activeDelivery);
@@ -14643,7 +14630,7 @@ export function createAgentAccess(
                 : undefined,
             );
             notStopped(hears);
-            if (!drawn.ok) throw notJudged(drawn.reason, mind);
+            if (!drawn.ok) throw notJudged(drawn.reason, mind, pairing);
             if (!silentPreload) workOut.checks(pairing.id, mind.id);
             const { task, sentences, passages } = drawn.value;
             if (drawn.value.waits) {
@@ -14856,7 +14843,7 @@ export function createAgentAccess(
               },
             });
           }
-          if (grant?.kind === "conversation" && !share) throw notJudged("changed", mind);
+          if (grant?.kind === "conversation" && !share) throw notJudged("changed", mind, pairing);
           if (!Array.isArray(input?.results) || input.results.length > MAX_REPORTED_SENTENCES) {
             throw new AgentRefusedError(
               "invalid",
@@ -14890,24 +14877,34 @@ export function createAgentAccess(
           const worked = new Set<string>();
           const workings: { n: number; problem: string }[] = [];
           const resolvedCites = new Map<string, ReportCiteOutcome>();
+          const moved = createMovedFiles(
+            (grant?.kind === "conversation" && grant.layOutAgain) || null,
+            {
+              live: (id) => deps.liveDocuments().some((each) => each.id === id),
+              reached: () => checkReach(deps.reachOf(pairing.id)),
+            },
+          );
           const resolveFileQuote =
             grant?.kind === "conversation" && grant.lookupFile
-              ? createReportFileQuoteResolver({
-                  lookupFile: grant.lookupFile,
-                  liveById,
-                  usableInScope: (id) => usable(inScope, id),
-                  notCited: deps.notCited,
-                  pageTexts: deps.pageTexts,
-                  passagesCovering: deps.passagesCovering,
-                  passagesOf: (id) => deps.passagesBetween(id, 0, Number.MAX_SAFE_INTEGER),
-                  citeQuote: (passageId, quote) => deps.citing.citeQuote(passageId, quote),
-                  ...(deps.citing.citeUnit && {
-                    citeUnit: (passageId, quote, page, at) =>
-                      deps.citing.citeUnit?.(passageId, quote, page, at) ?? null,
+              ? moved.track(
+                  createReportFileQuoteResolver({
+                    lookupFile: grant.lookupFile,
+                    liveById,
+                    usableInScope: (id) => usable(inScope, id),
+                    notCited: deps.notCited,
+                    pageTexts: deps.pageTexts,
+                    passagesCovering: deps.passagesCovering,
+                    passagesOf: (id) => deps.passagesBetween(id, 0, Number.MAX_SAFE_INTEGER),
+                    citeQuote: (passageId, quote) => deps.citing.citeQuote(passageId, quote),
+                    ...(deps.citing.citeUnit && {
+                      citeUnit: (passageId, quote, page, at) =>
+                        deps.citing.citeUnit?.(passageId, quote, page, at) ?? null,
+                    }),
+                    outcomes: resolvedCites,
+                    ...(liveRefreshed && { liveRefreshed }),
+                    ...(deps.transcriptKeyNow && { transcriptKeyNow: deps.transcriptKeyNow }),
                   }),
-                  outcomes: resolvedCites,
-                  ...(liveRefreshed && { liveRefreshed }),
-                })
+                )
               : null;
           const resolveReportCite = (given: ReportCiteInput): ReportCiteOutcome => {
             const fileQuote = resolveFileQuote
@@ -14995,6 +14992,7 @@ export function createAgentAccess(
             }
             if (classified.changedDocs.length > 0) {
               changedDocsByN.set(each.n, [...classified.changedDocs]);
+              moved.sentence(each.n, outcomes);
             }
             return [
               {
@@ -15034,7 +15032,7 @@ export function createAgentAccess(
             : sheetDelivery.forTask(connection, task, pairing.id);
           if (pendingSheets?.stale) {
             if (share) releaseTask(mind.id, task, share);
-            throw notJudged("changed", mind);
+            throw notJudged("changed", mind, pairing);
           }
           if (!landsNone && !pendingSheets && sheetDelivery.isWorkbookTask(task)) {
             const blocked: AgentReported = {
@@ -15059,8 +15057,8 @@ export function createAgentAccess(
               libraryVersionOf(pairing, scopeMindId),
               allDocumentsOfGrant(grant),
             );
-            if (!live.ok) throw notJudged(live.reason, mind);
-            if (live.value.sheets.length > 0) throw notJudged("changed", mind);
+            if (!live.ok) throw notJudged(live.reason, mind, pairing);
+            if (live.value.sheets.length > 0) throw notJudged("changed", mind, pairing);
           }
           if (pendingSheets && pendingSheets.mindId !== mind.id) {
             throw new AgentRefusedError("invalid", t("agents.check.sheetsTaskMismatch", { task }));
@@ -15187,7 +15185,7 @@ export function createAgentAccess(
             if (share && (landed.reason === "changed" || landed.reason === "unknown-task")) {
               releaseTask(mind.id, task, share);
             }
-            throw notJudged(landed.reason, mind);
+            throw notJudged(landed.reason, mind, pairing);
           }
           if (share) shareChanged("landed");
           deps.askedChecks.clearReportRefusals(pairing.id, targetId, reportRunKey);
@@ -15359,8 +15357,9 @@ export function createAgentAccess(
               ...(!ended ? quotedHeld([{ n, text }]) : []),
             ];
           });
+          await moved.layOut();
           const changedOf = (ns: readonly number[]) =>
-            ns.map((n) => ({ n, documents: changedDocsByN.get(n) ?? [] }));
+            ns.map((n) => ({ n, ...moved.changed(n, changedDocsByN.get(n) ?? []) }));
           // A page handed with this report says itself which sentences to report again (#3948).
           const linesOf = (sayAgain: boolean): string[] => [
             ...evidenceLines,
@@ -15724,7 +15723,8 @@ export function createAgentAccess(
             throw new Error("A report's result never carries the rules alone.");
           }
           const drawProblem =
-            drawError ?? (more !== null && !more.ok ? notJudged(more.reason, mind).message : null);
+            drawError ??
+            (more !== null && !more.ok ? notJudged(more.reason, mind, pairing).message : null);
           const next = more?.ok && more.value.sentences.length > 0 ? more.value : null;
           const drawnWaits = more?.ok === true && more.value.waits === true;
           if (

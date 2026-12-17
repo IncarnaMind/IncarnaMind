@@ -272,3 +272,71 @@ describe("two layouts of one conversation at once (#4392)", () => {
     expect([...files.keys()].some((path) => path.endsWith("Alpha/Kept.txt"))).toBe(true);
   });
 });
+
+// Sharing that ends after the layout asked its reach but before it writes is not reached through
+// the core's interface: no change can be made between the two from outside, so this drives the
+// module.
+describe("sharing that ends between the plan and the write (#4392)", () => {
+  // protects=a Document taken away after the layout planned its copy and before it wrote it is never written: the layout asks the reach again and plans with it (#4392); fails_when=the copy is written with its text and stays readable until the reach watcher passes
+  it("plans again and never writes the Document taken away", async () => {
+    const base = await createTempDataFolder();
+    const root = join(base, "conversations");
+    const real = createConversationFilesStore({
+      folderOf: async (key) => {
+        const dir = join(root, key);
+        await mkdir(dir, { recursive: true });
+        return dir;
+      },
+      conversationsRoot: () => root,
+      stateFile: join(base, "state.json"),
+    });
+    const written: string[] = [];
+    const store: ConversationFilesAdapter = {
+      ...real,
+      sync: (key, items, ...rest) => {
+        written.push(...items.map((item) => item.relPath));
+        return real.sync(key, items, ...rest);
+      },
+    };
+    const doc = (id: string, name: string): ConversationFileSourceDoc => ({
+      id,
+      name,
+      kind: "pdf",
+      folderId: "f1",
+      contentHash: `hash-${id}`,
+      updatedAt: "2026-12-16T00:00:00.000Z",
+      status: "ready",
+      fileStatus: "available",
+      failureReason: null,
+    });
+    const docs = [doc("doc-gone", "Unshared"), doc("doc-kept", "Kept")];
+    let asked = 0;
+    const sync = createConversationFilesSync({
+      store,
+      reach: () => {
+        asked += 1;
+        return {
+          nothingShared: false,
+          documentIds: new Set(asked === 1 ? ["doc-gone", "doc-kept"] : ["doc-kept"]),
+          mindIds: new Set<string>(),
+          notSharedCount: 0,
+        };
+      },
+      folders: () => [{ id: "f1", name: "Alpha", parentId: null }],
+      documents: () => docs,
+      minds: () => [],
+      readUnits: (id) => [
+        { page: 1, kind: "page", text: `${id} text qd0v8q`, label: null, anchors: null },
+      ],
+      readNoteText: () => "",
+    });
+
+    await sync.prepare("c1", "p1", "m1");
+    const files = await filesUnder(root, root);
+    expect(written.filter((path) => path.includes("Unshared"))).toEqual([]);
+    expect(
+      [...files].filter(([path, text]) => path.includes("Unshared") || text.includes("doc-gone")),
+    ).toEqual([]);
+    expect([...files.keys()].some((path) => path.endsWith("Alpha/Kept.txt"))).toBe(true);
+  });
+});

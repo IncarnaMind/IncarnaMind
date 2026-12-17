@@ -191,6 +191,20 @@ export function formatLiveMeetingCues(
   return formatUnits(transcriptUnits({ cues: [...cues], gaps: [] }), speakers);
 }
 
+const LIVE_KEY = "live-transcript:";
+
+/** A Transcript's text as one key, the same for its live lines and its Document's text. */
+export function transcriptTextKey(text: string): string {
+  return `${text.length}:${targetHash(text)}`;
+}
+
+/** The text key of a Transcript laid out from a live Meeting's lines; null for any other file. */
+export function readTranscriptKey(contentKey: string): string | null {
+  if (!contentKey.startsWith(LIVE_KEY)) return null;
+  const [, , ...key] = contentKey.split(":");
+  return key.length === 2 ? key.join(":") : null;
+}
+
 /**
  * Collects live confirmed-cue snapshots for every recording/paused Meeting, and for any stopped
  * Meeting whose Document is still queued/extracting so files do not regress to "Not ready yet"
@@ -233,8 +247,8 @@ export function snapshotLiveMeetingTranscripts(deps: {
         }
       : null;
     const contentKey = hasWords
-      ? `live-transcript:${cues.length}:${text.length}:${targetHash(text)}`
-      : "live-transcript:empty";
+      ? `${LIVE_KEY}${cues.length}:${transcriptTextKey(text)}`
+      : `${LIVE_KEY}empty`;
     out.push({
       meetingId: meeting.id,
       mindId: meeting.mindId,
