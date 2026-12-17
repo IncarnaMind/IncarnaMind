@@ -1,7 +1,7 @@
 import { joinUnits, numbersIn } from "../../shared/locations";
 import { cleanQuote } from "../../shared/quotedSpans";
 import { lostLigatures, type MatchOptions, type TextRange } from "../../shared/quoteMatch";
-import { findQuoteInWindows, runSteps } from "../../shared/quoteWindows";
+import { findQuoteInWindows, foundOnce, runSteps } from "../../shared/quoteWindows";
 import { sameRun } from "../../shared/units";
 import { withoutCellLabels } from "../answers/wideRows";
 import { findFilledQuoteInWindows } from "../answers/workedCells";
@@ -166,12 +166,16 @@ export function* findQuoteOnceInWindows(
   const unlabelled = withoutCellLabels(cleaned, units);
   if (unlabelled !== cleaned && unlabelled !== "") {
     const found = yield* findQuoteInWindows(text, unlabelled, matchOpts);
-    if (found) return { quote: unlabelled, ranges: found };
+    // Without its labels the quote names no column: found in a second place, it may be another row's.
+    if (found)
+      return (yield* foundOnce(text, unlabelled, found, options))
+        ? { quote: unlabelled, ranges: found }
+        : null;
   }
   return yield* findFilledQuoteInWindows(
     text,
     units,
-    [cleaned, unlabelled],
+    [{ quote: cleaned }, { quote: unlabelled, once: true }],
     options,
     rejectedStarts,
   );

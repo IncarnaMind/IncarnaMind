@@ -22,13 +22,23 @@ export function wideRowLabels(unit: UnitText): string[] | null {
   return (unit.text.split("\n")[0] ?? "").split("\t").map(asMark);
 }
 
-/** Cells of a wide row, from its cell `first` on, each after its column's label; blank ones left out. */
-function labelled(cells: readonly string[], labels: readonly string[], first: number) {
+/**
+ * Cells of a wide row, from its cell `first` on, each after its column's label; blank ones left
+ * out. A first or last cell the part `cut` inside keeps its piece, "…" where the cell goes on.
+ */
+function labelled(
+  cells: readonly string[],
+  labels: readonly string[],
+  first: number,
+  cut = { start: false, end: false },
+) {
   return cells.flatMap((cell, index) => {
     if (cell.trim() === "") return [];
+    const opens = cut.start && index === 0 ? "…" : "";
+    const ends = cut.end && index === cells.length - 1 ? "…" : "";
+    const value = `${opens}${cell.trim()}${ends}`;
     const name = labels[first + index] ?? "";
-    const said = name === "" ? cell.trim() : `[${name}] ${cell.trim()}`;
-    return [{ column: first + index, said }];
+    return [{ column: first + index, said: name === "" ? value : `[${name}] ${value}` }];
   });
 }
 
@@ -113,8 +123,9 @@ const PREFIX = /^(…?)((?:\[[^\]\n]*\] +)*)/;
 
 /**
  * `shown`, a part of a sheet's Passage `text` from `start` on as an agent reads it, with each of
- * its wide rows given out labelled; a cell the part cuts short is left out, as its figure would
- * read wrong. Then each row the file sets aside or keeps out of view is marked (`withSheetRowMarks`).
+ * its wide rows given out labelled; a cell the part cuts keeps its piece, "…" where it goes on, so
+ * a figure cut short doesn't read as whole and a cell longer than a Passage is read in pieces.
+ * Then each row the file sets aside or keeps out of view is marked (`withSheetRowMarks`).
  * Before all that, its blank formula cells are filled (`workedValuesIn`).
  */
 export function sheetRowsGivenOut(
@@ -149,25 +160,32 @@ function labelledAndMarked(
   const focusAt = focus === undefined ? -1 : place + focus;
   const focusLine = focusAt < 0 ? -1 : laid.slice(0, focusAt).split("\n").length - 1;
   const textEnd = place + text.length;
+  /** Whether the part ends inside the last of `cells`, a line's from its cell `first` on. */
+  const endsInCell = (cells: readonly string[], first: number, start: boolean, lineAt: number) => {
+    if (!cutAtEnd) return !/^[\t\n]?$/.test(laid[textEnd] ?? "");
+    // Cut short where it is shown, the part's end is known only by its last cell's text.
+    const lineEnd = laid.indexOf("\n", lineAt);
+    const whole = laid.slice(lineAt, lineEnd < 0 ? undefined : lineEnd).split("\t");
+    const cell = whole[first + cells.length - 1] ?? "";
+    const piece = (cells.at(-1) ?? "").replace(/^(?:\[[^\]\n]*\] +)+/, "");
+    return start && cells.length === 1 ? !cell.endsWith(piece) : piece !== cell;
+  };
   const lines = shownLines.map((line, index) => {
     const wideLine = wide.get(firstLine + index);
     if (!wideLine) return line;
     if (wideLine.part === "header") return DROPPED;
     const [prefix = "", ellipsis = "", marks = ""] = PREFIX.exec(line) ?? [];
-    let cells = line.slice(prefix.length).replace(/…$/, "").split("\t");
+    const cells = line.slice(prefix.length).replace(/…$/, "").split("\t");
     let first = 0;
+    let start = false;
     if (index === 0 && place + at > wideLine.at) {
       const before = laid.slice(wideLine.at, place + at);
       first = before.split("\t").length - 1;
-      if (!before.endsWith("\t")) {
-        cells = cells.slice(1);
-        first++;
-      }
+      start = !before.endsWith("\t");
     }
     const last = index === shownLines.length - 1;
-    const cutShort = cutAtEnd || !/^[\t\n]?$/.test(laid[textEnd] ?? "");
-    if (last && cutShort) cells = cells.slice(0, -1);
-    const given = labelled(cells, wideRowLabels(wideLine.unit) ?? [], first);
+    const end = last && endsInCell(cells, first, start, wideLine.at);
+    const given = labelled(cells, wideRowLabels(wideLine.unit) ?? [], first, { start, end });
     const focusColumn =
       firstLine + index === focusLine
         ? laid.slice(wideLine.at, focusAt).split("\t").length - 1
@@ -176,7 +194,7 @@ function labelledAndMarked(
       ? around(given, line.length, focusColumn)
       : { from: 0, to: given.length };
     const opens = ellipsis !== "" || from > 0 ? "…" : "";
-    const ends = (last && cutAtEnd) || to < given.length ? "…" : "";
+    const ends = (last && cutAtEnd && !end) || to < given.length ? "…" : "";
     const said = given.slice(from, to).map((cell) => cell.said);
     return `${opens}${marks}${said.join(" ")}${ends}`;
   });

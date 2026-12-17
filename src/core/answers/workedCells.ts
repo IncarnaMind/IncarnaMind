@@ -9,7 +9,7 @@
 import { joinUnits, numbersIn } from "../../shared/locations";
 import { findQuote, type MatchOptions, type TextRange } from "../../shared/quoteMatch";
 import type { Steps } from "../../shared/quoteWindowScan";
-import { findQuoteInWindows } from "../../shared/quoteWindows";
+import { findQuoteInWindows, foundOnce } from "../../shared/quoteWindows";
 import { parseCellRef, type UnitText } from "../../shared/units";
 import { laidOut } from "../documents/passages";
 
@@ -309,12 +309,13 @@ export function quoteWithoutWorkedValues(
 /**
  * The first of `readings` found in `text`, the text of `units` joined, with their blank formula
  * cells filled, a window at a time (`findQuoteInWindows`), and read back as `text` holds it; a
- * place in `rejectedStarts`, of `text`, is passed over.
+ * place in `rejectedStarts`, of `text`, is passed over, and a reading found `once` is refused
+ * when it is in a second place too.
  */
 export function* findFilledQuoteInWindows(
   text: string,
   units: readonly UnitText[],
-  readings: readonly string[],
+  readings: readonly { quote: string; once?: boolean }[],
   options: Pick<MatchOptions, "lostLigatures" | "numbers">,
   rejectedStarts: readonly number[],
 ): Steps<{ quote: string; ranges: TextRange[] } | null> {
@@ -327,11 +328,16 @@ export function* findFilledQuoteInWindows(
         !rejectedStarts.includes(filled.stored(ranges[0]?.start ?? -1)),
     }),
   };
-  for (const reading of new Set(readings)) {
-    if (reading === "") continue;
-    const found = yield* findQuoteInWindows(filled.text, reading, opts);
+  const tried = new Set<string>();
+  for (const { quote, once } of readings) {
+    if (quote === "" || tried.has(quote)) continue;
+    tried.add(quote);
+    const found = yield* findQuoteInWindows(filled.text, quote, opts);
     const stored = found && storedReading(filled, text, found);
-    if (stored) return stored;
+    if (!stored) continue;
+    // A reading that names no column, found in a second place, may be another row's.
+    if (once && !(yield* foundOnce(filled.text, quote, found, options))) return null;
+    return stored;
   }
   return null;
 }

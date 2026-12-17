@@ -262,7 +262,7 @@ export async function readWorkbook(
     const partlyStruck = new Map<number, number[]>();
     const struckColumns = new Map<number, number[]>();
     const stream = watchedChunks(zip.textChunks(part, MAX_STREAMED_BYTES));
-    let stopped = false;
+    let ended: "whole" | "cut" | "broken" = "whole";
     try {
       for await (const element of streamElements(
         stream.chunks,
@@ -293,7 +293,7 @@ export async function readWorkbook(
             sheetsNotRead.push(name);
           else rowsCut.push({ sheet: name, from: rowNumber });
           truncated = true;
-          stopped = true;
+          ended = "cut";
           break;
         }
         rowsLeft--;
@@ -337,9 +337,10 @@ export async function readWorkbook(
       }
     } catch (error) {
       if (!brokenPart(error)) throw error;
+      ended = "broken";
     }
     // A damaged sheet keeps the rows read before the damage, so a Citation of them still holds.
-    if (!stopped && !stream.whole()) damagedSheets.push(name);
+    if (ended === "broken" || (ended === "whole" && !stream.whole())) damagedSheets.push(name);
     setAsideRows(sheet, {
       hidden: hiddenRows,
       partlyStruck,
@@ -622,9 +623,8 @@ export async function extractXlsx(
   if (noSheetRead(workbook))
     throw new ExtractionError("unreadable", "No sheet of the workbook could be read whole.");
   const units = gridUnits(workbook.sheets, true, 1, workbook.facts);
-  await putWorkedValues(units, readHidden ? [] : workbook.hiddenSheets, () =>
-    readWorkbook(bytes, limits, undefined, true),
-  );
+  const hidden = readHidden ? [] : workbook.hiddenSheets;
+  await putWorkedValues(units, hidden, () => readWorkbook(bytes, limits, undefined, true));
   return { units, workbook };
 }
 
