@@ -14,6 +14,7 @@ import {
   mindNode,
   openExample,
   openPrivacySettings,
+  releaseReading,
   pointAndClick,
   removeDataFolder,
   setWindowSize,
@@ -407,5 +408,256 @@ test("probe #4292 on main: what the screen shows", async ({}, testInfo) => {
     await writeFile(testInfo.outputPath("seen.json"), JSON.stringify(seen, null, 2));
     await rm(sources, { recursive: true, force: true });
     await removeDataFolder(bin);
+  }
+});
+
+const LINES = `[role="status"], [data-testid$="-problem"], [data-testid*="no-ai"], [data-testid*="scope-outside"], [data-testid="error-notice"], [data-testid="copied-line"], [data-testid*="cant-read"], [data-testid="example-line"], [data-testid*="scope-chip"], [data-testid="checks-problem"], [data-testid="note-foot-ask"], [data-testid*="own-ai"], [data-testid*="check-line"], [data-testid="note-ask-input"]`;
+
+async function launchProbe(
+  testInfo: { outputPath: (name: string) => string },
+  holdReading = false,
+) {
+  const bin = await realpath(await createDataFolder());
+  const modeFile = join(bin, "mode");
+  await writeFile(
+    join(bin, "claude"),
+    `#!/bin/sh\nexec "${process.execPath}" "${join(__dirname, "fixtures", "fakeClaudeCode.mjs")}" "$@"\n`,
+  );
+  await chmod(join(bin, "claude"), 0o755);
+  await writeFile(modeFile, "check");
+  const launched = await launchApp(dataDir, {
+    ownAi: join(bin, "claude"),
+    holdReading,
+    extraEnv: { INCARNAMIND_TEST_OWN_AI_MODE_FILE: modeFile },
+  });
+  app = launched.app;
+  const window = launched.window;
+  await setWindowSize(launched.app, window, 900, 760);
+  await acceptPlainTextKeys(window);
+  const seen: Record<string, unknown> = {};
+  const save = () => writeFile(testInfo.outputPath("seen.json"), JSON.stringify(seen, null, 2));
+  const step = async (name: string, body: () => Promise<unknown>) => {
+    try {
+      seen[name] = await body();
+    } catch (error) {
+      seen[name] = `STEP FAILED: ${String(error).slice(0, 300)}`;
+    }
+    await save();
+  };
+  const shot = (name: string) =>
+    window.screenshot({ path: testInfo.outputPath(`${name}.png`), animations: "disabled" });
+  const lines = () =>
+    window.evaluate(
+      (selector) =>
+        [...document.querySelectorAll(selector)]
+          .filter((el) => (el as HTMLElement).offsetParent !== null)
+          .map(
+            (el) =>
+              `${el.getAttribute("data-testid") ?? el.getAttribute("role")}: ${(el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 200)}`,
+          )
+          .filter((line) => !line.endsWith(": ")),
+      LINES,
+    );
+  const pairing = await window.evaluate(async () => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const after = await bridge.setOwnAiProgram("claude-code", true);
+    return after.pairings.find((each) => each.client === "claude-code")?.id ?? "";
+  });
+  return { window, bin, step, shot, lines, pairing, seen, save };
+}
+
+test("probe #4292 on main: paused AI, example Note, Privacy page, program missing", async ({}, testInfo) => {
+  test.setTimeout(400_000);
+  const p = await launchProbe(testInfo);
+  const { window, step, shot, lines } = p;
+  let revokedAt: string | null = null;
+  const bridgeCall = (name: "local" | "unlocal" | "revoke") =>
+    window.evaluate(
+      async ({ name, pairing }) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        if (name === "local") await bridge.setLocalOnly(true);
+        else if (name === "unlocal") await bridge.setLocalOnly(false);
+        else return bridge.revokeConsent("hosted-agents", `agent:${pairing}`);
+        return null;
+      },
+      { name, pairing: p.pairing },
+    );
+  try {
+    await step("example, AI ready", async () => {
+      await openExample(window);
+      await window.waitForTimeout(1500);
+      await shot("ex-ready-900");
+      return lines();
+    });
+    await step("example, local mode", async () => {
+      await bridgeCall("local");
+      await window.waitForTimeout(1500);
+      await shot("ex-local-900");
+      return lines();
+    });
+    await bridgeCall("unlocal");
+    await step("example, agreement taken back", async () => {
+      revokedAt = await bridgeCall("revoke");
+      await window.waitForTimeout(1500);
+      await shot("ex-revoked-900");
+      return lines();
+    });
+    await step("Privacy page, agreement taken back", async () => {
+      await openPrivacySettings(window);
+      await window.waitForTimeout(1000);
+      await shot("privacy-revoked-900");
+      const rows = await window.evaluate(() =>
+        [...document.querySelectorAll('[data-testid="data-service"]')].map((el) =>
+          (el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 400),
+        ),
+      );
+      await window.keyboard.press("Escape");
+      return rows;
+    });
+    await step("example, program missing", async () => {
+      if (revokedAt)
+        await window.evaluate(
+          async ({ pairing, at }) =>
+            (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.restoreConsent(
+              "hosted-agents",
+              `agent:${pairing}`,
+              at,
+            ),
+          { pairing: p.pairing, at: revokedAt },
+        );
+      await rm(join(p.bin, "claude"), { force: true });
+      await window.evaluate(async () =>
+        (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.getAgents(),
+      );
+      await openExample(window);
+      await window.waitForTimeout(2500);
+      await shot("ex-missing-900");
+      const shown = await lines();
+      const action = window.locator('[data-testid="example-line"] ~ * button, [data-testid*="no-ai"] button').first();
+      let opened = "";
+      if ((await action.count()) > 0) {
+        await action.click();
+        await window.waitForTimeout(1000);
+        opened =
+          (await window.getByTestId("settings-page-title").first().textContent().catch(() => "")) ?? "";
+        await shot("missing-settings-900");
+      }
+      return { shown, opened };
+    });
+  } finally {
+    await p.save();
+    await removeDataFolder(p.bin);
+  }
+});
+
+test("probe #4292 on main: unfiled Note with a narrow AI, a Note inside a wall, a Document not read yet", async ({}, testInfo) => {
+  test.setTimeout(400_000);
+  const sources = await mkdtemp(join(tmpdir(), "incarnamind-4292-probe3-"));
+  const p = await launchProbe(testInfo, true);
+  const { window, step, shot, lines } = p;
+  const pane = () => window.locator('[data-testid="tab-group"][data-focused]');
+  try {
+    const files = ["Harbour", "Desert", "Unread"].map((name) => join(sources, `${name}.txt`));
+    for (const [i, path] of files.entries()) {
+      await writeFile(path, ["The ferry leaves late.\n", "The tower flashes red.\n", "Fares rose.\n"][i] ?? "");
+    }
+    const ids = await window.evaluate(async (paths) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const harbour = await bridge.createLibraryGroup({ name: "Harbour pack", description: "" });
+      const other = await bridge.createLibraryGroup({ name: "Other pack", description: "" });
+      await bridge.addDocuments([paths[0] ?? ""], { groupId: harbour.id });
+      await bridge.addDocuments([paths[1] ?? ""], { groupId: other.id });
+      await bridge.addDocuments([paths[2] ?? ""], { groupId: harbour.id });
+      const docs = await bridge.listDocuments();
+      return {
+        harbour: harbour.id,
+        other: other.id,
+        docs: docs.map((d) => ({ id: d.id, name: d.name })),
+      };
+    }, files);
+    const doc = (name: string) => ids.docs.find((each) => each.name === name)?.id ?? "";
+    const noteWith = async (title: string, folderId: string | null, scope: unknown) => {
+      const ydoc = new Y.Doc();
+      const text = new Y.XmlText();
+      text.insert(0, "The ferry leaves late most weeks.");
+      ydoc.getXmlFragment("blocks").push([mindNode("paragraph", { id: crypto.randomUUID() }, [text])]);
+      const update = Array.from(Y.encodeStateAsUpdate(ydoc));
+      const id = await window.evaluate(
+        async ({ title, folderId, scope, update }) => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          const mind = await bridge.createMind({ title, folderId, ...(scope ? { scope: scope as never } : {}) });
+          await bridge.applyMindUpdate(mind.id, new Uint8Array(update));
+          await bridge.closeMind(mind.id);
+          return mind.id;
+        },
+        { title, folderId, scope, update },
+      );
+      await openFromAllByKey(window, `mind:${id}`);
+      await window.waitForTimeout(1500);
+      return id;
+    };
+    await step("not read yet, chosen in scope", async () => {
+      await noteWith("Unread in scope", ids.harbour, {
+        folderIds: [],
+        tagIds: [],
+        documentIds: [doc("Harbour"), doc("Unread")],
+      });
+      await shot("unread-scope-900");
+      return { docs: ids.docs, lines: await lines() };
+    });
+    await releaseReading(app as ElectronApplication);
+    await window.waitForTimeout(3000);
+    for (const [label, reach] of [
+      ["Harbour only", [ids.harbour]],
+      ["Harbour and Not in a Folder", [ids.harbour, NOT_IN_A_FOLDER_ID]],
+    ] as const) {
+      await step(`B1 unfiled, AI given ${label}`, async () => {
+        await window.evaluate(
+          async ({ pairing, reach }) =>
+            (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateAgent(pairing, {
+              folderIds: [...reach],
+            }),
+          { pairing: p.pairing, reach },
+        );
+        await noteWith(`Unfiled ${label}`, null, null);
+        await shot(`b1-${label.replace(/\s+/g, "-")}-before-900`);
+        const before = await lines();
+        let pressed = "pressed";
+        await checkNote(window, pane()).catch((e: unknown) => {
+          pressed = `no Check: ${String(e).slice(0, 160)}`;
+        });
+        await window.waitForTimeout(5000);
+        await shot(`b1-${label.replace(/\s+/g, "-")}-after-900`);
+        return { before, pressed, after: await lines() };
+      });
+    }
+    await step("Note inside a wall, scope outside it", async () => {
+      await window.evaluate(
+        async ({ pairing, harbour }) => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          await bridge.updateAgent(pairing, { folderIds: [ALL_SHARED_ID] });
+          await bridge.updateLibraryGroup(harbour, { name: "Harbour pack", description: "", keepInside: true });
+        },
+        { pairing: p.pairing, harbour: ids.harbour },
+      );
+      await noteWith("Walled with outside scope", ids.harbour, {
+        folderIds: [ids.other],
+        tagIds: [],
+        documentIds: [],
+      });
+      await shot("wall-outside-900");
+      const before = await lines();
+      let pressed = "pressed";
+      await checkNote(window, pane()).catch((e: unknown) => {
+        pressed = `no Check: ${String(e).slice(0, 160)}`;
+      });
+      await window.waitForTimeout(5000);
+      await shot("wall-outside-after-900");
+      return { before, pressed, after: await lines() };
+    });
+  } finally {
+    await p.save();
+    await rm(sources, { recursive: true, force: true });
+    await removeDataFolder(p.bin);
   }
 });
