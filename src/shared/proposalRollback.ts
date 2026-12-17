@@ -45,7 +45,8 @@ export function createStagedRollback(
       if (!CONTAINER_ELEMENTS.has(element.nodeName)) return;
       const finalId = element.getAttribute(BLOCK_ID_ATTRIBUTE);
       if (typeof finalId === "string" && finalId !== "") ids.add(finalId);
-      if (element._item) itemKeys.add(shellItemKey(element._item.id.client, element._item.id.clock));
+      if (element._item)
+        itemKeys.add(shellItemKey(element._item.id.client, element._item.id.clock));
     },
     finish(resolvedRequests) {
       if (!doc) return;
