@@ -24,7 +24,8 @@ import { clockTime, parseClockTime } from "./clock";
 import { formatTime } from "./dates";
 import { type MessageKey, type MessageParams, translate } from "./i18n";
 import { parseLibraryFact, parseLibrarySource } from "./libraryFacts";
-import { findQuote, type MatchOptions, type TextRange } from "./quoteMatch";
+import type { MatchOptions, TextRange } from "./quoteMatch";
+import { quoteInText } from "./quoteWindows";
 import { partStartOf, shownSpeaker } from "./speakers";
 import {
   anchorsOf,
@@ -436,17 +437,14 @@ export function unitLocation(unit: UnitText): CitationLocation | null {
  * Where a quote is in the text of Units (see `joinUnits`), matched as the
  * Citation check matches it, number formatting normalised in sheets' rows,
  * and in slides when the quote isn't found as it is (see `numbersIn`; and
- * lost f-ligatures forgiven with `lostLigatures`, of their Document); null
- * if it isn't there.
+ * lost f-ligatures forgiven with `lostLigatures`; `near`: see `quoteInText`); null if not there.
  */
 export function quoteInUnits(
   units: readonly UnitText[],
   quote: string,
-  options: Pick<MatchOptions, "lostLigatures" | "unique"> = {},
+  options: Pick<MatchOptions, "lostLigatures" | "unique"> & { near?: TextRange } = {},
 ): TextRange[] | null {
-  const { text } = joinUnits(units);
-  if (!quote || text.trim() === "") return null;
-  return findQuote(text, quote, { ...options, numbers: numbersIn(units) });
+  return quoteInText(joinUnits(units).text, quote, { ...options, numbers: numbersIn(units) });
 }
 
 /**

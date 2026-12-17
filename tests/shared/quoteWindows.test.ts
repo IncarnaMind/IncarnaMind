@@ -25,8 +25,12 @@ function textWith(length: number, placed: readonly (readonly [number, string])[]
   return text;
 }
 
-const windowed = (text: string, quote: string, options: MatchOptions = {}) =>
-  runSteps(findQuoteInWindows(text, quote, options));
+const windowed = (
+  text: string,
+  quote: string,
+  options: MatchOptions = {},
+  near?: { start: number; end: number },
+) => runSteps(findQuoteInWindows(text, quote, options, near));
 
 /** Both searches, which must agree; what they found. */
 function both(text: string, quote: string, options: MatchOptions = {}) {
@@ -246,5 +250,84 @@ describe("a quote found a window at a time (#4392)", () => {
     for (const line of differ) console.log(`[quote-windows-differ] ${line}`);
     console.log(`[quote-windows] ${JSON.stringify({ searched, differ: differ.length })}`);
     expect(differ).toEqual([]);
+  });
+
+  // protects=a quote that must stand once is found a window at a time as findQuote finds it: its place, or none when it stands twice, an ellipsis's parts too (#4595); fails_when=a quote standing twice is taken at its first place
+  it("finds a quote that must stand once as findQuote does", () => {
+    const quote = "the river bank past the mill race";
+    const once = textWith(3 * QUOTE_WINDOW, [[2 * QUOTE_WINDOW + 3, quote]]);
+    expect(both(once, quote, { unique: true })?.[0]?.start).toBe(2 * QUOTE_WINDOW + 3);
+    const twice = textWith(3 * QUOTE_WINDOW, [
+      [QUOTE_WINDOW - 10, quote],
+      [2 * QUOTE_WINDOW + 3, quote],
+    ]);
+    expect(both(twice, quote, { unique: true })).toBeNull();
+    const first = "the north garden opened its gates in the spring";
+    const second = "and the south garden closed them in the winter";
+    for (const placed of [
+      [
+        [QUOTE_WINDOW - 20, first],
+        [3 * QUOTE_WINDOW + 7, second],
+      ],
+      [
+        [QUOTE_WINDOW - 20, first],
+        [2 * QUOTE_WINDOW, second],
+        [3 * QUOTE_WINDOW + 7, second],
+      ],
+      [
+        [QUOTE_WINDOW - 20, first],
+        [2 * QUOTE_WINDOW, first],
+        [3 * QUOTE_WINDOW + 7, second],
+      ],
+    ] as const) {
+      both(textWith(4 * QUOTE_WINDOW, placed), `${first} ... ${second}`, { unique: true });
+    }
+    const random = seeded(31);
+    for (const [shape, seed] of [
+      ["english", 6],
+      ["chinese", 7],
+      ["pdf", 8],
+      ["mixed", 9],
+    ] as const) {
+      const text = madeText(shape, 90_000, seed);
+      for (let n = 0; n < 40; n += 1) {
+        const options = { ...madeOptions(random), unique: true };
+        both(text, madeQuote(text, random), options);
+      }
+    }
+  });
+
+  // protects=a quote looked for near a place is found at a place the whole text holds, its first when that is there, and another place before it is passed over (#4595); fails_when=a window near the place finds what the whole text doesn't hold there
+  it("finds a quote near a place as the whole text holds it there", () => {
+    const quote = "the river bank past the mill race";
+    const text = textWith(4 * QUOTE_WINDOW, [
+      [5_000, quote],
+      [3 * QUOTE_WINDOW + 11, quote],
+    ]);
+    const near = { start: 3 * QUOTE_WINDOW - 2_000, end: 3 * QUOTE_WINDOW + 2_000 };
+    expect(windowed(text, quote, {}, near)?.[0]?.start).toBe(3 * QUOTE_WINDOW + 11);
+    expect(windowed(text, quote)?.[0]?.start).toBe(5_000);
+    expect(windowed(text, "the river bank past the mill pond", {}, near)).toBeNull();
+    const random = seeded(43);
+    let compared = 0;
+    for (const [shape, seed] of [
+      ["english", 12],
+      ["pdf", 13],
+      ["mixed", 14],
+    ] as const) {
+      const made = madeText(shape, 150_000, seed);
+      for (let n = 0; n < 60; n += 1) {
+        const options = madeOptions(random);
+        const quote = madeQuote(made, random, QUOTE_WINDOW * (1 + random.int(4)));
+        const whole = findQuote(made, quote, options);
+        const first = whole?.[0];
+        const last = whole?.at(-1);
+        if (!first || !last) continue;
+        const around = { start: first.start - 50, end: last.end + 50 };
+        expect(windowed(made, quote, options, around), quote).toEqual(whole);
+        compared += 1;
+      }
+    }
+    expect(compared).toBeGreaterThan(60);
   });
 });
