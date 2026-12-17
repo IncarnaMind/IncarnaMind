@@ -166,6 +166,8 @@ describe("check_this_note (#4036)", () => {
     const run = Promise.withResolvers<OwnAiNoteCheckEnd>();
     const check = {
       startedBy: "conversation" as const,
+      userJoined: false,
+      joinByUser: () => undefined,
       result: run.promise,
       progress: () => ({ done: 120, total: 500 }),
       watch: () => () => undefined,
@@ -219,6 +221,8 @@ describe("check_this_note (#4036)", () => {
     };
     const makeCheck = () => ({
       startedBy: "conversation" as const,
+      userJoined: false,
+      joinByUser: () => undefined,
       result: Promise.resolve(landed),
       progress: () => undefined,
       watch: () => () => undefined,

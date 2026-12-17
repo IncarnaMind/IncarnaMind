@@ -3623,7 +3623,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       });
       const onAbort = () => {
         unwatch();
-        if (check.startedBy === "conversation" || signal.reason === USER_STOP) check.stop();
+        if (!check.userJoined || signal.reason === USER_STOP) check.stop();
       };
       signal.addEventListener("abort", onAbort, { once: true });
       void check.result.then((outcome) => {
