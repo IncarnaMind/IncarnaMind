@@ -36,7 +36,10 @@ import {
 import { originOf, restoreOrigins } from "./blockOrigins";
 import { keyedMarkOf, markValueOf } from "./markKeys";
 import { markMindCheckUncheckedBlocks, readMindCheck } from "./mindCheck";
+import { followsOf, staleWithinBlocks } from "./proposalChanges";
 import { setTextOrigin } from "./textOrigins";
+
+export { followsOf };
 
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 
@@ -166,7 +169,8 @@ export function holdsTarget(target: string, text: string, before: string): boole
  * are one in each row (#3958); a cell the User filled where an Accept would
  * take out a column's cells puts that change out of date (`cellsInColumnsOf`).
  * One drawn from a change out of date (`ProposalAttribute.follows`) is out
- * of date with it, as it can't be accepted without it (#3958).
+ * of date with it, as it can't be accepted without it (#3958); inside one Block, all
+ * linked that way are out of date together (#4392).
  * A Proposal that records no text (made before version 5) is never out of date.
  */
 export function outOfDateProposals(blocks: Y.XmlFragment): Set<string> {
@@ -179,6 +183,7 @@ export function outOfDateProposals(blocks: Y.XmlFragment): Set<string> {
     }
   }
   for (const [id, entry] of found) if (entry.follows.some((each) => stale.has(each))) stale.add(id);
+  staleWithinBlocks(blocks, stale, (value) => readProposalAttribute(value)?.id ?? null);
   return stale;
 }
 
@@ -479,15 +484,6 @@ const idOf = (element: Y.XmlElement): string | null => {
   const id = element.getAttribute(BLOCK_ID_ATTRIBUTE);
   return typeof id === "string" && id !== "" ? id : null;
 };
-
-/** The Proposals a Proposal's attribute says it follows (`ProposalAttribute.follows`). */
-export function followsOf(value: unknown): string[] {
-  const follows =
-    typeof value === "object" && value !== null
-      ? (value as Record<string, unknown>).follows
-      : undefined;
-  return Array.isArray(follows) ? follows.filter(isText) : [];
-}
 
 /**
  * What a decision of `picked` decides: with each Proposal that follows others

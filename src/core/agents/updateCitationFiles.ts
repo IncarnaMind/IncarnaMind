@@ -12,7 +12,7 @@ import { PROPOSAL_ATTRIBUTE } from "../api";
 import { refusalOf, type WriteReport } from "../proposals/apply";
 import { setProposal } from "../proposals/write";
 import type { NoteRequestPurpose, UpdateCitationTarget } from "./noteAskPurpose";
-import { findBlockById, readBlock } from "./updateCitationBlockRead";
+import { type BlockRead, findBlockById, readBlock } from "./updateCitationBlockRead";
 import {
   citationBelongsToSpan,
   resolveCurrentAffixes,
@@ -86,33 +86,52 @@ export function withoutStaleCites<T extends { changed: boolean } & WriteReport>(
     next instanceof Y.XmlElement;
   const afterEl = replaced ? next : found.element;
   const after = readBlock(afterEl, request, "after");
-  const start = affixes.before.length;
-  const end = after.prose.length - affixes.after.length;
-  const leading = start === 0 || affixes.before.endsWith("\n");
-  const stale = after.citations.filter(
-    (cite) =>
-      citationBelongsToSpan(cite, start, end, leading) &&
-      cite.documentId === target.documentId &&
-      cite.contentHash !== target.newContentHash,
-  );
-  if (stale.length === 0) return wrote;
-  const follows = replaced
-    ? []
-    : [
-        ...new Set(
-          proposalParts(afterEl).flatMap((ref) => (ref.request === request ? [ref.id] : [])),
-        ),
-      ];
-  for (const { node } of stale) {
-    if (replaced) afterEl.delete(afterEl.toArray().indexOf(node), 1);
-    else
-      setProposal(node, {
-        id: options.newId(),
-        request,
-        target: recordedTarget(targetText(node)),
-        kind: "delete",
-        ...(follows.length > 0 && { follows }),
-      });
+  const stale = (read: BlockRead) => {
+    const start = affixes.before.length;
+    const end = read.prose.length - affixes.after.length;
+    const leading = start === 0 || affixes.before.endsWith("\n");
+    return read.citations.filter(
+      (cite) =>
+        citationBelongsToSpan(cite, start, end, leading) &&
+        cite.documentId === target.documentId &&
+        cite.contentHash !== target.newContentHash,
+    );
+  };
+  const holder = (node: Y.XmlElement) =>
+    readProposalAttribute(node.getAttribute(PROPOSAL_ATTRIBUTE));
+  const kept = stale(after).filter(({ node }) => holder(node) === null);
+  if (replaced) {
+    for (const { node } of kept) afterEl.delete(afterEl.toArray().indexOf(node), 1);
+    return wrote;
+  }
+  // Already among the rewrite's own changes when the AI left its handle out: linked the same way.
+  const removed = stale(readBlock(found.element, request, "before")).flatMap(({ node }) => {
+    const held = holder(node);
+    return held?.request === request && held.kind === "delete" ? [{ node, held }] : [];
+  });
+  const added = kept.map(({ node }) => ({ node, id: options.newId() }));
+  if (added.length + removed.length === 0) return wrote;
+  for (const { node, id } of added) setRemoval(node, id, request, []);
+  const own = new Set([...added.map(({ id }) => id), ...removed.map(({ held }) => held.id)]);
+  const follows = [
+    ...new Set(
+      proposalParts(afterEl).flatMap((ref) =>
+        ref.request === request && !own.has(ref.id) ? [ref.id] : [],
+      ),
+    ),
+  ];
+  for (const { node, id } of added) setRemoval(node, id, request, follows);
+  for (const { node, held } of removed) {
+    setProposal(node, { ...held, ...(follows.length > 0 && { follows }) });
   }
   return wrote;
 }
+
+const setRemoval = (node: Y.XmlElement, id: string, request: string, follows: string[]) =>
+  setProposal(node, {
+    id,
+    request,
+    target: recordedTarget(targetText(node)),
+    kind: "delete",
+    ...(follows.length > 0 && { follows }),
+  });
