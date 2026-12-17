@@ -3691,6 +3691,7 @@ export function createCore(adapters: CoreAdapters): Core {
       joinedAfter: (documentIds, since, folderId) =>
         documents.searchableJoinedAfter(documentIds ?? undefined, since, folderId),
       names: () => documents.names(),
+      stillReading: () => documents.stillReadingIds(),
       live: (documentIds) => documents.getMany(documentIds),
       passages: (documentId) => documents.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER),
       batesHolders: (prefix, identifier) => documents.batesHolders(prefix, identifier),

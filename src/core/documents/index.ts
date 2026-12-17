@@ -3919,6 +3919,13 @@ export function createDocuments(options: DocumentsOptions) {
       const row = find(id);
       return row ? headOf(row) : null;
     },
+    /** The Documents whose text is stored while their scanned pages are still read (#3289). */
+    stillReadingIds(): string[] {
+      return stillReading.all().flatMap(({ documentId }) => {
+        const row = find(documentId);
+        return row && earlyStore(row) ? [documentId] : [];
+      });
+    },
     /** Whether its text is stored while its scanned pages are still read (#3289). */
     stillReading(id: string): boolean {
       const row = find(id);

@@ -132,6 +132,7 @@ import { createMindCheck, type MindCheckOptions, type NotAskedReason } from "./m
 import { type OwnAiNarrowRunner, runNarrowCheckOnOwnAi } from "./narrowCheck";
 import { recordOpinions, removeOpinion, unmarkedOpinion } from "./opinions";
 import { recordOutsideCheckUse } from "./outsideMark";
+import { heldWhileRead } from "./pagesReading";
 import {
   judgeResolvedRecordCites,
   notJudgedError,
@@ -338,6 +339,8 @@ export interface ChecksOptions
       unsearchable(documentIds: readonly string[] | null): { reading: number; unreadable: number };
       /** Every live Document's names: what the Citations a sentence already has are named by. */
       names(): readonly LiveDocument[];
+      /** The Documents usable while their scanned pages are still read (#3289). */
+      stillReading(): readonly string[];
       /** The live Documents of these, in the order given. */
       live(documentIds: readonly string[]): Document[];
       /** A live Document's Passages, in reading order. */
@@ -810,6 +813,12 @@ export function createChecks(given: ChecksOptions) {
         carried = sameText;
       }
     }
+    result = heldWhileRead(
+      result,
+      options.documents,
+      { blocks, checkId: check.id },
+      () => scopeOf(mindId, check.scope.widened).check.scope.documentIds,
+    );
     // A mark not in the Note yet is the assistant's own write's, which says whose it is itself.
     const assistant = result.parts && alreadyInNote ? assistantWrote(blocks, check.id) : null;
     if (result.parts && assistant !== null)
