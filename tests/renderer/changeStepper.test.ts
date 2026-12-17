@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   activeChangeCardId,
   type CardSnapshot,
+  narrowCardWithBar,
   nextCardAfterRemoved,
   resolveSteppedCard,
 } from "../../src/renderer/src/editor/changeStepperState";
@@ -300,6 +301,24 @@ describe("changeStepper (#4243)", () => {
         atSelIds: ["a", "c"],
       }),
     ).toBe("a");
+  });
+
+  it("in the narrow window with the bar up, the card is only ever the bar's change (#4200)", () => {
+    const cards = [card("a"), card("b"), card("c")];
+    const empty = new Set<string>();
+    const reach = {
+      cards,
+      selectedIds: empty,
+      shortcutTargetIds: empty,
+      steppedIds: new Set(["a"]),
+    };
+    expect(narrowCardWithBar({ ...reach, shownId: "c", atSelIds: ["a"] })).toBe("a");
+    expect(narrowCardWithBar({ ...reach, shownId: "c", atSelIds: [] })).toBeNull();
+    expect(narrowCardWithBar({ ...reach, shownId: "a", atSelIds: [] })).toBe("a");
+    expect(narrowCardWithBar({ ...reach, shownId: null, atSelIds: ["a"] })).toBe("a");
+    expect(narrowCardWithBar({ ...reach, steppedIds: empty, shownId: "c", atSelIds: [] })).toBe(
+      "c",
+    );
   });
 
   // protects=Undo restores focus to the undone change (both via previously seen id and via UndoManager pop after tab reopen), while Undo of unrelated typing keeps current fixed; fails_when=undone change is ignored or unrelated Undo moves current

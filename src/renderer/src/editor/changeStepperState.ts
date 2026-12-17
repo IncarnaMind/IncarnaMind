@@ -205,3 +205,15 @@ export function activeChangeCardId(input: {
   }
   return null;
 }
+
+/**
+ * The card the narrow window shows while the bar of changes is up (`steppedIds`, #4200): only
+ * ever the bar's change, so the card and the bar's Accept act on the same words. Hovering another
+ * change opens none; reaching it by the caret or a step moves the bar, and the card with it.
+ */
+export function narrowCardWithBar(input: Parameters<typeof activeChangeCardId>[0]): string | null {
+  const active = activeChangeCardId(input);
+  const bar = input.cards.find((card) => card.ids.some((id) => input.steppedIds.has(id)))?.id;
+  if (bar === undefined || active === null || active === bar) return active;
+  return activeChangeCardId({ ...input, shownId: null }) === null ? null : bar;
+}

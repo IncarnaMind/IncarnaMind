@@ -202,7 +202,7 @@ export function NarrowAppliedDock({ editor, children }: { editor: Editor; childr
       };
       element.style.maxWidth = "";
       const size = { width: element.offsetWidth, height: element.offsetHeight };
-      const placed = footBarPlace(pageBox, inputBox, size, page.bottom);
+      const placed = footBarPlace(pageBox, null, inputBox, size, page.bottom);
       element.style.maxWidth = `${placed.maxWidth}px`;
       Object.assign(element.style, {
         left: `${placed.x}px`,
