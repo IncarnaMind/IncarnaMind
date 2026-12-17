@@ -67,12 +67,15 @@ export function CheckButton({
   onPress,
   onStop,
   place,
+  pill,
 }: {
   view: CheckButtonView;
   open: boolean;
   onPress(from: HTMLElement): void;
   onStop: (() => void) | null;
   place: "strip" | "line";
+  /** The pill itself, for a card opened without a press on it. */
+  pill?: RefObject<HTMLButtonElement | null>;
 }) {
   const t = useT();
   const room = useRef<HTMLSpanElement>(null);
@@ -89,6 +92,7 @@ export function CheckButton({
       style={held === null ? undefined : ({ "--note-check-held": `${held}px` } as CSSProperties)}
     >
       <button
+        ref={pill}
         type="button"
         data-testid="note-check"
         data-state={view.kind}

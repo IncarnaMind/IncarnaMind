@@ -359,6 +359,43 @@ describe("one-sentence checks on the User's own AI (#4265)", () => {
     ]);
   });
 
+  // protects=#4244: a sentence too long for one result, checked alone with Search all Documents in a Note whose chosen scope holds no Document, is Not checked as too long within all Documents; fails_when=marking it reads the chosen scope, the AI's call errors and the sentence shows Check failed
+  it("marks a too-long sentence checked with Search all Documents as too long", async () => {
+    const long = `Alpine glaciers retreat fastest, ${"measured by hand at dawn and dusk along the ridge, ".repeat(1_300)}in warm summers.`;
+    const errors: string[] = [];
+    const run = makeRunner(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      const given = (await agent.callTool({
+        name: "check_mind_yourself",
+        arguments: { mindId },
+      })) as { isError?: boolean; content?: { text?: string }[] };
+      if (given.isError) errors.push(given.content?.[0]?.text ?? "");
+      return { kind: "finished", reply: "" };
+    });
+    const { core, mindId, client, ids, spans } = await setup({
+      ownAi: run.adapter,
+      sentences: [long],
+    });
+    const empty = await core.createLibraryGroup({ name: "Empty", description: "Nothing yet." });
+    setMindScope(client.doc, folderScope(empty.id));
+    await client.settled();
+    const blockId = ids[0];
+    if (!blockId) throw new Error("Missing block id.");
+
+    await core.checkSentences({
+      requestId: "req-all-long",
+      mindId,
+      from: { blockId, offset: 0 },
+      to: { blockId, offset: long.length },
+      action: "check-against-documents",
+      allDocuments: true,
+    });
+    expect(errors).toEqual([]);
+    expect(await spans()).toEqual([
+      expect.objectContaining({ state: "not-checked", reason: "too-long", widened: true }),
+    ]);
+  });
+
   // protects=Check anyway on an opinion preserves the part id, clears the sentence from opinionSentences, and refuses a nothing-to-check dismissal; fails_when=the AI can skip the opinion with nothing-to-check, the opinion entry stays, or the part id changes
   it("checks an opinion part anyway, removes it from opinionSentences, and refuses nothing-to-check", async () => {
     let dismissalRejected = false;
