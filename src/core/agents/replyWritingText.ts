@@ -203,8 +203,11 @@ const WORD_CHAR = /[\p{L}\p{N}]/u;
 function couldStartNewPart(written: string, tail: string, gap: string | null): boolean {
   if (/\s$/.test(written)) return false;
   const at = written.length;
-  const fenced = markdownBlockRanges(`${written}${tail}`).fenced;
-  if (fenced.some((range) => range.start < at && range.end > at)) return false;
+  const whole = `${written}${tail}`;
+  const fenced = markdownBlockRanges(whole).fenced;
+  if (fenced.some((range) => range.start < at && /\S/.test(whole.slice(at, range.end)))) {
+    return false;
+  }
   if (WORD_CHAR.test(written.at(-1) ?? "") && WORD_CHAR.test(tail[0] ?? "")) return false;
   if (gap === null) return /^(?:\r?\n)+\S/.test(tail);
   return tail.startsWith(gap) && /^\S/.test(tail.slice(gap.length));

@@ -380,6 +380,14 @@ const cases: readonly Case[] = [
     expectedReply: "",
     expectedNoteBlocks: ["Opening line.", "January: 12\n\nFebruary: 16"],
   },
+  {
+    name: "26. nothing said before the writing, a paragraph after a closed code block: kept in both",
+    preSaid: [],
+    writingSaid: [{ text: "~~~text\nJanuary: 12\n~~~" }],
+    finalReply: `~~~text\nJanuary: 12\n~~~\n\n${CLOSING}`,
+    expectedReply: CLOSING,
+    expectedNoteBlocks: ["Opening line.", "January: 12", CLOSING],
+  },
 ];
 
 describe("Same sentence said before start_writing and then written (#4392 box 6)", {
