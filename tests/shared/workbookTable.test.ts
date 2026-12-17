@@ -42,9 +42,13 @@ describe("workbookTable shared rules (#3920)", () => {
   test("repeated cells are split once and returned spans remain independent", () => {
     const segment = vi.spyOn(Intl.Segmenter.prototype, "segment");
     try {
-      for (const [count, text] of [[1250, "Repeated small cell."], [5000, "Repeated large cell."]] as const) {
+      for (const [count, text] of [
+        [1250, "Repeated small cell."],
+        [5000, "Repeated large cell."],
+      ] as const) {
         segment.mockClear();
-        for (let index = 0; index < count; index++) expect(workbookCellSpans(text)).toEqual([{ from: 0, to: text.length }]);
+        for (let index = 0; index < count; index++)
+          expect(workbookCellSpans(text)).toEqual([{ from: 0, to: text.length }]);
         expect(segment).toHaveBeenCalledTimes(1);
         const first = workbookCellSpans(text);
         if (first[0]) first[0].from = 2;

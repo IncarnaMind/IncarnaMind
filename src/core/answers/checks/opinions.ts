@@ -154,12 +154,18 @@ export function recordVerifiedSkips(
   if (previous && skipLines.length === 0 && scopedClaims.length === 0 && liveOpinions.length === 0)
     return;
   const skipped = new Set<string>(previous?.skipped ?? []);
+  let changed = previous === null;
   for (const line of skipLines) {
     if (claimed.has(identity(line))) continue;
-    skipped.add(sentenceKey(line.text));
+    const key = sentenceKey(line.text);
+    if (!skipped.has(key)) {
+      skipped.add(key);
+      changed = true;
+    }
   }
-  for (const claim of scopedClaims) skipped.delete(sentenceKey(claim.text));
-  for (const opinion of liveOpinions) skipped.delete(sentenceKey(opinion.text));
+  for (const claim of scopedClaims) if (skipped.delete(sentenceKey(claim.text))) changed = true;
+  for (const opinion of liveOpinions) if (skipped.delete(sentenceKey(opinion.text))) changed = true;
+  if (!changed) return;
   writeMindCheck(settings, {
     at: previous?.at ?? at,
     sentences: previous?.sentences ?? claims.length,

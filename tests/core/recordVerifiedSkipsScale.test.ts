@@ -15,17 +15,19 @@ test("a fourfold increase in lines keeps claim lookups proportional", () => {
       occurrence: 0,
     }));
     let lookups = 0;
-    const claims = lines.filter((_, index) => index % 5 < 2).map((line) => ({
-      get blockId() {
-        lookups += 1;
-        return line.blockId;
-      },
-      text: line.text,
-      occurrence: line.occurrence,
-    }));
+    const claims = lines
+      .filter((_, index) => index % 5 < 2)
+      .map((line) => ({
+        get blockId() {
+          lookups += 1;
+          return line.blockId;
+        },
+        text: line.text,
+        occurrence: line.occurrence,
+      }));
     recordVerifiedSkips(settings, "2026-12-14T00:00:00.000Z", lines, claims, [], false);
     const skipped = readMindCheck(settings)?.skipped ?? [];
-    expect(skipped).toHaveLength(size * 3 / 5);
+    expect(skipped).toHaveLength((size * 3) / 5);
     expect(skipped).not.toContain(sentenceKey("Text number 0."));
     expect(skipped).toContain(sentenceKey("Text number 2."));
     doc.destroy();
@@ -41,8 +43,20 @@ test("another line in a claimed block is still skipped", () => {
   const doc = new Y.Doc();
   const settings = doc.getMap("settings");
   const element = new Y.XmlElement("paragraph");
-  const lines = ["Claim.", "A label."].map((text) => ({ element, blockId: "block", text, occurrence: 0 }));
-  recordVerifiedSkips(settings, "2026-12-14T00:00:00.000Z", lines, [{ blockId: "block", text: "Claim." }], [], false);
+  const lines = ["Claim.", "A label."].map((text) => ({
+    element,
+    blockId: "block",
+    text,
+    occurrence: 0,
+  }));
+  recordVerifiedSkips(
+    settings,
+    "2026-12-14T00:00:00.000Z",
+    lines,
+    [{ blockId: "block", text: "Claim." }],
+    [],
+    false,
+  );
   expect(readMindCheck(settings)?.skipped).toEqual([sentenceKey("A label.")]);
   doc.destroy();
 });
@@ -59,6 +73,17 @@ test("cell-only groups leave an existing skip record untouched", () => {
   const write = vi.spyOn(settings, "set");
   for (let group = 0; group < 4; group++)
     recordVerifiedSkips(settings, "2026-12-14T00:00:00.000Z", [line], [], [], true);
+  expect(write).not.toHaveBeenCalled();
+  const heading = {
+    element: new Y.XmlElement("heading"),
+    blockId: "heading",
+    text: "Notes",
+    occurrence: 0,
+  };
+  recordVerifiedSkips(settings, "2026-12-14T00:00:00.000Z", [heading], [], [], true);
+  write.mockClear();
+  for (let group = 0; group < 4; group++)
+    recordVerifiedSkips(settings, "2026-12-14T00:00:00.000Z", [heading], [], [], true);
   expect(write).not.toHaveBeenCalled();
   doc.destroy();
 });
