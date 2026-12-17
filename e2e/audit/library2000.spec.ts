@@ -562,7 +562,11 @@ test("the Library at 2,000 Documents and 300 Notes", async () => {
 
     const { inputs, frames, ticks } = await rec(window);
     const phases = [
-      ...new Set([...inputs.map((each) => each.phase), ...results.map((r) => r.phase)]),
+      ...new Set([
+        ...inputs.map((each) => each.phase),
+        ...results.map((r) => r.phase),
+        ...ticks.map((each) => each.phase),
+      ]),
     ];
     const byPhase = phases
       .filter((name) => name !== "setup" && name !== "idle")
