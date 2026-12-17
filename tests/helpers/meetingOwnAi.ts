@@ -7,10 +7,15 @@ import {
   BLOCK_ID_ATTRIBUTE,
   GENERATED_MARK,
   MIND_CONTENT_FIELD,
+  MIND_PROPOSAL_REQUESTS_FIELD,
   type NoteTurnEvent,
   PROPOSAL_ATTRIBUTE,
 } from "../../src/core/api";
-import { decideProposals, readProposalAttribute } from "../../src/shared/proposals";
+import {
+  decideProposals,
+  readProposalAttribute,
+  resolveProposals,
+} from "../../src/shared/proposals";
 import { connectLegacyAgent } from "./agents";
 import { startLiveAgentMeeting } from "./liveAgentMeeting";
 import { until } from "./transcription";
@@ -151,8 +156,8 @@ export function acceptWaiting(core: MeetingCore, mindId: string, reading?: strin
 }
 
 /**
- * The window's Accept of every waiting change, in its two steps: the changes set aside, then the
- * Note written as accepting them makes it, each step reaching the core on its own.
+ * The window's Accept of every waiting change, in its three steps: the changes set aside, the Note
+ * written as accepting them makes it, then the Accept counted, each step reaching the core on its own.
  */
 export async function acceptAsTheWindow(core: MeetingCore, mindId: string): Promise<void> {
   const [snapshot] = await core.readMindContents([mindId]);
@@ -160,10 +165,14 @@ export async function acceptAsTheWindow(core: MeetingCore, mindId: string): Prom
   const accepted = new Y.Doc();
   try {
     Y.applyUpdate(accepted, snapshot.state);
-    decideProposals(accepted.getXmlFragment(MIND_CONTENT_FIELD), () => true, "accept");
+    const resolved = resolveProposals(
+      accepted.getXmlFragment(MIND_CONTENT_FIELD),
+      () => true,
+      "accept",
+    );
     const written = accepted.getXmlFragment(MIND_CONTENT_FIELD).toArray();
     await editNote(core, mindId, (blocks) => {
-      decideProposals(blocks, () => true, "reject");
+      resolveProposals(blocks, () => true, "reject");
     });
     await editNote(core, mindId, (blocks) => {
       blocks.delete(0, blocks.length);
@@ -173,6 +182,18 @@ export async function acceptAsTheWindow(core: MeetingCore, mindId: string): Prom
           each instanceof Y.XmlElement || each instanceof Y.XmlText ? [each.clone()] : [],
         ),
       );
+    });
+    await editNote(core, mindId, (blocks) => {
+      const requests = blocks.doc?.getMap<unknown>(MIND_PROPOSAL_REQUESTS_FIELD);
+      for (const request of new Set(resolved.map((each) => each.request))) {
+        const made = requests?.get(request);
+        if (typeof made !== "object" || made === null) continue;
+        const before = (made as { accepted?: unknown }).accepted;
+        requests?.set(request, {
+          ...made,
+          accepted: (typeof before === "number" ? before : 0) + 1,
+        });
+      }
     });
   } finally {
     accepted.destroy();

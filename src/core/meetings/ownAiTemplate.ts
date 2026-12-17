@@ -1,13 +1,14 @@
 import * as Y from "yjs";
-import { pendingProposals, readProposalAttribute } from "../../shared/proposals";
+import { decisionsOn, pendingProposals, readProposalAttribute } from "../../shared/proposals";
 import { BLOCK_ID_ATTRIBUTE, type Meeting, PROPOSAL_ATTRIBUTE } from "../api";
 import type { MindContent } from "../mindContent";
 import {
   type EarlierNotes,
   earlierNotes,
   idsOf,
-  notesFingerprint,
-  writtenFingerprints,
+  type RewriteWords,
+  rewriteLanded,
+  writtenRecord,
 } from "./earlierNotes";
 import { type FillVersion, fillFingerprint, type Refill } from "./refill";
 
@@ -26,8 +27,10 @@ export interface OwnAiTemplateEntry {
   /** Request IDs created by this turn (used to see whether a held change is still pending). */
   requests: string[];
   state: "pending-apply" | "held" | "applied" | "undone";
-  /** What it wrote as it landed, by Block id (`writtenFingerprints`); absent before #4319. */
+  /** What it wrote as it landed, by Block id (`writtenRecord`); absent before #4319. */
   written?: Record<string, string>;
+  /** The AI's words in the Blocks it rewrote, before and after (`writtenRecord`). */
+  words?: Record<string, RewriteWords>;
 }
 
 export type StoredMeetingFill = FillVersion & {
@@ -77,8 +80,10 @@ function isEntryAcceptedInBlocks(
     const element = findBlockById(blocks, id);
     if (!element || isPendingInsert(element)) return false;
     const wrote = landing ? entry.written?.[id] : undefined;
+    const accepted = () =>
+      entry.requests.some((request) => blocks.doc && decisionsOn(blocks.doc, request).accepted > 0);
     return wrote !== undefined
-      ? notesFingerprint(element) === wrote
+      ? rewriteLanded(element, wrote, entry.words?.[id], accepted)
       : fillFingerprint(element) !== before;
   });
 }
@@ -164,12 +169,14 @@ export function recordOwnAiTemplateTurn(
   };
   // Taken as each proposal is written, so nothing the User does while the AI still runs counts.
   const proposed = new Set(turn.proposed ?? []);
-  const known = Object.entries(same?.written ?? {}).filter(([id]) => !proposed.has(id));
+  const kept = <T>(record: Record<string, T> | undefined) =>
+    Object.entries(record ?? {}).filter(([id]) => !proposed.has(id));
+  const known = kept(same?.written);
   const fresh = idsOf(draft).filter((id) => !known.some(([was]) => was === id));
-  draft.written = {
-    ...Object.fromEntries(known),
-    ...writtenFingerprints(fresh, draft.requests, blocks),
-  };
+  const record = writtenRecord(fresh, Object.keys(rewritten ?? {}), draft.requests, blocks);
+  draft.written = { ...Object.fromEntries(known), ...record.written };
+  const words = { ...Object.fromEntries(kept(same?.words)), ...record.words };
+  if (Object.keys(words).length > 0) draft.words = words;
   const acceptedNow = isEntryAcceptedInBlocks(draft, blocks, true);
   const state: OwnAiTemplateEntry["state"] =
     turn.changedCount > 0 ? (acceptedNow ? "applied" : "pending-apply") : "held";

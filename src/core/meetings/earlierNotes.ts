@@ -2,7 +2,7 @@ import * as Y from "yjs";
 import type { NodeJSON } from "../../shared/blockJson";
 import { resolveProposals, targetHash } from "../../shared/proposals";
 import { nodeOf } from "../answers/blocks";
-import { BLOCK_ID_ATTRIBUTE, CLAIM_CHECK_MARK, MIND_CONTENT_FIELD } from "../api";
+import { BLOCK_ID_ATTRIBUTE, CLAIM_CHECK_MARK, GENERATED_MARK, MIND_CONTENT_FIELD } from "../api";
 import type { OwnAiTemplateEntry, StoredMeetingFill } from "./ownAiTemplate";
 import { type FillVersion, fillFingerprint } from "./refill";
 
@@ -78,30 +78,87 @@ export const idsOf = (entry: OwnAiTemplateEntry) => [
   ...new Set([...entry.addedIds, ...Object.keys(entry.rewrittenBefore ?? {})]),
 ];
 
-/**
- * What a press wrote, by Block id, as it lands: its own changes taken as accepted, on a copy, so
- * what the User types before accepting them is never counted as the AI's.
- */
-export function writtenFingerprints(
-  ids: readonly string[],
-  requests: readonly string[],
+/** The AI's words in a Block, read together: what the User typed among them doesn't count. */
+function aiWordsOf(element: Y.XmlElement): string {
+  const words: string[] = [];
+  const walk = (node: NodeJSON) => {
+    if (node.marks?.some((mark) => mark.type === GENERATED_MARK)) words.push(node.text ?? "");
+    for (const child of node.content ?? []) walk(child);
+  };
+  walk(nodeOf(element));
+  return targetHash(words.join("").replace(/\s+/g, " ").trim());
+}
+
+/** The AI's words in a Block a press rewrote, before it and as it wrote them. */
+export interface RewriteWords {
+  before: string;
+  wrote: string;
+}
+
+function decidedCopy<T>(
   blocks: Y.XmlFragment,
-): Record<string, string> {
+  requests: readonly string[],
+  outcome: "accept" | "reject",
+  read: (decided: Y.XmlFragment) => T,
+): T {
   const copy = new Y.Doc();
   try {
     if (blocks.doc) Y.applyUpdate(copy, Y.encodeStateAsUpdate(blocks.doc));
-    const accepted = copy.getXmlFragment(MIND_CONTENT_FIELD);
+    const decided = copy.getXmlFragment(MIND_CONTENT_FIELD);
     const own = new Set(requests);
-    resolveProposals(accepted, (proposal) => own.has(proposal.request), "accept");
-    const written: [string, string][] = [];
-    for (const id of ids) {
-      const element = findById(accepted, id);
-      if (element) written.push([id, notesFingerprint(element)]);
-    }
-    return Object.fromEntries(written);
+    resolveProposals(decided, (proposal) => own.has(proposal.request), outcome);
+    return read(decided);
   } finally {
     copy.destroy();
   }
+}
+
+const byId = <T>(ids: readonly string[], blocks: Y.XmlFragment, read: (e: Y.XmlElement) => T) =>
+  ids.flatMap((id): [string, T][] => {
+    const element = findById(blocks, id);
+    return element ? [[id, read(element)]] : [];
+  });
+
+/**
+ * What a press wrote, by Block id, as it lands: its own changes taken as accepted, on a copy, so
+ * what the User types before accepting them is never counted as the AI's. For the Blocks it
+ * rewrote, also the AI's words before and after.
+ */
+export function writtenRecord(
+  ids: readonly string[],
+  rewritten: readonly string[],
+  requests: readonly string[],
+  blocks: Y.XmlFragment,
+): { written: Record<string, string>; words: Record<string, RewriteWords> } {
+  const ownRewrites = rewritten.filter((id) => ids.includes(id));
+  const { written, wrote } = decidedCopy(blocks, requests, "accept", (accepted) => ({
+    written: Object.fromEntries(byId(ids, accepted, notesFingerprint)),
+    wrote: new Map(byId(ownRewrites, accepted, aiWordsOf)),
+  }));
+  const before = decidedCopy(blocks, requests, "reject", (rejected) =>
+    byId(ownRewrites, rejected, aiWordsOf),
+  );
+  const words = before.flatMap(([id, was]): [string, RewriteWords][] => {
+    const now = wrote.get(id);
+    return now === undefined ? [] : [[id, { before: was, wrote: now }]];
+  });
+  return { written, words: Object.fromEntries(words) };
+}
+
+/**
+ * Whether a Block holds the rewrite a press proposed: as written, or with the User's words among
+ * the AI's, or edited by them once accepted (#4319). Set aside, the earlier words come back.
+ */
+export function rewriteLanded(
+  element: Y.XmlElement,
+  written: string,
+  words: RewriteWords | undefined,
+  accepted: () => boolean,
+): boolean {
+  if (notesFingerprint(element) === written) return true;
+  if (!words) return false;
+  const now = aiWordsOf(element);
+  return now !== words.before && (now === words.wrote || accepted());
 }
 
 /**

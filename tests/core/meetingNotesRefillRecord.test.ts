@@ -27,6 +27,13 @@ type Write = (propose: (changes: unknown[]) => Promise<void>, note: Note) => Pro
 
 const textOf = (xml: string) => xml.replace(/<[^>]+>/g, "");
 
+const textNodes = (parent: Y.XmlFragment | Y.XmlElement): Y.XmlText[] =>
+  parent
+    .toArray()
+    .flatMap((child) =>
+      child instanceof Y.XmlText ? [child] : child instanceof Y.XmlElement ? textNodes(child) : [],
+    );
+
 const WRITE_NOTES = { kind: "meeting-notes", templateId: null } as const;
 
 const nameOf = (note: Note, words: string) => {
@@ -295,6 +302,55 @@ describe("what writing the notes again replaces (#4319)", { timeout: 60_000 }, (
       core.close();
     }
   });
+
+  const edits = {
+    "the User's words added": {
+      edit: (core: MeetingCore, mindId: string) =>
+        typeInto(core, mindId, "Customer priorities line", " Mine."),
+      reads: "Customer priorities line. Mine.",
+    },
+    "one of the AI's words taken out": {
+      edit: (core: MeetingCore, mindId: string) =>
+        editNote(core, mindId, (blocks) => {
+          const plain = (text: Y.XmlText) =>
+            (text.toDelta() as { insert: unknown }[]).map((run) => String(run.insert)).join("");
+          const text = textNodes(blocks).find((each) => plain(each).includes(" priorities"));
+          if (!text) throw new Error("Expected the rewrite.");
+          text.delete(plain(text).indexOf(" priorities"), " priorities".length);
+        }),
+      reads: "Customer line.",
+    },
+  };
+  for (const [edited, { edit, reads }] of Object.entries(edits))
+    for (const accept of ["core", "window"] as const)
+      test(`a template's rewrite accepted with ${edited} moves the control (${accept})`, async () => {
+        const ai = scriptedAi();
+        const { core, mindId } = await meeting(ai);
+        try {
+          const template = await core.createSkill({
+            name: "customer-call",
+            description: "Customer call",
+            steps: "## Sections\n\n- Customer priorities",
+            meetingTemplate: true,
+          });
+          if (!template.ok) throw new Error("Could not create the template.");
+          ai.next.push((propose) =>
+            propose([{ paragraph: "¶end+", text: "## Earlier notes\n\nOld line of the notes." }]),
+          );
+          await press(core, mindId);
+          ai.next.push((propose, note) =>
+            propose([{ paragraph: nameOf(note, "Old line"), text: "Customer priorities line." }]),
+          );
+          await press(core, mindId, true, template.skill.id);
+          await edit(core, mindId);
+          if (accept === "core") await acceptWaiting(core, mindId);
+          else await acceptAsTheWindow(core, mindId);
+          expect(textOf(await noteXml(core, mindId))).toContain(reads);
+          expect((await core.listMeetings())[0]?.writeupTemplateId).toBe(template.skill.id);
+        } finally {
+          core.close();
+        }
+      });
 
   test("a paragraph edited between accepting two of the notes' changes stays", async () => {
     const ai = scriptedAi();
