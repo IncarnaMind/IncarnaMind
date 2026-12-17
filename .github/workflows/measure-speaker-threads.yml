@@ -1,0 +1,69 @@
+name: Measure speaker threads (throwaway)
+
+on:
+  push:
+    branches: [measure/687-speaker-threads]
+
+permissions:
+  contents: read
+
+jobs:
+  audio:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: command -v ffmpeg || brew install ffmpeg
+      - name: Make the 62-minute call and fetch one room case
+        env:
+          INCARNAMIND_EVAL_CACHE: ${{ runner.temp }}/evalcache
+        run: |
+          mkdir -p audio
+          BENCH_MAKE="$RUNNER_TEMP/say" BENCH_WAV="$PWD/audio/call62.wav" npx vitest run --config eval/speakers/vitest.config.ts eval/speakers/threads.speakers.ts
+          npm run eval:meetings:fetch -- en-room-ES2004b
+          cp "$INCARNAMIND_EVAL_CACHE/meetings/cases/en-room-ES2004b/room.wav" audio/room39.wav
+          ls -la audio
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bench-audio
+          path: audio/
+          retention-days: 2
+
+  bench:
+    needs: audio
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+        file: [call62, room39]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v7
+        with:
+          name: bench-audio
+          path: audio
+      - name: Threads 2, 4, 6, 2
+        shell: bash
+        run: |
+          mkdir -p results
+          for t in 2 4 6 2; do
+            BENCH_WAV="$PWD/audio/${{ matrix.file }}.wav" BENCH_THREADS=$t BENCH_OUT="$PWD/results/${{ matrix.file }}-$t-$(date +%s).json" \
+              npx vitest run --config eval/speakers/vitest.config.ts eval/speakers/threads.speakers.ts 2>&1 | grep BENCH687
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bench-${{ matrix.os }}-${{ matrix.file }}
+          path: results/
+          retention-days: 7
