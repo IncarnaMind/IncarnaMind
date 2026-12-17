@@ -93,6 +93,9 @@ export function createCoreConversationFilesHooks(deps: {
       from: number | null,
       to: number | null,
     ): readonly { page?: number | null; text: string }[];
+    unreadPartial?(
+      documentIds?: readonly string[],
+    ): readonly { readonly id: string; readonly name: string; readonly notRead: string }[];
   };
   liveTranscripts?(): readonly LiveMeetingTranscript[];
   minds: { list(): readonly Mind[] };
@@ -169,7 +172,12 @@ export function createCoreConversationFilesHooks(deps: {
         },
         folders: () => deps.library.folders(),
         folderByDocument,
-        documents: () => readConversationSourceDocs(deps.db, deps.documents.rows()),
+        documents: () =>
+          readConversationSourceDocs(
+            deps.db,
+            deps.documents.rows(),
+            deps.documents.unreadPartial?.(),
+          ),
         ...(deps.liveTranscripts && { liveTranscripts: deps.liveTranscripts }),
         minds: () => deps.minds.list(),
         readUnits: (documentId) => deps.documents.readUnits(documentId).units,

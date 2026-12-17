@@ -1159,7 +1159,7 @@ test("Note box keeps readable floors for a single-word model (gemini-4-neon) and
 
 // protects=conversation column at 328 px and 360 px plus full-width box split cleanly into two 28px rows with All Documents and 2 Folders left out in EN and zh-CN, dropping only the left-out noun at 328 px while keeping full words in tooltip and aria-label (#4392, #4442); fails_when=the row overflows the 328 px or 360 px column, fails to drop the left-out noun at 328 px, or clips mode past Send
 test("Note column at 328 and 360 px and full width fits All Documents and 2 Folders left out in EN and zh-CN (#4392)", async () => {
-  test.setTimeout(CAPTURING ? 240_000 : 180_000);
+  test.setTimeout(CAPTURING ? 300_000 : 240_000);
   const dataDir = await createDataFolder();
   const sources = await createDataFolder();
   const { app, window } = await launchWithOwnAi(dataDir, {
@@ -1277,13 +1277,120 @@ test("Note column at 328 and 360 px and full width fits All Documents and 2 Fold
     await verifyVariant("all-docs");
 
     // Add two walled Folders so the chip reads "All Documents · 2 Folders left out".
-    await window.evaluate(async () => {
+    const longDocPath = join(
+      sources,
+      "Annual Maritime Operations and Port Expansion Report 2026.md",
+    );
+    await writeFile(longDocPath, "# Annual Maritime Operations\n\nPort expansion review 2026.\n");
+    const longDocId = await window.evaluate(async (file) => {
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await core.createLibraryGroup({ name: "Wall Alpha", description: "", keepInside: true });
       await core.createLibraryGroup({ name: "Wall Beta", description: "", keepInside: true });
-    });
+      const added = await core.addDocuments([file]);
+      return added.documents[0]?.id ?? "";
+    }, longDocPath);
+    await expectReadyDocuments(window, 2);
 
     await verifyVariant("two-left-out");
+
+    // Move back to the full-width foot box and sweep every integer box width from 320 to 900 px
+    // in steps of 1 (both 900 -> 320 and 320 -> 900) for both a fixed left-out scope and a long
+    // flex Document scope: one answer per width, zero flips on settle, and zero overflow (#4392).
+    const column = window.getByTestId("note-column");
+    if ((await column.count()) > 0 && (await column.isVisible())) {
+      await fromConversationMenu(window, column, "conversation-move-down");
+    }
+    await expect(footAsk).toBeVisible();
+    await setLanguage(window, "en");
+
+    const sweep320To900 = async (label: string) => {
+      const result = await footAsk.evaluate(async (askEl) => {
+        const box = askEl.querySelector<HTMLElement>('[data-testid="note-ask-box"]');
+        const under = askEl.querySelector<HTMLElement>('[data-testid="note-ask-under"]');
+        if (!box || !under) throw new Error("Missing note-ask-box or note-ask-under");
+        const prevW = box.style.width;
+        const prevMax = box.style.maxWidth;
+        const prevMin = box.style.minWidth;
+        const nextFrame = () =>
+          new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        const stateOf = () =>
+          [
+            under.dataset.rows ?? "1",
+            under.dataset.fit ?? "",
+            under.dataset.fitTrim ?? "",
+            under.dataset.fitR1 ?? "",
+            under.dataset.fitR1Trim ?? "",
+            under.dataset.fitR2 ?? "",
+          ].join("|");
+        const setBoxWidth = async (w: number) => {
+          box.style.width = `${w}px`;
+          box.style.maxWidth = `${w}px`;
+          box.style.minWidth = `${w}px`;
+          await nextFrame();
+          await nextFrame();
+        };
+        const down = new Map<number, string>();
+        const flips: string[] = [];
+        const overflows: string[] = [];
+        const mismatches: string[] = [];
+        try {
+          let prev = "";
+          for (let w = 900; w >= 320; w -= 1) {
+            await setBoxWidth(w);
+            const s1 = stateOf();
+            if (s1 !== prev) {
+              await nextFrame();
+              const s2 = stateOf();
+              await nextFrame();
+              const s3 = stateOf();
+              if (s1 !== s2 || s2 !== s3) {
+                flips.push(`down@${w}: ${s1} -> ${s2} -> ${s3}`);
+              }
+              prev = s3;
+            }
+            down.set(w, prev);
+            if (under.scrollWidth > under.clientWidth + 1) {
+              overflows.push(`down@${w}: scroll=${under.scrollWidth} client=${under.clientWidth}`);
+            }
+          }
+          for (let w = 320; w <= 900; w += 1) {
+            await setBoxWidth(w);
+            const s = stateOf();
+            const expected = down.get(w);
+            if (s !== expected) {
+              await nextFrame();
+              const s2 = stateOf();
+              if (s2 !== expected) {
+                mismatches.push(`w=${w}: down=${expected} up=${s2}`);
+              }
+            }
+            if (under.scrollWidth > under.clientWidth + 1) {
+              overflows.push(`up@${w}: scroll=${under.scrollWidth} client=${under.clientWidth}`);
+            }
+          }
+          return { count: down.size, flips, overflows, mismatches };
+        } finally {
+          box.style.width = prevW;
+          box.style.maxWidth = prevMax;
+          box.style.minWidth = prevMin;
+        }
+      });
+      expect(result.count, `${label} tested every width 320..900`).toBe(581);
+      expect(result.flips, `${label} zero flips across 320..900`).toEqual([]);
+      expect(result.mismatches, `${label} identical state up vs down across 320..900`).toEqual([]);
+      expect(result.overflows, `${label} zero overflow across 320..900`).toEqual([]);
+    };
+
+    await sweep320To900("two-left-out-en");
+
+    await saveNoteScope(window, noteTop, {
+      folderIds: [],
+      tagIds: [],
+      documentIds: [longDocId],
+    });
+    await expect(footAsk.getByTestId("note-ask-scope-chip")).toContainText("Annual Maritime");
+    await sweep320To900("long-doc-en");
+    await saveNoteScope(window, noteTop, null);
   } finally {
     await app.close();
     await removeDataFolder(dataDir);

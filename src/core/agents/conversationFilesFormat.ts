@@ -171,6 +171,7 @@ interface IndexReadyDocument {
   readonly placeLabel?: string;
   readonly live?: LiveTranscriptStatus;
   readonly size: number;
+  readonly notRead?: string;
 }
 
 interface IndexUnreadyDocument {

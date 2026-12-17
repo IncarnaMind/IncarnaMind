@@ -59,6 +59,7 @@ export interface ConversationFileSourceDoc {
   readonly status: DocumentStatus;
   readonly fileStatus: DocumentFileStatus;
   readonly failureReason: string | null;
+  readonly notRead?: string | null;
 }
 
 export interface ConversationFilesSyncDeps {
@@ -118,7 +119,9 @@ export function readConversationSourceDocs(
     readonly status: DocumentStatus;
     readonly fileStatus: DocumentFileStatus;
   }[],
+  unreadPartial: readonly { readonly id: string; readonly notRead: string }[] = [],
 ): ConversationFileSourceDoc[] {
+  const notReadById = new Map(unreadPartial.map((each) => [each.id, each.notRead]));
   const metaById = new Map(
     db
       .all<{
@@ -161,6 +164,7 @@ export function readConversationSourceDocs(
       status: row.status,
       fileStatus: row.fileStatus,
       failureReason: meta?.failure_reason ?? null,
+      notRead: notReadById.get(row.id) ?? null,
     };
   });
 }
@@ -250,7 +254,7 @@ export async function gatherConversationFiles(input: {
   return { documents, unreadyDocuments, notes, noteTexts, liveTexts, pendingOwnTranscript };
 }
 
-/** A Document's text as its copy holds it: its units, else its Passages page by page. */
+/** A Document's text as its copy holds it: its units, else its Passages page by page, under a `[Not read: …]` line when part of it wasn't read. */
 export function documentTextOf(
   source: {
     readUnits(documentId: string): readonly UnitText[];
@@ -258,15 +262,19 @@ export function documentTextOf(
     readFallbackPassages?(documentId: string): readonly { page?: number | null; text: string }[];
   },
   documentId: string,
+  notRead?: string,
 ): string {
   const units = source.readUnits(documentId);
-  if (units.length > 0) return formatDocumentUnitsText(units, source.speakersOf?.(documentId));
-  const fallback = source.readFallbackPassages?.(documentId) ?? [];
-  return fallback
-    .map((each) =>
-      each.page !== null && each.page !== undefined
-        ? `[Page ${each.page}]\n${each.text}`
-        : each.text,
-    )
-    .join("\n\n");
+  const text =
+    units.length > 0
+      ? formatDocumentUnitsText(units, source.speakersOf?.(documentId))
+      : (source.readFallbackPassages?.(documentId) ?? [])
+          .map((each) =>
+            each.page !== null && each.page !== undefined
+              ? `[Page ${each.page}]\n${each.text}`
+              : each.text,
+          )
+          .join("\n\n");
+  if (!notRead) return text;
+  return text !== "" ? `[Not read: ${notRead}]\n\n${text}` : `[Not read: ${notRead}]`;
 }

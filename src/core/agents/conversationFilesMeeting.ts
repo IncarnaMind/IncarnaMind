@@ -139,11 +139,13 @@ export function formatIndexReadyDocLine(
     readonly placeLabel?: string;
     readonly live?: LiveTranscriptStatus;
     readonly size: number;
+    readonly notRead?: string;
   },
   formatSize: (bytes: number) => string,
 ): string {
   const live = doc.live ? ` | ${formatLiveTranscriptStatus(doc.live)}` : "";
-  return `- ${doc.fullRelPath} | ${doc.name} | ${doc.documentKind} | ${formatIndexPlace(doc)}${live} | ${formatSize(doc.size)}`;
+  const partial = doc.notRead ? ` | read in part: ${doc.notRead}` : "";
+  return `- ${doc.fullRelPath} | ${doc.name} | ${doc.documentKind} | ${formatIndexPlace(doc)}${live} | ${formatSize(doc.size)}${partial}`;
 }
 
 export function formatIndexUnreadyDocLine(doc: {

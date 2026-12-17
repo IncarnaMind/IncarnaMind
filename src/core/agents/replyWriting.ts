@@ -98,6 +98,9 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
     entry.segment.text = trimmed;
     state.suppressEndReply = true;
     if (trimmed === "" || deps.isStopped()) {
+      if (trimmed !== "" && deps.isStopped() && !deps.isLost?.()) {
+        entry.segment.stoppedText = trimmed;
+      }
       deps.drafts.clearForCall(deps.conversationId, entry.mindId, entry.callId);
       return Promise.resolve();
     }
@@ -130,12 +133,18 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
     });
   };
 
-  const discardAll = (): void => {
+  const clearActive = (keepIfStopped: boolean): void => {
     if (!active) return;
     const entry = active;
     active = null;
+    const trimmed = entry.chunks.join("").trim();
+    entry.segment.text = trimmed;
+    if (keepIfStopped && trimmed !== "" && deps.isStopped() && !deps.isLost?.()) {
+      entry.segment.stoppedText = trimmed;
+    }
     deps.drafts.clearForCall(deps.conversationId, entry.mindId, entry.callId);
   };
+  const discardAll = (): void => clearActive(false);
 
   const clearMode = (): ClearLandingsMode =>
     deps.isLost?.() ? "discard" : deps.isStopped() ? "stopped" : "timeout";
@@ -154,13 +163,13 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
     const allLanded = await reconcileAndClear(clearMode);
     if (!allLanded) {
       if (clearMode() === "timeout") deps.onDrainTimeout?.();
-      discardAll();
+      clearActive(true);
     }
     return allLanded;
   };
 
   const cancelInFlight = async (pendingEnds?: ReadonlySet<PendingTurnEnd>): Promise<void> => {
-    discardAll();
+    clearActive(true);
     await reconcileAndClear(clearMode);
     if (pendingEnds) {
       for (const each of [...pendingEnds]) each.forceFinish();
@@ -189,7 +198,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
       ...(deps.isLost && { isLost: deps.isLost }),
       signal: deps.signal,
       startActive: () => startActiveFor(of),
-      discardAll,
+      discardAll: () => clearActive(true),
       reconcileAndClear,
       t: deps.t,
       ...(tool !== undefined && { tool }),
@@ -260,19 +269,17 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
       const state = byTurn.get(of);
       if (!isCleanWritingFinish(end, abortedOrLost)) {
         if (active && active.of === of) {
-          const entry = active;
-          active = null;
-          entry.segment.text = entry.chunks.join("").trim();
           const turnState = stateOf(of);
           turnState.endedInWriting = true;
           turnState.abortedInWriting = true;
-          deps.drafts.clearForCall(deps.conversationId, entry.mindId, entry.callId);
+          clearActive(true);
         } else if (abortedOrLost && state?.used) {
           state.abortedInWriting = true;
         }
         if (state && state.inFlight.size > 0) await Promise.all(state.inFlight);
         return;
       }
+      if (state?.used || (active && active.of === of)) stateOf(of).cleanFinishStarted = true;
       if (active && active.of === of) {
         const entry = active;
         active = null;
@@ -297,6 +304,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
       computeOutcome: (
         effective: OwnAiEnd,
         used: boolean,
+        cleanlyLanded: boolean,
       ) => Pick<NoteTurnEvent, "state" | "problem" | "limit">,
       defaultReply?: (outcome: Pick<NoteTurnEvent, "state" | "problem" | "limit">) => string,
     ) =>
