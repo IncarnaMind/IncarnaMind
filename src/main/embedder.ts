@@ -6,9 +6,13 @@
  * (see `createChannelEmbedder`).
  */
 import type { Embedder } from "../core";
-import { createChannelEmbedder, type EmbedderResponse } from "../core/embedding/channel";
+import {
+  createChannelEmbedder,
+  type EmbedderRequest,
+  type EmbedderResponse,
+} from "../core/embedding/channel";
 import embedderProcessPath from "./embedderProcess?modulePath";
-import { type EngineProcess, startEngineProcess } from "./engineProcess";
+import { type EngineProcess, startEngineChannel } from "./engineProcess";
 
 export const EMBEDDING_PROCESS: EngineProcess = {
   modulePath: embedderProcessPath,
@@ -23,14 +27,10 @@ export interface UtilityProcessEmbedderOptions {
 export function createUtilityProcessEmbedder(
   options: UtilityProcessEmbedderOptions = {},
 ): Embedder {
-  return createChannelEmbedder(() => {
-    const child = startEngineProcess(EMBEDDING_PROCESS, options.fake ? ["--fake"] : []);
-    return {
-      send: (request) => child.postMessage(request),
-      onResponse: (listener) =>
-        child.on("message", (response: EmbedderResponse) => listener(response)),
-      onExit: (listener) => child.on("exit", (code) => listener(code)),
-      stop: () => child.kill(),
-    };
-  });
+  return createChannelEmbedder(() =>
+    startEngineChannel<EmbedderRequest, EmbedderResponse>(
+      EMBEDDING_PROCESS,
+      options.fake ? ["--fake"] : [],
+    ),
+  );
 }
