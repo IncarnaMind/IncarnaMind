@@ -4,10 +4,14 @@ import type { UnitsInPages, UnitsReadPace } from "../documents/unitsInPages";
 import { NotFoundError } from "../errors";
 import { formatDocumentUnitsText } from "./conversationFilesFormat";
 
+/** A Passage a Document with no Units is laid out from, of the version it is kept for. */
+type FallbackPassage = { page?: number | null; text: string; contentHash?: string };
+
 /** Where a Document's copy takes its text from, besides its Units. */
 export interface DocumentTextSource {
   speakersOf?(documentId: string): TranscriptSpeakers | null;
-  readFallbackPassages?(documentId: string): readonly { page?: number | null; text: string }[];
+  /** The live Passages of the Document's current version. */
+  readFallbackPassages?(documentId: string): readonly FallbackPassage[];
 }
 
 /** A Document's text as its copy holds it, from its Units as read (see `documentTextOf`). */
@@ -16,11 +20,14 @@ export function copyTextOf(
   documentId: string,
   units: readonly UnitText[],
   notRead?: string,
+  passages: readonly FallbackPassage[] = units.length > 0
+    ? []
+    : (source.readFallbackPassages?.(documentId) ?? []),
 ): string {
   const text =
     units.length > 0
       ? formatDocumentUnitsText(units, source.speakersOf?.(documentId))
-      : (source.readFallbackPassages?.(documentId) ?? [])
+      : passages
           .map((each) =>
             each.page !== null && each.page !== undefined
               ? `[Page ${each.page}]\n${each.text}`
@@ -79,7 +86,13 @@ export async function documentTextInPages(
     if (units.kind === "stopped") return null;
     if (units.kind === "changed") continue;
     if (planned !== undefined && units.contentHash !== planned) return ANOTHER_VERSION;
-    return copyTextOf(source, documentId, units.units, notRead);
+    const passages =
+      units.units.length > 0 ? [] : (source.readFallbackPassages?.(documentId) ?? []);
+    // Passages are read of the version kept now: another than the Units' was kept meanwhile.
+    if (passages.some((each) => each.contentHash && each.contentHash !== units.contentHash)) {
+      continue;
+    }
+    return copyTextOf(source, documentId, units.units, notRead, passages);
   }
   return null;
 }

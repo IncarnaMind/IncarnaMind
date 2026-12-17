@@ -8,7 +8,10 @@ import { copyFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { documentTextOf } from "../../src/core/agents/conversationFilesGather";
-import { documentTextInPages } from "../../src/core/agents/conversationFilesPagedText";
+import {
+  ANOTHER_VERSION,
+  documentTextInPages,
+} from "../../src/core/agents/conversationFilesPagedText";
 import { UNITS_READ_BYTES, UNITS_READ_ROWS } from "../../src/core/documents/unitsInPages";
 import type { Database } from "../../src/core/storage";
 import { buildSyntheticLibrary } from "../helpers/conversationFilesScale";
@@ -296,6 +299,45 @@ describe("a Document's copy read a part at a time (#4392)", () => {
       library.close();
     }
   });
+  // protects=a Document kept only as Passages is laid out from the Passages of the version its read found: a new version kept just after its Units are read is read again, and with the version planned it is another version, never the new text under the old version (#4392); fails_when=the new version's Passages are given as the text of the version planned
+  it("reads a Document kept only as Passages from the version it found", async () => {
+    const library = await libraryOf(async (core, sourceDir) => {
+      const notes = await writeSourceFile(sourceDir, "收入笔记.md", `# 收入笔记\n\n${MIXED}`);
+      return (await addAndProcess(core, [notes])).map((each) => each.id);
+    });
+    try {
+      const id = library.ids[0] ?? "";
+      library.db.run(
+        "UPDATE document_pages SET deleted_at = ? WHERE document_id = ? AND deleted_at IS NULL",
+        [new Date().toISOString(), id],
+      );
+      const planned = library.documents.readUnits(id).contentHash;
+      const before = await documentTextInPages(library.source, id, undefined, paceOf(undefined));
+      expect(before).toContain("收入增长了");
+      const NEW_TEXT = "Replacement text from the new version.";
+      let kept = false;
+      const source = {
+        ...library.source,
+        readUnitsInPages: async (...args: Parameters<typeof library.source.readUnitsInPages>) => {
+          const read = await library.source.readUnitsInPages(...args);
+          if (!kept) {
+            kept = true;
+            passagesOfNewVersion(library.db, id, NEW_TEXT);
+          }
+          return read;
+        },
+      };
+      expect(await documentTextInPages(source, id, undefined, paceOf(undefined), planned)).toBe(
+        ANOTHER_VERSION,
+      );
+      expect(kept).toBe(true);
+      expect(await documentTextInPages(library.source, id, undefined, paceOf(undefined))).toBe(
+        NEW_TEXT,
+      );
+    } finally {
+      library.close();
+    }
+  });
 });
 
 function countReads<S extends { readUnitsInPages: (...args: never[]) => unknown }>(source: S) {
@@ -379,5 +421,22 @@ function manyUnits(db: Database, id: string, count: number, last: string): void 
         [randomUUID(), id, hash, n + 1, n < count ? String(n % 10) : last, now, now, now],
       );
     }
+  });
+}
+
+/** Another version of a Document kept only as Passages: its one Passage, of the new version. */
+function passagesOfNewVersion(db: Database, id: string, text: string): void {
+  const hash = `edited-${randomUUID()}`;
+  db.transaction(() => {
+    db.run("UPDATE documents SET content_hash = ? WHERE id = ?", [hash, id]);
+    db.run(
+      `UPDATE passages SET content_hash = ?, text = ? WHERE document_id = ? AND deleted_at IS NULL
+       AND id = (SELECT id FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position LIMIT 1)`,
+      [hash, text, id, id],
+    );
+    db.run(
+      "UPDATE passages SET deleted_at = ? WHERE document_id = ? AND deleted_at IS NULL AND content_hash <> ?",
+      [new Date().toISOString(), id, hash],
+    );
   });
 }

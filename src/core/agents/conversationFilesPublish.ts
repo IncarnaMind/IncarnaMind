@@ -32,7 +32,9 @@ export interface ConversationFilesSyncDeps extends ConversationFilesGatherDeps {
   readonly store: ConversationFilesAdapter;
   readUnits(documentId: string): readonly UnitText[];
   speakersOf?(documentId: string): TranscriptSpeakers | null;
-  readFallbackPassages?(documentId: string): readonly { page?: number | null; text: string }[];
+  readFallbackPassages?(
+    documentId: string,
+  ): readonly { page?: number | null; text: string; contentHash?: string }[];
   nowMs?(): number;
   afterLayout?(conversationId: string): Promise<void>;
   /** Aborted once the files start closing: a layout under way stops at its next step (#1741). */
