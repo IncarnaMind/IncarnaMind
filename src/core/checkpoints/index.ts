@@ -26,10 +26,8 @@ import {
   ANSWER_BLOCK,
   BLOCK_ID_ATTRIBUTE,
   CHECKPOINT_IDLE_MS,
-  CHECKPOINT_REASONS,
   type Checkpoint,
   type CheckpointList,
-  type CheckpointReason,
   CITATION_NODE,
   type CitationAttributes,
   CONTENT_SCHEMA_VERSION,
@@ -47,7 +45,9 @@ import { keyMarks } from "../markKeys";
 import type { MindContent } from "../mindContent";
 import { docOf } from "../proposals/merge";
 import type { Database } from "../storage";
+import { createBeforeAccept } from "./beforeAccept";
 import { compareVersions } from "./compare";
+import { isReason, parseReason } from "./reason";
 import { idleToThin } from "./thinning";
 
 export interface CheckpointsOptions {
@@ -78,15 +78,6 @@ interface Row {
 }
 
 const COLUMNS = "id, mind_id, reason, created_at, name, detail";
-
-const isReason = (value: unknown): value is CheckpointReason =>
-  CHECKPOINT_REASONS.some((reason) => reason === value);
-
-function parseReason(value: unknown): CheckpointReason {
-  if (!isReason(value))
-    throw new InvalidInputError(`"${String(value)}" isn't why a Checkpoint is saved.`);
-  return value;
-}
 
 function parseId(value: unknown, what: string): string {
   if (typeof value !== "string" || value === "")
@@ -298,6 +289,8 @@ export function createCheckpoints(options: CheckpointsOptions) {
 
   return {
     save,
+
+    saveBeforeAccept: createBeforeAccept(db, content, options.requireMind, newest, save),
 
     /** The Note was sent as `file`, as `state` held it: a Checkpoint of it as it went, kept for good. */
     sent(mindId: string, file: string, state: Uint8Array): Checkpoint {

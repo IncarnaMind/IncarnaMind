@@ -44,6 +44,26 @@ const makeList = (over: Partial<ItemVersionList> = {}): ItemVersionList => ({
 });
 
 describe("One version list labels (EN & zh-CN)", () => {
+  test("a restored autosave uses the same time as its own row in both languages", () => {
+    const at = new Date(2026, 11, 6, 14, 15).toISOString();
+    const version = makeVersion({
+      actor: { kind: "restore", fromNumber: null, fromName: null, fromAutosaveAt: at },
+    });
+    for (const [language, t] of [
+      ["en", en],
+      ["zh-CN", zh],
+    ] as const) {
+      const time = versionMoment(at, language, "time", t, NOW);
+      expect(versionActorLabel(version, 2, language, t)).toBe(
+        language === "en" ? `Put back from autosave · ${time}` : `从自动保存恢复 · ${time}`,
+      );
+      const missing = makeVersion({
+        actor: { kind: "restore", fromNumber: null, fromName: null, fromAutosaveAt: null },
+      });
+      expect(versionActorLabel(missing, 2, language, t)).toBe(t("versions.actor.restore.plain"));
+    }
+  });
+
   test("chip label shows numbered version or dated version for unnumbered items", () => {
     const noteList = makeList();
     expect(versionChipLabel(noteList, null, "en", en, NOW)).toBe("Version 5");

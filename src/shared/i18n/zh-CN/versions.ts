@@ -22,6 +22,7 @@ export const messages = {
   "versions.actor.export.file": "导出时保存 · {file}",
   "versions.actor.restore.number": "从第 {n} 版恢复",
   "versions.actor.restore.name": "从“{name}”恢复",
+  "versions.actor.restore.autosave": "从自动保存恢复 · {time}",
   "versions.actor.restore.plain": "恢复了旧版本",
   "versions.actor.original": "原始文件",
   "versions.actor.disk.changed": "文件在电脑上改过",

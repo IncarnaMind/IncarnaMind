@@ -147,13 +147,15 @@ export function createDeckVersions(deps: DeckVersionsDeps) {
         if (!state) continue;
         const stateIndex = kept.length - index;
         const fallback: VersionActor = state.first ? { kind: "original" } : { kind: "user" };
-        const actorRow = state.first ? undefined : actorByHash.get(state.contentHash);
+        const actorRow = actors.find(
+          (row) => row.content_hash === state.contentHash && row.created_at <= state.keptAt,
+        );
         versions.push({
           id: `kept:${state.id}`,
           number: index + 1,
           name: null,
           actor: actorFromDeckRow(actorRow, fallback, numberByKeptId),
-          createdAt: state.keptAt,
+          createdAt: actorRow?.created_at ?? state.keptAt,
           current: false,
           canPutBack: state.contentHash !== doc.contentHash,
           canRename: false,

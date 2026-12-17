@@ -20,6 +20,7 @@ export const messages = {
   "versions.actor.export.file": "Saved on export · {file}",
   "versions.actor.restore.number": "Put back from Version {n}",
   "versions.actor.restore.name": "Put back from “{name}”",
+  "versions.actor.restore.autosave": "Put back from autosave · {time}",
   "versions.actor.restore.plain": "Put back an earlier version",
   "versions.actor.original": "Original file",
   "versions.actor.disk.changed": "Changed on this computer",

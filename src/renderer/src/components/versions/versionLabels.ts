@@ -137,6 +137,11 @@ export function versionActorLabel(
       if (actor.fromName) {
         return t("versions.actor.restore.name", { name: actor.fromName });
       }
+      if (actor.fromAutosaveAt && !Number.isNaN(Date.parse(actor.fromAutosaveAt))) {
+        return t("versions.actor.restore.autosave", {
+          time: formatTime(actor.fromAutosaveAt, language),
+        });
+      }
       return t("versions.actor.restore.plain");
     case "original":
       return t("versions.actor.original");

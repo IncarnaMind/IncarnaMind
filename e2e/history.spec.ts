@@ -512,3 +512,58 @@ test("old Note version blocks ⋯ menu and ⌘K live actions and leaves current 
     await app.close();
   }
 });
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`restored autosave line at the narrowest window (${language})`, async () => {
+    const { app, window } = await launchApp(dataDir, { home });
+    try {
+      await setWindowSize(app, window, 900, 560);
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      await newMind(window);
+      const editor = window.getByTestId("mind-editor").first();
+      await editor.click();
+      await window.keyboard.type("First saved draft.");
+      const first = await window.evaluate(async () => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const id = (await bridge.listMinds())[0]?.id ?? "";
+        const checkpoint = await bridge.saveCheckpoint(id, "idle");
+        return { id, checkpoint: checkpoint.id };
+      });
+      await editor.click();
+      await window.keyboard.press("Enter");
+      await window.keyboard.type("Second saved draft.");
+      await window.evaluate(async (id) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        await bridge.saveCheckpoint(id, "idle");
+      }, first.id);
+      await editor.click();
+      await window.keyboard.press("Enter");
+      await window.keyboard.type("Current draft.");
+      await window.evaluate(async ({ id, checkpoint }) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        await bridge.putBackVersion({ kind: "mind", id }, checkpoint);
+      }, first);
+      await runFromPalette(window, translate(language, "versions.command"));
+      const popover = window.getByTestId("version-list-popover");
+      const line = popover.locator(".version-row-meta").filter({
+        hasText: language === "en" ? "Put back from autosave ·" : "从自动保存恢复 ·",
+      });
+      await expect(line).toBeVisible();
+      await test.info().attach(`autosave-${language}`, {
+        body: await window.screenshot({ animations: "disabled" }),
+        contentType: "image/png",
+      });
+      const width = await line.evaluate((node) => ({
+        available: node.clientWidth,
+        needed: node.scrollWidth,
+      }));
+      expect(
+        width.needed,
+        `The line needs ${width.needed}px but has ${width.available}px`,
+      ).toBeLessThanOrEqual(width.available);
+    } finally {
+      await app.close();
+    }
+  });
+}
