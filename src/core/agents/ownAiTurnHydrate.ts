@@ -291,7 +291,13 @@ export function hydrateTurnRows(
       ...(detail.limit && { limit: detail.limit }),
       ...(detail.versions && { versions: detail.versions }),
       ...(storedPurpose && { purpose: storedPurpose }),
-      ...noteAskPayload.payloadFieldsOf(row.request_payload, deps.maxWords, deps.log, row.request),
+      ...noteAskPayload.payloadFieldsOf(
+        row.request_payload,
+        deps.maxWords,
+        deps.log,
+        row.request,
+        row.id,
+      ),
       seenAt: row.seen_at,
     };
   });

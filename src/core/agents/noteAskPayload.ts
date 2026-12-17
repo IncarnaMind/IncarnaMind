@@ -114,16 +114,18 @@ export function parseStoredRequestPayload(
   raw: string | null | undefined,
   maxTypedWords: number,
   log?: Logger,
+  turnId?: string,
 ): NoteTurnRequestPayload | undefined {
   if (!raw) return undefined;
   try {
     const parsed = validatePayloadRecord(JSON.parse(raw), maxTypedWords);
     if (!parsed) {
-      log?.warn("agents.ownAiConversation.badRequestPayload", { error: "empty" });
+      log?.warn("agents.ownAiConversation.badRequestPayload", { turnId, error: "empty" });
     }
     return parsed;
   } catch (error) {
     log?.warn("agents.ownAiConversation.badRequestPayload", {
+      turnId,
       error: error instanceof Error ? error.name : "invalid",
     });
     return undefined;
@@ -140,13 +142,14 @@ export function payloadFieldsOf(
   maxTypedWords: number,
   log?: Logger,
   storedRequest?: string,
+  turnId?: string,
 ): NoteTurnRequestPayload {
   if (!raw) {
     return storedRequest !== undefined && hasStoredDocumentQuoteText(storedRequest)
       ? { quoteCheck: { kind: "unverifiable" } }
       : {};
   }
-  const payload = parseStoredRequestPayload(raw, maxTypedWords, log);
+  const payload = parseStoredRequestPayload(raw, maxTypedWords, log, turnId);
   if (!payload) return { quoteCheck: { kind: "unverifiable" } };
   return {
     ...(payload.fix && { fix: payload.fix }),

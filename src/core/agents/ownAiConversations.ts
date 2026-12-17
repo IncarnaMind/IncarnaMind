@@ -338,6 +338,7 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   askable(mindId: string | null): AgentPairing[];
   /** Whether a fix request's quote may be sent to `pairingId` for `mindId` under walls and reach (#4059). */
   allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
+  fixQuoteVerifiable?(mindId: string, sentence: AskedSentence): boolean;
   /** Whether a Document's quote may be sent to `pairingId` for `mindId` under walls and reach (#822). */
   allowDocumentQuote?(pairingId: string, mindId: string, documentId: string | undefined): boolean;
   /** Whether a pairing's hosted Note switch is currently on (full hosted-agents consent accepted). */
@@ -1878,7 +1879,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       targetQuote: string,
       error: unknown,
     ): NoteRequestStart | null =>
-      noteAskRefusal.refuseUnsharedAsk(
+      noteAskRefusal.refuseQuoteAsk(
         {
           db,
           now: options.now,
@@ -5746,6 +5747,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             MAX_WORDS,
             options.log,
             row.request,
+            row.id,
           ),
           reply: row.reply,
           ...(meta.newest !== undefined && { newest: meta.newest }),

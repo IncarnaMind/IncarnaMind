@@ -8280,7 +8280,7 @@ export function createCore(adapters: CoreAdapters): Core {
         (fragment) => fragment.doc !== null && verificationOf(fragment.doc) !== null,
       ),
   });
-  const { allowDocumentQuote, allowFixQuote } = createNoteQuoteGate({
+  const { allowDocumentQuote, allowFixQuote, fixQuoteVerifiable } = createNoteQuoteGate({
     liveDocuments: () => documents.names(),
     readableDocumentIds: (pairingId, mindId, documentIds) =>
       agents.reads(pairingId, { folderIds: [], documentIds }, mindId).documentIds,
@@ -8346,6 +8346,7 @@ export function createCore(adapters: CoreAdapters): Core {
     recordAiUse: (inputs) => aiUse.recordAll(inputs),
     askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
     allowFixQuote,
+    fixQuoteVerifiable,
     allowDocumentQuote,
     isHostedEnabled: (pairing) =>
       consent.status("hosted-agents", serviceOf(pairing)) === "accepted",
