@@ -348,6 +348,51 @@ describe("a part read the program cut, read again (#4132)", () => {
     );
   });
 
+  // protects=a cut part read given both a Folder and the one Document it held records only that Document in its replay target, so it reads the same after the Folder gains another Document; fails_when=the replay keeps the Folder and is refused once the Folder holds more than that Document
+  it("reads a Folder part narrowed to its one Document again after the Folder grows", async () => {
+    let replayed: ReturnType<typeof outOf> | undefined;
+    let charlie = "";
+    const small = (name: string) => ({
+      name: `${name}.md`,
+      body: `# ${name}\n\nMARKER-${name}: ${SENTENCE}`,
+    });
+    await harbourRun(
+      [small("Charlie log"), small("Delta log")],
+      async (agent, request, harbour) => {
+        const [first, second] = harbour.docs;
+        if (!first || !second) throw new Error("The logs weren't added.");
+        charlie = first.id;
+        await harbour.core.assignDocumentGroup(second.id, harbour.folders.docks);
+        const before = harbour.turns.filter((turn) => turn.steps).at(-1)?.steps?.length ?? 0;
+        request.onPartDelivery?.(true);
+        const alone = outOf(
+          await agent.callTool({
+            name: "read_passages",
+            arguments: { folderId: harbour.folders.harbour, documentId: charlie, part: 1 },
+          }),
+        );
+        expect(alone.refused).toBeNull();
+        request.onOutputTruncated?.();
+        let replay: Record<string, unknown> | undefined;
+        await expect
+          .poll(() => {
+            const steps = harbour.turns.filter((turn) => turn.steps).at(-1)?.steps ?? [];
+            const last = steps
+              .slice(before)
+              .filter((step) => step.kind === "call")
+              .at(-1);
+            replay = last?.kind === "call" ? { ...last.replay } : undefined;
+            return replay?.plan;
+          })
+          .toBeDefined();
+        await harbour.core.assignDocumentGroup(second.id, harbour.folders.harbour);
+        replayed = outOf(await agent.callTool({ name: "read_passages", arguments: { ...replay } }));
+      },
+    );
+    expect(replayed?.refused).toBeNull();
+    expect(replayed?.out.documents.map((doc) => doc.documentId)).toEqual([charlie]);
+  });
+
   // protects=a Document named by its own id in a part read is given while it is in the conversation's reach, also after it moved to another shared Folder, and refused once it is out of reach or behind a wall; fails_when=a Document out of reach or walled is read through the plan that once counted it, or one moved to another shared Folder is refused
   it("reads a Document named by its id while it is in reach, and refuses it once it isn't", async () => {
     const outcomes: Record<string, { refused: boolean; given: string[] }> = {};

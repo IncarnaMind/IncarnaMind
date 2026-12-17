@@ -5288,8 +5288,9 @@ export function createAgentAccess(
       input.documentId === undefined
         ? undefined
         : resolveInPart(rawDocumentRef(input.documentId, "documentId"));
-    // A cut part is read again by the ids this call resolved, never by a name another may take.
-    const chosen = { ...given, ...(explicitOne !== undefined && { documentId: explicitOne }) };
+    // A cut part is read again by the ids this call resolved, never by a name another may take,
+    // and by the one Document it was narrowed to, never by a Folder that may hold more since.
+    const chosen = explicitOne !== undefined ? { documentId: explicitOne } : { ...given };
     if (explicitOne !== undefined) {
       if (given !== undefined) {
         if ("folderId" in given && !reachedFolders(deps, pairing).has(given.folderId)) {
