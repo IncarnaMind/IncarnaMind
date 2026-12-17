@@ -9,6 +9,7 @@ export const messages = {
   "meetings.foot.micEnded": "麦克风已断开",
   "meetings.foot.micMissing": "找不到麦克风",
   "meetings.foot.micSilent": "听不到你的麦克风",
+  "meetings.foot.micWaiting": "正在等待麦克风…",
   "meetings.foot.pause": "暂停录制",
   "meetings.foot.resume": "继续录制",
   "meetings.foot.resumeTip": "继续录制这场会议",
