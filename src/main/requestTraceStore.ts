@@ -10,6 +10,7 @@ import { REDACTED, redactSecrets } from "../core/redact";
 
 const ID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
+const SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const SECRET_FIELD =
   /(?:^|_)(?:access_key|api_key|authorization|cookie|credential|jwt|password|passwd|private_key|secret|secret_key|token)$/i;
 
@@ -100,7 +101,11 @@ interface ConversationWrites {
   deleted: boolean;
 }
 
-export function createRequestTraceStore(dataDir: string, log: Logger): RequestTraceStore {
+export function createRequestTraceStore(
+  dataDir: string,
+  log: Logger,
+  onWake?: (listener: () => Promise<void>) => void,
+): RequestTraceStore {
   const directory = join(dataDir, "request-traces");
   let sweepFailed = false;
   const reportSweep = (error: unknown) => {
@@ -108,9 +113,37 @@ export function createRequestTraceStore(dataDir: string, log: Logger): RequestTr
     sweepFailed = true;
     log.warn("request.traceSweepFailed", { code: codeOf(error) });
   };
-  const ready = sweep(directory, Date.now() - RETENTION_MS, reportSweep).catch(reportSweep);
+  let ready = sweep(directory, Date.now() - RETENTION_MS, reportSweep).catch(reportSweep);
   const groups = new Map<string, ConversationWrites>();
   const disconnected = new Set<string>();
+  let nextSweep = Date.now() + SWEEP_INTERVAL_MS;
+  const sweepIfDue = () => {
+    const now = Date.now();
+    if (now < nextSweep) return;
+    nextSweep = now + SWEEP_INTERVAL_MS;
+    ready = Promise.all([ready, ...Array.from(groups.values(), (group) => group.tail)])
+      .then(() => sweep(directory, now - RETENTION_MS, reportSweep))
+      .catch(reportSweep);
+    for (const group of groups.values()) group.tail = ready;
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const schedule = () => {
+    clearTimeout(timer);
+    timer = setTimeout(
+      () => {
+        sweepIfDue();
+        schedule();
+      },
+      Math.max(0, nextSweep - Date.now()),
+    );
+    timer.unref();
+  };
+  schedule();
+  onWake?.(() => {
+    sweepIfDue();
+    schedule();
+    return ready;
+  });
   const groupFor = (id: string) => {
     const existing = groups.get(id);
     if (existing) return existing;

@@ -1419,7 +1419,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const createConversation = (mindId: string, pairingId: string): ConversationRow => {
     const at = options.now();
     const row: ConversationRow = {
-      id: options.newId(),
+      id: typing.takeReserved(mindId) ?? options.newId(),
       mind_id: mindId,
       pairing_id: pairingId,
       session_id: options.newId(),
@@ -4719,6 +4719,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             }
           : undefined,
       );
+      trace?.close(signal.aborted ? "stopped" : "failed");
       handOn(next);
       return;
     }
@@ -5698,6 +5699,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     );
 
   const filesCleanup = convFiles.conversationFilesCleanup(db, options);
+  const typing = convFiles.createConversationFilesTyping(db, options, {
+    runsOn: async (mindId) => (await availableHostedCandidates(options.askable(mindId)))[0] ?? null,
+    latestConversationId,
+    busy: (id) => running.has(id) || preflighting.has(id) || held.has(id),
+  });
   const controls = createNoteControls({
     db,
     newId: options.newId,
@@ -6398,6 +6404,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           [pairingId],
         ),
       );
+      await filesCleanup.clearOwnedByPairing(pairingId);
       activeNoteConversation.dropPairing(db, options.newId, options.now(), pairingId);
       options.changed?.();
     },
@@ -6410,14 +6417,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       });
     },
 
-    /** The connections that have conversations kept, for the consent to be checked against. */
-    pairingsWithConversations(): string[] {
-      return db
-        .all<{ pairing_id: string }>(
-          "SELECT DISTINCT pairing_id FROM own_ai_conversations WHERE deleted_at IS NULL",
-        )
-        .map((row) => row.pairing_id);
-    },
+    pairingsWithConversations: typing.pairingsWithConversations,
+    typed: typing.typed,
 
     clearUsage(): void {
       for (const run of running.values()) run.live.clearUsage();

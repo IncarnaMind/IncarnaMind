@@ -1,35 +1,26 @@
 import type { SearchScope } from "../api";
-import { syncItemsOf } from "./conversationFilesAssemble";
 import { createKeptBindings } from "./conversationFilesBindingsKept";
-import { clearManySettled } from "./conversationFilesClearMany";
-import { relPathBudgetFor } from "./conversationFilesFormat";
-import {
-  type ConversationFileSourceDoc,
-  type ConversationFilesSyncDeps,
-  type ConversationReachSnapshot,
-  documentTextOf,
-  gatherConversationFiles,
-  type SavedConversationPlan,
-} from "./conversationFilesGather";
-import { createCoreSliceYielder } from "./conversationFilesLayout";
+import { createSlots, throwSettled } from "./conversationFilesClearMany";
+import { documentTextOf } from "./conversationFilesGather";
 import { lookupSavedFile, lookupSavedPlace } from "./conversationFilesLook";
-import { bindingsToRecord } from "./conversationFilesPaths";
+import type { ConversationFilePlan } from "./conversationFilesPlan";
 import {
-  CONVERSATION_LIBRARY_DIR,
-  type ConversationFilePlan,
-  planConversationFiles,
-} from "./conversationFilesPlan";
+  type ConversationFilesSyncDeps,
+  createConversationLayOut,
+  type HeldLayout,
+  LAYOUT_STOPPED,
+} from "./conversationFilesPublish";
+import { createConversationFilesRegistry, type WaitingRemoval } from "./conversationFilesRegistry";
 import { savedDocuments, savedFileOf } from "./conversationFilesSaved";
-import { leftReach } from "./conversationFilesTakenAway";
 
 export type {
   ConversationFileSourceDoc,
-  ConversationFilesSyncDeps,
   ConversationReachSnapshot,
-  SavedConversationPlan,
-};
-
-type LaidOut = { readonly libraryDir: string; readonly documentCount: number };
+} from "./conversationFilesGather";
+export type {
+  ConversationFilesSyncDeps,
+  HeldLayout as SavedConversationPlan,
+} from "./conversationFilesPublish";
 
 /**
  * Coordinates per-conversation mirrored Library files in core without Node built-ins (#4392):
@@ -38,21 +29,18 @@ type LaidOut = { readonly libraryDir: string; readonly documentCount: number };
  * `ConversationFilesAdapter`, and retains each conversation's live path map during requests.
  */
 export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
-  const plans = new Map<string, SavedConversationPlan>();
+  const plans = new Map<string, HeldLayout>();
   const kept = createKeptBindings();
-  const generations = new Map<string, number>();
-  const inFlight = new Map<string, number>();
-  const running = new Map<string, Set<Promise<unknown>>>();
-  const newest = new Map<string, Promise<LaidOut | null>>();
+  const registry = createConversationFilesRegistry();
+  const inFlight = new Set<string>();
+  /** The newest layout asked for as the User types, per conversation, and what each one published was planned from. */
+  const newestWarm = new Map<string, object>();
+  const warmed = new Map<string, { inputsKey: string; generation: number }>();
 
-  const bump = (id: string) => {
-    generations.set(id, (generations.get(id) ?? 0) + 1);
-  };
-
-  const readDocumentText = (id: string, notRead?: string) => documentTextOf(deps, id, notRead);
+  const slots = createSlots();
 
   const inUse = (id: string): boolean =>
-    inFlight.has(id) || deps.activeConversationIds?.().has(id) === true;
+    inFlight.has(id) || layouts.has(id) || deps.activeConversationIds?.().has(id) === true;
 
   /**
    * The conversations in use first, then the most recently used, so their copies go soonest
@@ -67,203 +55,141 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     );
   };
 
-  const dropState = (conversationId: string): void => {
+  /** Cancels what was asked for before; the clear's own job then runs in the lane. */
+  const drop = (conversationId: string): void => {
     plans.delete(conversationId);
+    warmed.delete(conversationId);
     kept.forget(conversationId);
   };
 
-  const clearAfterFailure = async (conversationId: string): Promise<void> => {
-    bump(conversationId);
-    dropState(conversationId);
-    await deps.store.clear(conversationId).catch((error: unknown) => {
-      deps.log?.warn("agents.conversationFiles.clearAfterFailureFailed", {
-        error: error instanceof Error ? error.name : "unknown",
-      });
+  /**
+   * Cancels what was asked for before. Marked pending in the store, a write it is making stops at
+   * its next step, so the clear waits for no long layout, and one cut short by a quit is finished
+   * at the next start.
+   */
+  const forget = (conversationId: string): Promise<void> => {
+    drop(conversationId);
+    registry.cancel(conversationId);
+    return (deps.store.markPendingClear?.(conversationId) ?? Promise.resolve()).catch(
+      (error: unknown) => {
+        deps.log?.warn("agents.conversationFiles.markPendingClearFailed", {
+          error: error instanceof Error ? error.name : "unknown",
+        });
+      },
+    );
+  };
+
+  const clearInLane = (conversationId: string): Promise<void> => {
+    const marked = forget(conversationId);
+    return registry.queue(conversationId, () =>
+      slots(async () => {
+        drop(conversationId);
+        await marked;
+        await deps.store.clear(conversationId);
+        registry.disown(conversationId);
+      }),
+    );
+  };
+
+  const layOut = createConversationLayOut(deps, {
+    plans,
+    warmed,
+    registry,
+    inFlight,
+    kept,
+  });
+
+  const asked = (conversationId: string, pairingId: string, mindId: string): number => {
+    registry.own(conversationId, { mindId, pairingId });
+    return registry.generation(conversationId);
+  };
+
+  /** Layouts queued or running per conversation; a queued clear is not one, so a sweep still clears it. */
+  const layouts = new Map<string, number>();
+  const queueLayout = <T>(
+    conversationId: string,
+    run: () => Promise<T | typeof LAYOUT_STOPPED>,
+  ): Promise<T> => {
+    layouts.set(conversationId, (layouts.get(conversationId) ?? 0) + 1);
+    // Stopped by a removal, it runs again behind it, and its caller waits for that run (#4392).
+    const attempt = (): Promise<T> =>
+      registry
+        .queue(conversationId, run)
+        .then((result) => (result === LAYOUT_STOPPED ? attempt() : result));
+    return attempt().finally(() => {
+      const left = (layouts.get(conversationId) ?? 1) - 1;
+      if (left > 0) layouts.set(conversationId, left);
+      else layouts.delete(conversationId);
     });
   };
 
-  const prepare = (
-    conversationId: string,
-    pairingId: string,
-    mindId: string,
-    scope?: SearchScope,
-    stillAllowed?: () => boolean,
-    options?: { readonly allDocuments?: boolean; readonly usedAt?: number },
-  ): Promise<LaidOut | null> => {
-    const usedAt = options?.usedAt ?? deps.nowMs?.();
-    const allDocuments = options?.allDocuments;
-    const runs = running.get(conversationId) ?? new Set<Promise<unknown>>();
-    running.set(conversationId, runs);
-    let run: Promise<LaidOut | null> | undefined;
-    const overtaken = () => newest.get(conversationId) !== run;
-    run = layOut(
-      conversationId,
-      pairingId,
-      mindId,
-      scope,
-      stillAllowed,
-      usedAt,
-      allDocuments,
-      overtaken,
-    );
-    newest.set(conversationId, run);
-    runs.add(run);
-    const forget = () => {
-      runs.delete(run);
-      if (runs.size === 0 && running.get(conversationId) === runs) running.delete(conversationId);
-    };
-    run.then(forget, forget);
-    return run;
-  };
-
-  const layOut = async (
-    conversationId: string,
-    pairingId: string,
-    mindId: string,
-    scope: SearchScope | undefined,
-    stillAllowed: (() => boolean) | undefined,
-    usedAt: number | undefined,
-    allDocuments: boolean | undefined,
-    overtaken: () => boolean,
-  ): Promise<LaidOut | null> => {
-    const genAtStart = generations.get(conversationId) ?? 0;
-    const isStale = () => (generations.get(conversationId) ?? 0) !== genAtStart;
-    const abandoned = () =>
-      isStale() || stillAllowed?.() === false || deps.closing?.aborted === true;
-    inFlight.set(conversationId, (inFlight.get(conversationId) ?? 0) + 1);
-    try {
-      const target = await deps.store.resolveTarget?.(conversationId);
-      if (abandoned()) return null;
-      const libraryDir = target?.libraryDir ?? CONVERSATION_LIBRARY_DIR;
-      const roots = target
-        ? [...new Set([target.conversationDir, target.realConversationDir].filter((p) => p !== ""))]
-        : [];
-      const maybeYield = createCoreSliceYielder();
-
-      const reach = deps.reach(pairingId, mindId, scope, allDocuments);
-      await maybeYield();
-      if (abandoned()) return null;
-      const folders = deps.folders();
-      const folderMap = deps.folderByDocument?.();
-      await maybeYield();
-      if (abandoned()) return null;
-      const allDocs = deps.documents();
-      const liveTranscripts = deps.liveTranscripts?.();
-      await maybeYield();
-      if (abandoned()) return null;
-
-      const gathered = await gatherConversationFiles({
-        reach,
-        documents: allDocs,
-        folderByDocument: folderMap,
-        liveTranscripts,
-        minds: deps.minds(),
-        ownMindId: mindId,
-        readNoteText: deps.readNoteText,
-        maybeYield,
-        abandoned,
-      });
-      if (!gathered) return null;
-      const { documents, unreadyDocuments, notes, noteTexts, liveTexts, pendingOwnTranscript } =
-        gathered;
-
-      const bindings = kept.before(conversationId, target);
-
-      let plannedDir = libraryDir;
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        await maybeYield();
-        if (abandoned()) return null;
-        const budget = target
-          ? relPathBudgetFor(target.conversationDir, target.realConversationDir, plannedDir)
-          : undefined;
-        const plan = planConversationFiles({
-          libraryDir: plannedDir,
-          ...(budget && {
-            maxRelPathChars: budget.maxRelPathChars,
-            maxDirChars: budget.maxDirChars,
-          }),
-          folders,
-          documents,
-          unreadyDocuments,
-          notes,
-          notSharedCount: reach.notSharedCount,
-          nothingShared: reach.nothingShared,
-          scopeNotice: reach.scopeNotice,
-          ownTranscriptId: reach.ownTranscriptId,
-          pendingOwnTranscript,
-          previousBindings: bindingsToRecord(bindings.merged),
-          ...(bindings.reservedPaths && { reservedPaths: bindings.reservedPaths }),
-        });
-        await maybeYield();
-        if (abandoned()) return null;
-        const nextBindingsMap = bindings.next(plan.entries);
-        const items = syncItemsOf(plan, (entry) =>
-          entry.kind === "document"
-            ? (liveTexts.get(entry.documentId) ?? readDocumentText(entry.documentId, entry.notRead))
-            : (noteTexts.get(entry.mindId) ?? ""),
-        );
-        // An overtaken layout writes nothing: its reach may be older than a removal made since
-        // (#4392).
-        if (overtaken()) return (await newest.get(conversationId)) ?? null;
-        // Taken away while this was planned: never written, planned again with the reach now.
-        if (leftReach(plan.entries, reach, deps.reach(pairingId, mindId, scope, allDocuments))) {
-          const args = [scope, stillAllowed, usedAt, allDocuments, overtaken] as const;
-          return layOut(conversationId, pairingId, mindId, ...args);
-        }
-        const synced = await deps.store.sync(
-          conversationId,
-          items,
-          (sizes) => plan.renderIndex(sizes),
-          plannedDir,
-          usedAt,
-          bindingsToRecord(nextBindingsMap),
-        );
-        if (isStale()) {
-          plans.delete(conversationId);
-          return null;
-        }
-        // A closing store writes nothing and says so with no result: no folder to hand on (#1741).
-        if (synced === undefined && deps.closing?.aborted) return null;
-        const actualDir = synced?.libraryDir ?? plannedDir;
-        if (actualDir !== plannedDir) {
-          if (attempt === 0) {
-            plannedDir = actualDir;
-            continue;
-          }
-          throw new Error(
-            `Mirrored library layout landed in ${actualDir}, expected ${plannedDir}.`,
-          );
-        }
-        kept.keep(conversationId, nextBindingsMap, bindings.reserved);
-        plans.set(conversationId, {
-          plan,
-          libraryDir: actualDir,
-          roots,
-          pairingId,
-          mindId,
-          scope,
-          usedAt,
-          bindings: nextBindingsMap,
-        });
-        await deps.afterLayout?.(conversationId);
-        return stillAllowed?.() === false
-          ? null
-          : { libraryDir: actualDir, documentCount: documents.length };
-      }
-      throw new Error("Mirrored library layout did not settle on a folder.");
-    } catch (error) {
-      if (stillAllowed?.() === false) return null;
-      await clearAfterFailure(conversationId);
-      throw error;
-    } finally {
-      const left = (inFlight.get(conversationId) ?? 1) - 1;
-      if (left > 0) inFlight.set(conversationId, left);
-      else inFlight.delete(conversationId);
-    }
+  /** Asks the layout running again, for removals already waiting: what they take may have grown. */
+  const changedMeanwhile = (conversationId: string): void => {
+    const layout = registry.running(conversationId);
+    if (layout) registry.stopIfTaken(conversationId, layout);
   };
 
   return {
-    prepare,
+    /** Lays out for a Send, after every layout already asked for this conversation has finished. */
+    prepare(
+      conversationId: string,
+      pairingId: string,
+      mindId: string,
+      scope?: SearchScope,
+      stillAllowed?: () => boolean,
+      options?: { readonly allDocuments?: boolean; readonly usedAt?: number },
+    ): Promise<{ libraryDir: string; documentCount: number } | null> {
+      const generation = asked(conversationId, pairingId, mindId);
+      const usedAt = options?.usedAt ?? deps.nowMs?.();
+      return queueLayout(conversationId, () =>
+        layOut({
+          conversationId,
+          pairingId,
+          mindId,
+          scope,
+          ...(options?.allDocuments && { allDocuments: true }),
+          generation,
+          warm: false,
+          usedAt,
+          superseded: () => stillAllowed?.() === false,
+        }),
+      );
+    },
+
+    /** Lays out ahead of a Send; a newer call for the same conversation takes over from an older one. */
+    warm(
+      conversationId: string,
+      pairingId: string,
+      mindId: string,
+      scope?: SearchScope,
+      allowed?: () => boolean,
+    ): Promise<unknown> {
+      const generation = asked(conversationId, pairingId, mindId);
+      const token = {};
+      newestWarm.set(conversationId, token);
+      const superseded = () => newestWarm.get(conversationId) !== token;
+      return queueLayout(conversationId, () =>
+        layOut({
+          conversationId,
+          pairingId,
+          mindId,
+          scope,
+          generation,
+          warm: true,
+          usedAt: deps.nowMs?.(),
+          superseded,
+          allowed,
+        }),
+      )
+        .catch((error: unknown) => {
+          deps.log?.warn("agents.conversationFiles.typedLayoutFailed", {
+            error: error instanceof Error ? error.name : "unknown",
+          });
+        })
+        .finally(() => {
+          if (!superseded()) newestWarm.delete(conversationId);
+        });
+    },
 
     libraryDir(conversationId: string): string | null {
       return plans.get(conversationId)?.libraryDir ?? null;
@@ -285,8 +211,12 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       savedFileOf(plans.get(conversationId), documentId),
     documentsLaidOut: (conversationId: string) => savedDocuments(plans.get(conversationId)),
 
-    forgetPlan: dropState,
-    saved: (conversationId: string): SavedConversationPlan | undefined => plans.get(conversationId),
+    forgetPlan(conversationId: string): void {
+      plans.delete(conversationId);
+      kept.forget(conversationId);
+    },
+
+    saved: (conversationId: string): HeldLayout | undefined => plans.get(conversationId),
 
     plannedIds: (): string[] => [...plans.keys()],
 
@@ -296,45 +226,101 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       if (saved?.plan === base) plans.set(conversationId, { ...saved, plan: next });
     },
 
-    /** Settles when no layout of this conversation is running, whatever it came to. */
-    async whenPrepared(conversationId: string): Promise<void> {
-      for (let runs = running.get(conversationId); runs; runs = running.get(conversationId)) {
-        await Promise.allSettled([...runs]);
-      }
+    /**
+     * A removal waits for its turn in the lane: each layout ahead of it, the one running and each
+     * that starts before the removal's turn, stops at its next step if the removal takes from it,
+     * and runs again behind it (#4392). Returns what ends the wait, once the removal's turn comes.
+     */
+    removalWaits(conversationId: string, removal: WaitingRemoval): () => void {
+      const release = registry.removalWaits(conversationId, removal);
+      changedMeanwhile(conversationId);
+      return release;
     },
 
-    readDocumentText,
+    changedMeanwhile,
+
+    /** Runs `job` in the conversation's lane, after every layout and clear asked for before it. */
+    inLane: <T>(conversationId: string, job: () => Promise<T>): Promise<T> =>
+      registry.queue(conversationId, () => slots(job)),
+
+    readDocumentText: (id: string, notRead?: string): string => documentTextOf(deps, id, notRead),
+
     inFlightIds(): ReadonlySet<string> {
-      return new Set(inFlight.keys());
+      return new Set([...inFlight, ...layouts.keys()]);
     },
+
+    owned: registry.owned,
+
+    clear: (conversationId: string): Promise<void> => clearInLane(conversationId),
+
     inUse,
     byUse,
-    clear(conversationId: string): Promise<void> {
-      bump(conversationId);
-      dropState(conversationId);
-      return deps.store.clear(conversationId);
-    },
+
     /** Clears the conversations in use first, then the most recently used (#4392). */
-    clearMany(conversationIds: readonly string[], wereInUse?: ReadonlySet<string>): Promise<void> {
-      const ordered = byUse(conversationIds, wereInUse);
-      for (const id of ordered) {
-        bump(id);
-        dropState(id);
-      }
-      return clearManySettled(ordered, (id) => deps.store.clear(id));
+    async clearMany(
+      conversationIds: readonly string[],
+      wereInUse?: ReadonlySet<string>,
+    ): Promise<void> {
+      const ids = byUse([...new Set(conversationIds)], wereInUse);
+      throwSettled(await Promise.allSettled(ids.map((id) => clearInLane(id))));
     },
-    clearAll(): Promise<void> {
-      for (const id of [...plans.keys(), ...generations.keys()]) bump(id);
-      plans.clear();
-      kept.forgetAll();
-      return deps.store.clearAll();
+
+    /**
+     * Clears the conversations recorded by an earlier launch that, when each one's turn comes,
+     * has no row and no layout asked for in this launch (#4392).
+     */
+    async clearUnclaimed(
+      conversationIds: readonly string[],
+      hasRow: (conversationId: string) => boolean,
+    ): Promise<void> {
+      const claimed = (id: string) => registry.isOwned(id) || hasRow(id);
+      throwSettled(
+        await Promise.allSettled(
+          [...new Set(conversationIds)].map((id) =>
+            registry.queue(id, () =>
+              slots(async () => {
+                if (claimed(id)) return;
+                await deps.store.clear(id);
+              }),
+            ),
+          ),
+        ),
+      );
+    },
+
+    /**
+     * Clears every conversation in its own lane: each one with files asked for in this launch, and
+     * each one left on disk that, when its turn comes, nothing in this launch owns (#4392). No
+     * folder goes outside its conversation's lane, so one started meanwhile keeps its files. A
+     * folder a move kept beside a conversation's own is cleared even then: its live copy is never
+     * there.
+     */
+    async clearAll(): Promise<void> {
+      const ids = registry.ids();
+      const asked = new Set(ids);
+      const clears: Promise<void>[] = ids.map((id) => clearInLane(id));
+      try {
+        for (const { id, moved } of (await deps.store.onDisk?.()) ?? []) {
+          if (asked.has(id) && moved.length === 0) continue;
+          clears.push(
+            registry.queue(id, () =>
+              slots(async () => {
+                const own = asked.has(id) || registry.isOwned(id) ? [] : [deps.store.clear(id)];
+                const each = moved.map((name) => deps.store.clearMoved?.(id, name));
+                throwSettled(await Promise.allSettled([...own, ...each]));
+              }),
+            ),
+          );
+        }
+      } catch (error: unknown) {
+        clears.push(Promise.reject(error));
+      }
+      throwSettled(await Promise.allSettled(clears));
     },
   };
 }
 
+export { createConversationFilesCleaner } from "./conversationFilesCleaner";
 export { createCoreConversationFilesLifecycle } from "./conversationFilesCleanup";
-export {
-  createConversationFilesCleaner,
-  createCoreConversationFilesHooks,
-} from "./conversationFilesHooks";
+export { createCoreConversationFilesHooks } from "./conversationFilesHooks";
 export type ConversationFilesSync = ReturnType<typeof createConversationFilesSync>;

@@ -46,6 +46,10 @@ const TAKING_AWAY: Op[] = [
   { k: "quitLayout", note: 0, prog: 0 },
   { k: "ask", note: 0, prog: 0, fresh: false },
   { k: "ask", note: 2, prog: 0, fresh: false },
+  { k: "removeOverLayout", pick: 0, note: 0, prog: 0, clear: false },
+  { k: "removeOverLayout", pick: 1, note: 0, prog: 0, clear: true },
+  { k: "local", on: false },
+  { k: "ask", note: 0, prog: 0, fresh: false },
   { k: "quitClear", what: 1, note: 2, prog: 0 },
   { k: "quitClear", what: 0, note: 0, prog: 0 },
 ];
@@ -81,6 +85,8 @@ describe("conversation files keep exactly what the program may read (#4392)", ()
       6,
     );
     expect(result.outcomes.get("quit during a clear")).toBe(2);
+    expect(result.outcomes.get("removal over a layout")).toBe(1);
+    expect(result.outcomes.get("removal over a layout and a clear")).toBe(1);
   }, 120_000);
 
   it("keeps each Folder's own INDEX.txt true once the index is split", async () => {

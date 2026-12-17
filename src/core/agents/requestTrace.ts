@@ -1,7 +1,9 @@
 import type { Logger, OwnAiClient } from "../adapters";
 import type { AgentClientId } from "../api";
 import { LOG_PROGRAM_KINDS, logMode, logOutcome, logStepName } from "./requestTraceNames";
+import { traceError } from "./requestTraceScoped";
 
+export { traceError, traceForRun, traceQuestion } from "./requestTraceScoped";
 export { LOG_PROGRAM_KINDS };
 export const MAX_TRACE_DATA_BYTES = 1_000_000;
 
@@ -41,10 +43,6 @@ function sizeOf(value: unknown) {
   } catch {
     return 0;
   }
-}
-
-export function traceError(error: unknown) {
-  return error instanceof Error ? { name: error.name, message: error.message } : { error };
 }
 
 function createRequestTrace({
@@ -97,6 +95,7 @@ function createRequestTrace({
   let modelRequests = 0;
   const pending = new Set<FinishStep>();
   const failedToolNames = new Map<string, Set<() => void>>();
+  let waitingToFinish: { outcome: string; data: unknown } | null = null;
 
   function firstTool(atMs: number) {
     if (firstToolMs !== undefined) return;
@@ -150,6 +149,10 @@ function createRequestTrace({
         resultBytes,
         outcome: stepOk ? "ok" : "failed",
       });
+      if (pending.size === 0 && waitingToFinish) {
+        const { outcome, data } = waitingToFinish;
+        finishTrace(outcome, data);
+      }
     };
     pending.add(finish);
     return finish;
@@ -160,6 +163,30 @@ function createRequestTrace({
     mode = reported;
     log.info("request.mode", { ...fields, mode: logMode(mode), atMs: elapsed() });
   };
+  function finishTrace(outcome: string, data?: unknown) {
+    if (ended) return;
+    waitingToFinish = null;
+    for (const unfinished of pending) unfinished(false);
+    const totalMs = elapsed();
+    advance(totalMs);
+    record("end", { outcome, data });
+    ended = true;
+    log.info("request.end", {
+      ...fields,
+      outcome: logOutcome(outcome),
+      totalMs,
+      firstTextMs: firstTextMs ?? null,
+      firstToolMs: firstToolMs ?? null,
+      toolMs: time.tool,
+      programMs: time.program,
+      askMs: time.ask,
+      waitingMs: time.waiting,
+      toolCalls,
+      programSteps,
+      asks,
+      modelRequests,
+    });
+  }
   log.info("request.start", { ...fields, mode: logMode(mode) });
   record("start", { ...fields, mode });
 
@@ -184,28 +211,14 @@ function createRequestTrace({
       modelRequests += 1;
       log.info("request.model", { ...fields, number: modelRequests, atMs: elapsed() });
     },
-    finish(outcome: string, data?: unknown) {
+    finish(outcome: string, data?: unknown, waitForSteps = false) {
       if (ended) return;
-      for (const unfinished of pending) unfinished(false);
-      const totalMs = elapsed();
-      advance(totalMs);
-      record("end", { outcome, data });
-      ended = true;
-      log.info("request.end", {
-        ...fields,
-        outcome: logOutcome(outcome),
-        totalMs,
-        firstTextMs: firstTextMs ?? null,
-        firstToolMs: firstToolMs ?? null,
-        toolMs: time.tool,
-        programMs: time.program,
-        askMs: time.ask,
-        waitingMs: time.waiting,
-        toolCalls,
-        programSteps,
-        asks,
-        modelRequests,
-      });
+      if (waitForSteps && pending.size > 0) {
+        waitingToFinish = { outcome, data };
+        return;
+      }
+      const saved = waitingToFinish ?? { outcome, data };
+      finishTrace(saved.outcome, saved.data);
     },
   };
 }
@@ -225,41 +238,6 @@ export function traceBackgroundCheck(
     crypto.randomUUID(),
     signal,
   );
-}
-
-export function traceForRun(
-  channel: RequestTraceChannel,
-  trace: RequestTrace,
-  run: number,
-): RequestTraceChannel {
-  const scoped: RequestTrace = {
-    ...trace,
-    record: (event, data) => trace.record(event, data, run),
-    step: (kind, name, input) => trace.step(kind, name, input, run),
-  };
-  return {
-    current: () => scoped,
-    forRequest: () => scoped,
-    protect: channel.protect,
-    ...(channel.recording !== undefined && { recording: channel.recording }),
-  };
-}
-
-export function traceQuestion<T, R>(
-  trace: RequestTraceChannel,
-  ask: (question: T, signal: AbortSignal) => Promise<R>,
-) {
-  return async (question: T, signal: AbortSignal): Promise<R> => {
-    const done = trace.current()?.step("ask", "permission", question);
-    try {
-      const answer = await ask(question, signal);
-      done?.(true, answer);
-      return answer;
-    } catch (error) {
-      done?.(false, traceError(error));
-      throw error;
-    }
-  };
 }
 
 export const selectConversationTraceStore = (
@@ -307,7 +285,7 @@ export function createRequestTraceChannel(
       forRequest(id);
     },
     finish(id: string, outcome: string, data?: unknown) {
-      records.get(id)?.finish(outcome, data);
+      records.get(id)?.finish(outcome, data, true);
     },
     close(outcome: string, data?: unknown) {
       signal.removeEventListener("abort", stop);

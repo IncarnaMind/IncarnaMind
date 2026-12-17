@@ -58,6 +58,7 @@ export type Op =
   | { k: "during"; what: number; pick: number; note: number; prog: number }
   | { k: "quitSoon"; doc: number }
   | { k: "quitLayout"; note: number; prog: number }
+  | { k: "removeOverLayout"; pick: number; note: number; prog: number; clear: boolean }
   | { k: "quitClear"; what: number; note: number; prog: number };
 
 const NAMES = ["Report", "report", "Résumé 简历", "Résumé 简历", "Minutes", "季度报告", "Index"];
@@ -157,6 +158,7 @@ const WEIGHTS: [Op["k"], number][] = [
   ["quitSoon", 1],
   ["quitLayout", 1],
   ["quitClear", 1],
+  ["removeOverLayout", 2],
 ];
 
 /** Text the User took away is gone from every copy this long after the change (#4392). */
@@ -248,6 +250,9 @@ export function generate(seed: number, length: number): Op[] {
         break;
       case "quitLayout":
         ops.push({ k: kind, note: int(2), prog: int(2) });
+        break;
+      case "removeOverLayout":
+        ops.push({ k: kind, pick: r, note: int(2), prog: int(2), clear: int(2) === 0 });
         break;
       default:
         ops.push({ k: kind } as Op);
@@ -1064,7 +1069,103 @@ async function apply(state: State, op: Op): Promise<void> {
     case "quitClear":
       await quitDuringClear(state, op);
       return;
+    case "removeOverLayout":
+      await removeOverLayout(state, op);
+      return;
   }
+}
+
+/**
+ * A removal that overlaps a preparation and, with `clear`, a clear of the same conversation
+ * (#4392): a Send's layout waits at its write while a Document it holds a copy of is deleted and
+ * Local mode is turned on. The removal stops the layout, which runs again behind it, so none
+ * undoes another and none waits for the other.
+ */
+async function removeOverLayout(
+  state: State,
+  op: Extract<Op, { k: "removeOverLayout" }>,
+): Promise<void> {
+  const { world } = state;
+  const own = state.notes[op.note];
+  const prog = state.progs[op.prog];
+  if (!own || own.deleted || !prog?.id || state.localOnly) return;
+  const { conv } = await conversationFor(state, op.note, op.prog, false);
+  if (!conv) return;
+  const folder = join(world.conversationsDir, conv.id);
+  const copies = [...(await filesUnder(folder, folder)).values()].join("\n");
+  const doc = pick(
+    state.docs.filter((d) => !d.deleted && copies.includes(tokenOf("d", d.key, d.version))),
+    op.pick,
+  );
+  if (!doc) return;
+  world.faults.holdNextSync = true;
+  const seenBefore = world.seen.length;
+  const start = await askOrRefused(world, {
+    mindId: own.id,
+    pairingId: prog.id,
+    words: "Write slowly.",
+    conversationId: conv.id,
+  });
+  const deadline = Date.now() + 10_000;
+  while (!world.syncHeld() && Date.now() < deadline && start.kind !== "refused") {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  if (!world.syncHeld()) {
+    world.faults.holdNextSync = false;
+    await turnEnd(world, start);
+    return;
+  }
+  const changedAt = Date.now();
+  await world.core.deleteDocument(doc.id);
+  doc.deleted = true;
+  // The layout would hold longer than a removal may wait; the copy goes within 2 s all the same,
+  // as the removal tells the layout to stop rather than waiting for it (#4392).
+  const token = tokenOf("d", doc.key, doc.version);
+  const readable = async () =>
+    [...(await filesUnder(folder, folder)).values()].join("\n").includes(token);
+  while (Date.now() - changedAt < 2_000 && (await readable())) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  if (await readable()) {
+    state.violations.push({
+      step: state.step,
+      what: `removal over a layout: ${doc.key} still readable 2 s after it was deleted`,
+    });
+  }
+  while (Date.now() - changedAt < 2_500 && world.syncHeld()) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  let clearing: Promise<unknown> = Promise.resolve();
+  if (op.clear) {
+    state.localOnly = true;
+    clearing = world.core.setLocalOnly(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  world.releaseSync();
+  await clearing;
+  await turnEnd(world, start);
+  // Without the clear, the request still gets every copy its program may read, and only
+  // the deleted Document's copy may linger a moment longer.
+  const expected = await expectedFor(state, conv);
+  for (const seen of op.clear || !expected.allowed ? [] : world.seen.slice(seenBefore)) {
+    const lib = libraryOf(seen.files);
+    const copies = [...seen.files]
+      .filter(([rel]) => lib !== null && rel.startsWith(`${lib}/`))
+      .map(([, text]) => text)
+      .join("\n");
+    const missing = [
+      ...[...expected.docs].filter(([, pages]) => pages.some((page) => !copies.includes(page))),
+      ...[...expected.notes].filter(([, token]) => !copies.includes(token)),
+    ];
+    for (const [id] of missing) {
+      state.violations.push({
+        step: state.step,
+        what: `request over a removal: no copy of ${id} it may read`,
+      });
+    }
+  }
+  count(state, op.clear ? "removal over a layout and a clear" : "removal over a layout");
+  await noTakenAwayText(state, conv, changedAt, "after a removal over a layout");
 }
 
 /**

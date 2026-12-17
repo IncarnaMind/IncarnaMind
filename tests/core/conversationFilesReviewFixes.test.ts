@@ -339,8 +339,9 @@ describe("conversationFiles review fixes (#4392)", () => {
     const controlled = controlledModel();
     const models = scriptedModels(controlled.model);
     const purgedIds: string[] = [];
-    let clearAllCalls = 0;
-    let failClearAll = true;
+    // Clear all clears each conversation in its own lane, so Local mode's clears are counted here.
+    let localClears = 0;
+    let inLocalMode = false;
     let failClearSingle = true;
     let releaseClearAll = () => {};
     const clearAllGate = new Promise<void>((resolve) => {
@@ -360,14 +361,12 @@ describe("conversationFiles review fixes (#4392)", () => {
     const store: ConversationFilesAdapter = {
       ...baseStore,
       async clear(key) {
+        if (inLocalMode) {
+          localClears += 1;
+          if (localClears === 1) await clearAllGate;
+        }
         if (failClearSingle) throw new Error("single-clear-boom");
         return baseStore.clear(key);
-      },
-      async clearAll() {
-        clearAllCalls += 1;
-        if (clearAllCalls === 1) await clearAllGate;
-        if (failClearAll) throw new Error("local-clear-boom");
-        return baseStore.clearAll();
       },
     };
 
@@ -469,13 +468,15 @@ describe("conversationFiles review fixes (#4392)", () => {
         });
       });
 
+      inLocalMode = true;
       const localPromise = core.setLocalOnly(true);
       expect(await stopped).toBe("local-mode");
       expect(controlled.aborted).toBe(true);
       releaseClearAll();
       // Must NOT reject!
       await expect(localPromise).resolves.toMatchObject({ localOnly: true });
-      expect(clearAllCalls).toBe(1);
+      const firstRound = localClears;
+      expect(firstRound).toBeGreaterThanOrEqual(1);
       expect(existsSync(join(convsDir, conv2, CONVERSATION_LIBRARY_DIR))).toBe(true);
       const localFails = (await core.listAgentActivity(pairing.id)).filter(
         (a) => a.problem === "files-clear-failed",
@@ -486,10 +487,9 @@ describe("conversationFiles review fixes (#4392)", () => {
       }
 
       // Next setLocalOnly(true) retries clearAll and succeeds.
-      failClearAll = false;
       failClearSingle = false;
       await expect(core.setLocalOnly(true)).resolves.toMatchObject({ localOnly: true });
-      expect(clearAllCalls).toBe(2);
+      expect(localClears).toBeGreaterThan(firstRound);
       expect(existsSync(join(convsDir, conv2, CONVERSATION_LIBRARY_DIR))).toBe(false);
       await vi.waitFor(() => {
         expect(existsSync(join(convsDir, conv2, CONVERSATION_LIBRARY_DIR))).toBe(false);

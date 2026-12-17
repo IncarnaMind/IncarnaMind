@@ -5,6 +5,7 @@ import { CONVERSATION_FILES_IDLE_MS } from "./conversationFilesAdapter";
 import { syncItemsOf } from "./conversationFilesAssemble";
 import type { LaidOutConversation } from "./conversationFilesLaidOut";
 import type { ConversationReachOptions } from "./conversationFilesReach";
+import type { RunningLayout } from "./conversationFilesRegistry";
 import type {
   ConversationFilesSync,
   ConversationFilesSyncDeps,
@@ -21,8 +22,9 @@ export const CLEAR_RETRY_MS = 1_000;
 /**
  * Takes text the User took away from the connected AI out of every conversation's copies within
  * moments of the change, whether a request is running or not (#4392): after each change that can
- * narrow reach, one pass per laid-out conversation, behind any layout of it already running,
- * keeps only the copies its program may still read. Kept copies are neither renamed nor rewritten.
+ * narrow reach, one pass per laid-out conversation, in its lane behind every layout and clear
+ * asked for before, keeps only the copies its program may still read. Kept copies are neither
+ * renamed nor rewritten.
  */
 export function createConversationFilesReachWatch(deps: {
   readonly sync: ConversationFilesSync;
@@ -67,13 +69,13 @@ export function createConversationFilesReachWatch(deps: {
   /** Conversations whose copies a clear failed to remove, by pairing, cleared again each pass. */
   const failing = new Map<string, string | undefined>();
 
-  const narrow = async (conversationId: string): Promise<void> => {
-    await sync.whenPrepared(conversationId);
-    const saved = sync.saved(conversationId);
-    if (!saved || lifetime.aborted) return;
-    // What may be read now, not what the change asked when the pass was queued: a change undone
-    // meanwhile, such as a deletion restored at once or a Folder shared again, takes nothing (#4392).
-    const reach = deps.agents.conversationReach(saved.pairingId, saved.mindId, {
+  /**
+   * What the program may read now, not what the change asked when the pass was queued: a change
+   * undone meanwhile, such as a deletion restored at once or a Folder shared again, takes nothing
+   * (#4392).
+   */
+  const readableNow = (pairingId: string, mindId: string) => {
+    const reach = deps.agents.conversationReach(pairingId, mindId, {
       allDocuments: true,
       ...(deps.resolveScope && { resolveScopeDocs: deps.resolveScope }),
     });
@@ -88,13 +90,39 @@ export function createConversationFilesReachWatch(deps: {
       documentId !== undefined
         ? liveDocuments.has(documentId) && reach.documentIds.has(documentId)
         : mindId !== undefined && listedNotes.has(mindId) && reach.mindIds.has(mindId);
+    return { reach, keep };
+  };
+
+  /** What the program may read of the copies on disk now, and whether that is less than they hold. */
+  const narrowing = (saved: Saved) => {
+    const { reach, keep } = readableNow(saved.pairingId, saved.mindId);
     const kept = saved.plan.narrowed(keep);
-    if (
-      kept.entries.length === saved.plan.entries.length &&
-      kept.indexText === saved.plan.indexText
-    ) {
-      return;
-    }
+    const changes =
+      kept.entries.length !== saved.plan.entries.length || kept.indexText !== saved.plan.indexText;
+    return { reach, keep, changes };
+  };
+
+  /**
+   * Whether the change takes away a copy on disk, which the layout running now would leave until
+   * it ends, or something that layout lays out (#4392).
+   */
+  const takesAway =
+    (conversationId: string) =>
+    (layout: RunningLayout): boolean => {
+      const saved = sync.saved(conversationId);
+      if (saved && narrowing(saved).changes) return true;
+      const { keep } = readableNow(layout.pairingId, layout.mindId);
+      return (
+        [...(layout.documentIds ?? [])].some((documentId) => !keep({ documentId })) ||
+        [...(layout.mindIds ?? [])].some((mindId) => !keep({ mindId }))
+      );
+    };
+
+  const narrow = async (conversationId: string): Promise<void> => {
+    const saved = sync.saved(conversationId);
+    if (!saved || lifetime.aborted) return;
+    const { reach, keep, changes } = narrowing(saved);
+    if (!changes) return;
     const next = saved.plan.narrowed(keep, reach);
     const renderIndex = (sizes: ReadonlyMap<string, number>) => next.renderIndex(sizes);
     if (source.store.remove) {
@@ -125,14 +153,11 @@ export function createConversationFilesReachWatch(deps: {
   };
 
   /**
-   * Clears what could not be narrowed. The clear is marked first so a quit or a failure leaves it
+   * Clears what could not be narrowed, marked first by the clear so a quit or a failure leaves it
    * for the next start and the sweep; a failure is tried once more, then told to the User, and
    * the conversation is kept to be cleared again at each later pass (#4392).
    */
   const clearOrKeep = async (conversationId: string, pairingId: string | undefined) => {
-    await source.store.markPendingClear?.(conversationId).catch((error: unknown) => {
-      log?.warn("agents.conversationFiles.markPendingClearFailed", { error: nameOf(error) });
-    });
     let error: unknown = null;
     for (let attempt = 0; attempt < 2 && !lifetime.aborted; attempt += 1) {
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, CLEAR_RETRY_MS));
@@ -158,17 +183,28 @@ export function createConversationFilesReachWatch(deps: {
     }
     failing.delete(conversationId);
     const before = sync.saved(conversationId)?.pairingId;
+    // A layout ahead in the lane would hold it until it ends; it stops instead, and runs again
+    // after the narrowing, keeping what it wrote that may still be read (#4392).
+    const turnCame = sync.removalWaits(conversationId, { takesAway: takesAway(conversationId) });
     try {
-      await narrow(conversationId);
+      await sync.inLane(conversationId, () => {
+        turnCame();
+        return narrow(conversationId);
+      });
     } catch (error) {
       log?.warn("agents.conversationFiles.narrowFailed", { error: nameOf(error) });
-      // Copies we could not narrow are removed whole; the next request lays them out again. A
-      // first layout has its pairing only once it is done.
+      // Copies we could not narrow are removed whole; the next request lays them out again. The
+      // clear is asked for once the lane job is over, as it queues in the same lane. A first
+      // layout has its pairing only once it is done.
       await clearOrKeep(conversationId, sync.saved(conversationId)?.pairingId ?? before);
+    } finally {
+      turnCame();
     }
   };
 
   const schedule = (conversationId: string): Promise<void> => {
+    // A pass already waiting for the lane holds this one back; the layout ahead is asked now.
+    sync.changedMeanwhile(conversationId);
     if (queued.has(conversationId)) return chains.get(conversationId) ?? Promise.resolve();
     queued.add(conversationId);
     const run = (chains.get(conversationId) ?? Promise.resolve()).then(() => {
@@ -296,6 +332,8 @@ export function createConversationFilesReachWatch(deps: {
 }
 
 export type ConversationFilesReachWatch = ReturnType<typeof createConversationFilesReachWatch>;
+
+type Saved = NonNullable<ReturnType<ConversationFilesSync["saved"]>>;
 
 export interface ReachEvents {
   on<E extends CoreEventName>(event: E, listener: CoreEventListener<E>): Unsubscribe;
