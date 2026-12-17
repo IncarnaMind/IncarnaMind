@@ -21,6 +21,7 @@ export const messages = {
   "info.from.own": "其他文档",
   "info.get": "显示简介",
   "info.get.other": "属性",
+  "info.hiddenSheetsRead": "已连同隐藏工作表一起读取",
   "info.importedAs": "已导入为笔记",
   "info.inLibrary": "在资料库中",
   "info.label": "{name} 的简介",

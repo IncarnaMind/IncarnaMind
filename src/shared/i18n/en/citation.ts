@@ -93,6 +93,8 @@ export const messages = {
     "Not checked: this Answer hit its {limit} checking limit first.",
   "citation.reason.checking": "Checking the quote, and whether it supports this sentence.",
   "citation.reason.document-removed": "The Document has been deleted.",
+  "citation.reason.hidden-sheet":
+    "The cited sheet is hidden in the workbook, and hidden sheets aren’t read.",
   "citation.reason.in-several-places":
     "The words are in several places, and nothing around them tells which.",
   "citation.reason.kept-inside": "Kept inside {folder}",

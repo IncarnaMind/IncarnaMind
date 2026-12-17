@@ -116,6 +116,7 @@ const REASONS = [
   "monthly-limit-unfinished",
   "small-model",
   "unsure-word",
+  "hidden-sheet",
   "other-call",
 ] as const satisfies readonly CitationCheckReason[];
 
