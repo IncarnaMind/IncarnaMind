@@ -56,7 +56,6 @@ test("probe #4292 on main: what the screen shows", async ({}, testInfo) => {
       Estuary: "Commuters miss the 08:15 train when the ferry is delayed.\n",
       Desert: "The desert beacon runs on solar panels year round.\n",
       Loose: "The loose memo says the ferry fare rose to 4 pounds.\n",
-      Blank: "   \n",
     };
     const paths = await Promise.all(
       Object.entries(files).map(async ([name, text]) => {
@@ -74,6 +73,13 @@ test("probe #4292 on main: what the screen shows", async ({}, testInfo) => {
     await setWindowSize(launched.app, window, 900, 760);
     await acceptPlainTextKeys(window);
     await addDocuments(window, paths);
+    const blankPath = join(sources, "Blank.txt");
+    await writeFile(blankPath, "   \n");
+    await window.evaluate(
+      async (path) => (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.addDocuments([path]),
+      blankPath,
+    );
+    await window.waitForTimeout(3000);
     const shot = async (name: string) =>
       window.screenshot({ path: testInfo.outputPath(`${name}.png`), animations: "disabled" });
     const pane = () => window.locator('[data-testid="tab-group"][data-focused]');
