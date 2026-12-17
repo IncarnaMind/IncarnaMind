@@ -238,10 +238,15 @@ export function resolveReportFileQuote(
   }
 
   const marked = quotedPage(ref.quote);
-  // Words in brackets may be the Document's own text: then the quote is searched as it stands.
+  const literal =
+    marked.quote === ref.quote
+      ? null
+      : findQuoteOnce(docText.joinedText, ref.quote, docText.matchOptions, []);
+  // Words in brackets may be the Document's own text: found as they stand, they are not a page.
   const asked =
-    marked.quote !== ref.quote &&
-    !findQuoteOnce(docText.joinedText, marked.quote, docText.matchOptions, [])
+    literal &&
+    (quotedPage(literal.quote).quote !== literal.quote ||
+      !findQuoteOnce(docText.joinedText, marked.quote, docText.matchOptions, []))
       ? { quote: ref.quote, page: null }
       : marked;
   const find = (rejectedStarts: readonly number[]) => {

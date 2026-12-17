@@ -84,4 +84,11 @@ describe("a phrase on two pages of one Passage (#4392)", () => {
     const literal = "Enter [Page 2] as the exact identifier.";
     expect(resolve(literal, [`Setup. ${literal}`, "Unrelated text."]).pages).toEqual([1, 2]);
   });
+
+  // protects=a quote found word for word, brackets and all, is that sentence even where the words without the brackets stand on another page; fails_when=the bracketed words are read as a page and the shorter sentence on page 2 is cited
+  it("prefers the sentence that holds the bracketed words to the one without them", () => {
+    const literal = "Enter [Page 2] as the exact identifier.";
+    const [first, second] = [`Setup. ${literal}`, "Then: Enter as the exact identifier."];
+    expect(resolve(literal, [first, second])).toEqual({ pages: [1, 2], units: [] });
+  });
 });
