@@ -58,6 +58,16 @@ async function sendHeld(window: Page, words: string, key = "room"): Promise<void
     .toContain("held");
 }
 
+/** Rejects the waiting change that adds `words`, from its card, or its bar once the caret is in it. */
+async function rejectWaiting(window: Page, words: string): Promise<void> {
+  const reject = window.getByTestId("change-reject").first();
+  if (!(await reject.isVisible())) {
+    await pointAndClick(window, editorOf(window).getByText(words).first());
+  }
+  await pointAndClick(window, reject);
+  await expect(editorOf(window)).not.toContainText(words);
+}
+
 const CASES = [
   { width: 1440, height: 900, scheme: "light", stills: true },
   { width: 1440, height: 900, scheme: "dark", stills: true },
@@ -133,13 +143,10 @@ for (const each of CASES) {
         "Sales rose",
       );
       await askNoteOwnAi(window, "Add when the board meets");
-      const waiting = editorOf(window).locator("ins.proposal-insert").first();
-      await expect(waiting).toBeVisible({ timeout: 20_000 });
+      await expect(editorOf(window)).toContainText("The board meets in May.", { timeout: 20_000 });
+      await expect(window.getByTestId("note-ask-stop")).toHaveCount(0, { timeout: 15_000 });
       await step("a third request, from a selection, a change waiting");
-      const reject = window.getByTestId("change-reject").first();
-      if (!(await reject.isVisible())) await pointAndClick(window, waiting);
-      await pointAndClick(window, reject);
-      await expect(editorOf(window).locator("ins.proposal-insert")).toHaveCount(0);
+      await rejectWaiting(window, "The board meets in May.");
       await step("Reject");
 
       await pointAndClick(window, window.getByRole("tab").first());
@@ -219,18 +226,12 @@ test("a second window on the Note that sent nothing settles where the window tha
     expect(await log("the change landed, the window that sent", window)).toBe(sent);
     await expect.poll(() => log("the change landed, the other window", other)).toBe(sent);
     // Outside the words selected, the change waits; answered, so the next can be proposed.
-    const reject = window.getByTestId("change-reject").first();
-    if (!(await reject.isVisible())) {
-      await pointAndClick(window, editorOf(window).locator("ins.proposal-insert").first());
-    }
-    await pointAndClick(window, reject);
-    await expect(editorOf(window)).not.toContainText("The supplier is late.");
+    await rejectWaiting(window, "The supplier is late.");
 
     // Sent from a split tab: too narrow for cards beside the text, which stays where it is.
     await splitFromTabMenu(window);
-    const split = window.locator(
-      '[data-testid="tab-group"][data-focused] [data-testid="mind-editor"]',
-    );
+    const splitGroup = window.getByTestId("tab-group").nth(1);
+    const split = splitGroup.getByTestId("mind-editor");
     await expect(split).toContainText("The quarter was good.");
     const splitLeft = () =>
       split.evaluate((editor) => Math.round(editor.getBoundingClientRect().left));
@@ -241,8 +242,11 @@ test("a second window on the Note that sent nothing settles where the window tha
       mode: "propose-existing",
       changes: [{ paragraph: "¶end+", text: "The board meets in May." }],
     });
-    await askNoteOwnAi(window, "Add when the board meets");
+    await pointAndClick(window, splitGroup.getByTestId("note-ask-input"));
+    await window.keyboard.type("Add when the board meets");
+    await window.keyboard.press("Enter");
     await expect(split).toContainText("The board meets in May.", { timeout: 20_000 });
+    await expect(splitGroup.getByTestId("note-ask-stop")).toHaveCount(0, { timeout: 15_000 });
     await settle(window);
     const after = await splitLeft();
     console.log(`card-room two windows: split, the change landed: ${after}`);
