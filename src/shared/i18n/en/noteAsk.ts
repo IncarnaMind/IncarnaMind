@@ -187,6 +187,8 @@ export const messages = {
     "{agent} stopped: the account it signs in with can’t be billed. Check its billing, then try again.",
   "noteAsk.problem.compaction":
     "{agent} couldn’t condense this note’s conversation in ten minutes, so it stopped.",
+  "noteAsk.problem.document-not-shared":
+    "That Document isn’t shared with {agent} now, so nothing was sent.",
   "noteAsk.problem.failed": "{agent} stopped before it finished.",
   "noteAsk.problem.files-unavailable":
     "IncarnaMind couldn’t place the Documents for this conversation, so {agent} answered without them.",

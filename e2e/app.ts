@@ -3215,8 +3215,8 @@ export async function openConversationMenu(window: Page, scope: Locator): Promis
  * first.
  */
 export async function expectInputRows(box: Locator): Promise<void> {
-  const { frame, head, line, words, send, about, agent, model, mode, working } = await box.evaluate(
-    (element) => {
+  const { frame, head, line, words, send, about, scope, agent, model, mode, working } =
+    await box.evaluate((element) => {
       const edges = (found: Element) => {
         const rect = found.getBoundingClientRect();
         return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right };
@@ -3236,6 +3236,7 @@ export async function expectInputRows(box: Locator): Promise<void> {
         about: at(
           '[data-testid="note-ask-note-chip"], [data-testid="note-ask-quote"], [data-testid="note-ask-working-note"]',
         ),
+        scope: at('[data-testid="note-ask-scope-chip"]'),
         agent: at('[data-testid="note-ask-agent"], [data-testid="note-ask-agent-only"]'),
         model: at('[data-testid="note-ask-model"], [data-testid="note-ask-model-only"]'),
         mode: at('[data-testid="note-ask-mode-choice"]'),
@@ -3265,8 +3266,7 @@ export async function expectInputRows(box: Locator): Promise<void> {
           };
         })(),
       };
-    },
-  );
+    });
   if (!words || !send || !about) throw new Error("The Note's input isn't on screen.");
   if (working) {
     expect(working.shown, "“Working in” and the start of the running Note's name").toBe(true);
@@ -3279,24 +3279,72 @@ export async function expectInputRows(box: Locator): Promise<void> {
   expect(send.bottom, "Send is on the words' row").toBeGreaterThan(words.top);
   expect(send.left - words.right, "the words reach Send").toBeLessThanOrEqual(8);
   const typed = Math.max(words.bottom, send.bottom);
-  const under = [about, agent, model, mode].filter((rect) => rect !== null);
-  for (const rect of under) {
-    expect(rect.top, "nothing else is on the words' row").toBeGreaterThanOrEqual(typed - 0.5);
-    expect(Math.abs(middle(rect) - middle(about)), "one row under the words").toBeLessThanOrEqual(
-      1,
-    );
-  }
-  if (agent) expect(agent.left, "the AI name after the chip").toBeGreaterThanOrEqual(about.right);
-  if (model) {
-    expect(model.left, "the model after the AI name").toBeGreaterThanOrEqual(
-      (agent ?? about).right,
-    );
-  }
-  if (mode) {
-    expect(mode.left, "the mode last").toBeGreaterThanOrEqual((model ?? agent ?? about).right);
-    expect(Math.abs(mode.right - send.right), "the mode ends where Send ends").toBeLessThanOrEqual(
-      1,
-    );
+  const row1 = [about, scope].filter((rect) => rect !== null);
+  const row2 = [agent, model, mode].filter((rect) => rect !== null);
+  const under = [...row1, ...row2];
+  const twoRows = Boolean(row2[0] && row2[0].top >= about.bottom - 0.5);
+  if (twoRows) {
+    expect(Boolean(scope || working), "two rows only with a scope chip or working chip").toBe(true);
+    for (const rect of row1) {
+      expect(rect.top, "nothing else is on the words' row").toBeGreaterThanOrEqual(typed - 0.5);
+      expect(
+        Math.abs(middle(rect) - middle(about)),
+        "first row under the words",
+      ).toBeLessThanOrEqual(1);
+    }
+    if (scope)
+      expect(scope.left, "the scope chip after the Note chip").toBeGreaterThanOrEqual(about.right);
+    const row1Bottom = Math.max(...row1.map((rect) => rect.bottom));
+    const anchor2 = row2[0];
+    if (anchor2) {
+      for (const rect of row2) {
+        expect(rect.top, "second row under the first row").toBeGreaterThanOrEqual(row1Bottom - 0.5);
+        expect(
+          Math.abs(middle(rect) - middle(anchor2)),
+          "controls share the second row",
+        ).toBeLessThanOrEqual(1);
+      }
+    }
+    if (model && agent) {
+      expect(model.left, "the model after the AI name").toBeGreaterThanOrEqual(agent.right);
+    }
+    if (mode) {
+      if (model || agent) {
+        expect(mode.left, "the mode last").toBeGreaterThanOrEqual((model ?? agent)?.right ?? 0);
+      }
+      expect(
+        Math.abs(mode.right - send.right),
+        "the mode ends where Send ends",
+      ).toBeLessThanOrEqual(1);
+    }
+  } else {
+    for (const rect of under) {
+      expect(rect.top, "nothing else is on the words' row").toBeGreaterThanOrEqual(typed - 0.5);
+      expect(Math.abs(middle(rect) - middle(about)), "one row under the words").toBeLessThanOrEqual(
+        1,
+      );
+    }
+    if (scope)
+      expect(scope.left, "the scope chip after the Note chip").toBeGreaterThanOrEqual(about.right);
+    if (agent) {
+      expect(agent.left, "the AI name after the chip").toBeGreaterThanOrEqual(
+        (scope ?? about).right,
+      );
+    }
+    if (model) {
+      expect(model.left, "the model after the AI name").toBeGreaterThanOrEqual(
+        (agent ?? scope ?? about).right,
+      );
+    }
+    if (mode) {
+      expect(mode.left, "the mode last").toBeGreaterThanOrEqual(
+        (model ?? agent ?? scope ?? about).right,
+      );
+      expect(
+        Math.abs(mode.right - send.right),
+        "the mode ends where Send ends",
+      ).toBeLessThanOrEqual(1);
+    }
   }
   for (const rect of [line, words, send, ...under].filter((each) => each !== null)) {
     expect(rect.left, "inside the outline").toBeGreaterThan(frame.left + 1);

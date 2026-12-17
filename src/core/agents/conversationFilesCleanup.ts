@@ -1,7 +1,7 @@
 import type { Logger } from "../adapters";
 import type { Database } from "../storage";
 import { collectFailedClearPaths, unverifiedFolderPathsOf } from "./conversationFilesAdapter";
-import { CLEAR_CONCURRENCY, clearManyCollectingFailures } from "./conversationFilesHooks";
+import { CLEAR_CONCURRENCY, clearManyCollectingFailures } from "./conversationFilesClearMany";
 import type { ConversationFilesCleaner } from "./conversationFilesReply";
 
 export { createCoreConversationFilesLifecycle } from "./conversationFilesLifecycle";
@@ -95,6 +95,9 @@ export async function clearMindsConversationFiles(
     return { failedPairings: [], failedPathsByPairing: new Map(), unverifiedPaths: [], errors: [] };
   }
   const pairingById = new Map(rows.map((row) => [row.id, row.pairing_id]));
+  // Marked first: a clear cut short by a quit is finished at the next start, not laid out again
+  // (#4392).
+  await markPendingClearMany(files, [...pairingById.keys()], aborted);
   const { failedIds, errors } = await clearManyCollectingFailures(
     rows.map((row) => row.id),
     (id) => files.clear(id),

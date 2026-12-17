@@ -39,6 +39,7 @@ import {
   startAgentsCore,
 } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
+import { conversationFilesOn } from "../helpers/conversationFilesOn";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import {
   addAndProcess,
@@ -108,11 +109,14 @@ function gate() {
 }
 
 /** Sets up two Folders ("Harbour" in scope, "Vault" out of scope), a Note, and Claude Code with no built-in model. */
-async function setup(ownAi: OwnAiRunner) {
+async function setup(ownAi: OwnAiRunner, files = false) {
   const canvasFiles = createCanvasFiles(join(await createTempDataFolder(), "Canvases"));
   const started = await startAgentsCore(
     checkingModel({}, []),
-    { canvasFiles, ownAi, conversationFiles: false },
+    {
+      canvasFiles,
+      ...(files ? await conversationFilesOn(ownAi) : { ownAi, conversationFiles: false }),
+    },
     { modelSetUp: false },
   );
   const { core, dataDir } = started;
@@ -465,6 +469,80 @@ describe("Note-input reply Citations and on-press Check (#3889, conversation fil
     );
     expect(retentionsAfter).toEqual([]);
   });
+
+  // protects=on the conversation-files path a reply carries no Citation, yet pressing Check on it runs the Note's sealed check on its sentences and lands marks on the reply, while with the switch off an uncited reply is still refused (#4392); fails_when=the files path refuses an uncited reply's Check or lands no marks, or the switch-off path accepts it
+  it.each([false, true])(
+    "checks a reply with no Citation only on the conversation-files path, its marks on the reply (conversation files: %s)",
+    async (files) => {
+      const run = runner(async (agent, request) => {
+        const targetId = mindIdOf(request);
+        if (!targetId.startsWith("reply:"))
+          return { kind: "finished", reply: `${FERRY} The second ramp opens in 2029.` };
+        const given = structured<{ task: string; sentences: { n: number; text: string }[] }>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: targetId } }),
+        );
+        const found = structured<{ passages: { passageId: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "ferry passengers ramp" } }),
+        );
+        const cited = structured<{ citations: { cite?: string }[] }>(
+          await agent.callTool({
+            name: "cite",
+            arguments: {
+              citations: [{ passageId: found.passages[0]?.passageId ?? "", quote: FERRY }],
+            },
+          }),
+        );
+        const token = cited.citations[0]?.cite ?? "";
+        structured(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: targetId,
+              task: given.task,
+              results: given.sentences.map((sentence, index) => ({
+                n: sentence.n,
+                verdict: index === 0 ? "supported" : "contradicted",
+                cites: [token],
+                explanation: index === 0 ? "The report gives 212,000." : "The report says 2027.",
+              })),
+            },
+          }),
+        );
+        return { kind: "finished", reply: "Checked." };
+      });
+      const ctx = await setup(run.adapter, files);
+
+      await ctx.core.askInNote({ mindId: ctx.mindId, words: "Summarize passengers and ramp" });
+      const ended = await ctx.waitForEndedTurn(1);
+      expect(ended?.citations).toEqual([]);
+      const turn = (await ctx.core.noteTurnsForMind(ctx.mindId)).find(
+        (each) => each.id === ended?.turnId,
+      );
+      expect(turn?.filesPath).toBe(files ? true : undefined);
+
+      if (!files) {
+        await expect(ctx.core.checkReplyWithOwnAi(ended?.turnId ?? "")).rejects.toThrow(
+          InvalidInputError,
+        );
+        expect(run.runs).toHaveLength(1);
+        return;
+      }
+      const started = await ctx.core.checkReplyWithOwnAi(ended?.turnId ?? "");
+      expect(started).toMatchObject({ kind: "started", pairing: { id: ctx.claude.pairing.id } });
+      await expect.poll(() => ctx.checks.length, { timeout: 5_000 }).toBe(1);
+      expect(ctx.checks[0]).toMatchObject({
+        turnId: ended?.turnId,
+        outcome: "landed",
+        problem: null,
+      });
+      const checked = (await ctx.core.noteTurnsForMind(ctx.mindId)).find(
+        (each) => each.id === ended?.turnId,
+      );
+      const marks = readCheckMarks(checked?.checkDoc as Uint8Array);
+      expect(marks.marks.map((mark) => mark.state)).toEqual(["supported", "contradicted"]);
+      expect(marks.text).toBe(`${FERRY} The second ramp opens in 2029.`);
+    },
+  );
 
   // protects=a request the run's limit ended with work still in the background keeps the words it had read as a reply that can be checked like any other, its Citations live; one the limit ended before any words has nothing to check (#3903); fails_when=the kept words lose their Citations or refuse the check, or an empty end can be checked
   it("lets the words a request kept at the run's limit be checked, and nothing when it kept none", async () => {

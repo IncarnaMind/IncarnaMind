@@ -26,7 +26,7 @@ import { fixRequestWords } from "../../src/shared/fixRequest";
 import { translate } from "../../src/shared/i18n";
 import { MAX_NOTE_ASK_CHARS } from "../../src/shared/noteAsk";
 import { createTempDataFolder, startCore } from "../helpers/core";
-import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 
 const utf8 = new TextEncoder();
 
@@ -493,6 +493,12 @@ describe("Resending stored Fix/composed requests and oversized held/carried turn
       const folder = await core.createLibraryGroup({ name: "Audit", description: "" });
       const mind = await core.createMind({ title: "Composed Note", folderId: folder.id });
       const mindMeeting = await core.createMind({ title: "Meeting Note", folderId: folder.id });
+      const sources = await createSourceFolder();
+      const [annualDoc] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Annual Report.txt", "Annual report passage."),
+      ]);
+      if (!annualDoc) throw new Error("Expected Annual Report Document");
+      await core.assignDocumentGroup(annualDoc.id, folder.id);
       await core.setAgentsEnabled(true);
       const { pairing } = await core.connectAgent({
         name: "Claude Code",
@@ -562,6 +568,7 @@ describe("Resending stored Fix/composed requests and oversized held/carried turn
         composed: {
           kind: "update-citation",
           sentence: "Revenue grew 12%.",
+          documentId: annualDoc.id,
           documentName: "Annual Report.pdf",
           newQuote: longQuote,
           language: "en",
@@ -1400,6 +1407,12 @@ describe("Resending stored Fix/composed requests and oversized held/carried turn
         title: "Board Packet Draft",
         folderId: folder.id,
       });
+      const sources = await createSourceFolder();
+      const [q4Doc] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Q4 Report.txt", "Margin reached 24% in Q4."),
+      ]);
+      if (!q4Doc) throw new Error("Expected Q4 Report Document");
+      await core.assignDocumentGroup(q4Doc.id, folder.id);
 
       const fixSentences = Array.from({ length: 55 }, (_, i) => ({
         sentence: `Board Fix claim ${i + 1}: ${"x".repeat(380)} end.`,
@@ -1475,6 +1488,7 @@ describe("Resending stored Fix/composed requests and oversized held/carried turn
             composed: {
               kind: "update-citation",
               sentence: "Margin reached 22%.",
+              documentId: q4Doc.id,
               documentName: "Q4 Report.pdf",
               newQuote: "Margin reached 24% in Q4.",
               language: "en",

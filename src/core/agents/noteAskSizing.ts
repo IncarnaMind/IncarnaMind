@@ -1,4 +1,10 @@
-import type { AgentPairing, AskedSentence, NoteFixRequest } from "../api";
+import type {
+  AgentPairing,
+  AskedSentence,
+  NoteComposedRequest,
+  NoteFixRequest,
+  NoteQuoteCheck,
+} from "../api";
 import { InvalidInputError } from "../errors";
 import type { Database } from "../storage";
 import type { AgentNoteFolderParts } from "./access";
@@ -16,6 +22,7 @@ import {
   parseSelectionQuote,
 } from "./noteAskComposed";
 import { formatFixRequest, parseFixRequest, syncFixRequestInDb } from "./noteAskFix";
+import { parseQuoteCheck } from "./noteAskPayload";
 import { type OwnAiLiveMeeting, withMeetingTemplate } from "./noteRequestPrompt";
 import { type NoteSearchScopeReader, resolvePromptScope } from "./noteSearchScope";
 
@@ -30,6 +37,7 @@ export function createNoteRequestSizing(deps: {
   titleOf(mindId: string): string;
   language?(): string | null;
   allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
+  allowDocumentQuote?(pairingId: string, mindId: string, documentId: string | undefined): boolean;
   conversationFiles?: ConversationFilesTurnHooks;
   noteSearchScope?: NoteSearchScopeReader;
   noteFolderParts?(
@@ -101,6 +109,51 @@ export function createNoteRequestSizing(deps: {
     });
   };
 
+  const refuseDocumentNotShared = (pairing: BoundPairing): never => {
+    throw new InvalidInputError({
+      key: "error.noteAsk.documentNotShared",
+      values: { agent: deps.agentName(pairing.id) },
+    });
+  };
+
+  const checkQuoteCheck = (
+    pairing: BoundPairing,
+    targetMindId: string,
+    quoteCheck: NoteQuoteCheck | undefined,
+  ): void => {
+    if (!quoteCheck) return;
+    if (quoteCheck.kind === "unverifiable") {
+      refuseDocumentNotShared(pairing);
+      return;
+    }
+    if (quoteCheck.kind === "document") {
+      if (deps.allowDocumentQuote?.(pairing.id, targetMindId, quoteCheck.documentId) !== true) {
+        refuseDocumentNotShared(pairing);
+      }
+      return;
+    }
+    for (const sentence of quoteCheck.sentences) {
+      if (deps.allowFixQuote?.(pairing.id, targetMindId, sentence) !== true) {
+        refuseDocumentNotShared(pairing);
+      }
+    }
+  };
+
+  const composedWordsFor = (
+    pairing: BoundPairing,
+    targetMindId: string,
+    composed: NoteComposedRequest,
+  ): string => {
+    const parsed = parseComposedRequest(
+      composed,
+      Number.POSITIVE_INFINITY,
+      (documentId) => deps.allowDocumentQuote?.(pairing.id, targetMindId, documentId) === true,
+    );
+    if (!parsed) throw new InvalidInputError({ key: "error.agent.askRequest" });
+    if (parsed.quoteBlocked) refuseDocumentNotShared(pairing);
+    return parsed.words;
+  };
+
   const fixWordsFor = (
     pairing: BoundPairing,
     targetMindId: string,
@@ -143,15 +196,20 @@ export function createNoteRequestSizing(deps: {
     ctx?: HostRequestContext,
     quoteText = "",
     caretText = "",
+    composed?: NoteComposedRequest,
+    quoteCheck?: NoteQuoteCheck,
   ): string => {
+    checkQuoteCheck(pairing, targetMindId, quoteCheck);
     if (fix) return fixWordsFor(pairing, targetMindId, fix, ctx);
-    checkHostBound(pairing, targetMindId, wordsText, quoteText, caretText, false, ctx);
-    return wordsText;
+    const resolvedWords = composed ? composedWordsFor(pairing, targetMindId, composed) : wordsText;
+    checkHostBound(pairing, targetMindId, resolvedWords, quoteText, caretText, false, ctx);
+    return resolvedWords;
   };
 
   const parseIncoming = (input: {
     fix?: unknown;
     composed?: unknown;
+    quoteCheck?: unknown;
     words: unknown;
     quote?: unknown;
   }) => {
@@ -159,6 +217,7 @@ export function createNoteRequestSizing(deps: {
     const composedParsed =
       fixInput !== null ? null : parseComposedRequest(input.composed, deps.maxWords);
     const composedInput = composedParsed?.composed ?? null;
+    const quoteCheckInput = parseQuoteCheck(input.quoteCheck);
     const request =
       fixInput !== null
         ? ""
@@ -180,12 +239,17 @@ export function createNoteRequestSizing(deps: {
       quoteText: string,
       caretText: string,
       ctx?: HostRequestContext,
+      extraQuoteCheck?: NoteQuoteCheck,
     ): string => {
+      checkQuoteCheck(pairing, targetMindId, quoteCheckInput ?? extraQuoteCheck);
       if (fixInput) return fixWordsFor(pairing, targetMindId, fixInput, ctx);
-      checkHostBound(pairing, targetMindId, request, quoteText, caretText, false, ctx);
-      return request;
+      const resolved = composedInput
+        ? composedWordsFor(pairing, targetMindId, composedInput)
+        : request;
+      checkHostBound(pairing, targetMindId, resolved, quoteText, caretText, false, ctx);
+      return resolved;
     };
-    return { fixInput, composedInput, request, quote, requestFor };
+    return { fixInput, composedInput, quoteCheckInput, request, quote, requestFor };
   };
 
   return { fixWordsFor, formatOrCheckTurn, syncFixRequest, parseIncoming };

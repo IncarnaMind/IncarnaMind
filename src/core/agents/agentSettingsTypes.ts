@@ -55,4 +55,6 @@ export interface AgentSettings {
   disconnectedNames?: Record<string, string>;
   /** Saved command for "Another program…" (custom ACP v1 CLI) on this device (#4049). */
   customAcpCommand?: string | null;
+  /** True when per-conversation mirrored Library files (`--conversation-files`) are enabled (#4392). */
+  conversationFiles?: true;
 }

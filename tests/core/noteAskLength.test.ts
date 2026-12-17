@@ -16,7 +16,7 @@ import { InvalidInputError } from "../../src/core/errors";
 import { translate } from "../../src/shared/i18n";
 import { MAX_NOTE_ASK_CHARS } from "../../src/shared/noteAsk";
 import { createTempDataFolder, startCore } from "../helpers/core";
-import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { transcribingCore, until } from "../helpers/transcription";
 
 function instantRunner(prompts: string[], fullBytes?: number[]): OwnAiRunner {
@@ -181,8 +181,14 @@ describe("Note conversation request length limits (#822)", () => {
 
   // protects=app-composed web search, citation update, and meeting notes send 5,000-character sentences, quotes, and titles whole without cutting (#822); fails_when=any composed request is refused or truncated
   it("sends web search, citation update, and meeting notes with 5,000-character parts whole", async () => {
-    const { core, mind, pairing, prompts } = await setupCore("claude-code");
+    const { core, folder, mind, pairing, prompts } = await setupCore("claude-code");
     try {
+      const sources = await createSourceFolder();
+      const [citedDoc] = await addAndProcess(core, [
+        await writeSourceFile(sources, "Board Audit.txt", "Board audit source passage."),
+      ]);
+      if (!citedDoc) throw new Error("Expected cited Document");
+      await core.assignDocumentGroup(citedDoc.id, folder.id);
       const longSentence = `START-S ${"consolidated financial statement sentence ".repeat(125)}END-S`;
       const longQuote = `START-Q ${"updated source passage wording ".repeat(162)}END-Q`;
       const longTitle = `START-T ${"Quarterly Board Audit Review ".repeat(175)}END-T`;
@@ -207,6 +213,7 @@ describe("Note conversation request length limits (#822)", () => {
         composed: {
           kind: "update-citation",
           sentence: longSentence,
+          documentId: citedDoc.id,
           documentName: longTitle,
           newQuote: longQuote,
           language: "en",

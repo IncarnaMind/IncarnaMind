@@ -1683,8 +1683,8 @@ export interface CommandProblem {
 
 /** What a `run_analysis` call's step says of its Analysis (#447): "Ran an analysis on Sales.xlsx". */
 export interface AnalysisCall {
-  /** Its number among the Answer's Analyses (`ConversationAnswer.analyses`). */
-  number: number;
+  /** Its number among the Answer's Analyses (`ConversationAnswer.analyses`); absent for a "still starting" wait. */
+  number?: number;
   title: string;
   /** The Documents its inputs read, by name, each once. */
   documents: string[];
@@ -13772,46 +13772,22 @@ export interface NoteReviseProposal {
   ids: string[];
 }
 
-/**
- * App-composed Note conversation requests carried as structured data so the core builds the words
- * whole instead of measuring app-written framing against the User's typed-text limit (#822).
- */
-export type NoteComposedRequest =
-  | {
-      kind: "web-search";
-      sentence: string;
-      language: Language;
-    }
-  | {
-      kind: "update-citation";
-      sentence: string;
-      documentName: string;
-      newQuote: string | null;
-      language: Language;
-    }
-  | {
-      kind: "meeting-notes";
-      memo: boolean;
-      templateTitle?: string;
-      language: Language;
-    }
-  | {
-      kind: "card-followup";
-      change: string;
-      request: string;
-      language: Language;
-    }
-  | {
-      kind: "selection";
-      action: "explain" | "improve" | "shorten" | "translate";
-      language?: string;
-      interfaceLanguage: Language;
-    };
-
 import type { NoteRequestPurpose, UpdateCitationTarget } from "./agents/noteAskPurpose";
-import type { NoteTurnRestoreInput } from "./agents/noteAskRestoreTypes";
+import type {
+  NoteComposedRequest,
+  NoteQuoteCheck,
+  NoteTurnRequestPayload,
+  NoteTurnRestoreInput,
+} from "./agents/noteAskRestoreTypes";
 
-export type { NoteRequestPurpose, NoteTurnRestoreInput, UpdateCitationTarget };
+export type {
+  NoteComposedRequest,
+  NoteQuoteCheck,
+  NoteRequestPurpose,
+  NoteTurnRequestPayload,
+  NoteTurnRestoreInput,
+  UpdateCitationTarget,
+};
 
 /** A request the User typed at the foot of a Note, for their own command-line AI (ADR-0034). */
 export interface NoteRequestInput {
@@ -13853,13 +13829,10 @@ export interface NoteRequestInput {
   composed?: NoteComposedRequest;
   /** Waiting proposal being revised from its Change Card (#3655). */
   reviseProposal?: NoteReviseProposal;
-}
-
-/** Structured Fix or composed request data stored on a turn so Not sent requests resend whole (#822). */
-export interface NoteTurnRequestPayload {
-  fix?: NoteFixRequest;
-  composed?: NoteComposedRequest;
-  fixAsk?: true;
+  /** Quote-gating record kept after editing a held Fix or reading a damaged/legacy row (#822). */
+  quoteCheck?: NoteQuoteCheck;
+  /** Existing Not sent turn id being resent, so an unshared refusal updates that row in place (#822). */
+  replacingTurnId?: string;
 }
 
 /**
@@ -13911,7 +13884,9 @@ export type NoteTurnProblem =
   /** A held or queued request grew past what its connected program takes in one request (#822). */
   | "too-much-for-program"
   /** A held or queued Fix all grew past what its connected program takes in one request (#822). */
-  | "fix-too-much-for-program";
+  | "fix-too-much-for-program"
+  /** A Document quoted by the request is no longer shared with this AI, or its quotes can't be checked (#822). */
+  | "document-not-shared";
 
 /** Part of a Note's chosen Search scope that the asked AI cannot read when a turn starts (#4275). */
 export interface NoteScopeOutside {
@@ -14101,6 +14076,11 @@ export interface NoteTurn {
   workedMs?: number | null;
   /** True Document reading count and per-Document breakdown for this turn (#3977). */
   reading?: NoteTurnReading | null;
+  /**
+   * Its conversation reads the Library from files (#4392): the reply carries no Citation, yet one
+   * with words offers Check and Put it in the Note.
+   */
+  filesPath?: true;
   pairingId?: string;
   client?: AgentClientId;
   agent?: string;
@@ -14116,6 +14096,10 @@ export interface NoteTurn {
   composed?: NoteComposedRequest;
   /** True when the turn originated from a Fix or citation-update action (#822). */
   fixAsk?: true;
+  /** Waiting proposal being revised by a Change Card follow-up, carried across resends (#822). */
+  reviseProposal?: NoteReviseProposal;
+  /** Quote-gating record carried across resends when structured Fix/composed data is absent (#822). */
+  quoteCheck?: NoteQuoteCheck;
   seenAt?: string | null;
 }
 
@@ -14181,6 +14165,8 @@ export interface NoteUnseenTurn {
   fix?: NoteFixRequest;
   composed?: NoteComposedRequest;
   fixAsk?: true;
+  reviseProposal?: NoteReviseProposal;
+  quoteCheck?: NoteQuoteCheck;
   reply: string;
   newest?: string;
   problem: NoteTurnProblem | null;

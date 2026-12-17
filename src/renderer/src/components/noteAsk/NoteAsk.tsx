@@ -119,7 +119,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   const minds = useAppStore((state) => state.minds);
   const currentMind = minds.find((each) => each.id === mindId);
   const noteTitle = (currentMind && mindName(currentMind)) || t("mind.untitled");
-  const noteScope = useNoteScopeControl(doc, currentMind?.folderId);
+  const noteScope = useNoteScopeControl(doc, currentMind?.folderId, mindId);
 
   const { pairing, conversationId, sendId, seeded, ask } = useActiveConversation(mindId);
   const pairingId = pairing?.id ?? "";

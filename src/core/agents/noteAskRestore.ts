@@ -63,6 +63,7 @@ const NOTE_TURN_PROBLEMS = {
   "writing-in-reply": true,
   "too-much-for-program": true,
   "fix-too-much-for-program": true,
+  "document-not-shared": true,
 } as const satisfies Record<NoteTurnProblem, true>;
 
 const CLIENT_SET: ReadonlySet<string> = new Set(AGENT_CLIENT_IDS);

@@ -1,12 +1,6 @@
 import type { Editor } from "@tiptap/core";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
-import type {
-  AgentPairing,
-  CitationAttributes,
-  CitedOrigin,
-  TranscriptSpeakers,
-} from "../../core/api";
-import { canShowPassage } from "../../core/checkRecord/wallGate";
+import type { CitationAttributes, CitedOrigin, TranscriptSpeakers } from "../../core/api";
 import { updateCitationRequestWords } from "../../shared/fixRequest";
 import { formatLocation } from "../../shared/locations";
 import { askFirstAgent, noModel } from "./askYourAi";
@@ -20,6 +14,7 @@ import {
   startCitationUpdate,
   TURN_APPLY_WAIT_MS,
   useCitationUpdating,
+  visibleNewQuote,
   waitForNoteTurn,
   waitWithin,
 } from "./citationUpdateState";
@@ -41,7 +36,6 @@ import {
 } from "./ownAiInNote";
 import { useAppStore } from "./store";
 import { useUndo } from "./undo";
-import { rendererAgentReach, rendererWallGate } from "./walls";
 
 export {
   citationQuoteGone,
@@ -82,24 +76,6 @@ export function openUpdatedCitationTarget(input: {
     { ...attributes, documentId, contentHash: lookedAt },
     { origin, check: "found", withQuote: false, number, from, keep: true, stay: true },
   );
-}
-
-function visibleNewQuote(
-  mindId: string,
-  documentId: string,
-  newQuote: string | null,
-  agent?: Pick<AgentPairing, "folderIds">,
-): string | null {
-  if (!newQuote) return null;
-  const store = useAppStore.getState();
-  if (!store.library || !store.documents) return null;
-  const folderId = store.minds?.find((each) => each.id === mindId)?.folderId ?? null;
-  const reach = agent
-    ? rendererAgentReach(store.library, store.documents, agent.folderIds)
-    : undefined;
-  const gate = rendererWallGate(store.library, store.documents, folderId, reach);
-  if (gate.seesAllDocuments) return newQuote;
-  return canShowPassage({ documentId }, gate) ? newQuote : null;
 }
 
 async function askOwnAiToUpdate({
@@ -151,6 +127,7 @@ async function askOwnAiToUpdate({
       composed: {
         kind: "update-citation",
         sentence,
+        documentId: ownAi.documentId,
         documentName: ownAi.documentName,
         newQuote,
         language,

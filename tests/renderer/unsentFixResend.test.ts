@@ -286,6 +286,78 @@ describe("Resending stored Fix and composed turns in renderer (#822)", () => {
     expect(failureProblemText(zh, "zh-CN", smallAsk)).toBe(
       "内容太多，Antigravity 一次请求放不下。精简后再发送一次。",
     );
+    const unsharedTurn: NoteTurn = {
+      ...turn,
+      id: "turn-unshared",
+      problem: "document-not-shared",
+    };
+    expect(isUnsentRowProblem(unsharedTurn.problem)).toBe(true);
+    expect(storedPreflightTurnOf([unsharedTurn], -1, false)?.id).toBe("turn-unshared");
+    expect(storedPreflightTurnOf([unsharedTurn], -1, true)).toBeUndefined();
+    const unsharedAsk = askFromStoredTurn(unsharedTurn, "conv-1", "Antigravity", "p1");
+    expect(failureProblemText(en, "en", unsharedAsk)).toBe(
+      "That Document isn’t shared with Antigravity now, so nothing was sent.",
+    );
+    expect(failureProblemText(zh, "zh-CN", unsharedAsk)).toBe(
+      "这个文档现在未共享给 Antigravity，没有发送任何内容。",
+    );
     expect(useNoteColumns.getState().draftByMind["mind-1"]).toBe("User is typing here");
+  });
+
+  // protects=askedFromTurn and sendUnsent forward reviseProposal, quoteCheck, and replacingTurnId, keep Not sent rows on document-not-shared without clobbering running turns, and never hand unchecked quotes to link fallback (#822); fails_when=reviseProposal/quoteCheck are dropped or link fallback leaks unchecked words
+  test("forwards reviseProposal, quoteCheck, and replacingTurnId, and guards document-not-shared and link fallback", async () => {
+    const reviseProposal = { request: "req-card-1", ids: ["prop-1"] };
+    const cardComposed: NoteComposedRequest = {
+      kind: "card-followup",
+      change: "Added Q3 summary",
+      request: "Keep it brief",
+      language: "en",
+    };
+    const rebuiltCard = askedFromTurn({
+      request: "Change this proposed edit (Added Q3 summary): Keep it brief",
+      quote: "Added Q3 summary",
+      composed: cardComposed,
+      reviseProposal,
+    });
+    expect(rebuiltCard?.reviseProposal).toEqual(reviseProposal);
+    expect(rebuiltCard?.composed).toEqual(cardComposed);
+
+    // sendUnsent passes replacingTurnId and keeps the Not sent row on document-not-shared refusal.
+    bridge.askCalls = [];
+    bridge.discarded = [];
+    bridge.askResult = {
+      kind: "problem",
+      pairing: { id: "p1", name: "Claude Code", client: "claude-code" },
+      problem: "document-not-shared",
+      conversationId: "conv-1",
+      turnId: "turn-unshared-1",
+    };
+    await sendUnsent("conv-1", "mind-1", {
+      id: "turn-unshared-1",
+      request: "Update citation",
+      composed: {
+        kind: "update-citation",
+        sentence: "Revenue rose 12%.",
+        documentId: "doc-1",
+        documentName: "Board pack.pdf",
+        newQuote: "CONFIDENTIAL",
+        language: "en",
+      },
+      fixAsk: true,
+    });
+    expect(bridge.askCalls[0]?.replacingTurnId).toBe("turn-unshared-1");
+    expect(bridge.discarded).toEqual([]);
+
+    // Link fallback never forwards a quoteCheck or an update-citation quote missing documentId.
+    bridge.askResult = { kind: "link" };
+    bridge.linkAskCalls = [];
+    bridge.discarded = [];
+    await sendUnsent("conv-1", "mind-1", {
+      id: "turn-damaged-fix",
+      request: "My Documents say: CONFIDENTIAL",
+      quoteCheck: { kind: "unverifiable" },
+    });
+    expect(bridge.linkAskCalls).toEqual([]);
+    expect(bridge.discarded).toEqual([]);
   });
 });
