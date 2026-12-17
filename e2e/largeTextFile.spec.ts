@@ -46,17 +46,18 @@ test("a text file over 150 MB in a Linked folder fails with its limit and a way 
     await expect(documentInAll(window, "Plan")).toHaveAttribute("data-status", "ready", {
       timeout: 60_000,
     });
-    await refused.getByTestId("all-open").click();
     const viewer = window.getByTestId("viewer");
     const status = refused.getByTestId("document-status");
     for (const language of ["en", "zh-CN"] as const) {
       await setLanguage(window, language);
+      await openAll(window);
       const limit = translate(language, "units.mb", { size: 150 });
       await expect(status.locator(".sr-only")).toHaveText(
         translate(language, "documents.status.failed", {
           reason: translate(language, "documents.failure.tooLargeLimit", { limit }),
         }),
       );
+      await refused.getByTestId("all-open").click();
       await expect(viewer.getByRole("alert")).toContainText(
         translate(language, "library.fix.tooLargeLimit", { limit }),
         { timeout: 30_000 },
