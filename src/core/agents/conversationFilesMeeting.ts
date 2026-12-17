@@ -3,6 +3,7 @@ import { targetHash } from "../../shared/proposals";
 import type { UnitText } from "../../shared/units";
 import { withCueMarks } from "../answers/cueMarks";
 import { unitWithSheetRowMarks } from "../answers/sheetRows";
+import { wideUnitText } from "../answers/wideRows";
 import type { DocumentKind, Meeting, Mind, TranscriptSpeakers } from "../api";
 import { type Cue, transcriptUnits } from "../documents/formats/vtt";
 import type { ConversationFileDocMeta } from "./conversationFilesPlan";
@@ -178,7 +179,7 @@ export function formatIndexUnreadyDocLine(doc: {
  * Units without anchors and all other Unit kinds unchanged (#4392).
  */
 export function formatUnitBodyText(unit: UnitText, speakers?: TranscriptSpeakers | null): string {
-  if (unit.kind === "rows") return unitWithSheetRowMarks(unit);
+  if (unit.kind === "rows") return wideUnitText(unit) ?? unitWithSheetRowMarks(unit);
   if (unit.kind !== "cues" || !unit.anchors || unit.anchors.length === 0) return unit.text;
   return withCueMarks(unit.text, [unit], speakers ?? null);
 }

@@ -7,6 +7,7 @@ import { readZip } from "../../src/core/skills/zip";
 import { buildZip, type ZipInput } from "./zip";
 
 type PartChange = (xml: string) => string | null;
+type XmlChange = (xml: string) => string;
 
 /** `bytes` with each named part changed; a change that gives null leaves the part out. */
 export function withParts(bytes: Buffer, changes: Record<string, PartChange>): Buffer {
@@ -27,7 +28,7 @@ export function withParts(bytes: Buffer, changes: Record<string, PartChange>): B
 
 /** A sheet's rows hidden as Excel leaves them: by hand, or as the detail rows of a collapsed group. */
 export const rowsHidden =
-  (hand: readonly number[], collapsed: readonly number[] = []): PartChange =>
+  (hand: readonly number[], collapsed: readonly number[] = []): XmlChange =>
   (xml) =>
     xml.replace(/<row ([^>]*?)r="(\d+)"([^>]*?)(\/?)>/g, (row, before, number, after, empty) => {
       const at = Number(number);
@@ -86,3 +87,42 @@ export function corrupted(bytes: Buffer, name: string): Buffer {
   }
   throw new Error(`No part ${name}.`);
 }
+
+const columnName = (index: number): string =>
+  index < 26
+    ? String.fromCharCode(65 + index)
+    : `${columnName(Math.floor(index / 26) - 1)}${columnName(index % 26)}`;
+const escapedXml = (text: string) =>
+  text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** A sheet's cells replaced by `rows`, its first row first: words as inline strings, numbers as numbers. */
+export const gridOf =
+  (rows: readonly (readonly (string | number)[])[]): PartChange =>
+  (xml) => {
+    const data = rows
+      .map((cells, r) => {
+        const said = cells
+          .map((value, c) => {
+            const ref = `${columnName(c)}${r + 1}`;
+            return typeof value === "number"
+              ? `<c r="${ref}"><v>${value}</v></c>`
+              : `<c r="${ref}" t="inlineStr"><is><t>${escapedXml(value)}</t></is></c>`;
+          })
+          .join("");
+        return `<row r="${r + 1}">${said}</row>`;
+      })
+      .join("");
+    const width = Math.max(...rows.map((cells) => cells.length));
+    return xml
+      .replace(/<sheetData\/>|<sheetData>[\s\S]*?<\/sheetData>/, `<sheetData>${data}</sheetData>`)
+      .replace(
+        /<dimension [^>]*\/>/,
+        `<dimension ref="A1:${columnName(width - 1)}${rows.length}"/>`,
+      )
+      .replace(
+        /<mergeCells[\s\S]*?<\/mergeCells>|<autoFilter[^>]*\/>|<autoFilter[\s\S]*?<\/autoFilter>/g,
+        "",
+      )
+      .replace(/<conditionalFormatting[\s\S]*?<\/conditionalFormatting>/g, "")
+      .replace(/<dataValidations[\s\S]*?<\/dataValidations>/g, "");
+  };

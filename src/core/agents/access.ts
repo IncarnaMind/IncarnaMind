@@ -111,7 +111,7 @@ import { matchingTerms } from "../answers/citing";
 import { estimateTokens, tokenParts, tokensOfParts } from "../answers/context";
 import { saidBetween, withCueMarks } from "../answers/cueMarks";
 import { repeatedLength, withoutOverlap } from "../answers/documentText";
-import { withSheetRowMarks } from "../answers/sheetRows";
+import { sheetRowsGivenOut } from "../answers/wideRows";
 import {
   type AgentActivity,
   type AgentCitationShown,
@@ -4117,15 +4117,16 @@ export function createAgentAccess(
         passage.documentId,
       );
       const { pageFrom, pageTo } = passage;
-      if (passage.documentKind !== "xlsx" || pageFrom === null || pageTo === null)
-        return { location };
-      // A sheet's rows set aside or out of view are marked as an agent reads them (#3963).
-      const sheetRows = (shown: string, start: number) =>
-        withSheetRowMarks(
+      const sheet = passage.documentKind === "xlsx" || passage.documentKind === "csv";
+      if (!sheet || pageFrom === null || pageTo === null) return { location };
+      // A sheet's rows set aside or out of view are marked, and its wide rows labelled, as an agent reads them (#3963).
+      const sheetRows = (shown: string, start: number, focus?: number) =>
+        sheetRowsGivenOut(
           shown,
           passage.text,
           deps.pageTexts(passage.documentId, passage.contentHash, pageFrom, pageTo),
           start,
+          focus,
         );
       return { location, sheetRows };
     }
@@ -5660,9 +5661,12 @@ export function createAgentAccess(
             })),
           });
         }
-        const given = entries.map(({ passage, window }) =>
-          readEntry(pairing, passage, window, cited, measuring ? standIn : undefined),
-        );
+        // A wide sheet's Passage that held only its header repeated gives nothing (#3963).
+        const given = entries
+          .map(({ passage, window }) =>
+            readEntry(pairing, passage, window, cited, measuring ? standIn : undefined),
+          )
+          .filter((entry) => entry.text.trim() !== "" || entry.timedText !== undefined);
         return {
           documentId: each.documentId,
           document: each.document,

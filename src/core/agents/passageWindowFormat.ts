@@ -24,6 +24,24 @@ export const windowQuoteOf = (text: string, citation: Citation | null): string |
   return at >= 0 && at + citation.quote.length <= PASSAGE_CHARS ? null : citation.quote;
 };
 
+/**
+ * What a search result's window centres on: its quote, when the window holds it with a term of the
+ * search; else the first term of the search the text holds, past where any quote starts. A sheet's
+ * wide row is one sentence far longer than the window, or cut into short ones, and its middle or
+ * its start could leave out the figure searched for (#3963).
+ */
+function focusOf(source: string, quote: string | null, terms: readonly string[]): string | null {
+  if (quote !== null && quote.length <= PASSAGE_CHARS && matchingTerms(terms, quote).length > 0)
+    return quote;
+  const words = source.toLowerCase();
+  const from = quote === null ? 0 : Math.max(0, source.indexOf(quote));
+  for (const term of matchingTerms(terms, source)) {
+    const at = words.indexOf(term.toLowerCase(), from);
+    if (at >= 0) return source.slice(at, at + term.length);
+  }
+  return quote;
+}
+
 /** The part of a Passage's text an agent gets: all of it, or `PASSAGE_CHARS` around `quote`. */
 export function excerptWindow(text: string, quote: string | null) {
   if (text.length <= PASSAGE_CHARS) return { start: 0, end: text.length };
@@ -46,8 +64,11 @@ export function excerpt(text: string, quote: string | null): string {
 export interface PassageReading {
   location: string | null;
   timedText?: string;
-  /** Marks the rows of `shown`, the part of a sheet's Passage from `start` on (#3963). */
-  sheetRows?: (shown: string, start: number) => string;
+  /**
+   * Marks the rows of `shown`, the part of a sheet's Passage from `start` on, centred on its
+   * offset `focus` where a search centred it (#3963).
+   */
+  sheetRows?: (shown: string, start: number, focus?: number) => string;
 }
 
 export interface PassageWindowFormatterDeps {
@@ -81,6 +102,7 @@ export function formatAgentPassageWindow(
   cited: boolean,
   foundLocation?: string | null,
   rawTextShown?: string,
+  focus?: number,
 ): AgentPassage {
   const reading = deps.passageReading(passage, window);
   let textShown =
@@ -102,7 +124,7 @@ export function formatAgentPassageWindow(
       timedShown = formatCitedTimedText(timedShown, indexed);
     }
   }
-  if (reading.sheetRows) textShown = reading.sheetRows(textShown, window.start);
+  if (reading.sheetRows) textShown = reading.sheetRows(textShown, window.start, focus);
   return {
     passageId: passage.passageId,
     documentId: passage.documentId,
@@ -138,7 +160,7 @@ export function formatSearchPassage(
   const found = isLocatedCitation(citation) ? citation : null;
   const useOwn = trimmed && !isLocatedCitation(quoted) && ownMatch;
   const shownSource = useOwn ? own : passage.text;
-  const windowQuote = windowQuoteOf(shownSource, found);
+  const windowQuote = focusOf(shownSource, windowQuoteOf(shownSource, found), terms);
   const subWindow = excerptWindow(shownSource, windowQuote);
   const window = useOwn
     ? { start: ownStart + subWindow.start, end: ownStart + subWindow.end }
@@ -153,6 +175,11 @@ export function formatSearchPassage(
       ? deps.label(found.location, found.pageFrom, found.pageTo, passage.documentId, found.quote)
       : undefined,
     excerpt(shownSource, windowQuote),
+    windowQuote === null
+      ? undefined
+      : (useOwn ? ownStart : 0) +
+          Math.max(0, shownSource.indexOf(windowQuote)) +
+          Math.floor(windowQuote.length / 2),
   );
 }
 

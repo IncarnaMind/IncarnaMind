@@ -3,6 +3,7 @@ import { cleanQuote } from "../../shared/quotedSpans";
 import { lostLigatures, type MatchOptions, type TextRange } from "../../shared/quoteMatch";
 import { findQuoteInWindows, runSteps } from "../../shared/quoteWindows";
 import { sameRun } from "../../shared/units";
+import { withoutCellLabels } from "../answers/wideRows";
 import { MAX_CITED_PAGES } from "../api";
 import type { PageText } from "../documents/passages";
 import { fromData } from "../promptData";
@@ -135,12 +136,16 @@ export interface QuoteFound {
   ranges: TextRange[];
 }
 
-/** `findQuoteOnce` a window of the text at a time, yielding between windows (#4392). */
+/**
+ * `findQuoteOnce` a window of the text at a time, yielding between windows (#4392); last, without
+ * the labels the wide rows of `units`, the text's, were given out with (#3963).
+ */
 export function* findQuoteOnceInWindows(
   text: string,
   rawQuote: string,
   options: Pick<MatchOptions, "lostLigatures" | "numbers">,
   rejectedStarts: readonly number[],
+  units: readonly PageText[] = [],
 ): Generator<void, QuoteFound | null, void> {
   const cleaned = cleanQuote(rawQuote);
   if (!cleaned) return null;
@@ -156,7 +161,10 @@ export function* findQuoteOnceInWindows(
     const fallback = yield* findQuoteInWindows(text, unescaped, matchOpts);
     if (fallback) return { quote: unescaped, ranges: fallback };
   }
-  return null;
+  const unlabelled = withoutCellLabels(cleaned, units);
+  if (unlabelled === cleaned || unlabelled === "") return null;
+  const found = yield* findQuoteInWindows(text, unlabelled, matchOpts);
+  return found ? { quote: unlabelled, ranges: found } : null;
 }
 
 const coversPage = (passage: ReportFilePassage, page: number | null): boolean =>
