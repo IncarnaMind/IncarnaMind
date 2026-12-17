@@ -300,7 +300,8 @@ test("streams reply writing into the Note, persists across reopen, undoes in one
     await expect(frontMind(window)).not.toContainText("First finding from the transcripts.");
 
     // (d): Stop mid-writing (even when the program returns finished after Stop) leaves the Note
-    // untouched, nothing drawn, and none of the written text in the conversation.
+    // untouched and nothing drawn. The words already seen stay in the conversation once, and none
+    // that came after Stop.
     const noteC = await writeNote(
       window,
       "Stop mid-writing note",
@@ -312,7 +313,7 @@ test("streams reply writing into the Note, persists across reopen, undoes in one
       paragraph: "¶1+",
       stages: [
         {
-          chunks: ["## Partial heading\n\n- This half-written bullet must vanish on Stop.\n"],
+          chunks: ["## Partial heading\n\n- This half-written bullet must not land on Stop.\n"],
         },
       ],
       finishStep: 99,
@@ -343,9 +344,10 @@ test("streams reply writing into the Note, persists across reopen, undoes in one
       await pointAndClick(window, focusedGroup.getByTestId("note-ask-handle-toggle"));
     }
     await expect(stopConversation).toBeVisible();
-    await expect(stopConversation.getByTestId("note-column-reply")).toHaveCount(0);
-    await expect(stopConversation).not.toContainText("Partial heading");
-    await expect(stopConversation).not.toContainText("half-written bullet");
+    const stoppedReply = stopConversation.getByTestId("note-column-reply");
+    await expect(stoppedReply).toHaveCount(1);
+    await expect(stoppedReply).toContainText("Partial heading");
+    await expect(stoppedReply).toContainText("This half-written bullet must not land on Stop.");
     await expect(stopConversation).not.toContainText("Trailing words after Stop");
 
     // Reopen Note C to confirm nothing persisted either.
