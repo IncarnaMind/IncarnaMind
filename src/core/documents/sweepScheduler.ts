@@ -1,5 +1,5 @@
 /**
- * One shared round-robin sweep scheduler for all watched folders in the process (#4407).
+ * One shared sweep scheduler for all watched folders in the process (#4407).
  * Folders take turns instead of running independent timers, pacing both full sweeps (for in-place
  * edits) and lightweight directory-mtime checks from measured process CPU so total idle CPU stays
  * inside one budget regardless of folder count, and coalescing rapid focus/activate/wake checks
@@ -26,7 +26,7 @@ export interface SweepSchedulerConfig {
   lightIdleCpuBudget?: number;
   /** Max core fraction for light checks while folders are actively changing. */
   activeCpuBudget?: number;
-  /** Minimum wait between full sweeps once idle. */
+  /** Minimum idle interval across one round of full sweeps. */
   fullIdleFloorMs?: number;
   /** Target round interval for light directory checks once idle. */
   lightIdleRoundMs?: number;
@@ -36,7 +36,7 @@ export interface SweepSchedulerConfig {
   focusCoalesceMs?: number;
 }
 
-const DEFAULT_FULL_IDLE_CPU_BUDGET = 0.0015;
+const DEFAULT_FULL_IDLE_CPU_BUDGET = 0.0045;
 const DEFAULT_LIGHT_IDLE_CPU_BUDGET = 0.0015;
 const DEFAULT_ACTIVE_CPU_BUDGET = 0.015;
 const DEFAULT_FULL_IDLE_FLOOR_MS = 15_000;
@@ -128,9 +128,14 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
     }
     if (anyChanged) idleRounds = 0;
     const now = performance.now();
+    const count = Math.max(1, snapshot.length);
     nextFullAt = Math.max(
       nextFullAt,
-      now + Math.min(maxWaitMs, Math.max(fullIdleFloorMs, Math.round(roundCpuMs / fullIdleBudget))),
+      now +
+        Math.min(
+          maxWaitMs,
+          Math.max(fullIdleFloorMs / count, Math.round(roundCpuMs / count / fullIdleBudget)),
+        ),
     );
   };
 
@@ -209,8 +214,9 @@ export function createSweepScheduler(config: SweepSchedulerConfig = {}) {
           idleRounds <= 0
             ? activeMin
             : Math.min(fullIdleFloorMs, activeMin * 2 ** Math.min(idleRounds, 4));
+        const perFolderFloor = fullFloor / Math.max(1, tasks.length);
         const fullCpuWait = Math.round(measured.cpuMs / fullIdleBudget);
-        nextFullAt = after + Math.min(maxWaitMs, Math.max(fullFloor, fullCpuWait));
+        nextFullAt = after + Math.min(maxWaitMs, Math.max(perFolderFloor, fullCpuWait));
         // Full-sweep CPU is already paced by `nextFullAt`; keep light turns on their own budget.
         nextDelay = turnFloor;
       } else {
