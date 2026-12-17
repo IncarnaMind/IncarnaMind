@@ -380,12 +380,20 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(card.getByTestId("citation-update")).toHaveText(words.update);
       await expect(card.getByTestId("citation-keep-old")).toHaveText(words.keep);
       await screenshot(window, `3-card-${language}`);
+      await test.info().attach(`citation-changed-1440-${language}`, {
+        body: await window.screenshot(),
+        contentType: "image/png",
+      });
       // The card holds at a narrow window.
       await setWindowSize(app, window, 900, 820);
       await showCard();
       await expect(card.getByTestId("citation-update")).toBeVisible();
       await expect(card.getByTestId("citation-keep-old")).toBeVisible();
       await screenshot(window, `card-narrow-${language}`);
+      await test.info().attach(`citation-changed-900-${language}`, {
+        body: await window.screenshot(),
+        contentType: "image/png",
+      });
       await setWindowSize(app, window, 1440, 900);
       await showCard();
 

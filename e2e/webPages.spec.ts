@@ -13,6 +13,7 @@ import {
   newMind,
   removeDataFolder,
   setLanguage,
+  setWindowSize,
   urlsOpened,
 } from "./app";
 import {
@@ -330,6 +331,20 @@ test("an own-AI reply cites a web page by section and paragraph; its card says t
   await expect(highlight).toBeInViewport();
   await expect(window.getByTestId("viewer-quote-mark")).toBeVisible();
   await screenshot(window, "web-page-citation");
+
+  for (const language of ["en", "zh-CN"] as const) {
+    await setLanguage(window, language);
+    for (const width of [900, 1440]) {
+      await setWindowSize(app, window, width, 900);
+      if (!(await card.isVisible())) await citation.getByTestId("citation-chip").click();
+      await expect(card).toBeVisible();
+      await test.info().attach(`citation-web-${width}-${language}`, {
+        body: await window.screenshot(),
+        contentType: "image/png",
+      });
+    }
+  }
+  await setLanguage(window, "en");
 
   await card.getByTestId("citation-open-live").click();
   await expect.poll(() => urlsOpened(app)).toEqual([`${site}/tea`]);
