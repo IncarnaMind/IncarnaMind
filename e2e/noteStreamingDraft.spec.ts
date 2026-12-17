@@ -922,7 +922,8 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
     await expect(leftMind).not.toContainText("Replacement that must disappear");
 
     // Cases 3 & 11: removal in straight-in mode keeps the dimmed .mind-rewriting look; editing it
-    // mid-stream keeps caret/edit intact and refuses the stale removal cleanly.
+    // mid-stream clears the look at once, as the removal can't land any more (#4392), keeps
+    // caret/edit intact and refuses the stale removal cleanly.
     await setScenario({
       chunks: [
         {
@@ -943,12 +944,12 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
     await focusSettled(window, leftMind.getByTestId("mind-editor"));
     await window.keyboard.press("End");
     await window.keyboard.type(" Checked.");
-    await expect(dimmedRemove).toContainText("Checked.");
+    await expect(leftP2).toContainText("Checked.");
+    await expect(leftMind.locator(".mind-rewriting")).toHaveCount(0);
     await stepTo(1);
-    await expect(leftMind.locator(".mind-rewriting")).toHaveCount(0, {
-      timeout: 20_000,
-    });
-    await expect(leftMind).toContainText("Checked.");
+    await expect(landedPill).toContainText("Skipped stale removal.", { timeout: 20_000 });
+    await expect(leftMind.locator(".mind-rewriting")).toHaveCount(0);
+    await expect(leftP2).toContainText("Checked.");
   } finally {
     await app.close();
   }

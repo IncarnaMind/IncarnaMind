@@ -1,6 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
-import type { SecretStorageStatus } from "../../../../core/api";
-import { core } from "../../core";
+import { useId, useRef, useState } from "react";
 import { errorMessage } from "../../errors";
 import { useT } from "../../i18n";
 import { useMounted } from "../../useMounted";
@@ -9,6 +7,7 @@ import { ProblemLine } from "../ProblemLine";
 import { SecretStorageNotice } from "../providers/ProviderForm";
 import { useProviderKey } from "../providers/shared";
 import { fieldClass, fieldLabelClass, hintClass } from "../ui";
+import { SecretStorageProblem, useSecretStorage } from "../useSecretStorage";
 
 /**
  * A step's key and what saving it says (#3296): the step's own primary checks, saves and chooses in
@@ -21,13 +20,9 @@ export function useStepKey() {
   const field = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [storage, setStorage] = useState<SecretStorageStatus | null>(null);
+  const storageState = useSecretStorage();
+  const { storage } = storageState;
   const mounted = useMounted();
-  useEffect(() => {
-    core.getSecretStorage().then(setStorage, (failure: unknown) => {
-      console.error("The keychain's state couldn't be read.", failure);
-    });
-  }, []);
   const blocked = key.text !== "" && storage !== null && !storage.canSave;
   return {
     key,
@@ -35,14 +30,9 @@ export function useStepKey() {
     busy,
     problem,
     storage,
+    storageState,
     /** The keychain can't keep the key: the User allows keeping it in plain text. */
-    async acceptPlainText() {
-      try {
-        setStorage(await core.acceptPlainTextSecretStorage());
-      } catch (failure) {
-        setProblem(errorMessage(failure, t));
-      }
-    },
+    acceptPlainText: storageState.accept,
     /** A key is typed that can be kept here. */
     typed: key.text !== "" && key.stray === null && !blocked,
     /** What the field holds now: a line about the key before it goes. */
@@ -157,6 +147,7 @@ export function StepKeyField({
           )
         )}
       </div>
+      <SecretStorageProblem state={step.storageState} />
       {step.storage && !step.storage.canSave && (
         <SecretStorageNotice status={step.storage} onAccept={() => void step.acceptPlainText()} />
       )}

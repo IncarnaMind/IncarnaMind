@@ -1,8 +1,8 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import type { SecretStorageStatus } from "../../../core/api";
 import { FieldProblem } from "../components/FieldProblem";
 import { SecretStorageNotice } from "../components/providers/ProviderForm";
 import { buttonStyle, fieldClass } from "../components/ui";
+import { SecretStorageProblem, useSecretStorage } from "../components/useSecretStorage";
 import { core } from "../core";
 import { errorMessage } from "../errors";
 import { useT } from "../i18n";
@@ -21,23 +21,13 @@ export function LockedPdf({ documentId, onUnlocked }: { documentId: string; onUn
   const [wrong, setWrong] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [secretStorage, setSecretStorage] = useState<SecretStorageStatus | null>(null);
+  const secretState = useSecretStorage(documentId);
+  const { storage: secretStorage } = secretState;
   const blocked = secretStorage !== null && !secretStorage.canSave;
 
   useEffect(() => field.current?.focus(), []);
-  useEffect(() => {
-    core.getSecretStorage().then(setSecretStorage, (failure: unknown) => {
-      setError(errorMessage(failure, t));
-    });
-  }, [t]);
-
   const acceptPlainText = async () => {
-    try {
-      setSecretStorage(await core.acceptPlainTextSecretStorage());
-      field.current?.focus();
-    } catch (failure) {
-      setError(errorMessage(failure, t));
-    }
+    if (await secretState.accept()) field.current?.focus();
   };
 
   const unlock = async (event: FormEvent) => {
@@ -106,6 +96,7 @@ export function LockedPdf({ documentId, onUnlocked }: { documentId: string; onUn
           {error}
         </FieldProblem>
       )}
+      <SecretStorageProblem state={secretState} />
       {secretStorage && blocked && (
         <SecretStorageNotice status={secretStorage} onAccept={() => void acceptPlainText()} />
       )}

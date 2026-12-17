@@ -121,17 +121,17 @@ function inScopeOwners(cat: PassageCatalog, scopeMask: Uint8Array | null): Int32
   if (!cat.hasDuplicates) return null;
   const n = cat.docIds.length;
   const ownerOf = new Int32Array(n);
-  const seenHash = new Map<string, number>();
+  const seen = new Map<number, number>();
   for (let d = 0; d < n; d += 1) {
     const usable = (scopeMask === null || scopeMask[d] !== 0) && (cat.firstSeqOfDoc[d] ?? -1) >= 0;
-    const hash = usable ? cat.contentHashOfDoc[d] : null;
-    if (!hash) {
+    if (!usable) {
       ownerOf[d] = d;
       continue;
     }
-    const existing = seenHash.get(hash);
+    const canonical = cat.canonicalOfDoc[d] ?? d;
+    const existing = seen.get(canonical);
     ownerOf[d] = existing ?? d;
-    if (existing === undefined) seenHash.set(hash, d);
+    if (existing === undefined) seen.set(canonical, d);
   }
   return ownerOf;
 }

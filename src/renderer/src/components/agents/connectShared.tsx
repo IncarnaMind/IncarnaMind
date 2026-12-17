@@ -1,10 +1,5 @@
-import { useEffect, useState } from "react";
-import {
-  type AgentSetupPreview,
-  ALL_SHARED_ID,
-  NOT_IN_A_FOLDER_ID,
-  type SecretStorageStatus,
-} from "../../../../core/api";
+import { useState } from "react";
+import { type AgentSetupPreview, ALL_SHARED_ID, NOT_IN_A_FOLDER_ID } from "../../../../core/api";
 import { createAgentConnectors } from "../../agentConnection";
 import { leftOutOfAll, onlyNotInAFolder } from "../../agentFolders";
 import { core } from "../../core";
@@ -14,6 +9,7 @@ import { InlinePath } from "../PathText";
 import { SecretStorageNotice } from "../providers/ProviderForm";
 import { SLOT, Slotted } from "../Slotted";
 import { dialogTextClass } from "../ui";
+import { SecretStorageProblem, type useSecretStorage } from "../useSecretStorage";
 import { useAgentFolderRows } from "./AgentFolderList";
 
 /** Shared one-app and many-app connectors so their in-flight enable/rollback counter is one (#3644). */
@@ -55,34 +51,16 @@ export function useShareFolders() {
   return { all, setAll, rows, leftOut, anyFolder, shared, chosen, toggle, allowed, reset };
 }
 
-/** Reads whether the system keyring can keep an agent's key, and lets the User allow plain text. */
-export function useSecretStorage(resetKey: string) {
-  const [storage, setStorage] = useState<SecretStorageStatus | null>(null);
-  const reportError = useAppStore((state) => state.reportError);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: re-check storage when the sheet's target changes.
-  useEffect(() => {
-    let current = true;
-    core.getSecretStorage().then((value) => {
-      if (current) setStorage(value);
-    }, reportError);
-    return () => {
-      current = false;
-    };
-  }, [resetKey, reportError]);
-  const accept = () => core.acceptPlainTextSecretStorage().then(setStorage, reportError);
-  return { storage, canKeepKey: storage?.canSave !== false, accept };
-}
+export { useSecretStorage } from "../useSecretStorage";
 
-/** Shows the plain-text key notice when the system keyring is unavailable. */
-export function AgentSecretNotice({
-  storage,
-  onAccept,
-}: {
-  storage: SecretStorageStatus | null;
-  onAccept(): void;
-}) {
-  if (!storage || storage.canSave) return null;
-  return <SecretStorageNotice status={storage} onAccept={onAccept} />;
+export function AgentSecretNotice({ state }: { state: ReturnType<typeof useSecretStorage> }) {
+  const { storage, accept } = state;
+  return (
+    <>
+      <SecretStorageProblem state={state} />
+      {storage && !storage.canSave && <SecretStorageNotice status={storage} onAccept={accept} />}
+    </>
+  );
 }
 
 /** The exact settings-file change and backup paths shown under Details before connecting. */
