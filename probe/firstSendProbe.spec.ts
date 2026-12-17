@@ -46,6 +46,22 @@ async function landed(window: Page, mindId: string, count: number) {
   }
 }
 
+/** The stand-in asks before running a command: allowed at once, the same on every arm. */
+async function allowAsks(window: Page) {
+  await window.evaluate(() => {
+    const g = globalThis as unknown as { incarnamind: CoreBridge };
+    const answered = new Set<string>();
+    g.incarnamind.on("agents.noteTurn", (turn) => {
+      for (const question of turn.questions) {
+        if (answered.has(question.id)) continue;
+        answered.add(question.id);
+        const allow = question.answers.find((answer) => answer.includes("allow")) ?? "once";
+        void g.incarnamind.answerInNote(turn.conversationId, question.id, allow);
+      }
+    });
+  });
+}
+
 test("first Send after a restart", async () => {
   test.setTimeout(180_000);
   const dataDir = env("PROBE_DATA");
@@ -59,6 +75,7 @@ test("first Send after a restart", async () => {
     await dismissChatSetup(window);
     await setLanguage(window, "en");
     await setWindowSize(app, window, 1440, 900);
+    await allowAsks(window);
     if (process.env.PROBE_MODE === "setup") {
       const doc = join(env("PROBE_SOURCES"), "Harbour.md");
       await writeFile(doc, `# Harbour\n\n${FERRY}\n`);
