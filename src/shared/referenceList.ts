@@ -328,7 +328,7 @@ function referenceEntries(blocks: readonly ListBlock[]) {
       else state.opening = entryOf(part, at);
     } else if (state.current && continues(text)) {
       append(state.current, text, at);
-    } else if (!entries.some((entry) => entry.list === state.list) && REFERENCE_SIGN.test(text)) {
+    } else if (entries.length === 0 && REFERENCE_SIGN.test(text)) {
       start(part, at);
     } else {
       end();

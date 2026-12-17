@@ -248,14 +248,14 @@ const issueSentences = ({ issue }: Pack) => [
 /** As a PDF prints a numbered line, which Markdown would otherwise read as a list's number. */
 const asPrinted = (text: string) => text.replace(/^(\d+)\./, "$1\\.");
 
-/** The issue file's sections: a Literature heading, the numbered list, then an unnumbered one. */
+/** The issue file's sections: the numbered list, a Literature heading, then an unnumbered list. */
 const issueSections = (pack: Pack) => {
   const { sentence, other, leadIn } = pack.issue;
   const literature = pack.heading === "References" ? "Literature" : "引用文献";
   const bibliography = pack.heading === "References" ? "Bibliography" : "参考资料";
   return [
-    [literature, sentence, other],
     [pack.heading, leadIn, numbered(pack, 0), numbered(pack, 1), pack.issue.numbered],
+    [literature, sentence, other],
     [bibliography, unnumbered(pack.entries[2] ?? ""), unnumbered(pack.entries[3] ?? ""), sentence],
   ];
 };

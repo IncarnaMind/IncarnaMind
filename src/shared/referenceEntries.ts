@@ -194,6 +194,20 @@ export function writeReferenceAnswers(
   settings.set(ANSWERS_KEY, { answered: [...answered], named: [...namedNow] });
 }
 
+/**
+ * Drops every answer about `blockIds`, for the lookup to read them by their shape alone: a page
+ * whose answer about them was no answer (#4382).
+ */
+export function forgetReferenceAnswers(
+  settings: Y.Map<unknown>,
+  blockIds: ReadonlySet<string>,
+): void {
+  const before = readReferenceAnswers(settings.doc);
+  const kept = (keys: ReadonlySet<string>) =>
+    [...keys].filter((key) => !blockIds.has(key.slice(0, key.lastIndexOf("="))));
+  settings.set(ANSWERS_KEY, { answered: kept(before.answered), named: kept(before.named) });
+}
+
 /** An entry the reference check may send, with the keys its model's answer is kept by. */
 export interface ReferenceCandidate extends ListedReference {
   /** Each of its Blocks' `blockTextKey` as it reads now. */

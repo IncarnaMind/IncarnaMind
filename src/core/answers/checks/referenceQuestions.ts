@@ -5,6 +5,7 @@
  */
 import { blockLineKey, readMindCheck, writeMindCheck } from "../../../shared/mindCheck";
 import {
+  forgetReferenceAnswers,
   leftOutKeys,
   namedWhole,
   type ReferenceProposal,
@@ -128,14 +129,22 @@ function keepAnswer(
   asks: readonly ReferenceAsk[],
   answer: unknown,
 ): ReadonlySet<string> {
-  // No answer, or one about Blocks since changed, leaves them to their shape alone for the lookup.
-  if (!proposal || !answered(asks, answer)) return new Set();
+  if (!proposal) return new Set();
+  const parts = (of: readonly ReferenceAsk[]) => of.flatMap(partsOf);
+  // No answer leaves the Blocks the page asked about to their shape alone for the lookup, whatever
+  // an earlier page said of them; one about Blocks since changed leaves those so.
+  if (!answered(asks, answer)) {
+    const asked = new Set(parts(asks).map(({ blockId }) => blockId));
+    if (asked.size > 0)
+      content.editSettings(mindId, (settings) => forgetReferenceAnswers(settings, asked));
+    return new Set();
+  }
   const seen = asks.filter((each) =>
     partsOf(each).every(({ blockId, full }) => proposal.texts.get(blockId) === full),
   );
-  const named = namedOf(seen, answer);
+  const shown = new Set(seen.map(({ blockId }) => blockId));
+  const named = new Set([...namedOf(asks, answer)].filter((blockId) => shown.has(blockId)));
   if (seen.length > 0) {
-    const parts = (of: readonly ReferenceAsk[]) => of.flatMap(partsOf);
     const namedParts = parts(seen.filter(({ blockId }) => named.has(blockId)));
     content.editSettings(mindId, (settings) =>
       writeReferenceAnswers(

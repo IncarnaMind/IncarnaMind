@@ -8,11 +8,14 @@
  */
 import { beforeAll, describe, expect, test } from "vitest";
 import * as Y from "yjs";
+import type { ReferenceAsk } from "../../src/core/answers/checks/referenceEntries";
+import { referenceQuestionsOf } from "../../src/core/answers/checks/referenceQuestions";
 import { MIND_SETTINGS_FIELD } from "../../src/core/api";
 import {
   type ReferenceAnswers,
   readReferenceAnswers,
   referenceCandidatesOf,
+  referenceProposalOf,
   referencesToSend,
   writeReferenceAnswers,
 } from "../../src/shared/referenceEntries";
@@ -34,7 +37,9 @@ import {
   ALDRIDGE,
   type Asked,
   BHATIA,
+  COLE,
   checkFile,
+  every,
   PROSE,
   reader,
   ZH_PROSE,
@@ -160,13 +165,13 @@ describe("the reference check sends what the model named an entry (#4382)", () =
       const paragraphs = [
         "# Harbour report",
         ...prose,
-        "## Literature",
-        sentence,
-        other,
         "## References",
         leadIn,
         ...numbered,
         asPrinted(numberedLine),
+        "## Literature",
+        sentence,
+        other,
         "## Bibliography",
         ...plain,
         sentence,
@@ -284,4 +289,71 @@ describe("the reference check sends what the model named an entry (#4382)", () =
     },
     60_000,
   );
+
+  /**
+   * A file's list kept in a Y document, and its reference questions as a check's report answers
+   * them, for an answer to land after the list was edited, or after an earlier one.
+   */
+  function answering(lines: readonly string[]) {
+    const doc = new Y.Doc();
+    let blocks = listOf("References", lines);
+    const questions = referenceQuestionsOf(
+      { editSettings: (_mindId, change) => change(doc.getMap(MIND_SETTINGS_FIELD)) },
+      () => ({ lines: [], proposal: referenceProposalOf(blocks), skipped: new Set<string>() }),
+      () => "",
+    );
+    return {
+      asks: (): ReferenceAsk[] => questions.lookupAsks("mind", new Set()),
+      answer: (asks: readonly ReferenceAsk[], answer: unknown) =>
+        questions.answerLookup("mind", asks, answer),
+      edit(id: string, text: string) {
+        blocks = blocks.map((block) => (block.id === id ? { ...block, text } : block));
+      },
+      sent: () =>
+        referencesToSend(referenceCandidatesOf(blocks), readReferenceAnswers(doc)).references.map(
+          ({ blockId }) => blockId,
+        ),
+    };
+  }
+
+  // protects=an answer naming two entries, one of which was edited before the answer landed, still names the other: its number was asked by on that page; fails_when=the unchanged entry is kept as called a sentence and not looked up
+  test("an answer about an edited entry still names the entry beside it", () => {
+    const list = answering(WRAPPED);
+    const asks = list.asks();
+    expect(asks.map(({ text }) => text)).toEqual([`${WRAPPED[0]} ${WRAPPED[1]}`, WRAPPED[2]]);
+    list.edit("1", "team note: the crew should advance departure.");
+    list.answer(asks, [1, 2]);
+    expect(list.sent()).toContain("2");
+  });
+
+  // protects=a page answered with a number it never asked by is no answer for that page, whatever an earlier page said: the lookup reads its entries by their shape; fails_when=an earlier answer still keeps real entries from the lookup
+  test("a bad answer after an earlier one leaves the entries to their shape", () => {
+    const list = answering([ALDRIDGE, BHATIA]);
+    const asks = list.asks();
+    list.answer(asks, []);
+    expect(list.sent()).toEqual([]);
+    list.answer(asks, [1, 999]);
+    expect(list.sent()).toEqual(["0", "1"]);
+  });
+
+  // protects=a line leading into a later list, which main never sends, is not sent though the model names every line it is asked about; fails_when=the lead-in goes to a service
+  test("a lead-in to a later list is never sent", async () => {
+    const leadIn = "The BLUEORCHARD crew reviewed the 2025 maritime register before departure.";
+    const { sent: requests, lookedUp } = await checkFile(
+      [
+        "# Harbour report",
+        ...PROSE,
+        "## Literature",
+        COLE,
+        "## References",
+        leadIn,
+        ALDRIDGE,
+        BHATIA,
+      ],
+      every,
+      { lookUp: true },
+    );
+    expect(lookedUp.length).toBeGreaterThan(0);
+    expect(requests.filter((request) => request.includes("BLUEORCHARD"))).toEqual([]);
+  }, 60_000);
 });
