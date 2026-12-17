@@ -200,6 +200,13 @@ describe("Clear truth: each clear says what is left and where (#4392)", () => {
       expect(existsSync(join(folder, CONVERSATION_LIBRARY_DIR))).toBe(false);
       expect(await readFile(join(second, "Docs/Report.txt"), "utf8")).toBe(REPORT);
       expect(await readFile(join(second, "my-notes.txt"), "utf8")).toBe(USER_TEXT);
+      expect(existsSync(join(folder, MANIFEST_FILE))).toBe(true);
+
+      // The User removes that library by hand: the next asked clear takes its manifest, says ok.
+      if (!asked(column)) return;
+      await rm(second, { recursive: true });
+      expect(await run(column, open, store)).toBeNull();
+      expect(existsSync(join(folder, MANIFEST_FILE))).toBe(false);
     });
 
     it(`only our index left, no copy: ${column} says where on each press`, async () => {
