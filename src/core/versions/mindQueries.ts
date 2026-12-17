@@ -10,6 +10,7 @@ export interface CheckpointMetaRow {
   id: string;
   reason: string;
   created_at: string;
+  updated_at: string;
   name: string | null;
   detail: string | null;
   actor_kind: string | null;
@@ -74,7 +75,7 @@ export function writtenFingerprint(bytes: Uint8Array): string {
 
 export function queryCheckpointMeta(db: Database, mindId: string): CheckpointMetaRow[] {
   return db.all<CheckpointMetaRow>(
-    `SELECT cp.id, cp.reason, cp.created_at, cp.name, cp.detail,
+    `SELECT cp.id, cp.reason, cp.created_at, cp.updated_at, cp.name, cp.detail,
             cp.actor_kind, cp.agent, cp.pairing_id, cp.conversation_id, cp.turn_id,
             cp.request, cp.restored_from,
             p.name AS pairing_name, p.client AS pairing_client,
@@ -127,6 +128,7 @@ export function actorFromNoteOutput(row: LegacyNoteOutputRow): VersionActor {
 export function actorFromCheckpoint(
   row: CheckpointMetaRow,
   matchedOutput: LegacyNoteOutputRow | undefined,
+  checkpoints: readonly CheckpointMetaRow[],
 ): VersionActor {
   if (row.actor_kind === "ai") {
     return {
@@ -148,6 +150,15 @@ export function actorFromCheckpoint(
     return { kind: "export", file: row.detail };
   }
   if (row.actor_kind === "restore" || (row.reason === "restore" && row.restored_from !== null)) {
+    if (row.restored_from?.startsWith("autosave:")) {
+      const source = checkpoints.find((each) => each.id === row.restored_from?.slice(9));
+      return {
+        kind: "restore",
+        fromNumber: null,
+        fromName: null,
+        fromAutosaveAt: source?.created_at ?? null,
+      };
+    }
     const fromNum =
       row.restored_from && /^\d+$/.test(row.restored_from) ? Number(row.restored_from) : null;
     return {

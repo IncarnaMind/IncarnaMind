@@ -105,6 +105,7 @@ import { applyNoFocusPolicy, isNoFocusTest } from "./testFocus";
 import { realHomeProblem } from "./testHome";
 import { reportFullScreen, titleBarOptions } from "./titleBar";
 import { guardQuit } from "./unsavedChanges";
+import { serveUpdateOffers, testUpdateSetup } from "./updateOffer";
 import { canReopenAfterUpdate, registerUpdateCheck, startAutoUpdates } from "./updater";
 import { holdQuitForWatchWorker } from "./watchQuit";
 import { isAppWindow, isListeningWindow } from "./windowRoles";
@@ -884,6 +885,7 @@ app.whenReady().then(async () => {
     };
   }
   registerUpdateCheck(core);
+  const offers = serveUpdateOffers({ core, appWindows, trusted: isFromOurRenderer, log: logger });
   serveFileActions(core, {
     dataDir: app.getPath("userData"),
     trusted: isFromOurRenderer,
@@ -940,10 +942,11 @@ app.whenReady().then(async () => {
   });
   keepsRunning = background.keepsRunning;
   installMenuInLanguage(core);
-  // Only a packaged app checks for updates; the smoke tests must never reach GitHub.
+  // Only a packaged app checks for updates; the smoke tests must never reach GitHub, and a test
+  // build's stubbed updater stands in for it.
   const startedCore = core;
   onReadyToUse = async () => {
-    if (testHooks) return;
+    if (testHooks && !process.env.INCARNAMIND_TEST_UPDATE) return;
     if (instance.kind === "owner" && instance.owner.pendingUpdate) {
       const { language } = await startedCore.getSettings();
       await showMessageBox(BrowserWindow.getFocusedWindow() ?? appWindows()[0] ?? null, {
@@ -956,7 +959,7 @@ app.whenReady().then(async () => {
       });
     }
     let handoff: UpdateHandoff | undefined;
-    startAutoUpdates(
+    const updates = startAutoUpdates(
       startedCore,
       async () => {
         if (!(await settleQuit())) return false;
@@ -1035,9 +1038,10 @@ app.whenReady().then(async () => {
         instance.owner.quitting();
         for (const window of BrowserWindow.getAllWindows()) window.hide();
       },
-      () =>
-        appWindows().find((it) => !it.isDestroyed() && it.isVisible()) ?? appWindows()[0] ?? null,
+      offers.set,
+      await testUpdateSetup(app.getPath("userData")),
     );
+    offers.follow(updates);
   };
 
   watchAppFocus(
