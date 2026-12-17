@@ -14,6 +14,7 @@ export const messages = {
   "agents.activity.count.one": "1 条结果",
   "agents.activity.count.other": "{count} 条结果",
   "agents.activity.create_mind": "新建了笔记“{text}”",
+  "agents.activity.create_mind.failed": "没有新建笔记“{text}”",
   "agents.activity.empty": "还没有调用记录",
   "agents.activity.failed": "未能完成：{reason}",
   "agents.activity.filesClearFailed": "收回权限后，未能清除对话中的文档副本",

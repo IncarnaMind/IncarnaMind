@@ -178,6 +178,7 @@ if (args[0] === "debug" && args[1] === "agents") {
     setInterval(() => {}, 1000);
     await new Promise(() => {});
   }
+  if (mode === "debug-slow") await new Promise((r) => setTimeout(r, 1500));
   if (mode === "debug-bad-json") {
     console.log("not valid json");
     process.exit(0);

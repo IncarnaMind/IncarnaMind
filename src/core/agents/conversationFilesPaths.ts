@@ -64,6 +64,8 @@ export type ConversationFileLookup =
       readonly contentHash: string;
       readonly fullRelPath: string;
       readonly incomplete?: boolean;
+      /** Laid out from a live Meeting's lines: the key of the text read (#4392). */
+      readonly readTranscriptKey?: string;
     }
   | {
       readonly kind: "note";

@@ -307,7 +307,10 @@ function stageInlineProposal(
   };
   doc.transact(() => {
     text.format(at, oldWord.length, { [PROPOSAL_DELETE_MARK]: ref });
-    text.insert(at + oldWord.length, newWord, { [PROPOSAL_INSERT_MARK]: ref });
+    text.insert(at + oldWord.length, newWord, {
+      [PROPOSAL_INSERT_MARK]: ref,
+      [GENERATED_MARK]: {},
+    });
     recordProposalRequest(doc, request, made);
   }, FROM_CORE);
   return Y.encodeStateVector(doc);

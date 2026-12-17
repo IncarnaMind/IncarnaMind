@@ -1679,6 +1679,9 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
         clearRpcTrace = rpc.observe;
         const writer = rpc;
         if (warm?.initialized) {
+          // Its process answered its start already; nothing may come now until the model's first
+          // update, which the stall limit waits for, not the start limit (#4213).
+          progress?.({ kind: "heard" });
           startSessionOnServer(writer);
         } else {
           writer.request(

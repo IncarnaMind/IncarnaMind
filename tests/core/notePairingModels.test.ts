@@ -842,6 +842,55 @@ describe("persisted per-connection Note models and modes (#4442)", () => {
     });
   });
 
+  // protects=a blank Note's first request that names its own mode, as the box sends it, clears the Note's pending mode, so the Note's next new conversation runs in the program's own mode (#4442); fails_when=the pending mode outlives the request that named a mode and the next new conversation runs with it
+  it.each([
+    ["the same mode", "auto"],
+    ["another mode", "default"],
+  ] as const)(
+    "a blank Note's first request naming %s leaves no pending mode behind",
+    async (_, named) => {
+      const env = await createEnv();
+      const run = makeRunner();
+      run.setOnRun(async (request) => {
+        if (request.listModels) request.progress?.({ kind: "models", models: CLAUDE_MODELS });
+        request.progress?.({ kind: "mode", mode: request.modes?.start ?? "default" });
+        request.progress?.({ kind: "model", model: "claude-sonnet-5-5" });
+        return { kind: "finished", reply: "OK." };
+      });
+      const session = await env.open(run.adapter);
+      const note = await session.core.createMind({ title: "Blank Note" });
+      await session.core.setOwnAiProgram("claude-code", true);
+      const claudeId =
+        (await session.core.getAgents()).pairings.find((p) => p.client === "claude-code")?.id ?? "";
+      await session.core.askInNote({ mindId: note.id, pairingId: claudeId, words: "Warm" });
+      await session.waitForTurns(1);
+
+      await session.core.chooseNoteMode(note.id, null, "auto", claudeId);
+      await session.core.askInNote({
+        mindId: note.id,
+        conversationId: null,
+        pairingId: claudeId,
+        words: "First",
+        mode: named,
+      });
+      await session.waitForTurns(2);
+      expect(run.runs[1]?.mode).toBe(named);
+      expect(await session.core.noteModels(note.id, null, claudeId)).toMatchObject({
+        mode: "default",
+        chosen: false,
+      });
+
+      await session.core.askInNote({
+        mindId: note.id,
+        conversationId: null,
+        pairingId: claudeId,
+        words: "A new conversation",
+      });
+      await session.waitForTurns(3);
+      expect(run.runs[2]?.mode).toBeUndefined();
+    },
+  );
+
   // protects=when a program's default mode or default model changes during one conversation, or a model is chosen in one, every other open conversation and blank Note of that program refreshes to what its next request will run with (#4442); fails_when=another conversation keeps showing the old default mode, old default model, or old chosen model
   it("refreshes every conversation and blank Note of a program when its default mode, default model, or chosen model changes", async () => {
     const env = await createEnv();

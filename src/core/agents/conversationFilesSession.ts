@@ -20,6 +20,21 @@ export interface ConversationFilesGrantHears {
   allDocuments?: boolean;
   lookupFile?(rawPath: string): ConversationFileLookup | null;
   libraryDir?(): string | null;
+  /**
+   * Lays the conversation's files out again for the request now running, as its send did, and
+   * gives where each of `documentIds` now is (#4392).
+   */
+  layOutAgain?(documentIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
+  /** Every Document the conversation has had laid out (#4392). */
+  documentsLaidOut?(): readonly { documentId: string; name: string }[];
+}
+
+/** What a conversation's files are laid out for: the request now running. */
+export interface LaidOutFor {
+  pairingId: string;
+  mindId: string;
+  scope?: SearchScope;
+  allDocuments: boolean;
 }
 
 /** True when a single request explicitly widens mirrored files to all shared Documents (#4392). */
@@ -80,19 +95,40 @@ export function sentFilesHooks<E extends SentFilesEntry>(
   };
 }
 
-/** Builds the `lookupFile` and `libraryDir` grant hooks for a conversation turn. */
+/** Builds the `lookupFile`, `libraryDir` and `layOutAgain` grant hooks for a conversation turn. */
 export function filesTurnHears(
   filesHooks: ConversationFilesTurnHooks | undefined,
   conversationId: string,
-): {
-  lookupFile?: (rawPath: string) => ConversationFileLookup | null;
-  libraryDir?: () => string | null;
-} {
+  laidOutFor?: () => LaidOutFor,
+): Pick<
+  ConversationFilesGrantHears,
+  "lookupFile" | "libraryDir" | "layOutAgain" | "documentsLaidOut"
+> {
   if (!filesHooks) return {};
   return {
     lookupFile: (rawPath) =>
       filesHooks.lookup(conversationId, rawPath, { includeHistorical: true }),
     libraryDir: () => filesHooks.libraryDir(conversationId),
+    documentsLaidOut: () => filesHooks.documentsLaidOut?.(conversationId) ?? [],
+    ...(laidOutFor && {
+      layOutAgain: async (documentIds: readonly string[]) => {
+        const turn = laidOutFor();
+        await filesHooks.prepare(
+          conversationId,
+          turn.pairingId,
+          turn.mindId,
+          turn.scope,
+          undefined,
+          turn.allDocuments,
+        );
+        const files = new Map<string, string>();
+        for (const id of documentIds) {
+          const file = filesHooks.fileOf?.(conversationId, id);
+          if (file) files.set(id, file);
+        }
+        return files;
+      },
+    }),
   };
 }
 
