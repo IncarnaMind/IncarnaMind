@@ -46,7 +46,13 @@ export function lastingScopeOf(
   if (program === "kimi") {
     if (option.kind !== "allow_always") return "program-settings";
     if (action.kind === "command") return "kimi-command";
-    if (isFileWrite(action) || action.kind === "read") return "kimi-path";
+    if (
+      isFileWrite(action) ||
+      action.kind === "read" ||
+      action.kind === "find" ||
+      action.kind === "list"
+    )
+      return "kimi-path";
     return "kimi-action";
   }
   if (program === "qwen") {

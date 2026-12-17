@@ -104,6 +104,7 @@ export function NativeChatToolRun({
   preview,
   duration,
   state,
+  command,
   output,
 }: {
   label: ReactNode;
@@ -112,9 +113,22 @@ export function NativeChatToolRun({
   preview?: string;
   duration?: string;
   state: State;
+  command?: string;
   output?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const rawCommand = command ? visible(command).trim() : "";
+  const detail =
+    rawCommand || output ? (
+      <>
+        {rawCommand && (
+          <pre data-testid="note-column-command-code" className="note-column-command-code">
+            <code>{rawCommand}</code>
+          </pre>
+        )}
+        {output && <NativeChatToolOutput text={output} output />}
+      </>
+    ) : undefined;
   return (
     <NativeChatToolLine
       label={label}
@@ -125,7 +139,7 @@ export function NativeChatToolRun({
       duration={duration}
       open={open}
       onOpenChange={setOpen}
-      detail={output && <NativeChatToolOutput text={output} output />}
+      detail={detail}
     />
   );
 }
