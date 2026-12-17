@@ -24,7 +24,8 @@ jobs:
           INCARNAMIND_EVAL_CACHE: ${{ runner.temp }}/evalcache
         run: |
           mkdir -p audio
-          BENCH_MAKE="$RUNNER_TEMP/say" BENCH_WAV="$PWD/audio/call62.wav" npx vitest run --config eval/speakers/vitest.config.ts eval/speakers/threads.speakers.ts
+          BENCH_MAKE="$INCARNAMIND_EVAL_CACHE/say" BENCH_WAV="$INCARNAMIND_EVAL_CACHE/call62.wav" npx vitest run --config eval/speakers/vitest.config.ts eval/speakers/threads.speakers.ts
+          cp "$INCARNAMIND_EVAL_CACHE/call62.wav" audio/call62.wav
           npm run eval:meetings:fetch -- en-room-ES2004b
           cp "$INCARNAMIND_EVAL_CACHE/meetings/cases/en-room-ES2004b/room.wav" audio/room39.wav
           ls -la audio
@@ -56,12 +57,15 @@ jobs:
           path: audio
       - name: Threads 2, 4, 6, 2
         shell: bash
+        env:
+          INCARNAMIND_EVAL_CACHE: ${{ runner.temp }}/evalcache
         run: |
-          mkdir -p results
+          mkdir -p "$INCARNAMIND_EVAL_CACHE/results"
           for t in 2 4 6 2; do
-            BENCH_WAV="$PWD/audio/${{ matrix.file }}.wav" BENCH_THREADS=$t BENCH_OUT="$PWD/results/${{ matrix.file }}-$t-$(date +%s).json" \
+            BENCH_WAV="$PWD/audio/${{ matrix.file }}.wav" BENCH_THREADS=$t BENCH_OUT="$INCARNAMIND_EVAL_CACHE/results/${{ matrix.file }}-$t-$(date +%s).json" \
               npx vitest run --config eval/speakers/vitest.config.ts eval/speakers/threads.speakers.ts 2>&1 | grep BENCH687
           done
+          cp -r "$INCARNAMIND_EVAL_CACHE/results" results
       - uses: actions/upload-artifact@v7
         with:
           name: bench-${{ matrix.os }}-${{ matrix.file }}
