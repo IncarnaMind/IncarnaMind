@@ -164,7 +164,14 @@ export function* findQuoteOnceInWindows(
   const unlabelled = withoutCellLabels(cleaned, units);
   if (unlabelled === cleaned || unlabelled === "") return null;
   const found = yield* findQuoteInWindows(text, unlabelled, matchOpts);
-  return found ? { quote: unlabelled, ranges: found } : null;
+  if (!found) return null;
+  // Without its labels the quote names no column: found in a second place, it may be another row's.
+  const first = found[0]?.start;
+  const again = yield* findQuoteInWindows(text, unlabelled, {
+    ...options,
+    acceptMatch: (ranges) => ranges[0]?.start !== first,
+  });
+  return again ? null : { quote: unlabelled, ranges: found };
 }
 
 const coversPage = (passage: ReportFilePassage, page: number | null): boolean =>

@@ -166,11 +166,28 @@ describe("an agent reads rows out of view as the file keeps them", { timeout: 12
     }
 
     // A search that finds the hidden row's figure reads it marked too.
-    const found = structured<{ passages: { document: string; text: string }[] }>(
+    const found = structured<{ passages: { document: string; passageId: string; text: string }[] }>(
       await agent.callTool({ name: "search", arguments: { query: "Fuel" } }),
     );
     const ledger = found.passages.find((each) => each.document === "openpyxl ledger");
     expect(ledger?.text).toMatch(/^\[row 3, hidden\] Fuel \(old\)\t777/m);
+
+    // A quote copied with the line naming rows out of view is found without it, and keeps none of it.
+    const { citations } = structured<{ citations: { cite: string | null; quote: string }[] }>(
+      await agent.callTool({
+        name: "cite",
+        arguments: {
+          citations: [
+            {
+              passageId: ledger?.passageId,
+              quote: `${out("rows 4–5 in a collapsed group")}\nRent\t1200`,
+            },
+          ],
+        },
+      }),
+    );
+    expect(citations[0]?.cite).not.toBeNull();
+    expect(citations[0]?.quote).toBe("Rent\t1200");
     core.close();
   });
 

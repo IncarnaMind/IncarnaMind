@@ -16,7 +16,7 @@ import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/d
 import { libraryOf } from "../helpers/documentText";
 import { structured } from "../helpers/handedFiles";
 import { replyingModel } from "../helpers/models";
-import { gridOf, withParts } from "../helpers/workbookParts";
+import { gridOf, rowsHidden, withParts } from "../helpers/workbookParts";
 
 const FIXTURES = join(import.meta.dirname, "../fixtures");
 const fixture = (path: string) => readFileSync(join(FIXTURES, path));
@@ -205,39 +205,78 @@ describe("a wide sheet's rows read with their labels", { timeout: 180_000 }, () 
       expect(copy.split(header(book)).length - 1, book.name).toBe(1);
       expect(copy, book.name).toContain(figure(book));
 
-      const units = library.source.readUnits(id);
-      const passages = library.documents.passagesCovering(id, null, null);
       const given: string[] = [];
-      const outcome = resolveReportFileQuote(
-        { file: `library/${book.name}.md`, quote: `[${book.before}] ${BEFORE} ${figure(book)}` },
-        {
-          lookupFile: () => ({
-            kind: "document",
-            documentId: id,
-            name: book.name,
-            contentHash: "h",
-            fullRelPath: `library/${book.name}.md`,
-          }),
-          liveById: new Map([[id, { name: book.name, contentHash: "h" }]]),
-          usableInScope: () => true,
-          notCited: () => false,
-          pageTexts: () => units,
-          passagesOf: () => passages,
-          citeQuote: (passageId, quote) => {
-            given.push(quote);
-            return { passageId, quote, check: "found", checkReason: null } as Citation;
-          },
-          citeUnit: (passageId, quote) => {
-            given.push(quote);
-            return { passageId, quote, check: "found", checkReason: null } as Citation;
-          },
-        },
+      const outcome = resolveIn(
+        library,
+        id,
+        book.name,
+        `[${book.before}] ${BEFORE} ${figure(book)}`,
+        given,
       );
       expect(outcome.kind, book.name).toBe("found");
       expect(given.at(-1), book.name).toBe(`${BEFORE} 424242`);
     }
     library.close();
   });
+
+  test("a quote of one labelled cell whose figure is in two places is not placed in either", async () => {
+    // 424242 also in row 4, under Month 3: without its label the quote can't tell the two apart.
+    const twice = english.map((row) => [...row]);
+    (twice[3] as (string | number)[])[3] = 424242;
+    const library = await libraryOf(async (core, sourceDir) => {
+      const bytes = withParts(fixture("comparisons/Cedar Q3 2026 final.xlsx"), {
+        [SHEET1]: gridOf(twice),
+      });
+      const [doc] = await addAndProcess(core, [
+        await writeSourceFile(sourceDir, "Twice.xlsx", bytes),
+      ]);
+      return [doc?.id ?? ""];
+    });
+    const id = library.ids[0] ?? "";
+    expect(resolveIn(library, id, "Twice", "[Month 179] 424242", []).kind).not.toBe("found");
+    const given: string[] = [];
+    const both = resolveIn(library, id, "Twice", `[Month 178] ${BEFORE} [Month 179] 424242`, given);
+    expect(both.kind).toBe("found");
+    expect(given.at(-1)).toBe(`${BEFORE} 424242`);
+    library.close();
+  });
+});
+
+test("a wide row hidden by hand reads marked hidden before its labels, in the Tools and the file copy", {
+  timeout: 120_000,
+}, async () => {
+  const bytes = withParts(fixture("comparisons/Cedar Q3 2026 final.xlsx"), {
+    [SHEET1]: (xml) => rowsHidden([9])(gridOf(english)(xml) ?? xml),
+  });
+  const marked = /^\[row 9, hidden\] \[Item\] Line 9 \[Month 1\] /m;
+  const { core } = await startAgentsCore(replyingModel("ok"));
+  const sources = await createSourceFolder();
+  const [doc] = await addAndProcess(core, [
+    await writeSourceFile(sources, "Hidden wide.xlsx", bytes),
+  ]);
+  const folder = await core.createLibraryGroup({ name: "Books", description: "" });
+  await core.assignDocumentGroup(doc?.id ?? "", folder.id);
+  await core.setAgentsEnabled(true);
+  const { launch } = await core.connectAgent({ name: "Claude Code", folderIds: [folder.id] });
+  const agent = await connectLegacyAgent(launch);
+  const text = (await readAll(agent, folder.id))
+    .flatMap((part) => part.documents.flatMap((each) => each.passages))
+    .map((passage) => passage.text)
+    .join("\n");
+  expect(text).toMatch(marked);
+  expect(text.match(/\[row \d+, hidden\]/g)?.every((mark) => mark === "[row 9, hidden]")).toBe(
+    true,
+  );
+  core.close();
+
+  const library = await libraryOf(async (each, sourceDir) => {
+    const [added] = await addAndProcess(each, [
+      await writeSourceFile(sourceDir, "Hidden wide.xlsx", bytes),
+    ]);
+    return [added?.id ?? ""];
+  });
+  expect(documentTextOf(library.source, library.ids[0] ?? "")).toMatch(marked);
+  library.close();
 });
 
 /** Rows of words, each cell's words naming its row and column; row 3's 15th column 5,000 characters long. */
@@ -279,12 +318,11 @@ test("a cell longer than a Passage, or cut at a Passage's edge, is read in piece
   await core.setAgentsEnabled(true);
   const { launch } = await core.connectAgent({ name: "Claude Code", folderIds: [folder.id] });
   const agent = await connectLegacyAgent(launch);
-  const read = structured<Read>(
-    await agent.callTool({ name: "read_passages", arguments: { folderId: folder.id } }),
-  );
+  const parts = await readAll(agent, folder.id);
   for (const name of Object.keys(books)) {
-    const passages =
-      read.documents.find((each) => `${each.document}.xlsx` === name)?.passages ?? [];
+    const passages = parts.flatMap(
+      (part) => part.documents.find((each) => `${each.document}.xlsx` === name)?.passages ?? [],
+    );
     const words = new Set<string>();
     for (const { text } of passages) {
       // Each word reads under its own column's label.
@@ -309,3 +347,53 @@ test("a cell longer than a Passage, or cut at a Passage's edge, is read in piece
   }
   core.close();
 });
+
+/** A report's quote of the Document `id` resolved as the conversation's file check resolves it; the quotes cited go in `given`. */
+function resolveIn(
+  library: Awaited<ReturnType<typeof libraryOf>>,
+  id: string,
+  name: string,
+  quote: string,
+  given: string[],
+) {
+  const units = library.source.readUnits(id);
+  const passages = library.documents.passagesCovering(id, null, null);
+  const cite = (passageId: string, quoted: string) => {
+    given.push(quoted);
+    return { passageId, quote: quoted, check: "found", checkReason: null } as Citation;
+  };
+  return resolveReportFileQuote(
+    { file: `library/${name}.md`, quote },
+    {
+      lookupFile: () => ({
+        kind: "document",
+        documentId: id,
+        name,
+        contentHash: "h",
+        fullRelPath: `library/${name}.md`,
+      }),
+      liveById: new Map([[id, { name, contentHash: "h" }]]),
+      usableInScope: () => true,
+      notCited: () => false,
+      pageTexts: () => units,
+      passagesOf: () => passages,
+      citeQuote: cite,
+      citeUnit: cite,
+    },
+  );
+}
+
+/** Every part of a folder's Documents as `read_passages` gives them. */
+async function readAll(agent: Awaited<ReturnType<typeof connectLegacyAgent>>, folderId: string) {
+  const first = structured<Read>(
+    await agent.callTool({ name: "read_passages", arguments: { folderId } }),
+  );
+  const parts = [first];
+  for (let part = 2; part <= first.parts; part++)
+    parts.push(
+      structured<Read>(
+        await agent.callTool({ name: "read_passages", arguments: { plan: first.plan, part } }),
+      ),
+    );
+  return parts;
+}
