@@ -10,6 +10,7 @@
 import type { UnitText } from "../../shared/units";
 import { laidOut } from "../documents/passages";
 import { withSheetRowMarks } from "./sheetRows";
+import { workedValuesIn } from "./workedCells";
 
 /** A label as a mark gives it: its brackets made round, so the mark ends where it should. */
 const asMark = (cell: string) => cell.replace(/\[/g, "(").replace(/\]/g, ")").trim();
@@ -114,8 +115,21 @@ const PREFIX = /^(…?)((?:\[[^\]\n]*\] +)*)/;
  * `shown`, a part of a sheet's Passage `text` from `start` on as an agent reads it, with each of
  * its wide rows given out labelled; a cell the part cuts short is left out, as its figure would
  * read wrong. Then each row the file sets aside or keeps out of view is marked (`withSheetRowMarks`).
+ * Before all that, its blank formula cells are filled (`workedValuesIn`).
  */
 export function sheetRowsGivenOut(
+  shown: string,
+  text: string,
+  units: readonly UnitText[],
+  start: number,
+  focus?: number,
+): string {
+  const worked = workedValuesIn(shown, text, units, start);
+  const given = labelledAndMarked(worked.shown, text, units, start, focus);
+  return worked.lead ? `${worked.lead}\n${given}` : given;
+}
+
+function labelledAndMarked(
   shown: string,
   text: string,
   units: readonly UnitText[],

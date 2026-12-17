@@ -4,6 +4,7 @@ import { lostLigatures, type MatchOptions, type TextRange } from "../../shared/q
 import { findQuoteInWindows, runSteps } from "../../shared/quoteWindows";
 import { sameRun } from "../../shared/units";
 import { withoutCellLabels } from "../answers/wideRows";
+import { filledJoined, storedReading } from "../answers/workedCells";
 import { MAX_CITED_PAGES } from "../api";
 import type { PageText } from "../documents/passages";
 import { fromData } from "../promptData";
@@ -138,7 +139,8 @@ export interface QuoteFound {
 
 /**
  * `findQuoteOnce` a window of the text at a time, yielding between windows (#4392); last, without
- * the labels the wide rows of `units`, the text's, were given out with (#3963).
+ * the labels the wide rows of `units`, the text's, were given out with, then in the text with the
+ * formula results IncarnaMind filled in, read back as the text holds it (#3963).
  */
 export function* findQuoteOnceInWindows(
   text: string,
@@ -162,9 +164,26 @@ export function* findQuoteOnceInWindows(
     if (fallback) return { quote: unescaped, ranges: fallback };
   }
   const unlabelled = withoutCellLabels(cleaned, units);
-  if (unlabelled === cleaned || unlabelled === "") return null;
-  const found = yield* findQuoteInWindows(text, unlabelled, matchOpts);
-  return found ? { quote: unlabelled, ranges: found } : null;
+  if (unlabelled !== cleaned && unlabelled !== "") {
+    const found = yield* findQuoteInWindows(text, unlabelled, matchOpts);
+    if (found) return { quote: unlabelled, ranges: found };
+  }
+  const filled = filledJoined(units);
+  if (!filled) return null;
+  const filledOpts: MatchOptions = {
+    ...options,
+    ...(rejectedStarts.length > 0 && {
+      acceptMatch: (ranges: readonly TextRange[]) =>
+        !rejectedStarts.includes(filled.stored(ranges[0]?.start ?? -1)),
+    }),
+  };
+  for (const reading of new Set([cleaned, unlabelled])) {
+    if (reading === "") continue;
+    const found = yield* findQuoteInWindows(filled.text, reading, filledOpts);
+    const stored = found && storedReading(filled, text, found);
+    if (stored) return stored;
+  }
+  return null;
 }
 
 const coversPage = (passage: ReportFilePassage, page: number | null): boolean =>

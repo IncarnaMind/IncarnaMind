@@ -1,7 +1,8 @@
 /**
  * A sheet whose table sits under titles merged across it (#3963): `run_analysis` over the whole
  * sheet takes the row under the titles for its headings, never a title, and the Citation of what
- * it read starts at that row, in English and Chinese.
+ * it read starts at that row, in English and Chinese. A total the file saved no result for reads
+ * as what IncarnaMind worked it out to.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -70,6 +71,9 @@ describe("a sheet with titles above its table", { timeout: 120_000 }, () => {
       const input = jobs.at(-1)?.inputs[0];
       expect(input?.kind === "table" ? input.columns : null, book.name).toEqual(book.columns);
       expect(input?.kind === "table" ? input.rows.length : null, book.name).toBe(4);
+      // The totals the file saved no result for read as worked out; the one that couldn't be, empty.
+      const totals = input?.kind === "table" ? input.rows.map((row) => row[3]) : null;
+      expect(totals, book.name).toEqual([2000, 200, 1800, null]);
     }
     core.close();
   });

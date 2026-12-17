@@ -188,10 +188,18 @@ export const messages = {
   "viewer.sheet.worked.one": "IncarnaMind worked out 1 formula result the file didn’t save.",
   "viewer.sheet.worked.other":
     "IncarnaMind worked out {count} formula results the file didn’t save.",
-  "viewer.sheet.worked.hidden.one":
-    "IncarnaMind worked out 1 formula result the file didn’t save, from the hidden sheet “{names}”.",
-  "viewer.sheet.worked.hidden.other":
-    "IncarnaMind worked out {count} formula results the file didn’t save, from the hidden sheet “{names}”.",
+  "viewer.sheet.worked.sheet.one":
+    "IncarnaMind worked out 1 formula result the file didn’t save (from the hidden sheet “{name}”).",
+  "viewer.sheet.worked.sheet.other":
+    "IncarnaMind worked out {count} formula results the file didn’t save (from the hidden sheet “{name}”).",
+  "viewer.sheet.worked.sheet.some":
+    "IncarnaMind worked out {count} formula results the file didn’t save ({used} from the hidden sheet “{name}”).",
+  "viewer.sheet.worked.sheets.one":
+    "IncarnaMind worked out 1 formula result the file didn’t save (from hidden sheets).",
+  "viewer.sheet.worked.sheets.other":
+    "IncarnaMind worked out {count} formula results the file didn’t save (from hidden sheets).",
+  "viewer.sheet.worked.sheets.some":
+    "IncarnaMind worked out {count} formula results the file didn’t save ({used} from hidden sheets).",
   "viewer.sheet.notWorked.one":
     "1 formula has no saved result and couldn’t be worked out: open the file in Excel and save it.",
   "viewer.sheet.notWorked.other":

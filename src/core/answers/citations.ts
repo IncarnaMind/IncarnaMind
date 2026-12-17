@@ -120,6 +120,7 @@ import { readDocumentPages } from "./readDocumentPages";
 import { withSetAsideMarks } from "./sheetRows";
 import { wholeSentences } from "./wholeSentences";
 import { withoutCellLabels } from "./wideRows";
+import { quoteWithoutWorkedValues } from "./workedCells";
 
 /** The kinds of Document someone other than the User wrote or said, and the third-party text each is. */
 const THIRD_PARTY_KINDS: ReadonlyMap<DocumentKind, ThirdPartySource> = new Map([
@@ -246,11 +247,13 @@ function citedUnits(
 /**
  * A model's quote as these Units hold it: as written, else with the prompt tags its Passage was
  * shown with defused (#2423) taken back, else without the labels a wide sheet's rows were given
- * out with (#3963). A Document's own "&lt;" is never changed.
+ * out with, else without the formula results IncarnaMind filled in (#3963). A Document's own
+ * "&lt;" is never changed.
  */
 export function quoteAsIn(units: readonly PageText[], written: string, matching: Matching): string {
   const readings = new Set([written, fromData(written), withoutCellLabels(written, units)]);
-  return [...readings].find((quote) => quoteInUnits(units, quote, matching)) ?? written;
+  const found = [...readings].find((quote) => quoteInUnits(units, quote, matching));
+  return found ?? quoteWithoutWorkedValues(units, written, matching) ?? written;
 }
 
 /** Where the record's quote is within these pages of the Passage's Units, when they are more than one. */

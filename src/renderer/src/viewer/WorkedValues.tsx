@@ -12,7 +12,8 @@ export interface SheetWorked {
   cells: ReadonlyMap<number, string>;
   /** The formulas the file saved no result for that couldn't be worked out. */
   notWorked: number;
-  /** The hidden sheets the values were worked out from. */
+  /** How many of the values read a hidden sheet, and which. */
+  hidden: number;
   from: readonly string[];
 }
 
@@ -48,20 +49,27 @@ const NONE: ReadonlyMap<string, SheetWorked> = new Map();
 type Page = Awaited<ReturnType<typeof core.readDocumentText>>["pages"][number];
 
 function bySheet(pages: readonly Page[]): Map<string, SheetWorked> {
-  type Building = { cells: Map<number, string>; notWorked: number; from: string[] };
+  type Building = { cells: Map<number, string>; notWorked: number; hidden: number; from: string[] };
   const sheets = new Map<string, Building>();
   for (const { label } of pages) {
     if (!label?.worked && !label?.notWorked) continue;
     const name = label.sheet ?? "";
-    const sheet: Building = sheets.get(name) ?? { cells: new Map(), notWorked: 0, from: [] };
+    const sheet: Building = sheets.get(name) ?? {
+      cells: new Map(),
+      notWorked: 0,
+      hidden: 0,
+      from: [],
+    };
     sheets.set(name, sheet);
     for (const [ref, shown] of Object.entries(label.worked ?? {})) {
       const at = parseCellRef(ref);
       if (at) sheet.cells.set(cellIndex(at.row, at.column), shown);
     }
     sheet.notWorked += label.notWorked?.length ?? 0;
-    for (const each of label.workedFrom ?? [])
-      if (!sheet.from.includes(each)) sheet.from.push(each);
+    for (const names of Object.values(label.workedFrom ?? {})) {
+      sheet.hidden++;
+      for (const each of names) if (!sheet.from.includes(each)) sheet.from.push(each);
+    }
   }
   return sheets;
 }
@@ -74,7 +82,6 @@ export function WorkedValuesNotice({ worked }: { worked: SheetWorked | undefined
   const t = useT();
   if (!worked || (worked.cells.size === 0 && worked.notWorked === 0)) return null;
   const count = worked.cells.size;
-  const names = worked.from.join("”, “");
   const notWorked = { count: worked.notWorked.toLocaleString() };
   if (count === 0)
     return (
@@ -85,16 +92,22 @@ export function WorkedValuesNotice({ worked }: { worked: SheetWorked | undefined
         )}
       </p>
     );
-  const said = t(
-    names
-      ? count === 1
-        ? "viewer.sheet.worked.hidden.one"
-        : "viewer.sheet.worked.hidden.other"
-      : count === 1
-        ? "viewer.sheet.worked.one"
-        : "viewer.sheet.worked.other",
-    { count: count.toLocaleString(), names },
-  );
+  const plural = worked.hidden < count ? "some" : count === 1 ? "one" : "other";
+  const said =
+    worked.hidden === 0
+      ? t(count === 1 ? "viewer.sheet.worked.one" : "viewer.sheet.worked.other", {
+          count: count.toLocaleString(),
+        })
+      : t(
+          worked.from.length === 1
+            ? (`viewer.sheet.worked.sheet.${plural}` as const)
+            : (`viewer.sheet.worked.sheets.${plural}` as const),
+          {
+            count: count.toLocaleString(),
+            used: worked.hidden.toLocaleString(),
+            name: worked.from[0] ?? "",
+          },
+        );
   const also = worked.notWorked > 0 ? t("viewer.sheet.notWorked.also", notWorked) : "";
   const between = also === "" || joinsUnspaced(said, also) ? "" : " ";
   return (

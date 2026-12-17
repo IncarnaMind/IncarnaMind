@@ -113,7 +113,9 @@ export function sheetRows(
   for (const [row, { first, shown, label }] of shownSheetRows(units, sheet)) {
     const cells: AnalysisCell[] = new Array<AnalysisCell>(first).fill(null);
     shown.forEach((text, offset) => {
-      cells.push(cellOf(text, label, `${columnName(first + offset)}${row}`));
+      const ref = `${columnName(first + offset)}${row}`;
+      // A formula the file saved no result for reads as what IncarnaMind worked it out to (#3963).
+      cells.push(cellOf(text === "" ? (label?.worked?.[ref] ?? "") : text, label, ref));
     });
     rows.set(row, cells);
   }

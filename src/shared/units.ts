@@ -115,8 +115,11 @@ export interface UnitLabel {
   worked?: Record<string, string>;
   /** rows of a workbook (#3963): the formulas the file saved no result for that couldn't be worked out. */
   notWorked?: string[];
-  /** rows of a workbook (#3963): the hidden sheets the values in `worked` were worked out from. */
-  workedFrom?: string[];
+  /**
+   * rows of a workbook (#3963): the hidden sheets each value in `worked` reads, itself or through
+   * the formulas it reads, by cell; only the cells that read one.
+   */
+  workedFrom?: Record<string, string[]>;
   /** rows: the first Unit of a workbook's, what the whole workbook's formulas need (#2347). */
   workbook?: WorkbookFacts;
   /**

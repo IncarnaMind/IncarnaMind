@@ -25,8 +25,8 @@ export function workedText(value: Scalar, format: string | undefined, date1904: 
 /**
  * Puts on `units` the values of the formulas they hold that the file saved no result for, and
  * which of those couldn't be worked out. When there is one to work out, the workbook is read
- * again with its `hidden` sheets (`readAll`), so a formula that reads them can be; each Unit
- * names the hidden sheets its values read.
+ * again with its `hidden` sheets (`readAll`), so a formula that reads them can be; each value
+ * that reads one names it.
  */
 export async function putWorkedValues(
   units: UnitText[],
@@ -80,8 +80,8 @@ export async function putWorkedValues(
       ...label.worked,
       [ref]: workedText(result.worked, cell?.format, model.date1904),
     };
-    for (const name of readsHidden(key))
-      if (!label.workedFrom?.includes(name)) label.workedFrom = [...(label.workedFrom ?? []), name];
+    const from = readsHidden(key);
+    if (from.length > 0) label.workedFrom = { ...label.workedFrom, [ref]: from };
   }
 }
 
