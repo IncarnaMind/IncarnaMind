@@ -1,0 +1,118 @@
+import { DOMParser } from "linkedom";
+import { beforeEach, describe, expect, test } from "vitest";
+import type { Sheet } from "../../src/core/documents/formats/grid";
+import { drawnText, placesOf } from "../../src/renderer/src/viewer/drawnText";
+import { findInText, foldText } from "../../src/renderer/src/viewer/findText";
+import { foldWorkbook, sheetMatches } from "../../src/renderer/src/viewer/sheetMatches";
+
+describe("Find in Document matches as the User reads (#1464)", () => {
+  test("case and full- or half-width forms are ignored, in English and Chinese", () => {
+    expect(findInText("Tides follow the MOON.", "moon")).toEqual([{ start: 17, end: 21 }]);
+    expect(findInText("ＡＢＣ and abc", "abc")).toHaveLength(2);
+    expect(findInText("潮汐，月亮。潮汐,太阳", "潮汐，")).toHaveLength(2);
+    expect(findInText("会议纪要：第三季度", "第三季度")).toEqual([{ start: 5, end: 9 }]);
+    expect(findInText("anything", "   ")).toEqual([]);
+  });
+
+  test("a folded text keeps its offsets, so a match maps back to the words drawn", () => {
+    for (const text of ["ＡＢＣ", "ﬁne", "Ǆemal", "①②", "tide"]) {
+      expect(foldText(text)).toHaveLength(text.length);
+    }
+  });
+
+  test("matches never overlap", () => {
+    expect(findInText("aaaa", "aa")).toEqual([
+      { start: 0, end: 2 },
+      { start: 2, end: 4 },
+    ]);
+  });
+});
+
+describe("Find in the words a viewer draws (#1464)", () => {
+  let document: Document;
+  beforeEach(() => {
+    const dom = new DOMParser().parseFromString(
+      "<!doctype html><html><body></body></html>",
+      "text/html",
+    );
+    document = dom as unknown as Document;
+  });
+  /** What each place found reads, from the nodes it starts and ends in. */
+  const found = (root: Element, query: string) =>
+    placesOf(drawnText(root), query).map(({ from, to }) =>
+      from.node === to.node
+        ? from.node.data.slice(from.offset, to.offset + 1)
+        : from.node.data.slice(from.offset) + to.node.data.slice(0, to.offset + 1),
+    );
+
+  const host = (html: string) => {
+    const element = document.createElement("div");
+    element.innerHTML = html;
+    document.body.append(element);
+    return element;
+  };
+
+  test("a match runs across the nodes of one block, never from one block into the next", () => {
+    const root = host("<p>The ti<b>de</b> rises</p><p>tide</p><p>ti</p><p>de</p>");
+    expect(found(root, "TIDE")).toEqual(["tide", "tide"]);
+  });
+
+  test("a line break ends a line: a scanned page's runs don't run into each other", () => {
+    const root = host("<div><span>low ti</span><br><span>de chart</span></div>");
+    expect(drawnText(root).folded).toBe("low ti\nde chart");
+    expect(found(root, "tide")).toEqual([]);
+  });
+
+  test("the viewer's own words are left out: a slide's number, a button, a hidden copy", () => {
+    const root = host(
+      '<p data-quote-skip="">Slide 2</p><button>Ask about slide 2</button>' +
+        '<p aria-hidden="true">slide copy</p><p>Notes on the slide</p>',
+    );
+    expect(drawnText(root).folded).toBe("notes on the slide");
+    expect(found(root, "SLIDE")).toEqual(["slide"]);
+  });
+
+  test("full-width words drawn are found by a half-width query, and Chinese by Chinese", () => {
+    const root = host("<p>ＲＥＶＥＮＵＥ 收入</p><p>revenue，收入</p>");
+    expect(found(root, "revenue")).toEqual(["ＲＥＶＥＮＵＥ", "revenue"]);
+    expect(found(root, "收入")).toEqual(["收入", "收入"]);
+  });
+});
+
+describe("Find in a spreadsheet searches its sheets, not the cells drawn (#1464)", () => {
+  const sheet = (name: string, cells: [number, number, string][]): Sheet =>
+    ({
+      name,
+      cells: cells.map(([row, column, value]) => ({ row, column, value, numeric: false })),
+      merges: [],
+      rowCount: Math.max(...cells.map(([row]) => row)),
+      columnCount: 3,
+    }) as unknown as Sheet;
+
+  test("every match is counted in row and column order, on every sheet, a cell's own in turn", () => {
+    const book = [
+      sheet("Revenue", [
+        [9000, 2, "Tide tables"],
+        [1, 0, "Region"],
+        [2, 1, "tide and TIDE"],
+      ]),
+      sheet("潮汐", [[3, 0, "潮汐 Ｔｉｄｅ"]]),
+    ];
+    expect(sheetMatches(foldWorkbook(book), "tide")).toEqual([
+      { sheet: 0, row: 2, column: 1, nth: 0 },
+      { sheet: 0, row: 2, column: 1, nth: 1 },
+      { sheet: 0, row: 9000, column: 2, nth: 0 },
+      { sheet: 1, row: 3, column: 0, nth: 0 },
+    ]);
+  });
+
+  test("a match never runs from one cell into the next", () => {
+    const book = [
+      sheet("A", [
+        [1, 0, "ti"],
+        [1, 1, "de"],
+      ]),
+    ];
+    expect(sheetMatches(foldWorkbook(book), "tide")).toEqual([]);
+  });
+});
