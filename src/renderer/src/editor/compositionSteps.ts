@@ -51,7 +51,7 @@ export function compositionEnded(
     for (const then of entry.ifKept) then();
     return;
   }
-  if (keptForRedo(entry.doc, entry.redo)) stack.redoStack = entry.redo;
+  stack.redoStack = keptForRedo(entry.doc, entry.redo) ? entry.redo : [];
 }
 
 /** Undoes `step` alone: one Yjs can no longer put back is dropped, never the step below it. */

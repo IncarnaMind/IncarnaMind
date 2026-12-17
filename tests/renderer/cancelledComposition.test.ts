@@ -406,6 +406,22 @@ describe("a composition over selected words", () => {
     expect(read(editor)).toEqual(["Tide turns.", "Other. Draft"]);
   });
 
+  it("cancelled once Redo's words are gone gives them back with no Redo to take them again", async () => {
+    const { editor, other } = note(["Tide turns.", "Other.", "Third."]);
+    type(editor, at(editor, "Other."), " Draft");
+    undoInNote(editor);
+    select(editor, at(editor, "Tide", 0), at(editor, "Tide"));
+    const ime = compose(editor);
+    ime.show("c", "chao");
+    other.commands.deleteRange({ from: at(other, "Other.", 0) - 1, to: at(other, "Other.") + 1 });
+    await ime.cancel();
+    expect(read(editor)).toEqual(["Tide turns.", "Third."]);
+    expect(selected(editor)).toBe("Tide");
+    expect(steps(editor).redo).toBe(0);
+    redoInNote(editor);
+    expect(read(other)).toEqual(["Tide turns.", "Third."]);
+  });
+
   it("kept replaces them in one step, which Undo takes back", async () => {
     const { editor } = note(["Tide turns.", "Other."]);
     select(editor, at(editor, "Tide", 0), at(editor, "Tide"));
