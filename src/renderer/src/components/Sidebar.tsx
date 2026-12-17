@@ -22,6 +22,7 @@ import { SidebarStatus } from "./SidebarStatus";
 import { SidebarToggle } from "./SidebarToggle";
 import { rowButtonClass, rowClass, rowIconClass } from "./sidebarRows";
 import { UndoLine } from "./UndoLine";
+import { sidebarFrameClass } from "./ui";
 
 /**
  * The sidebar, on the frame: a 44px header like every pane's (the window's
@@ -43,7 +44,7 @@ export function Sidebar({ width, onOpenSettings }: { width: number; onOpenSettin
       id="sidebar"
       data-surface="sidebar"
       data-testid="sidebar"
-      className="flex min-w-[165px] shrink flex-col bg-frame"
+      className={sidebarFrameClass}
       style={{ flexBasis: width }}
       onPaste={pasteLinks}
     >
