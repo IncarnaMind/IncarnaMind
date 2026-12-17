@@ -2045,6 +2045,7 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.
     ns: readonly number[],
     libraryVersion?: string | null,
     share?: CheckShare,
+    allDocuments?: boolean,
   ): Judged<number>;
   /**
    * What a Note's checks found, sentence by sentence, as its check record lists them for an agent
@@ -7037,6 +7038,7 @@ export function createAgentAccess(
 
     const narrow = narrowCheck.narrowOf(grant);
     const allDocuments = allDocumentsOfGrant(grant);
+    const searchesAll = allDocuments || narrow?.allDocuments === true;
     const sharedTask = {
       share,
       ...(party !== undefined && { party }),
@@ -7173,6 +7175,7 @@ export function createAgentAccess(
               claimedLong.value.sentences.map((each) => each.n),
               libraryVersionOf(pairing, scopeMindId),
               share,
+              searchesAll,
             );
             if (!markedLong.ok) {
               deps.giveBack(claimedLong.value.task, share);
@@ -7547,6 +7550,7 @@ export function createAgentAccess(
           fit.tooLong,
           libraryVersionOf(pairing, mindId),
           share,
+          searchesAll,
         );
         if (!markedLong.ok) {
           releaseTask(mindId, task, share);

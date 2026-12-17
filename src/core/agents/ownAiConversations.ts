@@ -160,7 +160,7 @@ import {
   recordNoteChange,
   recordProposeChangesCall,
 } from "./noteTurnChanges";
-import { decideOwnAiPreflight, shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
+import { decideOwnAiPreflight, linkReasonOf, shouldRecheckOwnAiPreflight } from "./ownAiPreflight";
 import { hydrateTurnRows, type TurnRow } from "./ownAiTurnHydrate";
 import {
   discardTurn,
@@ -457,6 +457,8 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
   consented(pairing: AgentPairing): Promise<boolean>;
   /** Why a run of the agent for the Note may no longer go on, or null while it may. */
   heldBack(pairing: AgentPairing, mindId: string): "access" | "local-mode" | "taken-back" | null;
+  /** Whether any AI can be asked about this Note by its link, in its own app. */
+  linkable?(mindId: string): boolean;
   /** Calls `listener` at each change that can end what `heldBack` allows; returns its end. */
   onReachChange(listener: () => void): () => void;
   turned(event: NoteTurnEvent): void;
@@ -2265,7 +2267,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     if (!pairing || !client) {
       finishDiscovery();
       releaseCheckKeys();
-      if (pairingId !== undefined && !askable.some((each) => each.id === pairingId)) {
+      // Write notes for its chosen AI while no AI can be asked here: the press says why, as the
+      // Note's foot does, rather than naming the AI as gone (#4319).
+      const noneToAsk = askable.length === 0 && noteAskPurpose.isMeetingNotesPurpose(purpose);
+      if (pairingId !== undefined && !noneToAsk && !askable.some((each) => each.id === pairingId)) {
         const connected = options.askable(null).some((each) => each.id === pairingId);
         const named = db.get<{ name: string; client: string | null }>(
           "SELECT name, client FROM agent_pairings WHERE id = ?",
@@ -2703,6 +2708,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(versions && { versions }),
       };
     };
+    /**
+     * Goes by the link, where the AI's own app takes it. A press of Write notes that no AI can be
+     * asked about by its link stays with its reason instead, so it never ends in silence (#4319).
+     */
+    const handOver = (reason: NoteTurnProblem): NoteRequestStart => {
+      if (noteAskPurpose.isMeetingNotesPurpose(purpose) && options.linkable?.(mindId) === false) {
+        return problemPreflight(reason);
+      }
+      failPreflight(null);
+      return { kind: "link" };
+    };
     const wasPreviouslyKnown = () =>
       everInstalled.has(client) ||
       everWarm.has(client) ||
@@ -2722,16 +2738,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         if (installDecision.kind === "problem") {
           return problemPreflight(installDecision.problem, installDecision.versions);
         }
-        if (installDecision.kind === "link") {
-          failPreflight(null);
-          return { kind: "link" };
-        }
+        if (installDecision.kind === "link") return handOver("missing");
         everInstalled.add(client);
         explicitModel = resolveExplicitModel(pairing.id, client, model);
         if (!(await options.consented(pairing))) {
           if (stopped.signal.aborted) return stopPreflight();
-          failPreflight(null);
-          return { kind: "link" };
+          return handOver("declined");
         }
         if (stopped.signal.aborted) return stopPreflight();
         status = await checkStatusWithOptionalWarm(runner, pairing, client);
@@ -2760,8 +2772,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             explicitModel = resolveExplicitModel(pairing.id, client, model);
             if (!(await options.consented(pairing))) {
               if (stopped.signal.aborted) return stopPreflight();
-              failPreflight(null);
-              return { kind: "link" };
+              return handOver("declined");
             }
             if (stopped.signal.aborted) return stopPreflight();
             status = await checkStatusWithOptionalWarm(runner, pairing, client);
@@ -2774,8 +2785,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             explicitModel = resolveExplicitModel(pairing.id, client, model);
             if (!(await options.consented(pairing))) {
               if (stopped.signal.aborted) return stopPreflight();
-              failPreflight(null);
-              return { kind: "link" };
+              return handOver("declined");
             }
             if (stopped.signal.aborted) return stopPreflight();
             status = { kind: "ready" };
@@ -2784,8 +2794,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           explicitModel = resolveExplicitModel(pairing.id, client, model);
           if (!(await options.consented(pairing))) {
             if (stopped.signal.aborted) return stopPreflight();
-            failPreflight(null);
-            return { kind: "link" };
+            return handOver("declined");
           }
           if (stopped.signal.aborted) return stopPreflight();
           status = { kind: "ready" };
@@ -2807,15 +2816,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (statusDecision.kind === "problem") {
         return problemPreflight(statusDecision.problem, statusDecision.versions);
       }
-      if (
-        statusDecision.kind === "link" ||
-        options.lifetime.aborted ||
-        !reachable ||
-        options.heldBack(pairing, mindId)
-      ) {
+      if (options.lifetime.aborted) {
         failPreflight(null);
         return { kind: "link" };
       }
+      if (statusDecision.kind === "link") return handOver(linkReasonOf(status));
+      if (!reachable) return handOver("unreachable");
+      const notHere = options.heldBack(pairing, mindId);
+      if (notHere) return handOver(notHere);
       if (preflighting.get(conversation.id) === preflight) preflighting.delete(conversation.id);
       if (stopped.signal.aborted) return stopPreflight();
       if (askedIn() === null) askers.delete(turnId);

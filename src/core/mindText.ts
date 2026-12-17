@@ -416,8 +416,9 @@ export type Block = (
    * A chart (#436): what it draws, for a picture of it; its values as a table,
    * the heading row first, without their Citations; and the places they were
    * quoted from, and its calculated values' Inputs were (#2307), one Citation
-   * each, side by side, numbered with the Mind's other footnotes. An export
-   * that draws its picture adds it as `picture`.
+   * each, side by side; a file names them in its caption, taking no number, as
+   * the Note shows none (#2412). An export that draws its picture adds it as
+   * `picture`.
    */
   | {
       kind: "chart";

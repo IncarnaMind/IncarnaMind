@@ -7,6 +7,7 @@ import { createOwnChanges } from "../../src/core/agents/ownChanges";
 import {
   type AgentChangeStep,
   type AgentNoteChange,
+  CITATION_NODE,
   DEFAULT_ASSISTANT,
   type EditWithAiResult,
   MIND_CONTENT_FIELD,
@@ -15,6 +16,8 @@ import {
   PROPOSAL_INSERT_MARK,
   type WindowLayout,
 } from "../../src/core/api";
+import { setProposal } from "../../src/core/proposals/write";
+import { appliedChangeRecordOf } from "../../src/shared/appliedChangeRecord";
 import { fingerprintOfMind } from "../../src/shared/mindState";
 import { recordProposalRequest, resolveProposals } from "../../src/shared/proposals";
 import { stubEditorDom } from "../helpers/editorDom";
@@ -822,6 +825,61 @@ describe("someone else's words in what the User made", () => {
     await settled(one.editor, ["Mine: earlier", "Theirs: elsewhere", "Made"]);
     expect(one.editor.commands.undo()).toBe(true);
     await settled(two.editor, ["Mine: earlier", "Theirs: elsewhere"]);
+  });
+});
+
+describe("an Edit with AI on a Note with older Citations (#4200)", () => {
+  // protects=giving the Note's older Citations their ids as an edit applies is no step of Undo of its own: one ⌘Z after the edit takes all of it back, and the next one what the User did before it; fails_when=a ⌘Z goes on the naming alone, or the edit and the User's typing go together; no_claim=which ids the Citations get.
+  test("one Cmd+Z takes the edit back, the next what the User typed before it", async () => {
+    serverWith([ORIGINAL]);
+    const shown = await showInTab("tab-1", true);
+    typeIn(shown.editor, "Original", " mine");
+    shown.history.stopCapturing();
+    await settled(shown.editor, ["Original mine"]);
+    // A Citation from before Citations had ids, as another copy of the Note still writes it.
+    fromCore((note) => {
+      const paragraph = note.get(0);
+      if (!(paragraph instanceof Y.XmlElement)) throw new Error("No paragraph.");
+      const older = new Y.XmlElement(CITATION_NODE);
+      older.setAttribute("documentId", "tides");
+      older.setAttribute("quote", "Tides rise twice a day.");
+      paragraph.insert(paragraph.length, [older]);
+    });
+    await flushMindUpdates(MIND);
+    const citationIds = () => {
+      const paragraph = shown.doc.getXmlFragment(MIND_CONTENT_FIELD).get(0);
+      if (!(paragraph instanceof Y.XmlElement)) return [];
+      return paragraph
+        .toArray()
+        .flatMap((child) =>
+          child instanceof Y.XmlElement && child.nodeName === CITATION_NODE
+            ? [child.getAttribute("id")]
+            : [],
+        );
+    };
+    await vi.waitFor(() => expect(citationIds()).toEqual([undefined]));
+
+    const edit = startApplying(shown.editor, MIND, "req-1");
+    if (!edit) throw new Error("The edit didn't start.");
+    fromCore(
+      (note) => {
+        const added = new Y.XmlElement("paragraph");
+        added.setAttribute("id", "added");
+        setProposal(added, { id: "change", request: "request", kind: "insert" });
+        added.insert(0, [new Y.XmlText("AI text")]);
+        note.insert(note.length, [added]);
+      },
+      { requestId: "req-1", request: "request", apply: true },
+    );
+    expect(await finishApplying(edit, proposed(false))).toMatchObject({ applied: {} });
+    await settled(shown.editor, ["Original mine", "AI text"]);
+    expect(citationIds()).toEqual([expect.any(String)]);
+    expect(appliedChangeRecordOf(shown.doc)?.revert).toHaveLength(1);
+
+    expect(shown.editor.commands.undo()).toBe(true);
+    await settled(shown.editor, ["Original mine"]);
+    expect(shown.editor.commands.undo()).toBe(true);
+    await settled(shown.editor, ["Original"]);
   });
 });
 

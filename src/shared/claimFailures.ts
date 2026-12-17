@@ -64,6 +64,8 @@ const FAILURES: Record<ClaimCheckFailure, true> = {
   "unsure-word": true,
   "no-text": true,
   "document-removed": true,
+  "pages-reading": true,
+  "pages-reading-many": true,
 };
 
 export const CLAIM_CHECK_FAILURES: readonly ClaimCheckFailure[] = Object.keys(FAILURES).filter(

@@ -41,7 +41,7 @@ import {
   readDrawings,
   readNotes,
 } from "./xlsxDrawings";
-import { setAsideRows, tableFilters, watchedChunks } from "./xlsxRows";
+import { damagedCut, setAsideRows, tableFilters, watchedChunks } from "./xlsxRows";
 import { readFont, readStyles, struckStyles, type WorkbookStyles } from "./xlsxStyles";
 import {
   child,
@@ -368,11 +368,12 @@ export async function readWorkbook(
       ? { empty: true as const }
       : {}),
   }));
+  const cut = [...rowsCut, ...damagedCut(sheets, damagedSheets)];
   const facts: WorkbookFacts = {
     ...(date1904 ? { date1904: true as const } : {}),
     ...(["1", "true"].includes(calc.iterate ?? "") ? { iterate: true as const } : {}),
     ...(calc.calcMode === "manual" ? { manual: true as const } : {}),
-    ...(rowsCut.length > 0 ? { cut: rowsCut } : {}),
+    ...(cut.length > 0 ? { cut } : {}),
     ...(hiddenSheets.length + sheetsNotRead.length + damagedSheets.length > 0
       ? { unread: [...hiddenSheets, ...sheetsNotRead, ...damagedSheets] }
       : {}),

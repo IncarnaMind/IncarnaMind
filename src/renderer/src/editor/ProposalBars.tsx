@@ -19,6 +19,7 @@ import { ChevronLeftLineIcon, ChevronRightLineIcon, PencilLineIcon } from "../co
 import { drawnNoteAskBox, watchDrawnNoteAskBox } from "../components/noteAsk/noteAskBox";
 import { regenerateChange, resolveProposalsIn, speak, useEdits } from "../editWithAi";
 import { useLanguage, useT } from "../i18n";
+import { afterMotion } from "../motion";
 import { useReviewPanes } from "../reviewPane";
 import { appliedLineIn, isAppliedAction, redrawAppliedLine } from "./appliedEditLine";
 import { ChangeCardsLayer } from "./ChangeCardsLayer";
@@ -332,55 +333,51 @@ function useFootBarPlace(
   useLayoutEffect(() => {
     const element = bar.current;
     if (!visible || !element || editor.isDestroyed) return;
+    let stopWaiting: (() => void) | null = null;
     const place = () => {
       if (editor.isDestroyed) return;
       const pageOf = editor.view.dom.closest(".mind-tab-page");
       const page = pageOf?.getBoundingClientRect();
       if (!page) return;
-      const askPill = editor.view.dom.closest(".workbench")?.querySelector("[data-ask-pill]");
-      // The line saying the agent is asked in its own window stands above the pill: the bar goes
-      // above both.
-      const pill = (
-        askPill?.closest(".note-foot-ask")?.querySelector(".note-foot-elsewhere") ?? askPill
-      )?.getBoundingClientRect();
+      // Where the input can't show, the foot holds the pill or a line in its place: the bar stands
+      // above all of it.
+      const footAsk = pageOf
+        ?.querySelector(".note-ask-foot > .note-foot-ask")
+        ?.getBoundingClientRect();
+      const bottom =
+        footAsk && footAsk.height > 0 ? Math.min(page.bottom, footAsk.top) : page.bottom;
       const inputRect = pageOf ? drawnNoteAskBox(pageOf)?.getBoundingClientRect() : undefined;
-      const inputBox: ChangeBarBox | null = inputRect
-        ? {
-            left: inputRect.left,
-            top: inputRect.top,
-            right: inputRect.right,
-            bottom: inputRect.bottom,
-          }
-        : null;
-      const pageBox: ChangeBarBox = {
-        left: page.left,
-        top: page.top,
-        right: page.right,
-        bottom: page.bottom,
-      };
+      const inputBox: ChangeBarBox | null = inputRect ? boxOf(inputRect) : null;
+      const columnRect = pageOf
+        ?.querySelector(".note-ask-foot > .mind-measure")
+        ?.getBoundingClientRect();
+      const columnBox = columnRect && columnRect.width > 0 ? boxOf(columnRect) : null;
+      const pageBox = boxOf(page);
       element.style.maxWidth = "";
       const size = { width: element.offsetWidth, height: element.offsetHeight };
-      const placed = footBarPlace(
-        pageBox,
-        inputBox,
-        size,
-        pill ? Math.min(page.bottom, pill.top) : page.bottom,
-      );
+      const placed = footBarPlace(pageBox, columnBox, inputBox, size, bottom);
       element.style.maxWidth = `${placed.maxWidth}px`;
       const fitted = { width: element.offsetWidth, height: element.offsetHeight };
       const finalPlace =
         fitted.width === size.width && fitted.height === size.height
           ? placed
-          : footBarPlace(
-              pageBox,
-              inputBox,
-              fitted,
-              pill ? Math.min(page.bottom, pill.top) : page.bottom,
-            );
+          : footBarPlace(pageBox, columnBox, inputBox, fitted, bottom);
       Object.assign(element.style, {
         left: `${finalPlace.x}px`,
         top: `${finalPlace.y}px`,
         visibility: "visible",
+      });
+      // While the text column glides beside the cards it moves by transform, and a transformed
+      // ancestor places a fixed element from its own corner: put the bar back where it was meant
+      // to stand, and again once the glide ends.
+      const drawn = element.getBoundingClientRect();
+      const off = { x: drawn.left - finalPlace.x, y: drawn.top - finalPlace.y };
+      if (Math.abs(off.x) < 0.5 && Math.abs(off.y) < 0.5) return;
+      element.style.left = `${finalPlace.x - off.x}px`;
+      element.style.top = `${finalPlace.y - off.y}px`;
+      stopWaiting ??= afterMotion(() => {
+        stopWaiting = null;
+        place();
       });
     };
     const page = editor.view.dom.closest(".mind-tab-page");
@@ -389,8 +386,13 @@ function useFootBarPlace(
     return () => {
       stopFollowing();
       stopWatching?.();
+      stopWaiting?.();
     };
   }, [editor, bar, visible]);
+}
+
+function boxOf(rect: DOMRect): ChangeBarBox {
+  return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
 }
 
 interface FootState {

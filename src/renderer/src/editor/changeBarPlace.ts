@@ -83,20 +83,22 @@ export function changeBarPlace(
 }
 
 /**
- * Places the waiting-changes foot bar centred over the Note's input box, 8px
- * above it, never wider than the input and never cut off by the page's edges.
+ * Places the waiting-changes foot bar centred on the foot's text column (`column`), 8px above the
+ * Note's input box or `bottomLimit`, never wider than the column and never cut off by the page.
  */
 export function footBarPlace(
   page: ChangeBarBox,
+  column: ChangeBarBox | null,
   input: ChangeBarBox | null,
   bar: { width: number; height: number },
   bottomLimit?: number,
 ): { x: number; y: number; maxWidth: number } {
   const pageSpan = Math.max(0, page.right - page.left - GAP_PX * 2);
-  const inputSpan = input ? Math.max(0, input.right - input.left) : pageSpan;
-  const maxWidth = Math.floor(Math.min(inputSpan, pageSpan));
+  const across = column ?? input;
+  const columnSpan = across ? Math.max(0, across.right - across.left) : pageSpan;
+  const maxWidth = Math.floor(Math.min(columnSpan, pageSpan));
   const width = Math.min(bar.width, maxWidth);
-  const center = input ? (input.left + input.right) / 2 : (page.left + page.right) / 2;
+  const center = across ? (across.left + across.right) / 2 : (page.left + page.right) / 2;
   const x = clamp(Math.round(center - width / 2), page.left + GAP_PX, page.right - GAP_PX - width);
   const baseBottom = input ? input.top : (bottomLimit ?? page.bottom);
   const y = clamp(

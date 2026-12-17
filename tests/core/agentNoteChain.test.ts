@@ -4452,13 +4452,20 @@ describe("Note chain tables, unknown Citations, and named non-prose Blocks (#403
           ((b[0] === target[0] && b[1] !== target[1]) ||
             (b[0] !== target[0] && b[1] === target[1])),
       ) ?? "aa";
+    // Two edits from `target` and more from the Passage's other sentences, so a slip on it has one
+    // closest given handle whatever check letters the random ids give.
+    const otherSentenceChecks = [harbour1?.[2] ?? "", harbour3?.[2] ?? ""];
     const dist2Bigram = (target: string) =>
       SHORT_CITE_BIGRAMS.find(
         (b) =>
           !takenChecks.has(b) &&
           b[0] !== target[0] &&
           b[1] !== target[1] &&
-          !(b[0] === target[1] && b[1] === target[0]),
+          !(b[0] === target[1] && b[1] === target[0]) &&
+          otherSentenceChecks.every(
+            (check) =>
+              check[0] !== b[0] && check[1] !== b[1] && !(check[0] === b[1] && check[1] === b[0]),
+          ),
       ) ?? "zz";
 
     const harbour2SubCheck = subBigram(harbour2Check);

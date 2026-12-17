@@ -125,7 +125,15 @@ export function AllItems({
       ),
     [activeFolderId, shown, groups, disk, t],
   );
-  const columnsClass = listColumnsClass(showFolderColumn, anyCheckMark);
+  const anyReading = useMemo(
+    () =>
+      shown.some(
+        (item) =>
+          item.ref.kind === "document" && docsById.get(item.ref.id)?.stillReading !== undefined,
+      ),
+    [shown, docsById],
+  );
+  const columnsClass = listColumnsClass(showFolderColumn, anyCheckMark, anyReading);
   const props = (item: AllItem) => {
     const writer = item.ref.kind === "mind" ? (noteStates.get(item.ref.id)?.writer ?? null) : null;
     const shownItem = item.madeBy === null && writer !== null ? { ...item, madeBy: writer } : item;

@@ -7,6 +7,7 @@
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import type { OwnAiCheckEnd } from "../../src/core/api";
+import { decideProposals } from "../../src/shared/proposals";
 import { buildAgentShim } from "../helpers/agents";
 import {
   acceptAsTheWindow,
@@ -24,6 +25,22 @@ import {
 } from "../helpers/meetingOwnAi";
 
 const textOf = (xml: string) => xml.replace(/<[^>]+>/g, "");
+
+/** The User presses Accept on the changes waiting inside the paragraph that reads `reading`. */
+function acceptIn(core: MeetingCore, mindId: string, reading: string): Promise<void> {
+  return editNote(core, mindId, (blocks) => {
+    const block = blocks
+      .toArray()
+      .find((each) => each instanceof Y.XmlElement && textOf(each.toString()).includes(reading));
+    const ids = new Set(
+      [...(block?.toString() ?? "").matchAll(/<proposal\w+--\w+ id="([^"]+)"/g)].map(
+        (each) => each[1],
+      ),
+    );
+    if (ids.size === 0) throw new Error(`No change waits in “${reading}”.`);
+    decideProposals(blocks, (proposal) => ids.has(proposal.id), "accept");
+  });
+}
 
 const textNodes = (parent: Y.XmlFragment | Y.XmlElement): Y.XmlText[] =>
   parent
@@ -242,6 +259,73 @@ describe("what writing the notes again replaces (#4319)", { timeout: 60_000 }, (
       core.close();
     }
   });
+
+  test("a template's rewrite of only a formula leaves the control until Accept", async () => {
+    const ai = scriptedAi();
+    const { core, mindId } = await meeting(ai);
+    try {
+      const template = await core.createSkill({
+        name: "customer-call",
+        description: "Customer call",
+        steps: "## Sections\n\n- Customer priorities",
+        meetingTemplate: true,
+      });
+      if (!template.ok) throw new Error("Could not create the template.");
+      ai.next.push((propose) =>
+        propose([{ paragraph: "¶end+", text: "## Earlier notes\n\nGrowth is $x^2$." }]),
+      );
+      await press(core, mindId);
+      ai.next.push((propose, note) =>
+        propose([{ paragraph: nameOf(note, "Growth is"), text: "Growth is $x^3$." }]),
+      );
+      await press(core, mindId, true, template.skill.id);
+      expect((await core.listMeetings())[0]?.writeupTemplateId).not.toBe(template.skill.id);
+      await acceptWaiting(core, mindId);
+      expect((await core.listMeetings())[0]?.writeupTemplateId).toBe(template.skill.id);
+    } finally {
+      core.close();
+    }
+  });
+
+  const twoBlocks = [
+    ["a formula and words, the formula accepted first", "Growth is $x^3$.", "Growth is"],
+    ["a formula and words, the words accepted first", "Growth is $x^3$.", "Churn is"],
+    ["words in both", "Growth is higher.", "Growth is"],
+  ] as const;
+  for (const [what, growth, first] of twoBlocks)
+    test(`a template's rewrite of two Blocks, ${what}: the control moves at the last Accept`, async () => {
+      const ai = scriptedAi();
+      const { core, mindId } = await meeting(ai);
+      try {
+        const template = await core.createSkill({
+          name: "customer-call",
+          description: "Customer call",
+          steps: "## Sections\n\n- Customer priorities",
+          meetingTemplate: true,
+        });
+        if (!template.ok) throw new Error("Could not create the template.");
+        ai.next.push((propose) =>
+          propose([
+            { paragraph: "¶end+", text: "## Earlier notes\n\nGrowth is $x^2$.\n\nChurn is low." },
+          ]),
+        );
+        await press(core, mindId);
+        ai.next.push((propose, note) =>
+          propose([
+            { paragraph: nameOf(note, "Growth is"), text: growth },
+            { paragraph: nameOf(note, "Churn is"), text: "Churn is lower." },
+          ]),
+        );
+        await press(core, mindId, true, template.skill.id);
+        const last = first === "Growth is" ? "Churn is" : "Growth is";
+        await acceptIn(core, mindId, first);
+        expect((await core.listMeetings())[0]?.writeupTemplateId).not.toBe(template.skill.id);
+        await acceptIn(core, mindId, last);
+        expect((await core.listMeetings())[0]?.writeupTemplateId).toBe(template.skill.id);
+      } finally {
+        core.close();
+      }
+    });
 
   const edits = {
     "the User's words added": {
