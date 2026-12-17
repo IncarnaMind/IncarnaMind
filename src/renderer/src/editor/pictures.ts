@@ -8,6 +8,7 @@ import { files } from "../core";
 import { translateNow } from "../i18n";
 import { useNotices } from "../notices";
 import { isHeicPicture, preparePicture } from "../pictureFile";
+import { asOneStep } from "./editorUndo";
 import { focusNow } from "./footnoteSchema";
 
 const IMAGE_NAME = /\.(png|jpe?g|heic|heif|webp|gif|bmp|avif)$/i;
@@ -112,20 +113,25 @@ export async function insertPictures(
     Math.min(Math.max(mapping.map(position), 0), editor.state.doc.content.size),
   );
   // The block the pointer or the cursor is in ends before the picture goes in.
-  const from = $at.depth > 0 ? $at.after(1) : $at.pos;
-  const atEnd = from >= editor.state.doc.content.size;
+  const from = $at.depth > 0 ? $at.after($at.depth) : $at.pos;
+  const next = editor.state.doc.resolve(from).nodeAfter;
   // If the User moved the caret or edited while the picture was being prepared, keep their caret
   // where they are typing instead of jumping it to after the picture (#1741).
   const keepSelection =
     userEdited ||
     editor.state.selection.from !== initialFrom ||
     editor.state.selection.to !== initialTo;
-  editor
-    .chain()
-    .insertContentAt(from, atEnd ? [...kept, { type: "paragraph" }] : kept, {
-      updateSelection: !keepSelection,
-    })
-    .run();
+  asOneStep(editor, () => {
+    const chain = editor
+      .chain()
+      .insertContentAt(
+        from,
+        next?.type.name === "paragraph" ? kept : [...kept, { type: "paragraph" }],
+        { updateSelection: false },
+      );
+    if (!keepSelection) chain.setTextSelection(from + kept.length + 1);
+    chain.run();
+  });
   if (!document.activeElement || document.activeElement === document.body) {
     focusNow(editor);
   }
