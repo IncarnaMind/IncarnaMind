@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Logger } from "../core/adapters";
 import type { ConversationFilePathBinding } from "../core/agents/conversationFilesAdapter";
@@ -15,6 +16,7 @@ import {
 import {
   ensureOwnerDir,
   fileMatchesManifest,
+  MANIFEST_FILE,
   type ManifestData,
   type ManifestEntry,
   writeOwnerFile,
@@ -52,7 +54,7 @@ export async function prepareSyncLibraryDir(params: {
   if (params.isStale?.()) return { kind: "aborted" };
   const recordedMatches = recorded !== null && recorded.folder === params.folder;
   const readBudget = Math.max(params.itemCount, recorded?.fileCount ?? 0);
-  const read = await readManifestStatus(params.folder, readBudget);
+  const read = await readManifestStatus(params.folder, readBudget, recorded?.manifestBytes);
   if (params.isStale?.()) return { kind: "aborted" };
   if (!recordedMatches && read.kind === "error") throw read.error;
   const prevManifest = read.kind === "ok" ? read.manifest : null;
@@ -124,6 +126,8 @@ export async function prepareSyncLibraryDir(params: {
         libraryDir,
         fileCount: readBudget,
         totalBytes: recorded?.totalBytes ?? 0,
+        ...(recordedMatches &&
+          recorded.manifestBytes !== undefined && { manifestBytes: recorded.manifestBytes }),
         lastUsedAt: params.usedAt,
       },
       { shouldSkip: params.isStale },
@@ -148,7 +152,12 @@ export async function finalizeSyncManifest(params: {
   readonly maybeYield: () => Promise<void>;
 }): Promise<
   | { readonly kind: "aborted" }
-  | { readonly kind: "ok"; readonly totalBytes: number; readonly fileCount: number }
+  | {
+      readonly kind: "ok";
+      readonly totalBytes: number;
+      readonly fileCount: number;
+      readonly manifestBytes?: number;
+    }
 > {
   const sizes = new Map<string, number>();
   let totalBytes = 0;
@@ -177,23 +186,31 @@ export async function finalizeSyncManifest(params: {
     dirty = true;
   }
 
-  if (dirty) {
-    await writeManifest(
-      params.folder,
-      {
-        version: 1,
-        libraryDir: params.libraryDir,
-        conversationKey: params.conversationKey,
-        ...(nextIndex && { index: nextIndex }),
-        files: params.nextFiles,
-        ...(params.bindings !== undefined && { bindings: { ...params.bindings } }),
-      },
-      params.prevManifest,
-    );
-  }
+  const manifestBytes = dirty
+    ? await writeManifest(
+        params.folder,
+        {
+          version: 1,
+          libraryDir: params.libraryDir,
+          conversationKey: params.conversationKey,
+          ...(nextIndex && { index: nextIndex }),
+          files: params.nextFiles,
+          ...(params.bindings !== undefined && { bindings: { ...params.bindings } }),
+        },
+        params.prevManifest,
+      )
+    : await stat(join(params.folder, MANIFEST_FILE)).then(
+        (info) => info.size,
+        () => undefined,
+      );
   const fileCount = Math.max(
     Object.keys(params.nextFiles).length,
     params.bindings ? Object.keys(params.bindings).length : 0,
   );
-  return { kind: "ok", totalBytes, fileCount };
+  return {
+    kind: "ok",
+    totalBytes,
+    fileCount,
+    ...(manifestBytes !== undefined && { manifestBytes }),
+  };
 }
