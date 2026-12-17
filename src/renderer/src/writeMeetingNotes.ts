@@ -3,6 +3,7 @@ import { type MessageKey, translate } from "../../shared/i18n";
 import { askAgent, askFirstAgent } from "./askYourAi";
 import { core } from "./core";
 import { languageNow } from "./i18n";
+import { currentTabOf } from "./layoutSlice";
 import { letGoOfUndoneFill } from "./meetingFillSteps";
 import {
   type CallStop,
@@ -85,6 +86,9 @@ export async function writeMeetingNotes(
   const purpose: NoteRequestPurpose =
     templateId !== undefined ? { kind: "meeting-notes", templateId } : { kind: "meeting-notes" };
   const language = languageNow();
+  // Pressed in the Note's tab, as the Note's input asks: closed, it doesn't come back (#4319).
+  const front = currentTabOf(useAppStore.getState().layout);
+  const tabId = front?.item.kind === "mind" && front.item.mindId === mindId ? front.id : undefined;
   const skills = useAppStore.getState().skills ?? [];
   const chosenTemplate =
     meeting.kind !== "memo" && templateId
@@ -110,6 +114,7 @@ export async function writeMeetingNotes(
       },
       {
         ...(agentId ? { pairingId: agentId } : {}),
+        ...(tabId !== undefined && { tabId }),
         purpose,
       },
     );
@@ -142,6 +147,10 @@ export async function writeMeetingNotes(
     const ask = await landed(started.conversationId, started.turnId);
     if (ask && ask.changed > 0) {
       await turnApplied(started.turnId);
+      // The Check opens the Note to read it: a tab the User closed waits for their own Check (#4319).
+      const tabs = useAppStore.getState().layout?.groups.flatMap((group) => group.tabs) ?? [];
+      const shown = tabs.some((tab) => tab.item.kind === "mind" && tab.item.mindId === mindId);
+      if (tabId !== undefined && !shown) return true;
       await checkFromAssistant(mindId).catch(useAppStore.getState().reportError);
     }
     return true;

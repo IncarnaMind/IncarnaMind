@@ -66,18 +66,11 @@ export async function readUnitsInPages(
     throw new RangeError(`A part of a Document's text takes at least one byte, not ${most}.`);
   }
   if (pace.stopped?.()) return { kind: "stopped" };
-  const contentHash = db.get<{ content_hash: string }>(
-    "SELECT content_hash FROM documents WHERE id = ? AND deleted_at IS NULL",
-    [documentId],
-  )?.content_hash;
-  if (contentHash === undefined) throw new NotFoundError({ key: "error.document.notFound" });
+  const contentHash = versionNow(db, documentId);
+  if (contentHash === null) throw new NotFoundError({ key: "error.document.notFound" });
   const whole = readWhole(db, documentId, contentHash, most);
   if (whole) return { kind: "read", contentHash, units: whole.map(toUnit) };
-  const current = () =>
-    db.get<{ content_hash: string }>(
-      "SELECT content_hash FROM documents WHERE id = ? AND deleted_at IS NULL",
-      [documentId],
-    )?.content_hash === contentHash;
+  const current = () => versionNow(db, documentId) === contentHash;
   const sizes = db.all<UnitSize>(SIZES, [documentId, contentHash]);
   const units: UnitText[] = [];
   for (const part of partsOf(sizes, most)) {
@@ -127,6 +120,16 @@ function readWhole(
     });
   });
   return fits ? rows : null;
+}
+
+/** A live Document's version now; null once it is deleted. */
+export function versionNow(db: Database, documentId: string): string | null {
+  return (
+    db.get<{ content_hash: string }>(
+      "SELECT content_hash FROM documents WHERE id = ? AND deleted_at IS NULL",
+      [documentId],
+    )?.content_hash ?? null
+  );
 }
 
 /**
