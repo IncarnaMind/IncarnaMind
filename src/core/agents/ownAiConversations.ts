@@ -3209,6 +3209,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // `ask` runs only a pairing it has a client for.
     const client = clientOf(pairing) ?? "claude-code";
     const signal = AbortSignal.any([options.lifetime, stop.signal]);
+    // Only the User's own Stop may let the program end its turn gracefully (#4144).
+    const userStop = new AbortController();
+    stop.signal.addEventListener("abort", () => {
+      if (stop.signal.reason === USER_STOP) userStop.abort();
+    });
     const checkRunPrefix = `conv-${++checkRunSeq}:`;
     const newTurnChecks = () =>
       createTurnChecks({
@@ -3888,7 +3893,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             before,
             syntheticEnd,
             (effective, used, cleanlyLanded) =>
-              used
+              used || signal.aborted
                 ? endedTurnOutcome(
                     lost,
                     signal.aborted,
@@ -4122,7 +4127,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         sessions.markUnknown(conversation.id);
       }
       if (!over && BEGUN[step.kind]) begun();
-      if (signal.aborted || over) return;
+      // One its program took while a Stop let its turn end was sent, so it isn't handed on (#4144).
+      const takenInStop = step.kind === "taken" && !options.lifetime.aborted;
+      if (over || (signal.aborted && !takenInStop)) return;
       heard();
       if (step.kind === "heard" || step.kind === "outside") return;
       if (step.kind === "taken") {
@@ -5427,6 +5434,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               ...(wantModels && { listModels: true }),
               progress,
               signal: runSignal,
+              userStop: userStop.signal,
             })
             .then((result) => {
               if (staleModelDetected) return { kind: "failed" as const, reason: "other" as const };
