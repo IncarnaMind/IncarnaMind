@@ -267,8 +267,10 @@ export function createVerify(options: VerifyOptions) {
     new Promise<boolean>((resolve) => {
       const settled = (document: Document | null): boolean => {
         const status = document?.status ?? null;
-        // A check of the file holds every page: one whose pictures are still read waits (#3289).
-        if (status === "queued" || status === "extracting" || document?.stillReading) return false;
+        // A check of the file holds every page: one whose pictures are being read waits for them;
+        // pictures that wait (paused, or no reader) are left out, as pages it couldn't read (#3289).
+        const reading = document?.stillReading && !document.stillReading.waiting;
+        if (status === "queued" || status === "extracting" || reading) return false;
         stop();
         resolve(status !== null && READ.includes(status));
         return true;

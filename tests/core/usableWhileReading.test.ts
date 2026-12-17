@@ -482,6 +482,32 @@ describe("a PDF with a text layer is usable while its scanned pages are read (#3
     expect(await found(core, "quokka3")).toEqual([document.id]);
   });
 
+  // protects=a check of the file while its pictures wait (paused, or no reader) goes ahead with what is read, as for a page that couldn't be read; fails_when=it waits for pages nothing is reading, and never ends; no_claim=the run that checks its claims, with no model here.
+  test("a check of the file itself, while its pictures wait, goes ahead with its text", async () => {
+    const dataDir = await createTempDataFolder();
+    const held = heldRecognizer();
+    const core = startCore(dataDir, scanning(held.recognizer));
+    onTestFinished(() => core.close());
+    const sources = await createSourceFolder();
+    await writeSourceFile(sources, "Harbour plan.pdf", buildPdf(MIXED));
+    const linked = await core.addLinkedFolder(sources);
+    await core.reconcileDocuments();
+    const document = (await core.listDocuments()).find((each) => each.name === "Harbour plan");
+    if (!document) throw new Error("The linked PDF wasn't added.");
+    await usable(core, document.id);
+    await core.setLinkedFolderPaused(linked.id, true);
+    await waitForState(core, (documents) =>
+      expect(one(documents, document.id)?.stillReading?.waiting).toBe(true),
+    );
+
+    await core.checkItem({ item: { kind: "file", documentId: document.id } });
+    const check = await core.readCheckDoc({ kind: "file", documentId: document.id });
+    const doc = new Y.Doc();
+    onTestFinished(() => doc.destroy());
+    Y.applyUpdate(doc, check?.state ?? new Uint8Array());
+    expect(doc.getXmlFragment(MIND_CONTENT_FIELD).toString()).toContain("wombat1");
+  }, 15_000);
+
   // protects=a picture that can't be read leaves the text usable and says which page wasn't read; fails_when=the Document stays reading for ever, or loses its text; no_claim=none beyond protects.
   test("a picture that fails leaves its text usable and its page named unread", async () => {
     const dataDir = await createTempDataFolder();
