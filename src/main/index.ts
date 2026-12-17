@@ -107,6 +107,7 @@ import { reportFullScreen, titleBarOptions } from "./titleBar";
 import { guardQuit } from "./unsavedChanges";
 import { serveUpdateOffers, testUpdateSetup } from "./updateOffer";
 import { canReopenAfterUpdate, registerUpdateCheck, startAutoUpdates } from "./updater";
+import { holdQuitForWatchWorker } from "./watchQuit";
 import { isAppWindow, isListeningWindow } from "./windowRoles";
 import { showPreparedWindow } from "./windowShow";
 import {
@@ -1088,4 +1089,5 @@ app.on("will-quit", (event) => {
   if (quitWait.hold(event, () => app.quit())) return;
   globalShortcut.unregisterAll();
   core?.close();
+  if (!closingForUpdate) holdQuitForWatchWorker(event, logger);
 });

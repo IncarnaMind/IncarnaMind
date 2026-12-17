@@ -125,6 +125,7 @@ import { ListKeys } from "../editor/listKeys";
 import { MarginChecks } from "../editor/MarginChecks";
 import { MathEditing, MathEditor } from "../editor/MathEditor";
 import { MissingNumberView, missingNumberWordsNow } from "../editor/MissingNumberView";
+import type { MathVisit } from "../editor/mathVisit";
 import { MeetingFillPlace } from "../editor/meetingFillPlace";
 import { MeetingNotes } from "../editor/meetingNotes";
 import {
@@ -826,8 +827,8 @@ function MindEditorView({
     };
   }, [mindId]);
 
-  /** The position of the formula whose LaTeX is being edited. */
-  const [editingMath, setEditingMath] = useState<number | null>(null);
+  /** The formula whose LaTeX is being edited, and the visit that made it, if one did. */
+  const [editingMath, setEditingMath] = useState<{ pos: number; visit?: MathVisit } | null>(null);
   const [cite, setCite] = useState<CitePlace | null>(null);
   /** A Mind still filling in from a Word file can't be edited until it has (#104). */
   const wordState = useWordFile(doc);
@@ -850,7 +851,7 @@ function MindEditorView({
       extensions: [
         ...noteExtensions({
           checklistLabel,
-          onEditMath: setEditingMath,
+          onEditMath: (pos) => setEditingMath({ pos }),
           codeBlockView: ReactNodeViewRenderer(CodeBlockView),
           questionView: ReactNodeViewRenderer(QuestionView),
           answerView: ReactNodeViewRenderer(AnswerView),
@@ -993,7 +994,7 @@ function MindEditorView({
           },
         }),
         ScopePicker,
-        MathEditing.configure({ onEdit: setEditingMath }),
+        MathEditing.configure({ onEdit: (pos, visit) => setEditingMath({ pos, visit }) }),
         BlockCommands,
         FindInMind,
         HeldSelection,
@@ -1636,9 +1637,10 @@ function MindEditorView({
         <FootnotePopover editor={editor} citationView={citationView} />
         {editingMath !== null && (
           <MathEditor
-            key={editingMath}
+            key={editingMath.pos}
             editor={editor}
-            pos={editingMath}
+            pos={editingMath.pos}
+            visit={editingMath.visit}
             onClose={() => setEditingMath(null)}
           />
         )}
