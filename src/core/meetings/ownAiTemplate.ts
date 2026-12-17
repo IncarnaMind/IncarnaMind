@@ -53,8 +53,14 @@ function findBlockById(parent: Y.XmlFragment | Y.XmlElement, id: string): Y.XmlE
   return null;
 }
 
-const isPendingInsert = (element: Y.XmlElement): boolean =>
-  readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "insert";
+/** Whether `element` waits in the Note as part of an inserted Block, a list item's paragraph included. */
+const isPendingInsert = (element: Y.XmlElement): boolean => {
+  for (let node: unknown = element; node instanceof Y.XmlElement; node = node.parent) {
+    if (readProposalAttribute(node.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "insert")
+      return true;
+  }
+  return false;
+};
 
 /** Whether this turn's written Blocks are currently accepted and present in `blocks`. */
 function isEntryAcceptedInBlocks(entry: OwnAiTemplateEntry, blocks: Y.XmlFragment): boolean {
@@ -79,16 +85,16 @@ function hasPendingRequests(entry: OwnAiTemplateEntry, blocks: Y.XmlFragment): b
   return pendingProposals(blocks).some((ref) => want.has(ref.request));
 }
 
+/** The template of the notes the Note shows: changes still waiting in it don't count (#4319). */
 function activeTemplateOf(
   entries: readonly OwnAiTemplateEntry[],
   fallback: string | null,
 ): string | null {
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const entry = entries[i];
-    if (!entry) continue;
-    if (entry.state === "applied" || entry.state === "pending-apply") return entry.templateId;
+    if (entry?.state === "applied") return entry.templateId;
   }
-  const first = entries.find((each) => each.state !== "held");
+  const first = entries.find((each) => each.state === "undone");
   return first ? first.previousTemplateId : fallback;
 }
 
@@ -158,10 +164,8 @@ export function recordOwnAiTemplateTurn(
   const entry = landed(draft, state, blocks);
   const ownAiTemplates = [...activeHistory, entry];
   const fill: StoredMeetingFill = { ...base, ownAiTemplates };
-  if (turn.changedCount > 0) {
-    return { fill, templateId: turn.templateId };
-  }
-  return { fill };
+  const desired = activeTemplateOf(ownAiTemplates, currentTemplateId);
+  return desired !== currentTemplateId ? { fill, templateId: desired } : { fill };
 }
 
 /**

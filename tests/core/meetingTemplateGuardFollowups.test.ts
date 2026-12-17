@@ -9,8 +9,10 @@
  */
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
+import { DATABASE_FILE } from "../../src/core";
 import type { CoreAdapters, OwnAiRunner } from "../../src/core/adapters";
 import { classifyMeetingBlock } from "../../src/core/agents/meetingNotesGuard";
 import {
@@ -27,6 +29,7 @@ import {
   type NoteTurnEvent,
   PICTURE_NODE,
 } from "../../src/core/api";
+import { openDatabase } from "../../src/core/storage";
 import { translate } from "../../src/shared/i18n";
 import { pendingProposals, resolveProposals } from "../../src/shared/proposals";
 import { buildAgentShim, connectLegacyAgent } from "../helpers/agents";
@@ -1091,6 +1094,47 @@ function refusedThen(after: (agent: Agent, mindId: string) => Promise<string>) {
   });
 }
 
+/**
+ * `meetingWithYours`, its AI-written Blocks the notes of an earlier press of Write notes, recorded
+ * as a version before #4319 kept them: by Block id, with no record of what they held.
+ */
+async function meetingWithEarlierNotes(adapter: OwnAiRunner, blocks: () => Y.XmlElement[]) {
+  const started = await meetingWithYours(adapter, blocks);
+  const [note] = await started.core.readMindContents([started.meeting.mindId]);
+  if (!note) throw new Error("Expected meeting Mind snapshot.");
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, note.state);
+  const aiWritten: string[] = [];
+  const visit = (parent: Y.XmlFragment | Y.XmlElement) => {
+    for (const child of parent.toArray()) {
+      if (!(child instanceof Y.XmlElement)) continue;
+      const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
+      if (typeof id === "string" && classifyMeetingBlock(child) === null) aiWritten.push(id);
+      visit(child);
+    }
+  };
+  visit(doc.getXmlFragment(MIND_CONTENT_FIELD));
+  doc.destroy();
+  const press = {
+    turnId: randomUUID(),
+    previousTemplateId: null,
+    templateId: null,
+    addedIds: aiWritten,
+    requests: [],
+    state: "applied",
+  };
+  const db = openDatabase(join(started.dir, DATABASE_FILE));
+  try {
+    db.run("UPDATE meetings SET fill = json_set(fill, '$.ownAiTemplates', json(?)) WHERE id = ?", [
+      JSON.stringify([press]),
+      started.meeting.id,
+    ]);
+  } finally {
+    db.close();
+  }
+  return started;
+}
+
 async function writeNotes(started: Awaited<ReturnType<typeof meetingWithYours>>) {
   const { ended } = turnsOf(started.core);
   await started.core.askInNote({
@@ -1423,7 +1467,7 @@ describe("A meeting write that takes table parts out keeps the User's writing in
       told.push({ isError: result.isError ?? false, text: result.content?.[0]?.text ?? "" });
       return { kind: "finished", reply: "Tidied the table." } as const;
     });
-    const started = await meetingWithYours(runner.adapter, () =>
+    const started = await meetingWithEarlierNotes(runner.adapter, () =>
       blocks().map((block) => createElement(block)),
     );
     try {

@@ -179,6 +179,7 @@ describe("writing meeting notes again (#4319)", { timeout: 60_000 }, () => {
 
       const third = await ask(core, mindId, "Write the notes again", { purpose: WRITE_NOTES });
       await shows("new");
+      if (!third) throw new Error("Expected the third writing to apply.");
       expect(await core.undoAskedChanges(third.undoId)).not.toBeNull();
       await shows("earlier");
 
