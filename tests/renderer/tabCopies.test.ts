@@ -10,6 +10,7 @@ import {
   CITATION_NODE,
   DEFAULT_ASSISTANT,
   type EditWithAiResult,
+  GENERATED_MARK,
   MIND_CONTENT_FIELD,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
@@ -1393,11 +1394,40 @@ function holdSends(): () => Promise<void> {
 
 const ownStep = (request: string) => ({ requestId: agentOwnChangeRequestId(MIND), request });
 
+/** The text of each Block the core holds, without its marks. */
 const serverLines = (): string[] =>
   server
     .getXmlFragment(MIND_CONTENT_FIELD)
     .toArray()
-    .map((block) => (block instanceof Y.XmlElement ? block.toArray().join("") : ""));
+    .map((block) =>
+      block instanceof Y.XmlElement
+        ? block
+            .toArray()
+            .map((child) =>
+              child instanceof Y.XmlText
+                ? child
+                    .toDelta()
+                    .map((op: { insert: unknown }) => op.insert)
+                    .join("")
+                : "",
+            )
+            .join("")
+        : "",
+    );
+
+/** A Block of `kind` holding `text` as a program writes it, with the AI-written mark. */
+function written(
+  kind: string,
+  text: string,
+  attributes: Record<string, number> = {},
+): Y.XmlElement {
+  const block = new Y.XmlElement<Record<string, number>>(kind);
+  for (const [name, value] of Object.entries(attributes)) block.setAttribute(name, value);
+  const words = new Y.XmlText();
+  words.insert(0, text, { [GENERATED_MARK]: {} });
+  block.insert(0, [words]);
+  return block as unknown as Y.XmlElement;
+}
 
 describe("typing in a Block a program's write removed before it saw the typing (#4632)", () => {
   // protects=a program's removal made without the User's last keystrokes keeps the paragraph with them, in the window and the core, and one Undo and Redo of the write keep the typing (#4632); fails_when=the typed words are lost, the paragraph comes back twice, or Undo or Redo drops the typing
@@ -1435,6 +1465,43 @@ describe("typing in a Block a program's write removed before it saw the typing (
     expect(shown.editor.commands.redo()).toBe(true);
     await settled(shown.editor, ["Theirs:", "Mine: typed"]);
     expect(serverLines()).toEqual(["Theirs:", "Mine: typed"]);
+  });
+
+  // protects=words typed after the first keystrokes of the same run reached the core are kept too: Yjs joins a run of keystrokes into one item, so its unsent end is the window's own (#4632); fails_when=the unsent end of a run the core partly has counts as seen and is lost
+  test("a removed paragraph keeps the end of a typing run whose start the core already had", async () => {
+    const shown = await showInTab("tab-1", true);
+    typeIn(shown.editor, "Mine:", " Mos");
+    await settled(shown.editor, ["Mine: Mos", "Theirs:"]);
+    expect(serverLines()).toEqual(["Mine: Mos", "Theirs:"]);
+    const release = holdSends();
+    typeIn(shown.editor, "Mine: Mos", "tly so.");
+    fromCore((note) => note.delete(0, 1), ownStep("step-run"));
+    await release();
+    await settled(shown.editor, ["Mine: Mostly so.", "Theirs:"]);
+    expect(serverLines()).toEqual(["Mine: Mostly so.", "Theirs:"]);
+  });
+
+  // protects=a program's move or a paragraph it turns into a heading, whose added words carry the AI-written mark as a program's always do, is followed: the typing lands there once, without the mark (#4632); fails_when=the marked copy isn't taken for the move and the paragraph shows twice, or the typed words take the AI-written mark
+  test.each([
+    ["moved paragraph", () => written("paragraph", "Mine:"), "paragraph"],
+    ["paragraph made a heading", () => written("heading", "Mine:", { level: 2 }), "heading"],
+  ])("a %s whose words carry the AI-written mark takes the typing once", async (_, made, kind) => {
+    const shown = await showInTab("tab-1", true);
+    const release = holdSends();
+    typeIn(shown.editor, "Mine:", " typed");
+    fromCore((note) => {
+      note.delete(0, 1);
+      note.push([made()]);
+    }, ownStep("step-marked"));
+    await release();
+    await settled(shown.editor, ["Theirs:", "Mine: typed"]);
+    expect(serverLines()).toEqual(["Theirs:", "Mine: typed"]);
+    const last = server.getXmlFragment(MIND_CONTENT_FIELD).get(1) as Y.XmlElement;
+    expect(last.nodeName).toBe(kind);
+    expect((last.get(0) as Y.XmlText).toDelta()).toEqual([
+      { insert: "Mine:", attributes: { [GENERATED_MARK]: {} } },
+      { insert: " typed" },
+    ]);
   });
 
   // protects=a move is followed only when exactly one Block the write added has the removed Block's words; otherwise the Block is put back where it was, so a paragraph too many can show but no typed word is lost (#4632); fails_when=the typing lands in one of two copies, in a paragraph whose words changed, or is lost

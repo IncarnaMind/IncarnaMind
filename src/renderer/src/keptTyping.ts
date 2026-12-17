@@ -22,13 +22,23 @@ interface Kept {
 const isWords = (item: Y.Item) =>
   item.content instanceof Y.ContentString || item.content instanceof Y.ContentEmbed;
 
-/** Whether `item` holds words this window typed and the core didn't have when it wrote `ds`. */
-const unseen = (item: Y.Item, ds: DeleteSet, client: number) =>
-  !item.deleted && item.id.client === client && isWords(item) && !Y.isDeleted(ds, item.id);
+/**
+ * Where the words this window typed and the core didn't have when it wrote `ds` start in `item`,
+ * else its length. Yjs joins keystrokes into one item, so an item the core has may end in ones it
+ * hasn't.
+ */
+function seenLength(item: Y.Item, ds: DeleteSet, client: number): number {
+  if (item.deleted || item.id.client !== client || !isWords(item)) return item.length;
+  let end = item.id.clock;
+  for (const range of ds.clients.get(client) ?? []) {
+    if (range.clock <= end && end < range.clock + range.len) end = range.clock + range.len;
+  }
+  return Math.min(item.length, end - item.id.clock);
+}
 
 function holdsUnseen(type: Y.XmlElement | Y.XmlText, ds: DeleteSet, client: number): boolean {
   for (let item = type._start; item; item = item.right) {
-    if (unseen(item, ds, client)) return true;
+    if (seenLength(item, ds, client) < item.length) return true;
     const child = item.deleted ? null : item.content;
     if (child instanceof Y.ContentType) {
       const inner = child.type;
@@ -53,9 +63,11 @@ function lineOf(element: Y.XmlElement, ds: DeleteSet, client: number): Kept["lin
       if (!item.deleted && isWords(item)) return null;
       continue;
     }
-    const each = item.content.str;
-    if (!unseen(item, ds, client)) words += each;
-    else if (typed.at(-1)?.at === words.length) (typed.at(-1) as { text: string }).text += each;
+    const seen = seenLength(item, ds, client);
+    words += item.content.str.slice(0, seen);
+    const each = item.content.str.slice(seen);
+    if (each === "") continue;
+    if (typed.at(-1)?.at === words.length) (typed.at(-1) as { text: string }).text += each;
     else typed.push({ at: words.length, text: each });
   }
   return { words, typed };
@@ -75,12 +87,21 @@ function keptIn(parent: Y.XmlFragment | Y.XmlElement, ds: DeleteSet, client: num
   return kept;
 }
 
+/** A one-line Block's words without their formatting: a program's added words carry marks. */
 const plainWords = (element: Y.XmlElement): string | null => {
   const [text, ...rest] = element.toArray();
-  return text instanceof Y.XmlText && rest.length === 0 ? text.toString() : null;
+  return text instanceof Y.XmlText && rest.length === 0
+    ? text
+        .toDelta()
+        .map((op: { insert: unknown }) => op.insert)
+        .join("")
+    : null;
 };
 
-/** The one Block this transaction added with exactly the kept Block's words, else null. */
+/**
+ * The one Block this transaction added with exactly the kept Block's words, of any kind: a program
+ * that turns a paragraph into a heading also removes it and adds one. Else null.
+ */
 function movedTo(kept: Kept, transaction: Y.Transaction): Y.XmlText | null {
   const { line } = kept;
   const parent = kept.item.parent;
@@ -97,8 +118,7 @@ function movedTo(kept: Kept, transaction: Y.Transaction): Y.XmlText | null {
       const block = item.content.type;
       if (!(block instanceof Y.XmlElement)) continue;
       const added = item.id.clock >= (transaction.beforeState.get(item.id.client) ?? 0);
-      if (added && block.nodeName === kept.copy.nodeName && plainWords(block) === line.words)
-        found.push(block.get(0) as Y.XmlText);
+      if (added && plainWords(block) === line.words) found.push(block.get(0) as Y.XmlText);
       look(block);
     }
   };
@@ -111,7 +131,7 @@ function movedTo(kept: Kept, transaction: Y.Transaction): Y.XmlText | null {
 function keep(kept: Kept, transaction: Y.Transaction): void {
   const moved = movedTo(kept, transaction);
   if (moved && kept.line) {
-    for (const { at, text } of [...kept.line.typed].reverse()) moved.insert(at, text);
+    for (const { at, text } of [...kept.line.typed].reverse()) moved.insert(at, text, {});
     return;
   }
   const parent = kept.item.parent;
