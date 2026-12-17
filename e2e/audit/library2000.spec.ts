@@ -440,92 +440,10 @@ async function filters(window: Page, label: string, tag: string, folder: string)
     await expect(window.getByTestId("all-folder-line")).toHaveCount(0);
   }
   for (let turn = 0; turn < 4; turn++) {
-    const cdp = await window.context().newCDPSession(window);
-    const elements = await window.evaluate(() => ({
-      all: document.getElementsByTagName("*").length,
-      sidebar:
-        document.querySelector('[data-testid="sidebar"]')?.getElementsByTagName("*").length ?? 0,
-      allPage:
-        document.querySelector('[data-testid="all-page"]')?.getElementsByTagName("*").length ?? 0,
-      groups: document.querySelectorAll(".group").length,
-      focused: document.activeElement?.outerHTML.slice(0, 120) ?? "",
-    }));
-    const events: { name: string; dur?: number; args?: Record<string, unknown> }[] = [];
-    cdp.on("Tracing.dataCollected", ({ value }) =>
-      events.push(...(value as unknown as typeof events)),
-    );
-    const done = new Promise<void>((resolve) =>
-      cdp.once("Tracing.tracingComplete", () => resolve()),
-    );
-    await cdp.send("Tracing.start", {
-      traceConfig: {
-        includedCategories: [
-          "devtools.timeline",
-          "disabled-by-default-devtools.timeline",
-          "disabled-by-default-devtools.timeline.invalidationTracking",
-          "disabled-by-default-blink.debug",
-          "disabled-by-default-devtools.timeline.selector-stats",
-          "blink",
-        ],
-      },
-      transferMode: "ReportEvents",
-    });
     await timed(window, `${label}open ⌘K`, () => window.keyboard.press("ControlOrMeta+k"), {
       selector: '[data-testid="palette"]',
       count: 1,
     });
-    await cdp.send("Tracing.end");
-    await done;
-    await cdp.detach();
-    const long = events
-      .filter((each) => (each.dur ?? 0) > 5000)
-      .toSorted((x, y) => (y.dur ?? 0) - (x.dur ?? 0))
-      .slice(0, 25)
-      .map(
-        (each) =>
-          `  ${((each.dur ?? 0) / 1000).toFixed(1)} ${each.name} ${JSON.stringify(each.args ?? {}).slice(0, 300)}`,
-      );
-    const selectors = events
-      .filter((each) => each.name === "SelectorStats")
-      .flatMap(
-        (each) =>
-          ((each.args?.selector_stats as { selector_timings?: unknown[] } | undefined)
-            ?.selector_timings ?? []) as {
-            selector: string;
-            elapsed: number;
-            match_attempts: number;
-          }[],
-      )
-      .toSorted((x, y) => y.elapsed - x.elapsed)
-      .slice(0, 15)
-      .map(
-        (each) =>
-          `  ${(each.elapsed / 1000).toFixed(1)} ms ${each.match_attempts} tries ${each.selector.slice(0, 160)}`,
-      );
-    const counts = new Map<string, number>();
-    for (const each of events) {
-      if (
-        each.name.startsWith("StyleInvalidatorInvalidationTracking") ||
-        each.name.startsWith("StyleRecalcInvalidationTracking") ||
-        each.name === "ScheduleStyleInvalidationTracking"
-      ) {
-        const data = (each.args?.data ?? {}) as {
-          reason?: string;
-          invalidationSet?: unknown;
-          changedAttribute?: string;
-          changedPseudo?: string;
-        };
-        const key = `${each.name} ${data.reason ?? ""} ${data.changedPseudo ?? ""} ${data.changedAttribute ?? ""}`;
-        counts.set(key, (counts.get(key) ?? 0) + 1);
-      }
-    }
-    const why = [...counts]
-      .toSorted((x, y) => y[1] - x[1])
-      .slice(0, 15)
-      .map(([k, v]) => `  ${v} ${k}`);
-    console.log(
-      `trace ${label}open ⌘K ${turn} ${process.platform}: ${JSON.stringify(elements)}\n${long.join("\n")}\nselectors:\n${selectors.join("\n")}\ninvalidations:\n${why.join("\n")}`,
-    );
     await window.keyboard.press("Escape");
     await expect(window.getByTestId("palette")).toHaveCount(0);
   }
