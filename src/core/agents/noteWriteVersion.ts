@@ -6,9 +6,8 @@ import {
   TOP_ENDED_AT,
   type ToldVersionEntry,
   type ToldVersionsState,
-  versionFromOtherAgent,
-  versionFromOtherNote,
 } from "./namedNotePlaces";
+import { type ChangedCause, changedCause } from "./noteWriteCause";
 import {
   type AskedChange,
   isFirstWriteAddOnly,
@@ -17,6 +16,9 @@ import {
 } from "./noteWritePlace";
 import { invalidNoteWrite } from "./noteWriteRefusal";
 import { isEmptyNoteForFirstWrite, type NamedNote, type Settled, settledOf } from "./proposals";
+
+/** Who changed other parts of the Note than a landed write names: null when nobody did. */
+export type ChangedElsewhere = "user" | "agent" | null;
 import { AgentRefusedError } from "./refusals";
 
 export interface BuiltOnToldResult {
@@ -26,6 +28,7 @@ export interface BuiltOnToldResult {
   prevMovedFrom: number | null;
   placedAtEndFromRead: boolean;
   placedAfterAccepted: string | null;
+  elsewhere: ChangedElsewhere;
 }
 
 export type InspectedNoteVersion =
@@ -41,6 +44,8 @@ export type InspectedNoteVersion =
       now: ReadonlyMap<string, number>;
       waitingStillPending: boolean;
       waitingAccepted: boolean;
+      /** Set when the Note changed since `then`: each Block a write names is checked on its own. */
+      beside: (() => ChangedCause) | null;
     }
   | { ok: false; reason: "too-long" }
   | {
@@ -64,9 +69,10 @@ export function inspectNoteVersion(input: {
   versions: ReadonlyMap<string, ToldVersionsState>;
   key: string;
   pairingId: string;
+  mindId?: string;
   reaches: (attributes: Record<string, unknown>) => boolean;
 }): InspectedNoteVersion {
-  const { blocks, note, version, versions, key, pairingId, reaches } = input;
+  const { blocks, note, version, versions, key, pairingId, mindId = "", reaches } = input;
   if (version.length > 100) return { ok: false, reason: "too-long" };
   if (version === "") {
     return { ok: true, kind: "empty", note, emptyNote: isEmptyNoteForFirstWrite(blocks) };
@@ -80,9 +86,12 @@ export function inspectNoteVersion(input: {
     return { ok: true, kind: "no-record", note, currentBlocks };
   }
   const settled = settledOf(blocks, pairingId, reaches);
-  if (!then || (note.version !== version && then.settled !== settled.version)) {
-    return { ok: false, reason: "conflict", kept, then, settled };
-  }
+  if (!then) return { ok: false, reason: "conflict", kept, then, settled };
+  // A write lands beside the User's edits: what it names is checked Block by Block (#4392).
+  const beside =
+    note.version !== version && then.settled !== settled.version
+      ? () => changedCause({ blocks, version, versions, kept, then, settled, pairingId, mindId })
+      : null;
   const now = new Map(
     note.paragraphs.map((paragraph) => [paragraph.blockId, Number(paragraph.name.slice(1))]),
   );
@@ -109,11 +118,13 @@ export function inspectNoteVersion(input: {
     now,
     waitingStillPending,
     waitingAccepted,
+    beside,
   };
 }
 
 const emptyBuilt = (changes: AskedChange[]): Omit<BuiltOnToldResult, "read"> => ({
   changes,
+  elsewhere: null,
   prevKnown: new Set<number>(),
   prevMovedFrom: null,
   placedAtEndFromRead: false,
@@ -161,7 +172,9 @@ export function resolveVersionedChanges(
     }
     return emptyBuilt([...resolvedAsked]);
   }
-  const { note, then, effective, settled, now, waitingStillPending, waitingAccepted } = inspected;
+  const { note, then, effective, settled, now, waitingStillPending, waitingAccepted, beside } =
+    inspected;
+  const changedHere = () => new AgentRefusedError("changed", t(`agents.problem.${beside?.() ?? "changedByUser"}`));
   const noteTitled = note.paragraphs[0]?.name === "¶0";
   let goesOn: number | undefined;
   let placedAtEndFromRead = false;
@@ -235,6 +248,7 @@ export function resolveVersionedChanges(
     if (change.kind !== "add") {
       const was = then.kept.get(blockId);
       const is = settled.kept.get(blockId);
+      if (beside && (was === undefined || was.content !== is?.content)) throw changedHere();
       if (was?.users !== is?.users) {
         throw new AgentRefusedError("changed", t("agents.problem.changedByUser"));
       }
@@ -243,11 +257,14 @@ export function resolveVersionedChanges(
       }
     }
     const n = now.get(blockId);
+    if (n === undefined && beside) throw changedHere();
     if (n === undefined) throw new AgentRefusedError("changed", t("agents.problem.changedByYou"));
     return { ...change, n };
   });
+  const cause = beside?.();
   return {
     changes,
+    elsewhere: !cause || cause === "changedByYou" ? null : cause === "changedByUser" ? "user" : "agent",
     prevKnown: then.known,
     prevMovedFrom: then.movedFrom,
     placedAtEndFromRead,
@@ -268,34 +285,16 @@ export function resolveBuiltOnTold(input: {
   reaches: (attributes: Record<string, unknown>) => boolean;
   t: Say;
 }): BuiltOnToldResult {
-  const { blocks, note, version, resolvedAsked, versions, pairingId, mindId, t } = input;
+  const { note, resolvedAsked, t } = input;
   const inspected = inspectNoteVersion(input);
   if (!inspected.ok) {
     if (inspected.reason === "too-long") {
       throw invalidNoteWrite(t, "reread", "agents.propose.version");
     }
-    const { kept, then, settled } = inspected;
-    if (!then && versionFromOtherNote(versions, pairingId, mindId, version)) {
+    const cause = changedCause({ ...input, ...inspected });
+    if (cause === "wrongNoteVersion") {
       throw invalidNoteWrite(t, "reread", "agents.problem.wrongNoteVersion");
     }
-    const rawVersion = settledOf(blocks, "", () => false).version;
-    const otherAgent =
-      kept?.wrote !== settled.version &&
-      versionFromOtherAgent(
-        versions,
-        pairingId,
-        mindId,
-        rawVersion,
-        (otherPairingId) => settledOf(blocks, otherPairingId, () => false).version,
-      );
-    const cause =
-      kept?.wrote === settled.version
-        ? "changedByYou"
-        : otherAgent
-          ? "changedByAnotherAgent"
-          : !then
-            ? "versionOutOfDate"
-            : "changedByUser";
     throw new AgentRefusedError("changed", t(`agents.problem.${cause}`));
   }
   const resolved = resolveVersionedChanges(inspected, resolvedAsked, t);
