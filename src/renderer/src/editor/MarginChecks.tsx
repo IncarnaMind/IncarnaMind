@@ -60,7 +60,9 @@ import {
 import { resolveEarlySentence } from "./earlySentencePlace";
 import { figurePlace } from "./figurePlaces";
 import { isSelectionHeld } from "./heldSelection";
+import type { LiveBoxRead } from "./marginHeightShift";
 import {
+  endOfSentence,
   MARK_HEIGHT,
   type MarginRoom,
   type MarkLine,
@@ -69,8 +71,15 @@ import {
   markButtonFor,
   PLAIN_MARK_WIDTH,
   placeMarginMarks,
+  type SentenceBox,
+  startOfSentence,
   type TouchedTarget,
 } from "./marginMarks";
+import {
+  countDisjointStepRanges,
+  selectShiftShortcut,
+  togglesHiddenSubtreeClass,
+} from "./marginShiftGuard";
 import { InReplyContext } from "./mindContext";
 import { OpinionCard } from "./OpinionCard";
 import {
@@ -92,64 +101,7 @@ const HIDE_MS = 200;
 /** A folded Mind's mark, this far after its sentence's last word or Citation marker. */
 export const INLINE_GAP = 4;
 
-/** A sentence's box on the page; null when its text isn't drawn. */
-export interface SentenceBox {
-  top: number;
-  bottom: number;
-  at: number;
-}
-
-/**
- * The box as measured, or null when it has no height: the words a waiting
- * change replaces are still in the document but drawn as none, and their
- * position would otherwise measure at the page's top (#2313).
- */
-function drawnBox(top: number, bottom: number, at: number): SentenceBox | null {
-  return bottom > top ? { top, bottom, at } : null;
-}
-
-/** The first line's box at a position, from the editor's DOM; null when the sentence isn't drawn. */
-function startOfSentence(editor: Editor, from: number, to: number): SentenceBox | null {
-  const coords = editor.view.coordsAtPos(from, 1);
-  const drawn = drawnBox(coords.top, coords.bottom, coords.left);
-  if (drawn) return drawn;
-  // The words a waiting change replaces are drawn as none: the sentence's first drawn box is the
-  // line its new words stand on, where the mark stands as it does in a folded margin (#2313).
-  const start = editor.view.domAtPos(from);
-  const end = editor.view.domAtPos(to);
-  const range = document.createRange();
-  range.setStart(start.node, start.offset);
-  range.setEnd(end.node, end.offset);
-  const [first] = [...range.getClientRects()].filter((rect) => rect.width > 1 && rect.height > 1);
-  return first ? { top: first.top, bottom: first.bottom, at: first.left } : null;
-}
-
-/** The last character's own box, after which a folded Mind's mark stands (its reserved room follows it). */
-export function endOfSentence(editor: Editor, to: number): SentenceBox | null {
-  // A Citation or another inline node is a composite: its inner box can end inside its own pill,
-  // so the mark measures the node's outer box, less the room the sentence keeps after it.
-  const atom = editor.state.doc.nodeAt(to - 1);
-  if (atom && !atom.isText) {
-    const dom = editor.view.nodeDOM(to - 1);
-    if (dom instanceof Element) {
-      const style = getComputedStyle(dom);
-      const rect = dom.getBoundingClientRect();
-      const right = rect.right - (Number.parseFloat(style.paddingRight) || 0);
-      return drawnBox(rect.top, rect.bottom, right);
-    }
-  }
-  const start = editor.view.domAtPos(to - 1);
-  const end = editor.view.domAtPos(to);
-  const range = document.createRange();
-  range.setStart(start.node, start.offset);
-  range.setEnd(end.node, end.offset);
-  const [rect] = [...range.getClientRects()].slice(-1);
-  if (!rect) {
-    const coords = editor.view.coordsAtPos(to, -1);
-    return drawnBox(coords.top, coords.bottom, coords.left);
-  }
-  return drawnBox(rect.top, rect.bottom, rect.right);
-}
+export { endOfSentence, type SentenceBox } from "./marginMarks";
 
 /**
  * The sentences checked before their run marks them (`useEarlyChecks`), where they are in the
@@ -563,31 +515,28 @@ export function MarginChecks({
     let last = new Map<string, Measured>();
     /** Last known size of `editor.view.dom`, populated lazily so mount never forces layout (#3943). */
     let domRect: DOMRect | null = null;
+    /** Size of `editor.view.dom` when `measure` last ran, so height-only resizes compute `deltaY` (#1741). */
+    let lastMeasuredDomRect: DOMRect | null = null;
+    let structuralTransactions = 0;
+    let structuralMutation = false;
     /** Cached `--check-gap` from `.margin-checks`, reset on mount/resize to avoid per-measure `getComputedStyle` (#3943). */
     let cachedGap: number | null = null;
 
     const targetAt = (pos: number): TouchedTarget | null => marginTargetAt(editor, pos);
 
-    const cacheTargetBoxes = (target: TouchedTarget) => {
+    const cacheTargetBoxes = (target: TouchedTarget, overwrite = false) => {
+      const store = (el: HTMLElement) => {
+        if (!overwrite && boxes.has(el)) return;
+        const rect = el.getBoundingClientRect();
+        boxes.set(el, { width: rect.width, height: rect.height, checked: true });
+      };
       if (target.kind === "block") {
-        if (!boxes.has(target.dom)) {
-          const rect = target.dom.getBoundingClientRect();
-          boxes.set(target.dom, { width: rect.width, height: rect.height, checked: true });
-        }
+        store(target.dom);
         return;
       }
-      if (!boxes.has(target.cellDom)) {
-        const rect = target.cellDom.getBoundingClientRect();
-        boxes.set(target.cellDom, { width: rect.width, height: rect.height, checked: true });
-      }
-      if (!boxes.has(target.rowDom)) {
-        const rect = target.rowDom.getBoundingClientRect();
-        boxes.set(target.rowDom, { width: rect.width, height: rect.height, checked: true });
-      }
-      if (!boxes.has(target.tableDom)) {
-        const rect = target.tableDom.getBoundingClientRect();
-        boxes.set(target.tableDom, { width: rect.width, height: rect.height, checked: true });
-      }
+      store(target.cellDom);
+      store(target.rowDom);
+      store(target.tableDom);
     };
 
     const measure = () => {
@@ -597,7 +546,20 @@ export function MarginChecks({
       const folded = foldedNow.current;
       const reread = rereading;
       rereading = false;
-      domRect = editor.view.dom.getBoundingClientRect();
+      const prevMeasuredDom = lastMeasuredDomRect;
+      const nextDomRect = editor.view.dom.getBoundingClientRect();
+      domRect = nextDomRect;
+      const hadStructuralTx = structuralTransactions;
+      const hadStructural = hadStructuralTx > 0 || structuralMutation;
+      structuralTransactions = 0;
+      structuralMutation = false;
+      if (prevMeasuredDom !== null && !samePx(nextDomRect.width, prevMeasuredDom.width)) {
+        all = true;
+      }
+      const domDeltaY =
+        prevMeasuredDom !== null && samePx(nextDomRect.width, prevMeasuredDom.width)
+          ? nextDomRect.height - prevMeasuredDom.height
+          : null;
 
       interface EvaluatedChange {
         dom: HTMLElement;
@@ -743,98 +705,108 @@ export function MarginChecks({
       // none when they hold no check, and held none before, which the change may have taken.
       // Every other mark stays where it was measured (#3943).
       const hasEarly = (useEarlyChecks.getState().byMind[mind.id]?.sentences.length ?? 0) > 0;
+      const domHeightKept = (domDeltaY === null || samePx(domDeltaY, 0)) && !hadStructural;
       const inPlace =
-        !all && folded === measuredFolded && changed.every((entry) => entry.keptHeight);
+        !all &&
+        folded === measuredFolded &&
+        domHeightKept &&
+        changed.every((entry) => entry.keptHeight);
       if (
         !hasEarly &&
         inPlace &&
         !reread &&
         changed.every(({ dom, checked }) => !checked && !boxes.get(dom)?.checked)
-      )
+      ) {
+        if (prevMeasuredDom === null) lastMeasuredDomRect = nextDomRect;
         return;
+      }
 
       const claims = shownClaims(editor.state);
       const rect = column.getBoundingClientRect();
-
-      // When a single block (or table) grew/shrank vertically with unchanged width, check if all
-      // marks strictly below it shifted rigidly by `deltaY` using two anchor measurements (#3943).
-      let deltaShift: { from: number; to: number; deltaY: number } | null = null;
-      const single = changed.length === 1 ? changed[0] : undefined;
-      if (
-        !inPlace &&
-        !all &&
-        !folded &&
-        folded === measuredFolded &&
-        single &&
-        single.to !== null &&
-        single.width !== null &&
-        single.height !== null &&
-        single.prevWidth !== null &&
-        single.prevHeight !== null &&
-        samePx(single.width, single.prevWidth)
-      ) {
-        const deltaY = single.height - single.prevHeight;
-        let firstAnchor: { claim: ShownClaim; before: Measured } | null = null;
-        let lastAnchor: { claim: ShownClaim; before: Measured } | null = null;
-        for (const claim of claims) {
-          if (claim.sentence.from < single.to) continue;
-          const key = `claim:${markKeyOf(editor.state, claim)}`;
-          const was = last.get(key);
-          if (!was || was.claim?.place?.blockId !== claim.place?.blockId) continue;
-          if (!firstAnchor) firstAnchor = { claim, before: was };
-          lastAnchor = { claim, before: was };
-        }
-        const verifyAnchor = (anchor: { claim: ShownClaim; before: Measured }): boolean => {
-          try {
-            let coords: SentenceBox | null = null;
-            const span = anchor.before.spanEl;
-            if (span?.isConnected) {
-              const first = span.getClientRects()[0];
-              if (first && first.width > 1 && first.height > 1) {
-                coords = { top: first.top, bottom: first.bottom, at: first.left };
-              }
+      const readLiveBox = (
+        claim: ShownClaim,
+        span: HTMLElement | null | undefined,
+      ): LiveBoxRead | null => {
+        try {
+          if (span?.isConnected) {
+            const first = span.getClientRects()[0];
+            if (first && first.width > 1 && first.height > 1) {
+              return {
+                box: { top: first.top - rect.top, bottom: first.bottom - rect.top, at: first.left },
+                spanEl: span,
+              };
             }
-            if (!coords) {
-              coords = startOfSentence(
-                editor,
-                anchor.claim.sentence.from,
-                anchor.claim.sentence.to,
-              );
-            }
-            if (!coords) return false;
-            return (
-              samePx(coords.top - rect.top, anchor.before.lineTop + deltaY) &&
-              samePx(coords.bottom - rect.top, anchor.before.lineBottom + deltaY) &&
-              samePx(coords.at, anchor.before.startLeft)
-            );
-          } catch {
-            return false;
           }
-        };
-        if (
-          !firstAnchor ||
-          (verifyAnchor(firstAnchor) &&
-            (!lastAnchor || lastAnchor === firstAnchor || verifyAnchor(lastAnchor)))
-        ) {
-          deltaShift = { from: single.from, to: single.to, deltaY };
+          const coords = startOfSentence(editor, claim.sentence.from, claim.sentence.to);
+          if (!coords) return null;
+          return {
+            box: { top: coords.top - rect.top, bottom: coords.bottom - rect.top, at: coords.at },
+            spanEl: null,
+          };
+        } catch {
+          return null;
         }
-      }
+      };
+
+      const canShift = !inPlace && !all && !folded && folded === measuredFolded;
+      const shiftClaims = canShift
+        ? claims.map((claim) => ({
+            claim,
+            key: `claim:${markKeyOf(editor.state, claim)}`,
+            from: claim.sentence.from,
+            blockId: claim.place?.blockId,
+          }))
+        : [];
+      const priorByKey = canShift
+        ? new Map(
+            [...last].map(([k, v]) => [
+              k,
+              {
+                lineTop: v.lineTop,
+                lineBottom: v.lineBottom,
+                startLeft: v.startLeft,
+                blockId: v.claim?.place?.blockId,
+                spanEl: v.spanEl,
+              },
+            ]),
+          )
+        : null;
+
+      const { deltaShift, heightShift } = selectShiftShortcut({
+        doc: editor.state.doc,
+        canShift,
+        claims: shiftClaims,
+        changed,
+        priorByKey,
+        domDeltaY,
+        hadStructuralTx,
+        readLive: (entry, before) => readLiveBox(entry.claim, before.spanEl),
+        samePx,
+      });
 
       all = false;
       measuredFolded = folded;
-      const keepBoxes = inPlace || deltaShift !== null;
+      const keepBoxes = inPlace || deltaShift !== null || heightShift !== null;
       if (!keepBoxes) boxes = new WeakMap();
       for (const entry of changed) {
         for (const { dom, box } of entry.updates) boxes.set(dom, box);
       }
-      const movedIn = (claim: ShownClaim) =>
+      if (heightShift) {
+        for (const pos of heightShift.boundaryFroms) {
+          const target = targetAt(pos);
+          if (target) cacheTargetBoxes(target, true);
+        }
+      }
+      const movedIn = (claim: ShownClaim, key: string) =>
         !keepBoxes ||
-        (deltaShift !== null
-          ? claim.sentence.from >= deltaShift.from && claim.sentence.from < deltaShift.to
-          : changed.some(
-              ({ from, to }) =>
-                to !== null && claim.sentence.from >= from && claim.sentence.from < to,
-            ));
+        (heightShift !== null
+          ? !heightShift.shiftByKey.has(key)
+          : deltaShift !== null
+            ? claim.sentence.from >= deltaShift.from && claim.sentence.from < deltaShift.to
+            : changed.some(
+                ({ from, to }) =>
+                  to !== null && claim.sentence.from >= from && claim.sentence.from < to,
+              ));
 
       const measured: Measured[] = [];
       const revealing = new Set<string>();
@@ -884,7 +856,7 @@ export function MarginChecks({
         const state = markOf(claim);
         const markKey = markKeyOf(editor.state, claim);
         const key = `claim:${markKey}`;
-        const was = movedIn(claim) ? undefined : measuredBefore.get(key);
+        const was = movedIn(claim, key) ? undefined : measuredBefore.get(key);
         // A key passes to the check's next sentence once its first is gone (`markKeyOf`).
         const before = was?.claim?.place?.blockId === claim.place?.blockId ? was : undefined;
         let place: Pick<
@@ -893,7 +865,11 @@ export function MarginChecks({
         > | null = null;
         if (before) {
           const shiftY =
-            deltaShift !== null && claim.sentence.from >= deltaShift.to ? deltaShift.deltaY : 0;
+            heightShift !== null
+              ? (heightShift.shiftByKey.get(key) ?? 0)
+              : deltaShift !== null && claim.sentence.from >= deltaShift.to
+                ? deltaShift.deltaY
+                : 0;
           place =
             shiftY === 0
               ? before
@@ -905,6 +881,18 @@ export function MarginChecks({
                   inlineLeft: before.inlineLeft,
                   spanEl: before.spanEl ?? null,
                 };
+        } else if (heightShift) {
+          const read = heightShift.readByKey.get(key);
+          if (read) {
+            place = {
+              middle: (read.box.top + read.box.bottom) / 2,
+              lineTop: read.box.top,
+              lineBottom: read.box.bottom,
+              startLeft: read.box.at,
+              inlineLeft: null,
+              spanEl: read.spanEl,
+            };
+          }
         }
         if (!place) {
           let coords: SentenceBox | null = null;
@@ -1027,6 +1015,7 @@ export function MarginChecks({
       for (const mark of next)
         mark.delay = reveals.current.get(`${mark.key}:${mark.state}`) ?? null;
       applyPositions(next);
+      lastMeasuredDomRect = nextDomRect;
       setMarks((drawn) => (sameMarkContent(drawn, next) ? drawn : next));
       stopMotion?.();
       stopMotion = afterMotion(() => request());
@@ -1104,11 +1093,16 @@ export function MarginChecks({
       }
       const changed = textBlocksChanged(transaction.before, transaction.doc);
       const targets = changed?.map(targetAt) ?? [null];
+      for (const target of targets) if (target) recordTarget(target);
       if (targets.some((target) => target === null)) {
-        request();
+        if (!all && !foldedNow.current && last.size > 0) {
+          structuralTransactions += Math.max(1, countDisjointStepRanges(transaction));
+          schedule();
+        } else {
+          request();
+        }
         return;
       }
-      for (const target of targets) if (target) recordTarget(target);
       schedule();
     };
     editor.on("transaction", onTransaction);
@@ -1125,7 +1119,7 @@ export function MarginChecks({
       }
       if (!samePx(next.height, domRect.height)) {
         domRect = next;
-        if (touched.size === 0) request();
+        if (touched.size === 0) schedule();
       }
     });
     resizes.observe(editor.view.dom);
@@ -1184,11 +1178,20 @@ export function MarginChecks({
       const seenTargets = new Set<Node>();
       for (const record of records) {
         if (!mayMoveMarks(record) || nonLayoutRootClassChange(record)) continue;
+        if (togglesHiddenSubtreeClass(record)) {
+          request();
+          return;
+        }
         if (seenTargets.has(record.target)) continue;
         seenTargets.add(record.target);
         if (isTouchedDescendant(record.target)) continue;
         const target = targetOf(record.target);
         if (!target) {
+          if (!all && !foldedNow.current && last.size > 0) {
+            structuralMutation = true;
+            schedule();
+            continue;
+          }
           request();
           return;
         }
