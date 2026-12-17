@@ -184,6 +184,16 @@ describe.each(["embedding", "speech"] as const)("%s downloads", (kind) => {
     model.close();
   });
 
+  test("an unreachable server gives a network problem", async () => {
+    const { server, create } = await fixture();
+    const model = create();
+    await server.close();
+    model.ensure();
+    await vi.waitFor(() => expect(model.status().state).toBe("failed"));
+    expect(model.status().error?.kind).toBe("network");
+    model.close();
+  });
+
   test("a full disk gives a storage problem and retry works after space is freed", async () => {
     const { create } = await fixture();
     const model = create();
