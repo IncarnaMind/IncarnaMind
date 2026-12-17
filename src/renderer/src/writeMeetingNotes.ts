@@ -1,5 +1,6 @@
 import type { Meeting, NoteRequestPurpose, Skill } from "../../core/api";
 import { type MessageKey, translate } from "../../shared/i18n";
+import { showNoAskableAgentNotice } from "./askScopeReach";
 import { askAgent, askFirstAgent } from "./askYourAi";
 import { core } from "./core";
 import { languageNow } from "./i18n";
@@ -131,7 +132,13 @@ export async function writeMeetingNotes(
         const documentId = meeting.transcript?.documentId ?? undefined;
         const allowed = await core.listAgentsToAsk(mindId, ...(documentId ? [documentId] : []));
         const chosen = allowed.find((pairing) => pairing.id === agentId);
-        if (!chosen) return false;
+        if (!chosen) {
+          // With no AI to ask at all, the notice says why, as the Note's foot does (#4319).
+          if (allowed.length === 0 && (await core.listAgentsToAsk(null)).length === 0) {
+            await showNoAskableAgentNotice([], { ...(documentId && { documentId }) });
+          }
+          return false;
+        }
         byLink = await askAgent(chosen, mindId, linkAsk);
         return byLink;
       }

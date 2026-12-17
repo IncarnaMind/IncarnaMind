@@ -47,7 +47,7 @@ const meetingsOf = (window: Page): Promise<Meeting[]> =>
   );
 
 for (const language of ["en", "zh-CN"] as const) {
-  // protects=Write notes pressed with “Keep everything on this computer” on says why nothing went, in a notice with the way to change it, and writes nothing (#4319); fails_when=the press ends with no word at all; no_claim=the states that keep the press's line with its reason, which tests/core/writeNotesOneLine.test.ts covers.
+  // protects=Write notes pressed with “Keep everything on this computer” on says why nothing went, in a notice with the way to change it, and writes nothing (#4319); fails_when=the press ends with no word at all, or names the AI as not connected while it is only paused; no_claim=the states that keep the press's line with its reason, which tests/core/writeNotesOneLine.test.ts covers.
   test(`Write notes with “Keep everything on this computer” on says why (${language})`, async () => {
     const { app, window } = await launchWithOwnAi(dataDir);
     try {
@@ -73,6 +73,8 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(notice).toBeVisible({ timeout: 15_000 });
       await expect(notice.getByTestId("error-notice-message")).toHaveText(PAUSED[language]);
       await expect(notice.getByRole("button").first()).toBeVisible();
+      await expect(window.getByTestId("note-ask-no-ai")).toContainText(PAUSED[language]);
+      await expect(window.getByTestId("meeting-agent-unavailable")).toHaveCount(0);
       expect(await window.getByTestId("mind-editor").innerText()).toBe(before);
       await shot(window, `write-notes-local-mode-${language}-1440`);
     } finally {

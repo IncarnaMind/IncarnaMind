@@ -2267,7 +2267,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     if (!pairing || !client) {
       finishDiscovery();
       releaseCheckKeys();
-      if (pairingId !== undefined && !askable.some((each) => each.id === pairingId)) {
+      // Write notes for its chosen AI while no AI can be asked here: the press says why, as the
+      // Note's foot does, rather than naming the AI as gone (#4319).
+      const noneToAsk = askable.length === 0 && noteAskPurpose.isMeetingNotesPurpose(purpose);
+      if (pairingId !== undefined && !noneToAsk && !askable.some((each) => each.id === pairingId)) {
         const connected = options.askable(null).some((each) => each.id === pairingId);
         const named = db.get<{ name: string; client: string | null }>(
           "SELECT name, client FROM agent_pairings WHERE id = ?",

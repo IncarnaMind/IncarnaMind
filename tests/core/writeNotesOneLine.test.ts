@@ -319,6 +319,17 @@ describe("a press no AI can take by its link says why (#4319)", { timeout: 60_00
     expect(await meeting.lines()).toEqual([[PRESS, "unsent", "local-mode"]]);
   });
 
+  // protects=with “Keep everything on this computer” on, a press for its chosen AI goes as one with no AI to ask, so the notice says why as the Note's foot does, while a request the User typed still names the AI (#4319); fails_when=the press says its chosen AI isn't connected while it is only paused
+  test("“Keep everything on this computer” on before a press for its chosen AI: no line, and the notice says why", async () => {
+    const own = program();
+    const meeting = await stoppedMeeting(own);
+    await meeting.core.setLocalOnly(true);
+    expect(await meeting.core.listAgentsToAsk(null)).toEqual([]);
+    expect(await meeting.ask(PRESS, WRITE_NOTES)).toMatchObject({ kind: "link" });
+    expect(await meeting.lines()).toEqual([]);
+    await expect(meeting.ask("Add the owners to each point")).rejects.toThrow();
+  });
+
   test("with an AI that can take it by its link, the press goes there and leaves no line", async () => {
     const own = program();
     own.state.installed = false;
