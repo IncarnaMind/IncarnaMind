@@ -2,9 +2,9 @@
  * When a changed path in a Linked folder is reported (#4407): once it has stood still, its size
  * and modified time the same at two looks apart, and is finished, as far as the system says
  * (`lookAt`). A normal save stands still at once and is reported after two looks `settleMs` apart.
- * A file seen being written for a while must stand still for half that time, and one that changes
- * again soon after it was reported (a log, a download) twice as long as the time before, so
- * neither is read over and over. A file that stands still unfinished, a copy stalled on a slow
+ * A file seen being written for a while must stand still for half that time, unless it ends as a
+ * file of its kind does, and one that changes again soon after it was reported (a log, a download)
+ * twice as long as the time before, so neither is read over and over. A file that stands still unfinished, a copy stalled on a slow
  * drive, is looked at less and less often until it is finished, and reported anyway once it has
  * stood still for `GIVE_UP_MS`, as a copy that ended early never finishes.
  */
@@ -17,6 +17,8 @@ export interface Look {
   signature: string;
   /** False while the system says the file is still being written. */
   finished: boolean;
+  /** It ends as a file of its kind does (a PDF, an Office file): it was written whole. */
+  ends?: boolean;
 }
 
 /** How long an unfinished file has to stand still before it is reported all the same. */
@@ -44,9 +46,9 @@ const ZIP_FILES = new Set([
   ".epub",
   ".zip",
 ]);
-/** A zip's end record and the longest comment after it. */
-const ZIP_TAIL = 22 + 65_535;
-const PDF_TAIL = 1_024;
+/** A zip's end record, within the longest comment after it, and a PDF's last line. */
+const ZIP_END = { tail: 22 + 65_535, text: "PK\x05\x06" };
+const PDF_END = { tail: 1_024, text: "%%EOF" };
 
 async function tailHas(path: string, size: number, length: number, mark: string): Promise<boolean> {
   const take = Math.min(size, length);
@@ -67,19 +69,22 @@ async function tailHas(path: string, size: number, length: number, mark: string)
  * size but nothing on disk is a cloud placeholder on macOS, left to the library, which never reads
  * one: reading its end would download it.
  */
-async function finished(path: string, info: Stats): Promise<boolean> {
+async function finished(path: string, info: Stats): Promise<Omit<Look, "signature">> {
   const mac = process.platform === "darwin";
-  if (mac && info.birthtimeMs === FINDER_BUSY_BIRTH_MS) return false;
-  if (mac && info.size > 0 && info.blocks === 0) return true;
+  if (mac && info.birthtimeMs === FINDER_BUSY_BIRTH_MS) return { finished: false };
+  if (mac && info.size > 0 && info.blocks === 0) return { finished: true };
   const kind = extname(path).toLowerCase();
   try {
-    if (kind === ".pdf") return await tailHas(path, info.size, PDF_TAIL, "%%EOF");
-    if (ZIP_FILES.has(kind)) return await tailHas(path, info.size, ZIP_TAIL, "PK\x05\x06");
+    const mark = kind === ".pdf" ? PDF_END : ZIP_FILES.has(kind) ? ZIP_END : null;
+    if (mark) {
+      const ends = await tailHas(path, info.size, mark.tail, mark.text);
+      return { finished: ends, ends };
+    }
     if (process.platform === "win32") await (await open(path, "r")).close();
-    return true;
+    return { finished: true };
   } catch (error) {
     // Anything else is for the reader to say, as a Problem with the file.
-    return (error as NodeJS.ErrnoException).code !== "EBUSY";
+    return { finished: (error as NodeJS.ErrnoException).code !== "EBUSY" };
   }
 }
 
@@ -89,7 +94,7 @@ export async function lookAt(path: string): Promise<Look> {
     const info = await lstat(path);
     const signature = `${info.isDirectory() ? "d" : "f"}:${info.size}:${info.mtimeMs}`;
     if (!info.isFile()) return { signature, finished: true };
-    return { signature, finished: await finished(path, info) };
+    return { signature, ...(await finished(path, info)) };
   } catch {
     return { signature: "gone", finished: true };
   }
@@ -160,7 +165,7 @@ export function createSettler(
     if (entry.signature !== seen.signature) {
       entry.signature = seen.signature;
       changed(entry, now);
-      schedule(path, entry, standstillMs(entry, now));
+      schedule(path, entry, seen.ends ? entry.baseMs : standstillMs(entry, now));
       return;
     }
     if (!seen.finished && now - entry.since < GIVE_UP_MS) {
@@ -182,7 +187,7 @@ export function createSettler(
       if (entry) {
         entry.signature = undefined;
         changed(entry, now);
-        schedule(path, entry, standstillMs(entry, now));
+        schedule(path, entry, entry.baseMs);
         return;
       }
       const created: Pending = {

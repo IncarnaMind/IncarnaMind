@@ -15,7 +15,10 @@ const SETTLE_MS = 300;
 
 /** Files as the settler looks at them: a size that grows, and whether the system calls it done. */
 function disk() {
-  const files = new Map<string, { size: number; mtime: number; finished: boolean }>();
+  const files = new Map<
+    string,
+    { size: number; mtime: number; finished: boolean; ends: boolean }
+  >();
   const reports: { path: string; signature: string; at: number }[] = [];
   const settler = createSettler(
     SETTLE_MS,
@@ -23,12 +26,12 @@ function disk() {
     async (path): Promise<Look> => {
       const file = files.get(path);
       return file
-        ? { signature: `f:${file.size}:${file.mtime}`, finished: file.finished }
+        ? { signature: `f:${file.size}:${file.mtime}`, finished: file.finished, ends: file.ends }
         : { signature: "gone", finished: true };
     },
   );
-  const write = (path: string, size: number, finished = true) => {
-    files.set(path, { size, mtime: Date.now(), finished });
+  const write = (path: string, size: number, finished = true, ends = false) => {
+    files.set(path, { size, mtime: Date.now(), finished, ends });
     settler.touched(path);
   };
   const remove = (path: string) => {
@@ -81,6 +84,24 @@ describe("when a changed file is read (#4407)", () => {
       ]);
     });
   }
+
+  test("a long copy is read 0.6 s after it ends when it ends as a PDF does; plain text stands still half as long as it was written", async () => {
+    vi.useFakeTimers();
+    const { write, reportsOf } = disk();
+    const started = Date.now();
+    for (let part = 1; part <= 200; part += 1) {
+      write("/folder/Long.pdf", part * 10_000, false);
+      write("/folder/long.txt", part * 10_000);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    write("/folder/Long.pdf", 2_010_000, true, true);
+    const ended = Date.now();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(reportsOf("/folder/Long.pdf").map((each) => each.at - ended)).toEqual([600]);
+    const [text] = reportsOf("/folder/long.txt").map((each) => each.at - started);
+    expect(text).toBeGreaterThan(29_000);
+    expect(reportsOf("/folder/long.txt")).toHaveLength(1);
+  });
 
   test("a copy that ends early, as when the drive is pulled, is read once after the give-up time", async () => {
     vi.useFakeTimers();
