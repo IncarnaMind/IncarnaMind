@@ -151,7 +151,7 @@ const coversPage = (passage: ReportFilePassage, page: number | null): boolean =>
   passage.pageTo === null ||
   (passage.pageFrom <= page && passage.pageTo >= page);
 
-interface UnitSlice {
+export interface UnitSlice {
   readonly unit: PageText;
   readonly page: number | null;
   readonly sliceStart: number;
@@ -159,7 +159,7 @@ interface UnitSlice {
   readonly inUnit: { readonly start: number; readonly end: number };
 }
 
-function unitSlicesForRange(docText: CachedDocumentText, range: TextRange): UnitSlice[] {
+export function unitSlicesForRange(docText: CachedDocumentText, range: TextRange): UnitSlice[] {
   const out: UnitSlice[] = [];
   for (let i = 0; i < docText.units.length; i += 1) {
     const unit = docText.units[i];

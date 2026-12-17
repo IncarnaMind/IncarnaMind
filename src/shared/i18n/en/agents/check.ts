@@ -159,6 +159,8 @@ export const messages = {
     "Sentence {sentences} is no longer on this task’s latest page, so its result wasn’t kept: report it when a page gives it again.",
   "agents.check.offerTaken":
     "These sentences are being checked or have already been checked by another run: nothing needs reporting.",
+  "agents.check.quotedRemoved":
+    "The Document at {files} was removed; {index} lists the files there now, so quote the one that holds these words instead.",
   "agents.check.readSheetPartsFirst":
     "Read the remaining workbook sheet parts before reporting verdicts: call check_mind_yourself with mindId and sheetsFrom: {from} (and follow each sheetsNext), then call report_check again.",
   "agents.check.reading":
