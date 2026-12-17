@@ -47,10 +47,11 @@ export interface ConversationsNav {
 }
 
 function open(conversation: NoteConversationSummary, mindId: string): void {
-  // The row may be named by a Note its request made: opening it shows what ended (#4603).
-  if (conversation.endedIn) {
+  // The row may be named by a Note its request made: opening it shows what this conversation
+  // ended with, and nothing of the asking Note's other conversations (#4603).
+  if (conversation.endedIn && conversation.endedIn !== mindId) {
     void core
-      .markNoteTurnsSeen({ mindId: conversation.endedIn })
+      .markNoteTurnsSeen({ conversationId: conversation.id })
       .catch(useAppStore.getState().reportError);
   }
   setSelectedPairingForMind(mindId, conversation.pairingId);

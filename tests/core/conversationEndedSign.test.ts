@@ -6,6 +6,8 @@
 import { afterEach, expect, test } from "vitest";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import type { NoteTurnEvent } from "../../src/core/api";
+import { agentsAdapter, connectLegacyAgent } from "../helpers/agents";
+import { structured } from "../helpers/checkInConversation";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 
@@ -29,7 +31,8 @@ async function setup(run: (request: RunRequest) => Promise<RunEnd>) {
     },
   };
   const dataDir = await createTempDataFolder();
-  const core = startCore(dataDir, { ownAi });
+  const agents = await agentsAdapter(dataDir);
+  const core = startCore(dataDir, { ownAi, agents });
   closers.push(() => core.close());
   await core.setAgentsEnabled(true);
   const folder = await core.createLibraryGroup({ name: "Harbour", description: "" });
@@ -47,20 +50,15 @@ async function setup(run: (request: RunRequest) => Promise<RunEnd>) {
   const note = await core.createMind({ title: "Harbour report", folderId: folder.id });
   const events: NoteTurnEvent[] = [];
   core.on("agents.noteTurn", (event) => events.push(event));
-  const ask = async (pairingId: string, words: string) => {
-    const start = await core.askInNote({
-      mindId: note.id,
-      pairingId,
-      conversationId: null,
-      words,
-    });
+  const ask = async (pairingId: string, words: string, conversationId: string | null = null) => {
+    const start = await core.askInNote({ mindId: note.id, pairingId, conversationId, words });
     return start.kind === "started" ? start.conversationId : "";
   };
   const signs = async (on = core) =>
     Object.fromEntries((await on.noteConversations()).map((each) => [each.id, each.ended]));
   const reopen = () => {
     core.close();
-    const again = startCore(dataDir, { ownAi });
+    const again = startCore(dataDir, { ownAi, agents });
     closers.push(() => again.close());
     return again;
   };
@@ -112,4 +110,82 @@ test("a request the User stopped leaves no sign, and the Note's other conversati
   expect(ended(meeting.events).at(-1)?.state).toBe("stopped");
 
   expect(await meeting.signs()).toEqual({ [finished]: "landed", [stopped]: undefined });
+});
+
+const untilStopped = (request: RunRequest) =>
+  new Promise<RunEnd>((resolve) => {
+    const end = () => resolve({ kind: "finished", reply: "" });
+    if (request.signal.aborted) end();
+    request.signal.addEventListener("abort", end, { once: true });
+  });
+
+let proposed: unknown = null;
+
+/** Writes a line at the Note's end, as the User's own AI does, then works until it is stopped. */
+async function changeThenWait(request: RunRequest): Promise<RunEnd> {
+  const agent = await connectLegacyAgent(request.server);
+  const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+  const { version } = structured<{ version: string }>(
+    await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+  );
+  proposed = await agent.callTool({
+    name: "propose_changes",
+    arguments: { mindId, version, changes: [{ paragraph: "¶end+", text: "Berth 3 is shut." }] },
+  });
+  return untilStopped(request);
+}
+
+// protects=a request the User stopped after it changed something, newer than an unseen finished one in the same conversation, leaves the conversation no sign: to ask it the User had the conversation in front and saw the older result (#4603); fails_when=the older finished request still shows a sign
+test("a newer request the User stopped after it changed something hides the older finished one", async () => {
+  let runs = 0;
+  const meeting = await setup(async (request) =>
+    ++runs === 1 ? { kind: "finished", reply: "Berth 2 reopened." } : changeThenWait(request),
+  );
+  const conversation = await meeting.ask(meeting.claude.id, "Summarise the berths");
+  await expect.poll(() => ended(meeting.events).length).toBe(1);
+  expect(await meeting.signs()).toEqual({ [conversation]: "landed" });
+
+  await meeting.ask(meeting.claude.id, "Add the shut berth", conversation);
+  await expect.poll(() => runs).toBe(2);
+  await expect.poll(() => proposed, { timeout: 15_000 }).not.toBe(null);
+  await meeting.core.stopInNote(conversation);
+  await expect.poll(() => ended(meeting.events).length).toBe(2);
+  expect(ended(meeting.events).at(-1)).toMatchObject({ state: "stopped" });
+
+  expect(await meeting.signs()).toEqual({ [conversation]: undefined });
+  expect((await meeting.core.noteUnseenTurns()).map((each) => each.state)).toEqual(["stopped"]);
+});
+
+// protects=the sign follows the conversation's newest unseen request, whichever way the older one ended (#4603); fails_when=an older request decides the sign
+test("the sign follows the newest unseen request of the conversation", async () => {
+  const ends: RunEnd[] = [
+    { kind: "failed", reason: "service" },
+    { kind: "finished", reply: "Berth 2 reopened." },
+    { kind: "failed", reason: "service" },
+  ];
+  const meeting = await setup(async () => ends.shift() ?? { kind: "finished", reply: "" });
+  const conversation = await meeting.ask(meeting.claude.id, "Summarise the berths");
+  await expect.poll(() => ended(meeting.events).length).toBe(1);
+  expect(await meeting.signs()).toEqual({ [conversation]: "failed" });
+  await meeting.ask(meeting.claude.id, "Try again", conversation);
+  await expect.poll(() => ended(meeting.events).length).toBe(2);
+  expect(await meeting.signs()).toEqual({ [conversation]: "landed" });
+  await meeting.ask(meeting.claude.id, "Once more", conversation);
+  await expect.poll(() => ended(meeting.events).length).toBe(3);
+  expect(await meeting.signs()).toEqual({ [conversation]: "failed" });
+});
+
+// protects=marking one conversation seen leaves the Note's other conversations their sign, and the Note still among the requests not yet seen (#4603); fails_when=it clears the signs of conversations the User never saw
+test("one conversation marked seen leaves the Note's other conversations their sign", async () => {
+  const meeting = await setup(async () => ({ kind: "finished", reply: "Berth 2 reopened." }));
+  const first = await meeting.ask(meeting.claude.id, "Summarise the berths");
+  await expect.poll(() => ended(meeting.events).length).toBe(1);
+  const second = await meeting.ask(meeting.codex.id, "Summarise the ferries");
+  await expect.poll(() => ended(meeting.events).length).toBe(2);
+
+  await meeting.core.markNoteTurnsSeen({ conversationId: first });
+  expect(await meeting.signs()).toEqual({ [first]: undefined, [second]: "landed" });
+  expect((await meeting.core.noteUnseenTurns()).map((each) => each.conversationId)).toEqual([
+    second,
+  ]);
 });

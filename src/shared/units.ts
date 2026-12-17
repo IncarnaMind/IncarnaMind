@@ -128,6 +128,12 @@ export interface UnitLabel {
    */
   struckRows?: number[];
   hiddenRows?: number[];
+  /**
+   * rows of a workbook (#3963): rows a filter hides and rows a collapsed group hides. They are
+   * current rows out of view, unlike `hiddenRows`, and the text alone doesn't show it either.
+   */
+  filteredRows?: number[];
+  collapsedRows?: number[];
 }
 
 /** A table on a Unit, as its rows and columns were read: each cell's text, "" for an empty one. */

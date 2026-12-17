@@ -17,6 +17,7 @@ import {
   WorkbookBuilder,
 } from "../helpers/financeWorkbooks";
 import { libreOfficeFixture } from "../helpers/workbookFixtures";
+import { brokenRow, withParts } from "../helpers/workbookParts";
 
 async function modelOf(
   book: WorkbookBuilder | Uint8Array,
@@ -328,6 +329,20 @@ describe("a workbook's formulas, worked out again", () => {
     }
     const read = await modelOf(book, {}, true);
     expect((await traceChain(read.engine, at(read.model, "Totals", 1, 1))).dependsOn).toEqual([]);
+  });
+
+  test("a range past the damage in a sheet's part names that sheet as not read (#3963)", async () => {
+    const book = new WorkbookBuilder();
+    book.sheet("Totals").text("A1", "Total").formula("B1", "SUM(Calc!A1:A4)", 10);
+    const calc = book.sheet("Calc");
+    calc.number("A1", 1).number("A2", 2).number("A3", 3).number("A4", 4);
+    const damaged = withParts(book.xlsx(), { "xl/worksheets/sheet2.xml": brokenRow(3) });
+    const { engine, model } = await modelOf(new Uint8Array(damaged));
+    const chain = await traceChain(engine, at(model, "Totals", 1, 1));
+    expect(chain.dependsOn.map((each) => each.problem)).toContainEqual({
+      kind: "not-read",
+      sheet: "Calc",
+    });
   });
 
   test("a cell in Excel's last row and column keeps its own place on every sheet", async () => {

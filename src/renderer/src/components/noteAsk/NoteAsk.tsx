@@ -66,6 +66,7 @@ import { ConversationMenu } from "./ConversationMenu";
 import { useLineBackOnRedo } from "./lineBackOnRedo";
 import { type InputCarry, NoteAskInput } from "./NoteAskInput";
 import { NoteAskPill, unaskingModeOf } from "./NoteAskPill";
+import { NoteAskStarters } from "./NoteAskStarters";
 import { NoteColumn, NoteConversationBody } from "./NoteColumn";
 import { drawnNoteAskBox, noteScrollerOf } from "./noteAskBox";
 import {
@@ -292,8 +293,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       return { byMind: rest };
     });
     const current = useNoteColumns.getState().draftByMind[mindId] ?? "";
-    const effectiveCurrent = consumeRestoredDraft(mindId, current) ? "" : current;
-    const next = withGivenBack(effectiveCurrent, edited);
+    const next = withGivenBack(consumeRestoredDraft(mindId, current) ? "" : current, edited);
     if (next === current) return;
     setNoteDraft(mindId, next);
     setWhole(true);
@@ -305,10 +305,11 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
     });
   }, [edited, mindId, setWhole]);
 
-  const send = async (now = false) => {
-    const typed = words.trim();
+  /** False when it sent nothing and gave nothing back to the input. */
+  const send = async (now = false, given?: string): Promise<boolean> => {
+    const typed = (given ?? words).trim();
     const selected = whole || going ? null : selectedForRequest(editor.state);
-    if (typed === "" || isNoteAskOverLimit(typed, selected?.quote)) return;
+    if (typed === "" || isNoteAskOverLimit(typed, selected?.quote)) return false;
     const wasOpen = useNoteColumns.getState().open;
     // Sent into a run going, it is about the whole Note: its AI takes no new selection mid-run, so
     // the input shows no quote meanwhile (#3765). While the working chip names another Note, keep
@@ -354,8 +355,12 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       giveBack();
       useAppStore.getState().reportError(error);
     }
+    return true;
   };
 
+  // A suggestion pressed while a request goes would go into it, perhaps another Note's; open
+  // upward, the box covers where they stand.
+  const offered = going || floating ? undefined : send;
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (
       event.currentTarget.value === "" &&
@@ -686,6 +691,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       className="note-ask"
     >
       {input}
+      <NoteAskStarters mindId={mindId} editor={editor} scope={noteScope.scope} onAsk={offered} />
     </div>
   );
 }

@@ -26,6 +26,8 @@ export const messages = {
   "location.section.start": "§ Start",
   "location.sheetRows.one": "{sheet}, row {range}",
   "location.sheetRows.other": "{sheet}, rows {range}",
+  "location.sheetRows.hidden.one": "{sheet}, row {range} (hidden)",
+  "location.sheetRows.hidden.other": "{sheet}, rows {range} (hidden)",
   "location.slide.one": "slide {range}",
   "location.slide.other": "slides {range}",
   "location.time.speaker": "{speaker} · {time}",

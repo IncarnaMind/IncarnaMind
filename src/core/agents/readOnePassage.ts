@@ -19,6 +19,7 @@ import {
   type PassageCiteRegistry,
   type PassagePlace,
 } from "./passageCites";
+import type { PassageReading } from "./passageWindowFormat";
 import type { RunCallRead } from "./readCoverage";
 import { AgentRefusedError, NotReachedError, whole } from "./refusals";
 import { type ResultBound, resultFits as resultFitsBound } from "./resultBound";
@@ -52,7 +53,7 @@ export interface PassageReadTools {
   passageReading: (
     passage: WindowedPassage,
     window?: { start: number; end: number },
-  ) => { location: string | null; timedText?: string };
+  ) => PassageReading;
   placeOf: (passage: WindowedPassage) => PassagePlace;
   partialFor: (documentIds: readonly string[]) => { id: string; name: string; notRead: string }[];
   passagesFrom: (documentId: string, from: number) => number;
@@ -133,6 +134,7 @@ export function createReadOnePassage(tools: PassageReadTools) {
         timedShown = formatCitedTimedText(timedShown, indexed);
       }
     }
+    if (reading.sheetRows) textShown = reading.sheetRows(textShown, 0);
     return {
       passageId: each.passageId,
       location: reading.location,

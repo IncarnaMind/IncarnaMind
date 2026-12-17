@@ -5940,46 +5940,24 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       return out;
     },
 
-    markSeen(target: { mindId?: string; turnId?: string }): void {
+    markSeen(target: { mindId?: string; turnId?: string; conversationId?: string }): void {
       if (options.lifetime.aborted) return;
+      const [column, value] = target.turnId
+        ? ["id", target.turnId]
+        : target.conversationId
+          ? ["conversation_id", target.conversationId]
+          : ["mind_id", target.mindId];
+      if (!value) return;
       const at = options.now();
-      let found = false;
-      if (target.turnId) {
-        found =
-          db.get<{ found: number }>(
-            `SELECT 1 AS found FROM own_ai_turns
-             WHERE id = ? AND deleted_at IS NULL AND seen_at IS NULL
-               AND outcome IN ('landed', 'stopped', 'failed', 'unsent')
-             LIMIT 1`,
-            [target.turnId],
-          ) !== undefined;
-        if (found) {
-          db.run(
-            `UPDATE own_ai_turns SET seen_at = ?, updated_at = ?
-             WHERE id = ? AND deleted_at IS NULL AND seen_at IS NULL
-               AND outcome IN ('landed', 'stopped', 'failed', 'unsent')`,
-            [at, at, target.turnId],
-          );
-        }
-      } else if (target.mindId) {
-        found =
-          db.get<{ found: number }>(
-            `SELECT 1 AS found FROM own_ai_turns
-             WHERE mind_id = ? AND deleted_at IS NULL AND seen_at IS NULL
-               AND outcome IN ('landed', 'stopped', 'failed', 'unsent')
-             LIMIT 1`,
-            [target.mindId],
-          ) !== undefined;
-        if (found) {
-          db.run(
-            `UPDATE own_ai_turns SET seen_at = ?, updated_at = ?
-             WHERE mind_id = ? AND deleted_at IS NULL AND seen_at IS NULL
-               AND outcome IN ('landed', 'stopped', 'failed', 'unsent')`,
-            [at, at, target.mindId],
-          );
-        }
-      }
-      if (found) options.changed?.();
+      const which = `${column} = ? AND deleted_at IS NULL AND seen_at IS NULL
+               AND outcome IN ('landed', 'stopped', 'failed', 'unsent')`;
+      const found =
+        db.get<{ found: number }>(`SELECT 1 AS found FROM own_ai_turns WHERE ${which} LIMIT 1`, [
+          value,
+        ]) !== undefined;
+      if (!found) return;
+      db.run(`UPDATE own_ai_turns SET seen_at = ?, updated_at = ? WHERE ${which}`, [at, at, value]);
+      options.changed?.();
     },
 
     /** Clears the streamed drafts on a Note that its latest change leaves unable to land (#4392). */
