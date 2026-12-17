@@ -891,6 +891,7 @@ describe("Citation handles in inline code spans (#4380)", () => {
                 paragraphs: [
                   `North quay holds 42 boats \`${h1}\` and literal \`[:999.99zz]\`.`,
                   `Doc example \`${deckExample1}\` and \`${deckExample2}\`.`,
+                  `Mixed citations \`[:999.99zz, ${h1.slice(2, -1)}]\`.`,
                 ],
               },
             ],
@@ -898,7 +899,7 @@ describe("Citation handles in inline code spans (#4380)", () => {
         }),
       );
       expect(deckProp.status).toBe("waiting");
-      expect(deckProp.unfoundCitations ?? []).toEqual([]);
+      expect(deckProp.unfoundCitations ?? []).toEqual(["999.99zz"]);
       await core.acceptDeckProposal(deckProp.proposalId);
       const readAfter = structured<{
         slides: {
@@ -909,6 +910,7 @@ describe("Citation handles in inline code spans (#4380)", () => {
       expect(shape?.paragraphs).toEqual([
         "North quay holds 42 boats and literal `[:999.99zz]`.",
         `Doc example \`${deckExample1}\` and \`${deckExample2}\`.`,
+        "Mixed citations.",
       ]);
       expect(shape?.citations).toHaveLength(1);
     } finally {
