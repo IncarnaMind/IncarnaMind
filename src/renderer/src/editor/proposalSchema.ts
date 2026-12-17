@@ -1,6 +1,7 @@
 import { Extension, Mark } from "@tiptap/core";
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import type { Fragment, Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
+import { ReplaceAroundStep, ReplaceStep } from "@tiptap/pm/transform";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import {
   CALCULATED_FIGURE_NODE,
@@ -115,35 +116,24 @@ const blank = (node: ProseMirrorNode): boolean =>
 
 const proposalBlocksTypedKey = new PluginKey<boolean>("proposalBlocksTyped");
 
-function hasPendingInsertBlock(doc: ProseMirrorNode): boolean {
+function holdsInsertBlock(content: Fragment): boolean {
   let found = false;
-  doc.descendants((node) => {
+  content.descendants((node) => {
     if (found || !node.isBlock) return false;
-    if (readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE])?.kind === "insert") {
-      found = true;
-      return false;
-    }
-    return true;
+    found = readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE])?.kind === "insert";
+    return !found;
   });
   return found;
 }
 
-function txMayAddInsertBlock(tr: Transaction): boolean {
+/** Whether `tr` may bring a Block a Proposal adds: from the Mind's document, or in what it puts in. */
+function mayBringInsertBlock(tr: Transaction): boolean {
   if (tr.getMeta(ySyncPluginKey)?.isChangeOrigin) return true;
-  return tr.steps.some((step) => {
-    const slice = (step as { slice?: { content: ProseMirrorNode["content"] } }).slice;
-    if (!slice) return true;
-    let found = false;
-    slice.content.descendants((node) => {
-      if (found) return false;
-      if (readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE])?.kind === "insert") {
-        found = true;
-        return false;
-      }
-      return true;
-    });
-    return found;
-  });
+  return tr.steps.some((step) =>
+    step instanceof ReplaceStep || step instanceof ReplaceAroundStep
+      ? holdsInsertBlock(step.slice.content)
+      : true,
+  );
 }
 
 /** The `proposal` attribute of whole Blocks and inline nodes a Proposal adds or removes. */
@@ -174,11 +164,10 @@ export const ProposalAttributes = Extension.create({
       new Plugin<boolean>({
         key: proposalBlocksTypedKey,
         state: {
-          init: (_config, state) => hasPendingInsertBlock(state.doc),
-          apply(tr, hadInsert, _oldState, state) {
-            if (!tr.docChanged) return hadInsert;
-            if (!hadInsert && !txMayAddInsertBlock(tr)) return false;
-            return hasPendingInsertBlock(state.doc);
+          init: (_config, state) => holdsInsertBlock(state.doc.content),
+          apply(tr, held, _oldState, state) {
+            if (!tr.docChanged || (!held && !mayBringInsertBlock(tr))) return held;
+            return holdsInsertBlock(state.doc.content);
           },
         },
         // Enter at the end of a Block the assistant proposes makes an empty one that would carry

@@ -51,53 +51,16 @@ export function isStagedItem(item: Y.Item | null, ranges: StagedClockRanges): bo
   return range !== undefined && item.id.clock >= range.from && item.id.clock < range.to;
 }
 
-function splitStagedInsertRun(
-  text: Y.XmlText,
-  runStart: number,
-  runLength: number,
-  clearedBase: Record<string, null>,
-  rejectedInsertKeys: readonly string[],
-  ranges: StagedClockRanges,
-): TextEdit[] {
-  const runEnd = runStart + runLength;
-  const clearedForKept: Record<string, null> = { ...clearedBase };
-  for (const key of rejectedInsertKeys) clearedForKept[key] = null;
-
-  const edits: TextEdit[] = [];
-  let offset = 0;
-  for (let item = text._start; item !== null; item = item.right) {
-    if (item.deleted || !item.countable) continue;
-    const itemStart = offset;
-    const itemEnd = offset + item.length;
-    offset = itemEnd;
-    if (itemEnd <= runStart) continue;
-    if (itemStart >= runEnd) break;
-    const start = Math.max(itemStart, runStart);
-    const end = Math.min(itemEnd, runEnd);
-    const length = end - start;
-    if (length <= 0) continue;
-    if (isStagedItem(item, ranges)) {
-      edits.push({ at: start, length, cleared: {}, gone: true });
-    } else {
-      edits.push({ at: start, length, cleared: clearedForKept, gone: false });
-    }
-  }
-  return edits;
-}
-
 /**
- * Resolves Proposal marks inside `text`. Any non-Word rejected `PROPOSAL_INSERT_MARK` run without
- * `GENERATED_MARK` is User text (typed or composed inside an AI pending insert): on Reject it
- * stays with its Proposal mark cleared (or, for a staged rollback, removes only staged Yjs items
- * and keeps User items with their Proposal marks cleared), while runs carrying `GENERATED_MARK`
- * are removed regardless of Yjs client (#4392).
+ * Resolves Proposal marks inside `text`. A Reject removes only the words the AI wrote, which
+ * always carry `GENERATED_MARK`: words in an added run without it are the User's, typed or
+ * composed there, and stay. Someone's change from a Word file has no AI words and goes whole (#4392).
  */
 export function resolveProposalText(
   text: Y.XmlText,
   outcome: "accept" | "reject",
   wanted: (ref: ProposalRef) => boolean,
   readRef: (value: unknown) => ProposalRef | null,
-  staged: StagedClockRanges | undefined,
   onNote: (ref: ProposalRef, characters: number) => void,
   onRejected: (request: string) => void,
   narrowed: Set<Y.XmlElement>,
@@ -107,7 +70,6 @@ export function resolveProposalText(
   for (const run of text.toDelta() as TextRun[]) {
     const length = typeof run.insert === "string" ? run.insert.length : 1;
     const cleared: Record<string, null> = {};
-    const rejectedInsertKeys: string[] = [];
     const isAi = hasGeneratedMark(run.attributes);
     let gone = false;
     for (const [key, value] of Object.entries(run.attributes ?? {})) {
@@ -116,23 +78,14 @@ export function resolveProposalText(
       const ref = readRef(value);
       if (!ref || !wanted(ref)) continue;
       const keep = (mark === PROPOSAL_INSERT_MARK) === (outcome === "accept");
-      const isWordChange = ref.id.startsWith(WORD_CHANGE_ID);
-      if (keep) {
-        cleared[key] = null;
-      } else if (outcome === "reject" && mark === PROPOSAL_INSERT_MARK && !isAi && !isWordChange) {
-        if (staged) rejectedInsertKeys.push(key);
-        else cleared[key] = null;
-      } else {
-        gone = true;
-      }
+      const usersWords =
+        mark === PROPOSAL_INSERT_MARK && !isAi && !ref.id.startsWith(WORD_CHANGE_ID);
+      if (keep || usersWords) cleared[key] = null;
+      else gone = true;
       onNote(ref, keep && mark === PROPOSAL_INSERT_MARK ? length : 0);
       onRejected(ref.request);
     }
-    if (rejectedInsertKeys.length > 0 && staged && !gone) {
-      edits.push(...splitStagedInsertRun(text, at, length, cleared, rejectedInsertKeys, staged));
-    } else if (gone || Object.keys(cleared).length > 0) {
-      edits.push({ at, length, cleared, gone });
-    }
+    if (gone || Object.keys(cleared).length > 0) edits.push({ at, length, cleared, gone });
     at += length;
   }
   if (edits.some((edit) => edit.gone) && text.parent instanceof Y.XmlElement) {

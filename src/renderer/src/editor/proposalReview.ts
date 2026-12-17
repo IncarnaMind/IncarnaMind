@@ -1,5 +1,5 @@
 import { type Editor, Extension, getTextBetween, getTextSerializersFromSchema } from "@tiptap/core";
-import { Fragment, type MarkType, type Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
+import { Fragment, type Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
 import {
   type EditorState,
   Plugin,
@@ -48,7 +48,6 @@ import {
 import { nameOlderCitations } from "../../../shared/signOffs";
 import { iconMarkup } from "../components/icons";
 import { hasCardMarksPlugin } from "./changeStepperState";
-import { insertedRanges } from "./proposalTyping";
 
 /** A Proposal waiting in the Mind, as the editor shows it. */
 export interface PendingProposal {
@@ -810,14 +809,6 @@ function decorationsFor(
   return decorations.length > 0 ? DecorationSet.create(doc, decorations) : DecorationSet.empty;
 }
 
-/** The marks of words the User typed or pasted into a Proposal: their words are their own. */
-function proposalMarks(state: EditorState): MarkType[] {
-  return [
-    state.schema.marks[PROPOSAL_INSERT_MARK],
-    state.schema.marks[PROPOSAL_DELETE_MARK],
-  ].filter((type): type is MarkType => type !== undefined);
-}
-
 /**
  * Proposals waiting in the Mind, reviewed in place: each found from its marks
  * and attributes (`proposalsIn`), the one the cursor is in washed, Blocks
@@ -915,25 +906,6 @@ export const ProposalReview = Extension.create<{
                 : decorationsFor(state, proposals, applied, current, target, t),
             };
           },
-        },
-
-        // What the User types or pastes into a Proposal's words is theirs, not the Proposal's.
-        appendTransaction(transactions, before, after) {
-          const review = proposalReviewKey.getState(before);
-          if (!review || review.proposals.length + review.applied.length === 0) return null;
-          const ranges = insertedRanges(transactions);
-          if (ranges.length === 0) return null;
-          const marks = proposalMarks(after);
-          let tr: Transaction | null = null;
-          for (const range of ranges) {
-            if (range.from >= range.to) continue;
-            for (const type of marks) {
-              if (!after.doc.rangeHasMark(range.from, range.to, type)) continue;
-              tr ??= after.tr;
-              tr.removeMark(range.from, range.to, type);
-            }
-          }
-          return tr;
         },
 
         props: {

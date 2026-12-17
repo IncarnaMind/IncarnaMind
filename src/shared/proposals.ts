@@ -601,7 +601,6 @@ function resolveExactly(
       outcome,
       wanted,
       readProposalRef,
-      staged,
       (ref, chars) => note(ref, chars, owner),
       (request) => rejected(request, top),
       narrowed,

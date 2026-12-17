@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import {
   BLOCK_ID_ATTRIBUTE,
+  GENERATED_MARK,
   MIND_CONTENT_FIELD,
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
@@ -40,8 +41,9 @@ function paragraphWith(id: string, text: string): Y.XmlElement {
 }
 
 describe("item-level staged Proposal rollback (#4392)", () => {
-  // protects=rejecting a staged inline PROPOSAL_INSERT_MARK run deletes only staged Yjs items and clears the mark from User-typed items inside it; fails_when=Yjs _start/_item layout changes or resolveProposalText deletes the entire marked run
+  // protects=rejecting a staged inline PROPOSAL_INSERT_MARK run deletes only the AI's words (GENERATED_MARK) and keeps the User's words inside it, which carry the Proposal's mark but not the AI's, with the mark cleared; fails_when=resolveProposalText deletes the entire marked run
   it("preserves User text typed inside a staged PROPOSAL_INSERT_MARK run and clears the mark", () => {
+    const inserted = { [markKeyOf(PROPOSAL_INSERT_MARK, "ins-1")]: { id: "ins-1", request: "r1" } };
     const { core, editor, coreBlocks, editorBlocks, pushToEditor, pushToCore } = syncPair();
     core.transact(() => coreBlocks.insert(0, [paragraphWith("p1", "Hello world.")]));
 
@@ -51,16 +53,14 @@ describe("item-level staged Proposal rollback (#4392)", () => {
       text.format(6, 5, {
         [markKeyOf(PROPOSAL_DELETE_MARK, "ins-1")]: { id: "ins-1", request: "r1" },
       });
-      text.insert(11, "harbour", {
-        [markKeyOf(PROPOSAL_INSERT_MARK, "ins-1")]: { id: "ins-1", request: "r1" },
-      });
+      text.insert(11, "harbour", { ...inserted, [GENERATED_MARK]: {} });
     });
     const staged = diffStateVectors(before, Y.decodeStateVector(Y.encodeStateVector(core)));
     pushToEditor();
 
     editor.transact(() => {
       const text = (editorBlocks.get(0) as Y.XmlElement).get(0) as Y.XmlText;
-      text.insert(14, "USER ");
+      text.insert(14, "USER ", inserted);
     }, "user");
     pushToCore();
 

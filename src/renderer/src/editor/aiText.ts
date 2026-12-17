@@ -82,15 +82,14 @@ function ownTyping(type: MarkType): Plugin {
 
 /**
  * Where the User's own transactions put in text under the mark, in the
- * document as it is after them: not those from the Mind's document, a paste
- * or a drop. A normal IME composition already avoids the mark via `storedMarks`
- * and `compositionstart`, so this only catches a composition step that still
- * inherited it (e.g. replacing selected AI text without `compositionstart`).
+ * document as it is after them: not those from the Mind's document, a paste,
+ * a drop or an input method's composition.
  */
 function typedRanges(transactions: readonly Transaction[], type: MarkType): [number, number][] {
   const ranges: [number, number][] = [];
   transactions.forEach((tr, index) => {
     if (!tr.docChanged || tr.getMeta(ySyncPluginKey) || tr.getMeta("uiEvent")) return;
+    if (tr.getMeta("composition") !== undefined) return;
     tr.steps.forEach((step, at) => {
       if (!(step instanceof ReplaceStep)) return;
       const { content } = step.slice;

@@ -9,13 +9,7 @@
  *   accepted AI text.
  */
 import type { MarkType, Mark as ProseMirrorMark, Node as ProseMirrorNode } from "@tiptap/pm/model";
-import {
-  type EditorState,
-  Plugin,
-  PluginKey,
-  TextSelection,
-  type Transaction,
-} from "@tiptap/pm/state";
+import { type EditorState, Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import {
@@ -24,7 +18,6 @@ import {
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
   type ProposalAttribute,
-  WORD_CHANGE_ID,
 } from "../../../core/api";
 import { readProposalAttribute, readProposalRef } from "../../../shared/proposals";
 
@@ -99,30 +92,29 @@ function hasProposalMark(doc: ProseMirrorNode, types: readonly MarkType[]): bool
   return found;
 }
 
-const ownProposalMarksKey = new PluginKey("ownProposalMarks");
-
-function stripUserProposalInsertMarks(view: EditorView): void {
-  if (view.isDestroyed || view.composing) return;
-  const insertMark = view.state.schema.marks[PROPOSAL_INSERT_MARK];
-  const generated = view.state.schema.marks[GENERATED_MARK];
-  if (!insertMark || !generated) return;
-  let tr: Transaction | null = null;
-  view.state.doc.descendants((node, pos) => {
-    if (!node.isText || generated.isInSet(node.marks)) return true;
-    const mark = insertMark.isInSet(node.marks);
-    const ref = mark ? readProposalRef(mark.attrs) : null;
-    if (!mark || ref?.id.startsWith(WORD_CHANGE_ID)) return true;
-    tr ??= view.state.tr;
-    tr.removeMark(pos, pos + node.nodeSize, insertMark);
-    return true;
-  });
-  if (tr?.docChanged) view.dispatch(tr);
+/**
+ * Takes the Proposal marks off the words an input method just committed, found as `committed`
+ * right before the caret. Where something moved them first, they keep the marks: a Reject keeps
+ * words without the AI's mark (`resolveProposalText`), and words put among those a change removes
+ * leave that change out of date, so an Accept can't take them (#4392).
+ */
+function unmarkCommitted(view: EditorView, committed: string): void {
+  if (view.isDestroyed || view.composing || committed === "") return;
+  const { state } = view;
+  const to = state.selection.from;
+  const from = to - committed.length;
+  if (from < 0 || state.doc.textBetween(from, to) !== committed) return;
+  const types = proposalMarkTypes(state);
+  if (!types.some((type) => state.doc.rangeHasMark(from, to, type))) return;
+  const tr = state.tr;
+  for (const type of types) tr.removeMark(from, to, type);
+  view.dispatch(tr);
 }
 
-/** Keeps Proposal marks off User typing, pastes, and clean IME compositions without range tracking. */
+/** Keeps Proposal marks off what the User types, pastes or composes. */
 export function ownProposalMarksPlugin(): Plugin {
   return new Plugin({
-    key: ownProposalMarksKey,
+    key: new PluginKey("ownProposalMarks"),
     appendTransaction(transactions, before, state) {
       const ranges = insertedRanges(transactions);
       if (ranges.length === 0) return null;
@@ -144,27 +136,12 @@ export function ownProposalMarksPlugin(): Plugin {
     },
     props: {
       handleDOMEvents: {
-        compositionstart(view) {
-          const types = proposalMarkTypes(view.state);
-          if (types.length === 0) return false;
-          const selected = view.dom.ownerDocument.getSelection();
-          const { anchorNode, focusNode } = selected ?? {};
-          if (!selected || selected.isCollapsed || !anchorNode || !focusNode) return false;
-          if (!view.dom.contains(anchorNode) || !view.dom.contains(focusNode)) return false;
-          const selection = TextSelection.create(
-            view.state.doc,
-            view.posAtDOM(anchorNode, selected.anchorOffset),
-            view.posAtDOM(focusNode, selected.focusOffset),
-          );
-          if (!selection.empty && holdsAny(selection.$from.marksAcross(selection.$to), types)) {
-            view.dispatch(view.state.tr.setSelection(selection).deleteSelection());
-          }
-          return false;
-        },
-        compositionend(view) {
-          // Run after ProseMirror's compositionend microtask flushes the committed text (#4392).
+        compositionend(view, event) {
+          const committed = event.data ?? "";
+          // Unmarking mid-composition would redraw the text the input method writes into, so it
+          // waits for ProseMirror's compositionend microtask to flush the committed text (#4392).
           Promise.resolve().then(() =>
-            Promise.resolve().then(() => stripUserProposalInsertMarks(view)),
+            Promise.resolve().then(() => unmarkCommitted(view, committed)),
           );
           return false;
         },
