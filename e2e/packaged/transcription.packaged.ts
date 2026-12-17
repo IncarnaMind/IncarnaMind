@@ -35,9 +35,12 @@ const shortFirstWords = join(root, "tests/fixtures/speech/short-first-words-zh.w
 const closeVoices = join(root, "tests/fixtures/speech/close-voices.wav");
 /** Each of the handoff test's two waits before Stop: for the Transcript's first line, then the shared one. */
 const HANDOFF_WAIT_MS = 2 * 60_000;
-// macOS runners sometimes stall microphone capture for 1.2–1.4 s at recording start (#1741);
-// 2.2 s of extra silence on top of the fixture's 0.8 s keeps the stall out of Speaker 1's words.
-const LEAD_SILENCE_MS = 2200;
+/**
+ * The most a recording may go without sound after Record. The runners took up to 4.1 s on macOS
+ * and 3.0 s on Windows, over 48 recordings (#1741). The fake microphone's file starts as the
+ * capture opens, so a slower start loses none of its words: only this says it was slow.
+ */
+const START_LIMIT_MS = 5000;
 
 /**
  * The two close voices, the second starting as the first stops or, with `overlap`, 400 ms before,
@@ -47,15 +50,14 @@ const LEAD_SILENCE_MS = 2200;
  */
 async function oneHandoff(home: string, overlap: boolean): Promise<string> {
   const samplesPerMs = MEETING_SAMPLE_RATE / 1000;
-  const leadSilence = LEAD_SILENCE_MS * samplesPerMs;
   const handoff = 7170 * samplesPerMs;
   const shift = overlap ? 400 * samplesPerMs : 0;
   const samples = monoSamples(await readFile(closeVoices), closeVoices);
   const voices = samples.length - shift;
-  const mixed = new Float32Array(leadSilence + voices + 2 * HANDOFF_WAIT_MS * samplesPerMs);
-  mixed.set(samples.subarray(0, handoff), leadSilence);
+  const mixed = new Float32Array(voices + 2 * HANDOFF_WAIT_MS * samplesPerMs);
+  mixed.set(samples.subarray(0, handoff));
   for (const [at, sample] of samples.subarray(handoff).entries()) {
-    const offset = leadSilence + handoff - shift + at;
+    const offset = handoff - shift + at;
     mixed[offset] = (mixed[offset] ?? 0) + sample;
   }
   const file = join(home, overlap ? "overlapping-voices.wav" : "close-voices.wav");
@@ -103,6 +105,18 @@ async function besideOnceTranscribing(window: Page, sheet: Locator): Promise<Loc
   const beside = (await openMeetingSheet(window)).getByTestId("meeting-sheet-beside");
   await expect(beside).toBeEnabled();
   return beside;
+}
+
+/** The microphone was heard within `START_LIMIT_MS` of Record: the Meeting's own count of the sound lost. */
+async function expectStartedInTime(window: Page): Promise<void> {
+  const lost = await window.evaluate(async () => {
+    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const [meeting] = await core.listMeetings();
+    return (meeting?.health.events ?? []).filter((event) => event.kind === "audioLost");
+  });
+  const atStart = lost.filter((event) => event.atMs === 0);
+  const ms = atStart.reduce((total, event) => total + event.durationMs, 0);
+  expect(ms, JSON.stringify(lost)).toBeLessThan(START_LIMIT_MS);
 }
 
 async function savedWithSpeakers(window: Page): Promise<void> {
@@ -261,6 +275,7 @@ test("the packaged app transcribes a meeting from the microphone on this compute
   if (process.platform === "darwin") expect(await audioOutputsHeldBy(app)).toEqual([]);
 
   await stopMeeting(window);
+  await expectStartedInTime(window);
   await transcriptSaved(window, 5 * 60_000);
   // Finished, it is kept in the Library: its file is the data folder's own, and the chosen
   // Output location gets nothing (#763).
@@ -324,14 +339,7 @@ for (const { kind, overlap } of [
     await expect(turnOf(second).getByTestId("transcript-speaker")).toHaveText("Speaker 2");
     await expect(shared).toHaveCount(0);
     expect([await first.innerText(), await second.innerText()].join(" ")).toBe(wordsBefore);
-    // Catch a capture startup slower than the extra silence prepended above (#1741).
-    const lostEvents = await window.evaluate(async () => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const [meeting] = await core.listMeetings();
-      return (meeting?.health.events ?? []).filter((event) => event.kind === "audioLost");
-    });
-    const audioLostMs = lostEvents.reduce((total, event) => total + event.durationMs, 0);
-    expect(audioLostMs, JSON.stringify(lostEvents)).toBeLessThan(LEAD_SILENCE_MS);
+    await expectStartedInTime(window);
     await copyModelsOut(dataDir);
   });
 }
@@ -371,6 +379,7 @@ test("the packaged app keeps the short first word of each Chinese line", async (
     )
     .toBeGreaterThanOrEqual(durationMs);
   await stopMeeting(window);
+  await expectStartedInTime(window);
   await savedWithSpeakers(window);
 
   // A breath can put the first word in its own cue in the same speaker's paragraph (#2305).

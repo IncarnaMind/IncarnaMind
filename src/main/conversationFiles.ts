@@ -1,6 +1,5 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
-import type { Logger, OwnAiRunner } from "../core/adapters";
 import {
   type ConversationFilePathBinding,
   type ConversationFileSyncItem,
@@ -9,14 +8,12 @@ import {
   type ConversationFilesTarget,
   UnverifiedConversationFolderError,
 } from "../core/agents/conversationFilesAdapter";
+import { createFilesWork, EVERY_CONVERSATION } from "../core/agents/conversationFilesWork";
 import {
-  chooseLibraryDir,
   createSliceYielder,
   isConversationFilesEnabled,
   prepareSyncItems,
-  readManifestStatus,
   syncFilesSliced,
-  targetBindingsOf,
   verifySyncConversationDir,
 } from "./conversationFilesDirs";
 import {
@@ -24,7 +21,7 @@ import {
   evictConversationFiles,
   prepareSyncLibraryDir,
 } from "./conversationFilesEvict";
-import { ensureOwnerDir, pruneUnexpected } from "./conversationFilesIo";
+import { ensureOwnerDir, MANIFEST_FILE, pruneUnexpected } from "./conversationFilesIo";
 import { syncListings } from "./conversationFilesListings";
 import { createCopiesRemover } from "./conversationFilesNarrow";
 import { recordedMethods } from "./conversationFilesRecorded";
@@ -33,14 +30,16 @@ import {
   evictOneConversationKey,
   evictUnrecordedRootFolders,
   markConversationPendingClear,
+  markUnfinishedPendingClear,
 } from "./conversationFilesRootSweep";
-import { createConversationFilesState } from "./conversationFilesState";
+import { createConversationFilesState, removeLeftoverTemps } from "./conversationFilesState";
 import type { ConversationFilesStoreOptions } from "./conversationFilesStoreOptions";
 import {
   finalizeSyncManifest,
   keepStoppedWrite,
   removeStaleWrite,
 } from "./conversationFilesSyncDir";
+import { targetOfFolder } from "./conversationFilesTarget";
 import { canonicalFolderKey, createKeyedQueue } from "./conversationFilesVerify";
 
 export { isConversationFilesEnabled };
@@ -58,6 +57,8 @@ export function createConversationFilesStore(
   const knownFolders = new Map<string, string>();
   const enqueue = createKeyedQueue();
   const enqueueFolder = createKeyedQueue();
+  const work = createFilesWork();
+  let closed = false;
   const generations = new Map<string, number>();
   const state = createConversationFilesState(options.stateFile, options.log);
   const currentRoot = async (): Promise<string | null> =>
@@ -87,31 +88,20 @@ export function createConversationFilesStore(
     log: options.log,
   };
 
+  // Each step awaited may end after closing began: none goes on to the files then (#1741).
+  const resolveTarget = async (key: string): Promise<ConversationFilesTarget | null> => {
+    const folder = await resolveFolder(key);
+    if (!folder || closed) return null;
+    const root = await currentRoot();
+    return closed ? null : targetOfFolder(key, folder, root, state, () => closed);
+  };
+
   return {
     ...(options.bounds && { bounds: options.bounds }),
 
-    async resolveTarget(conversationKey: string): Promise<ConversationFilesTarget | null> {
-      const folder = await resolveFolder(conversationKey);
-      if (!folder) return null;
-      const root = await currentRoot();
-      const verified = await verifySyncConversationDir(folder, root);
-      const recorded = await state.get(conversationKey);
-      const recordedMatches = recorded !== null && recorded.folder === folder;
-      const read = await readManifestStatus(folder, recorded);
-      if (!recordedMatches && read.kind === "error") throw read.error;
-      const libraryDir =
-        read.kind === "ok"
-          ? read.manifest.libraryDir
-          : recordedMatches
-            ? recorded.libraryDir
-            : await chooseLibraryDir(folder, null);
-      const realConversationDir = verified ?? (await realpath(folder).catch(() => folder));
-      return {
-        libraryDir,
-        conversationDir: folder,
-        realConversationDir,
-        ...(read.kind === "ok" && targetBindingsOf(read.manifest)),
-      };
+    resolveTarget(conversationKey: string): Promise<ConversationFilesTarget | null> {
+      if (closed) return Promise.resolve(null);
+      return work.track(resolveTarget(conversationKey));
     },
 
     sync(
@@ -123,11 +113,12 @@ export function createConversationFilesStore(
       bindings?: Readonly<Record<string, ConversationFilePathBinding>>,
       write?: { readonly stopped?: () => boolean },
     ) {
+      if (closed) return Promise.resolve(undefined);
       knownKeys.add(conversationKey);
       const genAtCall = generations.get(conversationKey) ?? 0;
       const usedAt = nowMs ?? Date.now();
-      return enqueue(conversationKey, async () => {
-        const isStale = () => (generations.get(conversationKey) ?? 0) !== genAtCall;
+      const laidOut = enqueue(conversationKey, async () => {
+        const isStale = () => closed || (generations.get(conversationKey) ?? 0) !== genAtCall;
         const stopped = () => write?.stopped?.() === true;
         const halted = () => isStale() || stopped();
         if (isStale()) return;
@@ -140,6 +131,7 @@ export function createConversationFilesStore(
           const existingReal = await verifySyncConversationDir(folder, root);
           const ensured = new Set<string>();
           await ensureOwnerDir(folder, ensured);
+          await removeLeftoverTemps(join(folder, MANIFEST_FILE), options.log);
           const realFolder = existingReal ?? (await realpath(folder));
           const maybeYield = createSliceYielder();
 
@@ -170,6 +162,7 @@ export function createConversationFilesStore(
             conversationKey,
             state,
             isStale,
+            closed: () => closed,
             loggedUnverifiedFolders,
             logAmbiguousOrphans: options.logAmbiguousOrphans,
             log: options.log,
@@ -237,6 +230,7 @@ export function createConversationFilesStore(
           return { libraryDir };
         });
       });
+      return work.track(laidOut, conversationKey);
     },
 
     remove: createCopiesRemover({
@@ -246,16 +240,17 @@ export function createConversationFilesStore(
       resolveFolder,
       currentRoot,
       state,
+      work,
     }),
 
     markPendingClear(conversationKey: string) {
       bump(conversationKey);
-      return markConversationPendingClear(clearDeps, conversationKey);
+      return work.track(markConversationPendingClear(clearDeps, conversationKey), conversationKey);
     },
 
     clear(conversationKey: string) {
       bump(conversationKey);
-      return enqueue(conversationKey, async () => {
+      const cleared = enqueue(conversationKey, async () => {
         let skippedFolder: string | undefined;
         const outcome = await clearOneConversationFolder(clearDeps, conversationKey, {
           onSkippedFolder: (folderPath) => {
@@ -268,15 +263,22 @@ export function createConversationFilesStore(
             : new Error("Mirrored Library folder could not be verified or cleared.");
         }
       });
+      return work.track(cleared, conversationKey);
     },
 
-    clearAll: () => clearAllConversationFolders(clearDeps, bump, enqueue),
+    clearAll() {
+      const cleared = clearAllConversationFolders(clearDeps, bump, enqueue);
+      return work.track(cleared, EVERY_CONVERSATION);
+    },
 
-    ...recordedMethods(state, enqueue, currentRoot, clearDeps),
+    ...recordedMethods(state, enqueue, currentRoot, clearDeps, { work, closed: () => closed }),
 
     evict(evictOptions: ConversationFilesEvictOptions): Promise<number> {
+      if (closed) return Promise.resolve(0);
       const evictDeps = { ...clearDeps, bump };
-      return evictConversationFiles(
+      // Once closed, every conversation counts as in use, so a sweep running takes nothing more away.
+      const protectedOrClosed = (key: string) => closed || evictOptions.isProtected?.(key) === true;
+      const evicted = evictConversationFiles(
         {
           state,
           evictKey: (key, expectedLastUsedAt, isProtected, logAmbiguousOrphans) =>
@@ -294,34 +296,19 @@ export function createConversationFilesStore(
           loggedUnverifiedFolders,
           log: options.log,
         },
-        evictOptions,
+        { ...evictOptions, isProtected: protectedOrClosed },
       );
+      return work.track(evicted);
     },
-  };
-}
 
-/**
- * Builds the `conversationFiles` and `conversationFilesStore` CoreAdapters fields (#4392):
- * always wires `conversationFilesStore` so files laid out under a switch-on launch are still
- * removed in a switch-off launch, while setting `conversationFiles: true` only when enabled.
- */
-export function createHostConversationFilesAdapters(
-  ownAi: OwnAiRunner | undefined,
-  conversationsRoot: () => string | null,
-  stateFile?: string,
-  argv: readonly string[] = process.argv,
-  env: Readonly<Record<string, string | undefined>> = process.env,
-  log?: Logger,
-): { conversationFiles?: true; conversationFilesStore: ConversationFilesAdapter } {
-  const enabled = isConversationFilesEnabled(argv, env);
-  return {
-    ...(enabled && { conversationFiles: true }),
-    conversationFilesStore: createConversationFilesStore({
-      folderOf: (key) => ownAi?.folder?.(key) ?? null,
-      conversationsRoot,
-      logAmbiguousOrphans: enabled,
-      ...(stateFile && { stateFile }),
-      ...(log && { log }),
-    }),
+    close: () => {
+      closed = true;
+    },
+    settled: () => work.settled(),
+    markUnfinished: (alsoUnfinished) =>
+      markUnfinishedPendingClear(
+        clearDeps,
+        new Set([...work.unfinished(), ...(alsoUnfinished ?? [])]),
+      ),
   };
 }

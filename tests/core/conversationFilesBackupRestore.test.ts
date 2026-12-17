@@ -37,11 +37,9 @@ import {
   CONVERSATION_LIBRARY_FALLBACK_DIR,
 } from "../../src/core/agents/conversationFilesFormat";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
-import {
-  createConversationFilesStore,
-  createHostConversationFilesAdapters,
-} from "../../src/main/conversationFiles";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { MAX_UNSAFE_RECORD_SKIPS } from "../../src/main/conversationFilesEvict";
+import { createHostConversationFilesAdapters } from "../../src/main/conversationFilesHost";
 import {
   MANIFEST_FILE,
   type ManifestData,

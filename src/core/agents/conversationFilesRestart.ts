@@ -8,12 +8,13 @@ import type { ConversationFilesAdapter } from "./conversationFilesAdapter";
  * so nothing can use them and no clear by Note or program would find them. Each is decided in its
  * own lane when its turn comes, so one typed into or sent since start keeps its files.
  */
-export async function removeTypedOnlyAtStart(deps: {
-  readonly store: ConversationFilesAdapter;
-  readonly db: Database;
-  clearUnclaimed(ids: readonly string[], hasRow: (id: string) => boolean): Promise<void>;
-  readonly log?: Logger;
-}): Promise<void> {
+export async function removeTypedOnlyAtStart(
+  store: ConversationFilesAdapter,
+  db: Database,
+  sync: { clearUnclaimed(ids: readonly string[], hasRow: (id: string) => boolean): Promise<void> },
+  log: Logger | undefined,
+): Promise<void> {
+  const deps = { store, db, clearUnclaimed: sync.clearUnclaimed, log };
   try {
     const recorded = (await deps.store.recorded?.()) ?? [];
     if (recorded.length === 0) return;

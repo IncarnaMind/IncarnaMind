@@ -10,7 +10,7 @@ import {
   CONVERSATION_LIBRARY_DIR,
 } from "../../src/core/agents/conversationFilesFormat";
 import { type AgentActivity, ALL_SHARED_ID, type NoteTurnEvent } from "../../src/core/api";
-import { createHostConversationFilesAdapters } from "../../src/main/conversationFiles";
+import { createHostConversationFilesAdapters } from "../../src/main/conversationFilesHost";
 import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
 import { CODEX_THREADS, RUNNING } from "../../src/main/conversationsFolder";
 import { createOwnAi } from "../../src/main/ownAi";

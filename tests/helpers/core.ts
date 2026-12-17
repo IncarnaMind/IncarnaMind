@@ -269,7 +269,11 @@ export function startCore(dataDir: string, overrides: TestAdapters = {}): Core {
       ...overrides.linkedFolders,
     },
   });
-  onTestFinished(() => core.close());
+  // As the app quits: what is still removing or writing conversation files finishes first (#1741).
+  onTestFinished(async () => {
+    await core.closingFiles();
+    core.close();
+  });
   return core;
 }
 

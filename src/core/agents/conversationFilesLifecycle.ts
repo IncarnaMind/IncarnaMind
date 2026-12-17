@@ -6,6 +6,7 @@ import {
   unverifiedFolderPathsOf,
 } from "./conversationFilesAdapter";
 import { clearPairingFilesWithRetry } from "./conversationFilesCleanup";
+import type { FilesWork } from "./conversationFilesWork";
 
 export interface CoreConversationFilesSweepOptions {
   readonly store?: ConversationFilesAdapter;
@@ -18,6 +19,8 @@ export interface CoreConversationFilesSweepOptions {
   readonly logAmbiguousOrphans?: boolean;
   readonly includeFolderPaths?: boolean;
   readonly onClearLeftBehind?: (folderPaths: readonly string[]) => void;
+  /** Where each removal is tracked from its start, so a quit waits for all of it (#1741). */
+  readonly work?: FilesWork;
 }
 
 /**
@@ -47,6 +50,8 @@ export function createCoreConversationFilesLifecycle(
   const pendingRevokeClear = new Set<string>();
   const loggedRevokeSweepFailed = new Set<string>();
   const store = sweepOptions?.store;
+  const track = <T>(started: Promise<T>): Promise<T> =>
+    sweepOptions?.work ? sweepOptions.work.track(started) : started;
   const clearOnDataFlows = sweepOptions?.clearOnDataFlows ?? enabled;
 
   const recordFailedWithPaths = (pairingIds: readonly string[], error: unknown): void => {
@@ -127,8 +132,8 @@ export function createCoreConversationFilesLifecycle(
           inFlight = null;
         }
       })();
-      inFlight = run;
-      return run;
+      inFlight = track(run);
+      return inFlight;
     };
     runSweepNow = async () => {
       if (inFlight) await inFlight;
@@ -142,7 +147,53 @@ export function createCoreConversationFilesLifecycle(
     lifetime.addEventListener("abort", () => clearInterval(timer), { once: true });
   }
 
-  /** Clears mirrored files after cloud Answers stop; reports via Activity without rejecting (#4392). */
+  const revokePairing = async (
+    flowId: unknown,
+    serviceId: unknown,
+    runDataFlowsChanged: () => Promise<void>,
+  ): Promise<void> => {
+    if (
+      !enabled ||
+      flowId !== "hosted-agents" ||
+      typeof serviceId !== "string" ||
+      !serviceId.startsWith("agent:")
+    ) {
+      await runDataFlowsChanged();
+      return;
+    }
+    const pairingId = serviceId.slice("agent:".length);
+    // Taken before the revoke stops its requests, so the conversation in use is cleared first.
+    const inUse = new Set(ownAiConversations.activeConversationIds());
+    revoking.add(pairingId);
+    try {
+      try {
+        await ownAiConversations.markPairingConversationFilesPendingClear?.(pairingId);
+      } catch (error) {
+        log?.warn("agents.conversationFiles.markPendingClearFailed", {
+          error: error instanceof Error ? error.name : "unknown",
+        });
+      }
+      await runDataFlowsChanged();
+    } finally {
+      void track(
+        clearPairingFilesWithRetry(
+          () => ownAiConversations.clearPairingConversationFiles(pairingId, inUse),
+          (error) => {
+            pendingRevokeClear.add(pairingId);
+            recordFailedWithPaths([pairingId], error);
+          },
+          log,
+          () => {
+            pendingRevokeClear.delete(pairingId);
+            loggedRevokeSweepFailed.delete(pairingId);
+          },
+        ).finally(() => {
+          revoking.delete(pairingId);
+        }),
+      );
+    }
+  };
+
   const onLocalMode = async (localOnly: boolean, toggled: boolean): Promise<void> => {
     if (!enabled) return;
     if (!localOnly) {
@@ -166,11 +217,12 @@ export function createCoreConversationFilesLifecycle(
     startupSweep,
     sweepNow: runSweepNow,
     clearMind: enabled
-      ? (mindId: string): Promise<void> => ownAiConversations.clearMindsConversationFiles([mindId])
+      ? (mindId: string): Promise<void> =>
+          track(ownAiConversations.clearMindsConversationFiles([mindId]))
       : undefined,
     clearMinds: enabled
       ? (mindIds: readonly string[]): Promise<void> =>
-          ownAiConversations.clearMindsConversationFiles(mindIds)
+          track(ownAiConversations.clearMindsConversationFiles(mindIds))
       : undefined,
     onDataFlowsChanged(): void {
       for (const pairingId of ownAiConversations.pairingsWithConversations()) {
@@ -178,56 +230,23 @@ export function createCoreConversationFilesLifecycle(
           pendingRevokeClear.delete(pairingId);
           continue;
         }
-        void ownAiConversations.stopPairing(pairingId, {
-          skipFilesClear: !clearOnDataFlows || revoking.has(pairingId),
-        });
+        void track(
+          ownAiConversations.stopPairing(pairingId, {
+            skipFilesClear: !clearOnDataFlows || revoking.has(pairingId),
+          }),
+        );
       }
     },
-    async withRevokePairing(
+    withRevokePairing(
       flowId: unknown,
       serviceId: unknown,
       runDataFlowsChanged: () => Promise<void>,
     ): Promise<void> {
-      if (
-        !enabled ||
-        flowId !== "hosted-agents" ||
-        typeof serviceId !== "string" ||
-        !serviceId.startsWith("agent:")
-      ) {
-        await runDataFlowsChanged();
-        return;
-      }
-      const pairingId = serviceId.slice("agent:".length);
-      // Taken before the revoke stops its requests, so the conversation in use is cleared first.
-      const inUse = new Set(ownAiConversations.activeConversationIds());
-      revoking.add(pairingId);
-      try {
-        try {
-          await ownAiConversations.markPairingConversationFilesPendingClear?.(pairingId);
-        } catch (error) {
-          log?.warn("agents.conversationFiles.markPendingClearFailed", {
-            error: error instanceof Error ? error.name : "unknown",
-          });
-        }
-        await runDataFlowsChanged();
-      } finally {
-        void clearPairingFilesWithRetry(
-          () => ownAiConversations.clearPairingConversationFiles(pairingId, inUse),
-          (error) => {
-            pendingRevokeClear.add(pairingId);
-            recordFailedWithPaths([pairingId], error);
-          },
-          log,
-          () => {
-            pendingRevokeClear.delete(pairingId);
-            loggedRevokeSweepFailed.delete(pairingId);
-          },
-        ).finally(() => {
-          revoking.delete(pairingId);
-        });
-      }
+      return track(revokePairing(flowId, serviceId, runDataFlowsChanged));
     },
-    onLocalMode,
+    /** Clears mirrored files after cloud Answers stop; reports via Activity without rejecting (#4392). */
+    onLocalMode: (localOnly: boolean, toggled: boolean): Promise<void> =>
+      track(onLocalMode(localOnly, toggled)),
     /**
      * A start in Local mode owes the clear a quit, a crash or a power cut may have cut short: no
      * copy stays on disk while Local mode is on (#4392). It runs in the background, in the lanes.
@@ -235,7 +254,7 @@ export function createCoreConversationFilesLifecycle(
     resumeLocalMode(localOnly: boolean): void {
       if (!enabled || !localOnly) return;
       localClearPending = true;
-      void onLocalMode(true, false);
+      void track(onLocalMode(true, false));
     },
   };
 }
@@ -263,6 +282,7 @@ export function wireCoreConversationFilesLifecycle<
   readonly onClearLeftBehind?: (folderPaths: readonly string[]) => void;
   readonly lifetime: AbortSignal;
   readonly log?: Logger;
+  readonly work?: FilesWork;
 }) {
   return createCoreConversationFilesLifecycle(
     deps.enabled,
@@ -279,6 +299,7 @@ export function wireCoreConversationFilesLifecycle<
       logAmbiguousOrphans: deps.conversationFiles !== undefined,
       includeFolderPaths: deps.conversationFiles !== undefined,
       onClearLeftBehind: deps.conversationFiles !== undefined ? deps.onClearLeftBehind : undefined,
+      work: deps.work,
       isPairingConsented: (id) => {
         const pairing = deps.agents.settings().pairings.find((each) => each.id === id);
         return Boolean(pairing && deps.consent.allows("hosted-agents", deps.serviceOf(pairing)));

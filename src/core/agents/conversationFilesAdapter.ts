@@ -127,6 +127,18 @@ export interface ConversationFilesAdapter {
   onDisk?(): Promise<readonly ConversationOnDisk[]>;
   /** Clears the copies in `folderName`, a folder a move kept beside the conversation's own. */
   clearMoved?(conversationKey: string, folderName: string): Promise<void>;
+  /**
+   * Starts no new layout or sweep: one running stops at its next write. Removals go on, asked for
+   * before or after (#1741).
+   */
+  close?(): void;
+  /** Settles once what the store runs, and what it starts meanwhile, is done; null when nothing runs. */
+  settled?(): Promise<void> | null;
+  /**
+   * Marks each conversation whose layout or removal still runs to be removed at the next start,
+   * with those the core's own unfinished removals name (`EVERY_CONVERSATION` for all).
+   */
+  markUnfinished?(alsoUnfinished?: ReadonlySet<string>): Promise<void>;
 }
 
 /** A conversation that may have copies on disk, and the folders a move kept beside its own. */

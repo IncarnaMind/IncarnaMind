@@ -1,6 +1,6 @@
 import type { UnitText } from "../../shared/units";
 import type { Logger } from "../adapters";
-import type { SearchScope } from "../api";
+import type { SearchScope, TranscriptSpeakers } from "../api";
 import type { ConversationFilesAdapter } from "./conversationFilesAdapter";
 import { syncItemsOf } from "./conversationFilesAssemble";
 import type { createKeptBindings } from "./conversationFilesBindingsKept";
@@ -23,9 +23,12 @@ import type { ConversationFilesRegistry } from "./conversationFilesRegistry";
 export interface ConversationFilesSyncDeps extends ConversationFilesGatherDeps {
   readonly store: ConversationFilesAdapter;
   readUnits(documentId: string): readonly UnitText[];
+  speakersOf?(documentId: string): TranscriptSpeakers | null;
   readFallbackPassages?(documentId: string): readonly { page?: number | null; text: string }[];
   nowMs?(): number;
   afterLayout?(conversationId: string): Promise<void>;
+  /** Aborted once the files start closing: a layout under way stops at its next step (#1741). */
+  closing?: AbortSignal;
   /** Conversations with a request running now. */
   activeConversationIds?(): ReadonlySet<string>;
   log?: Logger;
@@ -111,10 +114,13 @@ export function createConversationLayOut(
     registry.own(conversationId, { mindId, pairingId });
     inFlight.add(conversationId);
     const run = registry.startRun(conversationId, { mindId, pairingId });
-    const abandoned = () => isStale() || request.superseded() || run.stopped;
+    const closing = () => deps.closing?.aborted === true;
+    const abandoned = () => isStale() || request.superseded() || run.stopped || closing();
     /** What a layout that stops here reports: stopped by a removal, or not wanted any more. */
     const ended = () =>
-      run.stopped && !isStale() && !request.superseded() && !refused() ? LAYOUT_STOPPED : null;
+      run.stopped && !isStale() && !request.superseded() && !refused() && !closing()
+        ? LAYOUT_STOPPED
+        : null;
     try {
       const target = await deps.store.resolveTarget?.(conversationId);
       if (abandoned()) return ended();
@@ -134,7 +140,7 @@ export function createConversationLayOut(
         abandoned,
       );
       if (!inputs) return ended();
-      const { reach, folders, documents, unreadyDocuments, notes, noteTexts } = inputs;
+      const { reach, folders, documents, unreadyDocuments, notes, noteTexts, liveTexts } = inputs;
       run.documentIds = new Set([...documents, ...unreadyDocuments].map((each) => each.id));
       run.mindIds = new Set(notes.map((each) => each.id));
       if (run.recheck?.(run)) run.stopped = true;
@@ -183,6 +189,7 @@ export function createConversationLayOut(
           nothingShared: reach.nothingShared,
           scopeNotice: reach.scopeNotice,
           ownTranscriptId: reach.ownTranscriptId,
+          pendingOwnTranscript: inputs.pendingOwnTranscript,
           previousBindings,
           ...(reservedPaths && { reservedPaths }),
         });
@@ -191,7 +198,8 @@ export function createConversationLayOut(
         const nextBindings = bindings.next(plan.entries);
         const items = syncItemsOf(plan, (entry) =>
           entry.kind === "document"
-            ? documentTextOf(deps, entry.documentId, entry.notRead)
+            ? (liveTexts.get(entry.documentId) ??
+              documentTextOf(deps, entry.documentId, entry.notRead))
             : (noteTexts.get(entry.mindId) ?? ""),
         );
         const synced = await deps.store.sync(
@@ -206,6 +214,8 @@ export function createConversationLayOut(
         if (synced === undefined) {
           // Stopped, the copies last published stay with their plan, for the removal to narrow.
           if (run.stopped && !isStale()) return ended();
+          // A closing store writes nothing and says so with no result: no folder to hand on (#1741).
+          if (closing()) return null;
           plans.delete(conversationId);
           return null;
         }

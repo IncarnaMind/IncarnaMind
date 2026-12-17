@@ -1,8 +1,9 @@
 /**
  * A write a removal stops (#4392) ends at its next step, publishes no index, and keeps what it
- * wrote listed, so the layout that runs again after the removal writes only the rest.
+ * wrote listed, so the layout that runs again after the removal writes only the rest. Once the
+ * files start closing it writes nothing more, and what it wrote stays for the next layout (#1741).
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ConversationFileSyncItem } from "../../src/core/agents/conversationFilesAdapter";
 import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
 
 const made: string[] = [];
 
@@ -67,5 +69,42 @@ describe("a write a removal stops (#4392)", () => {
     expect(await readFile(join(folder, CONVERSATION_INDEX_REL), "utf8")).toBe("index");
     const last = join(folder, "library", "Alpha", `Report-${COUNT - 1}.txt`);
     expect(await readFile(last, "utf8")).toBe(`Report ${COUNT - 1} qx${COUNT - 1}q`);
+  });
+
+  it("stopped as the files start closing, records nothing more and leaves what it wrote", async () => {
+    const root = await mkdtemp(join(tmpdir(), "incarnamind-stopped-write-"));
+    made.push(root);
+    const folder = join(root, "conversation");
+    await mkdir(folder);
+    const stateFile = join(root, "state.json");
+    const store = createConversationFilesStore({
+      folderOf: () => folder,
+      conversationsRoot: () => root,
+      stateFile,
+    });
+
+    const manifest = join(folder, MANIFEST_FILE);
+    const records = () =>
+      [manifest, stateFile].map((path) => (existsSync(path) ? readFileSync(path, "utf8") : null));
+    let atClose: (string | null)[] | null = null;
+    const reads = { count: 0 };
+    const stopped = () => {
+      if (reads.count < 16) return false;
+      if (!atClose) {
+        store.close?.();
+        atClose = records();
+      }
+      return true;
+    };
+    const synced = await store.sync("c1", copies(reads), "index", undefined, undefined, undefined, {
+      stopped,
+    });
+    await store.settled?.();
+
+    expect(synced).toBeUndefined();
+    expect(atClose).not.toBeNull();
+    expect(records(), "the manifest and the record as they were at the close").toEqual(atClose);
+    expect(existsSync(join(folder, CONVERSATION_INDEX_REL))).toBe(false);
+    expect((await readdir(join(folder, "library", "Alpha"))).length).toBeGreaterThan(0);
   });
 });

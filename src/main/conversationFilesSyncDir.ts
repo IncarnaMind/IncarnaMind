@@ -266,6 +266,7 @@ export interface StaleWrite {
   readonly conversationKey: string;
   readonly state: ConversationFilesState;
   readonly isStale: () => boolean;
+  readonly closed: () => boolean;
   readonly loggedUnverifiedFolders: Set<string>;
   readonly logAmbiguousOrphans?: boolean;
   readonly log?: Logger;
@@ -275,6 +276,8 @@ export interface StaleWrite {
 export async function removeStaleWrite(write: StaleWrite): Promise<boolean> {
   const { folder, root, conversationKey, state } = write;
   if (!write.isStale()) return false;
+  // Closing: what it has written stays, and the conversation's next layout finishes it (#1741).
+  if (write.closed()) return true;
   const existing = await state.get(conversationKey).catch(() => null);
   if (!(await canSafelyClearDir(folder, root, folder))) return true;
   if (!existing?.pendingClear) await state.delete(conversationKey);

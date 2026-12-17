@@ -1,16 +1,25 @@
 import { isListedMind } from "../../shared/listedMinds";
 import { targetHash } from "../../shared/proposals";
 import type { UnitText } from "../../shared/units";
-import type { DocumentFileStatus, DocumentKind, DocumentStatus, Mind, SearchScope } from "../api";
+import type {
+  DocumentFileStatus,
+  DocumentKind,
+  DocumentStatus,
+  Mind,
+  SearchScope,
+  TranscriptSpeakers,
+} from "../api";
 import type { Database } from "../storage";
 import type { ConversationScopeNotice } from "./conversationFilesFormat";
 import { collectSyncDocuments } from "./conversationFilesLayout";
+import type { LiveMeetingTranscript, MeetingTranscriptMeta } from "./conversationFilesMeeting";
 import {
   type ConversationFileDocMeta,
   type ConversationFileFolderMeta,
   type ConversationFileNoteMeta,
   type ConversationFileUnreadyMeta,
   formatDocumentUnitsText,
+  type PendingLiveOwnTranscript,
 } from "./conversationFilesPlan";
 
 export interface ConversationReachSnapshot {
@@ -20,6 +29,8 @@ export interface ConversationReachSnapshot {
   readonly notSharedCount: number;
   readonly scopeNotice?: ConversationScopeNotice | null;
   readonly ownTranscriptId?: string | null;
+  /** True when the pairing reaches the conversation's own Note (`filedReach`) (#4392). */
+  readonly ownNoteReachable?: boolean;
 }
 
 export interface ConversationFileSourceDoc {
@@ -27,6 +38,7 @@ export interface ConversationFileSourceDoc {
   readonly name: string;
   readonly kind: DocumentKind;
   readonly folderId: string | null;
+  readonly meeting?: MeetingTranscriptMeta;
   readonly contentHash: string;
   readonly updatedAt: string;
   readonly status: DocumentStatus;
@@ -45,9 +57,14 @@ export interface ConversationFilesGatherDeps {
   folders(): readonly ConversationFileFolderMeta[];
   folderByDocument?(): ReadonlyMap<string, string>;
   documents(): readonly ConversationFileSourceDoc[];
+  liveTranscripts?(): readonly LiveMeetingTranscript[];
   minds(): readonly Mind[];
   readNoteText(mindId: string, inScopeDocumentIds: ReadonlySet<string>): string;
 }
+
+export const readTagName = (db: Database, id: string): string | null =>
+  db.get<{ name: string }>("SELECT name FROM tags WHERE id = ? AND deleted_at IS NULL", [id])
+    ?.name ?? null;
 
 export function readFolderByDocument(db: Database): ReadonlyMap<string, string> {
   const rows = db.all<{ document_id: string; group_id: string }>(
@@ -58,6 +75,19 @@ export function readFolderByDocument(db: Database): ReadonlyMap<string, string> 
   );
   const out = new Map<string, string>();
   for (const row of rows) out.set(row.document_id, row.group_id);
+  const meetingRows = db.all<{ document_id: string; group_id: string }>(
+    `SELECT d.id AS document_id, n.folder_id AS group_id
+       FROM documents d
+       JOIN minds n ON n.id = d.meeting_mind_id
+       JOIN library_groups g ON g.id = n.folder_id
+      WHERE d.deleted_at IS NULL
+        AND d.meeting_mind_id IS NOT NULL
+        AND n.deleted_at IS NULL
+        AND g.deleted_at IS NULL`,
+  );
+  for (const row of meetingRows) {
+    if (!out.has(row.document_id)) out.set(row.document_id, row.group_id);
+  }
   return out;
 }
 
@@ -81,16 +111,36 @@ export function readConversationSourceDocs(
         folder_id: string | null;
         updated_at: string;
         failure_reason: string | null;
-      }>("SELECT id, folder_id, updated_at, failure_reason FROM documents WHERE deleted_at IS NULL")
+        meeting_mind_id: string | null;
+        meeting_title: string | null;
+        meeting_kind: string | null;
+      }>(
+        `SELECT d.id, d.folder_id, d.updated_at, d.failure_reason, d.meeting_mind_id,
+                COALESCE(NULLIF(n.title, ''), n.auto_title, '') AS meeting_title,
+                m.kind AS meeting_kind
+           FROM documents d
+           LEFT JOIN minds n ON n.id = d.meeting_mind_id AND n.deleted_at IS NULL
+           LEFT JOIN meetings m ON m.transcript_document_id = d.id AND m.mind_id = d.meeting_mind_id
+             AND m.deleted_at IS NULL
+          WHERE d.deleted_at IS NULL`,
+      )
       .map((row) => [row.id, row]),
   );
   return rows.map((row) => {
     const meta = metaById.get(row.id);
+    const meeting: MeetingTranscriptMeta | undefined =
+      meta && meta.meeting_mind_id !== null
+        ? {
+            title: (meta.meeting_title ?? "").trim(),
+            kind: meta.meeting_kind === "memo" ? "memo" : "meeting",
+          }
+        : undefined;
     return {
       id: row.id,
       name: row.name,
       kind: row.kind,
       folderId: meta?.folder_id ?? null,
+      ...(meeting && { meeting }),
       contentHash: row.contentHash,
       updatedAt: meta?.updated_at ?? "",
       status: row.status,
@@ -109,6 +159,41 @@ export interface ConversationFilesInputs {
   readonly unreadyDocuments: ConversationFileUnreadyMeta[];
   readonly notes: ConversationFileNoteMeta[];
   readonly noteTexts: ReadonlyMap<string, string>;
+  /** A recording Meeting's confirmed lines, by its Transcript, as they stand now (#4392). */
+  readonly liveTexts: ReadonlyMap<string, string>;
+  readonly pendingOwnTranscript: PendingLiveOwnTranscript | null;
+}
+
+/** The recording Meetings' Transcripts as their files hold them now, and this Note's own when it has none yet. */
+function liveOf(
+  liveTranscripts: readonly LiveMeetingTranscript[],
+  reach: ConversationReachSnapshot,
+  mindId: string,
+) {
+  const liveByDocId = new Map<string, LiveMeetingTranscript>();
+  const liveTexts = new Map<string, string>();
+  let pendingOwnTranscript: PendingLiveOwnTranscript | null = null;
+  for (const live of liveTranscripts) {
+    if (live.documentId !== null) {
+      liveByDocId.set(live.documentId, live);
+      if (live.text !== "") liveTexts.set(live.documentId, live.text);
+    } else if (
+      live.mindId === mindId &&
+      live.live !== null &&
+      !reach.nothingShared &&
+      reach.ownNoteReachable === true &&
+      !reach.ownTranscriptId
+    ) {
+      pendingOwnTranscript = {
+        name: live.name,
+        kind: "transcript",
+        folderId: live.folderId,
+        meeting: live.meeting,
+        live: live.live,
+      };
+    }
+  }
+  return { liveByDocId, liveTexts, pendingOwnTranscript };
 }
 
 /** Reads a layout's inputs in slices; null once `abandoned` says the layout is no longer wanted. */
@@ -129,6 +214,11 @@ export async function gatherConversationFiles(
   await maybeYield();
   if (abandoned()) return null;
   const allDocs = deps.documents();
+  const { liveByDocId, liveTexts, pendingOwnTranscript } = liveOf(
+    deps.liveTranscripts?.() ?? [],
+    reach,
+    mindId,
+  );
   await maybeYield();
   if (abandoned()) return null;
 
@@ -136,6 +226,7 @@ export async function gatherConversationFiles(
     allDocs,
     documentIds: reach.documentIds,
     folderMap,
+    liveByDocId,
     maybeYield,
     abandoned,
   });
@@ -164,12 +255,22 @@ export async function gatherConversationFiles(
       size: 0,
     });
   }
-  return { reach, folders, documents, unreadyDocuments, notes, noteTexts };
+  return {
+    reach,
+    folders,
+    documents,
+    unreadyDocuments,
+    notes,
+    noteTexts,
+    liveTexts,
+    pendingOwnTranscript,
+  };
 }
 
 /**
  * The inputs as one string: equal strings plan the same files with the same contents, so a layout
- * made while the User typed still holds at Send when this hasn't changed (#4392).
+ * made while the User typed still holds at Send when this hasn't changed (#4392). A recording
+ * Meeting's lines confirmed since count as a change.
  */
 export function conversationFilesInputsKey(
   inputs: ConversationFilesInputs,
@@ -182,10 +283,13 @@ export function conversationFilesInputsKey(
     reach.notSharedCount,
     reach.scopeNotice ?? null,
     reach.ownTranscriptId ?? null,
+    reach.ownNoteReachable ?? null,
     inputs.folders,
     inputs.documents,
     inputs.unreadyDocuments,
     inputs.notes,
+    [...inputs.liveTexts].map(([id, text]) => [id, targetHash(text)]),
+    inputs.pendingOwnTranscript,
   ]);
 }
 
@@ -193,6 +297,7 @@ export function conversationFilesInputsKey(
 export function documentTextOf(
   source: {
     readUnits(documentId: string): readonly UnitText[];
+    speakersOf?(documentId: string): TranscriptSpeakers | null;
     readFallbackPassages?(documentId: string): readonly { page?: number | null; text: string }[];
   },
   documentId: string,
@@ -201,7 +306,7 @@ export function documentTextOf(
   const units = source.readUnits(documentId);
   const text =
     units.length > 0
-      ? formatDocumentUnitsText(units)
+      ? formatDocumentUnitsText(units, source.speakersOf?.(documentId))
       : (source.readFallbackPassages?.(documentId) ?? [])
           .map((each) =>
             each.page !== null && each.page !== undefined

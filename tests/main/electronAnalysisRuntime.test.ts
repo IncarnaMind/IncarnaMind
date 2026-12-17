@@ -1425,6 +1425,7 @@ describe("createElectronAnalysisRuntime bounded wait on slow job start (#4213)",
     for (let i = 0; i < 6; i += 1) {
       const req = c1.sent[i]?.payload as AnalysisRequest;
       expect(req).toBeDefined();
+      expect(JSON.parse(req.job)).toMatchObject({ code: makeJob(i + 1).code });
       mockElectron.emitStarted(c1, req.id);
       await vi.advanceTimersByTimeAsync(50_000);
       mockElectron.emitDone(c1, { id: req.id, result: DONE_JSON });
@@ -1462,6 +1463,7 @@ describe("createElectronAnalysisRuntime bounded wait on slow job start (#4213)",
     // Jobs 1 and 2 run on win2; job 2's wipe hangs for 45 s and destroys win2.
     for (let i = 0; i < 2; i += 1) {
       const req = c2.sent[i]?.payload as AnalysisRequest;
+      expect(JSON.parse(req.job)).toMatchObject({ code: makeJob(i + 11).code });
       mockElectron.emitStarted(c2, req.id);
       await vi.advanceTimersByTimeAsync(1_000);
       mockElectron.emitDone(c2, { id: req.id, result: DONE_JSON });
@@ -1478,6 +1480,7 @@ describe("createElectronAnalysisRuntime bounded wait on slow job start (#4213)",
     for (let i = 0; i < 8; i += 1) {
       const req = c3.sent[i]?.payload as AnalysisRequest;
       expect(req).toBeDefined();
+      expect(JSON.parse(req.job)).toMatchObject({ code: makeJob(i + 13).code });
       mockElectron.emitStarted(c3, req.id);
       await vi.advanceTimersByTimeAsync(1_000);
       mockElectron.emitDone(c3, { id: req.id, result: DONE_JSON });

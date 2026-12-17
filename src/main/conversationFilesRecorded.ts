@@ -5,6 +5,7 @@ import {
   type ConversationOnDisk,
   UnverifiedConversationFolderError,
 } from "../core/agents/conversationFilesAdapter";
+import type { FilesWork } from "../core/agents/conversationFilesWork";
 import { removeMirroredFolder } from "./conversationFilesDirs";
 import { isStrictlyInside } from "./conversationFilesIo";
 import { laidOutRecords } from "./conversationFilesNarrow";
@@ -104,16 +105,36 @@ export function recordedMethods(
   enqueue: <T>(key: string, run: () => Promise<T>) => Promise<T>,
   currentRoot: () => Promise<string | null>,
   clearing: Omit<Parameters<typeof clearMovedFolder>[0], "root">,
+  closing: { readonly work: FilesWork; readonly closed: () => boolean },
 ) {
+  const { work, closed } = closing;
+  // Once closing begins, nothing more is read or marked used; a removal still runs, and the quit
+  // waits for it (#1741).
   return {
     touch: (conversationKey: string, nowMs: number) =>
-      enqueue(conversationKey, () => touchRecorded(state, conversationKey, nowMs)),
-    recorded: async () => recordedInside(state, await currentRoot()),
-    onDisk: async () => onDiskKeys(state, await currentRoot()),
-    laidOut: () => laidOutRecords(state),
+      closed()
+        ? Promise.resolve(false)
+        : work.track(
+            enqueue(conversationKey, () =>
+              closed() ? Promise.resolve(false) : touchRecorded(state, conversationKey, nowMs),
+            ),
+            conversationKey,
+          ),
+    recorded: () =>
+      closed()
+        ? Promise.resolve([])
+        : work.track((async () => recordedInside(state, await currentRoot()))()),
+    onDisk: () =>
+      closed()
+        ? Promise.resolve([])
+        : work.track((async () => onDiskKeys(state, await currentRoot()))()),
+    laidOut: () => (closed() ? Promise.resolve([]) : work.track(laidOutRecords(state))),
     clearMoved: (conversationKey: string, folderName: string) =>
-      enqueue(conversationKey, async () =>
-        clearMovedFolder({ ...clearing, root: await currentRoot() }, conversationKey, folderName),
+      work.track(
+        enqueue(conversationKey, async () =>
+          clearMovedFolder({ ...clearing, root: await currentRoot() }, conversationKey, folderName),
+        ),
+        conversationKey,
       ),
   };
 }

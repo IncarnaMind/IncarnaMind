@@ -1,12 +1,9 @@
 import { isListedMind } from "../../shared/listedMinds";
 import type { Logger } from "../adapters";
 import type { CoreEventListener, CoreEventName, SearchScope, Unsubscribe } from "../api";
-import type { Database } from "../storage";
-import {
-  CONVERSATION_FILES_IDLE_MS,
-  type ConversationFilesAdapter,
-} from "./conversationFilesAdapter";
+import { CONVERSATION_FILES_IDLE_MS } from "./conversationFilesAdapter";
 import { syncItemsOf } from "./conversationFilesAssemble";
+import type { LaidOutConversation } from "./conversationFilesLaidOut";
 import type { ConversationReachOptions } from "./conversationFilesReach";
 import type { RunningLayout } from "./conversationFilesRegistry";
 import type {
@@ -14,20 +11,13 @@ import type {
   ConversationFilesSyncDeps,
   ConversationReachSnapshot,
 } from "./conversationFilesSync";
+import type { FilesWork } from "./conversationFilesWork";
 
 /** How long changes are gathered before one pass per conversation (#4392). */
 export const REACH_SETTLE_MS = 100;
 
 /** How long a failed clear waits before it is tried once more and, failing, reported. */
 export const CLEAR_RETRY_MS = 1_000;
-
-/** A conversation laid out in an earlier run, as the next start finds it (#4392). */
-export interface LaidOutConversation {
-  readonly conversationId: string;
-  /** The Note and program it belongs to; null once the conversation is gone. */
-  readonly owner: { readonly pairingId: string; readonly mindId: string } | null;
-  readonly lastUsedAt: number | undefined;
-}
 
 /**
  * Takes text the User took away from the connected AI out of every conversation's copies within
@@ -59,6 +49,10 @@ export function createConversationFilesReachWatch(deps: {
    */
   readonly onClearFailed?: (pairingId: string | undefined, error: unknown) => void;
   readonly lifetime?: AbortSignal;
+  /** Aborted once the files start closing: a pass waiting on its timer runs at once (#1741). */
+  readonly filesClosing?: AbortSignal;
+  /** Where a pass is followed from the moment it is queued, so a quit waits for it (#1741). */
+  readonly filesWork?: FilesWork;
   readonly settleMs?: number;
   readonly adapters?: { readonly log?: Logger };
 }) {
@@ -71,6 +65,7 @@ export function createConversationFilesReachWatch(deps: {
   const atStart = new Map<string, Promise<void>>();
   let started: Promise<void> = Promise.resolve();
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let passQueued: (() => void) | null = null;
   /** Conversations whose copies a clear failed to remove, by pairing, cleared again each pass. */
   const failing = new Map<string, string | undefined>();
 
@@ -224,7 +219,7 @@ export function createConversationFilesReachWatch(deps: {
   const passInOrder = (ids: readonly string[]) => {
     const rest: string[] = [];
     for (const id of sync.byUse(ids)) {
-      if (sync.inUse(id)) void schedule(id);
+      if (sync.inUse(id)) void deps.filesWork?.track(schedule(id), id);
       else rest.push(id);
     }
     lane = lane
@@ -237,7 +232,24 @@ export function createConversationFilesReachWatch(deps: {
       .catch((error: unknown) => {
         log?.warn("agents.conversationFiles.narrowFailed", { error: nameOf(error) });
       });
+    for (const id of rest) void deps.filesWork?.track(lane, id);
   };
+
+  /** Runs the pass waiting on its timer now. */
+  const runQueued = (): void => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    const queuedDone = passQueued;
+    passQueued = null;
+    // A first layout still running has no plan yet; its pass waits for it.
+    const ids = () => [...sync.plannedIds(), ...sync.inFlightIds(), ...failing.keys()];
+    try {
+      if (!lifetime.aborted && queuedDone) passInOrder([...new Set(ids())]);
+    } finally {
+      queuedDone?.();
+    }
+  };
+  deps.filesClosing?.addEventListener("abort", runQueued, { once: true });
 
   const startOne = async (laidOut: LaidOutConversation): Promise<void> => {
     const { conversationId, owner } = laidOut;
@@ -268,12 +280,15 @@ export function createConversationFilesReachWatch(deps: {
     /** Something that can narrow reach changed: Documents, Folders, Notes or a program's sharing. */
     changed(): void {
       if (lifetime.aborted || timer) return;
-      timer = setTimeout(() => {
-        timer = null;
-        if (lifetime.aborted) return;
-        // A first layout still running has no plan yet; its pass waits for it.
-        passInOrder([...new Set([...sync.plannedIds(), ...sync.inFlightIds(), ...failing.keys()])]);
-      }, deps.settleMs ?? REACH_SETTLE_MS);
+      const queuedPass = new Promise<void>((done) => {
+        passQueued = done;
+      });
+      void deps.filesWork?.track(queuedPass);
+      if (deps.filesClosing?.aborted) {
+        runQueued();
+        return;
+      }
+      timer = setTimeout(runQueued, deps.settleMs ?? REACH_SETTLE_MS);
       (timer as { unref?: () => void }).unref?.();
     },
 
@@ -303,6 +318,8 @@ export function createConversationFilesReachWatch(deps: {
     close(): void {
       if (timer) clearTimeout(timer);
       timer = null;
+      passQueued?.();
+      passQueued = null;
     },
   };
 }
@@ -326,36 +343,6 @@ const NARROWING_EVENTS = [
   "minds.changed",
   "agents.changed",
 ] as const;
-
-export async function laidOutConversations(
-  db: Database,
-  store: ConversationFilesAdapter | undefined,
-): Promise<LaidOutConversation[]> {
-  const records = (await store?.laidOut?.()) ?? [];
-  return records.map((record) => {
-    // Its Note, and every other Note it was asked from, must still be there: a deletion whose
-    // clear was cut short leaves the conversation's row live (#4392).
-    const row = record.pendingClear
-      ? undefined
-      : db.get<{ pairing_id: string; mind_id: string }>(
-          `SELECT c.pairing_id, c.mind_id FROM own_ai_conversations c
-           JOIN minds m ON m.id = c.mind_id AND m.deleted_at IS NULL
-           WHERE c.id = ? AND c.deleted_at IS NULL
-             AND NOT EXISTS (
-               SELECT 1 FROM own_ai_conversation_notes n
-               LEFT JOIN minds o ON o.id = n.mind_id
-               WHERE n.conversation_id = c.id AND n.deleted_at IS NULL
-                 AND (o.id IS NULL OR o.deleted_at IS NOT NULL)
-             )`,
-          [record.key],
-        );
-    return {
-      conversationId: record.key,
-      owner: row ? { pairingId: row.pairing_id, mindId: row.mind_id } : null,
-      lastUsedAt: record.lastUsedAt,
-    };
-  });
-}
 
 /** Starts the watch on the core's events and its pass over what an earlier run left. */
 export function wireReachWatch(

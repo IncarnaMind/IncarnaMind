@@ -1,14 +1,7 @@
 import { holdsText } from "../../shared/searchScope";
 import type { UnitText } from "../../shared/units";
 import type { Logger } from "../adapters";
-import type {
-  Document,
-  DocumentFileStatus,
-  DocumentKind,
-  DocumentStatus,
-  Mind,
-  SearchScope,
-} from "../api";
+import type { Document, Mind, SearchScope, TranscriptSpeakers } from "../api";
 import type { Footnote } from "../mindText";
 import type { Database } from "../storage";
 import {
@@ -22,13 +15,19 @@ import {
   clearManySettled,
   createConversationFilesCleaner,
 } from "./conversationFilesCleaner";
-import { readConversationSourceDocs, readFolderByDocument } from "./conversationFilesGather";
+import {
+  type ConversationFileSourceDoc,
+  readConversationSourceDocs,
+  readFolderByDocument,
+  readTagName,
+} from "./conversationFilesGather";
+import { laidOutConversations } from "./conversationFilesLaidOut";
+import type { LiveMeetingTranscript } from "./conversationFilesMeeting";
 import type { ConversationFileFolderMeta } from "./conversationFilesPlan";
 import type { ConversationReachOptions } from "./conversationFilesReach";
 import {
   type ConversationFilesReachWatch,
   createConversationFilesReachWatch,
-  laidOutConversations,
   type ReachEvents,
   wireReachWatch,
 } from "./conversationFilesReachWatch";
@@ -39,6 +38,7 @@ import {
   type ConversationReachSnapshot,
   createConversationFilesSync,
 } from "./conversationFilesSync";
+import type { FilesWork } from "./conversationFilesWork";
 
 export {
   CLEAR_CONCURRENCY,
@@ -77,15 +77,12 @@ export function createCoreConversationFilesHooks(deps: {
   library: { folders(): readonly ConversationFileFolderMeta[] };
   documents: {
     list(): readonly Pick<Document, "id" | "status" | "fileStatus" | "failure" | "pageCount">[];
-    rows(): readonly {
-      readonly id: string;
-      readonly name: string;
-      readonly kind: DocumentKind;
-      readonly contentHash: string;
-      readonly status: DocumentStatus;
-      readonly fileStatus: DocumentFileStatus;
-    }[];
+    rows(): readonly Pick<
+      ConversationFileSourceDoc,
+      "id" | "name" | "kind" | "contentHash" | "status" | "fileStatus"
+    >[];
     readUnits(documentId: string): { units: readonly UnitText[] };
+    speakersOf?(documentId: string): TranscriptSpeakers | null;
     passagesCovering(
       documentId: string,
       from: number | null,
@@ -95,6 +92,7 @@ export function createCoreConversationFilesHooks(deps: {
       documentIds?: readonly string[],
     ): readonly { readonly id: string; readonly name: string; readonly notRead: string }[];
   };
+  liveTranscripts?(): readonly LiveMeetingTranscript[];
   minds: { list(): readonly Mind[] };
   mindMarkdown(mindId: string, footnote: (attributes: Record<string, unknown>) => Footnote): string;
   nowMs?: () => number;
@@ -104,6 +102,10 @@ export function createCoreConversationFilesHooks(deps: {
   /** Copies taken away that a clear and its retry left; the pairing is unknown once it is gone. */
   onClearFailed?: (pairingId: string | undefined, error: unknown) => void;
   lifetime?: AbortSignal;
+  /** Aborted once the files start closing, before the core does (#1741). */
+  filesClosing?: AbortSignal;
+  /** The core's removals followed from their start, which a quit waits for (#1741). */
+  filesWork?: FilesWork;
 }):
   | (ConversationFilesTurnHooks & {
       forgetPlan(conversationId: string): void;
@@ -160,11 +162,7 @@ export function createCoreConversationFilesHooks(deps: {
               );
               return deps.documents.list().some((doc) => ids.has(doc.id) && holdsText(doc));
             },
-            tagName: (id) =>
-              deps.db.get<{ name: string }>(
-                "SELECT name FROM tags WHERE id = ? AND deleted_at IS NULL",
-                [id],
-              )?.name ?? null,
+            tagName: (id) => readTagName(deps.db, id),
           });
         },
         folders: () => deps.library.folders(),
@@ -175,8 +173,12 @@ export function createCoreConversationFilesHooks(deps: {
             deps.documents.rows(),
             deps.documents.unreadPartial?.(),
           ),
+        ...(deps.liveTranscripts && { liveTranscripts: deps.liveTranscripts }),
         minds: () => deps.minds.list(),
         readUnits: (documentId) => deps.documents.readUnits(documentId).units,
+        ...(deps.documents.speakersOf && {
+          speakersOf: (documentId: string) => deps.documents.speakersOf?.(documentId) ?? null,
+        }),
         readFallbackPassages: (documentId) =>
           deps.documents.passagesCovering(documentId, null, null),
         readNoteText: (mindId) =>
@@ -202,16 +204,15 @@ export function createCoreConversationFilesHooks(deps: {
             });
           }
         },
+        closing: deps.filesClosing ?? deps.lifetime,
         log: deps.adapters.log,
       }
     : null;
   sync = syncDeps ? createConversationFilesSync(syncDeps) : null;
   const reachWatch =
     sync && syncDeps && createConversationFilesReachWatch({ ...deps, sync, source: syncDeps });
-  if (sync && store && !deps.lifetime?.aborted) {
-    const clearUnclaimed = sync.clearUnclaimed;
-    void removeTypedOnlyAtStart({ store, db: deps.db, clearUnclaimed, log: deps.adapters.log });
-  }
+  if (sync && store && !deps.lifetime?.aborted)
+    void removeTypedOnlyAtStart(store, deps.db, sync, deps.adapters.log);
   return {
     reachWatch,
     prepare: async (conversationId, pairingId, mindId, scope, stillAllowed, allDocuments) => {
@@ -288,7 +289,7 @@ export function createCoreConversationFiles(
   const watch = conversationFiles?.reachWatch;
   if (watch) {
     wireReachWatch(watch, deps.events, deps.lifetime, () =>
-      laidOutConversations(deps.db, deps.adapters.conversationFilesStore),
+      laidOutConversations(deps.db, deps.adapters.conversationFilesStore, deps.lifetime),
     );
   }
   const conversationFilesClear = createConversationFilesCleaner(
