@@ -149,10 +149,23 @@ function sheetsNotReadLine(
 /** One short line for a Document's unread parts or unread PDF pages/forms, or null when read whole. */
 export function notReadLineOfDocument(
   document: Pick<Document, "fileStatus" | "unreadParts" | "unreadPartsUnknown"> &
-    Partial<Pick<Document, "kind" | "status" | "failure">>,
+    Partial<Pick<Document, "kind" | "status" | "failure" | "stillReading">>,
   options?: { hasPassages?: boolean },
 ): string | null {
   if (document.fileStatus === "missing") return null;
+  const line = unreadLineOf(document, options);
+  // Usable while its scanned pages are read (#3289): a quote not found may be on one of them.
+  const pending = document.stillReading?.pages ?? [];
+  if (pending.length === 0) return line;
+  const still = stillReadingLineOfPages(pending);
+  return line === null ? still : `${line} ${still}`;
+}
+
+function unreadLineOf(
+  document: Pick<Document, "unreadParts" | "unreadPartsUnknown"> &
+    Partial<Pick<Document, "kind" | "status" | "failure">>,
+  options?: { hasPassages?: boolean },
+): string | null {
   const partsLine = notReadLineOfParts(document.unreadParts, document.unreadPartsUnknown);
   if (partsLine !== null) {
     return document.status === "no-text" && document.kind
