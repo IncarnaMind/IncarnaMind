@@ -29,25 +29,31 @@ export interface StillReading {
   /** The Documents with pending pages, with the version they are of. */
   all(): { documentId: string; contentHash: string }[];
   forget(documentId: string): void;
+  /** Reads its pending pages again from its stored Units, as a start does: whether it has any. */
+  reload(documentId: string): boolean;
 }
 
 export function createStillReading(db: Database): StillReading {
   const byDocument = new Map<string, { contentHash: string; pages: Set<number> }>();
-  for (const row of db.all<{ document_id: string; content_hash: string; page: number }>(
-    `SELECT dp.document_id, dp.content_hash, dp.page FROM document_pages dp
-     JOIN documents d ON d.id = dp.document_id AND d.content_hash = dp.content_hash
-     WHERE dp.deleted_at IS NULL AND d.deleted_at IS NULL AND json_extract(dp.label, '$.pending') = 1
-       AND d.status IN ('ready', 'embedding', 'waiting-for-model')
-     ORDER BY dp.page`,
-  )) {
-    const entry = byDocument.get(row.document_id);
-    if (entry) entry.pages.add(row.page);
-    else
-      byDocument.set(row.document_id, {
-        contentHash: row.content_hash,
-        pages: new Set([row.page]),
-      });
-  }
+  const load = (documentId: string | null) => {
+    for (const row of db.all<{ document_id: string; content_hash: string; page: number }>(
+      `SELECT dp.document_id, dp.content_hash, dp.page FROM document_pages dp
+       JOIN documents d ON d.id = dp.document_id AND d.content_hash = dp.content_hash
+       WHERE dp.deleted_at IS NULL AND d.deleted_at IS NULL AND json_extract(dp.label, '$.pending') = 1
+         AND d.status IN ('ready', 'embedding', 'waiting-for-model') AND (? IS NULL OR d.id = ?)
+       ORDER BY dp.page`,
+      [documentId, documentId],
+    )) {
+      const entry = byDocument.get(row.document_id);
+      if (entry) entry.pages.add(row.page);
+      else
+        byDocument.set(row.document_id, {
+          contentHash: row.content_hash,
+          pages: new Set([row.page]),
+        });
+    }
+  };
+  load(null);
   return {
     stored(documentId, contentHash, units) {
       const pages = units.flatMap((unit) =>
@@ -67,6 +73,11 @@ export function createStillReading(db: Database): StillReading {
       [...byDocument].map(([documentId, { contentHash }]) => ({ documentId, contentHash })),
     forget(documentId) {
       byDocument.delete(documentId);
+    },
+    reload(documentId) {
+      byDocument.delete(documentId);
+      load(documentId);
+      return byDocument.has(documentId);
     },
   };
 }

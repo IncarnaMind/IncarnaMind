@@ -4285,6 +4285,9 @@ export function createDocuments(options: DocumentsOptions) {
         if (row.status === "embedding") reembedding.add(id);
         if (!(row.status === "embedding" && embedding.enqueue(id))) announce(id, true);
         if (row.status === "waiting-for-model") model.ensure();
+        // Stored while its scanned pages were read: it reads on from the first unread one, as at
+        // a start (#3289). The delete cancelled its job, and a start while deleted didn't load it.
+        if (stillReading.reload(id) && !isPaused(id)) processor.enqueue(jobFor(row));
       }
       // A Document back from an unlinked Linked folder lost its vectors with it: they are embedded again (#1292).
       for (const id of embedWithCurrentModel(true, ids))
