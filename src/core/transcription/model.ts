@@ -317,13 +317,7 @@ export function createTranscriptionModel(options: TranscriptionModelOptions) {
     /** Silero VAD's file, downloaded first if it isn't yet: a cloud service's turns need it alone (#141). */
     async vadFile(): Promise<string> {
       if (!isModelDownloaded(vadFolder, vadSource.files)) {
-        await downloadModel({
-          directory: vadFolder,
-          source: vadSource,
-          ...(options.sources && { sources: options.sources }),
-          signal: lifetime.signal,
-          onProgress: () => {},
-        });
+        await model.fetchPart(0);
       }
       return files().vad;
     },

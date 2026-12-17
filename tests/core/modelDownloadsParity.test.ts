@@ -93,7 +93,7 @@ describe.each(["embedding", "speech"] as const)("%s downloads", (kind) => {
 
   test("two callers start one download and see its progress", async () => {
     const { server, events, create } = await fixture();
-    server.behave("model.bin", { held: true });
+    server.behave("model.bin", { held: true, chunkDelayMs: 80 });
     const model = create();
     model.ensure();
     model.ensure();
@@ -104,6 +104,11 @@ describe.each(["embedding", "speech"] as const)("%s downloads", (kind) => {
       totalBytes: 100_000,
     });
     server.release();
+    await vi.waitFor(() =>
+      expect(
+        events.some((event) => event.downloadedBytes > 0 && event.downloadedBytes < 100_000),
+      ).toBe(true),
+    );
     await vi.waitFor(() => expect(model.status().state).toBe("ready"));
     expect(events.at(-1)).toMatchObject({
       state: "ready",
@@ -243,5 +248,31 @@ test("a speech model already saved with voice detection and live files needs no 
   model.ensure();
   expect(await model.load()).toBe(true);
   expect([modelServer.requests, vadServer.requests, liveServer.requests]).toEqual([[], [], []]);
+  model.close();
+});
+
+test("speech and voice detection requests share an in-progress voice detector download", async () => {
+  const dataDir = await createTempDataFolder();
+  const vad = await startModelServer({ "vad.onnx": 100_000 });
+  vad.behave("vad.onnx", { held: true });
+  const model = createTranscriptionModel({
+    dataDir,
+    transcriber,
+    source: { model: empty, vad: vad.source },
+    speed: () => ({}),
+    emitStatus() {},
+    log: recordingLog().log,
+  });
+  const first = model.vadFile();
+  await vi.waitFor(() => expect(vad.requests).toHaveLength(1));
+  model.ensure();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  try {
+    expect(vad.requests).toHaveLength(1);
+  } finally {
+    vad.release();
+  }
+  await first;
+  await vi.waitFor(() => expect(model.status().state).toBe("ready"));
   model.close();
 });
