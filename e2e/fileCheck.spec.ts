@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
 import { unzip } from "../tests/helpers/docx";
 import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
 import { buildPdf } from "../tests/helpers/pdf";
@@ -14,6 +15,7 @@ import {
   launchApp,
   motionSettled,
   pointAndClick,
+  releaseReading,
   removeDataFolder,
   setLanguage,
   useOutputLocation as setOutputLocation,
@@ -281,6 +283,47 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(card.getByTestId("file-check-try-again")).toBeVisible();
       await expect(check).toHaveAttribute("data-state", "check");
       await screenshot(window, `4244-nothing-to-check-against-${language}`);
+    } finally {
+      await app.close();
+    }
+  });
+}
+
+const STILL_BEING_READ = {
+  en: "Nothing to check against yet: the Documents are still being read.",
+  "zh-CN": "还没有可核对的文档：文档仍在读取中。",
+} as const;
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`a Word file whose other Document is still being read (${language}): the card says so and keeps the Check pill`, async () => {
+    const first = await launch({ "Harbour report.docx": WORD_REPORT }, language);
+    await first.app.close();
+    await writeFile(join(sources, "Tides.pdf"), TIDES);
+    const { app, window } = await launchApp(dataDir, {
+      ownAi: await installOwnAiDriverShim(ownBin),
+      holdReading: true,
+      extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+    });
+    try {
+      await setWindowSize(app, window, 1440, 900);
+      // Added while reading is held: listed, never read.
+      await window.getByTestId("add-documents-input").setInputFiles(join(sources, "Tides.pdf"));
+      await expect
+        .poll(() =>
+          window.evaluate(async () => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            return (await bridge.listDocuments()).map((each) => each.status);
+          }),
+        )
+        .toHaveLength(2);
+      const check = await openFile(window, "Harbour report");
+      await pointAndClick(window, check);
+      const card = window.getByTestId("file-check-card");
+      await expect(card).toContainText(STILL_BEING_READ[language], { timeout: 30_000 });
+      await expect(card.getByTestId("file-check-try-again")).toBeVisible();
+      await expect(check).toHaveAttribute("data-state", "check");
+      await screenshot(window, `4244-still-being-read-${language}`);
+      await releaseReading(app);
     } finally {
       await app.close();
     }

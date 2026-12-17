@@ -1,6 +1,7 @@
 import type { Language } from "../../../core/language";
 import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import { listOf } from "../../../shared/i18n/join";
+import { ownCheckProblemKey } from "../components/agents/agentWords";
 import { type CheckButtonView, checkButtonOf } from "../editor/checkButtonState";
 import type { FileCheckOutcome } from "../itemCheck";
 import type { NoteState } from "../noteState";
@@ -37,6 +38,15 @@ export function fileCheckProblem(
           ? t(`checks.problem.no-documents.${outcome.unsearchable}`)
           : t(outcome.folderId === null ? "verify.noDocuments.all" : "verify.noDocuments.folder"),
         next: "again",
+      };
+    case "own-ai-refused":
+      return {
+        words: t(ownCheckProblemKey(outcome.problem, outcome.client, { item: true }), {
+          agent: outcome.agent,
+          found: outcome.versions?.found ?? "",
+          lowest: outcome.versions?.lowest ?? "",
+        }),
+        next: outcome.problem === "missing" ? "settings" : "again",
       };
     case "not-asked":
       switch (outcome.reason) {

@@ -8,7 +8,13 @@ import { join } from "node:path";
 import { DOMParser } from "linkedom";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import type { Core } from "../../src/core";
-import type { CanvasPageText, CheckItem } from "../../src/core/api";
+import type {
+  AgentPairing,
+  CanvasPageText,
+  CheckItem,
+  CheckItemStart,
+  OwnAiCheckProblem,
+} from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
@@ -255,4 +261,93 @@ describe("a file with nothing to check it against, on the User's own AI (#4244)"
     });
     expect(own.runs).toEqual([]);
   }, 90_000);
+});
+
+describe("a file's Check the User's own AI refuses before it runs (#4244)", () => {
+  const claude: AgentPairing = {
+    id: "pairing-claude",
+    name: "Claude Code",
+    folderIds: [],
+    client: "claude-code",
+    propose: false,
+    lastUsedAt: null,
+    createdAt: "2026-12-17T09:00:00.000Z",
+  };
+  const item: CheckItem = { kind: "file", documentId: "doc-report", contentHash: "hash-report" };
+  /** The window's press, the core answering that Claude Code refused with `problem`. */
+  const refusedWith = (problem: OwnAiCheckProblem) => {
+    const start: CheckItemStart = {
+      kind: "own-ai",
+      targetId: "file:check-report",
+      start: {
+        kind: "problem",
+        pairing: claude,
+        problem,
+        ...(problem === "too-old" && { versions: { found: "1.0.0", lowest: "2.1.0" } }),
+      },
+    };
+    current = { checkItem: async () => start, readCheckDoc: async () => null } as unknown as Core;
+    return pressedInWindow(item);
+  };
+
+  // protects=each answer the User's own AI gives before it runs on a file keeps the Check pill and opens the card with what the User can do, in the built-in check's sentence where it has one, in English and Chinese, never calling the file a note; fails_when=a refusal shows Check failed, leaves the card empty, or says "note"
+  test.each([
+    [
+      "no-documents",
+      "Nothing to check against: add Documents first",
+      "没有可核对的文档：请先添加文档",
+      "again",
+    ],
+    [
+      "reading",
+      "Nothing to check against yet: the Documents are still being read.",
+      "还没有可核对的文档：文档仍在读取中。",
+      "again",
+    ],
+    ["missing", "Claude Code isn’t installed on this computer.", null, "settings"],
+    ["signed-out", "Claude Code isn’t signed in on this computer.", null, "again"],
+    [
+      "too-old",
+      "Claude Code 1.0.0 is too old: update to 2.1.0 or later, then Check again.",
+      null,
+      "again",
+    ],
+    ["settings-unreadable", null, null, "again"],
+    ["settings-invalid", null, null, "again"],
+    ["bad-config", null, null, "again"],
+    ["unreachable", null, null, "again"],
+    ["no-answer", null, null, "again"],
+    [
+      "check-unsupported",
+      "This version of Claude Code can’t run background checks. Ask it in Claude Code instead.",
+      null,
+      "again",
+    ],
+    [
+      "managed-settings",
+      "Settings here keep Claude Code from background checks. Ask it in Claude Code instead.",
+      null,
+      "again",
+    ],
+  ] as const)("%s keeps the Check pill and says so in the card", async (problem, en, zh, next) => {
+    const shown = await refusedWith(problem);
+    for (const [language, words] of [
+      ["en", en],
+      ["zh-CN", zh],
+    ] as const) {
+      const { card, button } = shown(language);
+      expect(button, language).toBe("check");
+      expect(card?.next, language).toBe(next);
+      if (words) expect(card?.words, language).toBe(words);
+      expect(card?.words, language).not.toMatch(/\bnotes?\b|笔记|\{/i);
+    }
+  });
+
+  // protects=a run that started and broke still shows Check failed, not a card of its own; fails_when=a breakdown is shown as a refusal with the Check pill
+  test.each(["failed", "timeout", "stalled", "plan-limit"] as const)(
+    "%s is no refusal: the card is left to the failed check",
+    async (problem) => {
+      await expect(refusedWith(problem)).rejects.toThrow("The press left the card empty.");
+    },
+  );
 });
