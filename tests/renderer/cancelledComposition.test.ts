@@ -133,6 +133,11 @@ function pressBackspace(editor: Editor): void {
 function compose(editor: Editor) {
   const id = ++compositions;
   dom(editor, "compositionstart", "");
+  // ProseMirror's own start deletes a selection across blocks, before any composed text.
+  const { selection } = editor.state;
+  if (!selection.$from.node(selection.$from.sharedDepth(selection.to)).inlineContent) {
+    editor.view.dispatch(editor.state.tr.deleteSelection());
+  }
   let shown = "";
   const show = (text: string) => {
     pause(editor);
@@ -459,6 +464,17 @@ describe("a composition over words selected across two paragraphs", () => {
     expect(read(other)).toEqual(["One Tide", "Other turns. mine theirs"]);
     expect(steps(editor)).toEqual(was);
     expect([editor.state.selection.from, editor.state.selection.to]).toEqual([from, to]);
+  });
+
+  it("kept is one step with them, which Undo takes back whole", async () => {
+    const { editor } = note(["One Tide", "Other turns."]);
+    select(editor, at(editor, "Tide", 0), at(editor, "Other"));
+    const ime = compose(editor);
+    ime.show("c", "chao");
+    await ime.keep("潮");
+    expect(read(editor)).toEqual(["One 潮 turns."]);
+    undoInNote(editor);
+    expect(read(editor)).toEqual(["One Tide", "Other turns."]);
   });
 });
 

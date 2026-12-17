@@ -92,6 +92,8 @@ function compositionHistoryPlugin(editor: Editor): Plugin {
   let composedOn: UndoStack | null = null;
   let typedOver: Selected | null = null;
   let committed: string | null = null;
+  /** Until ProseMirror's own start is done: it deletes a selection across blocks itself. */
+  let starting = false;
   let ending: ReturnType<typeof setTimeout> | null = null;
   const endComposed = (closing = false) => {
     if (ending !== null) clearTimeout(ending);
@@ -128,14 +130,17 @@ function compositionHistoryPlugin(editor: Editor): Plugin {
         }
         const comp = tr.getMeta("composition");
         const stack = undoStackOf(editor);
-        if (typeof comp === "number") {
-          if (comp !== activeComposition) {
+        if (starting && typeof comp !== "number") {
+          captured = true;
+        } else if (typeof comp === "number") {
+          starting = false;
+          const joinsStart = captured && activeComposition === null;
+          if (comp !== activeComposition && !joinsStart) {
             stack?.stopCapturing();
-            activeComposition = comp;
             captured = false;
-          } else if (captured && stack && stack.undoStack.length > 0) {
-            stack.lastChange = Date.now();
           }
+          activeComposition = comp;
+          if (captured && stack && stack.undoStack.length > 0) stack.lastChange = Date.now();
           captured = true;
           justEnded = false;
           clearEndTimer();
@@ -170,6 +175,10 @@ function compositionHistoryPlugin(editor: Editor): Plugin {
           composedOn = stack && doc ? stack : null;
           typedOver = selectedIn(editor);
           committed = null;
+          starting = true;
+          queueMicrotask(() => {
+            starting = false;
+          });
           return false;
         },
         compositionend(_, event) {
