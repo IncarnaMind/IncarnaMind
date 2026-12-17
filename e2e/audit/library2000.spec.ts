@@ -441,54 +441,90 @@ async function filters(window: Page, label: string, tag: string, folder: string)
   }
   for (let turn = 0; turn < 4; turn++) {
     const cdp = await window.context().newCDPSession(window);
-    await cdp.send("Profiler.enable");
-    await cdp.send("Profiler.setSamplingInterval", { interval: 200 });
-    await cdp.send("Profiler.start");
+    const elements = await window.evaluate(() => ({
+      all: document.getElementsByTagName("*").length,
+      sidebar:
+        document.querySelector('[data-testid="sidebar"]')?.getElementsByTagName("*").length ?? 0,
+      allPage:
+        document.querySelector('[data-testid="all-page"]')?.getElementsByTagName("*").length ?? 0,
+      groups: document.querySelectorAll(".group").length,
+      focused: document.activeElement?.outerHTML.slice(0, 120) ?? "",
+    }));
+    const events: { name: string; dur?: number; args?: Record<string, unknown> }[] = [];
+    cdp.on("Tracing.dataCollected", ({ value }) =>
+      events.push(...(value as unknown as typeof events)),
+    );
+    const done = new Promise<void>((resolve) =>
+      cdp.once("Tracing.tracingComplete", () => resolve()),
+    );
+    await cdp.send("Tracing.start", {
+      traceConfig: {
+        includedCategories: [
+          "devtools.timeline",
+          "disabled-by-default-devtools.timeline",
+          "disabled-by-default-devtools.timeline.invalidationTracking",
+          "disabled-by-default-blink.debug",
+          "disabled-by-default-devtools.timeline.selector-stats",
+          "blink",
+        ],
+      },
+      transferMode: "ReportEvents",
+    });
     await timed(window, `${label}open ⌘K`, () => window.keyboard.press("ControlOrMeta+k"), {
       selector: '[data-testid="palette"]',
       count: 1,
     });
-    const { profile } = await cdp.send("Profiler.stop");
+    await cdp.send("Tracing.end");
+    await done;
     await cdp.detach();
-    const self = new Map<string, number>();
-    const total = new Map<number, number>();
-    const parent = new Map<number, number>();
-    for (const node of profile.nodes)
-      for (const child of node.children ?? []) parent.set(child, node.id);
-    const byId = new Map(profile.nodes.map((node) => [node.id, node]));
-    const deltas = profile.timeDeltas ?? [];
-    (profile.samples ?? []).forEach((id, at) => {
-      const ms = (deltas[at + 1] ?? 0) / 1000;
-      const node = byId.get(id);
-      if (!node) return;
-      const f = node.callFrame;
-      const key = `${f.functionName || "(anon)"} ${f.url.split("/").pop()}:${f.lineNumber + 1}`;
-      self.set(key, (self.get(key) ?? 0) + ms);
-      const seen = new Set<string>();
-      for (let up: number | undefined = id; up !== undefined; up = parent.get(up)) {
-        const g = byId.get(up)?.callFrame;
-        if (!g) break;
-        const name = `${g.functionName || "(anon)"} ${g.url.split("/").pop()}:${g.lineNumber + 1}`;
-        if (seen.has(name)) continue;
-        seen.add(name);
-        total.set(up, (total.get(up) ?? 0) + ms);
+    const long = events
+      .filter((each) => (each.dur ?? 0) > 5000)
+      .toSorted((x, y) => (y.dur ?? 0) - (x.dur ?? 0))
+      .slice(0, 25)
+      .map(
+        (each) =>
+          `  ${((each.dur ?? 0) / 1000).toFixed(1)} ${each.name} ${JSON.stringify(each.args ?? {}).slice(0, 300)}`,
+      );
+    const selectors = events
+      .filter((each) => each.name === "SelectorStats")
+      .flatMap(
+        (each) =>
+          ((each.args?.selector_stats as { selector_timings?: unknown[] } | undefined)
+            ?.selector_timings ?? []) as {
+            selector: string;
+            elapsed: number;
+            match_attempts: number;
+          }[],
+      )
+      .toSorted((x, y) => y.elapsed - x.elapsed)
+      .slice(0, 15)
+      .map(
+        (each) =>
+          `  ${(each.elapsed / 1000).toFixed(1)} ms ${each.match_attempts} tries ${each.selector.slice(0, 160)}`,
+      );
+    const counts = new Map<string, number>();
+    for (const each of events) {
+      if (
+        each.name.startsWith("StyleInvalidatorInvalidationTracking") ||
+        each.name.startsWith("StyleRecalcInvalidationTracking") ||
+        each.name === "ScheduleStyleInvalidationTracking"
+      ) {
+        const data = (each.args?.data ?? {}) as {
+          reason?: string;
+          invalidationSet?: unknown;
+          changedAttribute?: string;
+          changedPseudo?: string;
+        };
+        const key = `${each.name} ${data.reason ?? ""} ${data.changedPseudo ?? ""} ${data.changedAttribute ?? ""}`;
+        counts.set(key, (counts.get(key) ?? 0) + 1);
       }
-    });
-    const totals = new Map<string, number>();
-    for (const [id, ms] of total) {
-      const g = byId.get(id)?.callFrame;
-      if (!g) continue;
-      const name = `${g.functionName || "(anon)"} ${g.url.split("/").pop()}:${g.lineNumber + 1}`;
-      totals.set(name, Math.max(totals.get(name) ?? 0, ms));
     }
-    const top = (m: Map<string, number>) =>
-      [...m]
-        .toSorted((a, b) => b[1] - a[1])
-        .slice(0, 30)
-        .map(([k, v]) => `  ${v.toFixed(1)} ${k}`)
-        .join("\n");
+    const why = [...counts]
+      .toSorted((x, y) => y[1] - x[1])
+      .slice(0, 15)
+      .map(([k, v]) => `  ${v} ${k}`);
     console.log(
-      `profile ${label}open ⌘K ${turn} ${process.platform}, self:\n${top(self)}\ntotal:\n${top(totals)}`,
+      `trace ${label}open ⌘K ${turn} ${process.platform}: ${JSON.stringify(elements)}\n${long.join("\n")}\nselectors:\n${selectors.join("\n")}\ninvalidations:\n${why.join("\n")}`,
     );
     await window.keyboard.press("Escape");
     await expect(window.getByTestId("palette")).toHaveCount(0);
