@@ -8,6 +8,8 @@
 export interface OptionAllowlist {
   readonly shortBool: ReadonlySet<string>;
   readonly shortValue: ReadonlySet<string>;
+  readonly shortValueMustEndWord?: boolean;
+  readonly shortValueAttachedDigits?: ReadonlySet<string>;
   readonly longBool: ReadonlySet<string>;
   readonly longValue: ReadonlySet<string>;
   readonly longOptionalValue?: ReadonlySet<string>;
@@ -70,6 +72,8 @@ export const FD_OPTIONS: OptionAllowlist = {
 export const TREE_OPTIONS: OptionAllowlist = {
   shortBool: chars("ACDFJNQSUXacdfghilnpqrstuvx"),
   shortValue: chars("ILP"),
+  shortValueMustEndWord: true,
+  shortValueAttachedDigits: chars("L"),
   longBool: words(`
     ascii device dirsfirst du filesfirst gitignore ignore-case info inodes matchdirs metafirst
     noindent noreport prune si
@@ -136,7 +140,11 @@ export function isAllowedOptions(
       const ch = arg[j] ?? "";
       if (spec.shortBool.has(ch)) continue;
       if (spec.shortValue.has(ch)) {
-        if (j + 1 < arg.length) break;
+        if (j + 1 < arg.length) {
+          if (!spec.shortValueMustEndWord) break;
+          if (spec.shortValueAttachedDigits?.has(ch) && /^\d+$/.test(arg.slice(j + 1))) break;
+          return false;
+        }
         if (i + 1 >= args.length) return false;
         i += 1;
         break;

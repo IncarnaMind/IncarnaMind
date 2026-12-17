@@ -1528,6 +1528,14 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
         "tree -H -- -o out.txt library/Harbour",
         "tree -T -- -o out.txt library/Harbour",
         "tree -R -L 1 library/Harbour",
+        "tree -Po '*' out.txt library/Harbour",
+        "tree -Io '*.tmp' out.txt library/Harbour",
+        "tree -L1o out.txt library/Harbour",
+        "tree -Lo 1 out.txt library/Harbour",
+        "tree -aPo '*' out.txt library/Harbour",
+        "tree -LR 1 library/Harbour",
+        "tree -PR '*' -L 1 library/Harbour",
+        "tree -Po '*' library/Harbour/Alpha.txt library/Harbour",
         "tree --unknown-flag library/Harbour",
         "ls -I -- --unknown-flag library/Harbour",
         "fd -E -- --exec rm library/Harbour",
@@ -1547,6 +1555,10 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
       for (const safeList of [
         "ls -la library/Harbour",
         "tree -L 2 -P '*.txt' library/Harbour",
+        "tree -L2 library/Harbour",
+        "tree -aL 1 library/Harbour",
+        "tree -P '*' library/Harbour",
+        "tree -aL2 library/Harbour",
         "rg --files library/Harbour",
       ]) {
         expect(isReadOnlyListCommand(safeList), safeList).toBe(true);
