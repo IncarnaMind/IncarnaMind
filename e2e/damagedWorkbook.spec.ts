@@ -27,15 +27,16 @@ const allGone = { "xl/worksheets/sheet1.xml": gone, [SHEET2]: gone };
 const CASES = {
   en: {
     fixture: "rows-out-of-view.xlsx",
+    // All finds a Document by a part of its name, so neither name may hold the other.
     partly: "Ledger",
-    broken: "Broken ledger",
+    broken: "Broken book",
     damaged: "“Filtered”: couldn’t be read whole, the file may be damaged",
     fix: "Damaged file: save a copy from its app, then add it",
   },
   "zh-CN": {
     fixture: "rows-out-of-view-zh.xlsx",
     partly: "台账",
-    broken: "损坏的台账",
+    broken: "损坏的账簿",
     damaged: "“筛选”：未能完整读取，文件可能已损坏",
     fix: "文件已损坏：在它的应用中另存一份，再添加副本",
   },
