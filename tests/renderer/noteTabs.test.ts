@@ -5,7 +5,7 @@ import { updateYFragment } from "@tiptap/y-tiptap";
 import { DOMParser } from "linkedom";
 import { afterEach, describe, expect, test } from "vitest";
 import * as Y from "yjs";
-import { MIND_CONTENT_FIELD, PROPOSAL_ATTRIBUTE } from "../../src/core/api";
+import { GENERATED_MARK, MIND_CONTENT_FIELD, PROPOSAL_ATTRIBUTE } from "../../src/core/api";
 import { blockProposal } from "../../src/core/proposals/write";
 import { claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { checkRows, noteHealth } from "../../src/renderer/src/editor/healthCounts";
@@ -400,7 +400,11 @@ describe("tabs in a Note", () => {
         tab("summary", "Summary"),
         paragraph("Sailings ran on time."),
         { type: "noteTab", attrs: { id: "costs", title: "Costs", proposal } },
-        { ...paragraph("Fuel cost more."), attrs: { proposal } },
+        {
+          type: "paragraph",
+          attrs: { proposal },
+          content: [{ ...text("Fuel cost more."), marks: [{ type: GENERATED_MARK }] }],
+        },
       ],
       doc,
     );
