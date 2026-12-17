@@ -24,10 +24,12 @@ export {
   applySentFiles,
   createTurnFilesSession,
   filesTurnHears,
+  isAllDocumentsTurn,
   prepareTurnFiles,
   type SentFilesEntry,
   sentFilesHooks,
   sentFilesPromptOpts,
+  withExamplesLine,
 } from "./conversationFilesSession";
 
 export interface MirroredTurnTarget {
@@ -191,7 +193,8 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
               documentId: target.documentId,
               contentHash: target.contentHash,
               totalParts: 1,
-              whole: true,
+              whole: target.incomplete !== true,
+              ...(target.incomplete === true && { incomplete: true }),
             });
             deps.noteRead([target.documentId]);
             if (!st.recordedDocs.has(target.documentId)) {

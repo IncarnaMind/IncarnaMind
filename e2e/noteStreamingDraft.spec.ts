@@ -152,58 +152,188 @@ async function sendAsk(window: Page, text: string): Promise<void> {
   await window.keyboard.press("Enter");
 }
 
-interface FrameStats {
-  count: number;
-  maxMs: number;
-  p95Ms: number;
-  p50Ms: number;
+interface TraceEvent {
+  name?: string;
+  cat?: string;
+  ph?: string;
+  pid?: number;
+  tid?: number;
+  ts?: number;
+  dur?: number;
+  tdur?: number;
+  args?: Record<string, unknown>;
 }
 
-async function startFrameProbe(window: Page): Promise<void> {
-  await window.evaluate(() => {
+interface FrameCpuStats {
+  frameCount: number;
+  taskCount: number;
+  maxTaskCpuMs: number;
+  maxFrameCpuMs: number;
+  p95FrameCpuMs: number;
+  p50FrameCpuMs: number;
+}
+
+let frameBudgetSeq = 0;
+
+/**
+ * Measures the renderer main thread's actual CPU work per frame (`tdur` from CDP Tracing) while a
+ * streamed draft is active, so the <50 ms bar catches real JS/layout/paint stalls without flaking
+ * when parallel CI workers cause Linux CFS wall-clock preemption on software rendering (#1741).
+ */
+async function measureStreamedFrameBudget(
+  window: Page,
+  run: () => Promise<void>,
+): Promise<FrameCpuStats> {
+  const seq = ++frameBudgetSeq;
+  const startMark = `draft-stream-start-${seq}`;
+  const endMark = `draft-stream-end-${seq}`;
+  const cdp = await window.context().newCDPSession(window);
+  const events: TraceEvent[] = [];
+  let doneResolve: (() => void) | null = null;
+  const donePromise = new Promise<void>((resolve) => {
+    doneResolve = resolve;
+  });
+  cdp.on("Tracing.dataCollected", (payload: { value?: TraceEvent[] }) => {
+    if (Array.isArray(payload.value)) events.push(...payload.value);
+  });
+  cdp.on("Tracing.tracingComplete", () => doneResolve?.());
+
+  await window.evaluate((markName) => {
     const state = {
-      running: true,
-      started: false,
-      last: 0,
-      deltas: [] as number[],
+      marked: false,
+      observer: null as MutationObserver | null,
     };
-    (globalThis as unknown as { __draftFrameProbe?: typeof state }).__draftFrameProbe = state;
-    const tick = (now: number) => {
-      if (!state.running) return;
-      if (!state.started && document.querySelector('[data-testid="streamed-draft"]')) {
-        state.started = true;
-        state.last = now;
-      } else if (state.started && state.last > 0) {
-        state.deltas.push(now - state.last);
-        state.last = now;
+    const check = () => {
+      if (state.marked) return;
+      if (document.querySelector('[data-testid="streamed-draft"]')) {
+        state.marked = true;
+        performance.mark(markName);
+        state.observer?.disconnect();
       }
-      requestAnimationFrame(tick);
     };
-    requestAnimationFrame(tick);
-  });
-}
+    state.observer = new MutationObserver(check);
+    state.observer.observe(document.body, { childList: true, subtree: true });
+    check();
+    (globalThis as unknown as { __draftMarkWatch?: typeof state }).__draftMarkWatch = state;
+  }, startMark);
 
-async function stopFrameProbe(window: Page): Promise<FrameStats> {
-  return window.evaluate(() => {
-    const state = (
-      globalThis as unknown as {
-        __draftFrameProbe?: { running: boolean; deltas: number[] };
-      }
-    ).__draftFrameProbe;
-    if (!state) return { count: 0, maxMs: 0, p95Ms: 0, p50Ms: 0 };
-    state.running = false;
-    const sorted = [...state.deltas].sort((a, b) => a - b);
-    const pick = (q: number) =>
-      sorted.length === 0
-        ? 0
-        : (sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? 0);
-    return {
-      count: sorted.length,
-      maxMs: sorted.length === 0 ? 0 : (sorted[sorted.length - 1] ?? 0),
-      p95Ms: pick(0.95),
-      p50Ms: pick(0.5),
-    };
+  await cdp.send("Tracing.start", {
+    categories: "toplevel,cc,blink.user_timing",
+    transferMode: "ReportEvents",
   });
+  try {
+    await run();
+    await window.evaluate((markName) => {
+      performance.mark(markName);
+      const w = (
+        globalThis as unknown as {
+          __draftMarkWatch?: { observer: MutationObserver | null };
+        }
+      ).__draftMarkWatch;
+      w?.observer?.disconnect();
+    }, endMark);
+  } finally {
+    await cdp.send("Tracing.end");
+    await donePromise;
+    await cdp.detach();
+  }
+
+  const startEvent = events.find(
+    (e) => e.name === startMark && typeof e.ts === "number" && typeof e.pid === "number",
+  );
+  const endEvent = events.find(
+    (e) =>
+      e.name === endMark &&
+      typeof e.ts === "number" &&
+      e.pid === startEvent?.pid &&
+      e.tid === startEvent?.tid,
+  );
+  if (
+    !startEvent ||
+    !endEvent ||
+    startEvent.ts === undefined ||
+    endEvent.ts === undefined ||
+    startEvent.pid === undefined ||
+    startEvent.tid === undefined
+  ) {
+    return {
+      frameCount: 0,
+      taskCount: 0,
+      maxTaskCpuMs: 0,
+      maxFrameCpuMs: 0,
+      p95FrameCpuMs: 0,
+      p50FrameCpuMs: 0,
+    };
+  }
+
+  const startTs = startEvent.ts;
+  const endTs = endEvent.ts;
+  const pid = startEvent.pid;
+  const tid = startEvent.tid;
+
+  const tasks = events
+    .filter(
+      (e): e is Required<Pick<TraceEvent, "ts" | "dur" | "tdur">> & TraceEvent =>
+        e.pid === pid &&
+        e.tid === tid &&
+        e.ph === "X" &&
+        e.name === "ThreadControllerImpl::RunTask" &&
+        typeof e.ts === "number" &&
+        typeof e.dur === "number" &&
+        typeof e.tdur === "number" &&
+        e.ts + e.dur >= startTs &&
+        e.ts <= endTs,
+    )
+    .sort((a, b) => a.ts - b.ts);
+
+  const frameEnds = events
+    .filter(
+      (e): e is Required<Pick<TraceEvent, "ts" | "dur">> & TraceEvent =>
+        e.pid === pid &&
+        e.tid === tid &&
+        e.ph === "X" &&
+        e.name === "ProxyMain::BeginMainFrame" &&
+        typeof e.ts === "number" &&
+        typeof e.dur === "number" &&
+        e.ts + e.dur >= startTs &&
+        e.ts <= endTs,
+    )
+    .map((e) => e.ts + e.dur)
+    .sort((a, b) => a - b);
+
+  const maxTaskCpuMs = tasks.reduce((max, t) => Math.max(max, t.tdur / 1000), 0);
+  const frameTotals: number[] = [];
+  let taskIdx = 0;
+  for (const frameEnd of frameEnds) {
+    let cpuUs = 0;
+    while (taskIdx < tasks.length && (tasks[taskIdx]?.ts ?? Number.POSITIVE_INFINITY) <= frameEnd) {
+      cpuUs += tasks[taskIdx]?.tdur ?? 0;
+      taskIdx += 1;
+    }
+    frameTotals.push(cpuUs / 1000);
+  }
+  if (taskIdx < tasks.length) {
+    let trailingUs = 0;
+    while (taskIdx < tasks.length) {
+      trailingUs += tasks[taskIdx]?.tdur ?? 0;
+      taskIdx += 1;
+    }
+    frameTotals.push(trailingUs / 1000);
+  }
+
+  const sorted = [...frameTotals].sort((a, b) => a - b);
+  const pick = (q: number) =>
+    sorted.length === 0
+      ? 0
+      : (sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))] ?? 0);
+  return {
+    frameCount: frameEnds.length,
+    taskCount: tasks.length,
+    maxTaskCpuMs,
+    maxFrameCpuMs: sorted.length === 0 ? 0 : (sorted[sorted.length - 1] ?? 0),
+    p95FrameCpuMs: pick(0.95),
+    p50FrameCpuMs: pick(0.5),
+  };
 }
 
 test("streams empty fill, table arrival, paragraph rewrite + user typing, landing, stop, and waiting mode (6 states in Light/Dark EN/ZH)", async () => {
@@ -671,9 +801,43 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
       "$165,000 after adding weekend overtime for the winter berth inspection crew",
     );
 
-    // Refusal restores the hidden straight-in replaced paragraph intact (stale version).
+    // Stale version sent up front never draws a draft or hides the target paragraph (#4107).
     await openNote(window, rewriteId);
     const leftMind = frontMind(window);
+    const p1TextBeforeStale = replacementPart1 + replacementPart2 + replacementPart3;
+    await window.evaluate((id) => {
+      const watch = {
+        sawDraft: false,
+        sawReplaced: false,
+        sawHidden: false,
+        sawRefusedText: false,
+        observer: null as MutationObserver | null,
+      };
+      const check = () => {
+        const pane = document.querySelector(`[data-testid="mind-pane"][data-mind-id="${id}"]`);
+        if (!pane) return;
+        if (pane.querySelector('[data-testid="streamed-draft"]')) watch.sawDraft = true;
+        if (pane.querySelector('[data-testid="streamed-draft-replaced"]')) watch.sawReplaced = true;
+        const firstP = pane.querySelector(".mind-editor > p");
+        if (
+          firstP &&
+          (firstP.getAttribute("aria-hidden") === "true" ||
+            getComputedStyle(firstP).display === "none")
+        ) {
+          watch.sawHidden = true;
+        }
+        if ((pane.textContent ?? "").includes("Refused replacement")) watch.sawRefusedText = true;
+      };
+      watch.observer = new MutationObserver(check);
+      watch.observer.observe(document.body, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: true,
+      });
+      check();
+      (globalThis as unknown as { __staleDraftWatch?: typeof watch }).__staleDraftWatch = watch;
+    }, rewriteId);
     await setScenario({
       readFirst: false,
       chunks: [
@@ -681,23 +845,81 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
           emit: '{"mindId":"{{MIND_ID}}","version":"{{VERSION}}","changes":[{"paragraph":"¶1","text":"',
         },
         { emitJsonText: "Refused replacement that must disappear on conflict." },
-        { gate: 1 },
         { emit: '"}]}' },
       ],
       changes: [{ paragraph: "¶1", text: "Refused replacement that must disappear on conflict." }],
       reply: "Skipped stale replacement.",
     });
     await sendAsk(window, "Reword the first paragraph with a stale version");
+    const landedPill = leftGroup.locator('[data-testid="note-ask-pill"][data-state="landed"]');
+    await expect(landedPill).toContainText("Skipped stale replacement.", { timeout: 20_000 });
+    const staleObserved = await window.evaluate(() => {
+      const w = (
+        globalThis as unknown as {
+          __staleDraftWatch?: {
+            sawDraft: boolean;
+            sawReplaced: boolean;
+            sawHidden: boolean;
+            sawRefusedText: boolean;
+            observer: MutationObserver | null;
+          };
+        }
+      ).__staleDraftWatch;
+      w?.observer?.disconnect();
+      return {
+        sawDraft: w?.sawDraft ?? false,
+        sawReplaced: w?.sawReplaced ?? false,
+        sawHidden: w?.sawHidden ?? false,
+        sawRefusedText: w?.sawRefusedText ?? false,
+      };
+    });
+    expect(staleObserved).toEqual({
+      sawDraft: false,
+      sawReplaced: false,
+      sawHidden: false,
+      sawRefusedText: false,
+    });
+    await expect(leftMind.getByTestId("streamed-draft")).toHaveCount(0);
+    await expect(leftMind.getByTestId("streamed-draft-replaced")).toHaveCount(0);
+    await expect(leftMind.locator(".mind-editor > p").nth(0)).toHaveText(p1TextBeforeStale);
+    await expect(leftMind).not.toContainText("Refused replacement");
+
+    // Refusal after a concurrent Note change restores the hidden straight-in replaced paragraph intact.
+    await setScenario({
+      chunks: [
+        {
+          emit: '{"mindId":"{{MIND_ID}}","version":"{{VERSION}}","changes":[{"paragraph":"¶1","text":"',
+        },
+        { emitJsonText: "Replacement that must disappear when the note changes." },
+        { gate: 1 },
+        { emit: '"}]}' },
+      ],
+      changes: [
+        { paragraph: "¶1", text: "Replacement that must disappear when the note changes." },
+      ],
+      reply: "Skipped conflicted replacement.",
+    });
+    await sendAsk(window, "Reword the first paragraph before a concurrent edit");
     await expect(leftMind.getByTestId("streamed-draft")).toContainText(
-      "Refused replacement that must disappear on conflict.",
+      "Replacement that must disappear when the note changes.",
       { timeout: 20_000 },
     );
     await expect(leftMind.getByTestId("streamed-draft-replaced")).toBeHidden();
+    const leftP2 = leftMind.locator(".mind-editor > p", { hasText: secondParagraph });
+    await pointAndClick(window, leftP2);
+    await focusSettled(window, leftMind.getByTestId("mind-editor"));
+    await window.keyboard.press("End");
+    await window.keyboard.type(" Revised.");
+    await expect(leftP2).toContainText("Revised.");
+    await expect(leftMind.getByTestId("streamed-draft-replaced")).toBeHidden();
     await stepTo(1);
-    await expect(leftMind.getByTestId("streamed-draft")).toHaveCount(0, { timeout: 20_000 });
+    await expect(landedPill).toContainText("Skipped conflicted replacement.", { timeout: 20_000 });
+    await expect(leftMind.getByTestId("streamed-draft")).toHaveCount(0);
     await expect(leftMind.getByTestId("streamed-draft-replaced")).toHaveCount(0);
-    await expect(leftMind).toContainText("Normal service resumed by midday.");
-    await expect(leftMind).not.toContainText("Refused replacement");
+    await expect(leftMind.locator(".mind-editor > p").nth(0)).toBeVisible();
+    await expect(leftMind.locator(".mind-editor > p").nth(0)).toHaveText(p1TextBeforeStale);
+    await expect(leftMind).toContainText("Revised.");
+    await expect(leftMind).not.toContainText("Replacement that must disappear");
 
     // Cases 3 & 11: removal in straight-in mode keeps the dimmed .mind-rewriting look; editing it
     // mid-stream keeps caret/edit intact and refuses the stale removal cleanly.
@@ -874,16 +1096,18 @@ test("meets real-window <50 ms frame bar on 200-row table and 100K-char write + 
       reply: "Added all 200 port rows.",
     });
 
-    await startFrameProbe(window);
-    await sendAsk(window, "Add all 200 port rows");
-    const draft = frontMind(window).getByTestId("streamed-draft");
-    await expect(draft.locator("tbody tr")).toHaveCount(201, { timeout: 30_000 });
-    const tableFrames = await stopFrameProbe(window);
+    const tableFrames = await measureStreamedFrameBudget(window, async () => {
+      await sendAsk(window, "Add all 200 port rows");
+      const draft = frontMind(window).getByTestId("streamed-draft");
+      await expect(draft.locator("tbody tr")).toHaveCount(201, { timeout: 30_000 });
+    });
     console.log(
-      `[4046-cost] 200-row table real-window rAF: frames=${tableFrames.count} p50=${tableFrames.p50Ms.toFixed(1)}ms p95=${tableFrames.p95Ms.toFixed(1)}ms max=${tableFrames.maxMs.toFixed(1)}ms`,
+      `[4046-cost] 200-row table real-window CPU: frames=${tableFrames.frameCount} tasks=${tableFrames.taskCount} p50=${tableFrames.p50FrameCpuMs.toFixed(1)}ms p95=${tableFrames.p95FrameCpuMs.toFixed(1)}ms maxTask=${tableFrames.maxTaskCpuMs.toFixed(1)}ms maxFrame=${tableFrames.maxFrameCpuMs.toFixed(1)}ms`,
     );
-    expect(tableFrames.count).toBeGreaterThan(5);
-    expect(tableFrames.maxMs).toBeLessThan(50);
+    expect(tableFrames.frameCount).toBeGreaterThan(5);
+    expect(tableFrames.taskCount).toBeGreaterThan(5);
+    expect(tableFrames.maxTaskCpuMs).toBeLessThan(50);
+    expect(tableFrames.maxFrameCpuMs).toBeLessThan(50);
 
     await stepTo(1);
     const pill = window.locator(
@@ -920,18 +1144,20 @@ test("meets real-window <50 ms frame bar on 200-row table and 100K-char write + 
       changes: [],
     });
 
-    await startFrameProbe(window);
-    await sendAsk(window, "Write the full 100K report");
-    const bigDraft = frontMind(window).getByTestId("streamed-draft");
-    await expect
-      .poll(() => bigDraft.evaluate((el) => el.textContent?.length ?? 0), { timeout: 30_000 })
-      .toBeGreaterThan(100_000);
-    const bigFrames = await stopFrameProbe(window);
+    const bigFrames = await measureStreamedFrameBudget(window, async () => {
+      await sendAsk(window, "Write the full 100K report");
+      const bigDraft = frontMind(window).getByTestId("streamed-draft");
+      await expect
+        .poll(() => bigDraft.evaluate((el) => el.textContent?.length ?? 0), { timeout: 30_000 })
+        .toBeGreaterThan(100_000);
+    });
     console.log(
-      `[4046-cost] 100K-char write real-window rAF: frames=${bigFrames.count} p50=${bigFrames.p50Ms.toFixed(1)}ms p95=${bigFrames.p95Ms.toFixed(1)}ms max=${bigFrames.maxMs.toFixed(1)}ms`,
+      `[4046-cost] 100K-char write real-window CPU: frames=${bigFrames.frameCount} tasks=${bigFrames.taskCount} p50=${bigFrames.p50FrameCpuMs.toFixed(1)}ms p95=${bigFrames.p95FrameCpuMs.toFixed(1)}ms maxTask=${bigFrames.maxTaskCpuMs.toFixed(1)}ms maxFrame=${bigFrames.maxFrameCpuMs.toFixed(1)}ms`,
     );
-    expect(bigFrames.count).toBeGreaterThan(5);
-    expect(bigFrames.maxMs).toBeLessThan(50);
+    expect(bigFrames.frameCount).toBeGreaterThan(5);
+    expect(bigFrames.taskCount).toBeGreaterThan(5);
+    expect(bigFrames.maxTaskCpuMs).toBeLessThan(50);
+    expect(bigFrames.maxFrameCpuMs).toBeLessThan(50);
 
     // Case 4 & 15: Split pane mid-write hydrates the active draft and keeps scroll-follow independent!
     await splitFromTabMenu(window);
@@ -976,16 +1202,53 @@ test("meets real-window <50 ms frame bar on 200-row table and 100K-char write + 
     await expect(goToBtn0).toHaveCount(0);
     expect(await scroller0.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
 
-    // Case 5 & 16: Stop responds immediately (<250 ms) and leaves zero trace in Note or Word export!
+    // Case 5 & 16: Stop clears the draft within 300 ms from click to paint (excluding Playwright's
+    // pointer movement in pointAndClick) and leaves zero trace in Note or Word export (#1741).
     const leftGroup = window.getByTestId("tab-group").first();
     await pointAndClick(window, leftGroup);
     const stopBtn = leftGroup.getByTestId("note-ask-stop");
-    const stopStarted = Date.now();
+    await window.evaluate(() => {
+      const timing = { clickAt: 0, paintClearAt: 0 };
+      (globalThis as unknown as { __stopTiming?: typeof timing }).__stopTiming = timing;
+      const onClick = (ev: Event) => {
+        const el =
+          ev.target instanceof Element ? ev.target.closest('[data-testid="note-ask-stop"]') : null;
+        if (!el || timing.clickAt > 0) return;
+        timing.clickAt = performance.now();
+        document.removeEventListener("click", onClick, true);
+      };
+      document.addEventListener("click", onClick, true);
+      const mo = new MutationObserver(() => {
+        if (timing.clickAt === 0 || timing.paintClearAt > 0) return;
+        if (document.querySelectorAll('[data-testid="streamed-draft"]').length === 0) {
+          mo.disconnect();
+          requestAnimationFrame(() => {
+            timing.paintClearAt = performance.now();
+          });
+        }
+      });
+      mo.observe(document.body, { childList: true, subtree: true });
+    });
     await pointAndClick(window, stopBtn);
     await expect(window.getByTestId("streamed-draft")).toHaveCount(0, { timeout: 5_000 });
-    const stopElapsedMs = Date.now() - stopStarted;
-    console.log(`[4046-cost] 100K-char Stop-to-clear latency: ${stopElapsedMs}ms`);
-    expect(stopElapsedMs).toBeLessThan(1500);
+    await expect
+      .poll(() =>
+        window.evaluate(
+          () =>
+            (globalThis as unknown as { __stopTiming?: { paintClearAt: number } }).__stopTiming
+              ?.paintClearAt ?? 0,
+        ),
+      )
+      .toBeGreaterThan(0);
+    const stopElapsedMs = await window.evaluate(() => {
+      const t = (
+        globalThis as unknown as { __stopTiming?: { clickAt: number; paintClearAt: number } }
+      ).__stopTiming;
+      return t && t.clickAt > 0 && t.paintClearAt > t.clickAt ? t.paintClearAt - t.clickAt : -1;
+    });
+    console.log(`[4046-cost] 100K-char Stop click-to-paint latency: ${stopElapsedMs.toFixed(1)}ms`);
+    expect(stopElapsedMs).toBeGreaterThan(0);
+    expect(stopElapsedMs).toBeLessThan(300);
 
     // Exported Word/Markdown contains zero stopped-draft text.
     const exportedText = await window.evaluate(async (id) => {

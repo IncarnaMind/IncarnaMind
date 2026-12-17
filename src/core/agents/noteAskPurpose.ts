@@ -32,9 +32,10 @@ export type NoteRequestPurpose =
     }
   /**
    * The Note's Check, pressed where the program runs no background Check (#4343); `again` judges
-   * every sentence again, those judged before too.
+   * every sentence again, those judged before too; `allDocuments` widens this one check to all
+   * shared Documents (#4392).
    */
-  | { kind: "check"; again?: true };
+  | { kind: "check"; again?: true; allDocuments?: true };
 
 const CONTROL = /[\p{Cc}\p{Cf}]/u;
 const MAX_TEMPLATE_ID = 200;
@@ -96,8 +97,13 @@ export function parseNoteRequestPurpose(value: unknown): NoteRequestPurpose | un
     throw new InvalidInputError({ key: "error.agent.askRequest" });
   }
   const raw = value as Record<string, unknown>;
-  if (raw.kind === "check")
-    return raw.again === true ? { kind: "check", again: true } : { kind: "check" };
+  if (raw.kind === "check") {
+    return {
+      kind: "check",
+      ...(raw.again === true && { again: true }),
+      ...(raw.allDocuments === true && { allDocuments: true }),
+    };
+  }
   if (raw.kind === "update-citation") {
     const target = parseUpdateCitationTarget(raw.target);
     return target ? { kind: "update-citation", target } : { kind: "update-citation" };

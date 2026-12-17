@@ -555,6 +555,7 @@ export function createAgents(options: AgentsOptions) {
       ...(listenProblem !== null && { listenerUnavailable: true as const }),
       ...(disconnectedNames && { disconnectedNames }),
       customAcpCommand,
+      ...(options.conversationFiles && { conversationFiles: true as const }),
     };
   };
 
@@ -925,6 +926,8 @@ export function createAgents(options: AgentsOptions) {
       token: string;
       connections: Set<ServedConnection>;
       markToolsListed: (outcome: AgentToolsListOutcome) => void;
+      conversationMindId?: string;
+      activeAccess?: () => AgentAccess | null;
     }
   >();
 
@@ -946,12 +949,17 @@ export function createAgents(options: AgentsOptions) {
     const readiness = createGrantReadiness(
       clientAcceptsDiscoverAsReady(findPairing(pairingId)?.client),
     );
+    const access = () => sharedAccess?.() ?? createAgentAccess(hostedAccessDeps, pairingId, grant);
     grants.set(key, {
       pairingId,
-      access: () => sharedAccess?.() ?? createAgentAccess(hostedAccessDeps, pairingId, grant),
+      access,
       token,
       connections,
       markToolsListed: readiness.observe,
+      ...(grant.kind === "conversation" && {
+        conversationMindId: grant.front.mindId,
+        activeAccess: access,
+      }),
     });
     return {
       launch: launchFor(token, true),
@@ -1990,14 +1998,32 @@ export function createAgents(options: AgentsOptions) {
       }
     },
 
+    /** As `AgentAccess.examplesNotShared`, for a request asked in `mindId` (#4392). */
+    examplesNotShared(pairingId: string, mindId: string): string | null {
+      return createAgentAccess(hostedAccessDeps, pairingId, undefined, mindId).examplesNotShared();
+    },
+
     draftTarget(
       pairingId: string,
       mindId: string,
-      front: Pick<ConversationRun["front"], "mindId" | "selection">,
+      front: Pick<ConversationRun["front"], "mindId" | "selection" | "reviseProposal">,
       version?: string,
     ) {
       try {
-        return createAgentAccess(hostedAccessDeps, pairingId).draftTarget(mindId, front, version);
+        let active: AgentAccess | null = null;
+        for (const entry of grants.values()) {
+          if (entry.pairingId !== pairingId || entry.conversationMindId !== front.mindId) continue;
+          const candidate = entry.activeAccess?.() ?? null;
+          if (candidate) {
+            active = candidate;
+            break;
+          }
+        }
+        return (active ?? createAgentAccess(hostedAccessDeps, pairingId)).draftTarget(
+          mindId,
+          front,
+          version,
+        );
       } catch (error) {
         if (!(error instanceof AgentRefusedError)) throw error;
         return null;

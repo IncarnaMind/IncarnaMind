@@ -1361,7 +1361,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     ): Judged<CheckTask> {
       options.requireMind(mindId);
       const narrow = draw?.narrow;
-      const scope = scopeWithin(mindId, reach, agentLibraryVersion, narrow?.allDocuments);
+      const scope = scopeWithin(
+        mindId,
+        reach,
+        agentLibraryVersion,
+        draw?.allDocuments ?? narrow?.allDocuments,
+      );
       // A sentence whose evidence couldn't be kept is done for the rest of its run; a later run
       // retries it (#3961).
       const endedInRun = runKey !== undefined ? unkeptByRun.get(runKey) : undefined;
@@ -1846,9 +1851,15 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       sessionReadIds?: readonly string[] | null,
       narrow?: SingleSentenceCheckScope,
       reportedModel?: string | null,
+      allDocuments?: boolean,
     ): Judged<LandedCheck> {
       options.requireMind(mindId);
-      const scope = scopeWithin(mindId, reach, agentLibraryVersion, narrow?.allDocuments);
+      const scope = scopeWithin(
+        mindId,
+        reach,
+        agentLibraryVersion,
+        allDocuments ?? narrow?.allDocuments,
+      );
       if (!scope.ok) return scope;
       const effectiveRunKey = runKey ?? mindId;
       const userLibraryVersion = options.libraryLists

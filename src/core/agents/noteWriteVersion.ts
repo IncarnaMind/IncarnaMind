@@ -4,6 +4,7 @@ import {
   movedAnchorFor,
   resolveChangeEnd,
   TOP_ENDED_AT,
+  type ToldVersionEntry,
   type ToldVersionsState,
   versionFromOtherAgent,
   versionFromOtherNote,
@@ -15,7 +16,7 @@ import {
   throwIfOutOfRange,
 } from "./noteWritePlace";
 import { invalidNoteWrite } from "./noteWriteRefusal";
-import { isEmptyNoteForFirstWrite, type NamedNote, settledOf } from "./proposals";
+import { isEmptyNoteForFirstWrite, type NamedNote, type Settled, settledOf } from "./proposals";
 import { AgentRefusedError } from "./refusals";
 
 export interface BuiltOnToldResult {
@@ -27,54 +28,124 @@ export interface BuiltOnToldResult {
   placedAfterAccepted: string | null;
 }
 
-/** Validates `version` and resolves `resolvedAsked` paragraph names against the told Note version. */
-export function resolveBuiltOnTold(input: {
+export type InspectedNoteVersion =
+  | { ok: true; kind: "empty"; note: NamedNote; emptyNote: boolean }
+  | { ok: true; kind: "no-record"; note: NamedNote; currentBlocks: ReadonlyMap<number, string> }
+  | {
+      ok: true;
+      kind: "told";
+      note: NamedNote;
+      then: ToldVersionEntry;
+      effective: ToldVersionEntry;
+      settled: Settled;
+      now: ReadonlyMap<string, number>;
+      waitingStillPending: boolean;
+      waitingAccepted: boolean;
+    }
+  | { ok: false; reason: "too-long" }
+  | {
+      ok: false;
+      reason: "conflict";
+      kept: ToldVersionsState | undefined;
+      then: ToldVersionEntry | undefined;
+      settled: Settled;
+    };
+
+export type ValidNoteVersion = Extract<InspectedNoteVersion, { ok: true }>;
+
+/**
+ * Inspects a Note's live Yjs state against `version` once so both landed writes and streamed
+ * drafts evaluate the exact same version rules without retaining the live `Y.XmlFragment`.
+ */
+export function inspectNoteVersion(input: {
   blocks: Y.XmlFragment;
   note: NamedNote;
   version: string;
-  resolvedAsked: readonly AskedChange[];
   versions: ReadonlyMap<string, ToldVersionsState>;
   key: string;
   pairingId: string;
-  mindId: string;
   reaches: (attributes: Record<string, unknown>) => boolean;
-  t: Say;
-}): BuiltOnToldResult {
-  const { blocks, note, version, resolvedAsked, versions, key, pairingId, mindId, reaches, t } =
-    input;
+}): InspectedNoteVersion {
+  const { blocks, note, version, versions, key, pairingId, reaches } = input;
+  if (version.length > 100) return { ok: false, reason: "too-long" };
   if (version === "") {
-    if (!isFirstWriteAddOnly(resolvedAsked)) {
-      throw invalidNoteWrite(t, "reread", "agents.propose.version");
-    }
-    if (!isEmptyNoteForFirstWrite(blocks)) {
-      throw new AgentRefusedError("changed", t("agents.propose.versionNotEmpty"));
-    }
-    return {
-      changes: [...resolvedAsked],
-      read: note.paragraphs.map(({ name, blockId }) => ({ name, blockId })),
-      prevKnown: new Set<number>(),
-      prevMovedFrom: null,
-      placedAtEndFromRead: false,
-      placedAfterAccepted: null,
-    };
+    return { ok: true, kind: "empty", note, emptyNote: isEmptyNoteForFirstWrite(blocks) };
   }
   const kept = versions.get(key);
   const then = kept?.told.find((each) => each.version === version);
-  const firstAsked = resolvedAsked[0];
-  const opensWithBareAdd = firstAsked?.kind === "add" && !firstAsked.end && firstAsked.n === null;
   if (!then && note.version === version) {
-    if (opensWithBareAdd) {
-      throw invalidNoteWrite(t, "paragraph", "agents.propose.bareAddNoRecord");
-    }
     const currentBlocks = new Map(
       note.paragraphs.map((paragraph) => [Number(paragraph.name.slice(1)), paragraph.blockId]),
     );
-    throwIfOutOfRange(resolvedAsked, currentBlocks, t);
+    return { ok: true, kind: "no-record", note, currentBlocks };
+  }
+  const settled = settledOf(blocks, pairingId, reaches);
+  if (!then || (note.version !== version && then.settled !== settled.version)) {
+    return { ok: false, reason: "conflict", kept, then, settled };
+  }
+  const now = new Map(
+    note.paragraphs.map((paragraph) => [paragraph.blockId, Number(paragraph.name.slice(1))]),
+  );
+  const latest = kept?.told.at(-1);
+  const effective = latest && latest.settled === settled.version ? latest : then;
+  const waitingStillPending =
+    effective.act === "waiting" &&
+    effective.waitingRequest !== undefined &&
+    pendingProposals(blocks).some((ref) => ref.request === effective.waitingRequest);
+  const waitingAccepted =
+    effective.act === "waiting" &&
+    !waitingStillPending &&
+    effective.settled === settled.version &&
+    (effective.waitingRequest === undefined ||
+      !blocks.doc ||
+      decisionsOn(blocks.doc, effective.waitingRequest).rejected === 0);
+  return {
+    ok: true,
+    kind: "told",
+    note,
+    then,
+    effective,
+    settled,
+    now,
+    waitingStillPending,
+    waitingAccepted,
+  };
+}
+
+const emptyBuilt = (changes: AskedChange[]): Omit<BuiltOnToldResult, "read"> => ({
+  changes,
+  prevKnown: new Set<number>(),
+  prevMovedFrom: null,
+  placedAtEndFromRead: false,
+  placedAfterAccepted: null,
+});
+
+export function resolveVersionedChanges(
+  inspected: ValidNoteVersion,
+  resolvedAsked: readonly AskedChange[],
+  t: Say,
+  isOpening = true,
+): Omit<BuiltOnToldResult, "read"> {
+  if (inspected.kind === "empty") {
+    if (!isFirstWriteAddOnly(resolvedAsked)) {
+      throw invalidNoteWrite(t, "reread", "agents.propose.version");
+    }
+    if (!inspected.emptyNote) {
+      throw new AgentRefusedError("changed", t("agents.propose.versionNotEmpty"));
+    }
+    return emptyBuilt([...resolvedAsked]);
+  }
+  const firstAsked = resolvedAsked[0];
+  const opensWithBareAdd =
+    isOpening && firstAsked?.kind === "add" && !firstAsked.end && firstAsked.n === null;
+  if (inspected.kind === "no-record") {
+    if (opensWithBareAdd) {
+      throw invalidNoteWrite(t, "paragraph", "agents.propose.bareAddNoRecord");
+    }
+    throwIfOutOfRange(resolvedAsked, inspected.currentBlocks, t);
     const unknowns: number[] = [];
     for (const change of resolvedAsked) {
-      if (change.kind === "add" && change.end) continue;
-      if (change.n === null) continue;
-      if (change.kind === "add" && change.n === 0) continue;
+      if ((change.kind === "add" && (change.end || change.n === 0)) || change.n === null) continue;
       unknowns.push(change.n);
     }
     if (unknowns.length > 0) {
@@ -88,63 +159,19 @@ export function resolveBuiltOnTold(input: {
           : t("agents.propose.namesNoRecord"),
       );
     }
-    return {
-      changes: [...resolvedAsked],
-      read: [],
-      prevKnown: new Set<number>(),
-      prevMovedFrom: null,
-      placedAtEndFromRead: false,
-      placedAfterAccepted: null,
-    };
+    return emptyBuilt([...resolvedAsked]);
   }
-  const settled = settledOf(blocks, pairingId, reaches);
-  if (!then || (note.version !== version && then.settled !== settled.version)) {
-    if (!then && versionFromOtherNote(versions, pairingId, mindId, version)) {
-      throw invalidNoteWrite(t, "reread", "agents.problem.wrongNoteVersion");
-    }
-    const rawVersion = settledOf(blocks, "", () => false).version;
-    const otherAgent =
-      kept?.wrote !== settled.version &&
-      versionFromOtherAgent(
-        versions,
-        pairingId,
-        mindId,
-        rawVersion,
-        (otherPairingId) => settledOf(blocks, otherPairingId, () => false).version,
-      );
-    const cause =
-      kept?.wrote === settled.version
-        ? "changedByYou"
-        : otherAgent
-          ? "changedByAnotherAgent"
-          : !then
-            ? "versionOutOfDate"
-            : "changedByUser";
-    throw new AgentRefusedError("changed", t(`agents.problem.${cause}`));
-  }
-  const now = new Map(
-    note.paragraphs.map((paragraph) => [paragraph.blockId, Number(paragraph.name.slice(1))]),
-  );
+  const { note, then, effective, settled, now, waitingStillPending, waitingAccepted } = inspected;
   const noteTitled = note.paragraphs[0]?.name === "¶0";
-  const latest = kept?.told.at(-1);
-  const effective = latest && latest.settled === settled.version ? latest : then;
   let goesOn: number | undefined;
   let placedAtEndFromRead = false;
   let placedAfterAccepted: string | null = null;
   if (opensWithBareAdd) {
     if (effective.act === "waiting") {
-      const stillWaiting =
-        effective.waitingRequest !== undefined &&
-        pendingProposals(blocks).some((ref) => ref.request === effective.waitingRequest);
-      if (stillWaiting) {
+      if (waitingStillPending) {
         throw invalidNoteWrite(t, "waiting", "agents.propose.bareAddWaiting");
       }
-      const accepted =
-        effective.settled === settled.version &&
-        (effective.waitingRequest === undefined ||
-          !blocks.doc ||
-          decisionsOn(blocks.doc, effective.waitingRequest).rejected === 0);
-      if (!accepted) {
+      if (!waitingAccepted) {
         throw invalidNoteWrite(t, "paragraph", "agents.propose.bareAddDeclined");
       }
       const ended = effective.waitingEnd ? resolveChangeEnd(effective.waitingEnd, note) : null;
@@ -201,7 +228,7 @@ export function resolveBuiltOnTold(input: {
   const changes = resolvedAsked.map((change, index) => {
     if (change.kind === "add" && change.end) return change;
     if (change.n === null) {
-      return index === 0 && goesOn !== undefined ? { ...change, n: goesOn } : change;
+      return isOpening && index === 0 && goesOn !== undefined ? { ...change, n: goesOn } : change;
     }
     const blockId = then.blocks.get(change.n);
     if (blockId === undefined) return change;
@@ -219,13 +246,64 @@ export function resolveBuiltOnTold(input: {
     if (n === undefined) throw new AgentRefusedError("changed", t("agents.problem.changedByYou"));
     return { ...change, n };
   });
-  const read = [...then.blocks].map(([n, blockId]) => ({ name: `¶${n}`, blockId }));
   return {
     changes,
-    read,
     prevKnown: then.known,
     prevMovedFrom: then.movedFrom,
     placedAtEndFromRead,
     placedAfterAccepted,
   };
+}
+
+/** Validates `version` and resolves `resolvedAsked` paragraph names against the told Note version. */
+export function resolveBuiltOnTold(input: {
+  blocks: Y.XmlFragment;
+  note: NamedNote;
+  version: string;
+  resolvedAsked: readonly AskedChange[];
+  versions: ReadonlyMap<string, ToldVersionsState>;
+  key: string;
+  pairingId: string;
+  mindId: string;
+  reaches: (attributes: Record<string, unknown>) => boolean;
+  t: Say;
+}): BuiltOnToldResult {
+  const { blocks, note, version, resolvedAsked, versions, pairingId, mindId, t } = input;
+  const inspected = inspectNoteVersion(input);
+  if (!inspected.ok) {
+    if (inspected.reason === "too-long") {
+      throw invalidNoteWrite(t, "reread", "agents.propose.version");
+    }
+    const { kept, then, settled } = inspected;
+    if (!then && versionFromOtherNote(versions, pairingId, mindId, version)) {
+      throw invalidNoteWrite(t, "reread", "agents.problem.wrongNoteVersion");
+    }
+    const rawVersion = settledOf(blocks, "", () => false).version;
+    const otherAgent =
+      kept?.wrote !== settled.version &&
+      versionFromOtherAgent(
+        versions,
+        pairingId,
+        mindId,
+        rawVersion,
+        (otherPairingId) => settledOf(blocks, otherPairingId, () => false).version,
+      );
+    const cause =
+      kept?.wrote === settled.version
+        ? "changedByYou"
+        : otherAgent
+          ? "changedByAnotherAgent"
+          : !then
+            ? "versionOutOfDate"
+            : "changedByUser";
+    throw new AgentRefusedError("changed", t(`agents.problem.${cause}`));
+  }
+  const resolved = resolveVersionedChanges(inspected, resolvedAsked, t);
+  const read =
+    inspected.kind === "empty"
+      ? note.paragraphs.map(({ name, blockId }) => ({ name, blockId }))
+      : inspected.kind === "no-record"
+        ? []
+        : [...inspected.then.blocks].map(([n, blockId]) => ({ name: `¶${n}`, blockId }));
+  return { ...resolved, read };
 }

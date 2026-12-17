@@ -22,6 +22,21 @@ import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/d
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 
+const NESTED_AND_CODE = [
+  "Steps:",
+  "",
+  "- Plan",
+  "  - Draft the memo",
+  "  - Send it",
+  "",
+  "Write `rows[:2]` or `[:1.2ab]` as is.",
+  "",
+  "```python",
+  "def total(rows):",
+  "    return sum(rows)  # [cite:deadbeef]",
+  "```",
+].join("\n");
+
 function extractSearchHandle(raw: unknown): string {
   const text =
     (raw as { content?: Array<{ text?: string }> })?.content
@@ -261,7 +276,7 @@ describe("Note conversation chat reply streaming through core", () => {
   }, 60_000);
 
   it.each([false, true])(
-    "holds back cut-off trailing handles on landing identically to live streaming (conversation files %s)",
+    "holds back cut-off trailing handles on landing identically to live streaming, and keeps code and indentation as written (conversation files: %s)",
     async (files) => {
       let replyToReturn = "First sentence. [:1";
       const ownAi: OwnAiRunner = {
@@ -281,7 +296,7 @@ describe("Note conversation chat reply streaming through core", () => {
 
       const { core } = await startAgentsCore(
         checkingModel({}, []),
-        await ownAiWithFiles(ownAi, files),
+        { ...(await ownAiWithFiles(ownAi, files)), conversationFiles: files },
         { modelSetUp: false },
       );
       const folder = await core.createLibraryGroup({ name: "Cutoff", description: "" });
@@ -304,6 +319,8 @@ describe("Note conversation chat reply streaming through core", () => {
         ["第一句内容。[cite", "第一句内容。"],
         ["Use `[cite:deadbeef]` then [", "Use `[cite:deadbeef]` then ["],
         ["```txt\n[cite:deadbeef]\n```\nLiteral [", "```txt\n[cite:deadbeef]\n```\nLiteral ["],
+        // A nested list and code keep their indentation, and `[:…]` in code stays literal (#4392).
+        [NESTED_AND_CODE, NESTED_AND_CODE],
       ] as const) {
         replyToReturn = raw;
         const events: NoteTurnEvent[] = [];
@@ -326,7 +343,7 @@ describe("Note conversation chat reply streaming through core", () => {
           if (!raw.endsWith("then [") && !raw.endsWith("Literal [")) {
             for (const ev of working) {
               expect(ev.reply).toBe(expected);
-              expect(ev.reply).not.toContain("[:");
+              if (!expected.includes("[:")) expect(ev.reply).not.toContain("[:");
             }
           }
           expect(landed?.reply).toBe(expected);

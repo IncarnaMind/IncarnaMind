@@ -10,7 +10,7 @@
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { markdownToBlocks } from "../../src/core/answers/markdown";
 import type {
@@ -20,12 +20,13 @@ import type {
   NoteTurnEvent,
 } from "../../src/core/api";
 import { createOwnAi } from "../../src/main/ownAi";
+import { pendingProposals, resolveProposals } from "../../src/shared/proposals";
 import { buildAgentShim, connectModernAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { part, unzip } from "../helpers/docx";
 import { connectToMind } from "../helpers/mindClient";
-import { editMind, note, readMind, writeMind } from "../helpers/minds";
+import { editMind, heading, note, readMind, writeMind } from "../helpers/minds";
 
 interface Gate {
   readonly at: Promise<void>;
@@ -153,6 +154,7 @@ async function setupEnv(
     core,
     mindId: mind.id,
     harbourId: harbour.id,
+    reportId: report.id,
     pairing: connected.pairing,
     mindClient,
     drafts,
@@ -576,16 +578,17 @@ rl.on("line", (line) => {
     expect(toolInputs).toEqual([{ mindId: "mind-100k" }]);
   });
 
-  // protects=propose_changes lists version before changes in its schema, and rewrites/removals wait until version arrives so stale numbering never hides or rewrites the wrong paragraph while end/empty-note adds draw at once (#4046); fails_when=changes precedes version in schema, a rewrite/removal draws against shifted current numbering before version arrives, or end/empty adds are needlessly held
-  it("puts version before changes in schema, holds rewrites and removals until version arrives, and allows end/empty adds immediately", async () => {
-    const readDone = gate();
-    const insertedB = gate();
+  // protects=propose_changes lists version before changes in its schema, holds rewrites, removals, and non-empty ¶end+ until a valid version arrives so shifted numbering anchors to the told blocks, and allows empty-note adds immediately (#4046, #4107); fails_when=changes precedes version in schema, a rewrite/removal draws against shifted current numbering before version arrives, non-empty ¶end+ draws without version, or empty-note adds are needlessly held
+  it("puts version before changes in schema, holds rewrites, removals, and non-empty end adds until version arrives, and allows empty-note adds immediately", async () => {
+    const waitingProposed = gate();
+    const acceptedB = gate();
     const rewriteHeld = gate();
     const sendVersion = gate();
     const versionSent = gate();
     const endAddReady = gate();
     const emptyAddReady = gate();
     const finishAll = gate();
+    let shiftedMindId = "";
     let emptyMindId = "";
     let schemaKeys: string[] = [];
 
@@ -597,17 +600,33 @@ rl.on("line", (line) => {
         ?.properties;
       schemaKeys = Object.keys(props ?? {});
 
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
+      // Propose a waiting insert at ¶0+ on shiftedMindId so accepting it shifts ¶1 -> ¶2 while
+      // keeping `waitPropose.version` valid (`then.settled === settled.version`).
+      const readShifted = structured<{ version: string }>(
+        await agent.callTool({
+          name: "read_mind",
+          arguments: { mindId: shiftedMindId, named: true },
+        }),
       );
-      readDone.reached();
-      await insertedB.shut;
+      const waitPropose = structured<{ version: string; status: string }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: shiftedMindId,
+            version: readShifted.version,
+            changes: [{ paragraph: "¶0+", text: "Inserted B before A." }],
+          },
+        }),
+      );
+      expect(waitPropose.status).toBe("waiting");
+      waitingProposed.reached();
+      await acceptedB.shut;
 
       // Stream rewrite of ¶1 and removal of ¶2 WITHOUT version yet: must be held so B is NOT hidden!
       request.progress?.({
         kind: "draft",
         callId: "c-late-ver",
-        mindId: targetId,
+        mindId: shiftedMindId,
         changes: [
           { index: 0, paragraph: "¶1", textDelta: "Rewritten A." },
           { index: 1, paragraph: "¶2", remove: true },
@@ -616,25 +635,25 @@ rl.on("line", (line) => {
       rewriteHeld.reached();
       await sendVersion.shut;
 
-      // Now deliver the older version in a version-only update: ¶1 must anchor to A (not B!).
+      // Deliver the valid pre-accept version: ¶1 must anchor to A (not B!) and ¶2 to Second.
       request.progress?.({
         kind: "draft",
         callId: "c-late-ver",
-        mindId: targetId,
-        version: read.version,
+        mindId: shiftedMindId,
+        version: waitPropose.version,
         changes: [],
       });
       versionSent.reached();
       await endAddReady.shut;
 
-      // End add (¶end+) on a non-empty Note without version draws immediately.
+      // End add (¶end+) on a non-empty Note without version must stay held (#4107).
       request.progress?.({
         kind: "draft",
         callId: "c-end-add",
         mindId: targetId,
-        changes: [{ index: 0, paragraph: "¶end+", textDelta: "Immediate end add." }],
+        changes: [{ index: 0, paragraph: "¶end+", textDelta: "Held non-empty end add." }],
       });
-      // Empty Note add (¶0+) without version draws immediately.
+      // Empty Note adds (¶0+ and ¶end+) without version still draw immediately.
       request.progress?.({
         kind: "draft",
         callId: "c-empty-add",
@@ -646,34 +665,43 @@ rl.on("line", (line) => {
       return { kind: "finished", reply: "Done." };
     });
 
-    const { core, mindId, harbourId, mindClient, drafts, ended } = await setupEnv(run);
+    const { core, mindId, harbourId, drafts, ended } = await setupEnv(run);
+    const shiftedMind = await core.createMind({ title: "Shifted note", folderId: harbourId });
+    shiftedMindId = shiftedMind.id;
+    const shiftedClient = await connectToMind(core, shiftedMind.id);
+    await writeMind(shiftedClient, [
+      note("Opening paragraph."),
+      note("Second paragraph."),
+      note("Third paragraph."),
+    ]);
+    onTestFinished(() => shiftedClient.doc.destroy());
     const emptyMind = await core.createMind({ folderId: harbourId });
     emptyMindId = emptyMind.id;
-    const blockAId = String(readMind(mindClient).child(0).attrs.id ?? "");
-    const blockSecondId = String(readMind(mindClient).child(1).attrs.id ?? "");
+    const blockAId = String(readMind(shiftedClient).child(0).attrs.id ?? "");
+    const blockSecondId = String(readMind(shiftedClient).child(1).attrs.id ?? "");
     expect(blockAId).toBeTruthy();
 
     await core.askInNote({ mindId, words: "rewrite paragraph 1" });
-    await readDone.at;
+    await waitingProposed.at;
 
     // Schema lists version before changes so models emit version first.
     expect(schemaKeys.indexOf("version")).toBeGreaterThanOrEqual(0);
     expect(schemaKeys.indexOf("changes")).toBeGreaterThan(schemaKeys.indexOf("version"));
 
-    // Insert paragraph B before A so current ¶1 = B and ¶2 = A.
-    editMind(mindClient, (blocks) => [note("Inserted B before A."), ...blocks]);
-    const blockBId = String(readMind(mindClient).child(0).attrs.id ?? "");
+    // Accept the waiting ¶0+ proposal so live ¶1 = B and live ¶2 = A, while waitPropose.version stays valid.
+    shiftedClient.doc.transact(() => resolveProposals(shiftedClient.blocks, () => true, "accept"));
+    const blockBId = String(readMind(shiftedClient).child(0).attrs.id ?? "");
     expect(blockBId).not.toBe(blockAId);
-    insertedB.open();
+    acceptedB.open();
 
     await rewriteHeld.at;
     // Before version arrives, NOTHING may be drawn or anchored to B!
     expect(await core.noteDrafts()).toEqual([]);
-    expect(drafts.filter((e) => e.kind === "delta" && e.mindId === mindId)).toEqual([]);
+    expect(drafts.filter((e) => e.kind === "delta" && e.mindId === shiftedMindId)).toEqual([]);
     sendVersion.open();
 
     await versionSent.at;
-    // Once old version arrives, ¶1 anchors to A (not B) and ¶2 anchors to original second paragraph.
+    // Once valid version arrives, ¶1 anchors to A (not B) and ¶2 anchors to original second paragraph.
     const snaps = await core.noteDrafts();
     expect(snaps).toHaveLength(1);
     expect(snaps[0]?.parts[0]?.anchor).toEqual({ kind: "replace", blockId: blockAId });
@@ -684,13 +712,7 @@ rl.on("line", (line) => {
     endAddReady.open();
     await emptyAddReady.at;
     const allSnaps = await core.noteDrafts();
-    expect(
-      allSnaps.some(
-        (s) =>
-          s.mindId === mindId &&
-          s.parts.some((p) => p.anchor.kind === "end" && p.text === "Immediate end add."),
-      ),
-    ).toBe(true);
+    expect(allSnaps.some((s) => s.mindId === mindId)).toBe(false);
     expect(
       allSnaps.some(
         (s) =>
@@ -905,11 +927,14 @@ rl.on("line", (line) => {
       await proceedFailC.shut;
 
       // Fail call-c WITH its call ID while call-b is still active: only call-c clears.
+      const readBeforeC = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
+      );
       request.progress?.({
         kind: "draft",
         callId: "call-c",
         mindId: targetId,
-        version: "stale-version",
+        version: readBeforeC.version,
         changes: [{ index: 0, paragraph: "¶3", textDelta: "Will fail." }],
       });
       const failed = (await agent.callTool({
@@ -926,20 +951,18 @@ rl.on("line", (line) => {
         kind: "draft",
         callId: "call-c",
         mindId: targetId,
+        version: readBeforeC.version,
         changes: [{ index: 0, paragraph: "¶3", textDelta: "Late delta after failure." }],
       });
       afterFailC.reached();
       await proceedLandB.shut;
 
       // Now only call-b remains active: landing without a call ID swaps call-b cleanly.
-      const readAfterA = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
-      );
       await agent.callTool({
         name: "propose_changes",
         arguments: {
           mindId: targetId,
-          version: readAfterA.version,
+          version: readBeforeC.version,
           changes: [{ paragraph: "¶2", text: "Part one from B and part two." }],
         },
       });
@@ -1059,11 +1082,12 @@ rl.on("line", (line) => {
       await stepGates[1]?.shut;
 
       // 1 active draft (partial multi-paragraph draft): failure clears it.
+      const v1Fail = await readVersion();
       request.progress?.({
         kind: "draft",
         callId: "one-fail",
         mindId: targetId,
-        version: "stale-1",
+        version: v1Fail,
         changes: [{ index: 0, paragraph: "¶1", textDelta: "Partial failing first" }],
       });
       const oneFail = (await agent.callTool({
@@ -1109,18 +1133,19 @@ rl.on("line", (line) => {
       await stepGates[3]?.shut;
 
       // 2 active drafts (exact text beside its unfinished prefix): failure clears both.
+      const v2Fail = await readVersion();
       request.progress?.({
         kind: "draft",
         callId: "two-fail-exact",
         mindId: targetId,
-        version: "stale-2",
+        version: v2Fail,
         changes: [{ index: 0, paragraph: "¶2", textDelta: "Exact failing line." }],
       });
       request.progress?.({
         kind: "draft",
         callId: "two-fail-prefix",
         mindId: targetId,
-        version: "stale-2",
+        version: v2Fail,
         changes: [{ index: 0, paragraph: "¶2", textDelta: "Exact" }],
       });
       const twoFail = (await agent.callTool({
@@ -1170,25 +1195,26 @@ rl.on("line", (line) => {
       await stepGates[5]?.shut;
 
       // 3 active drafts: failure clears all three.
+      const v3Fail = await readVersion();
       request.progress?.({
         kind: "draft",
         callId: "tri-fail-1",
         mindId: targetId,
-        version: "stale-3",
+        version: v3Fail,
         changes: [{ index: 0, paragraph: "¶1", textDelta: "Tri fail one." }],
       });
       request.progress?.({
         kind: "draft",
         callId: "tri-fail-2",
         mindId: targetId,
-        version: "stale-3",
+        version: v3Fail,
         changes: [{ index: 0, paragraph: "¶2", textDelta: "Tri fail two." }],
       });
       request.progress?.({
         kind: "draft",
         callId: "tri-fail-3",
         mindId: targetId,
-        version: "stale-3",
+        version: v3Fail,
         changes: [{ index: 0, paragraph: "¶3", textDelta: "Tri fail three." }],
       });
       const triFail = (await agent.callTool({
@@ -1419,18 +1445,19 @@ rl.on("line", (line) => {
       await conv1Steps[1]?.shut;
 
       // Conv1 starts 2 drafts on Note 1 and fails Note 1 -> clears only Conv1's Note 1 drafts.
+      const v1Fail = await readVer(note1Id);
       request.progress?.({
         kind: "draft",
         callId: "c1-fail-a",
         mindId: note1Id,
-        version: "stale-x",
+        version: v1Fail,
         changes: [{ index: 0, paragraph: "¶2", textDelta: "Fail A." }],
       });
       request.progress?.({
         kind: "draft",
         callId: "c1-fail-b",
         mindId: note1Id,
-        version: "stale-x",
+        version: v1Fail,
         changes: [{ index: 0, paragraph: "¶3", textDelta: "Fail B." }],
       });
       const refused = (await agent.callTool({
@@ -1608,18 +1635,19 @@ rl.on("line", (line) => {
       await afterMultiLand.shut;
 
       // 2. Two drafts cleared on call-ID-less failure -> later deltas for both are dropped.
+      const vFail = await readVer();
       request.progress?.({
         kind: "draft",
         callId: "dead-fail-a",
         mindId: targetId,
-        version: "stale-f",
+        version: vFail,
         changes: [{ index: 0, paragraph: "¶2", textDelta: "Fail A" }],
       });
       request.progress?.({
         kind: "draft",
         callId: "dead-fail-b",
         mindId: targetId,
-        version: "stale-f",
+        version: vFail,
         changes: [{ index: 0, paragraph: "¶3", textDelta: "Fail B" }],
       });
       const refused = (await agent.callTool({
@@ -1635,14 +1663,14 @@ rl.on("line", (line) => {
         kind: "draft",
         callId: "dead-fail-a",
         mindId: targetId,
-        version: v1,
+        version: vFail,
         changes: [{ index: 0, paragraph: "¶end+", textDelta: "Zombie after fail A" }],
       });
       request.progress?.({
         kind: "draft",
         callId: "dead-fail-b",
         mindId: targetId,
-        version: v1,
+        version: vFail,
         changes: [{ index: 0, paragraph: "¶end+", textDelta: "Zombie after fail B" }],
       });
       afterMultiFail.reached();
@@ -1760,18 +1788,23 @@ rl.on("line", (line) => {
     for (const outcome of ["finished", "stop", "failed", "thrown"] as const) {
       const streamed = gate();
       const release = gate();
-      const run = scriptedRunner(async (_agent, request) => {
+      const run = scriptedRunner(async (agent, request) => {
         const targetId = mindIdOf(request);
+        const read = structured<{ version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
+        );
         request.progress?.({
           kind: "draft",
           callId: `unmatched-1-${outcome}`,
           mindId: targetId,
+          version: read.version,
           changes: [{ index: 0, paragraph: "¶end+", textDelta: "Unlanded draft one." }],
         });
         request.progress?.({
           kind: "draft",
           callId: `unmatched-2-${outcome}`,
           mindId: targetId,
+          version: read.version,
           changes: [{ index: 0, paragraph: "¶end+", textDelta: "Unlanded draft two." }],
         });
         streamed.reached();
@@ -2011,9 +2044,11 @@ rl.on("line", (line) => {
     mkdirSync(conversations, { recursive: true });
 
     const scriptPath = join(bin, "fake-claude-cutoff.mjs");
+    const versionFile = join(dir, "version.txt");
     await writeFile(
       scriptPath,
-      `import { createInterface } from "node:readline";
+      `import { readFileSync } from "node:fs";
+import { createInterface } from "node:readline";
 const args = process.argv.slice(2);
 if (args[0] === "--version") { console.log("2.1.330 (Claude Code)"); process.exit(0); }
 if (args[0] === "auth" || args[0] === "purge") process.exit(0);
@@ -2044,11 +2079,12 @@ rl.on("line", (line) => {
       ? rawContent.map((b) => (typeof b?.text === "string" ? b.text : "")).join("\\n")
       : "";
   const mindId = text.match(/mindId: ([^)]+)\\)/)?.[1] ?? "";
+  const noteVersion = readFileSync(${JSON.stringify(versionFile)}, "utf8").trim();
   const key = Object.keys(CUTOFFS).find((k) => text.includes(k)) ?? "cut-mid-word";
   say({ type: "system", subtype: "init", session_id: "sess-" + key, tools: ["mcp__incarnamind__propose_changes"], mcp_servers: [{ name: "incarnamind", status: "connected" }], model: "claude-sonnet-5-5" });
   part({ type: "message_start", message: {} });
   part({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_" + key, name: "mcp__incarnamind__propose_changes", input: {} } });
-  const pieces = ['{"mindId":"' + mindId + '","changes":[{"paragraph":"¶end+",', ...CUTOFFS[key]];
+  const pieces = ['{"mindId":"' + mindId + '","version":"' + noteVersion + '","changes":[{"paragraph":"¶end+",', ...CUTOFFS[key]];
   for (const piece of pieces) {
     part({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: piece } });
   }
@@ -2066,7 +2102,19 @@ rl.on("line", (line) => {
     }
 
     const ownAi = createOwnAi({ conversations, command });
-    const { core, mindId, mindClient, drafts, ended } = await setupEnv(ownAi);
+    const { core, mindId, harbourId, mindClient, drafts, ended } = await setupEnv(ownAi);
+    const reader = await core.connectAgent({
+      name: "Cutoff reader",
+      client: "other",
+      folderIds: [harbourId],
+      propose: false,
+    });
+    const readerAgent = await connectModernAgent(reader.launch);
+    const readNote = structured<{ version: string }>(
+      await readerAgent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+    );
+    await readerAgent.close();
+    await writeFile(versionFile, readNote.version);
 
     const cases: {
       tag: string;
@@ -2142,5 +2190,1644 @@ rl.on("line", (line) => {
       const turns = await core.noteConversation(convOf(start));
       expect(turns.at(-1)).toMatchObject({ outcome: "stopped", changedCount: 0 });
     }
+  });
+
+  // protects=on a non-empty Note, ¶end+, ¶0+, ¶+, and chained ¶+ stay held until a valid version arrives, never flash on missing or old versions (whether old arrives first or after held text), and never flash when the resolved call would be refused (#4107); fails_when=versionless or stale-version drafts draw into a non-empty Note and vanish on refusal
+  it("holds ¶end+, ¶0+, ¶+, and chained ¶+ on a non-empty Note until a valid version arrives, and never flashes on missing or old versions (#4107)", async () => {
+    const checkGates = Array.from({ length: 12 }, () => gate());
+    const finishRun = gate();
+    let otherMindId = "";
+    let beforeStaleReady = () => {};
+    let staleEditDone = () => {};
+    const waitForStaleEditTrigger = new Promise<void>((r) => {
+      beforeStaleReady = r;
+    });
+    const waitForStaleEditDone = new Promise<void>((r) => {
+      staleEditDone = r;
+    });
+
+    const run = scriptedRunner(async (agent, request) => {
+      const targetId = mindIdOf(request);
+      const readVer = async (id = targetId) =>
+        structured<{ version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId: id, named: true } }),
+        ).version;
+
+      // 1. Missing version on non-empty Note: ¶end+, ¶0+, ¶+, and ¶end+ + chained ¶+ must stay held and never flash.
+      const missingCases: Array<{
+        callId: string;
+        draftSteps: Array<{
+          changes: Array<{ index: number; paragraph?: string; textDelta?: string }>;
+        }>;
+        toolChanges: Array<{ paragraph: string; text: string }>;
+      }> = [
+        {
+          callId: "miss-end",
+          draftSteps: [
+            { changes: [{ index: 0, paragraph: "¶end+", textDelta: "Missing ver end." }] },
+          ],
+          toolChanges: [{ paragraph: "¶end+", text: "Missing ver end." }],
+        },
+        {
+          callId: "miss-zero",
+          draftSteps: [
+            { changes: [{ index: 0, paragraph: "¶0+", textDelta: "Missing ver zero." }] },
+          ],
+          toolChanges: [{ paragraph: "¶0+", text: "Missing ver zero." }],
+        },
+        {
+          callId: "miss-bare",
+          draftSteps: [
+            { changes: [{ index: 0, paragraph: "¶+", textDelta: "Missing ver bare." }] },
+          ],
+          toolChanges: [{ paragraph: "¶+", text: "Missing ver bare." }],
+        },
+        {
+          callId: "miss-chained",
+          draftSteps: [
+            { changes: [{ index: 0, paragraph: "¶end+", textDelta: "Missing chain first." }] },
+            { changes: [{ index: 1, paragraph: "¶+", textDelta: "Missing chain second." }] },
+          ],
+          toolChanges: [
+            { paragraph: "¶end+", text: "Missing chain first." },
+            { paragraph: "¶+", text: "Missing chain second." },
+          ],
+        },
+      ];
+      for (const mc of missingCases) {
+        for (const step of mc.draftSteps) {
+          request.progress?.({
+            kind: "draft",
+            callId: mc.callId,
+            mindId: targetId,
+            changes: step.changes,
+          });
+        }
+        const refused = (await agent.callTool({
+          name: "propose_changes",
+          arguments: { mindId: targetId, changes: mc.toolChanges },
+          _meta: { "claudecode/toolUseId": mc.callId },
+        })) as { isError?: boolean };
+        expect(refused.isError).toBe(true);
+      }
+      checkGates[0]?.reached();
+      await checkGates[0]?.shut;
+
+      // 2. Valid version arriving AFTER text: ¶end+, ¶0+, ¶+, and ¶end+ + chained ¶+ stay held, then flush and land cleanly.
+      const validLateCases: Array<{
+        gateHeld: number;
+        gateFlushed: number;
+        callId: string;
+        draftSteps: Array<{
+          changes: Array<{ index: number; paragraph?: string; textDelta?: string }>;
+        }>;
+        toolChanges: Array<{ paragraph: string; text: string }>;
+      }> = [
+        {
+          gateHeld: 1,
+          gateFlushed: 2,
+          callId: "late-end",
+          draftSteps: [
+            { changes: [{ index: 0, paragraph: "¶end+", textDelta: "Late end " }] },
+            { changes: [{ index: 0, textDelta: "part two." }] },
+          ],
+          toolChanges: [{ paragraph: "¶end+", text: "Late end part two." }],
+        },
+        {
+          gateHeld: 3,
+          gateFlushed: 4,
+          callId: "late-zero",
+          draftSteps: [
+            { changes: [{ index: 0, paragraph: "¶0+", textDelta: "Late zero opening." }] },
+          ],
+          toolChanges: [{ paragraph: "¶0+", text: "Late zero opening." }],
+        },
+        {
+          gateHeld: 5,
+          gateFlushed: 6,
+          callId: "late-bare",
+          draftSteps: [{ changes: [{ index: 0, paragraph: "¶+", textDelta: "Late bare add." }] }],
+          toolChanges: [{ paragraph: "¶+", text: "Late bare add." }],
+        },
+        {
+          gateHeld: 7,
+          gateFlushed: 8,
+          callId: "late-chained",
+          draftSteps: [
+            { changes: [{ index: 0, paragraph: "¶end+", textDelta: "Late chain first." }] },
+            { changes: [{ index: 1, paragraph: "¶+", textDelta: "Late chain second." }] },
+          ],
+          toolChanges: [
+            { paragraph: "¶end+", text: "Late chain first." },
+            { paragraph: "¶+", text: "Late chain second." },
+          ],
+        },
+      ];
+      for (const vc of validLateCases) {
+        const v = await readVer();
+        for (const step of vc.draftSteps) {
+          request.progress?.({
+            kind: "draft",
+            callId: vc.callId,
+            mindId: targetId,
+            changes: step.changes,
+          });
+        }
+        checkGates[vc.gateHeld]?.reached();
+        await checkGates[vc.gateHeld]?.shut;
+
+        request.progress?.({
+          kind: "draft",
+          callId: vc.callId,
+          mindId: targetId,
+          version: v,
+          changes: [],
+        });
+        checkGates[vc.gateFlushed]?.reached();
+        await checkGates[vc.gateFlushed]?.shut;
+
+        const res = structured<{ status: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: { mindId: targetId, version: v, changes: vc.toolChanges },
+            _meta: { "claudecode/toolUseId": vc.callId },
+          }),
+        );
+        expect(res.status).toBe("applied");
+      }
+
+      // 3. Old version arriving BEFORE text (with version omitted on later chunks, matching StreamedWriteParser)
+      //    and old (user-invalidated) version arriving AFTER held text: never shown for any anchor form.
+      const vBeforeEdit = await readVer();
+      beforeStaleReady();
+      await waitForStaleEditDone;
+
+      const oldCases: Array<{
+        callId: string;
+        version: string;
+        versionFirst: boolean;
+        draftSteps: Array<{
+          changes: Array<{ index: number; paragraph?: string; textDelta?: string }>;
+        }>;
+        toolChanges: Array<{ paragraph: string; text: string }>;
+      }> = [
+        {
+          callId: "old-first-end",
+          version: "unknown-old-version",
+          versionFirst: true,
+          draftSteps: [
+            { changes: [{ index: 0, paragraph: "¶end+", textDelta: "Old first end." }] },
+          ],
+          toolChanges: [{ paragraph: "¶end+", text: "Old first end." }],
+        },
+        {
+          callId: "old-first-chained",
+          version: vBeforeEdit,
+          versionFirst: true,
+          draftSteps: [
+            { changes: [{ index: 0, paragraph: "¶end+", textDelta: "Old first chain 1." }] },
+            { changes: [{ index: 1, paragraph: "¶+", textDelta: "Old first chain 2." }] },
+          ],
+          toolChanges: [
+            { paragraph: "¶end+", text: "Old first chain 1." },
+            { paragraph: "¶+", text: "Old first chain 2." },
+          ],
+        },
+        {
+          callId: "old-late-end",
+          version: vBeforeEdit,
+          versionFirst: false,
+          draftSteps: [{ changes: [{ index: 0, paragraph: "¶end+", textDelta: "Old late end." }] }],
+          toolChanges: [{ paragraph: "¶end+", text: "Old late end." }],
+        },
+        {
+          callId: "old-late-zero",
+          version: vBeforeEdit,
+          versionFirst: false,
+          draftSteps: [{ changes: [{ index: 0, paragraph: "¶0+", textDelta: "Old late zero." }] }],
+          toolChanges: [{ paragraph: "¶0+", text: "Old late zero." }],
+        },
+        {
+          callId: "old-late-bare",
+          version: vBeforeEdit,
+          versionFirst: false,
+          draftSteps: [{ changes: [{ index: 0, paragraph: "¶+", textDelta: "Old late bare." }] }],
+          toolChanges: [{ paragraph: "¶+", text: "Old late bare." }],
+        },
+        {
+          callId: "old-late-chained",
+          version: vBeforeEdit,
+          versionFirst: false,
+          draftSteps: [
+            { changes: [{ index: 0, paragraph: "¶end+", textDelta: "Old late chain 1." }] },
+            { changes: [{ index: 1, paragraph: "¶+", textDelta: "Old late chain 2." }] },
+          ],
+          toolChanges: [
+            { paragraph: "¶end+", text: "Old late chain 1." },
+            { paragraph: "¶+", text: "Old late chain 2." },
+          ],
+        },
+      ];
+      for (const oc of oldCases) {
+        if (oc.versionFirst) {
+          request.progress?.({
+            kind: "draft",
+            callId: oc.callId,
+            mindId: targetId,
+            version: oc.version,
+            changes: [],
+          });
+          for (const step of oc.draftSteps) {
+            request.progress?.({
+              kind: "draft",
+              callId: oc.callId,
+              mindId: targetId,
+              changes: step.changes,
+            });
+          }
+        } else {
+          for (const step of oc.draftSteps) {
+            request.progress?.({
+              kind: "draft",
+              callId: oc.callId,
+              mindId: targetId,
+              changes: step.changes,
+            });
+          }
+          request.progress?.({
+            kind: "draft",
+            callId: oc.callId,
+            mindId: targetId,
+            version: oc.version,
+            changes: [],
+          });
+        }
+        const refused = (await agent.callTool({
+          name: "propose_changes",
+          arguments: { mindId: targetId, version: oc.version, changes: oc.toolChanges },
+          _meta: { "claudecode/toolUseId": oc.callId },
+        })) as { isError?: boolean };
+        expect(refused.isError).toBe(true);
+      }
+      checkGates[9]?.reached();
+      await checkGates[9]?.shut;
+
+      // 4. Held text whose write will still be refused when the valid version arrives:
+      //    4a. Mixed held batch with valid ¶end+ plus out-of-range ¶99.
+      const vNow = await readVer();
+      request.progress?.({
+        kind: "draft",
+        callId: "refused-mixed",
+        mindId: targetId,
+        changes: [
+          { index: 0, paragraph: "¶end+", textDelta: "Would flash before ¶99 refusal." },
+          { index: 1, paragraph: "¶99", textDelta: "Out of range." },
+        ],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "refused-mixed",
+        mindId: targetId,
+        version: vNow,
+        changes: [],
+      });
+      const mixedRefused = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: targetId,
+          version: vNow,
+          changes: [
+            { paragraph: "¶end+", text: "Would flash before ¶99 refusal." },
+            { paragraph: "¶99", text: "Out of range." },
+          ],
+        },
+        _meta: { "claudecode/toolUseId": "refused-mixed" },
+      })) as { isError?: boolean };
+      expect(mixedRefused.isError).toBe(true);
+      checkGates[10]?.reached();
+      await checkGates[10]?.shut;
+
+      //    4b. Opening ¶+ after a waiting proposal on another Note (bareAddWaiting refusal).
+      const vOther = await readVer(otherMindId);
+      const waitRes = structured<{ version: string; status: string }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: otherMindId,
+            version: vOther,
+            changes: [{ paragraph: "¶end+", text: "Pending proposal." }],
+          },
+        }),
+      );
+      expect(waitRes.status).toBe("waiting");
+      request.progress?.({
+        kind: "draft",
+        callId: "refused-bare-waiting",
+        mindId: otherMindId,
+        changes: [{ index: 0, paragraph: "¶+", textDelta: "Should not flash after waiting." }],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "refused-bare-waiting",
+        mindId: otherMindId,
+        version: waitRes.version,
+        changes: [],
+      });
+      const bareWaitingRefused = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: otherMindId,
+          version: waitRes.version,
+          changes: [{ paragraph: "¶+", text: "Should not flash after waiting." }],
+        },
+        _meta: { "claudecode/toolUseId": "refused-bare-waiting" },
+      })) as { isError?: boolean };
+      expect(bareWaitingRefused.isError).toBe(true);
+      checkGates[11]?.reached();
+      await checkGates[11]?.shut;
+
+      await finishRun.shut;
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const { core, mindId, harbourId, mindClient, drafts, ended } = await setupEnv(run);
+    const other = await core.createMind({ title: "Other note", folderId: harbourId });
+    otherMindId = other.id;
+    const otherClient = await connectToMind(core, other.id);
+    await writeMind(otherClient, [note("Other opening.")]);
+    onTestFinished(() => otherClient.doc.destroy());
+
+    await core.askInNote({ mindId, words: "exercise non-empty version table" });
+
+    // Check 1: missing version — zero delta and zero clear events across all 4 anchor forms.
+    await checkGates[0]?.at;
+    expect(drafts).toEqual([]);
+    expect(await core.noteDrafts()).toEqual([]);
+    checkGates[0]?.open();
+
+    // Check 2: valid late version — each held before version, then flushed & landed cleanly.
+    const expectedLate = [
+      { held: 1, flushed: 2, callId: "late-end", texts: ["Late end part two."], kinds: ["end"] },
+      { held: 3, flushed: 4, callId: "late-zero", texts: ["Late zero opening."], kinds: ["top"] },
+      { held: 5, flushed: 6, callId: "late-bare", texts: ["Late bare add."], kinds: ["end"] },
+      {
+        held: 7,
+        flushed: 8,
+        callId: "late-chained",
+        texts: ["Late chain first.", "Late chain second."],
+        kinds: ["end", "end"],
+      },
+    ];
+    for (const exp of expectedLate) {
+      await checkGates[exp.held]?.at;
+      expect(await core.noteDrafts()).toEqual([]);
+      expect(drafts.filter((e) => e.draftId.endsWith(`:${exp.callId}`))).toEqual([]);
+      checkGates[exp.held]?.open();
+
+      await checkGates[exp.flushed]?.at;
+      const snaps = await core.noteDrafts();
+      expect(snaps).toHaveLength(1);
+      expect(snaps[0]?.parts.map((p) => p.text)).toEqual(exp.texts);
+      expect(snaps[0]?.parts.map((p) => p.anchor.kind)).toEqual(exp.kinds);
+      checkGates[exp.flushed]?.open();
+    }
+
+    // Trigger User edit so vBeforeEdit becomes old/stale.
+    await waitForStaleEditTrigger;
+    await writeMind(mindClient, [note("User edited opening."), note("User edited second.")]);
+    staleEditDone();
+
+    // Check 3: old versions (first and late) — zero delta and zero clear events.
+    const cursorBeforeOld = drafts.length;
+    await checkGates[9]?.at;
+    const oldEvents = drafts
+      .slice(cursorBeforeOld)
+      .filter((e) => /:old-(first|late)-/.test(e.draftId));
+    expect(oldEvents).toEqual([]);
+    expect(await core.noteDrafts()).toEqual([]);
+    checkGates[9]?.open();
+
+    // Check 4a: mixed held batch with out-of-range ¶99 — never flashes.
+    await checkGates[10]?.at;
+    expect(drafts.filter((e) => e.draftId.endsWith(":refused-mixed"))).toEqual([]);
+    expect(await core.noteDrafts()).toEqual([]);
+    checkGates[10]?.open();
+
+    // Check 4b: opening ¶+ after waiting proposal — never flashes.
+    await checkGates[11]?.at;
+    expect(drafts.filter((e) => e.draftId.endsWith(":refused-bare-waiting"))).toEqual([]);
+    expect(await core.noteDrafts()).toEqual([]);
+    checkGates[11]?.open();
+
+    finishRun.open();
+    await ended(1);
+    expect(drafts.filter((e) => e.kind === "clear")).toEqual([]);
+    expect(readMind(mindClient).textContent).toContain("User edited opening.");
+    expect(readMind(mindClient).textContent).not.toContain("Missing ver");
+    expect(readMind(mindClient).textContent).not.toContain("Old ");
+  });
+
+  // protects=on an empty Note, ¶end+, ¶0+, ¶+, and chained ¶+ stream at once when version is missing or arrives valid later, never show when an old version arrives first, and hold subsequent add chunks if an earlier invalid anchor is already held (#4107); fails_when=empty Note stalls waiting for version or flashes on an old version or invalid mixed batch
+  it("empty Note streams ¶end+, ¶0+, ¶+, and chained ¶+ at once without version or with late valid version, and never shows with an old version (#4107)", async () => {
+    const stepGates = Array.from({ length: 10 }, () => gate());
+    const finishRun = gate();
+    const emptyIds: Record<string, string> = {};
+
+    const run = scriptedRunner(async (agent, request) => {
+      // 1. Missing version on empty Notes: ¶end+, ¶0+, ¶+, and ¶end+ + chained ¶+ all stream at once and land cleanly.
+      const missingCases = [
+        {
+          key: "missEnd",
+          gateIdx: 0,
+          callId: "empty-miss-end",
+          draftSteps: [
+            { changes: [{ index: 0, paragraph: "¶end+", textDelta: "Empty end live." }] },
+          ],
+          toolChanges: [{ paragraph: "¶end+", text: "Empty end live." }],
+        },
+        {
+          key: "missZero",
+          gateIdx: 1,
+          callId: "empty-miss-zero",
+          draftSteps: [
+            { changes: [{ index: 0, paragraph: "¶0+", textDelta: "Empty zero live." }] },
+          ],
+          toolChanges: [{ paragraph: "¶0+", text: "Empty zero live." }],
+        },
+        {
+          key: "missBare",
+          gateIdx: 2,
+          callId: "empty-miss-bare",
+          draftSteps: [{ changes: [{ index: 0, paragraph: "¶+", textDelta: "Empty bare live." }] }],
+          toolChanges: [{ paragraph: "¶+", text: "Empty bare live." }],
+        },
+        {
+          key: "missChained",
+          gateIdx: 3,
+          callId: "empty-miss-chained",
+          draftSteps: [
+            { changes: [{ index: 0, paragraph: "¶end+", textDelta: "Empty chain 1." }] },
+            { changes: [{ index: 1, paragraph: "¶+", textDelta: "Empty chain 2." }] },
+          ],
+          toolChanges: [
+            { paragraph: "¶end+", text: "Empty chain 1." },
+            { paragraph: "¶+", text: "Empty chain 2." },
+          ],
+        },
+      ];
+      for (const mc of missingCases) {
+        const id = emptyIds[mc.key] ?? "";
+        for (const step of mc.draftSteps) {
+          request.progress?.({
+            kind: "draft",
+            callId: mc.callId,
+            mindId: id,
+            changes: step.changes,
+          });
+        }
+        stepGates[mc.gateIdx]?.reached();
+        await stepGates[mc.gateIdx]?.shut;
+        const res = structured<{ status: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: { mindId: id, changes: mc.toolChanges },
+            _meta: { "claudecode/toolUseId": mc.callId },
+          }),
+        );
+        expect(res.status).toBe(id === mindIdOf(request) ? "applied" : "waiting");
+      }
+
+      // 2. Valid version arriving AFTER text on empty Notes: shown at once before version, then lands cleanly.
+      const validLateCases = [
+        {
+          key: "lateEnd",
+          gateIdx: 4,
+          callId: "empty-late-end",
+          draftSteps: [
+            { changes: [{ index: 0, paragraph: "¶end+", textDelta: "Empty late end." }] },
+          ],
+          toolChanges: [{ paragraph: "¶end+", text: "Empty late end." }],
+        },
+        {
+          key: "lateZero",
+          gateIdx: 5,
+          callId: "empty-late-zero",
+          draftSteps: [
+            { changes: [{ index: 0, paragraph: "¶0+", textDelta: "Empty late zero." }] },
+          ],
+          toolChanges: [{ paragraph: "¶0+", text: "Empty late zero." }],
+        },
+        {
+          key: "lateBare",
+          gateIdx: 6,
+          callId: "empty-late-bare",
+          draftSteps: [{ changes: [{ index: 0, paragraph: "¶+", textDelta: "Empty late bare." }] }],
+          toolChanges: [{ paragraph: "¶+", text: "Empty late bare." }],
+        },
+        {
+          key: "lateChained",
+          gateIdx: 7,
+          callId: "empty-late-chained",
+          draftSteps: [
+            { changes: [{ index: 0, paragraph: "¶end+", textDelta: "Empty late chain 1." }] },
+            { changes: [{ index: 1, paragraph: "¶+", textDelta: "Empty late chain 2." }] },
+          ],
+          toolChanges: [
+            { paragraph: "¶end+", text: "Empty late chain 1." },
+            { paragraph: "¶+", text: "Empty late chain 2." },
+          ],
+        },
+      ];
+      for (const vc of validLateCases) {
+        const id = emptyIds[vc.key] ?? "";
+        const read = structured<{ version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId: id, named: true } }),
+        );
+        for (const step of vc.draftSteps) {
+          request.progress?.({
+            kind: "draft",
+            callId: vc.callId,
+            mindId: id,
+            changes: step.changes,
+          });
+        }
+        stepGates[vc.gateIdx]?.reached();
+        await stepGates[vc.gateIdx]?.shut;
+        request.progress?.({
+          kind: "draft",
+          callId: vc.callId,
+          mindId: id,
+          version: read.version,
+          changes: [],
+        });
+        const res = structured<{ status: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: { mindId: id, version: read.version, changes: vc.toolChanges },
+            _meta: { "claudecode/toolUseId": vc.callId },
+          }),
+        );
+        expect(res.status).toBe(id === mindIdOf(request) ? "applied" : "waiting");
+      }
+
+      // 3. Old version arriving BEFORE text on an empty Note (schema order): never shown for any anchor form.
+      const oldEmptyId = emptyIds.oldEmpty ?? "";
+      for (const [callId, changes] of [
+        ["empty-old-end", [{ index: 0, paragraph: "¶end+", textDelta: "Old empty end." }]],
+        ["empty-old-zero", [{ index: 0, paragraph: "¶0+", textDelta: "Old empty zero." }]],
+        ["empty-old-bare", [{ index: 0, paragraph: "¶+", textDelta: "Old empty bare." }]],
+        [
+          "empty-old-chained",
+          [
+            { index: 0, paragraph: "¶end+", textDelta: "Old empty chain 1." },
+            { index: 1, paragraph: "¶+", textDelta: "Old empty chain 2." },
+          ],
+        ],
+      ] as const) {
+        request.progress?.({
+          kind: "draft",
+          callId,
+          mindId: oldEmptyId,
+          version: "stale-empty-v",
+          changes: [],
+        });
+        for (const ch of changes) {
+          request.progress?.({ kind: "draft", callId, mindId: oldEmptyId, changes: [ch] });
+        }
+        const refused = (await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: oldEmptyId,
+            version: "stale-empty-v",
+            changes: changes.map((c) => ({ paragraph: c.paragraph, text: c.textDelta })),
+          },
+          _meta: { "claudecode/toolUseId": callId },
+        })) as { isError?: boolean };
+        expect(refused.isError).toBe(true);
+      }
+      stepGates[8]?.reached();
+      await stepGates[8]?.shut;
+
+      // 4. Versionless mixed invalid call on empty Note: ¶1 held -> following ¶end+ and ¶+ must also stay held.
+      request.progress?.({
+        kind: "draft",
+        callId: "empty-mixed-invalid",
+        mindId: oldEmptyId,
+        changes: [
+          { index: 0, paragraph: "¶1", textDelta: "Invalid first-write rewrite." },
+          { index: 1, paragraph: "¶end+", textDelta: "Must stay held behind ¶1." },
+          { index: 2, paragraph: "¶+", textDelta: "Must also stay held." },
+        ],
+      });
+      const mixedDenied = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: oldEmptyId,
+          changes: [
+            { paragraph: "¶1", text: "Invalid first-write rewrite." },
+            { paragraph: "¶end+", text: "Must stay held behind ¶1." },
+            { paragraph: "¶+", text: "Must also stay held." },
+          ],
+        },
+        _meta: { "claudecode/toolUseId": "empty-mixed-invalid" },
+      })) as { isError?: boolean };
+      expect(mixedDenied.isError).toBe(true);
+      stepGates[9]?.reached();
+      await stepGates[9]?.shut;
+
+      await finishRun.shut;
+      return { kind: "finished", reply: "Done." };
+    });
+
+    const { core, mindId, harbourId, drafts, ended } = await setupEnv(run);
+    for (const key of [
+      "missEnd",
+      "missZero",
+      "missBare",
+      "missChained",
+      "lateEnd",
+      "lateZero",
+      "lateBare",
+      "lateChained",
+      "oldEmpty",
+    ]) {
+      const m = await core.createMind({ folderId: harbourId });
+      const client = await connectToMind(core, m.id);
+      await writeMind(client, [note("")]);
+      onTestFinished(() => client.doc.destroy());
+      emptyIds[key] = m.id;
+    }
+
+    await core.askInNote({
+      mindId: emptyIds.missEnd ?? mindId,
+      words: "exercise empty-note version table",
+    });
+
+    // All 4 missing-version and all 4 late-valid-version empty-Note cases draw IMMEDIATELY before version!
+    const immediateExpectations = [
+      { gateIdx: 0, key: "missEnd", texts: ["Empty end live."] },
+      { gateIdx: 1, key: "missZero", texts: ["Empty zero live."] },
+      { gateIdx: 2, key: "missBare", texts: ["Empty bare live."] },
+      { gateIdx: 3, key: "missChained", texts: ["Empty chain 1.", "Empty chain 2."] },
+      { gateIdx: 4, key: "lateEnd", texts: ["Empty late end."] },
+      { gateIdx: 5, key: "lateZero", texts: ["Empty late zero."] },
+      { gateIdx: 6, key: "lateBare", texts: ["Empty late bare."] },
+      { gateIdx: 7, key: "lateChained", texts: ["Empty late chain 1.", "Empty late chain 2."] },
+    ];
+    for (const exp of immediateExpectations) {
+      await stepGates[exp.gateIdx]?.at;
+      const snaps = await core.noteDrafts();
+      const match = snaps.find((s) => s.mindId === emptyIds[exp.key]);
+      expect(match?.parts.map((p) => p.text)).toEqual(exp.texts);
+      stepGates[exp.gateIdx]?.open();
+    }
+
+    // Old version arriving first on empty Note: zero delta / zero clear events.
+    await stepGates[8]?.at;
+    expect(drafts.filter((e) => e.mindId === emptyIds.oldEmpty)).toEqual([]);
+    stepGates[8]?.open();
+
+    // Mixed invalid versionless batch on empty Note: zero delta / zero clear events.
+    await stepGates[9]?.at;
+    expect(drafts.filter((e) => e.mindId === emptyIds.oldEmpty)).toEqual([]);
+    stepGates[9]?.open();
+
+    finishRun.open();
+    await ended(1);
+    expect(drafts.filter((e) => e.kind === "clear")).toEqual([]);
+  });
+
+  // protects=holding ¶end+ on a non-empty Note adds zero delay when version arrives first, flushes at the exact tick version arrives when version is last (matching ¶1), and keeps empty-Note streaming at 0 ms (#4107); fails_when=first-shown latency regresses on valid writes
+  it("measures time to first shown text with a fake clock for version arriving first and arriving last (#4107)", async () => {
+    const ready = gate();
+    const done = gate();
+    let emptyMindId = "";
+    let validVersion = "";
+    let emitDraft:
+      | ((step: {
+          callId: string;
+          mindId: string;
+          version?: string;
+          changes: Array<{ index: number; paragraph?: string; textDelta?: string }>;
+        }) => void)
+      | null = null;
+
+    const run = scriptedRunner(async (agent, request) => {
+      const targetId = mindIdOf(request);
+      const read = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
+      );
+      validVersion = read.version;
+      emitDraft = (step) => request.progress?.({ kind: "draft", ...step });
+      ready.reached();
+      await done.shut;
+      return { kind: "finished", reply: "Measured." };
+    });
+
+    const { core, mindId, harbourId, ended } = await setupEnv(run);
+    const emptyMind = await core.createMind({ folderId: harbourId });
+    const emptyClient = await connectToMind(core, emptyMind.id);
+    await writeMind(emptyClient, [note("")]);
+    onTestFinished(() => emptyClient.doc.destroy());
+    emptyMindId = emptyMind.id;
+
+    await core.askInNote({ mindId, words: "measure first shown text timing" });
+    await ready.at;
+
+    const measure = (
+      callId: string,
+      schedule: Array<{
+        atMs: number;
+        mindId: string;
+        version?: string;
+        changes: Array<{ index: number; paragraph?: string; textDelta?: string }>;
+      }>,
+    ): number => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      let firstShownMs: number | null = null;
+      const t0 = Date.now();
+      const unsub = core.on("agents.noteDraft", (event) => {
+        if (
+          event.kind === "delta" &&
+          event.draftId.endsWith(`:${callId}`) &&
+          firstShownMs === null
+        ) {
+          firstShownMs = Date.now() - t0;
+        }
+      });
+      try {
+        for (const item of schedule) {
+          setTimeout(() => {
+            emitDraft?.({
+              callId,
+              mindId: item.mindId,
+              ...(item.version !== undefined ? { version: item.version } : {}),
+              changes: item.changes,
+            });
+          }, item.atMs);
+        }
+        const maxMs = Math.max(...schedule.map((s) => s.atMs));
+        vi.advanceTimersByTime(maxMs);
+      } finally {
+        unsub();
+        vi.useRealTimers();
+      }
+      return firstShownMs ?? -1;
+    };
+
+    // 1. Non-empty Note, ¶end+, version arrives first at 0 ms, first text chunk at 40 ms.
+    const versionFirstMs = measure("speed-ver-first", [
+      { atMs: 0, mindId, version: validVersion, changes: [] },
+      { atMs: 40, mindId, changes: [{ index: 0, paragraph: "¶end+", textDelta: "First words" }] },
+      { atMs: 80, mindId, changes: [{ index: 0, textDelta: " more." }] },
+    ]);
+
+    // 2. Non-empty Note, ¶end+, text arrives at 0 ms & 40 ms, valid version arrives last at 100 ms.
+    const versionLastEndMs = measure("speed-ver-last-end", [
+      { atMs: 0, mindId, changes: [{ index: 0, paragraph: "¶end+", textDelta: "First words" }] },
+      { atMs: 40, mindId, changes: [{ index: 0, textDelta: " more." }] },
+      { atMs: 100, mindId, version: validVersion, changes: [] },
+    ]);
+
+    // 3. Non-empty Note, ¶1 baseline, text arrives at 0 ms & 40 ms, valid version arrives last at 100 ms.
+    const versionLastRewriteMs = measure("speed-ver-last-rewrite", [
+      { atMs: 0, mindId, changes: [{ index: 0, paragraph: "¶1", textDelta: "Rewritten" }] },
+      { atMs: 40, mindId, changes: [{ index: 0, textDelta: " line." }] },
+      { atMs: 100, mindId, version: validVersion, changes: [] },
+    ]);
+
+    // 4. Empty Note, ¶end+, version omitted, text arrives at 0 ms.
+    const emptyNoteMs = measure("speed-empty-end", [
+      {
+        atMs: 0,
+        mindId: emptyMindId,
+        changes: [{ index: 0, paragraph: "¶end+", textDelta: "Hi" }],
+      },
+    ]);
+
+    console.log(
+      `[4107-fake-clock-ms] ${JSON.stringify({
+        versionFirstMs,
+        versionLastEndMs,
+        versionLastRewriteMs,
+        emptyNoteMs,
+      })}`,
+    );
+
+    expect(versionFirstMs).toBe(40);
+    expect(versionLastEndMs).toBe(100);
+    expect(versionLastRewriteMs).toBe(100);
+    expect(emptyNoteMs).toBe(0);
+
+    done.open();
+    await ended(1);
+  });
+
+  // protects=two propose_changes writes in one turn share the conversation's active AgentAccess (holding ownPending) across both conversationGrant and conversationLease so a second bare ¶+ after the first lands streams right after the first write's block and lands cleanly (#4047); fails_when=draftTarget falls back to a fresh AgentAccess without ownPending so the second bare ¶+ drops or fails to anchor
+  it("shares the conversation's active access across two writes in one turn so a second bare ¶+ streams and lands (#4047)", async () => {
+    for (const mode of ["grant", "lease"] as const) {
+      const firstLanded = gate();
+      const readFirstBlock = gate();
+      const secondMid = gate();
+      const secondRelease = gate();
+      const emptySecondMid = gate();
+      const emptySecondRelease = gate();
+
+      const runnerBase = scriptedRunner(async (agent, request) => {
+        const targetId = mindIdOf(request);
+        const read = structured<{ version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
+        );
+        const isFirstRun = read.version !== "";
+        if (isFirstRun && targetId === frontId) {
+          // Write 1 on non-empty front User Note -> pending in Yjs under turn's ownPending.
+          const w1 = structured<{ status: string; version: string; wrote: string[] }>(
+            await agent.callTool({
+              name: "propose_changes",
+              arguments: {
+                mindId: targetId,
+                version: read.version,
+                changes: [{ paragraph: "¶end+", text: `First write (${mode}).` }],
+              },
+            }),
+          );
+          expect(w1.status).toBe("applied");
+          firstLanded.reached();
+          await readFirstBlock.shut;
+
+          // Write 2 in the SAME turn, opening with bare ¶+ against w1.version!
+          request.progress?.({
+            kind: "draft",
+            callId: `c-second-bare-${mode}`,
+            mindId: targetId,
+            version: w1.version,
+            changes: [{ index: 0, paragraph: "¶+", textDelta: `Second bare (${mode}).` }],
+          });
+          secondMid.reached();
+          await secondRelease.shut;
+          const w2 = structured<{ status: string; version: string; wrote: string[] }>(
+            await agent.callTool({
+              name: "propose_changes",
+              arguments: {
+                mindId: targetId,
+                version: w1.version,
+                changes: [{ paragraph: "¶+", text: `Second bare (${mode}).` }],
+              },
+              _meta: { "claudecode/toolUseId": `c-second-bare-${mode}` },
+            }),
+          );
+          expect(w2.status).toBe("applied");
+          expect(w2.wrote).toContain("¶5");
+          return { kind: "finished", reply: "Two writes landed." };
+        }
+
+        // Empty front User Note: write 1 creates the only block (pending in ownPending),
+        // write 2 streams bare ¶+ in the same turn.
+        const e1 = structured<{ status: string; version: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: targetId,
+              changes: [{ paragraph: "¶0+", text: "First in empty note." }],
+            },
+          }),
+        );
+        expect(e1.status).toBe("applied");
+        request.progress?.({
+          kind: "draft",
+          callId: "c-empty-second-bare",
+          mindId: targetId,
+          version: e1.version,
+          changes: [{ index: 0, paragraph: "¶+", textDelta: "Second bare in empty note." }],
+        });
+        emptySecondMid.reached();
+        await emptySecondRelease.shut;
+        const e2 = structured<{ status: string; wrote: string[] }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: targetId,
+              version: e1.version,
+              changes: [{ paragraph: "¶+", text: "Second bare in empty note." }],
+            },
+            _meta: { "claudecode/toolUseId": "c-empty-second-bare" },
+          }),
+        );
+        expect(e2.status).toBe("applied");
+        expect(e2.wrote).toContain("¶2");
+        return { kind: "finished", reply: "Empty two writes landed." };
+      });
+      const runner: OwnAiRunner =
+        mode === "lease" ? { ...runnerBase, closeWarm: async () => {} } : runnerBase;
+
+      const { core, mindId, harbourId, mindClient, drafts, ended } = await setupEnv(runner);
+      const frontId = mindId;
+
+      await core.askInNote({ mindId, words: `two writes (${mode})` });
+      await firstLanded.at;
+      const docAfterW1 = readMind(mindClient);
+      const firstBlockId = String(docAfterW1.child(docAfterW1.childCount - 1).attrs.id ?? "");
+      expect(firstBlockId).toBeTruthy();
+      readFirstBlock.open();
+
+      await secondMid.at;
+      const snaps = await core.noteDrafts();
+      expect(snaps).toHaveLength(1);
+      expect(snaps[0]).toMatchObject({
+        mindId,
+        mode: "apply",
+        parts: [
+          {
+            index: 0,
+            anchor: { kind: "after", blockId: firstBlockId },
+            remove: false,
+            text: `Second bare (${mode}).`,
+          },
+        ],
+      });
+      secondRelease.open();
+      await ended(1);
+
+      expect(
+        drafts.some(
+          (e) =>
+            e.kind === "landing" &&
+            e.mindId === mindId &&
+            e.draftId.endsWith(`:c-second-bare-${mode}`),
+        ),
+      ).toBe(true);
+      expect(drafts.filter((e) => e.kind === "clear")).toEqual([]);
+
+      // Also verify an empty front User Note whose only block is write 1's ownPending proposal.
+      if (mode === "grant") {
+        const emptyMind = await core.createMind({ folderId: harbourId });
+        const emptyClient = await connectToMind(core, emptyMind.id);
+        await writeMind(emptyClient, [note("")]);
+        onTestFinished(() => emptyClient.doc.destroy());
+
+        await core.askInNote({ mindId: emptyMind.id, words: "two writes in empty note" });
+        await emptySecondMid.at;
+        const emptyDoc = readMind(emptyClient);
+        let emptyFirstId = "";
+        emptyDoc.forEach((child) => {
+          if (child.textContent.includes("First in empty note.")) {
+            emptyFirstId = String(child.attrs.id ?? "");
+          }
+        });
+        expect(emptyFirstId).toBeTruthy();
+        const emptySnaps = await core.noteDrafts();
+        expect(emptySnaps).toHaveLength(1);
+        expect(emptySnaps[0]).toMatchObject({
+          mindId: emptyMind.id,
+          mode: "apply",
+          parts: [
+            {
+              index: 0,
+              anchor: { kind: "after", blockId: emptyFirstId },
+              remove: false,
+              text: "Second bare in empty note.",
+            },
+          ],
+        });
+        emptySecondRelease.open();
+        await ended(2);
+        expect(
+          drafts.some(
+            (e) =>
+              e.kind === "landing" &&
+              e.mindId === emptyMind.id &&
+              e.draftId.endsWith(":c-empty-second-bare"),
+          ),
+        ).toBe(true);
+        expect(drafts.filter((e) => e.kind === "clear")).toEqual([]);
+      }
+    }
+  });
+
+  // protects=streamed drafts evaluate the exact same version and placement rules as resolveBuiltOnTold + placeChanges so draft visibility, anchor placement, and mode never drift from landed writes (#4047); fails_when=a draft draws when propose_changes refuses (reach/users change, removed title ¶0+, duplicate target, remove on +, >100 char version, no-record bare ¶+) or anchors/modes differently (TOP_ENDED_AT on titled Note, reviseProposal waiting mode)
+  it("follows the same version, anchor, and placement rules as landed writes (#4047)", async () => {
+    const reachReady = gate();
+    const reachMoved = gate();
+    const reachChecked = gate();
+    const usersReady = gate();
+    const usersChanged = gate();
+    const usersChecked = gate();
+    const titleRemoveReady = gate();
+    const titleRemoved = gate();
+    const titleChecked = gate();
+    const topTitledReady = gate();
+    const topTitledAccepted = gate();
+    const topTitledMid = gate();
+    const topTitledRelease = gate();
+    const dupAndRemoveChecked = gate();
+    const reviseMid = gate();
+    const reviseRelease = gate();
+    const noRecordReady = gate();
+    const noRecordRelease = gate();
+    const finishAll = gate();
+
+    let titledMindId = "";
+    let topTitledMindId = "";
+    let reviseMindId = "";
+    let emptyNoRecordMindId = "";
+    let reachMindId = "";
+    let usersMindId = "";
+    let emptyNoRecordVersion = "";
+    let runCount = 0;
+
+    const run = scriptedRunner(async (agent, request) => {
+      runCount += 1;
+      const targetId = mindIdOf(request);
+
+      if (runCount === 1) {
+        // 1. Cited-Document reach changed (was?.reach !== is?.reach with unchanged settled.version).
+        const found = structured<{ passages: { passageId: string; text: string }[] }>(
+          await agent.callTool({ name: "search", arguments: { query: "Ferries passengers" } }),
+        );
+        const passageId = found.passages[0]?.passageId ?? "";
+        expect(passageId).toBeTruthy();
+        const createdReach = structured<{ mindId: string }>(
+          await agent.callTool({
+            name: "create_mind",
+            arguments: {
+              title: "Cited reach note",
+              markdown: `Ferries carried 212,000 passengers [cite:${passageId}: Ferries carried 212,000 passengers.].`,
+            },
+          }),
+        );
+        reachMindId = createdReach.mindId;
+        const readReach = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: reachMindId, named: true },
+          }),
+        );
+        reachReady.reached();
+        await reachMoved.shut;
+
+        // Rewrite & remove of ¶1 must neither draw nor land; ¶1+ add must draw and land.
+        request.progress?.({
+          kind: "draft",
+          callId: "reach-rewrite",
+          mindId: reachMindId,
+          version: readReach.version,
+          changes: [{ index: 0, paragraph: "¶1", textDelta: "Rewrite out-of-reach cite." }],
+        });
+        const reachRewriteRes = (await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: reachMindId,
+            version: readReach.version,
+            changes: [{ paragraph: "¶1", text: "Rewrite out-of-reach cite." }],
+          },
+          _meta: { "claudecode/toolUseId": "reach-rewrite" },
+        })) as { isError?: boolean };
+        expect(reachRewriteRes.isError).toBe(true);
+
+        request.progress?.({
+          kind: "draft",
+          callId: "reach-remove",
+          mindId: reachMindId,
+          version: readReach.version,
+          changes: [{ index: 0, paragraph: "¶1", remove: true }],
+        });
+        const reachRemoveRes = (await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: reachMindId,
+            version: readReach.version,
+            changes: [{ paragraph: "¶1", remove: true }],
+          },
+          _meta: { "claudecode/toolUseId": "reach-remove" },
+        })) as { isError?: boolean };
+        expect(reachRemoveRes.isError).toBe(true);
+
+        request.progress?.({
+          kind: "draft",
+          callId: "reach-add",
+          mindId: reachMindId,
+          version: readReach.version,
+          changes: [{ index: 0, paragraph: "¶1+", textDelta: "Allowed add after ¶1." }],
+        });
+        const reachAddRes = structured<{ status: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: reachMindId,
+              version: readReach.version,
+              changes: [{ paragraph: "¶1+", text: "Allowed add after ¶1." }],
+            },
+            _meta: { "claudecode/toolUseId": "reach-add" },
+          }),
+        );
+        expect(reachAddRes.status).toBe("applied");
+        reachChecked.reached();
+        await reachChecked.shut;
+
+        // 2. User-run attribution changed on identical words (was?.users !== is?.users).
+        const createdUsers = structured<{ mindId: string }>(
+          await agent.callTool({
+            name: "create_mind",
+            arguments: { title: "Users mark note", markdown: "AI drafted sentence." },
+          }),
+        );
+        usersMindId = createdUsers.mindId;
+        const readUsers = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: usersMindId, named: true },
+          }),
+        );
+        usersReady.reached();
+        await usersChanged.shut;
+
+        request.progress?.({
+          kind: "draft",
+          callId: "users-rewrite",
+          mindId: usersMindId,
+          version: readUsers.version,
+          changes: [{ index: 0, paragraph: "¶1", textDelta: "Overwrite user-attributed words." }],
+        });
+        const usersRewriteRes = (await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: usersMindId,
+            version: readUsers.version,
+            changes: [{ paragraph: "¶1", text: "Overwrite user-attributed words." }],
+          },
+          _meta: { "claudecode/toolUseId": "users-rewrite" },
+        })) as { isError?: boolean };
+        expect(usersRewriteRes.isError).toBe(true);
+
+        request.progress?.({
+          kind: "draft",
+          callId: "users-add",
+          mindId: usersMindId,
+          version: readUsers.version,
+          changes: [{ index: 0, paragraph: "¶1+", textDelta: "Allowed add after user paragraph." }],
+        });
+        const usersAddRes = structured<{ status: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: usersMindId,
+              version: readUsers.version,
+              changes: [{ paragraph: "¶1+", text: "Allowed add after user paragraph." }],
+            },
+            _meta: { "claudecode/toolUseId": "users-add" },
+          }),
+        );
+        expect(usersAddRes.status).toBe("applied");
+        usersChecked.reached();
+        await usersChecked.shut;
+
+        // 3. Removed title ¶0 via accepted waiting proposal -> ¶0+ must neither draw nor land.
+        const readTitled = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: titledMindId, named: true },
+          }),
+        );
+        const waitRemoveTitle = structured<{ version: string; status: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: titledMindId,
+              version: readTitled.version,
+              changes: [{ paragraph: "¶0", remove: true }],
+            },
+          }),
+        );
+        expect(waitRemoveTitle.status).toBe("waiting");
+        titleRemoveReady.reached();
+        await titleRemoved.shut;
+
+        request.progress?.({
+          kind: "draft",
+          callId: "removed-title-zero-plus",
+          mindId: titledMindId,
+          version: waitRemoveTitle.version,
+          changes: [{ index: 0, paragraph: "¶0+", textDelta: "After removed title." }],
+        });
+        const zeroPlusRefused = (await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: titledMindId,
+            version: waitRemoveTitle.version,
+            changes: [{ paragraph: "¶0+", text: "After removed title." }],
+          },
+          _meta: { "claudecode/toolUseId": "removed-title-zero-plus" },
+        })) as { isError?: boolean };
+        expect(zeroPlusRefused.isError).toBe(true);
+        titleChecked.reached();
+        await titleChecked.shut;
+
+        // 4. waitingEnd resolving to TOP_ENDED_AT on a now-titled Note -> anchors after ¶0, NOT top!
+        const readTopTitled = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: topTitledMindId, named: true },
+          }),
+        );
+        const waitTopTitled = structured<{ version: string; status: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: topTitledMindId,
+              version: readTopTitled.version,
+              changes: [
+                { paragraph: "¶0+", text: "# New Title" },
+                { paragraph: "¶1", remove: true },
+              ],
+            },
+          }),
+        );
+        expect(waitTopTitled.status).toBe("waiting");
+        topTitledReady.reached();
+        await topTitledAccepted.shut;
+
+        request.progress?.({
+          kind: "draft",
+          callId: "top-titled-bare",
+          mindId: topTitledMindId,
+          version: waitTopTitled.version,
+          changes: [{ index: 0, paragraph: "¶+", textDelta: "Under the new title." }],
+        });
+        topTitledMid.reached();
+        await topTitledRelease.shut;
+        const landedTopTitled = structured<{ status: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: topTitledMindId,
+              version: waitTopTitled.version,
+              changes: [{ paragraph: "¶+", text: "Under the new title." }],
+            },
+            _meta: { "claudecode/toolUseId": "top-titled-bare" },
+          }),
+        );
+        expect(landedTopTitled.status).toBe("waiting");
+
+        // 5. Duplicate target (agents.propose.twice), remove on + forms, and >100-char version.
+        const readFront = structured<{ version: string }>(
+          await agent.callTool({ name: "read_mind", arguments: { mindId: targetId, named: true } }),
+        );
+        // 5a. Held duplicate [¶1, ¶1] followed by valid version -> never draws.
+        request.progress?.({
+          kind: "draft",
+          callId: "dup-target",
+          mindId: targetId,
+          changes: [
+            { index: 0, paragraph: "¶1", textDelta: "First rewrite." },
+            { index: 1, paragraph: "¶1", textDelta: "Duplicate rewrite." },
+          ],
+        });
+        request.progress?.({
+          kind: "draft",
+          callId: "dup-target",
+          mindId: targetId,
+          version: readFront.version,
+          changes: [],
+        });
+        const dupRefused = (await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: targetId,
+            version: readFront.version,
+            changes: [
+              { paragraph: "¶1", text: "First rewrite." },
+              { paragraph: "¶1", text: "Duplicate rewrite." },
+            ],
+          },
+          _meta: { "claudecode/toolUseId": "dup-target" },
+        })) as { isError?: boolean };
+        expect(dupRefused.isError).toBe(true);
+
+        // 5b. remove: true on + anchors -> never draws, always refused.
+        for (const [cid, para] of [
+          ["rem-plus-num", "¶1+"],
+          ["rem-plus-end", "¶end+"],
+          ["rem-plus-zero", "¶0+"],
+          ["rem-plus-bare", "¶+"],
+        ] as const) {
+          request.progress?.({
+            kind: "draft",
+            callId: cid,
+            mindId: targetId,
+            version: readFront.version,
+            changes: [{ index: 0, paragraph: para, remove: true }],
+          });
+          const remRefused = (await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: targetId,
+              version: readFront.version,
+              changes: [{ paragraph: para, remove: true }],
+            },
+            _meta: { "claudecode/toolUseId": cid },
+          })) as { isError?: boolean };
+          expect(remRefused.isError).toBe(true);
+        }
+
+        // 5c. Overlong version (> 100 chars) -> never draws, refused.
+        const longVersion = "v".repeat(101);
+        request.progress?.({
+          kind: "draft",
+          callId: "overlong-ver",
+          mindId: targetId,
+          version: longVersion,
+          changes: [{ index: 0, paragraph: "¶end+", textDelta: "Overlong version." }],
+        });
+        const longRefused = (await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: targetId,
+            version: longVersion,
+            changes: [{ paragraph: "¶end+", text: "Overlong version." }],
+          },
+          _meta: { "claudecode/toolUseId": "overlong-ver" },
+        })) as { isError?: boolean };
+        expect(longRefused.isError).toBe(true);
+
+        // Also seed a waiting proposal on reviseMindId and read emptyNoRecordMindId's note.version
+        // on this pairing so pairing 2 can exercise !then && note.version === version.
+        const readRev = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: reviseMindId, named: true },
+          }),
+        );
+        const waitRev = structured<{ status: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: reviseMindId,
+              version: readRev.version,
+              changes: [{ paragraph: "¶1", text: "Waiting proposal to revise." }],
+            },
+          }),
+        );
+        expect(waitRev.status).toBe("waiting");
+        const readEmpty = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: emptyNoRecordMindId, named: true },
+          }),
+        );
+        emptyNoRecordVersion = readEmpty.version;
+
+        dupAndRemoveChecked.reached();
+        await dupAndRemoveChecked.shut;
+        return { kind: "finished", reply: "Run 1 done." };
+      }
+
+      if (runCount === 2) {
+        // 6. reviseProposal on front: draft uses mode "waiting" (matching landed write).
+        const readRev = structured<{ version: string }>(
+          await agent.callTool({
+            name: "read_mind",
+            arguments: { mindId: reviseMindId, named: true },
+          }),
+        );
+        request.progress?.({
+          kind: "draft",
+          callId: "revise-draft",
+          mindId: reviseMindId,
+          version: readRev.version,
+          changes: [{ index: 0, paragraph: "¶1", textDelta: "Revised waiting proposal." }],
+        });
+        reviseMid.reached();
+        await reviseRelease.shut;
+        const landedRev = structured<{ status: string }>(
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId: reviseMindId,
+              version: readRev.version,
+              changes: [{ paragraph: "¶1", text: "Revised waiting proposal." }],
+            },
+            _meta: { "claudecode/toolUseId": "revise-draft" },
+          }),
+        );
+        expect(landedRev.status).toBe("waiting");
+        return { kind: "finished", reply: "Run 2 done." };
+      }
+
+      // 7. Run 3 (second pairing, no read_mind record for emptyNoRecordMindId):
+      //    7a. Versionless ¶+ drawn on empty Note, then late no-record version arrives -> clears
+      //        immediately on bareAddNoRecord (matching propose_changes refusal).
+      request.progress?.({
+        kind: "draft",
+        callId: "norecord-bare-late",
+        mindId: emptyNoRecordMindId,
+        changes: [{ index: 0, paragraph: "¶+", textDelta: "Bare add without record." }],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "norecord-bare-late",
+        mindId: emptyNoRecordMindId,
+        version: emptyNoRecordVersion,
+        changes: [],
+      });
+      const noRecordBareRefused = (await agent.callTool({
+        name: "propose_changes",
+        arguments: {
+          mindId: emptyNoRecordMindId,
+          version: emptyNoRecordVersion,
+          changes: [{ paragraph: "¶+", text: "Bare add without record." }],
+        },
+        _meta: { "claudecode/toolUseId": "norecord-bare-late" },
+      })) as { isError?: boolean };
+      expect(noRecordBareRefused.isError).toBe(true);
+
+      //    7b. Versionless ¶end+ drawn on empty Note, then late no-record version arrives, then
+      //        chained ¶+ arrives -> replay preserves index 0 so chained ¶+ stays shown & lands!
+      request.progress?.({
+        kind: "draft",
+        callId: "norecord-chained-late",
+        mindId: emptyNoRecordMindId,
+        changes: [{ index: 0, paragraph: "¶end+", textDelta: "First no-record line." }],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "norecord-chained-late",
+        mindId: emptyNoRecordMindId,
+        version: emptyNoRecordVersion,
+        changes: [],
+      });
+      request.progress?.({
+        kind: "draft",
+        callId: "norecord-chained-late",
+        mindId: emptyNoRecordMindId,
+        changes: [{ index: 1, paragraph: "¶+", textDelta: "Chained no-record line." }],
+      });
+      noRecordReady.reached();
+      await noRecordRelease.shut;
+      const noRecordChainedLanded = structured<{ status: string }>(
+        await agent.callTool({
+          name: "propose_changes",
+          arguments: {
+            mindId: emptyNoRecordMindId,
+            version: emptyNoRecordVersion,
+            changes: [
+              { paragraph: "¶end+", text: "First no-record line." },
+              { paragraph: "¶+", text: "Chained no-record line." },
+            ],
+          },
+          _meta: { "claudecode/toolUseId": "norecord-chained-late" },
+        }),
+      );
+      expect(noRecordChainedLanded.status).toBe("applied");
+      await finishAll.shut;
+      return { kind: "finished", reply: "Run 3 done." };
+    });
+
+    const { core, mindId, harbourId, reportId, drafts, ended } = await setupEnv(run);
+    const privateFolder = await core.createLibraryGroup({ name: "Unshared", description: "" });
+
+    const titledMind = await core.createMind({ folderId: harbourId });
+    titledMindId = titledMind.id;
+    const titledClient = await connectToMind(core, titledMind.id);
+    await writeMind(titledClient, [heading(1, "Old Title"), note("Body text.")]);
+    onTestFinished(() => titledClient.doc.destroy());
+
+    const topTitledMind = await core.createMind({ folderId: harbourId });
+    topTitledMindId = topTitledMind.id;
+    const topTitledClient = await connectToMind(core, topTitledMind.id);
+    await writeMind(topTitledClient, [note("Only paragraph.")]);
+    onTestFinished(() => topTitledClient.doc.destroy());
+
+    const reviseMind = await core.createMind({ folderId: harbourId });
+    reviseMindId = reviseMind.id;
+    const reviseClient = await connectToMind(core, reviseMind.id);
+    await writeMind(reviseClient, [note("Original paragraph.")]);
+    onTestFinished(() => reviseClient.doc.destroy());
+
+    const emptyNoRecordMind = await core.createMind({ folderId: harbourId });
+    emptyNoRecordMindId = emptyNoRecordMind.id;
+    const emptyNoRecordClient = await connectToMind(core, emptyNoRecordMind.id);
+    await writeMind(emptyNoRecordClient, [note("")]);
+    onTestFinished(() => emptyNoRecordClient.doc.destroy());
+
+    await core.askInNote({ mindId, words: "exercise unified version rules" });
+
+    // 1. Move Report.md out of shared folder -> flips was?.reach !== is?.reach.
+    await reachReady.at;
+    await core.assignDocumentGroup(reportId, privateFolder.id);
+    reachMoved.open();
+    await reachChecked.at;
+    expect(drafts.filter((e) => e.draftId.endsWith(":reach-rewrite"))).toEqual([]);
+    expect(drafts.filter((e) => e.draftId.endsWith(":reach-remove"))).toEqual([]);
+    expect(drafts.some((e) => e.kind === "landing" && e.draftId.endsWith(":reach-add"))).toBe(true);
+    reachChecked.open();
+
+    // 2. Replace AI text mark with identical User-authored words -> flips was?.users !== is?.users.
+    await usersReady.at;
+    const usersClient = await connectToMind(core, usersMindId);
+    onTestFinished(() => usersClient.doc.destroy());
+    editMind(usersClient, (blocks) =>
+      blocks.map((block) =>
+        block.content?.some((n) => n.text?.includes("AI drafted sentence."))
+          ? {
+              ...block,
+              content: block.content.map((n) => ({ type: "text", text: n.text ?? "" })),
+            }
+          : block,
+      ),
+    );
+    usersChanged.open();
+    await usersChecked.at;
+    expect(drafts.filter((e) => e.draftId.endsWith(":users-rewrite"))).toEqual([]);
+    expect(drafts.some((e) => e.kind === "landing" && e.draftId.endsWith(":users-add"))).toBe(true);
+    usersChecked.open();
+
+    // 3. Accept title removal -> ¶0+ against waitRemoveTitle.version must never draw.
+    await titleRemoveReady.at;
+    titledClient.doc.transact(() => resolveProposals(titledClient.blocks, () => true, "accept"));
+    titleRemoved.open();
+    await titleChecked.at;
+    expect(drafts.filter((e) => e.draftId.endsWith(":removed-title-zero-plus"))).toEqual([]);
+    titleChecked.open();
+
+    // 4. Accept title insert + ¶1 removal -> bare ¶+ must anchor after new ¶0, NOT top.
+    await topTitledReady.at;
+    topTitledClient.doc.transact(() =>
+      resolveProposals(topTitledClient.blocks, () => true, "accept"),
+    );
+    const newTitleId = String(readMind(topTitledClient).child(0).attrs.id ?? "");
+    expect(newTitleId).toBeTruthy();
+    topTitledAccepted.open();
+
+    await topTitledMid.at;
+    const topTitledSnaps = await core.noteDrafts();
+    expect(topTitledSnaps).toHaveLength(1);
+    expect(topTitledSnaps[0]?.parts[0]?.anchor).toEqual({ kind: "after", blockId: newTitleId });
+    topTitledRelease.open();
+
+    // 5. Duplicate target, remove on +, overlong version -> zero delta and zero clear events.
+    await dupAndRemoveChecked.at;
+    for (const cid of [
+      "dup-target",
+      "rem-plus-num",
+      "rem-plus-end",
+      "rem-plus-zero",
+      "rem-plus-bare",
+      "overlong-ver",
+    ]) {
+      expect(
+        drafts.filter((e) => e.draftId.endsWith(`:${cid}`)),
+        cid,
+      ).toEqual([]);
+    }
+    dupAndRemoveChecked.open();
+    await ended(1);
+
+    // 6. Start a reviseProposal request on reviseMindId -> draft mode must be "waiting".
+    const waitingRefs = pendingProposals(reviseClient.blocks);
+    expect(waitingRefs.length).toBeGreaterThan(0);
+    const reviseRequest = waitingRefs[0]?.request ?? "";
+    const reviseIds = waitingRefs.map((ref) => ref.id);
+    await core.askInNote({
+      mindId: reviseMindId,
+      words: "revise the waiting change",
+      reviseProposal: { request: reviseRequest, ids: reviseIds },
+    });
+    await reviseMid.at;
+    const reviseSnaps = await core.noteDrafts();
+    expect(reviseSnaps).toHaveLength(1);
+    expect(reviseSnaps[0]).toMatchObject({ mindId: reviseMindId, mode: "waiting" });
+    reviseRelease.open();
+    await ended(2);
+
+    // 7. Second pairing with no read_mind record for emptyNoRecordMindId.
+    const secondPairing = await core.connectAgent({
+      name: "Claude Code Two",
+      client: "claude-code",
+      folderIds: [harbourId],
+      propose: true,
+    });
+    await core.askInNote({
+      mindId: emptyNoRecordMindId,
+      words: "exercise no-record late version",
+      pairingId: secondPairing.pairing.id,
+    });
+    await noRecordReady.at;
+    // 7a cleared on late no-record version (bareAddNoRecord).
+    expect(
+      drafts.some((e) => e.kind === "clear" && e.draftId.endsWith(":norecord-bare-late")),
+    ).toBe(true);
+    // 7b stayed alive across late no-record version and chained ¶+!
+    const noRecordSnaps = await core.noteDrafts();
+    expect(noRecordSnaps).toHaveLength(1);
+    expect(noRecordSnaps[0]?.parts.map((p) => p.text)).toEqual([
+      "First no-record line.",
+      "Chained no-record line.",
+    ]);
+    noRecordRelease.open();
+    finishAll.open();
+    await ended(3);
+    expect(
+      drafts.some((e) => e.kind === "landing" && e.draftId.endsWith(":norecord-chained-late")),
+    ).toBe(true);
   });
 });
