@@ -196,6 +196,8 @@ export const messages = {
     "1 formula has no saved result and couldn’t be worked out: open the file in Excel and save it.",
   "viewer.sheet.notWorked.other":
     "{count} formulas have no saved result and couldn’t be worked out: open the file in Excel and save it.",
+  "viewer.sheet.notWorked.also":
+    "{count} couldn’t be worked out: open the file in Excel and save it.",
   "viewer.slide.ask": "Ask about this slide",
   "viewer.slide.chart": "Chart",
   "viewer.slide.hidden": "hidden",

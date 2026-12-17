@@ -16,28 +16,33 @@ export interface SheetWorked {
 }
 
 /**
- * The values the core worked out when it read this version of a workbook, by sheet; null until
- * they are read, for a CSV, and when the version read isn't the one shown.
+ * The values the core worked out when it read this version of a workbook, by sheet; null while
+ * that version is still being read, and none when the version read isn't the one shown.
  */
 export function useWorkedValues(document: Document): ReadonlyMap<string, SheetWorked> | null {
   const [worked, setWorked] = useState<ReadonlyMap<string, SheetWorked> | null>(null);
   const { id, kind, contentHash, status } = document;
   useEffect(() => {
-    setWorked(null);
+    setWorked(kind === "xlsx" ? null : NONE);
     if (kind !== "xlsx" || status === "queued" || status === "extracting") return;
     let current = true;
     core
       .readDocumentText(id)
       .then((text) => {
-        if (current && text.contentHash === contentHash) setWorked(bySheet(text.pages));
+        if (current) setWorked(text.contentHash === contentHash ? bySheet(text.pages) : NONE);
       })
-      .catch((error: unknown) => console.error("viewer.sheet.workedValues", error));
+      .catch((error: unknown) => {
+        console.error("viewer.sheet.workedValues", error);
+        if (current) setWorked(NONE);
+      });
     return () => {
       current = false;
     };
   }, [id, kind, contentHash, status]);
   return worked;
 }
+
+const NONE: ReadonlyMap<string, SheetWorked> = new Map();
 
 type Page = Awaited<ReturnType<typeof core.readDocumentText>>["pages"][number];
 
@@ -60,36 +65,38 @@ function bySheet(pages: readonly Page[]): Map<string, SheetWorked> {
   return sheets;
 }
 
-/** Once for the sheet shown: that IncarnaMind worked its values out, and those it couldn't. */
+/**
+ * Once for the sheet shown: that IncarnaMind worked its values out, and how many it couldn't, in
+ * one line when both are so.
+ */
 export function WorkedValuesNotice({ worked }: { worked: SheetWorked | undefined }) {
   const t = useT();
-  if (!worked) return null;
+  if (!worked || (worked.cells.size === 0 && worked.notWorked === 0)) return null;
   const count = worked.cells.size;
   const names = worked.from.join("”, “");
+  const notWorked = { count: worked.notWorked.toLocaleString() };
+  if (count === 0)
+    return (
+      <p data-testid="viewer-sheet-not-worked" className="viewer-sheet-notice">
+        {t(
+          worked.notWorked === 1 ? "viewer.sheet.notWorked.one" : "viewer.sheet.notWorked.other",
+          notWorked,
+        )}
+      </p>
+    );
+  const said = t(
+    names
+      ? count === 1
+        ? "viewer.sheet.worked.hidden.one"
+        : "viewer.sheet.worked.hidden.other"
+      : count === 1
+        ? "viewer.sheet.worked.one"
+        : "viewer.sheet.worked.other",
+    { count: count.toLocaleString(), names },
+  );
   return (
-    <>
-      {count > 0 && (
-        <p data-testid="viewer-sheet-worked" className="viewer-sheet-notice">
-          {t(
-            names
-              ? count === 1
-                ? "viewer.sheet.worked.hidden.one"
-                : "viewer.sheet.worked.hidden.other"
-              : count === 1
-                ? "viewer.sheet.worked.one"
-                : "viewer.sheet.worked.other",
-            { count: count.toLocaleString(), names },
-          )}
-        </p>
-      )}
-      {worked.notWorked > 0 && (
-        <p data-testid="viewer-sheet-not-worked" className="viewer-sheet-notice">
-          {t(
-            worked.notWorked === 1 ? "viewer.sheet.notWorked.one" : "viewer.sheet.notWorked.other",
-            { count: worked.notWorked.toLocaleString() },
-          )}
-        </p>
-      )}
-    </>
+    <p data-testid="viewer-sheet-worked" className="viewer-sheet-notice">
+      {worked.notWorked > 0 ? `${said} ${t("viewer.sheet.notWorked.also", notWorked)}` : said}
+    </p>
   );
 }

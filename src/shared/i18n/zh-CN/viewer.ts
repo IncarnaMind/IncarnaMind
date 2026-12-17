@@ -184,6 +184,7 @@ export const messages = {
   "viewer.sheet.notWorked.one": "1 个公式没有保存结果，也无法算出：请在 Excel 中打开文件并保存。",
   "viewer.sheet.notWorked.other":
     "{count} 个公式没有保存结果，也无法算出：请在 Excel 中打开文件并保存。",
+  "viewer.sheet.notWorked.also": "另有 {count} 个无法算出：请在 Excel 中打开文件并保存。",
   "viewer.slide.ask": "就这张幻灯片提问",
   "viewer.slide.chart": "图表",
   "viewer.slide.hidden": "已隐藏",
