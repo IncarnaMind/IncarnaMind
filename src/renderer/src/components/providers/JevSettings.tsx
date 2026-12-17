@@ -4,7 +4,6 @@ import {
   JEV_DEFAULT_MODEL,
   type JevSettings,
   type SaveJevSettingsInput,
-  type SecretStorageStatus,
 } from "../../../../core/api";
 import { JEV_SERVICE } from "../../../../core/providers/jev";
 import { serviceForUrl } from "../../../../core/providers/service";
@@ -23,6 +22,7 @@ import {
   inputClass,
   primaryButtonClass,
 } from "../ui";
+import { SecretStorageProblem, useSecretStorage } from "../useSecretStorage";
 import { setUpJevForSorting } from "./jevSetUp";
 import { SecretStorageNotice, TestResult } from "./ProviderForm";
 import { useProviderKey } from "./shared";
@@ -81,15 +81,13 @@ export function JevForm({
   const [busy, setBusy] = useState<"testing" | "saving" | null>(null);
   const [test, setTest] = useState<ConnectionTestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [secretStorage, setSecretStorage] = useState<SecretStorageStatus | null>(null);
+  const secretState = useSecretStorage();
+  const { storage: secretStorage, accept: acceptPlainText } = secretState;
   const keyField = useRef<HTMLInputElement>(null);
   const buttons = useRef<HTMLDivElement>(null);
   const problem = useRef<HTMLDivElement>(null);
   const mounted = useMounted();
 
-  useEffect(() => {
-    core.getSecretStorage().then(setSecretStorage, () => undefined);
-  }, []);
   const fromPicker = sorting !== undefined;
   // In the setup card, which scrolls in a short window, the form's buttons come into view with
   // the key field, and the field wins where both can't show.
@@ -151,14 +149,6 @@ export function JevForm({
     void run("saving");
   };
 
-  const acceptPlainText = async () => {
-    try {
-      setSecretStorage(await core.acceptPlainTextSecretStorage());
-    } catch (failure) {
-      setError(errorMessage(failure, t));
-    }
-  };
-
   const percentInput = (value: number, onChange: (next: number) => void, label: string) => (
     <label className={`flex-1 ${fieldLabelClass}`}>
       {label}
@@ -204,6 +194,7 @@ export function JevForm({
         {current.hasApiKey && <span className={hintClass}>{t("providers.form.apiKeySaved")}</span>}
       </label>
 
+      <SecretStorageProblem state={secretState} />
       {secretStorage && !secretStorage.canSave && (
         <SecretStorageNotice status={secretStorage} onAccept={() => void acceptPlainText()} />
       )}

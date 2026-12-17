@@ -107,12 +107,12 @@ import { reportFullScreen, titleBarOptions } from "./titleBar";
 import { guardQuit } from "./unsavedChanges";
 import { canReopenAfterUpdate, registerUpdateCheck, startAutoUpdates } from "./updater";
 import { isAppWindow, isListeningWindow } from "./windowRoles";
+import { showPreparedWindow } from "./windowShow";
 import {
   cascadeWindowPlace,
   createWindowStore,
   openSavedWindows,
   savedWindows,
-  showPreparedWindow,
   type WindowPlace,
 } from "./windowState";
 
@@ -421,19 +421,21 @@ const listeningWindows = () => BrowserWindow.getAllWindows().filter(isListeningW
 
 /** Reopens every window kept in `window.json` (the last-closed window, or every window after open-at-login; #3937). */
 function reopenSavedWindows(): BrowserWindow {
+  const appWasActive = process.platform === "darwin" && app.isActive();
   return openSavedWindows(
     app.getPath("userData"),
     DEFAULT_WINDOW_SIZE,
     MIN_WINDOW_SIZE,
-    (place, { save, focus }) => createWindow({ id: place.id, place, save, focus }),
+    (place, { save, focus }) => createWindow({ id: place.id, place, save, focus, appWasActive }),
   );
 }
 
 /** Opens a fresh window on Home, cascaded from the front window so they never stack exactly (#3937). */
 function openNewWindow(): BrowserWindow | null {
   if (closingForUpdate || !core) return null;
+  const appWasActive = process.platform === "darwin" && app.isActive();
   const place = cascadeWindowPlace(appWindows()[0] ?? null, DEFAULT_WINDOW_SIZE, MIN_WINDOW_SIZE);
-  return createWindow({ id: randomUUID(), place, focus: true });
+  return createWindow({ id: randomUUID(), place, focus: true, appWasActive });
 }
 
 function showFront(): BrowserWindow | null {
@@ -541,14 +543,6 @@ function exposeCore(core: Core): void {
         window.webContents.once("did-finish-load", () => {
           if (!window.isDestroyed()) window.webContents.send(EVENT_CHANNEL, name, payload);
         });
-        if (brings && !testNoFocus) {
-          window.once("ready-to-show", () => {
-            if (!window.isDestroyed()) {
-              window.focus();
-              app.focus({ steal: true });
-            }
-          });
-        }
         return;
       }
       if (!target.isDestroyed()) {
@@ -590,6 +584,7 @@ function createWindow(options?: {
   place?: WindowPlace;
   focus?: boolean;
   save?: boolean;
+  appWasActive?: boolean;
 }): BrowserWindow {
   const id = options?.id ?? "main";
   const place = options?.place ??
@@ -629,21 +624,20 @@ function createWindow(options?: {
   else appendMru(window);
   const contentsId = window.webContents.id;
   allowCanvases(window, () => core, logger);
-  window.on("focus", () => {
+  const onFocused = () => {
     rememberMru(window);
     setFocusedMenuWindow(window);
-  });
+  };
+  window.on("focus", onFocused);
   window.once("ready-to-show", () => {
     if (closingForUpdate) return;
     showPreparedWindow(window, {
       maximized: place.maximized,
       focus: shouldFocus,
       stealAppFocus: options?.focus === true,
+      lostAppFocus: options?.focus === true && options.appWasActive === true && !app.isActive(),
       noFocus: testNoFocus,
-      onFocused: () => {
-        rememberMru(window);
-        setFocusedMenuWindow(window);
-      },
+      onFocused,
       stealFocus: () => app.focus({ steal: true }),
     });
     shownWindows.add(window);

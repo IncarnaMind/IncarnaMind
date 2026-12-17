@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { BrowserWindow, Rectangle } from "electron";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { showPreparedWindow } from "../../src/main/windowShow";
 import {
   cascadeWindowPlace,
   createWindowStore,
@@ -21,7 +22,6 @@ import {
   openSavedWindows,
   parseWindowFile,
   savedWindows,
-  showPreparedWindow,
 } from "../../src/main/windowState";
 
 const mockScreen = vi.hoisted(() => ({
@@ -623,5 +623,39 @@ describe("multi-window window.json v2 (#3937)", () => {
       stealFocus: () => calls.push("stealFocus"),
     });
     expect(calls).toEqual(["showInactive", "onFocused"]);
+  });
+
+  it.each([
+    ["active throughout", true, true, false, false],
+    ["switched away", true, false, false, true],
+    ["asked from outside", false, false, false, false],
+    ["asked from outside then active", false, true, false, false],
+    ["no focus", true, false, true, true],
+  ])("respects the app's focus for %s", (_name, wasActive, activeNow, noFocus, inactive) => {
+    for (const maximized of [false, true]) {
+      const calls: string[] = [];
+      const win = {
+        show: () => calls.push("show"),
+        showInactive: () => calls.push("showInactive"),
+        focus: () => calls.push("focus"),
+        maximize: () => calls.push("maximize"),
+      };
+      const options = {
+        maximized,
+        focus: true,
+        stealAppFocus: true,
+        noFocus,
+        lostAppFocus: wasActive && !activeNow,
+        onFocused: () => calls.push("onFocused"),
+        stealFocus: () => calls.push("stealFocus"),
+      };
+      showPreparedWindow(win, options);
+      expect(calls.includes("showInactive")).toBe(inactive);
+      expect(calls.includes("show")).toBe(!inactive);
+      expect(calls.includes("stealFocus")).toBe(!inactive);
+      expect(calls.includes("focus")).toBe(!inactive);
+      expect(calls.includes("maximize")).toBe(maximized);
+      expect(calls.includes("onFocused")).toBe(!inactive || noFocus);
+    }
   });
 });
