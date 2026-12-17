@@ -1,14 +1,26 @@
+import { quoteCheckAfterEdit } from "../../shared/fixRequest";
 import type { Logger } from "../adapters";
-import type { NoteHeldEditInput } from "../api";
+import type {
+  NoteComposedRequest,
+  NoteFixRequest,
+  NoteHeldEditInput,
+  NoteQuoteCheck,
+  NoteReviseProposal,
+} from "../api";
 import { TranslatableError } from "../errors";
 import type { Database } from "../storage";
+import { buildRequestPayload, serializeRequestPayload } from "./noteAskPayload";
 import type { NoteRequestPurpose } from "./noteAskPurpose";
 
 export interface HeldEditable {
   turnId: string;
   words: string;
   editors: Set<string>;
-  fix?: unknown;
+  fix?: NoteFixRequest;
+  composed?: NoteComposedRequest;
+  fixAsk?: true;
+  reviseProposal?: NoteReviseProposal;
+  quoteCheck?: NoteQuoteCheck;
   purpose?: NoteRequestPurpose;
   stays?: boolean;
   /** Send now was pressed while an earlier turn was still in preflight (#4113). */
@@ -22,21 +34,6 @@ export const activeHeldIds = (list: readonly HeldEditable[] | undefined): string
 /** Turn ids whose Send now was pressed while an earlier turn was still in preflight (#4113). */
 export const deferredSendNowIds = (list: readonly HeldEditable[] | undefined): string[] =>
   (list ?? []).filter((each) => each.sendNowOnStart).map((each) => each.turnId);
-
-/** Turn ids in `rows` that are still held (neither sent into a run nor deferred Send now). */
-export function holdingTurnIds<T extends HeldEditable>(
-  rows: readonly { conversation_id: string; outcome: string }[],
-  held: ReadonlyMap<string, readonly T[]>,
-): Set<string> {
-  const holding = new Set<string>();
-  for (const row of rows) {
-    if (row.outcome !== "waiting") continue;
-    for (const each of held.get(row.conversation_id) ?? []) {
-      if (!each.sendNowOnStart) holding.add(each.turnId);
-    }
-  }
-  return holding;
-}
 
 export interface StoppablePairingEntry {
   readonly pairing: { readonly id: string };
@@ -200,10 +197,17 @@ export function editHeldMessage(
   if (edit.kind === "save") {
     const changed = deps.clean(edit.words);
     unmarked = message.purpose?.kind === "check" && changed !== message.words;
+    const nextQuoteCheck = quoteCheckAfterEdit(message);
+    const nextPayloadJson = serializeRequestPayload(
+      buildRequestPayload({
+        reviseProposal: message.reviseProposal,
+        quoteCheck: nextQuoteCheck,
+      }),
+    );
     try {
       deps.db.run(
-        `UPDATE own_ai_turns SET request = ?, ${unmarked ? "purpose = NULL, " : ""}updated_at = ? WHERE id = ? AND outcome = 'waiting'`,
-        [changed, deps.now(), turnId],
+        `UPDATE own_ai_turns SET request = ?, request_payload = ?, ${unmarked ? "purpose = NULL, " : ""}updated_at = ? WHERE id = ? AND outcome = 'waiting'`,
+        [changed, nextPayloadJson, deps.now(), turnId],
       );
     } catch (error) {
       deps.log.warn("agents.ownAiConversation.heldNotSaved", {
@@ -214,6 +218,10 @@ export function editHeldMessage(
     }
     message.words = changed;
     delete message.fix;
+    delete message.composed;
+    delete message.fixAsk;
+    if (nextQuoteCheck) message.quoteCheck = nextQuoteCheck;
+    else delete message.quoteCheck;
     if (unmarked) delete message.purpose;
   }
   message.editors.delete(clientId);

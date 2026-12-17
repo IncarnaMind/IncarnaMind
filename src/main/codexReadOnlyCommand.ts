@@ -71,6 +71,9 @@ function splitShellSegments(command: string): string[][] | null {
     current = "";
     hasWord = false;
   };
+  const groups: { close: ")" | "}"; from: number }[] = [];
+  let afterGroup = false;
+  let endedBySemicolon = false;
   const finishSegment = () => {
     finishWord();
     if (wordsOut.length === 0) return false;
@@ -78,6 +81,23 @@ function splitShellSegments(command: string): string[][] | null {
     wordsOut = [];
     return true;
   };
+  const separate = (semicolon: boolean) => {
+    if (afterGroup) afterGroup = false;
+    else if (!finishSegment()) return false;
+    endedBySemicolon = semicolon;
+    return true;
+  };
+  const atSegmentStart = () => !hasWord && wordsOut.length === 0 && !afterGroup;
+  const closeGroup = (close: ")" | "}") => {
+    const group = groups.pop();
+    if (group?.close !== close) return false;
+    if (wordsOut.length > 0 || hasWord) {
+      if (close === "}" || !finishSegment()) return false;
+    } else if (!(afterGroup || endedBySemicolon) || segments.length === group.from) return false;
+    afterGroup = true;
+    return true;
+  };
+  const isWordEnd = (next: string | undefined) => next === undefined || /[\s;&|)]/.test(next);
   for (let i = 0; i < command.length; i += 1) {
     const ch = command[i] ?? "";
     if (quote === "'") {
@@ -96,6 +116,7 @@ function splitShellSegments(command: string): string[][] | null {
       else current += ch;
       continue;
     }
+    if (afterGroup && !/[\s;&|)]/.test(ch)) return null;
     if (ch === "'" || ch === '"') {
       quote = ch;
       hasWord = true;
@@ -108,15 +129,30 @@ function splitShellSegments(command: string): string[][] | null {
       i += 1;
       continue;
     }
-    if (ch === "(" || ch === ")" || ch === "{" || ch === "}" || ch === "\n" || ch === "\r") {
-      return null;
+    if (ch === "(" && command[i + 1] !== "(" && atSegmentStart()) {
+      groups.push({ close: ")", from: segments.length });
+      endedBySemicolon = false;
+      continue;
     }
+    if (ch === "{" && atSegmentStart() && (command[i + 1] === " " || command[i + 1] === "\t")) {
+      groups.push({ close: "}", from: segments.length });
+      endedBySemicolon = false;
+      continue;
+    }
+    if (
+      ch === ")" ||
+      (ch === "}" && !hasWord && wordsOut.length === 0 && isWordEnd(command[i + 1]))
+    ) {
+      if (!closeGroup(ch)) return null;
+      continue;
+    }
+    if (ch === "(" || ch === "{" || ch === "}" || ch === "\n" || ch === "\r") return null;
     if (ch === ";") {
-      if (!finishSegment()) return null;
+      if (!separate(true)) return null;
       continue;
     }
     if ((ch === "&" && command[i + 1] === "&") || (ch === "|" && command[i + 1] === "|")) {
-      if (!finishSegment()) return null;
+      if (!separate(false)) return null;
       i += 1;
       continue;
     }
@@ -127,7 +163,11 @@ function splitShellSegments(command: string): string[][] | null {
     current += ch;
     hasWord = true;
   }
-  if (quote !== null) return null;
+  if (quote !== null || groups.length > 0) return null;
+  if (afterGroup) return segments;
+  if (!hasWord && wordsOut.length === 0 && endedBySemicolon && segments.length > 0) {
+    return segments;
+  }
   if (!finishSegment()) return null;
   return segments;
 }

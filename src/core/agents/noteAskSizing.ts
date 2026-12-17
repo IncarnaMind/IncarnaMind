@@ -1,4 +1,10 @@
-import type { AgentPairing, AskedSentence, NoteFixRequest } from "../api";
+import type {
+  AgentPairing,
+  AskedSentence,
+  NoteComposedRequest,
+  NoteFixRequest,
+  NoteQuoteCheck,
+} from "../api";
 import { InvalidInputError } from "../errors";
 import type { Database } from "../storage";
 import type { AgentNoteFolderParts } from "./access";
@@ -17,6 +23,7 @@ import {
   parseSelectionQuote,
 } from "./noteAskComposed";
 import { formatFixRequest, parseFixRequest, syncFixRequestInDb } from "./noteAskFix";
+import { parseQuoteCheck } from "./noteAskPayload";
 import type { NoteRequestPurpose } from "./noteAskPurpose";
 import { type OwnAiLiveMeeting, withMeetingTemplate } from "./noteRequestPrompt";
 import { type NoteSearchScopeReader, resolvePromptScope } from "./noteSearchScope";
@@ -32,6 +39,7 @@ export function createNoteRequestSizing(deps: {
   titleOf(mindId: string): string;
   language?(): string | null;
   allowFixQuote?(pairingId: string, mindId: string, sentence: AskedSentence): boolean;
+  allowDocumentQuote?(pairingId: string, mindId: string, documentId: string | undefined): boolean;
   conversationFiles?: ConversationFilesTurnHooks;
   noteSearchScope?: NoteSearchScopeReader;
   noteFolderParts?(
@@ -103,6 +111,51 @@ export function createNoteRequestSizing(deps: {
     });
   };
 
+  const refuseDocumentNotShared = (pairing: BoundPairing): never => {
+    throw new InvalidInputError({
+      key: "error.noteAsk.documentNotShared",
+      values: { agent: deps.agentName(pairing.id) },
+    });
+  };
+
+  const checkQuoteCheck = (
+    pairing: BoundPairing,
+    targetMindId: string,
+    quoteCheck: NoteQuoteCheck | undefined,
+  ): void => {
+    if (!quoteCheck) return;
+    if (quoteCheck.kind === "unverifiable") {
+      refuseDocumentNotShared(pairing);
+      return;
+    }
+    if (quoteCheck.kind === "document") {
+      if (deps.allowDocumentQuote?.(pairing.id, targetMindId, quoteCheck.documentId) !== true) {
+        refuseDocumentNotShared(pairing);
+      }
+      return;
+    }
+    for (const sentence of quoteCheck.sentences) {
+      if (deps.allowFixQuote?.(pairing.id, targetMindId, sentence) !== true) {
+        refuseDocumentNotShared(pairing);
+      }
+    }
+  };
+
+  const composedWordsFor = (
+    pairing: BoundPairing,
+    targetMindId: string,
+    composed: NoteComposedRequest,
+  ): string => {
+    const parsed = parseComposedRequest(
+      composed,
+      Number.POSITIVE_INFINITY,
+      (documentId) => deps.allowDocumentQuote?.(pairing.id, targetMindId, documentId) === true,
+    );
+    if (!parsed) throw new InvalidInputError({ key: "error.agent.askRequest" });
+    if (parsed.quoteBlocked) refuseDocumentNotShared(pairing);
+    return parsed.words;
+  };
+
   const fixWordsFor = (
     pairing: BoundPairing,
     targetMindId: string,
@@ -137,39 +190,90 @@ export function createNoteRequestSizing(deps: {
         )
       : currentWords;
 
-  /** A request's words at delivery: its fix's sentences as they are now, and where Documents are files, the file Update the sentence reads (#4392). */
+  const formatOrCheckTurn = (
+    pairing: BoundPairing,
+    targetMindId: string,
+    wordsText: string,
+    fix: NoteFixRequest | undefined,
+    ctx?: HostRequestContext,
+    quoteText = "",
+    caretText = "",
+    composed?: NoteComposedRequest,
+    quoteCheck?: NoteQuoteCheck,
+  ): string => {
+    checkQuoteCheck(pairing, targetMindId, quoteCheck);
+    if (fix) return fixWordsFor(pairing, targetMindId, fix, ctx);
+    const resolvedWords = composed ? composedWordsFor(pairing, targetMindId, composed) : wordsText;
+    checkHostBound(pairing, targetMindId, resolvedWords, quoteText, caretText, false, ctx);
+    return resolvedWords;
+  };
+
+  /**
+   * A request's words at delivery: checked and formatted as `formatOrCheckTurn` does, and where
+   * Documents are files, the file Update the sentence reads (#4392, #822).
+   */
   const syncSentRequest = (
-    sent: { turnId: string; words: string; fix?: NoteFixRequest; purpose?: NoteRequestPurpose },
+    sent: {
+      turnId: string;
+      words: string;
+      fix?: NoteFixRequest;
+      composed?: NoteComposedRequest;
+      quoteCheck?: NoteQuoteCheck;
+      purpose?: NoteRequestPurpose;
+    },
     pairing: BoundPairing,
     targetMindId: string,
     conversationId: string,
+    ctx?: HostRequestContext,
+    quoteText = "",
+    caretText = "",
   ): string => {
-    const fixed = syncFixRequest(sent.turnId, sent.words, sent.fix, pairing, targetMindId);
-    const files = filesRequestWords(deps.conversationFiles, conversationId, fixed, sent.purpose);
-    return syncFixRequestInDb(deps.db, deps.now, sent.turnId, fixed, files);
+    const formatted = sent.fix
+      ? fixWordsFor(pairing, targetMindId, sent.fix, ctx)
+      : formatOrCheckTurn(
+          pairing,
+          targetMindId,
+          sent.words,
+          undefined,
+          ctx,
+          quoteText,
+          caretText,
+          sent.composed,
+          sent.quoteCheck,
+        );
+    const files = filesRequestWords(
+      deps.conversationFiles,
+      conversationId,
+      formatted,
+      sent.purpose,
+    );
+    return syncFixRequestInDb(deps.db, deps.now, sent.turnId, sent.words, files);
   };
 
   const parseIncoming = (input: {
     fix?: unknown;
     composed?: unknown;
+    quoteCheck?: unknown;
     words: unknown;
     quote?: unknown;
   }) => {
     const fixInput = parseFixRequest(input.fix);
-    const composedInput =
+    const composedParsed =
       fixInput !== null ? null : parseComposedRequest(input.composed, deps.maxWords);
+    const composedInput = composedParsed?.composed ?? null;
+    const quoteCheckInput = parseQuoteCheck(input.quoteCheck);
     const request =
       fixInput !== null
         ? ""
-        : composedInput !== null
-          ? composedInput.words
+        : composedParsed !== null
+          ? composedParsed.words
           : deps.words(input.words, deps.maxWords);
     if (request === "" && fixInput === null) {
       throw new InvalidInputError({ key: "error.agent.askRequest" });
     }
     const quote =
-      composedInput?.quote !== undefined
-        ? composedInput.quote
+      composedParsed?.quote !== undefined
+        ? composedParsed.quote
         : input.quote === undefined
           ? ""
           : parseSelectionQuote(input.quote, deps.maxQuote);
@@ -179,32 +283,24 @@ export function createNoteRequestSizing(deps: {
       quoteText: string,
       caretText: string,
       ctx?: HostRequestContext,
+      extraQuoteCheck?: NoteQuoteCheck,
     ): string => {
+      checkQuoteCheck(pairing, targetMindId, quoteCheckInput ?? extraQuoteCheck);
       if (fixInput) return fixWordsFor(pairing, targetMindId, fixInput, ctx);
-      checkHostBound(pairing, targetMindId, request, quoteText, caretText, false, ctx);
-      return request;
+      const resolved = composedInput
+        ? composedWordsFor(pairing, targetMindId, composedInput)
+        : request;
+      checkHostBound(pairing, targetMindId, resolved, quoteText, caretText, false, ctx);
+      return resolved;
     };
-    return { fixInput, request, quote, requestFor };
+    return { fixInput, composedInput, quoteCheckInput, request, quote, requestFor };
   };
 
-  /** Checks a restored "Not sent" request against the host bound it was stored under (#822). */
-  const checkRestoredBound = (
-    pairingId: string,
-    mindId: string,
-    conversationId: string,
-    text: string,
-  ): void => {
-    const client = deps.agentClient?.(pairingId) ?? null;
-    checkHostBound(
-      { id: pairingId, name: deps.agentName(pairingId), client },
-      mindId,
-      text,
-      "",
-      "",
-      false,
-      { conversationId },
-    );
+  return {
+    fixWordsFor,
+    formatOrCheckTurn,
+    syncFixRequest,
+    syncSentRequest,
+    parseIncoming,
   };
-
-  return { checkRestoredBound, fixWordsFor, syncFixRequest, syncSentRequest, parseIncoming };
 }
