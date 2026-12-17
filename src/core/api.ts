@@ -13776,45 +13776,22 @@ export interface NoteReviseProposal {
   ids: string[];
 }
 
-/**
- * App-composed Note conversation requests carried as structured data so the core builds the words
- * whole instead of measuring app-written framing against the User's typed-text limit (#822).
- */
-export type NoteComposedRequest =
-  | {
-      kind: "web-search";
-      sentence: string;
-      language: Language;
-    }
-  | {
-      kind: "update-citation";
-      sentence: string;
-      documentName: string;
-      newQuote: string | null;
-      language: Language;
-    }
-  | {
-      kind: "meeting-notes";
-      memo: boolean;
-      templateTitle?: string;
-      language: Language;
-    }
-  | {
-      kind: "card-followup";
-      change: string;
-      request: string;
-      language: Language;
-    }
-  | {
-      kind: "selection";
-      action: "explain" | "improve" | "shorten" | "translate";
-      language?: string;
-      interfaceLanguage: Language;
-    };
-
 import type { NoteRequestPurpose, UpdateCitationTarget } from "./agents/noteAskPurpose";
+import type {
+  NoteComposedRequest,
+  NoteQuoteCheck,
+  NoteTurnRequestPayload,
+  NoteTurnRestoreInput,
+} from "./agents/noteAskRestoreTypes";
 
-export type { NoteRequestPurpose, UpdateCitationTarget };
+export type {
+  NoteComposedRequest,
+  NoteQuoteCheck,
+  NoteRequestPurpose,
+  NoteTurnRequestPayload,
+  NoteTurnRestoreInput,
+  UpdateCitationTarget,
+};
 
 /** A request the User typed at the foot of a Note, for their own command-line AI (ADR-0034). */
 export interface NoteRequestInput {
@@ -13856,6 +13833,10 @@ export interface NoteRequestInput {
   composed?: NoteComposedRequest;
   /** Waiting proposal being revised from its Change Card (#3655). */
   reviseProposal?: NoteReviseProposal;
+  /** Quote-gating record kept after editing a held Fix or reading a damaged/legacy row (#822). */
+  quoteCheck?: NoteQuoteCheck;
+  /** Existing Not sent turn id being resent, so an unshared refusal updates that row in place (#822). */
+  replacingTurnId?: string;
 }
 
 /**
@@ -13903,7 +13884,13 @@ export type NoteTurnProblem =
   /** The Note was written by a newer version of IncarnaMind (#4392). */
   | "newer-version"
   /** A reply-stream writing could not be placed in the Note and was kept in the reply instead (#4392). */
-  | "writing-in-reply";
+  | "writing-in-reply"
+  /** A held or queued request grew past what its connected program takes in one request (#822). */
+  | "too-much-for-program"
+  /** A held or queued Fix all grew past what its connected program takes in one request (#822). */
+  | "fix-too-much-for-program"
+  /** A Document quoted by the request is no longer shared with this AI, or its quotes can't be checked (#822). */
+  | "document-not-shared";
 
 /** Part of a Note's chosen Search scope that the asked AI cannot read when a turn starts (#4275). */
 export interface NoteScopeOutside {
@@ -14107,6 +14094,16 @@ export interface NoteTurn {
   versions?: { found: string; lowest: string };
   /** Explicit purpose recorded when the request was sent (#4267). */
   purpose?: NoteRequestPurpose;
+  /** Structured Fix request persisted so Not sent / interrupted turns resend through the fix path (#822). */
+  fix?: NoteFixRequest;
+  /** Structured composed request persisted so Not sent / interrupted turns resend whole (#822). */
+  composed?: NoteComposedRequest;
+  /** True when the turn originated from a Fix or citation-update action (#822). */
+  fixAsk?: true;
+  /** Waiting proposal being revised by a Change Card follow-up, carried across resends (#822). */
+  reviseProposal?: NoteReviseProposal;
+  /** Quote-gating record carried across resends when structured Fix/composed data is absent (#822). */
+  quoteCheck?: NoteQuoteCheck;
   seenAt?: string | null;
 }
 
@@ -14169,6 +14166,11 @@ export interface NoteUnseenTurn {
   request: string;
   quote: string;
   purpose?: NoteRequestPurpose;
+  fix?: NoteFixRequest;
+  composed?: NoteComposedRequest;
+  fixAsk?: true;
+  reviseProposal?: NoteReviseProposal;
+  quoteCheck?: NoteQuoteCheck;
   reply: string;
   newest?: string;
   problem: NoteTurnProblem | null;
@@ -17370,7 +17372,7 @@ export interface CoreApi extends VersionsApi {
   restoreDiscardedInNote(
     conversationId: string,
     turnId: string,
-    request: string,
+    restore: NoteTurnRestoreInput | string,
   ): Promise<RestoreDiscardedResult>;
   /**
    * Sends a message held for the conversation at once (#3765): into the request running, whose AI

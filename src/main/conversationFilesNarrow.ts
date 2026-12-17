@@ -6,6 +6,7 @@ import type {
   LaidOutConversationRecord,
 } from "../core/agents/conversationFilesAdapter";
 import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
+import type { FilesWork } from "../core/agents/conversationFilesWork";
 import {
   errorCode,
   MANIFEST_FILE,
@@ -169,11 +170,12 @@ export function createCopiesRemover(deps: {
   readonly resolveFolder: (key: string) => Promise<string | null>;
   readonly currentRoot: () => Promise<string | null>;
   readonly state: ConversationFilesState;
+  readonly work: FilesWork;
 }): NonNullable<ConversationFilesAdapter["remove"]> {
   return (key, relPaths, listings, renderIndex, libraryDir, usedAt) => {
     const genAtCall = deps.generations.get(key) ?? 0;
     const isStale = () => (deps.generations.get(key) ?? 0) !== genAtCall;
-    return deps.enqueue(key, async () => {
+    const removed = deps.enqueue(key, async () => {
       if (isStale()) return;
       const folder = await deps.resolveFolder(key);
       if (!folder || isStale()) return;
@@ -194,6 +196,7 @@ export function createCopiesRemover(deps: {
         });
       });
     });
+    return deps.work.track(removed, key);
   };
 }
 

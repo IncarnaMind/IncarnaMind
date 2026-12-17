@@ -15,13 +15,10 @@ import type {
   NoteChangeApplied,
   NoteCitation,
   NoteComposedRequest,
-  NoteFixRequest,
   NoteHeldEdit,
   NoteMode,
   NoteQuestion,
   NoteRequestPurpose,
-  NoteReviseProposal,
-  NoteSelectionBlock,
   NoteStep,
   NoteTurn,
   NoteTurnChange,
@@ -31,6 +28,7 @@ import type {
   NoteTurnReading,
   NoteUnseenTurn,
 } from "../../core/api";
+import { quoteCheckAfterEdit } from "../../shared/fixRequest";
 import { proposalRequestOf } from "../../shared/proposals";
 import {
   askFirstAgent,
@@ -83,18 +81,30 @@ import {
   turnApplied,
   unappliedWritingChanges,
 } from "./ownAiTurnApply";
+import {
+  askedFromTurn,
+  type DiscardableNoteTurn,
+  isUnsentRowProblem,
+  linkFallbackForAsked,
+  type NoteAsked,
+  type StoredTurnAsk,
+  turnRestoreInput,
+} from "./ownAiTurnRestore";
 import { useAppStore } from "./store";
 import { UndoRefused, useUndo } from "./undo";
 
 export {
+  askedFromTurn,
   consumeNoteHistoryRequest,
   deleteNoteConversation,
   moveConversation,
+  type NoteAsked,
   noteConversationTitle,
   openColumnAt,
   openNoteHistory,
   refreshNoteConversations,
   renameNoteConversation,
+  type StoredTurnAsk,
   seedConversationFor,
   selectConversation,
   setColumnOpen,
@@ -104,25 +114,6 @@ export {
   useNoteColumns,
   useNoteConversations,
 };
-
-/** What the User asked, and what it was about: the words selected, if any. */
-export interface NoteAsked {
-  words: string;
-  quote: string;
-  selection: NoteSelectionBlock[] | null;
-  /** With nothing selected, the opening words of the paragraph the cursor is in; "" for none. */
-  caret?: string;
-  /** True when the request came from "Ask your AI to fix" on a check result (#4048). */
-  fixAsk?: true;
-  /** Structured fix request gated in the core against the actual pairing's reach and walls (#4059). */
-  fix?: NoteFixRequest;
-  /** Structured app-composed request built whole in the core (#822). */
-  composed?: NoteComposedRequest;
-  /** Waiting proposal being revised from its Change Card (#3655). */
-  reviseProposal?: NoteReviseProposal;
-  /** Explicit purpose carried from the control that sent the request (#4267). */
-  purpose?: NoteRequestPurpose;
-}
 
 /** A conversation's latest request, as the input line and conversation body show it. */
 export interface NoteAsk {
@@ -857,6 +848,8 @@ export interface AskInNoteOptions {
   intoRunning?: boolean;
   /** Send into the running request at once instead of holding until its reply ends (#3765). */
   now?: boolean;
+  /** Existing Not sent turn id being resent, so an unshared refusal updates that row in place (#822). */
+  replacingTurnId?: string;
   /** Receives the started/queued turn metadata when a request is accepted by core (#3655). */
   onTurn?: (info: { conversationId: string; turnId: string; status: "queued" | "working" }) => void;
 }
@@ -950,6 +943,8 @@ export async function askInNote(
       ...(asked.fix !== undefined && { fix: asked.fix }),
       ...(asked.composed !== undefined && { composed: asked.composed }),
       ...(asked.reviseProposal !== undefined && { reviseProposal: asked.reviseProposal }),
+      ...(asked.quoteCheck !== undefined && { quoteCheck: asked.quoteCheck }),
+      ...(opts.replacingTurnId !== undefined && { replacingTurnId: opts.replacingTurnId }),
     });
   } catch (error) {
     unsent();
@@ -1019,6 +1014,16 @@ export async function askInNote(
     ...(pendingStopping && { stopping: true as const }),
     asked: recordedAsked,
   };
+  const keepGoingRunning =
+    start.kind === "problem" &&
+    isUnsentRowProblem(start.problem) &&
+    conversationId !== null &&
+    isGoing(useNoteAsks.getState().byConversation[conversationId]);
+  if (keepGoingRunning) {
+    unsent();
+    readAgain();
+    return "kept-unsent";
+  }
   const alreadyEnded =
     start.kind === "started" && useNoteAsks.getState().endedByTurn[start.turnId] !== undefined;
   if (conversationId !== null) {
@@ -1041,6 +1046,7 @@ export async function askInNote(
   } else putPending(pendingKey, base);
   if (start.kind === "problem") {
     if (conversationId !== null) selectConversation(start.pairing.id, conversationId);
+    if (isUnsentRowProblem(start.problem)) readAgain();
     missingProgram.recordProblemOutcome(
       mindId,
       start.problem,
@@ -1162,10 +1168,11 @@ const discarding = new Set<string>();
  */
 export async function discardUnsentInNote(
   conversationId: string,
-  turn: { id: string; request: string },
+  turn: DiscardableNoteTurn,
 ): Promise<void> {
   if (discarding.has(turn.id)) return;
   discarding.add(turn.id);
+  const restore = turnRestoreInput(turn);
   const activePairing = Object.entries(useNoteColumns.getState().activeByPairing).find(
     ([, id]) => id === conversationId,
   )?.[0];
@@ -1178,7 +1185,7 @@ export async function discardUnsentInNote(
       undo: async () => {
         let result: Awaited<ReturnType<typeof core.restoreDiscardedInNote>>;
         try {
-          result = await core.restoreDiscardedInNote(conversationId, turn.id, turn.request);
+          result = await core.restoreDiscardedInNote(conversationId, turn.id, restore);
         } catch (error) {
           const refusal = restoreRefusalOf(error, retriedRestore);
           retriedRestore = true;
@@ -1244,11 +1251,14 @@ export async function editHeldInNote(
         prior?.purpose?.kind === "check" && prior.words.trim() !== edit.words.trim()
           ? undefined
           : prior?.purpose;
+      const quoteCheck = prior ? quoteCheckAfterEdit(prior) : undefined;
       sentHere.set(turnId, {
         words: edit.words,
         quote: "",
         selection: null,
         ...(purpose && { purpose }),
+        ...(prior?.reviseProposal && { reviseProposal: prior.reviseProposal }),
+        ...(quoteCheck && { quoteCheck }),
       });
     }
     readAgain();
@@ -1264,6 +1274,7 @@ export async function askAgainInNote(
   mindId: string,
   asked: NoteAsked,
   conversationId?: string | null,
+  opts?: { replacingTurnId?: string },
 ): Promise<boolean> {
   const currentDraft = useNoteColumns.getState().draftByMind[mindId] ?? "";
   const clearedKeptDraft = currentDraft.trim() !== "" && currentDraft.trim() === asked.words.trim();
@@ -1271,12 +1282,13 @@ export async function askAgainInNote(
   try {
     const went = await askInNote(mindId, asked, {
       ...(conversationId !== undefined && { conversationId }),
+      ...(opts?.replacingTurnId !== undefined && { replacingTurnId: opts.replacingTurnId }),
     });
+    const fallback = went === "link" ? linkFallbackForAsked(asked) : null;
     const ok =
       went === "started" ||
       went === "sent" ||
-      (went === "link" &&
-        (await askFirstAgent(mindId, { kind: "question", text: asked.words })) === "asked");
+      (fallback !== null && (await askFirstAgent(mindId, fallback.ask, fallback.opts)) === "asked");
     if (
       !ok &&
       clearedKeptDraft &&
@@ -1296,30 +1308,6 @@ export async function askAgainInNote(
 /** The requests never sent that are being sent again: a second press sends nothing more. */
 const resending = new Set<string>();
 
-/** Fields stored on a `NoteTurn` that describe how its request was asked (#4267). */
-export type StoredTurnAsk = Pick<NoteTurn, "request" | "quote" | "purpose">;
-
-/**
- * Rebuilds a `NoteAsked` from a stored turn, keeping every stored ask field (`request`, `quote`,
- * `purpose`). Turns asked about selected words keep only the quote, not where they sit in the Note,
- * so they return `null` unless `allowQuoted` is set: `"clear"` for not-sent Send (re-sends the
- * words without the quote, as on `main`), or `"keep"` for `OtherNoteActivityLine` (keeps the quote
- * with the request, as on `main`).
- */
-export function askedFromTurn(
-  turn: StoredTurnAsk | null | undefined,
-  options?: { allowQuoted?: "clear" | "keep" },
-): NoteAsked | null {
-  if (!turn || turn.request === "") return null;
-  if (!options?.allowQuoted && turn.quote !== "") return null;
-  return {
-    words: turn.request,
-    quote: options?.allowQuoted === "keep" ? turn.quote : "",
-    selection: null,
-    ...(turn.purpose && { purpose: turn.purpose }),
-  };
-}
-
 /**
  * Sends a request that was never sent as a new one, by the link where no agent runs it here;
  * once it goes, the one not sent goes.
@@ -1327,20 +1315,16 @@ export function askedFromTurn(
 export async function sendUnsent(
   conversationId: string,
   mindId: string,
-  turn: Pick<NoteTurn, "id" | "request"> & Partial<Pick<NoteTurn, "quote" | "purpose">>,
+  turn: Pick<NoteTurn, "id" | "request"> & Partial<StoredTurnAsk>,
 ) {
   if (resending.has(turn.id)) return;
   resending.add(turn.id);
   try {
-    const asked = askedFromTurn(
-      {
-        request: turn.request,
-        quote: turn.quote ?? "",
-        ...(turn.purpose && { purpose: turn.purpose }),
-      },
-      { allowQuoted: "clear" },
-    );
-    if (asked && (await askAgainInNote(mindId, asked, conversationId))) {
+    const asked = askedFromTurn({ ...turn, quote: turn.quote ?? "" }, { allowQuoted: "clear" });
+    if (
+      asked &&
+      (await askAgainInNote(mindId, asked, conversationId, { replacingTurnId: turn.id }))
+    ) {
       await discardInNote(conversationId, turn.id);
     }
   } finally {

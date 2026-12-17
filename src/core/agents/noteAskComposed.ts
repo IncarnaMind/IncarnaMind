@@ -27,12 +27,19 @@ const nonEmptyString = (value: unknown): string => {
 /**
  * Parses and formats an app-composed Note request. Only the User's own typed text inside a
  * follow-up (`card-followup.request`) is checked against `maxTypedWords`; app-composed parts stay
- * whole (#822).
+ * whole (#822). Document quotes on `update-citation` are included only when `documentId` is given
+ * and `allowDocumentQuote` approves it; otherwise `quoteBlocked` is set and `words` omits the quote.
  */
 export function parseComposedRequest(
   value: unknown,
   maxTypedWords: number,
-): { words: string; quote?: string } | null {
+  allowDocumentQuote?: (documentId: string | undefined) => boolean,
+): {
+  words: string;
+  quote?: string;
+  quoteBlocked?: true;
+  composed: NoteComposedRequest;
+} | null {
   if (value === undefined) return null;
   if (!isRecord(value) || typeof value.kind !== "string") {
     throw new InvalidInputError({ key: "error.agent.askRequest" });
@@ -41,20 +48,37 @@ export function parseComposedRequest(
     case "web-search": {
       const language = parseLanguage(value.language);
       const sentence = nonEmptyString(value.sentence);
-      return { words: webSearchRequestWords(sentence, language) };
+      return {
+        words: webSearchRequestWords(sentence, language),
+        composed: { kind: "web-search", sentence, language },
+      };
     }
     case "update-citation": {
       const language = parseLanguage(value.language);
       const sentence = nonEmptyString(value.sentence);
+      const documentId =
+        value.documentId !== undefined ? nonEmptyString(value.documentId) : undefined;
       const documentName = nonEmptyString(value.documentName);
       if (value.newQuote !== null && typeof value.newQuote !== "string") {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
+      const hasQuote = (value.newQuote?.trim() ?? "") !== "";
+      const quoteAllowed =
+        !hasQuote || (documentId !== undefined && allowDocumentQuote?.(documentId) === true);
       return {
         words: updateCitationRequestWords(
-          { sentence, documentName, newQuote: value.newQuote },
+          { sentence, documentName, newQuote: quoteAllowed ? value.newQuote : null },
           language,
         ),
+        ...(hasQuote && !quoteAllowed && { quoteBlocked: true as const }),
+        composed: {
+          kind: "update-citation",
+          sentence,
+          ...(documentId !== undefined && { documentId }),
+          documentName,
+          newQuote: value.newQuote,
+          language,
+        },
       };
     }
     case "meeting-notes": {
@@ -63,7 +87,10 @@ export function parseComposedRequest(
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
       if (value.memo) {
-        return { words: translate(language, "meetings.memo.writeNotesRequest") };
+        return {
+          words: translate(language, "meetings.memo.writeNotesRequest"),
+          composed: { kind: "meeting-notes", memo: true, language },
+        };
       }
       if (value.templateTitle !== undefined && typeof value.templateTitle !== "string") {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
@@ -74,6 +101,12 @@ export function parseComposedRequest(
           template !== ""
             ? translate(language, "meetings.foot.writeNotesRequestWithTemplate", { template })
             : translate(language, "meetings.foot.writeNotesRequest"),
+        composed: {
+          kind: "meeting-notes",
+          memo: false,
+          ...(template !== "" && { templateTitle: template }),
+          language,
+        },
       };
     }
     case "card-followup": {
@@ -95,6 +128,7 @@ export function parseComposedRequest(
           request: typed,
         }),
         quote: value.change.trim() || typed,
+        composed: { kind: "card-followup", change: value.change, request: typed, language },
       };
     }
     case "selection": {
@@ -105,10 +139,17 @@ export function parseComposedRequest(
         const target = nonEmptyString(value.language);
         return {
           words: translate(interfaceLanguage, "noteAsk.action.translate", { language: target }),
+          composed: {
+            kind: "selection",
+            action: "translate",
+            language: target,
+            interfaceLanguage,
+          },
         };
       }
       return {
         words: translate(interfaceLanguage, `noteAsk.action.${action}` as "noteAsk.action.explain"),
+        composed: { kind: "selection", action, interfaceLanguage },
       };
     }
     default:

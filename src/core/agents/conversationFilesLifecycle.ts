@@ -6,6 +6,7 @@ import {
   unverifiedFolderPathsOf,
 } from "./conversationFilesAdapter";
 import { clearPairingFilesWithRetry } from "./conversationFilesCleanup";
+import type { FilesWork } from "./conversationFilesWork";
 
 export interface CoreConversationFilesSweepOptions {
   readonly store?: ConversationFilesAdapter;
@@ -16,6 +17,8 @@ export interface CoreConversationFilesSweepOptions {
   readonly logAmbiguousOrphans?: boolean;
   readonly includeFolderPaths?: boolean;
   readonly onClearLeftBehind?: (folderPaths: readonly string[]) => void;
+  /** Where each removal is tracked from its start, so a quit waits for all of it (#1741). */
+  readonly work?: FilesWork;
 }
 
 /**
@@ -45,6 +48,8 @@ export function createCoreConversationFilesLifecycle(
   const pendingRevokeClear = new Set<string>();
   const loggedRevokeSweepFailed = new Set<string>();
   const store = sweepOptions?.store;
+  const track = <T>(started: Promise<T>): Promise<T> =>
+    sweepOptions?.work ? sweepOptions.work.track(started) : started;
   const clearOnDataFlows = sweepOptions?.clearOnDataFlows ?? enabled;
 
   const recordFailedWithPaths = (pairingIds: readonly string[], error: unknown): void => {
@@ -119,8 +124,8 @@ export function createCoreConversationFilesLifecycle(
           inFlight = null;
         }
       })();
-      inFlight = run;
-      return run;
+      inFlight = track(run);
+      return inFlight;
     };
     runSweepNow = async () => {
       if (inFlight) await inFlight;
@@ -134,56 +139,36 @@ export function createCoreConversationFilesLifecycle(
     lifetime.addEventListener("abort", () => clearInterval(timer), { once: true });
   }
 
-  return {
-    startupSweep,
-    sweepNow: runSweepNow,
-    clearMind: enabled
-      ? (mindId: string): Promise<void> => ownAiConversations.clearMindsConversationFiles([mindId])
-      : undefined,
-    clearMinds: enabled
-      ? (mindIds: readonly string[]): Promise<void> =>
-          ownAiConversations.clearMindsConversationFiles(mindIds)
-      : undefined,
-    onDataFlowsChanged(): void {
-      for (const pairingId of ownAiConversations.pairingsWithConversations()) {
-        if (sweepOptions?.isPairingConsented?.(pairingId)) {
-          pendingRevokeClear.delete(pairingId);
-          continue;
-        }
-        void ownAiConversations.stopPairing(pairingId, {
-          skipFilesClear: !clearOnDataFlows || revoking.has(pairingId),
+  const revokePairing = async (
+    flowId: unknown,
+    serviceId: unknown,
+    runDataFlowsChanged: () => Promise<void>,
+  ): Promise<void> => {
+    if (
+      !enabled ||
+      flowId !== "hosted-agents" ||
+      typeof serviceId !== "string" ||
+      !serviceId.startsWith("agent:")
+    ) {
+      await runDataFlowsChanged();
+      return;
+    }
+    const pairingId = serviceId.slice("agent:".length);
+    // Taken before the revoke stops its requests, so the conversation in use is cleared first.
+    const inUse = new Set(ownAiConversations.activeConversationIds());
+    revoking.add(pairingId);
+    try {
+      try {
+        await ownAiConversations.markPairingConversationFilesPendingClear?.(pairingId);
+      } catch (error) {
+        log?.warn("agents.conversationFiles.markPendingClearFailed", {
+          error: error instanceof Error ? error.name : "unknown",
         });
       }
-    },
-    async withRevokePairing(
-      flowId: unknown,
-      serviceId: unknown,
-      runDataFlowsChanged: () => Promise<void>,
-    ): Promise<void> {
-      if (
-        !enabled ||
-        flowId !== "hosted-agents" ||
-        typeof serviceId !== "string" ||
-        !serviceId.startsWith("agent:")
-      ) {
-        await runDataFlowsChanged();
-        return;
-      }
-      const pairingId = serviceId.slice("agent:".length);
-      // Taken before the revoke stops its requests, so the conversation in use is cleared first.
-      const inUse = new Set(ownAiConversations.activeConversationIds());
-      revoking.add(pairingId);
-      try {
-        try {
-          await ownAiConversations.markPairingConversationFilesPendingClear?.(pairingId);
-        } catch (error) {
-          log?.warn("agents.conversationFiles.markPendingClearFailed", {
-            error: error instanceof Error ? error.name : "unknown",
-          });
-        }
-        await runDataFlowsChanged();
-      } finally {
-        void clearPairingFilesWithRetry(
+      await runDataFlowsChanged();
+    } finally {
+      void track(
+        clearPairingFilesWithRetry(
           () => ownAiConversations.clearPairingConversationFiles(pairingId, inUse),
           (error) => {
             pendingRevokeClear.add(pairingId);
@@ -196,28 +181,64 @@ export function createCoreConversationFilesLifecycle(
           },
         ).finally(() => {
           revoking.delete(pairingId);
-        });
+        }),
+      );
+    }
+  };
+
+  const onLocalMode = async (localOnly: boolean, toggled: boolean): Promise<void> => {
+    if (!enabled) return;
+    if (!localOnly) {
+      localClearPending = false;
+      return;
+    }
+    if (!toggled && !localClearPending) return;
+    localClearPending = true;
+    try {
+      await ownAiConversations.clearConversationFiles();
+      localClearPending = false;
+    } catch (error) {
+      log?.warn("agents.conversationFiles.clearOnLocalModeFailed", {
+        error: error instanceof Error ? error.name : "unknown",
+      });
+      recordFailedWithPaths(ownAiConversations.pairingsWithConversations(), error);
+    }
+  };
+
+  return {
+    startupSweep,
+    sweepNow: runSweepNow,
+    clearMind: enabled
+      ? (mindId: string): Promise<void> =>
+          track(ownAiConversations.clearMindsConversationFiles([mindId]))
+      : undefined,
+    clearMinds: enabled
+      ? (mindIds: readonly string[]): Promise<void> =>
+          track(ownAiConversations.clearMindsConversationFiles(mindIds))
+      : undefined,
+    onDataFlowsChanged(): void {
+      for (const pairingId of ownAiConversations.pairingsWithConversations()) {
+        if (sweepOptions?.isPairingConsented?.(pairingId)) {
+          pendingRevokeClear.delete(pairingId);
+          continue;
+        }
+        void track(
+          ownAiConversations.stopPairing(pairingId, {
+            skipFilesClear: !clearOnDataFlows || revoking.has(pairingId),
+          }),
+        );
       }
+    },
+    withRevokePairing(
+      flowId: unknown,
+      serviceId: unknown,
+      runDataFlowsChanged: () => Promise<void>,
+    ): Promise<void> {
+      return track(revokePairing(flowId, serviceId, runDataFlowsChanged));
     },
     /** Clears mirrored files after cloud Answers stop; reports via Activity without rejecting (#4392). */
-    async onLocalMode(localOnly: boolean, toggled: boolean): Promise<void> {
-      if (!enabled) return;
-      if (!localOnly) {
-        localClearPending = false;
-        return;
-      }
-      if (!toggled && !localClearPending) return;
-      localClearPending = true;
-      try {
-        await ownAiConversations.clearConversationFiles();
-        localClearPending = false;
-      } catch (error) {
-        log?.warn("agents.conversationFiles.clearOnLocalModeFailed", {
-          error: error instanceof Error ? error.name : "unknown",
-        });
-        recordFailedWithPaths(ownAiConversations.pairingsWithConversations(), error);
-      }
-    },
+    onLocalMode: (localOnly: boolean, toggled: boolean): Promise<void> =>
+      track(onLocalMode(localOnly, toggled)),
   };
 }
 
@@ -241,6 +262,7 @@ export function wireCoreConversationFilesLifecycle<
   readonly onClearLeftBehind?: (folderPaths: readonly string[]) => void;
   readonly lifetime: AbortSignal;
   readonly log?: Logger;
+  readonly work?: FilesWork;
 }) {
   return createCoreConversationFilesLifecycle(
     deps.enabled,
@@ -256,6 +278,7 @@ export function wireCoreConversationFilesLifecycle<
       logAmbiguousOrphans: deps.conversationFiles !== undefined,
       includeFolderPaths: deps.conversationFiles !== undefined,
       onClearLeftBehind: deps.conversationFiles !== undefined ? deps.onClearLeftBehind : undefined,
+      work: deps.work,
       isPairingConsented: (id) => {
         const pairing = deps.agents.settings().pairings.find((each) => each.id === id);
         return Boolean(pairing && deps.consent.allows("hosted-agents", deps.serviceOf(pairing)));
