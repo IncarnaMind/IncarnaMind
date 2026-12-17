@@ -124,7 +124,7 @@
   "src/core/execution.ts": 392,
   "src/core/exports/agentWordFiles.ts": 312,
   "src/core/exports/citationCards.ts": 373,
-  "src/core/exports/citations.ts": 396,
+  "src/core/exports/citations.ts": 371,
   "src/core/exports/docx.ts": 1412,
   "src/core/exports/figures.ts": 305,
   "src/core/exports/index.ts": 1240,

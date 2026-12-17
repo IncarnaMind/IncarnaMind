@@ -13,6 +13,7 @@ import { numberFootnotes } from "../../src/renderer/src/editor/citationNumbers";
 import { citationsIn, noteNumbers } from "../../src/renderer/src/editor/copyNotes";
 import type { NodeJSON } from "../../src/shared/blockJson";
 import { chartFromTable, gridOfTable } from "../../src/shared/charts";
+import type { PrintDocument } from "../../src/shared/printDocument";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { footnotesOf, paragraphsOf, part, shownMarks, unzip } from "../helpers/docx";
@@ -87,7 +88,7 @@ interface Library {
   core: Core;
   client: MindClient;
   mindId: string;
-  printed: { body: string }[];
+  printed: PrintDocument[];
   alpha: Source;
   beta: Source;
   gamma: Source;
@@ -125,6 +126,7 @@ async function surfaces(at: Library, blocks: JSONContent[], language: Language =
   const wordText = part(word, "word/document.xml");
   await at.core.exportMind(at.mindId, { format: "pdf" });
   const pdf = at.printed.at(-1)?.body ?? "";
+  const pdfNotes = at.printed.at(-1)?.notes ?? [];
   const markdown = decoded((await at.core.exportMind(at.mindId, { format: "markdown" })).data);
   await at.core.exportMind(at.mindId, { format: "source-pack" });
   const pack = at.printed.at(-1)?.body ?? "";
@@ -152,6 +154,8 @@ async function surfaces(at: Library, blocks: JSONContent[], language: Language =
       markdown: markdown.split("\n").filter((line) => captionLine.test(line)),
     },
     wordText,
+    pdfNotes,
+    pdfText: pdf.replace(/<[^>]+>/g, "").replace(/\s+/g, " "),
     comments: word.has("word/comments.xml") ? part(word, "word/comments.xml") : "",
   };
 }
@@ -220,6 +224,31 @@ describe("a Chart's sources in the files (#2412)", () => {
     readTheSame(read, [1]);
     expect(read.wordNotes).toEqual({ "1": "Alpha, p. 1" });
   });
+
+  // protects=in a citation style, numeric or note, a Chart's sources take no number and no entry, as in the Note; fails_when=the style numbers or lists them, so a later Citation reads higher in the file
+  test.each(["ieee", "chicago-notes"] as const)(
+    "in %s, a Chart's sources are named in its caption and the style numbers and lists only the rest",
+    async (style) => {
+      const at = await library();
+      await at.core.setMindCitationStyle(at.mindId, style);
+      const read = await surfaces(at, [
+        chart([[at.alpha], [at.beta, "not-found"]]),
+        said("Later.", cite(at.gamma, 1)),
+      ]);
+      const caption = "Source: Alpha, p. 1; Beta, p. 1 [unverified].";
+      expect(read.captions).toEqual({ word: [caption], pdf: [caption], markdown: [caption] });
+      // Each source is named once, in the caption: the style numbers, notes and lists only Gamma.
+      expect(read.pdfText.match(/Alpha/g)).toHaveLength(1);
+      expect(read.pdfText.match(/Beta/g)).toHaveLength(1);
+      if (style === "ieee") {
+        expect(read.pdfText).toContain("Later.[1, p. 1]");
+        expect(read.pdfText).toContain("[1] Gamma.");
+      } else {
+        expect(read.wordNotes).toEqual({ "1": "“Gamma,” n.d., 1." });
+        expect(read.pdfNotes).toEqual(["“Gamma,” n.d., 1."]);
+      }
+    },
+  );
 
   test("ten values from three places name each place once, in the order they first appear", async () => {
     const at = await library();

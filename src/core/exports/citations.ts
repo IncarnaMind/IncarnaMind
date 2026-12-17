@@ -21,35 +21,7 @@ import {
   figureWithheldText,
   figureWithNote,
 } from "./figures";
-
-/** Every run of inline content in the Blocks, in order, mapped by `map`. */
-function mapInlines(blocks: readonly Block[], map: (content: Inline[]) => Inline[]): Block[] {
-  const visit = (block: Block): Block => {
-    switch (block.kind) {
-      case "paragraph":
-      case "heading":
-      case "question":
-        return { ...block, content: map(block.content) };
-      case "list":
-        return { ...block, items: block.items.map((item) => item.map(visit)) };
-      case "quote":
-        return { ...block, content: block.content.map(visit) };
-      case "table":
-        return {
-          ...block,
-          rows: block.rows.map((row) =>
-            row.map((cell) => ({ ...cell, content: cell.content.map(visit) })),
-          ),
-        };
-      // A chart's sources, side by side, are one cluster: "Source: (Acme, 2025, p. 4; …)".
-      case "chart":
-        return { ...block, sources: map(block.sources) };
-      default:
-        return block;
-    }
-  };
-  return blocks.map(visit);
-}
+import { mapInlines, mapProse } from "./inlineRuns";
 
 /** Where a cluster starts in its content, how far it reaches, and its Citations. */
 interface Cluster {
@@ -164,7 +136,8 @@ function runsOf(runs: FormattedCitations["clusters"][number]["runs"]): StyledRun
  * core's `formatCitations`. A calculated figure's inputs are a cluster of their own, after its
  * text (./figures), as the editor shows them. An entry too thin to cite is written with the
  * details it has, never a placeholder the User would send (#1910); the Saved line counts them
- * instead. Blocks with no Citation come back as they were.
+ * instead. Blocks with no Citation come back as they were. A Chart's sources stay out of the
+ * style, as the Note numbers and lists none of them: the file names them in its caption (#2412).
  */
 export async function styleCitations(
   blocks: readonly Block[],
@@ -176,7 +149,7 @@ export async function styleCitations(
   const checkedOf = new Map<string, Set<string>>();
   // A figure whose Analysis record is lost has no work to format, but still writes its note (#2378).
   let lostFigure = false;
-  mapInlines(blocks, (content) => {
+  mapProse(blocks, (content) => {
     for (const cited of citedIn(content, figures)) {
       if ("figure" in cited) {
         if (figureWithheldText(cited.figure, figures) !== null) {
@@ -214,7 +187,7 @@ export async function styleCitations(
           hangingIndent: false,
         };
   let next = 0;
-  const styled = mapInlines(blocks, (content) => {
+  const styled = mapProse(blocks, (content) => {
     const clusters = citedIn(content, figures);
     if (clusters.length === 0) return content;
     const out: Inline[] = [];
