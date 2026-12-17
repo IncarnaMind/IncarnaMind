@@ -2,7 +2,7 @@ import { chmod, mkdir, realpath, rename, rm, writeFile } from "node:fs/promises"
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { expectDocumentCount, expectDocumentFileStatus, openDocumentFromAll } from "./all";
 import {
@@ -307,6 +307,22 @@ test("a Document that is gone says so in the viewer and in Chinese; one that can
   await app.close();
 });
 
+/** Clicks `control`, whose folder picker the User cancels, and waits until the picker was asked. */
+async function cancelPicker(app: ElectronApplication, control: Locator) {
+  await app.evaluate(({ dialog }) => {
+    const asked = globalThis as { cancelledPicks?: number };
+    asked.cancelledPicks = 0;
+    dialog.showOpenDialog = (async () => {
+      asked.cancelledPicks = (asked.cancelledPicks ?? 0) + 1;
+      return { canceled: true, filePaths: [] };
+    }) as unknown as typeof dialog.showOpenDialog;
+  });
+  await control.click();
+  await expect
+    .poll(() => app.evaluate(() => (globalThis as { cancelledPicks?: number }).cancelledPicks))
+    .toBe(1);
+}
+
 test("an export that can't be saved says why in the Mind, and Change output location… saves it elsewhere; then Saved … shows it in the file manager", async () => {
   const { app, window } = await launchApp(dataDir, { assistantPanel: true });
   await dismissChatSetup(window);
@@ -334,6 +350,14 @@ test("an export that can't be saved says why in the Mind, and Change output loca
   await expect(window.getByRole("alert")).toHaveCount(1);
   await screenshot(result, "export-cant-save-en");
 
+  // Cancelling the folder picker leaves the failure and its action as they were, nothing saved (#1258).
+  await cancelPicker(app, result.getByTestId("export-change-location"));
+  await expect(problem).toHaveText(
+    "Couldn’t save: the folder is read-only · Change output location…",
+  );
+  await expect(result.getByTestId("export-done")).toHaveCount(0);
+  await expect(result.getByTestId("export-dismiss")).toBeVisible();
+
   // Change output location…, by keyboard: the folder picker, then saved there.
   await interceptOpenDialog(app, sources);
   await result.getByTestId("export-dismiss").focus();
@@ -358,6 +382,10 @@ test("an export that can't be saved says why in the Mind, and Change output loca
   await exportFromMenu(window);
   await expect(problem).toHaveText("无法保存：这个文件夹是只读的 · 更改保存位置…");
   await screenshot(result, "export-cant-save-zh");
+  await cancelPicker(app, result.getByTestId("export-change-location"));
+  await expect(problem).toHaveText("无法保存：这个文件夹是只读的 · 更改保存位置…");
+  await expect(result.getByTestId("export-done")).toHaveCount(0);
+  await interceptOpenDialog(app, sources);
   await result.getByTestId("export-change-location").click();
   await expect(result.getByTestId("export-done")).toContainText(
     savedLine("Tides 2.docx", sources, "zh-CN"),

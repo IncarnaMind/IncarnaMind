@@ -209,6 +209,7 @@ import { checkTaskAtDelivery, createSentHanding, type SentRequest } from "./sent
 import { createConversationSessions } from "./sessionState";
 import { createStartLimit, START_MS } from "./startLimit";
 import { createStreamedDrafts, type DraftTargetResolver } from "./streamedDrafts";
+import { settleUnsentWriteNotes } from "./unsentWriteNotes";
 
 /**
  * A control character in a model's name, which reaches the agent's command line as `--model`: on
@@ -2475,6 +2476,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     purpose: NoteRequestPurpose | undefined;
     narrow?: SingleSentenceCheckScope;
     checkAtSend?: OwnAiNoteCheck;
+    /** Started from the queue, with no window waiting to hand it over by its link. */
+    fromQueue?: true;
   }): Promise<NoteRequestStart> {
     const { runner, pairing, client, mindId, conversation, turnId, at, stopped, askedIn } = start;
     const { opened, settled, verifiedInstalled, verifiedFresh, model, storedModel, blank } = start;
@@ -2546,6 +2549,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             turnId,
           ],
         );
+        if (problem !== null || !start.fromQueue)
+          settleUnsentWriteNotes(db, { turnId, refused: problem !== null, at: now });
       } finally {
         tellEndAgain(
           preflightEvent(preflight, {
@@ -3158,6 +3163,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       reviseProposal: message.reviseProposal,
       purpose: message.purpose,
       ...(message.checkAtSend && { checkAtSend: message.checkAtSend }),
+      fromQueue: true,
     }).catch((error: unknown) => {
       options.log.warn("agents.ownAiConversation.heldNotStarted", {
         turnId: message.turnId,
