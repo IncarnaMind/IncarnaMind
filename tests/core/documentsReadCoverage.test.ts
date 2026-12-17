@@ -12,7 +12,6 @@ import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
 import * as readCoverage from "../../src/core/agents/readCoverage";
 import * as resultBound from "../../src/core/agents/resultBound";
 import { createFakeAnalysisRuntime, type FakeAnswer } from "../../src/core/analysis/fake";
-import { openDatabase } from "../../src/core/storage";
 import {
   type AgentLaunch,
   ALL_SHARED_ID,
@@ -20,6 +19,7 @@ import {
   type NoteRequestStart,
   type NoteTurnEvent,
 } from "../../src/core/api";
+import { openDatabase } from "../../src/core/storage";
 import type { AnalysisJob } from "../../src/shared/analysis";
 import { setMindScope } from "../../src/shared/mindScope";
 import { hasUnreadDocuments, shouldShowReadingLine } from "../../src/shared/readingCoverage";
