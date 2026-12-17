@@ -104,6 +104,9 @@ const article = [
   "<p>The estuary restoration programme began in 2019, and the survey teams count what the tide leaves along fixed transects each spring.</p>",
   "<p>潮汐带的调查每年春天进行。</p>",
   "<p>The teams walk the same transects each year, at the same state of the tide, so one year's figures can be set beside another's.</p>",
+  "<p>Volunteers from the local naturalists' society join the survey on the longer stretches, and the county council publishes the counts beside the water quality results in its annual report.</p>",
+  "<p>Water quality is measured at four points above and below the restored reach. The report for the previous year is kept in the county archive, and a copy is filed with the parish council.</p>",
+  "<p>Questions about the programme go to the environment team at the county council, whose address is on the report's cover.</p>",
   "</article></body></html>",
 ].join("");
 
