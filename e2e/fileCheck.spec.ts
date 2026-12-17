@@ -273,7 +273,7 @@ for (const language of ["en", "zh-CN"] as const) {
       language,
     );
     try {
-      const check = await openFile(window, "Harbour report.docx");
+      const check = await openFile(window, "Harbour report");
       await pointAndClick(window, check);
       const card = window.getByTestId("file-check-card");
       await expect(card).toContainText(NOTHING_TO_CHECK_AGAINST[language], { timeout: 30_000 });
