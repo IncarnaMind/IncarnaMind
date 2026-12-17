@@ -8,7 +8,7 @@
 import { writeFile } from "node:fs/promises";
 import type { JSONContent } from "@tiptap/core";
 import { EditorState } from "@tiptap/pm/state";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE, type ClaimCheckAttributes, MIND_SETTINGS_FIELD } from "../../src/core";
 import { fitsSheetResultBound } from "../../src/core/agents/sheetParts";
@@ -17,6 +17,7 @@ import {
   createWorkbookSnapshotPool,
   WORKBOOK_SNAPSHOTS_KEPT,
 } from "../../src/core/answers/checks/judgedOutside";
+import * as checkSentences from "../../src/core/answers/checks/sentences";
 import {
   everySentence,
   markedSentences,
@@ -3232,33 +3233,49 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         // Bounded check_mind_yourself (#3941) pages a workbook across small results.
         let totalSentences = 0;
         let totalMarked = 0;
-        let taskMs = 0;
-        let landMs = 0;
+        let firstTaskReads: { sentences: number; marks: number } | undefined;
+        let firstReportReads: { sentences: number; marks: number } | undefined;
         let batches = 0;
         let lastReport: Reported | null = null;
+        const counted = async <T>(call: () => Promise<T>) => {
+          const sentences = vi.spyOn(checkSentences, "everySentence");
+          const marks = vi.spyOn(checkSentences, "markedSentences");
+          try {
+            const result = await call();
+            return {
+              result,
+              reads: { sentences: sentences.mock.calls.length, marks: marks.mock.calls.length },
+            };
+          } finally {
+            sentences.mockRestore();
+            marks.mockRestore();
+          }
+        };
         while (batches < 20) {
-          const tTaskStart = performance.now();
-          const curTask = await task(agent, ver.mind.id);
-          taskMs += performance.now() - tTaskStart;
+          const taskRead = await counted(() => task(agent, ver.mind.id));
+          const curTask = taskRead.result;
+          firstTaskReads ??= taskRead.reads;
           expect(fitsSheetResultBound(curTask)).toBe(true);
           if (curTask.sentences.length === 0) break;
           batches += 1;
           totalSentences += curTask.sentences.length;
 
-          const tLandStart = performance.now();
-          const curReport = structured<Reported>(
-            await report(
-              agent,
-              ver.mind.id,
-              curTask.task,
-              curTask.sentences.map((each) =>
-                each.row
-                  ? { n: each.n, verdict: "supported", cites: [metricCite] }
-                  : { n: each.n, verdict: "nothing to check" },
+          const reportRead = await counted(async () =>
+            structured<Reported>(
+              await report(
+                agent,
+                ver.mind.id,
+                curTask.task,
+                curTask.sentences.map((each) =>
+                  each.row
+                    ? { n: each.n, verdict: "supported", cites: [metricCite] }
+                    : { n: each.n, verdict: "nothing to check" },
+                ),
               ),
             ),
           );
-          landMs += performance.now() - tLandStart;
+          const curReport = reportRead.result;
+          firstReportReads ??= reportRead.reads;
           expect(curReport.unreported).toEqual([]);
           totalMarked += curReport.marked;
           lastReport = curReport;
@@ -3270,25 +3287,17 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           unreported: [],
           next: batches > 1 ? COUNTED_PAGES : COUNTED,
         });
-        return { taskMs, landMs };
+        return { firstTaskReads, firstReportReads };
       };
 
-      // Warm up JIT/caches, then compare 18 rows (108 cells, 2 pages) vs 72 rows (432 cells, 4×),
-      // interleaved best of three so a brief runner stall does not hit only one size.
-      await runSizedWorkbook(18, "Warm108.xlsx");
-      const smallRuns: { taskMs: number; landMs: number }[] = [];
-      const largeRuns: { taskMs: number; landMs: number }[] = [];
-      for (let i = 1; i <= 3; i++) {
-        smallRuns.push(await runSizedWorkbook(18, `Small108-${i}.xlsx`));
-        largeRuns.push(await runSizedWorkbook(72, `Large432-${i}.xlsx`));
+      const small = await runSizedWorkbook(18, "Small108.xlsx");
+      const large = await runSizedWorkbook(72, "Large432.xlsx");
+      for (const size of [small, large]) {
+        expect(size.firstTaskReads?.sentences).toBeLessThanOrEqual(2);
+        expect(size.firstTaskReads?.marks).toBeLessThanOrEqual(3);
+        expect(size.firstReportReads?.sentences).toBeLessThanOrEqual(4);
+        expect(size.firstReportReads?.marks).toBeLessThanOrEqual(10);
       }
-      const smallTaskMs = Math.min(...smallRuns.map((r) => r.taskMs));
-      const largeTaskMs = Math.min(...largeRuns.map((r) => r.taskMs));
-      const smallLandMs = Math.min(...smallRuns.map((r) => r.landMs));
-      const largeLandMs = Math.min(...largeRuns.map((r) => r.landMs));
-      // 4× cells scales near linearly (~4–5.5×); an O(N²) per-cell rescan scales ~12–16×.
-      expect(largeTaskMs).toBeLessThan(smallTaskMs * 8);
-      expect(largeLandMs).toBeLessThan(smallLandMs * 8);
     });
 
     it("Blocker 1: edit-during-check across unit cell, one-cell unit line, two-cell unit row, row label, and column header refuses report_check with NO mark and NO Accept (#3920)", async () => {
