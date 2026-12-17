@@ -8,15 +8,7 @@
  * of parts, times and counts, the longest blocks of the window, memory, and the log's errors,
  * warnings and repeated lines to `day.json` in its output.
  */
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  statSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -115,6 +107,9 @@ async function collectBlocks(window: Page, day: Day): Promise<void> {
 }
 
 /** Runs one part of the day; a failed assertion marks the part, and the day goes on where it can. */
+const plain = (text: string) =>
+  text.replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g"), "");
+
 async function part(
   day: Day,
   window: () => Page,
@@ -130,11 +125,22 @@ async function part(
     try {
       ({ happened, measure } = await run());
     } catch (error) {
-      happened = `stopped: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`;
+      const message = error instanceof Error ? error.message : String(error);
+      happened = `stopped: ${plain(message).split("\n").filter(Boolean).slice(0, 4).join(" / ")}`;
       expect.soft(happened, name).toBe("");
     }
   });
   const failed = test.info().errors.length > before;
+  if (failed) {
+    const picture = await window()
+      .screenshot()
+      .catch(() => null);
+    if (picture)
+      await test.info().attach(`${name}.png`, { body: picture, contentType: "image/png" });
+    const turns = join(day.scenarios, "turns.log");
+    if (existsSync(turns))
+      happened += ` [turns: ${readFileSync(turns, "utf8").trim().split("\n").slice(-6).join(", ")}]`;
+  }
   day.rows.push({
     part: name,
     happened,
@@ -150,6 +156,7 @@ const documents = (window: Page) =>
       name: string;
       status: string;
       linkedFolderId: string | null;
+      path: string;
       stillReading?: unknown;
     }[]
   >;
@@ -236,11 +243,23 @@ const parsed = (text: string | undefined): unknown => {
 /** Sends a request from the box of the Note in front, as a person types it. */
 async function sendInNote(window: Page, words: string): Promise<void> {
   const input = window
-    .locator('[data-testid="tab-group"][data-focused]')
-    .getByTestId("note-ask-input");
+    .locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask-input"]:visible')
+    .first();
+  const mindId = await frontId(window);
+  const turns = () =>
+    core(
+      window,
+      async (bridge, id) => {
+        const conversation = await bridge.latestNoteConversation(id);
+        return conversation ? (await bridge.noteConversation(conversation)).length : 0;
+      },
+      mindId,
+    );
+  const before = await turns();
   await pointAndClick(window, input);
   await input.fill(words);
-  await window.keyboard.press("Enter");
+  await input.press("Enter");
+  await expect.poll(turns, { message: `the request in ${mindId} started` }).toBeGreaterThan(before);
 }
 
 /** Opens a Note by its name from the search, as a person does in a Library too long to scroll. */
@@ -255,6 +274,19 @@ async function openNote(window: Page, name: string): Promise<void> {
   await expect(window.getByTestId("palette-search")).toBeFocused();
   await window.keyboard.type(name);
   const item = window.getByTestId("palette").locator(`[data-key="note:${mindId}"]`);
+  const shown = await item
+    .waitFor({ timeout: 15_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!shown) {
+    const listed = await window
+      .getByTestId("palette")
+      .locator("[data-key]")
+      .evaluateAll((rows) => rows.slice(0, 8).map((row) => row.getAttribute("data-key")));
+    throw new Error(
+      `The search for "${name}" doesn't list the Note; it lists ${listed.join(", ")}`,
+    );
+  }
   await pointAndClick(window, item);
   await expect(frontMind(window)).toHaveAttribute("data-mind-id", mindId);
 }
@@ -327,29 +359,32 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       for (const name of added)
         writeFileSync(join(day.linked, name), `# ${name}\n\nThe ferry ${name} runs at dawn.\n`);
       const linkedBefore = (await documents(window)).filter((each) => each.linkedFolderId !== null);
-      const removed = linkedBefore.slice(10, 13).map((each) => each.name);
+      const removed = linkedBefore.slice(10, 13);
       await askNoteOwnAi(window, "What does the harbour survey say about the north quay?", {
         openReply: true,
       });
       const reply = window.getByTestId("note-column-reply").last();
-      await expect.soft(reply).toContainText(/north quay/i);
+      await expect.soft(reply).toContainText("Rotterdam terminal");
       await expect.soft(reply.getByTestId("citation").first()).toBeVisible();
-      for (const name of removed) {
-        const hit = findFile(day.linked, name);
-        if (hit) unlinkSync(hit);
-      }
+      for (const each of removed) unlinkSync(each.path);
       await expect
         .poll(
           async () => {
-            const names = new Set((await documents(window)).map((each) => each.name));
-            return (
-              added.every((name) => names.has(name.replace(/\.md$/, ""))) &&
-              removed.every((name) => !names.has(name))
-            );
+            const now = await documents(window);
+            const names = new Set(now.map((each) => each.name));
+            const ids = new Set(now.map((each) => each.id));
+            return [
+              ...added
+                .filter((name) => !names.has(name.replace(/\.md$/, "")))
+                .map((name) => `not added: ${name}`),
+              ...removed
+                .filter((each) => ids.has(each.id))
+                .map((each) => `still listed: ${each.name}`),
+            ];
           },
           { timeout: 300_000 },
         )
-        .toBe(true);
+        .toEqual([]);
       await expect
         .poll(
           async () =>
@@ -486,21 +521,17 @@ async function runDay(conversationFiles: boolean): Promise<void> {
         );
         for (let i = 0; i < 4; i += 1) await window.keyboard.press("ControlOrMeta+z");
         const undone = (await readSavedNoteFingerprint(window, reportId)).fullText;
-        await closeTab(window, reportId);
-        await openNote(window, "Day report");
-        await pointAndClick(
-          window,
-          frontMind(window).getByTestId("mind-editor").locator(":scope > p").first(),
-        );
         for (let i = 0; i < 4; i += 1) await window.keyboard.press("ControlOrMeta+Shift+z");
         const redone = (await readSavedNoteFingerprint(window, reportId)).fullText;
-        expect
-          .soft(redone, "redo after the tab was closed brings back what undo took")
-          .toBe(before);
+        expect.soft(redone, "redo brings back what undo took").toBe(before);
+        // A Note opened again starts a history of its own (#3115): closing the tab keeps the text.
+        await closeTab(window, reportId);
+        await openNote(window, "Day report");
         const end = await readSavedNoteFingerprint(window, reportId);
+        expect.soft(end.fullText, "closing the tab and opening it again lost nothing").toBe(redone);
         expect.soft(end.citations.length).toBe(citationsSent);
         return {
-          happened: `300 paragraphs streamed in 30 writes (${refused} refused for the person's typing and written again); typed in another paragraph and in the Block being written; cancelled composition left nothing; changes ${pending ? "shown as cards: one accepted, one rejected" : `applied without cards (${proposed.ok ? "applied" : proposed.text})`}; undo ${undone === before ? "changed nothing" : "took text back"}, redo after closing the tab ${redone === before ? "brought it back" : "did not bring it back"}`,
+          happened: `300 paragraphs streamed in 30 writes (${refused} refused for the person's typing and written again); typed in another paragraph and in the Block being written; cancelled composition left nothing; changes ${pending ? "shown as cards: one accepted, one rejected" : `applied without cards (${proposed.ok ? "applied" : proposed.text})`}; undo ${undone === before ? "changed nothing" : "took text back"}, redo ${redone === before ? "brought it back" : "did not bring it back"}; the tab closed and opened again ${end.fullText === redone ? "kept the text" : "changed the text"}`,
           measure: `${end.blocks.length} Blocks, ${end.wordCount} words, ${end.citations.length} Citations`,
         };
       } finally {
@@ -521,7 +552,11 @@ async function runDay(conversationFiles: boolean): Promise<void> {
           },
         ],
       });
-      await addDocuments(window, [files.latePdf]);
+      // Added as a person adds it, without waiting for its scans to be read.
+      await window.getByTestId("add-documents-input").setInputFiles([files.latePdf]);
+      await expect
+        .poll(async () => idOf(window, LATE_PDF_NAME).catch(() => ""), { timeout: 30_000 })
+        .not.toBe("");
       const lateId = await idOf(window, LATE_PDF_NAME);
       await openNote(window, "Day report");
       const check = window.getByTestId("note-check");
@@ -788,19 +823,6 @@ async function runDay(conversationFiles: boolean): Promise<void> {
     for (const dir of [day.dataDir, day.home, day.sources, day.scenarios])
       await removeDataFolder(dir).catch(() => undefined);
   }
-}
-
-function findFile(root: string, name: string): string | null {
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
-    const path = join(root, entry.name);
-    if (entry.isDirectory()) {
-      const hit = findFile(path, name);
-      if (hit) return hit;
-    } else if (entry.name === `${name}.md` || entry.name === name) {
-      return path;
-    }
-  }
-  return null;
 }
 
 /** The log's errors and warnings by event, and the lines repeated most. */
