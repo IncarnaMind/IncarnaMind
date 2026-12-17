@@ -919,12 +919,20 @@ export interface LayoutDependencies {
   /** Device sidebar defaults used as upgrade fallback for "main" when unset in its layout (#3937). */
   defaultSidebar?(): { hidden: boolean; width: number };
   mindExists(mindId: string): boolean;
-  /** A Note discarded when its tab closed, brought back for ⇧⌘T; whether it was one (#1337). */
-  reopenDiscarded?(mindId: string): boolean;
+  /** Notes made by New note, which go if their last tab closes before anything is put in them (#1337). */
+  leftEmpty?(): LeftEmptyTabs;
   documentExists(documentId: string): boolean;
   canvasExists(canvasId: string): boolean;
   changed(windowId: string, layout: WindowLayout): void;
   newId?: () => string;
+}
+
+/** What the layout tells of Notes a closed tab may discard (#1337). */
+export interface LeftEmptyTabs {
+  /** A Note discarded when its tab closed, brought back for ⇧⌘T; whether it was one. */
+  reopen(mindId: string): boolean;
+  /** A window's tabs changed: the Notes they showed before and after, true where pinned. */
+  closed(before: ReadonlyMap<string, boolean>, after: ReadonlyMap<string, boolean>): void;
 }
 
 const WINDOW_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -1072,17 +1080,19 @@ export function createLayouts(deps: LayoutDependencies) {
           throw new NotFoundError({ key: "error.mind.notFound" });
       }
       const state = stateOf(id);
+      const before = notesIn(id);
       state.apply(
         change,
         change.type === "reopen"
           ? (item) =>
-              exists(item) || (item.kind === "mind" && deps.reopenDiscarded?.(item.mindId) === true)
+              exists(item) ||
+              (item.kind === "mind" && deps.leftEmpty?.().reopen(item.mindId) === true)
           : exists,
       );
-      return save(id, state);
+      const layout = save(id, state);
+      deps.leftEmpty?.().closed(before, notesIn(id));
+      return layout;
     },
-
-    notesIn,
 
     /** Whether a tab in any window open shows the Note. */
     shows(mindId: string): boolean {

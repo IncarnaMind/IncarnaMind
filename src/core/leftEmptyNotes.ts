@@ -12,11 +12,8 @@ export interface LeftEmptyParts {
   /** Reads the Note's Blocks, as `MindContent.peek` does; throws for one deleted. */
   content: { peek<T>(mindId: string, look: (blocks: Y.XmlFragment) => T): T };
   minds: { discard(mindId: string, at: string): void; discardedIds(): string[] };
-  /** Whether a tab in any window shows it; the Notes a window's tabs show, true where pinned. */
-  layouts: {
-    shows(mindId: string): boolean;
-    notesIn(windowId: string): ReadonlyMap<string, boolean>;
-  };
+  /** Whether a tab in any window shows it. */
+  layouts: { shows(mindId: string): boolean };
   recentlyDeleted: { restore(refs: unknown): unknown; deletePermanently(refs: unknown): unknown };
   /** Deletes a Note into Recently deleted, as Delete does. */
   removeMind(mindId: string, at: string, clearFiles: boolean): unknown;
@@ -139,20 +136,15 @@ export function createLeftEmptyNotes(
     },
 
     /**
-     * Changes a window's tabs: a Note no tab shows afterwards is settled, kept for good if a
-     * pinned tab showed it.
+     * A window's tabs changed, from the Notes they showed `before` to those `after`, true where a
+     * pinned tab showed it: a Note no tab shows now is settled, kept for good if pinned.
      */
-    changing<T>(windowId: unknown, change: () => T): T {
-      const id = parseWindowId(windowId);
-      const before = parts.layouts.notesIn(id);
-      const result = change();
-      const after = parts.layouts.notesIn(id);
+    closed(before: ReadonlyMap<string, boolean>, after: ReadonlyMap<string, boolean>): void {
       for (const [mindId, pinned] of before) {
         if (after.has(mindId)) continue;
         if (pinned) made.delete(mindId);
         else settle(mindId, false);
       }
-      return result;
     },
 
     /** A window closed: its Notes are settled with what its box held, which goes with it. */

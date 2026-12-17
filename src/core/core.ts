@@ -5715,7 +5715,7 @@ export function createCore(adapters: CoreAdapters): Core {
     documentExists: (documentId) => documents.getMany([documentId]).length > 0,
     canvasExists: (canvasId) => canvases.get(canvasId) !== null,
     changed: (windowId, layout) => events.emit("layout.changed", { windowId, layout }),
-    reopenDiscarded: (mindId) => leftEmptyNotes.reopen(mindId),
+    leftEmpty: () => leftEmptyNotes,
   });
   const parts = { db, content, minds, layouts, recentlyDeleted, removeMind, now };
   const leftEmptyNotes = createLeftEmptyNotes(parts, () => ownAiConversations.noteDrafts());
@@ -9096,9 +9096,7 @@ export function createCore(adapters: CoreAdapters): Core {
     getSettings: async () => settings.get(),
     getLayout: async (windowId) => layouts.get(windowId),
     changeLayout: async (windowId, change) =>
-      leftEmptyNotes.changing(windowId, () =>
-        layouts.change(windowId, checkTargets.tabOf(parseLayoutChange(change))),
-      ),
+      layouts.change(windowId, checkTargets.tabOf(parseLayoutChange(change))),
     setNotesInUse: async (windowId, mindIds) => leftEmptyNotes.setInUse(windowId, mindIds),
     updateSettings: async (patch) => {
       // Each chat model chosen (default, quick tasks, images) must be on a saved provider.
