@@ -20,10 +20,13 @@ const state = (
     notice?: string;
     ownAnswerArrived?: boolean;
     askedOwnAtLaunch?: boolean;
+    dismissed?: string;
   } = {},
 ) =>
   ({
-    settings: { device: { gettingStarted: over.steps ?? OPEN } },
+    settings: {
+      device: { gettingStarted: over.steps ?? OPEN, updateDismissed: over.dismissed ?? null },
+    },
     privacy: {
       usageData: {
         available: true,
@@ -88,5 +91,24 @@ describe("the sidebar's one nudge (#123)", () => {
     const ready = { steps: DONE, ownAnswerArrived: true };
     expect(chooseNudge(state({ ...ready, usage: { available: false } }))).toBeNull();
     expect(chooseNudge(state({ ...ready, usage: { localMode: true } }))).toBeNull();
+  });
+});
+
+describe("a new version's card (#1042)", () => {
+  const READY = { kind: "ready", version: "1.2.0" } as const;
+  const asked = { usage: { asked: true } };
+
+  test("it comes after the usage-data question and the first open's steps", () => {
+    expect(chooseNudge(state({ steps: DONE, ownAnswerArrived: true }), READY)).toBe("usage-data");
+    expect(chooseNudge(state({ ...asked, steps: OPEN }), READY)).toBeNull();
+    expect(chooseNudge(state({ ...asked, steps: DONE }), READY)).toBe("update");
+    expect(chooseNudge(state({ ...asked, steps: CLOSED }), null)).toBeNull();
+  });
+
+  test("✕ hides it for that version only: a newer one shows again", () => {
+    const closed = state({ ...asked, steps: CLOSED, dismissed: "1.2.0" });
+    expect(chooseNudge(closed, READY)).toBeNull();
+    expect(chooseNudge(closed, { kind: "download", version: "1.2.0" })).toBeNull();
+    expect(chooseNudge(closed, { kind: "ready", version: "1.3.0" })).toBe("update");
   });
 });
