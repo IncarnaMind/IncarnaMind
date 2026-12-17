@@ -43,10 +43,12 @@ import {
 } from "./ownCheckFeedback";
 import { checkCameBack, PROBLEM_OF, resolveOwnCheckOutcome } from "./ownCheckProblems";
 import {
+  type CheckAttempt,
   type CheckTarget,
   checkPromptFor,
   failureRank,
   HALTING_FAILURES,
+  joinObservation,
   type OwnAiNoteCheck,
   observeCheck,
   pickOwnAiCheckCandidate,
@@ -166,11 +168,6 @@ export interface OwnAiChecksOptions {
 }
 
 type CheckObservation = ReturnType<typeof observeCheck>;
-type CheckAttempt = {
-  started: Promise<OwnAiCheckStart>;
-  observation: CheckObservation;
-  narrow: boolean;
-};
 
 export function createOwnAiChecks(options: OwnAiChecksOptions) {
   const running = new Map<
@@ -231,12 +228,11 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
     const isNarrow = target.kind === "note" && target.narrow !== undefined;
     const deciding = pressing.get(target.targetId);
     if (deciding && !deciding.observation.signal.aborted && deciding.narrow === isNarrow) {
-      if (startedBy === "button") deciding.observation.note.joinByUser();
+      joinObservation(deciding.observation, startedBy);
       return deciding;
     }
     const already = running.get(target.targetId);
     if (already && !already.stopping() && already.narrow === isNarrow) {
-      if (startedBy === "button") already.observation.note.joinByUser();
       const progress = already.progress();
       return {
         started: Promise.resolve({
@@ -244,7 +240,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           pairing: already.pairing,
           ...(progress && { progress }),
         }),
-        observation: already.observation,
+        observation: joinObservation(already.observation, startedBy),
         narrow: already.narrow,
       };
     }

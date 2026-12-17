@@ -102,6 +102,20 @@ export function observeCheck(startedBy: OwnAiNoteCheck["startedBy"]) {
   };
 }
 
+export type CheckAttempt = {
+  started: Promise<OwnAiCheckStart>;
+  observation: ReturnType<typeof observeCheck>;
+  narrow: boolean;
+};
+
+export function joinObservation(
+  observation: ReturnType<typeof observeCheck>,
+  startedBy: OwnAiNoteCheck["startedBy"],
+) {
+  if (startedBy === "button") observation.note.joinByUser();
+  return observation;
+}
+
 export function checkPromptFor(
   target: { kind: "note" | "reply"; targetId: string; narrow?: unknown },
   title: string,
