@@ -31,9 +31,10 @@ const SetupPage = lazy(async () => {
   return { default: setupPage.SetupPage };
 });
 const Workspace = lazy(async () => {
-  const [, , , workspace] = await Promise.all([
+  const [, , , , workspace] = await Promise.all([
     loadInteractiveServices(),
     import("./windowMemory").then((module) => module.installWindowMemory()),
+    import("./notesInUse").then((module) => module.installNotesInUse()),
     import("./writtenChecks").then((module) => module.installWrittenChecks()),
     import("./Workspace"),
   ]);

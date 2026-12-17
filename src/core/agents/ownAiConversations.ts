@@ -5970,6 +5970,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       }
     },
 
+    /** Whether a mode or model was chosen in the Note's box for a conversation not started yet. */
+    choiceWaits(mindId: string): boolean {
+      return (
+        (pendingModes.get(mindId)?.size ?? 0) > 0 || (pendingModels.get(mindId)?.size ?? 0) > 0
+      );
+    },
+
     /** Every active streamed Note draft right now, for a window or Note opened mid-write (#4046). */
     noteDrafts(): NoteDraftSnapshot[] {
       return drafts.snapshots();

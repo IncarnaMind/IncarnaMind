@@ -307,6 +307,8 @@ export interface AppState extends LayoutSlice {
     /** Null: in no Folder, whichever Mind is in front. */
     folderId?: string | null;
     groupId?: string;
+    /** Made by New note: it goes away if its tab closes before anything is put in it (#1337). */
+    discardIfLeftEmpty?: boolean;
     /** Runs once it is made and shown, with its id. */
     made?(mindId: string): void;
   }): Promise<string | null>;
@@ -1366,6 +1368,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           ...(options?.title && { title: options.title }),
           ...((options?.title || options?.titled) && { headed: true }),
           ...(folderId && { folderId }),
+          ...(options?.discardIfLeftEmpty && { discardIfLeftEmpty: true }),
         });
         set(
           options?.startQuestion

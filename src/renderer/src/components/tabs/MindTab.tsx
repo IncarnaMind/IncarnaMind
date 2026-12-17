@@ -361,7 +361,7 @@ export function NoTabOpen() {
     if (creating) return;
     setCreating(true);
     try {
-      await createMind({ titled: true });
+      await createMind({ titled: true, discardIfLeftEmpty: true });
     } finally {
       setCreating(false);
     }
