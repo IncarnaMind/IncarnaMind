@@ -21,6 +21,7 @@ import { documentTableInput } from "./documentTables";
 import {
   type AnalysisRecorder,
   createAnalysisRecorder,
+  isUnrunAnalysisWait,
   MAX_ANALYSES_PER_ANSWER,
   noMarkers,
 } from "./recorder";
@@ -110,7 +111,7 @@ function libraryRunReport(
 ): string {
   const { output, end, code } = analysis;
   const lines = [
-    `Analysis ${analysis.number}`,
+    analysis.number > 0 ? `Analysis ${analysis.number}` : "Analysis",
     "Inputs:",
     ...lists.map((each) => `- ${each}`),
     ...notes,
@@ -120,7 +121,9 @@ function libraryRunReport(
     lines.push(
       end.kind === "unavailable" && end.reason === "starting"
         ? "Python is still starting on this computer. Try again in a moment."
-        : `The run did not finish (${end.kind}${at}), so it gave no number. An error's message isn't shown, because it can quote the lists.`,
+        : end.kind === "unavailable" && end.reason === "busy"
+          ? "Python was busy with other analyses on this computer. Try again in a moment."
+          : `The run did not finish (${end.kind}${at}), so it gave no number. An error's message isn't shown, because it can quote the lists.`,
     );
     return lines.join("\n");
   }
@@ -668,24 +671,18 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
       if (problems.length > 0) {
         return `Nothing ran. Fix the inputs and run it again:\n- ${problems.join("\n- ")}`;
       }
-      if (recorder.full()) return analysesAtTheLimit();
-      const number = recorder.next();
       const ok = reads.flatMap((read) => (read.ok ? [read] : []));
-      const run = await runAnalysis(
-        options.runtime,
-        { language: "python", code, inputs: ok.map((read) => read.job) },
-        signal,
-        options.onPhase,
+      const jobs = ok.map((read) => read.job);
+      const job = { language: "python" as const, code, inputs: jobs };
+      const ran = await recorder.run(
+        () => runAnalysis(options.runtime, job, signal, options.onPhase),
+        (each) => !isUnrunAnalysisWait(each.result.end),
       );
+      if (!ran) return analysesAtTheLimit();
+      const { number, value: run } = ran;
       const output = run.result.end.kind === "unavailable" ? noAnalysisOutput() : run.result.output;
       const usable = run.result.end.kind === "done";
-      const marked = usable
-        ? recorder.mark(
-            number,
-            output,
-            ok.map((read) => read.job),
-          )
-        : { markers: noMarkers() };
+      const marked = usable ? recorder.mark(number, output, jobs) : { markers: noMarkers() };
       const inputHashes = new Map(run.inputs.map((each) => [each.name, each.sha256]));
       const analysis: AnswerAnalysis = {
         number,

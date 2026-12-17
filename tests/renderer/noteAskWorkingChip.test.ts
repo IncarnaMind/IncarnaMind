@@ -147,9 +147,10 @@ const { listen, useNoteAsks, useNoteColumns } = await import("../../src/renderer
 const { preloadAgentsToAsk } = await import("../../src/renderer/src/askYourAi");
 const { WindowColumnContext } = await import("../../src/renderer/src/components/tabs/windowColumn");
 const { TabPlaceContext } = await import("../../src/renderer/src/components/tabs/tabItems");
-const { resolveNoteAskStopTarget } = await import(
+const { findThisNoteRunningAsk, resolveNoteAskStopTarget } = await import(
   "../../src/renderer/src/components/noteAsk/noteAskStop"
 );
+const { markStoppingAsks } = await import("../../src/renderer/src/ownAiStopState");
 const noteAskPath = "../../src/renderer/src/components/noteAsk/NoteAsk.tsx";
 const { NoteAsk } = (await import(/* @vite-ignore */ noteAskPath)) as {
   NoteAsk: ComponentType<{ mindId: string; editor: Editor }>;
@@ -846,6 +847,239 @@ describe("NoteAsk working-Note indicator under concurrent runs (#4230)", () => {
       expect(
         mount.querySelector('[data-testid="note-ask-pill"]')?.getAttribute("data-stopping") ?? null,
       ).toBeNull();
+    });
+  }
+
+  // protects=the folded box's Stop targets the active program's running or pending request in this Note rather than an earlier running conversation of another program (#4392); fails_when=findThisNoteRunningAsk picks the first byConversation entry for the Note regardless of pairingId
+  it("targets the active program's request in the folded box instead of another program's earlier run", () => {
+    const codexRunning = {
+      ...workingAsk("conv-codex", NOTE_A.id),
+      pairingId: "pairing-codex",
+      agent: "Codex",
+      client: "codex" as const,
+    };
+    const claudeRunning = {
+      ...workingAsk("conv-claude", NOTE_A.id),
+      pairingId: CLAUDE.id,
+      agent: CLAUDE.name,
+    };
+    const claudePending = {
+      ...workingAsk("conv-unused", NOTE_A.id),
+      conversationId: null,
+      turnId: null,
+      pairingId: CLAUDE.id,
+      agent: CLAUDE.name,
+    };
+    const otherNoteOnClaude = workingAsk("conv-other-note", NOTE_B.id);
+
+    // Case 1: Codex started first in byConversation, then Claude Code has a pending request on NOTE_A.
+    const foundPending = findThisNoteRunningAsk(
+      {
+        byConversation: { "conv-codex": codexRunning, "conv-other-note": otherNoteOnClaude },
+        pendingByPairing: { [CLAUDE.id]: claudePending },
+      },
+      NOTE_A.id,
+      CLAUDE.id,
+      otherNoteOnClaude,
+    );
+    expect(foundPending?.pairingId).toBe(CLAUDE.id);
+    expect(foundPending?.conversationId).toBeNull();
+
+    // Case 2: Codex started first in byConversation, then Claude Code has its own running conversation on NOTE_A.
+    const foundRunning = findThisNoteRunningAsk(
+      {
+        byConversation: {
+          "conv-codex": codexRunning,
+          "conv-claude": claudeRunning,
+          "conv-other-note": otherNoteOnClaude,
+        },
+        pendingByPairing: {},
+      },
+      NOTE_A.id,
+      CLAUDE.id,
+      otherNoteOnClaude,
+    );
+    expect(foundRunning?.conversationId).toBe("conv-claude");
+    expect(foundRunning?.pairingId).toBe(CLAUDE.id);
+
+    // Case 3: When Claude Code has no run in NOTE_A, fall back to Codex's running conversation on NOTE_A.
+    const foundFallback = findThisNoteRunningAsk(
+      {
+        byConversation: { "conv-codex": codexRunning, "conv-other-note": otherNoteOnClaude },
+        pendingByPairing: {},
+      },
+      NOTE_A.id,
+      CLAUDE.id,
+      otherNoteOnClaude,
+    );
+    expect(foundFallback?.conversationId).toBe("conv-codex");
+  });
+
+  // protects=Item 2 (#4392 comment 7752868098): Stopping state is keyed by conversation/run, never by Note, so stopping a pending send (before its conversationId arrives) or one conversation on a Note never marks another running conversation or pending send of the same Note as Stopping; fails_when=markStoppingAsks matches byConversation or sibling pendingByPairing entries by mindId
+  for (const lang of ["en", "zh-CN"] as const) {
+    it(`does not show Stopping on another running conversation of the same Note (${lang})`, async () => {
+      const otherPairingId = "pairing-codex-other";
+      useAppStore.setState({
+        minds: [NOTE_A],
+        settings: {
+          ...(useAppStore.getState().settings ?? {}),
+          language: lang,
+        } as ReturnType<typeof useAppStore.getState>["settings"],
+        chatReadiness: { ready: false, reason: "no-provider" },
+      });
+      await preloadAgentsToAsk(NOTE_A.id);
+
+      const runningConvA = workingAsk("conv-same-note-a", NOTE_A.id);
+      const runningConvB = {
+        ...workingAsk("conv-same-note-b", NOTE_A.id),
+        pairingId: otherPairingId,
+        agent: "Codex",
+        client: "codex" as const,
+      };
+      const pendingSendSameNote = {
+        ...workingAsk("pending-same-note", NOTE_A.id),
+        conversationId: null,
+        turnId: null,
+        startedAt: "2026-11-22T10:05:00.000Z",
+      };
+      const otherPendingSameNote = {
+        ...workingAsk("pending-other-pairing", NOTE_A.id),
+        conversationId: null,
+        turnId: null,
+        pairingId: otherPairingId,
+        agent: "Codex",
+        client: "codex" as const,
+        startedAt: "2026-11-22T10:06:00.000Z",
+      };
+
+      // Pure state check: stopping with a bare mindId key must never mark any running byConversation entry.
+      const barePatch = markStoppingAsks(
+        {
+          byConversation: {
+            [runningConvA.conversationId]: runningConvA,
+            [runningConvB.conversationId]: runningConvB,
+          },
+          pendingByPairing: {
+            [CLAUDE.id]: pendingSendSameNote,
+          },
+        },
+        NOTE_A.id,
+      );
+      expect(barePatch.byConversation).toBeUndefined();
+      expect(barePatch.pendingByPairing?.[CLAUDE.id]?.stopping).toBe(true);
+
+      // Mounted check: Note A has a running conversation (conv-same-note-b) AND a pending send
+      // (CLAUDE.id, conversationId still null) AND another pairing's pending send on Note A.
+      useNoteColumns.setState({
+        open: true,
+        place: "column",
+        activeByPairing: {},
+        seeded: { [CLAUDE.id]: true },
+        draftByMind: {},
+      });
+      useNoteAsks.setState({
+        byConversation: {
+          [runningConvB.conversationId]: runningConvB,
+        },
+        pendingByPairing: {
+          [CLAUDE.id]: pendingSendSameNote,
+          [otherPairingId]: otherPendingSameNote,
+        },
+        lastByMind: {},
+        endedByTurn: {},
+      });
+
+      const mount = page.createElement("div", {});
+      host = mount;
+      page.body.append(mount);
+      root = createRoot(mount);
+      const slot = page.createElement("div", {});
+      mount.append(slot);
+      const renderInColumn = async () => {
+        await act(async () => {
+          root?.render(
+            createElement(
+              WindowColumnContext.Provider,
+              { value: { slot, tabId: "tab-a", drawn: true } },
+              createElement(
+                TabPlaceContext.Provider,
+                { value: { tabId: "tab-a", groupId: "group-1" } },
+                createElement(NoteAsk, { mindId: NOTE_A.id, editor: stubEditor() }),
+              ),
+            ),
+          );
+        });
+        await act(async () => undefined);
+      };
+      await renderInColumn();
+
+      const stopBtn = slot.querySelector(
+        '[data-testid="note-ask-stop"]',
+      ) as HTMLButtonElement | null;
+      expect(stopBtn).not.toBeNull();
+      await act(async () => {
+        stopBtn?.click();
+      });
+
+      const afterStop = useNoteAsks.getState();
+      // The stopped pending send is marked stopping, while the other running conversation and
+      // the other pairing's pending send on the same Note stay NOT stopping.
+      expect(afterStop.pendingByPairing[CLAUDE.id]?.stopping).toBe(true);
+      expect(afterStop.pendingByPairing[otherPairingId]?.stopping).toBeUndefined();
+      expect(afterStop.byConversation[runningConvB.conversationId]?.stopping).toBeUndefined();
+      expect(stopBtn?.disabled).toBe(true);
+      expect(stopBtn?.getAttribute("data-stopping")).toBe("");
+
+      // Switching the column to the other running conversation on the same Note shows an enabled Stop button.
+      useNoteColumns.setState({
+        open: true,
+        place: "column",
+        activeByPairing: { [CLAUDE.id]: runningConvB.conversationId },
+        seeded: { [CLAUDE.id]: true },
+        draftByMind: {},
+      });
+      await renderInColumn();
+      const otherStopBtn = slot.querySelector(
+        '[data-testid="note-ask-stop"]',
+      ) as HTMLButtonElement | null;
+      expect(otherStopBtn).not.toBeNull();
+      expect(otherStopBtn?.disabled).toBe(false);
+      expect(otherStopBtn?.getAttribute("data-stopping")).toBeNull();
+      expect(otherStopBtn?.getAttribute("aria-label")).toBe(lang === "en" ? "Stop" : "停止");
+      expect(
+        slot.querySelector('[data-testid="note-ask-pill"]')?.getAttribute("data-stopping") ?? null,
+      ).toBeNull();
+
+      // Stopping conv-same-note-a leaves conv-same-note-b on the same Note unaffected.
+      useNoteAsks.setState({
+        byConversation: {
+          [runningConvA.conversationId]: runningConvA,
+          [runningConvB.conversationId]: runningConvB,
+        },
+        pendingByPairing: {},
+        lastByMind: {},
+        endedByTurn: {},
+      });
+      useNoteColumns.setState({
+        open: true,
+        place: "column",
+        activeByPairing: { [CLAUDE.id]: runningConvA.conversationId },
+        seeded: { [CLAUDE.id]: true },
+        draftByMind: {},
+      });
+      await renderInColumn();
+      const convAStop = slot.querySelector(
+        '[data-testid="note-ask-stop"]',
+      ) as HTMLButtonElement | null;
+      await act(async () => {
+        convAStop?.click();
+      });
+      expect(useNoteAsks.getState().byConversation[runningConvA.conversationId]?.stopping).toBe(
+        true,
+      );
+      expect(
+        useNoteAsks.getState().byConversation[runningConvB.conversationId]?.stopping,
+      ).toBeUndefined();
     });
   }
 });

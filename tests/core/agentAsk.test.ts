@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import {
   type AgentAsk,
   type AgentClientId,
+  type AskedSentence,
   NOT_IN_A_FOLDER_ID,
   type OrganizeTarget,
 } from "../../src/core/api";
@@ -18,6 +19,7 @@ import { translate } from "../../src/shared/i18n";
 import { agentsAdapter, connectLegacyAgent, resultText } from "../helpers/agents";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { createFixQuoteDocument, writeFixQuoteMarks } from "../helpers/fixQuoteMarks";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 
@@ -175,19 +177,19 @@ describe("asking the User's own AI", () => {
 
   // protects=a sentence its check found a quote against takes that quote to the User's AI, to rewrite it to and no more (#3383); fails_when=the quote is left out, or a sentence with none gets the line
   it("takes the quote a check found with the sentence it is about", async () => {
-    const { core, mind, connect } = await started({ openLink: false });
+    const { core, mind, ferries, connect } = await started({ openLink: false });
     const pairing = await connect("VS Code", "vscode");
     const QUOTE = "Sailings ran on time on most days.";
+    const sentences: AskedSentence[] = [
+      { sentence: OVERSTATED, verdict: "overstated", quote: QUOTE, checkId: "check-overstated" },
+      { sentence: OTHER, verdict: "not-found", checkId: "check-not-found" },
+    ];
+    const document = await createFixQuoteDocument(core, ferries.id, sentences);
+    await writeFixQuoteMarks(core, mind.id, document, sentences);
     await core.askAgent({
       pairingId: pairing.id,
       mindId: mind.id,
-      ask: {
-        kind: "fix",
-        sentences: [
-          { sentence: OVERSTATED, verdict: "overstated", quote: QUOTE },
-          { sentence: OTHER, verdict: "not-found" },
-        ],
-      },
+      ask: { kind: "fix", sentences },
     });
     const agent = await connectLegacyAgent(pairing.launch);
     expect(await requestRead(agent)).toMatchObject({

@@ -20,6 +20,7 @@ import {
 } from "../api";
 import { isSealedCheckClient } from "./clients";
 import { CONVERSATION_FILES_OMITTED_TOOLS } from "./conversationFilesPrompt";
+import type { ConversationFilesGrantHears } from "./conversationFilesSession";
 import type { OwnAiNoteCheck } from "./ownRun";
 import type { RunCall } from "./runCallTypes";
 
@@ -229,11 +230,7 @@ export type ConversationHears = import("./replyWritingTypes").ReplyWritingHears 
   >;
   /** Narrows check_mind_yourself, preloadCheckTask, and report_check to specific sentence(s) (#4265). */
   narrow?: SingleSentenceCheckScope;
-  /** Looks up a mirrored file path in `library/` for `report_check` file quotes (#4392). */
-  lookupFile?(rawPath: string): import("./conversationFilesPlan").ConversationFileLookup | null;
-  /** Mirrored Library subfolder name for this conversation when files mode is on (#4392). */
-  libraryDir?(): string | null;
-};
+} & ConversationFilesGrantHears;
 
 /** What a conversation's run hears of one call it started. */
 export interface CallHears {
@@ -291,8 +288,8 @@ export interface CallHears {
   }): void;
   /** Live bounded-set read count when the turn has unread Documents in scope (#3977). */
   coverageStatus?(): { read: number; total: number } | null;
-  /** Reports `run_analysis` startup phase so the User sees Python starting while waiting (#4213). */
-  analysisPhase?(phase: "starting" | "running" | "still-starting"): void;
+  /** Reports `run_analysis` wait/startup phase so the User sees plain-word status (#4213). */
+  analysisPhase?(phase: "starting" | "running" | "still-starting" | "busy"): void;
 }
 
 /** A request of changes in the front Note that applies at once, and what it changed, as its line counts. */

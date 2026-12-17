@@ -61,6 +61,7 @@ import {
 } from "../../api";
 import type { EvidenceScope } from "../../documents/evidence";
 import { type RetainVersion, retainedVersionProblem } from "../../documents/retention";
+import { MindReadOnlyError } from "../../errors";
 import type { Language } from "../../language";
 import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
@@ -202,7 +203,8 @@ export interface CheckFrame extends SentenceFrame {
 export interface CheckTask {
   /**
    * Names the Note's sentences as numbered here, for every report on them: results after any of
-   * their words changed are refused.
+   * their words changed are refused. Empty when read with `peek` and no draw, which gives each
+   * sentence's id, text and result only.
    */
   task: string;
   /** Distinct structural frames referenced by `sentences[i].frame`, sent once per result (#3973). */
@@ -442,6 +444,8 @@ export interface LandedCheck {
   results: ReadonlyMap<string, string>;
   /** Whether the task was given in a check of every sentence again (#3941). */
   again?: true;
+  /** True when the Note turned newer-version between landing marks and saving check settings (#4392). */
+  settingsReadOnly?: true;
   /**
    * What the Note has left to check once the report landed, as `task` would give it next, worked
    * out from what the report read (#3948): whether a sentence holds no result that stands, and the
@@ -673,12 +677,15 @@ export interface HandoutWorkbook {
 export function createWorkbookSnapshotPool(maxSnapshots = WORKBOOK_SNAPSHOTS_KEPT) {
   const sharedTables = new Map<string, { tables: readonly WorkbookTableInput[]; refs: number }>();
   const sharedSkips = new Map<string, { items: ReadonlySet<string>; refs: number }>();
+  // A Note read once gives each task the same tables: they are hashed once (#1741).
+  const tableKeys = new WeakMap<readonly WorkbookTableInput[], string>();
 
   const acquire = (
     tables: readonly WorkbookTableInput[],
     activeSkippedItems: ReadonlySet<string>,
   ): HandoutWorkbook => {
-    const tableKey = hashWorkbookTables(tables);
+    const tableKey = tableKeys.get(tables) ?? hashWorkbookTables(tables);
+    tableKeys.set(tables, tableKey);
     const existingTable = sharedTables.get(tableKey);
     let keptTables: readonly WorkbookTableInput[];
     if (existingTable) {
@@ -1361,7 +1368,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     ): Judged<CheckTask> {
       options.requireMind(mindId);
       const narrow = draw?.narrow;
-      const scope = scopeWithin(mindId, reach, agentLibraryVersion, narrow?.allDocuments);
+      const scope = scopeWithin(
+        mindId,
+        reach,
+        agentLibraryVersion,
+        draw?.allDocuments ?? narrow?.allDocuments,
+      );
       // A sentence whose evidence couldn't be kept is done for the rest of its run; a later run
       // retries it (#3961).
       const endedInRun = runKey !== undefined ? unkeptByRun.get(runKey) : undefined;
@@ -1387,6 +1399,28 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               ? lines.filter((sentence) => !isLineSkipped(sentence, skipped, resolvedBasis))
               : pending(blocks, lines, skipped, scope.reader, resolvedBasis, verified)
         ).filter((sentence) => !unkeptInRun?.has(lineId(sentence)));
+        // Read for the results the sentences hold: each is read in full only when given (#1741).
+        if (peek && !draw) {
+          const carried = marksCarried(blocks);
+          return {
+            ok: true,
+            value: {
+              task: "",
+              sentences: open.map((sentence, index) => {
+                const result = carried(sentence).find(({ check }) => isSettled(check))?.check.id;
+                return {
+                  n: index + 1,
+                  text: perCellWorkbook ? sentence.text : sentence.said,
+                  id: lineId(sentence),
+                  ...(result !== undefined && { result }),
+                };
+              }),
+              skippedIds: lines
+                .filter((line) => isLineSkipped(line, skipped, resolvedBasis))
+                .map(lineId),
+            },
+          };
+        }
         const unheld = draw
           ? open.filter(
               (each) =>
@@ -1846,9 +1880,15 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       sessionReadIds?: readonly string[] | null,
       narrow?: SingleSentenceCheckScope,
       reportedModel?: string | null,
+      allDocuments?: boolean,
     ): Judged<LandedCheck> {
       options.requireMind(mindId);
-      const scope = scopeWithin(mindId, reach, agentLibraryVersion, narrow?.allDocuments);
+      const scope = scopeWithin(
+        mindId,
+        reach,
+        agentLibraryVersion,
+        allDocuments ?? narrow?.allDocuments,
+      );
       if (!scope.ok) return scope;
       const effectiveRunKey = runKey ?? mindId;
       const userLibraryVersion = options.libraryLists
@@ -2693,28 +2733,34 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             remainingUnmarkedBlockIds: remainingIds,
           };
         });
-        content.editSettings(mindId, (settings) =>
-          updateOutsideMindCheck(settings, {
-            narrow,
-            ...(narrow && {
-              taskKeys: new Set(
-                drawn.flatMap((each) => [each.key, blockLineKey(each.blockId, each.key)]),
-              ),
+        let settingsReadOnly = false;
+        try {
+          content.editSettings(mindId, (settings) =>
+            updateOutsideMindCheck(settings, {
+              narrow,
+              ...(narrow && {
+                taskKeys: new Set(
+                  drawn.flatMap((each) => [each.key, blockLineKey(each.blockId, each.key)]),
+                ),
+              }),
+              fileCheck,
+              at,
+              sentences,
+              skipped,
+              keys,
+              pendingUnmarkedKeys,
+              unsettledTaskKeys,
+              taskBlockIds,
+              unsettledTaskBlockIds,
+              uncoveredAiBlockIds,
+              remainingUnmarkedBlockIds,
+              uncoveredAiOwnBlockIds,
             }),
-            fileCheck,
-            at,
-            sentences,
-            skipped,
-            keys,
-            pendingUnmarkedKeys,
-            unsettledTaskKeys,
-            taskBlockIds,
-            unsettledTaskBlockIds,
-            uncoveredAiBlockIds,
-            remainingUnmarkedBlockIds,
-            uncoveredAiOwnBlockIds,
-          }),
-        );
+          );
+        } catch (error) {
+          if (!(error instanceof MindReadOnlyError)) throw error;
+          settingsReadOnly = true;
+        }
         // As `task` would read the Note next: with the skips just written, and without what this
         // run ended unkept.
         const skippedNow = new Set([...skipped].filter((key) => keys.has(key)));
@@ -2728,6 +2774,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           ok: true,
           value: {
             ...landed.value,
+            ...(settingsReadOnly && { settingsReadOnly: true as const }),
             left: {
               pending: () =>
                 content.read(mindId, (blocks) => {

@@ -101,14 +101,18 @@ import { createAgentAsk, type HandedFileAsked } from "./agents/ask";
 import { replyTargetId, replyTurnIdOf } from "./agents/askedChecks";
 import { createFileCiting } from "./agents/citedFiles";
 import { isNoteConversationClient, NOTE_CONVERSATION_CLIENTS } from "./agents/clients";
+import { formatDocumentUnitsText } from "./agents/conversationFilesFormat";
 import { createCoreConversationFiles } from "./agents/conversationFilesHooks";
 import { wireCoreConversationFilesLifecycle } from "./agents/conversationFilesLifecycle";
+import { snapshotLiveMeetingTranscripts } from "./agents/conversationFilesMeeting";
+import { createFilesClosing } from "./agents/conversationFilesWork";
 import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
 import { createMeetingNotesContext } from "./agents/meetingNotesTemplate";
 import { isValidNoteAnswerInput } from "./agents/noteAskOptions";
 import { createNoteCheckShares } from "./agents/noteCheckShares";
+import { createNoteQuoteGate } from "./agents/noteQuoteGate";
 import { createResolveAskScope, noteDefaultSearchDocuments } from "./agents/noteScopeReach";
 import { createNoteScopeCallbacks } from "./agents/noteSearchScope";
 import {
@@ -271,13 +275,9 @@ import { formatScheduleModel } from "./chatModelNames";
 import { createCheckpoints } from "./checkpoints";
 import { createCheckRecord } from "./checkRecord";
 import {
-  candidatesOfPart,
-  canShowPassage,
   createWallGate,
-  evaluateSentenceMarkWall,
   markReadSet,
   NO_READING_REASONS,
-  soleCandidates,
   withheldDocumentLabel,
 } from "./checkRecord/wallGate";
 import { createCitationStyles } from "./citationStyles";
@@ -466,6 +466,7 @@ import { createModelSpend } from "./modelSpend";
 import { newestReads, readNewest } from "./newest";
 import { createNoteAdding, insertBlocks } from "./noteAdding";
 import { createNoteConversations } from "./noteConversations";
+import { touchedBy } from "./noteTouches";
 import {
   createOrganizeReview,
   type OrganizeReviewRun,
@@ -754,6 +755,13 @@ export interface Core extends CoreApi, CoreEventSource {
    * can be asked and the User has accepted its data flow. Throws otherwise.
    */
   prepareChatModel(choice?: ChatModelChoice): Promise<PreparedChatModel>;
+  /**
+   * Stops new conversation-file layouts and resolves once the work on those files still running
+   * has finished, removals included (#1741); null when none runs. Call before `close`.
+   */
+  closingFiles(): Promise<void> | null;
+  /** Marks the conversations whose files `closingFiles` left unfinished, for the next start to remove. */
+  markFilesUnfinished(): Promise<void>;
   /** Closes the database and drops all listeners. The core can't be used afterwards. Safe to call twice. */
   close(): void;
 }
@@ -1320,6 +1328,7 @@ export function createCore(adapters: CoreAdapters): Core {
   const consent = createConsent(db, events, now);
   /** Aborts work still running (model downloads, a ChatGPT sign-in, provider requests) when the core closes. */
   const lifetime = new AbortController();
+  const filesClosing = createFilesClosing(adapters.conversationFilesStore);
   const downloads = adapters.modelDownloads;
   const modelCopies = downloads?.copies ?? MODEL_COPIES;
   const modelSources = createModelSources({
@@ -6073,8 +6082,9 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     recorded: () => {
       if (settings.get().device.meetingNoticeAccepted) return;
+      const updated = settings.update({ device: { meetingNoticeAccepted: true } });
       // Home's line offering to take notes in calls waits for this, in the window too.
-      events.emit("settings.changed", settings.update({ device: { meetingNoticeAccepted: true } }));
+      return () => events.emit("settings.changed", updated);
     },
     systemAudioByDefault: () => settings.get().device.meetingSystemAudio,
     keepAudioByDefault: () => settings.get().device.keepMeetingAudio,
@@ -7663,9 +7673,9 @@ export function createCore(adapters: CoreAdapters): Core {
       liveDocuments: () => documents.names(),
       mindBlocks: checkTargets.peek,
       mindReadOnly: (mindId) =>
-        checkTargets.peek(mindId, (blocks) =>
-          Boolean(blocks.doc && contentVersionOf(blocks.doc) > CONTENT_SCHEMA_VERSION),
-        ),
+        replyTurnIdOf(mindId) === null &&
+        fileCheckIdOf(mindId) === null &&
+        content.contentVersion(mindId) > CONTENT_SCHEMA_VERSION,
       editMind: (mindId, change) => content.edit(mindId, change),
       editOwnMind: (mindId, change) => agentChanges.write(mindId, change),
       checkpoint: (mindId) => {
@@ -8186,6 +8196,10 @@ export function createCore(adapters: CoreAdapters): Core {
     ensureReachable: () => agents.ensureReachable(),
     consented: (pairing) => hostedConsent(pairing, HOSTED_CHECK_SENDS),
     heldBack: hostedHeldBack,
+    mindReadOnly: (mindId) =>
+      replyTurnIdOf(mindId) === null &&
+      fileCheckIdOf(mindId) === null &&
+      content.contentVersion(mindId) > CONTENT_SCHEMA_VERSION,
     ...ownCheckCoreFeedback(events, checks),
     ...(adapters.ownAiCheckMs !== undefined && { checkMs: adapters.ownAiCheckMs }),
     onReachChange: onHostedReachChange,
@@ -8230,13 +8244,8 @@ export function createCore(adapters: CoreAdapters): Core {
     runningBuiltIn: () => checks.runningChecks(),
     ownAi: {
       check: (targetId, pairingId, again) => ownAiChecks.check(targetId, pairingId, again),
-      checkReply: async (turnId, pairingId) => {
-        const turn = ownAiConversations.turnForCheck(turnId);
-        if (!turn || turn.citations.length === 0) {
-          throw new InvalidInputError({ key: "error.agent.askRequest" });
-        }
-        return ownAiChecks.checkReply(turn, pairingId);
-      },
+      checkReply: async (turnId, pairingId) =>
+        ownAiChecks.checkReply(replyToCheck(turnId), pairingId),
       stop: (targetId) => ownAiChecks.stop(targetId),
       stopReply: (turnId) => ownAiChecks.stopReply(turnId),
       running: () => ownAiChecks.runningChecks(),
@@ -8272,60 +8281,15 @@ export function createCore(adapters: CoreAdapters): Core {
         (fragment) => fragment.doc !== null && verificationOf(fragment.doc) !== null,
       ),
   });
-  const allowFixQuote = (
-    pairingId: string,
-    mindId: string,
-    sentence: Parameters<NonNullable<Parameters<typeof createAgentAsk>[0]["allowFixQuote"]>>[2],
-  ): boolean => {
-    const liveDocs = documents.names();
-    const readable = agents.reads(
-      pairingId,
-      { folderIds: [], documentIds: liveDocs.map((each) => each.id) },
-      mindId,
-    );
-    const gate = createWallGate({
-      documents: liveDocs,
-      reach: new Set(readable.documentIds),
-      keptInside: (documentId) =>
-        mayRecheckIn(mindId, documentId) ? null : (walledFolderName(documentId) ?? ""),
-      hasWall: hasWallOutside(mindId),
-    });
-    if (gate.seesAllDocuments) return true;
-    if (!sentence.checkId) return false;
-    return checkTargets.peek(mindId, (fragment) => {
-      const marked = checkedSentences(fragment).find((each) => each.check.id === sentence.checkId);
-      if (!marked) return false;
-      const markWall = evaluateSentenceMarkWall(fragment.doc, marked.check, gate);
-      if (markWall.withholdReason || markWall.candidatesBlocked) return false;
-      if (!marked.citations.every((cite) => canShowPassage(cite, gate))) return false;
-      const wanted = sentence.quote?.trim().replace(/\s+/g, " ") ?? "";
-      if (wanted === "") return true;
-      const solePart = marked.check.parts?.length === 1 ? (marked.check.parts[0] ?? null) : null;
-      const currentQuotes: string[] = [];
-      const pushQuote = (raw: unknown) => {
-        if (typeof raw !== "string") return;
-        const normalized = raw.trim().replace(/\s+/g, " ");
-        if (normalized !== "") currentQuotes.push(normalized);
-      };
-      pushQuote(marked.check.evidence?.quote);
-      pushQuote(marked.check.unsupported?.quoted?.quote);
-      for (const part of marked.check.parts ?? []) {
-        for (const candidate of candidatesOfPart(part)) pushQuote(candidate.citation.quote);
-      }
-      for (const candidate of soleCandidates(marked.check, solePart)) {
-        pushQuote(candidate.citation.quote);
-      }
-      const citeQuotes = marked.citations
-        .map((cite) => cite.quote)
-        .filter((value): value is string => typeof value === "string" && value.trim() !== "");
-      for (const quote of citeQuotes) pushQuote(quote);
-      if (citeQuotes.length > 1) pushQuote(citeQuotes.join(" "));
-      return currentQuotes.some(
-        (candidate) =>
-          candidate === wanted || (wanted.length >= 200 && candidate.startsWith(wanted)),
-      );
-    });
-  };
+  const { allowDocumentQuote, allowFixQuote, fixQuoteVerifiable } = createNoteQuoteGate({
+    liveDocuments: () => documents.names(),
+    readableDocumentIds: (pairingId, mindId, documentIds) =>
+      agents.reads(pairingId, { folderIds: [], documentIds }, mindId).documentIds,
+    mayRecheckIn,
+    walledFolderName,
+    hasWallOutside,
+    peekMind: checkTargets.peek,
+  });
   const resolveAskScope = createResolveAskScope({
     db,
     readMindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
@@ -8341,14 +8305,37 @@ export function createCore(adapters: CoreAdapters): Core {
       db,
       agents,
       mindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
+      resolveScope,
+      documentWalls: () => wall.walledByDocument(),
       askScope: resolveAskScope,
       library,
       documents,
+      liveTranscripts: () =>
+        snapshotLiveMeetingTranscripts({
+          meetings: meetings.list(),
+          minds: minds.list(),
+          docById: new Map(documents.rows().map((row) => [row.id, row])),
+          transcriptName: (meetingId) => transcriptName(meetingRecord(db, meetingId)),
+          confirmedCues: (meetingId) => transcripts?.confirmedCues(meetingId) ?? [],
+          linesEndAt: (meetingId) => transcripts?.linesEndAt(meetingId) ?? 0,
+          speakersOf: (documentId) => documents.speakersOf(documentId),
+          formatUnits: formatDocumentUnitsText,
+        }),
       minds,
       mindMarkdown: agentMarkdown,
       activeConversationIds: () => ownAiConversations.activeConversationIds(),
+      mayHoldFiles: (pairingId) =>
+        !embedding.localOnly() &&
+        agents
+          .settings()
+          .pairings.some(
+            (p) => p.id === pairingId && consent.allows("hosted-agents", serviceOf(p)),
+          ),
       onClearLeftBehind: (path) => events.emit("agents.filesClearLeftBehind", { path }),
       lifetime: lifetime.signal,
+      filesClosing: filesClosing.signal,
+      filesWork: filesClosing.flows,
+      events,
     });
   const ownAiConversations = createOwnAiConversations({
     runner: adapters.ownAi,
@@ -8360,6 +8347,8 @@ export function createCore(adapters: CoreAdapters): Core {
     recordAiUse: (inputs) => aiUse.recordAll(inputs),
     askable: (mindId) => agents.askable(mindId, undefined, { hosted: true }),
     allowFixQuote,
+    fixQuoteVerifiable,
+    allowDocumentQuote,
     isHostedEnabled: (pairing) =>
       consent.status("hosted-agents", serviceOf(pairing)) === "accepted",
     isHostedTakenBack: (pairing) => consent.takenBack("hosted-agents", serviceOf(pairing)),
@@ -8398,6 +8387,7 @@ export function createCore(adapters: CoreAdapters): Core {
     }),
     noteFolderParts: (pairingId, mindId, startedVersion, deliveryVerified) =>
       agents.noteFolderParts(pairingId, mindId, startedVersion, deliveryVerified),
+    examplesNotShared: (pairingId, mindId) => agents.examplesNotShared(pairingId, mindId),
     draftTarget: (pairingId, mindId, front, version) =>
       agents.draftTarget(pairingId, mindId, front, version),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
@@ -8474,6 +8464,15 @@ export function createCore(adapters: CoreAdapters): Core {
   });
   onUsageDisabled.push(() => ownAiConversations.clearUsage());
   replyTurns = ownAiConversations;
+  const replyToCheck = (turnId: string) => {
+    const turn = ownAiConversations.turnForCheck(turnId);
+    // No reply carries a Citation where the Library comes as files: its sentences are checked as a
+    // Note's are (#4392).
+    if (!turn || (turn.citations.length === 0 && !conversationFiles)) {
+      throw new InvalidInputError({ key: "error.agent.askRequest" });
+    }
+    return turn;
+  };
   ownAiRunsOn = (mindId) => ownAiConversations.runsOn(mindId);
   acpNarrowChecks = createAcpNarrowChecks({
     runner: adapters.ownAi,
@@ -8551,6 +8550,7 @@ export function createCore(adapters: CoreAdapters): Core {
     onClearLeftBehind: reportClearLeftBehind,
     lifetime: lifetime.signal,
     log: adapters.log,
+    work: filesClosing.flows,
   });
   clearMindsFiles = convFilesLifecycle.clearMinds;
   clearFilesOnLocalMode = convFilesLifecycle.onLocalMode;
@@ -8919,14 +8919,20 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     applyMindUpdate: async (mindId, update) => {
       const id = writableMind(mindId).id;
-      if (!usageData.isSending()) {
-        content.apply(id, update);
-        return;
-      }
+      const apply = () => content.apply(id, update);
+      const applied = () =>
+        ownAiConversations.noteChanged(
+          id,
+          touchedBy(
+            content.read(id, (b) => b.doc),
+            apply,
+          ),
+        );
+      if (!usageData.isSending()) return applied();
       const before = content.read(id, (blocks) =>
         blocks.doc ? acceptedFixAskRequests(blocks.doc) : new Set<string>(),
       );
-      content.apply(id, update);
+      applied();
       const after = content.read(id, (blocks) =>
         blocks.doc ? acceptedFixAskRequests(blocks.doc) : new Set<string>(),
       );
@@ -9601,7 +9607,7 @@ export function createCore(adapters: CoreAdapters): Core {
       embedding.retry();
       return embeddingSettings();
     },
-    setLocalOnly: (enabled) => setLocalOnly(enabled),
+    setLocalOnly: (enabled) => filesClosing.localMode(setLocalOnly(enabled), enabled),
 
     getRerankSettings: () => rerank.status(),
     downloadRerankingModel: async () => {
@@ -11192,11 +11198,7 @@ export function createCore(adapters: CoreAdapters): Core {
       ) {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       }
-      const turn = ownAiConversations.turnForCheck(turnId);
-      if (!turn || turn.citations.length === 0) {
-        throw new InvalidInputError({ key: "error.agent.askRequest" });
-      }
-      return ownAiChecks.checkReply(turn, pairingId);
+      return ownAiChecks.checkReply(replyToCheck(turnId), pairingId);
     },
     stopReplyCheck: async (turnId) => {
       if (typeof turnId !== "string" || turnId === "") {
@@ -11215,14 +11217,11 @@ export function createCore(adapters: CoreAdapters): Core {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       return ownAiConversations.discard(conversationId, turnId);
     },
-    restoreDiscardedInNote: async (conversationId, turnId, request) => {
-      if (
-        typeof conversationId !== "string" ||
-        typeof turnId !== "string" ||
-        typeof request !== "string"
-      )
+    restoreDiscardedInNote: async (conversationId, turnId, restore) => {
+      if (typeof conversationId !== "string" || typeof turnId !== "string") {
         throw new InvalidInputError({ key: "error.agent.askRequest" });
-      return ownAiConversations.restoreDiscarded(conversationId, turnId, request);
+      }
+      return ownAiConversations.restoreDiscarded(conversationId, turnId, restore);
     },
     sendNowInNote: async (conversationId, turnId) => {
       if (typeof conversationId !== "string" || typeof turnId !== "string")
@@ -11351,6 +11350,8 @@ export function createCore(adapters: CoreAdapters): Core {
       probeOwnAiRunsHere(adapters.ownAi, NOTE_CONVERSATION_CLIENTS, everInstalledOwnAi),
     frontAgent: (pairingId) => agentAsk.front(pairingId),
     ...versions.deckApi,
+    closingFiles: () => filesClosing.closingFiles(),
+    markFilesUnfinished: () => filesClosing.markUnfinished(),
     writingDecks: () =>
       decksBeingWritten.size === 0
         ? null
@@ -11475,6 +11476,8 @@ export function createCore(adapters: CoreAdapters): Core {
     close: () => {
       if (lifetime.signal.aborted) return;
       lifetime.abort();
+      // First, so no layout reads a Document after the database below has closed.
+      filesClosing.close();
       checkItems.close();
       candidateReviews.close();
       // What a Meeting has captured is saved before anything else stops, a line left unsent too.

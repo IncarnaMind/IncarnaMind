@@ -59,6 +59,17 @@ export function createStagedRollback(
   };
 }
 
+/**
+ * Starts recording a staged write to `doc`: what it returns, called after the write, gives the
+ * clock ranges the write made, which its rollback removes (`resolveProposals`).
+ */
+export function recordStaging(doc: Y.Doc | null): () => StagedClockRanges | undefined {
+  if (!doc) return () => undefined;
+  const vectorOf = () => Y.decodeStateVector(Y.encodeStateVector(doc));
+  const before = vectorOf();
+  return () => diffStateVectors(before, vectorOf());
+}
+
 const LIST_ITEMS: ReadonlySet<string> = new Set(["listItem", "taskItem"]);
 
 export const CONTAINER_ELEMENTS: ReadonlySet<string> = new Set([
@@ -117,10 +128,59 @@ function pruneStagedRow(
         if (!res.kept) cell.delete(c, 1);
       }
     }
-    // Keep ProseMirror tableCell schema valid (`block+`) for rows preserved because another cell has User edits.
-    if (cell.length === 0) cell.insert(0, [new Y.XmlElement("paragraph")]);
+    keepCell(cell);
   }
   return true;
+}
+
+/** Keeps a cell of a row or column that stays for the User's words in another of its cells. */
+function keepCell(cell: Y.XmlElement): void {
+  cell.removeAttribute(PROPOSAL_ATTRIBUTE);
+  // ProseMirror's cells hold at least one Block (`block+`).
+  if (cell.length === 0) cell.insert(0, [new Y.XmlElement("paragraph")]);
+}
+
+/**
+ * Before a staged writing that added columns or rows to the User's table is rolled back: when the
+ * User typed in any cell it added, every column it added there stays, empty but for their words,
+ * so no row that stays loses a cell and the table keeps its shape however its cells are merged;
+ * otherwise all it added goes. The cells that stay go in `kept`; returns what the rest of the
+ * decision takes out of the table, which those columns are not.
+ */
+export function keepTypedColumns(
+  table: Y.XmlElement,
+  ranges: StagedClockRanges | undefined,
+  outcome: "accept" | "reject",
+  wanted: (ref: ProposalRef) => boolean,
+  readAttribute: (value: unknown) => ProposalAttribute | null,
+  kept: Set<Y.XmlElement>,
+): (ref: ProposalRef) => boolean {
+  if (outcome !== "reject" || !ranges) return wanted;
+  const added = (part: Y.XmlElement) => {
+    const ref = readAttribute(part.getAttribute(PROPOSAL_ATTRIBUTE));
+    return ref?.kind === "insert" && wanted(ref) ? ref : null;
+  };
+  const writings = new Map<string, { columns: Y.XmlElement[]; typed: boolean }>();
+  for (const row of table.toArray()) {
+    if (!(row instanceof Y.XmlElement)) continue;
+    const newRow = added(row);
+    for (const cell of row.toArray()) {
+      if (!(cell instanceof Y.XmlElement)) continue;
+      const ref = newRow ?? added(cell);
+      if (!ref) continue;
+      const writing = writings.get(ref.request) ?? { columns: [], typed: false };
+      if (!newRow) writing.columns.push(cell);
+      writing.typed ||= hasUserContent(cell, ranges);
+      writings.set(ref.request, writing);
+    }
+  }
+  const staying = new Set<string>();
+  for (const [request, { columns, typed }] of writings) {
+    if (!typed) continue;
+    staying.add(request);
+    for (const cell of columns) kept.add(cell);
+  }
+  return (ref) => wanted(ref) && !staying.has(ref.request);
 }
 
 function pruneStagedTable(
@@ -211,6 +271,8 @@ export function removeRejectedElement(opts: {
   removedFrom: Map<string, string | null>;
   narrowed: Set<Y.XmlElement>;
   items: Set<Y.XmlElement>;
+  /** Cells of added columns that stay (`keepTypedColumns`). */
+  kept: ReadonlySet<Y.XmlElement>;
 }): void {
   const { parent, index, child, blocks, attribute, rollback, narrowed, items } = opts;
   if (opts.outcome === "reject" && attribute.kind === "insert" && rollback) {
@@ -222,6 +284,10 @@ export function removeRejectedElement(opts: {
       narrowed,
       items,
     );
+    if (opts.kept.has(child)) {
+      keepCell(child);
+      return;
+    }
     if (kept) {
       if (parent === blocks) {
         const currentId = child.getAttribute(BLOCK_ID_ATTRIBUTE);

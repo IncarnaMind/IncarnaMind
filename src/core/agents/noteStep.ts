@@ -8,6 +8,12 @@ import type {
   NoteWriteProblem,
 } from "../api";
 
+export type NoteActionLibrary =
+  | { kind: "documents"; query?: string }
+  | { kind: "document"; name: string; query?: string }
+  | { kind: "folder"; name: string }
+  | { kind: "library" };
+
 /** One step of a request at a Note's foot, kept in order for its conversation (#3677). */
 export type NoteStep =
   | { kind: "said"; text: string }
@@ -67,6 +73,8 @@ export type NoteStep =
       startingPython?: true;
       /** True when `run_analysis` reached its start wait bound while Python kept starting (#4213). */
       stillStarting?: true;
+      /** True when `run_analysis` reached its wait bound while Python was busy with other analyses (#4213). */
+      pythonBusy?: true;
       writeProblem?: NoteWriteProblem;
       /** The file it saved in the Output location, which the User can open or show (#3751). */
       file?: AgentSavedFile;

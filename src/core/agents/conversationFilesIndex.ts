@@ -1,6 +1,7 @@
 import {
   CONVERSATION_INDEX_FILE,
   type ConversationIndexFolder,
+  type ConversationScopeNotice,
   formatConversationIndex,
   utf8BytesOf,
 } from "./conversationFilesFormat";
@@ -18,6 +19,11 @@ type IndexInput = Parameters<typeof formatConversationIndex>[0];
 type IndexDocument = IndexInput["documents"][number] & { readonly relPath: string };
 type IndexUnready = IndexInput["unready"][number];
 type IndexNote = IndexInput["notes"][number] & { readonly relPath: string };
+type IndexOwnTranscript =
+  | (Extract<NonNullable<IndexInput["ownTranscript"]>, { ready: true }> & {
+      readonly relPath: string;
+    })
+  | Extract<NonNullable<IndexInput["ownTranscript"]>, { ready: false }>;
 
 /** A Folder's own INDEX.txt, written after its Documents so it gives their laid-out sizes. */
 export interface ConversationFolderListing {
@@ -29,6 +35,7 @@ export interface ConversationFolderListing {
 interface FolderGroup {
   readonly dir: string;
   readonly label: string;
+  readonly placePrefix?: string;
   readonly documents: IndexDocument[];
   readonly unready: IndexUnready[];
 }
@@ -45,21 +52,73 @@ const sized = <T extends { readonly relPath: string; readonly size: number }>(
  * Chooses between one INDEX.txt listing every Document and a short one listing Folders, each with
  * its own INDEX.txt, by the full list's size in bytes (#4392).
  */
+export function splitOwnTranscript<
+  TDoc extends { readonly documentId: string },
+  TUnready extends { readonly id: string },
+>(
+  transcriptId: string | null | undefined,
+  documents: readonly TDoc[],
+  unready: readonly TUnready[],
+  pending?: TUnready | null,
+): {
+  readonly ownTranscript:
+    | ({ readonly ready: true } & TDoc)
+    | ({ readonly ready: false } & TUnready)
+    | null;
+  readonly documents: readonly TDoc[];
+  readonly unready: readonly TUnready[];
+} {
+  const id = transcriptId ?? null;
+  const readyDoc = id !== null ? (documents.find((doc) => doc.documentId === id) ?? null) : null;
+  const unreadyDoc =
+    id !== null && !readyDoc ? (unready.find((doc) => doc.id === id) ?? null) : null;
+  return {
+    ownTranscript: readyDoc
+      ? { ready: true as const, ...readyDoc }
+      : unreadyDoc
+        ? { ready: false as const, ...unreadyDoc }
+        : pending
+          ? { ready: false as const, ...pending }
+          : null,
+    documents: readyDoc
+      ? documents.filter((doc) => doc.documentId !== readyDoc.documentId)
+      : documents,
+    unready: unreadyDoc ? unready.filter((doc) => doc.id !== unreadyDoc.id) : unready,
+  };
+}
+
 export function planConversationIndex(input: {
   readonly libraryDir: string;
   readonly nothingShared: boolean;
   readonly notSharedCount: number;
+  readonly scopeNotice?: ConversationScopeNotice | null;
+  readonly ownTranscript?: IndexOwnTranscript | null;
   readonly notes: readonly IndexNote[];
-  readonly documents: readonly (IndexDocument & { readonly dir: string })[];
-  readonly unready: readonly (IndexUnready & { readonly dir: string })[];
+  readonly documents: readonly (IndexDocument & {
+    readonly dir: string;
+    readonly groupLabel?: string;
+    readonly groupPlacePrefix?: string;
+  })[];
+  readonly unready: readonly (IndexUnready & {
+    readonly dir: string;
+    readonly groupLabel?: string;
+    readonly groupPlacePrefix?: string;
+  })[];
 }): {
   readonly listings: readonly ConversationFolderListing[];
   renderIndex(sizes?: ReadonlyMap<string, number>): string;
 } {
+  const sizedTranscript = (sizes?: ReadonlyMap<string, number>) => {
+    const t = input.ownTranscript;
+    if (!t?.ready) return t ?? null;
+    return { ...t, size: sizes?.get(t.relPath) ?? t.size };
+  };
   const flat = (sizes?: ReadonlyMap<string, number>) =>
     formatConversationIndex({
       nothingShared: input.nothingShared,
       notSharedCount: input.notSharedCount,
+      scopeNotice: input.scopeNotice,
+      ownTranscript: sizedTranscript(sizes),
       documents: sized(input.documents, sizes),
       notes: sized(input.notes, sizes),
       unready: input.unready,
@@ -68,16 +127,26 @@ export function planConversationIndex(input: {
     return { listings: [], renderIndex: flat };
   }
   const groups = new Map<string, FolderGroup>();
-  const groupOf = (dir: string, label: string): FolderGroup => {
+  const groupOf = (dir: string, label: string, placePrefix?: string): FolderGroup => {
     let group = groups.get(dir);
     if (!group) {
-      group = { dir, label, documents: [], unready: [] };
+      group = {
+        dir,
+        label,
+        ...(placePrefix !== undefined && { placePrefix }),
+        documents: [],
+        unready: [],
+      };
       groups.set(dir, group);
     }
     return group;
   };
-  for (const doc of input.documents) groupOf(doc.dir, doc.folderLabel).documents.push(doc);
-  for (const doc of input.unready) groupOf(doc.dir, doc.folderLabel).unready.push(doc);
+  for (const doc of input.documents) {
+    groupOf(doc.dir, doc.groupLabel ?? doc.folderLabel, doc.groupPlacePrefix).documents.push(doc);
+  }
+  for (const doc of input.unready) {
+    groupOf(doc.dir, doc.groupLabel ?? doc.folderLabel, doc.groupPlacePrefix).unready.push(doc);
+  }
   const sorted = [...groups.values()].sort(
     (a, b) => NAME_COLLATOR.compare(a.label, b.label) || NAME_COLLATOR.compare(a.dir, b.dir),
   );
@@ -107,6 +176,7 @@ export function planConversationIndex(input: {
       const folders: ConversationIndexFolder[] = listings.map(({ group, fullRelPath }) => ({
         fullRelPath,
         label: group.label,
+        ...(group.placePrefix !== undefined && { placePrefix: group.placePrefix }),
         documents: group.documents.length,
         notReady: group.unready.length,
         size: sized(group.documents, sizes).reduce((sum, doc) => sum + doc.size, 0),
@@ -114,6 +184,8 @@ export function planConversationIndex(input: {
       return formatConversationIndex({
         nothingShared: input.nothingShared,
         notSharedCount: input.notSharedCount,
+        scopeNotice: input.scopeNotice,
+        ownTranscript: sizedTranscript(sizes),
         documents: input.documents,
         notes: sized(input.notes, sizes),
         unready: input.unready,

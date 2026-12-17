@@ -17,23 +17,26 @@ import {
   formatByteSize,
 } from "../../src/core/agents/conversationFilesFormat";
 import { CONVERSATION_FILES_OMITTED_TOOLS } from "../../src/core/agents/conversationFilesPrompt";
-import { ALL_SHARED_ID } from "../../src/core/api";
+import { ALL_SHARED_ID, type NoteTurnEvent } from "../../src/core/api";
 import { openDatabase } from "../../src/core/storage";
+import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { setMindScope } from "../../src/shared/mindScope";
 import { resolveProposals } from "../../src/shared/proposals";
-import { connectLegacyAgent } from "../helpers/agents";
+import { connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import {
   type Agent,
   addDocToFolder,
   collectDescriptions,
+  makeRunner,
   refusal,
   setupCoreWithFiles,
   structured,
   waitTurnEnded,
 } from "../helpers/conversationFiles";
+import { createTempDataFolder } from "../helpers/core";
 import { createSourceFolder, waitForDocuments, writeSourceFile } from "../helpers/documents";
 import { appendParagraph, connectToMind } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
@@ -812,8 +815,8 @@ describe("conversationFiles end-to-end (#4392)", () => {
       await sealed.core.close();
     }
 
-    // Non-file-event client (codex) reports `kind: "unknown"` on command/write turns and `null` on greetings.
-    const codex = await setupCoreWithFiles(
+    // Non-file-event client (gemini-cli) reports `kind: "unknown"` on command/write turns and `null` on greetings.
+    const nonFileClient = await setupCoreWithFiles(
       async (_agent, request) => {
         if (request.prompt.includes("shell")) {
           request.progress?.({
@@ -825,72 +828,91 @@ describe("conversationFiles end-to-end (#4392)", () => {
         }
         return { kind: "finished", reply: "Hello there." };
       },
-      { client: "codex" },
+      { client: "gemini-cli" },
     );
     try {
-      const f = await codex.core.createLibraryGroup({ name: "Docs", description: "" });
+      const f = await nonFileClient.core.createLibraryGroup({ name: "Docs", description: "" });
       const src = await createSourceFolder();
       await addDocToFolder(
-        codex.core,
+        nonFileClient.core,
         await writeSourceFile(src, "Note.md", "Revenue was $10M."),
         f.id,
       );
-      const mind = await codex.core.createMind({ title: "Codex Note", folderId: f.id });
+      const mind = await nonFileClient.core.createMind({ title: "Gemini Note", folderId: f.id });
 
-      const greet = await codex.core.askInNote({
+      const greet = await nonFileClient.core.askInNote({
         mindId: mind.id,
-        pairingId: codex.pairing.id,
+        pairingId: nonFileClient.pairing.id,
         words: "Hi",
       });
-      const greetEnd = await waitTurnEnded(codex.core, greet, codex.events);
+      const greetEnd = await waitTurnEnded(nonFileClient.core, greet, nonFileClient.events);
       expect(greetEnd.reading).toBeNull();
 
-      const cmd = await codex.core.askInNote({
+      const cmd = await nonFileClient.core.askInNote({
         mindId: mind.id,
-        pairingId: codex.pairing.id,
+        pairingId: nonFileClient.pairing.id,
         words: "Run shell to inspect library.",
       });
-      const cmdEnd = await waitTurnEnded(codex.core, cmd, codex.events);
+      const cmdEnd = await waitTurnEnded(nonFileClient.core, cmd, nonFileClient.events);
       expect(cmdEnd.reading?.kind).toBe("unknown");
     } finally {
-      await codex.core.close();
+      await nonFileClient.core.close();
     }
 
-    // Switch off (default) keeps all 6 reading Tools, creates no library/, and allows hand_over_file from library/ (Item 1).
+    // Switch off keeps all 6 reading Tools, creates no library/, and allows hand_over_file from library/ (Item 1).
     let offTools: string[] = [];
     let offFolder = "";
     let offHandedFileId = "";
-    const off = await setupCoreWithFiles(
-      async (agent, _request, folder) => {
-        offFolder = folder;
-        offTools = (await agent.listTools()).tools.map((t) => t.name);
-        const reportPath = join(folder, "library", "report.docx");
-        await mkdir(join(folder, "library"), { recursive: true });
-        await writeFile(reportPath, docxOf([{ text: "Handed report from library subfolder." }]));
-        const handed = structured<{ fileId: string }>(
-          await agent.callTool({ name: "hand_over_file", arguments: { path: reportPath } }),
-        );
-        offHandedFileId = handed.fileId;
-        return { kind: "finished", reply: "Default path works." };
+    const offConvs = await createSourceFolder();
+    const { adapter: offAdapter } = makeRunner(offConvs, async (agent, _request, folder) => {
+      offFolder = folder;
+      offTools = (await agent.listTools()).tools.map((t) => t.name);
+      const reportPath = join(folder, "library", "report.docx");
+      await mkdir(join(folder, "library"), { recursive: true });
+      await writeFile(reportPath, docxOf([{ text: "Handed report from library subfolder." }]));
+      const handed = structured<{ fileId: string }>(
+        await agent.callTool({ name: "hand_over_file", arguments: { path: reportPath } }),
+      );
+      offHandedFileId = handed.fileId;
+      return { kind: "finished", reply: "Default path works." };
+    });
+    const { core: offCore } = await startAgentsCore(
+      checkingModel({}),
+      {
+        ownAi: offAdapter,
+        conversationFiles: false,
+        canvasFiles: createCanvasFiles(join(await createTempDataFolder(), "Canvases")),
       },
-      { conversationFiles: false, checkModel: checkingModel({}), withCanvasFiles: true },
+      { modelSetUp: true },
     );
+    offCore.on("consent.requested", (request) => {
+      void offCore.respondToConsent(request.requestId, true);
+    });
+    await offCore.setAgentsEnabled(true);
+    const offEvents: NoteTurnEvent[] = [];
+    offCore.on("agents.noteTurn", (event) => offEvents.push(event));
+    const { pairing: offPairing } = await offCore.connectAgent({
+      name: "Agent-claude-code",
+      client: "claude-code",
+      folderIds: [ALL_SHARED_ID],
+      propose: true,
+    });
     try {
-      const folder = await off.core.createLibraryGroup({ name: "Default", description: "" });
-      const mind = await off.core.createMind({ title: "Default Note", folderId: folder.id });
-      const s = await off.core.askInNote({
+      const folder = await offCore.createLibraryGroup({ name: "Default", description: "" });
+      const mind = await offCore.createMind({ title: "Default Note", folderId: folder.id });
+      const s = await offCore.askInNote({
         mindId: mind.id,
-        pairingId: off.pairing.id,
+        pairingId: offPairing.id,
         words: "Hello",
       });
-      await waitTurnEnded(off.core, s, off.events);
+      await waitTurnEnded(offCore, s, offEvents);
       for (const tool of CONVERSATION_FILES_OMITTED_TOOLS) {
         expect(offTools).toContain(tool);
       }
       expect(offHandedFileId).not.toBe("");
       expect(existsSync(join(offFolder, CONVERSATION_INDEX_REL))).toBe(false);
     } finally {
-      await off.core.close();
+      await offCore.close();
     }
   });
 

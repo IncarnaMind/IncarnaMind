@@ -78,9 +78,11 @@ export default defineConfig({
     environment: "node",
     setupFiles: [HOME_GUARD, UNSCRIPTED_JUDGES, WAITS],
     // Tests wait for states, not times: a limit only catches a hang. Vitest's 5 s default failed
-    // tests that were merely slow on a loaded CI runner.
+    // tests that were merely slow on a loaded CI runner. Match `WAIT_LIMIT_MS` in tests/setup/waits.ts
+    // for `expect.poll`, which does not go through `vi.waitFor` (#3000, #4159).
     testTimeout: 30_000,
     hookTimeout: 30_000,
+    expect: { poll: { timeout: 20_000 } },
     sequence: { sequencer: BalancedShards },
   },
 });

@@ -7,6 +7,7 @@
  * (./claimedChanges). In English, as the rest of the instructions are.
  */
 import { REFUSAL_WORDS } from "../../shared/changeRefusals";
+import { isUnrunAnalysisReason } from "../analysis/recorder";
 import type { AnswerToolCall, CommandDone, MindChange, MindProblem } from "../api";
 import { asData } from "../promptData";
 import { COMMAND_TOOLS } from "../tools";
@@ -253,11 +254,10 @@ function lineOf(call: AnswerToolCall, names: MindNames, states?: ChangeStates): 
         return `run_skill_script ${field(call, "script")}: ${done ? "ran" : call.approval === "denied" ? "the User denied it" : "didn't run"}`;
       }
       return `${call.tool} ${quoted(field(call, "name") || field(call, "skill"))}: ${done ? "done" : "failed"}`;
-    case "analysis": {
-      const ran = call.analysis;
-      if (!ran) return `${call.tool} ${quoted(field(call, "title"))}: didn't run`;
-      return `${call.tool} ${quoted(ran.title)} (Analysis ${ran.number}, over ${ran.documents.map(quoted).join(", ") || "quoted numbers"}): ${ran.end === "done" ? "done" : ran.end}`;
-    }
+    case "analysis":
+      if (!call.analysis) return `${call.tool} ${quoted(field(call, "title"))}: didn't run`;
+      if (!call.analysis.number || isUnrunAnalysisReason(call.analysis.reason)) return null;
+      return `${call.tool} ${quoted(call.analysis.title)} (Analysis ${call.analysis.number}, over ${call.analysis.documents.map(quoted).join(", ") || "quoted numbers"}): ${call.analysis.end === "done" ? "done" : call.analysis.end}`;
     case "connector":
       if (call.signInRequired) return null;
       return `${call.tool} (the Connector ${quoted(call.connector?.name ?? "")}): ${

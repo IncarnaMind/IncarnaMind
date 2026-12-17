@@ -1,6 +1,6 @@
 import { constants as fsConstants } from "node:fs";
-import { lstat, open, rename, rm } from "node:fs/promises";
-import { dirname } from "node:path";
+import { lstat, open, readdir, rename, rm, unlink } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import type { Logger } from "../core/adapters";
 import {
   ensureOwnerDir,
@@ -21,10 +21,19 @@ export type { RecordedConversationDir };
 
 export const MANIFEST_BYTES_PER_FILE = 1024;
 
-/** Scales the manifest read limit from the file count so large Libraries stay readable (#4392). */
-export function manifestReadLimit(fileCount: number): number {
+/**
+ * The limit a conversation's file list is read back with: the bytes it was last written with, or
+ * for a record from before those were kept, its number of entries; long names make an entry far
+ * larger than its share (#4392).
+ */
+export function manifestReadLimit(fileCount: number, writtenBytes = 0): number {
   const safeCount = Number.isFinite(fileCount) && fileCount > 0 ? Math.ceil(fileCount) : 0;
-  return Math.max(MAX_MANIFEST_BYTES, safeCount * MANIFEST_BYTES_PER_FILE + 1024 * 1024);
+  const safeBytes = Number.isFinite(writtenBytes) && writtenBytes > 0 ? Math.ceil(writtenBytes) : 0;
+  return Math.max(
+    MAX_MANIFEST_BYTES,
+    safeCount * MANIFEST_BYTES_PER_FILE + 1024 * 1024,
+    safeBytes + 1024 * 1024,
+  );
 }
 
 let atomicSeq = 0;
@@ -63,6 +72,33 @@ export async function writeOwnerFileAtomic(absPath: string, text: string): Promi
   }
 }
 
+const LEFTOVER_TEMP = /^\.(\d+)\.\d+\.tmp$/;
+
+/**
+ * Removes the temp files `writeOwnerFileAtomic` left beside `absPath` when an earlier run stopped
+ * in the middle of a write, by quitting past the close limit or crashing (#1741). This run's own are
+ * left, as one may be being written.
+ */
+export async function removeLeftoverTemps(absPath: string, log?: Logger): Promise<void> {
+  const dir = dirname(absPath);
+  const prefix = basename(absPath);
+  try {
+    for (const name of await readdir(dir)) {
+      const rest = name.startsWith(prefix) ? name.slice(prefix.length) : "";
+      const pid = LEFTOVER_TEMP.exec(rest)?.[1];
+      if (!pid || Number(pid) === process.pid) continue;
+      await unlink(join(dir, name)).catch((error: unknown) => {
+        if (errorCode(error) !== "ENOENT") throw error;
+      });
+    }
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return;
+    log?.warn("agents.conversationFiles.leftoverTempsFailed", {
+      error: error instanceof Error ? error.name : "unknown",
+    });
+  }
+}
+
 /**
  * Persists each conversation's owned mirrored subfolder name, size, last-used time, and pending
  * clear flag in the app's own data folder, outside every conversation folder (#4392). Lets
@@ -92,6 +128,7 @@ export function createConversationFilesState(stateFile?: string, log?: Logger) {
       loaded = new Map();
       return loaded;
     }
+    await removeLeftoverTemps(stateFile, log);
     const read = await readOwnerFileStatus(stateFile, MAX_MANIFEST_BYTES);
     if (read.kind === "missing") {
       loaded = new Map();

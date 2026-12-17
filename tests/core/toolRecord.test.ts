@@ -518,4 +518,68 @@ describe("What became of a change, in its record", () => {
     expect(line(3, { waiting: 0, accepted: 3, rejected: 3 })).toContain(", none waiting any more");
     expect(line(3, null)).toContain(", waiting for the User");
   });
+
+  // protects=a "still starting" analysis wait is not an analysis and produces no "Analysis 0 ... unavailable" line in the record of earlier turns, while real analyses (done or failed/unavailable) keep their lines (#4213); fails_when=a still-starting wait emits a line or "Analysis 0"
+  test("omits still-starting analysis waits from the record of earlier turns (#4213)", () => {
+    const startingWait = call({
+      tool: "run_analysis",
+      source: "analysis",
+      analysis: {
+        title: "Revenue",
+        documents: ["sales.csv"],
+        end: "unavailable",
+        reason: "starting",
+      },
+    });
+    const busyWait = call({
+      tool: "run_analysis",
+      source: "analysis",
+      analysis: {
+        title: "Revenue",
+        documents: ["sales.csv"],
+        end: "unavailable",
+        reason: "busy",
+      },
+    });
+    const legacyZeroWait = call({
+      tool: "run_analysis",
+      source: "analysis",
+      analysis: {
+        number: 0,
+        title: "Revenue",
+        documents: ["sales.csv"],
+        end: "unavailable",
+        reason: "starting",
+      },
+    });
+    const realUnavailable = call({
+      tool: "run_analysis",
+      source: "analysis",
+      analysis: {
+        number: 1,
+        title: "Revenue",
+        documents: ["sales.csv"],
+        end: "unavailable",
+        reason: "start",
+      },
+    });
+    const realDone = call({
+      tool: "run_analysis",
+      source: "analysis",
+      analysis: {
+        number: 2,
+        title: "Revenue",
+        documents: ["sales.csv"],
+        end: "done",
+      },
+    });
+
+    expect(toolRecord([startingWait, busyWait, legacyZeroWait], names)).toBe("");
+    expect(
+      toolRecordLines([startingWait, busyWait, legacyZeroWait, realUnavailable, realDone], names),
+    ).toEqual([
+      "- run_analysis “Revenue” (Analysis 1, over “sales.csv”): unavailable",
+      "- run_analysis “Revenue” (Analysis 2, over “sales.csv”): done",
+    ]);
+  });
 });

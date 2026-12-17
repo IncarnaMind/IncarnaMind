@@ -64,6 +64,8 @@ export interface Taken extends NoteChangesState {
   }[];
   calledSince: boolean;
   filesPrepareFailed?: boolean;
+  /** Whether the turn ran with at least one Document laid out in the conversation's files (#4392). */
+  documentsReadable?: boolean;
   /** Its calls still running, and its end, once its AI took a later request, kept until they end. */
   calls: number;
   activeCalls: ActiveCall[];
@@ -139,7 +141,7 @@ export const taking = (
   meetingWrite: { addedIds: [], rewrittenBefore: {}, requests: [] },
 });
 
-const LOOKS = new Set(["read", "web", "search", "other"]);
+const LOOKS = new Set(["read", "find", "list", "web", "search", "other"]);
 const RAN = new Set(["once", "suggested", "request"]);
 
 /** Whether a request made, changed or saved something in IncarnaMind: a Note, a change, a file. */

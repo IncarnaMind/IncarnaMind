@@ -1,6 +1,8 @@
 import { Extension, Mark } from "@tiptap/core";
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
+import type { Fragment, Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
+import { ReplaceAroundStep, ReplaceStep } from "@tiptap/pm/transform";
+import { ySyncPluginKey } from "@tiptap/y-tiptap";
 import {
   CALCULATED_FIGURE_NODE,
   NOTE_BLOCK_TYPES,
@@ -113,6 +115,28 @@ const blank = (node: ProseMirrorNode): boolean =>
       node.childCount > 0 &&
       Array.from({ length: node.childCount }, (_, index) => node.child(index)).every(blank));
 
+const proposalBlocksTypedKey = new PluginKey<boolean>("proposalBlocksTyped");
+
+function holdsInsertBlock(content: Fragment): boolean {
+  let found = false;
+  content.descendants((node) => {
+    if (found || !node.isBlock) return false;
+    found = readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE])?.kind === "insert";
+    return !found;
+  });
+  return found;
+}
+
+/** Whether `tr` may bring a Block a Proposal adds: from the Mind's document, or in what it puts in. */
+function mayBringInsertBlock(tr: Transaction): boolean {
+  if (tr.getMeta(ySyncPluginKey)?.isChangeOrigin) return true;
+  return tr.steps.some((step) =>
+    step instanceof ReplaceStep || step instanceof ReplaceAroundStep
+      ? holdsInsertBlock(step.slice.content)
+      : true,
+  );
+}
+
 /** The `proposal` attribute of whole Blocks and inline nodes a Proposal adds or removes. */
 export const ProposalAttributes = Extension.create({
   name: "proposalAttributes",
@@ -139,13 +163,22 @@ export const ProposalAttributes = Extension.create({
     return [
       ownProposalMarksPlugin(),
       proposalRollbackUndoPlugin(),
-      new Plugin({
-        key: new PluginKey("proposalBlocksTyped"),
+      new Plugin<boolean>({
+        key: proposalBlocksTypedKey,
+        state: {
+          init: (_config, state) => holdsInsertBlock(state.doc.content),
+          apply(tr, held, _oldState, state) {
+            if (!tr.docChanged || (!held && !mayBringInsertBlock(tr))) return held;
+            return holdsInsertBlock(state.doc.content);
+          },
+        },
         // Enter at the end of a Block the assistant proposes makes an empty one that would carry
         // its Proposal: it is the User's, as words typed beside a Proposal are (#202). AI text
         // moved out of a pending Block carries its Proposal mark so rollback drops it cleanly (#4392).
         appendTransaction(transactions, before, state) {
-          if (!transactions.some(isLocalEdit)) return null;
+          if (!proposalBlocksTypedKey.getState(before) || !transactions.some(isLocalEdit)) {
+            return null;
+          }
           let tr: Transaction | null = null;
           state.doc.descendants((node, pos) => {
             if (!node.isBlock) return false;

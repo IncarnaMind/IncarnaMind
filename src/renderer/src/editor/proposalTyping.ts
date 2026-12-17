@@ -1,7 +1,7 @@
 /**
  * ProseMirror typing and move guards for pending Proposals (#4392):
- * - Strips Proposal marks from User typing, pastes, and IME compositions so User characters
- *   never inherit `PROPOSAL_INSERT_MARK` or `PROPOSAL_DELETE_MARK`.
+ * - Strips Proposal marks from User typing and pastes, and starts IME compositions outside them,
+ *   so User characters never inherit `PROPOSAL_INSERT_MARK` or `PROPOSAL_DELETE_MARK`.
  * - When a local edit moves AI-marked text (`GENERATED_MARK`) out of a pending `insert` block
  *   into a non-pending block (e.g. Backspace-join into the User's line, cross-line delete/replace,
  *   multi-paragraph paste, or lifting a list item), carries that block's `PROPOSAL_INSERT_MARK`
@@ -75,17 +75,6 @@ export function insertedRanges(transactions: readonly Transaction[]): TextRange[
   return ranges;
 }
 
-function mergeRanges(ranges: readonly TextRange[]): TextRange[] {
-  const valid = ranges.filter((r) => r.from < r.to).sort((a, b) => a.from - b.from);
-  const merged: TextRange[] = [];
-  for (const range of valid) {
-    const last = merged.at(-1);
-    if (last && range.from <= last.to) last.to = Math.max(last.to, range.to);
-    else merged.push({ from: range.from, to: range.to });
-  }
-  return merged;
-}
-
 function proposalMarkTypes(state: EditorState): MarkType[] {
   return [
     state.schema.marks[PROPOSAL_INSERT_MARK],
@@ -109,64 +98,37 @@ function hasProposalMark(doc: ProseMirrorNode, types: readonly MarkType[]): bool
   return found;
 }
 
-interface ComposedState {
-  id: unknown;
-  ranges: readonly TextRange[];
+/**
+ * Sets the marks a composition starting at a caret among a change's words takes, without the
+ * change's marks. ProseMirror's own compositionstart handler, which runs after this one, then
+ * opens the composition in a text node of its own with these marks, so the composed words are
+ * never the change's: a Reject of a Word file's change, which takes every word it marks, keeps
+ * them (#4392).
+ */
+function composeOutsideChanges(view: EditorView): void {
+  const { state } = view;
+  const caret = caretOnPage(view) ?? state.selection;
+  if (!(caret instanceof TextSelection) || !caret.empty) return;
+  const moved = !caret.eq(state.selection);
+  const marks = (!moved && state.storedMarks) || caret.$from.marks();
+  const types = proposalMarkTypes(state);
+  if (!holdsAny(marks, types)) return;
+  const tr = moved ? state.tr.setSelection(caret) : state.tr;
+  view.dispatch(tr.setStoredMarks(marks.filter((mark) => !types.includes(mark.type))));
 }
 
-const EMPTY_COMPOSED: ComposedState = { id: null, ranges: [] };
-const ownProposalMarksKey = new PluginKey<ComposedState>("ownProposalMarks");
-const handledCompositionId = new WeakMap<EditorView, unknown>();
-
-function stripComposedProposalMarks(view: EditorView): void {
-  if (view.isDestroyed || view.composing) return;
-  const composed = ownProposalMarksKey.getState(view.state);
-  if (!composed || composed.ranges.length === 0) return;
-  if (composed.id !== null && handledCompositionId.get(view) === composed.id) return;
-  handledCompositionId.set(view, composed.id);
-  const types = proposalMarkTypes(view.state);
-  const generated = view.state.schema.marks[GENERATED_MARK];
-  const marksToStrip = generated ? [...types, generated] : types;
-  if (marksToStrip.length === 0) return;
-  let tr: Transaction | null = null;
-  for (const { from, to } of composed.ranges) {
-    const boundedFrom = Math.max(0, Math.min(from, view.state.doc.content.size));
-    const boundedTo = Math.max(boundedFrom, Math.min(to, view.state.doc.content.size));
-    if (boundedFrom >= boundedTo) continue;
-    for (const type of marksToStrip) {
-      if (!view.state.doc.rangeHasMark(boundedFrom, boundedTo, type)) continue;
-      tr ??= view.state.tr;
-      tr.removeMark(boundedFrom, boundedTo, type);
-    }
-  }
-  if (tr) {
-    tr.setMeta(ownProposalMarksKey, { clear: true });
-    view.dispatch(tr);
-  }
+/** The page's caret: ProseMirror's selection may not have caught up with the last key yet. */
+function caretOnPage(view: EditorView): TextSelection | null {
+  const selected = view.dom.ownerDocument.getSelection();
+  const { focusNode } = selected ?? {};
+  if (!selected?.isCollapsed || !focusNode || !view.dom.contains(focusNode)) return null;
+  return TextSelection.create(view.state.doc, view.posAtDOM(focusNode, selected.focusOffset));
 }
 
-/** Keeps Proposal marks off User typing, pastes, and IME compositions (deferred until compositionend). */
+/** Keeps Proposal marks off what the User types, pastes or composes. */
 export function ownProposalMarksPlugin(): Plugin {
   return new Plugin({
-    key: ownProposalMarksKey,
-    state: {
-      init: (): ComposedState => EMPTY_COMPOSED,
-      apply(tr, prev): ComposedState {
-        if (tr.getMeta(ownProposalMarksKey)?.clear) return EMPTY_COMPOSED;
-        if (!tr.docChanged) return prev;
-        const compId: unknown = tr.getMeta("composition");
-        const mapped =
-          compId !== undefined && compId !== prev.id
-            ? []
-            : prev.ranges
-                .map((r) => ({ from: tr.mapping.map(r.from, 1), to: tr.mapping.map(r.to, -1) }))
-                .filter((r) => r.from < r.to);
-        if (compId === undefined) {
-          return mapped.length === 0 ? EMPTY_COMPOSED : { id: prev.id, ranges: mapped };
-        }
-        return { id: compId, ranges: mergeRanges([...mapped, ...txInsertedRanges(tr)]) };
-      },
-    },
+    key: new PluginKey("ownProposalMarks"),
     appendTransaction(transactions, before, state) {
       const ranges = insertedRanges(transactions);
       if (ranges.length === 0) return null;
@@ -189,32 +151,7 @@ export function ownProposalMarksPlugin(): Plugin {
     props: {
       handleDOMEvents: {
         compositionstart(view) {
-          const types = proposalMarkTypes(view.state);
-          if (types.length === 0) return false;
-          const selected = view.dom.ownerDocument.getSelection();
-          const { anchorNode, focusNode } = selected ?? {};
-          if (!selected || selected.isCollapsed || !anchorNode || !focusNode) return false;
-          if (!view.dom.contains(anchorNode) || !view.dom.contains(focusNode)) return false;
-          const selection = TextSelection.create(
-            view.state.doc,
-            view.posAtDOM(anchorNode, selected.anchorOffset),
-            view.posAtDOM(focusNode, selected.focusOffset),
-          );
-          if (!selection.empty && holdsAny(selection.$from.marksAcross(selection.$to), types)) {
-            view.dispatch(
-              view.state.tr
-                .setSelection(selection)
-                .deleteSelection()
-                .setMeta(ownProposalMarksKey, { clear: true }),
-            );
-          }
-          return false;
-        },
-        compositionend(view) {
-          // Run after ProseMirror's compositionend microtask flushes the committed text (#4392).
-          Promise.resolve().then(() =>
-            Promise.resolve().then(() => stripComposedProposalMarks(view)),
-          );
+          if (!view.composing) composeOutsideChanges(view);
           return false;
         },
       },

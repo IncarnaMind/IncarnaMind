@@ -6,11 +6,19 @@ import {
   type ConversationFilesEvictOptions,
   UnverifiedConversationFolderError,
 } from "../core/agents/conversationFilesAdapter";
-import { canSafelyClearDir, removeMirroredFolder, runBatchedAll } from "./conversationFilesDirs";
-import { type ClearOneDeps, clearOneConversationFolder } from "./conversationFilesEvict";
+import { EVERY_CONVERSATION } from "../core/agents/conversationFilesWork";
+import {
+  canSafelyClearDir,
+  readManifestStatus,
+  removeMirroredFolder,
+  runBatchedAll,
+} from "./conversationFilesDirs";
+import { clearOneConversationFolder } from "./conversationFilesEvict";
 import { errorCode } from "./conversationFilesIo";
 import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
+import type { ClearOneDeps } from "./conversationFilesStoreOptions";
 import { noticeFolderPath } from "./conversationFilesVerify";
+import { CONVERSATION_KEY } from "./conversationsFolder";
 
 export interface RootSweepDeps {
   readonly state: ConversationFilesState;
@@ -34,6 +42,28 @@ export async function markConversationPendingClear(
   await deps.state.markPendingClear(key);
 }
 
+/**
+ * Marks to be removed at the next start, whatever the switch says, each conversation whose layout
+ * or removal a quit cut short (#1741); `EVERY_CONVERSATION` marks every one recorded or known.
+ */
+export async function markUnfinishedPendingClear(
+  deps: RootSweepDeps,
+  unfinished: ReadonlySet<string>,
+): Promise<void> {
+  const keys = new Set([...unfinished].filter((key) => key !== EVERY_CONVERSATION));
+  // Folders with no saved state need no mark: the next start's sweep removes them as unrecorded.
+  if (unfinished.has(EVERY_CONVERSATION)) {
+    for (const { key } of await deps.state.all()) keys.add(key);
+    for (const key of deps.knownKeys) keys.add(key);
+  }
+  for (const key of keys) {
+    const folder = deps.knownFolders.get(key);
+    const read = folder ? await readManifestStatus(folder) : null;
+    const libraryDir = read?.kind === "ok" ? read.manifest.libraryDir : undefined;
+    await deps.state.markPendingClear(key, folder ? { folder, libraryDir } : undefined);
+  }
+}
+
 async function folderMatches(
   candidate: string,
   child: string,
@@ -53,6 +83,9 @@ async function keyForChildFolder(
   for (const [key, folder] of deps.knownFolders.entries()) {
     if (await folderMatches(folder, child, realChild)) return key;
   }
+  // A name that is no conversation key, such as "<key> (moved)", is no conversation's: the
+  // manifest alone decides whether the folder is ours.
+  if (!CONVERSATION_KEY.test(entryName)) return null;
   const byName = await deps.folderOf(entryName);
   if (byName && (await folderMatches(byName, child, realChild))) return entryName;
   return null;

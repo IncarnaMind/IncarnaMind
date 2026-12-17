@@ -73,7 +73,9 @@ export function analysisReport(
   notes: readonly string[] = [],
 ): string {
   const { output, end } = analysis;
-  const lines = [`Analysis ${analysis.number}: ${analysis.title}`];
+  const lines = [
+    analysis.number > 0 ? `Analysis ${analysis.number}: ${analysis.title}` : analysis.title,
+  ];
   if (analysis.files) {
     lines.push(
       "Files in ../inputs:",
@@ -294,6 +296,9 @@ function endLine(analysis: AnswerAnalysis, end: AnswerAnalysis["end"]): string {
     case "unavailable":
       if (end.reason === "starting") {
         return "Python is still starting on this computer. Try again in a moment, or answer without an analysis.";
+      }
+      if (end.reason === "busy") {
+        return "Python was busy with other analyses on this computer. Try again in a moment, or answer without an analysis.";
       }
       return "Analyses can't run on this computer. Answer without one, and say so.";
   }

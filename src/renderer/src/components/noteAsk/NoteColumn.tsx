@@ -11,6 +11,7 @@ import { formatDateTime } from "../../../../shared/dates";
 import type { MessageKey } from "../../../../shared/i18n";
 import { shortModel } from "../../../../shared/modelName";
 import { mindName } from "../../../../shared/naming";
+import { replyCheckable } from "../../../../shared/noteAsk";
 import { decisionsOn } from "../../../../shared/proposals";
 import { shouldShowReadingLine } from "../../../../shared/readingCoverage";
 import { useAiOutputsSubscription } from "../../aiOutputsStore";
@@ -35,6 +36,7 @@ import {
   useNoteTrails,
   withoutCitations,
 } from "../../ownAiInNote";
+import { canReaskTurn, isUnsentRowProblem } from "../../ownAiTurnRestore";
 import { putReplyInNote } from "../../putReplyInNote";
 import { useAppStore } from "../../store";
 import {
@@ -538,6 +540,12 @@ function Turn({
     madeSteps: made,
     changedInTurn,
   });
+  const reaskTurn = () => {
+    const reask = askedFromTurn(turn);
+    if (reask) {
+      void askAgainInNote(mindId, reask, conversationId).catch(useAppStore.getState().reportError);
+    }
+  };
   const liveTurnMind = minds.find((each) => each.id === turn.mindId);
   const replyMindId = liveTurnMind ? liveTurnMind.id : mindId;
   const turnNoteTitle =
@@ -584,7 +592,11 @@ function Turn({
     (state === "stopped" && displayReply !== "") ||
     (state === "failed" && displayReply !== "" && problem !== "read-only");
   const hasReplyActions = changedInTurn === 0 && !artifactCards.hasSubstantiveArtifact;
-  const canCheckReply = finished && displayCitations.length > 0 && hasReplyActions;
+  const checksReply = displayCitations.length > 0 || turn.filesPath === true;
+  const canCheckReply =
+    replyCheckable({ outcome: state, problem, reply: displayReply }) &&
+    checksReply &&
+    hasReplyActions;
   const replyCheckButton = canCheckReply ? (
     <ReplyCheckButton
       turnId={turn.id}
@@ -593,6 +605,7 @@ function Turn({
       reply={displayReply}
       citations={displayCitations}
       checkDoc={turn.checkDoc}
+      {...(turn.filesPath && { filesPath: true })}
       place="reply"
     />
   ) : null;
@@ -637,6 +650,15 @@ function Turn({
           <SentActions mindId={mindId} conversationId={conversationId} turn={turn} />
         )}
       </div>
+      {state === "unsent" && isUnsentRowProblem(problem) && (
+        <p data-testid="note-column-unsent-problem" className="note-column-interrupted">
+          {failureProblemText(
+            t,
+            language,
+            askFromStoredTurn({ ...turn, problem }, conversationId, agent, pairingId),
+          )}
+        </p>
+      )}
       {modeLine && (
         <p data-testid="own-mode" className="note-column-notice">
           {t(`ownAsk.mode.${trail?.mode ?? turn.mode}` as MessageKey, { agent })}
@@ -741,13 +763,13 @@ function Turn({
           {state === "working" && (
             <div
               aria-hidden="true"
-              data-has-actions={displayCitations.length > 0 && hasReplyActions ? "" : undefined}
+              data-has-actions={checksReply && hasReplyActions ? "" : undefined}
               className="note-column-reply-foot"
             />
           )}
           {state === "landed" && (
             <div className="note-column-reply-foot">
-              {replyCheckButton && (
+              {replyCheckButton && displayReply.trim() !== "" && (
                 <div className="note-column-reply-actions">
                   {replyCheckButton}
                   <button
@@ -819,18 +841,11 @@ function Turn({
               // biome-ignore lint/suspicious/noArrayIndexKey: what was asked never reorders
               <li key={index} className="note-column-step-item">
                 <OwnStepText action={action} by="closed" className="note-column-step" />
-                {index === turn.closed.length - 1 && turn.quote === "" && (
+                {index === turn.closed.length - 1 && canReaskTurn(turn) && (
                   <button
                     type="button"
                     data-testid="own-ask-again"
-                    onClick={() => {
-                      const reask = askedFromTurn(turn);
-                      if (reask) {
-                        void askAgainInNote(mindId, reask, conversationId).catch(
-                          useAppStore.getState().reportError,
-                        );
-                      }
-                    }}
+                    onClick={reaskTurn}
                     className="note-ask-pill-action"
                   >
                     {t("ownAsk.askAgain")}
@@ -842,18 +857,11 @@ function Turn({
         ) : turn.problem === "app-closed" && turn.changedCount === 0 ? (
           <p data-testid="note-column-interrupted" className="note-column-interrupted">
             <span>{t("noteAsk.problem.app-closed")}</span>
-            {turn.quote === "" && (
+            {canReaskTurn(turn) && (
               <button
                 type="button"
                 data-testid="own-ask-again"
-                onClick={() => {
-                  const reask = askedFromTurn(turn);
-                  if (reask) {
-                    void askAgainInNote(mindId, reask, conversationId).catch(
-                      useAppStore.getState().reportError,
-                    );
-                  }
-                }}
+                onClick={reaskTurn}
                 className="note-ask-pill-action"
               >
                 {t("ownAsk.askAgain")}
@@ -939,7 +947,7 @@ function SentActions({
       ) : (
         <span className="note-column-sent-time">{formatDateTime(turn.at, language)}</span>
       )}
-      {turn.quote === "" && (
+      {canReaskTurn(turn) && (
         <button
           type="button"
           data-testid="note-column-send-again"

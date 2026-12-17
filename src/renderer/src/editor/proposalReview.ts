@@ -1,5 +1,5 @@
 import { type Editor, Extension, getTextBetween, getTextSerializersFromSchema } from "@tiptap/core";
-import { Fragment, type MarkType, type Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
+import { Fragment, type Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
 import {
   type EditorState,
   Plugin,
@@ -48,7 +48,7 @@ import {
 import { nameOlderCitations } from "../../../shared/signOffs";
 import { iconMarkup } from "../components/icons";
 import { hasCardMarksPlugin } from "./changeStepperState";
-import { insertedRanges } from "./proposalTyping";
+import { outOfDateWithFollowed } from "./followedOutOfDate";
 
 /** A Proposal waiting in the Mind, as the editor shows it. */
 export interface PendingProposal {
@@ -317,6 +317,8 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
   const tables: number[] = [];
   /** Per Proposal: those it was made from (`ProposalAttribute.follows`). */
   const follows = new Map<string, string[]>();
+  /** Inside one top-level Block, those linked by `follows`: out of date together (#4392). */
+  const changes: string[][] = [];
   doc.descendants((node, pos) => {
     const attribute = readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE]);
     if (!attribute && node.type.name === "table") tables.push(pos);
@@ -324,6 +326,7 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
       const proposal = entry(attribute);
       const made = followsOf(node.attrs[PROPOSAL_ATTRIBUTE]);
       if (made.length > 0) follows.set(attribute.id, made);
+      if (made.length > 0 && doc.resolve(pos).depth > 0) changes.push([attribute.id, ...made]);
       extend(proposal, pos, pos + node.nodeSize, attribute.kind);
       // An inline node reads as one character, whatever it holds (a footnote, its text).
       const text = node.isInline
@@ -372,10 +375,7 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
     if (proposal) proposal.outOfDate = apart || !holdsTarget(target, text, before);
   }
   for (const pos of tables) columnPlacesIn(doc, pos, found, targets);
-  for (const [id, made] of follows) {
-    const proposal = found.get(id);
-    if (proposal && made.some((each) => found.get(each)?.outOfDate)) proposal.outOfDate = true;
-  }
+  outOfDateWithFollowed(found, follows, changes);
 
   for (const proposal of found.values()) {
     const added = addedCitations.get(proposal.request);
@@ -810,14 +810,6 @@ function decorationsFor(
   return decorations.length > 0 ? DecorationSet.create(doc, decorations) : DecorationSet.empty;
 }
 
-/** The marks of words the User typed or pasted into a Proposal: their words are their own. */
-function proposalMarks(state: EditorState): MarkType[] {
-  return [
-    state.schema.marks[PROPOSAL_INSERT_MARK],
-    state.schema.marks[PROPOSAL_DELETE_MARK],
-  ].filter((type): type is MarkType => type !== undefined);
-}
-
 /**
  * Proposals waiting in the Mind, reviewed in place: each found from its marks
  * and attributes (`proposalsIn`), the one the cursor is in washed, Blocks
@@ -915,25 +907,6 @@ export const ProposalReview = Extension.create<{
                 : decorationsFor(state, proposals, applied, current, target, t),
             };
           },
-        },
-
-        // What the User types or pastes into a Proposal's words is theirs, not the Proposal's.
-        appendTransaction(transactions, before, after) {
-          const review = proposalReviewKey.getState(before);
-          if (!review || review.proposals.length + review.applied.length === 0) return null;
-          const ranges = insertedRanges(transactions);
-          if (ranges.length === 0) return null;
-          const marks = proposalMarks(after);
-          let tr: Transaction | null = null;
-          for (const range of ranges) {
-            if (range.from >= range.to) continue;
-            for (const type of marks) {
-              if (!after.doc.rangeHasMark(range.from, range.to, type)) continue;
-              tr ??= after.tr;
-              tr.removeMark(range.from, range.to, type);
-            }
-          }
-          return tr;
         },
 
         props: {

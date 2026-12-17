@@ -15,7 +15,7 @@ const MCP_CONTAINERS: ReadonlySet<string> = new Set([
   "mcp_servers",
 ]);
 const OWN_TOOL_NAMES: ReadonlySet<string> = new Set<string>(AGENT_TOOLS);
-const SCHEMA_JSON_EXT = /\.(?:schema\.json|json)$/i;
+const SCHEMA_JSON_EXT = /\.(?:schema\.json|json)$/;
 const FLAT_MCP_TOOL_FILE =
   /^(?:mcp__)?(?:incarnamind_note|incarnamind-note|incarnamind)__([a-z][a-z0-9_]*)$/;
 
@@ -28,15 +28,16 @@ const FLAT_MCP_TOOL_FILE =
  * server name, and a known IncarnaMind Tool JSON file name so a User's own file — even inside a
  * folder named `incarnamind` or sharing a Tool name — stays shown.
  */
-export function isOwnToolDescriptionRead(action: NoteAction): boolean {
-  if (action.kind !== "read") return false;
-  const cleaned = action.value.trim().replace(/(?::\d+(?:-\d+)?|#L\d+(?:-L\d+)?)$/, "");
+function isOwnToolDescriptionPath(raw: string): boolean {
+  const cleaned = raw.trim().replace(/(?::\d+(?:-\d+)?|#L\d+(?:-L\d+)?)$/, "");
   if (cleaned === "") return false;
   const segments = cleaned.split(/[/\\]+/).filter((part) => part !== "");
   const fileName = segments.at(-1);
   if (!fileName || !SCHEMA_JSON_EXT.test(fileName)) return false;
   const stem = fileName.replace(SCHEMA_JSON_EXT, "");
-  const parents = segments.slice(0, -1).map((segment) => segment.toLowerCase());
+  // Match parent segments and extensions case-sensitively: programs write lowercase MCP dirs and
+  // server names, so a User's own `MCP/IncarnaMind/search.json` stays visible (#4213).
+  const parents = segments.slice(0, -1);
   const parent = parents.at(-1);
   const grandParent = parents.at(-2);
   const greatGrandParent = parents.at(-3);
@@ -71,6 +72,19 @@ export function isOwnToolDescriptionRead(action: NoteAction): boolean {
       (parent !== undefined && MCP_CONTAINERS.has(parent)) ||
       (parent === "tools" && grandParent !== undefined && MCP_CONTAINERS.has(grandParent))
     );
+  }
+  return false;
+}
+
+export function isOwnToolDescriptionRead(action: NoteAction): boolean {
+  if (action.kind !== "read" && action.kind !== "find" && action.kind !== "list") return false;
+  if (action.path !== undefined && isOwnToolDescriptionPath(action.path)) return true;
+  if (isOwnToolDescriptionPath(action.value)) return true;
+  if (action.kind === "find") {
+    const match = /\.(?:schema\.json|json)(?=\s)/.exec(action.value);
+    if (match) {
+      return isOwnToolDescriptionPath(action.value.slice(0, match.index + match[0].length));
+    }
   }
   return false;
 }

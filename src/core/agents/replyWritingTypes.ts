@@ -118,6 +118,7 @@ export interface ActiveReplyWriting<TTurn extends ReplyWritingTurn> {
 export interface TurnReplyWritingState {
   used: boolean;
   endedInWriting: boolean;
+  cleanFinishStarted: boolean;
   abortedInWriting: boolean;
   suppressEndReply: boolean;
   landingFailed: boolean;
@@ -134,6 +135,7 @@ export interface TurnReplyWritingState {
 export const emptyReplyWritingState = (): TurnReplyWritingState => ({
   used: false,
   endedInWriting: false,
+  cleanFinishStarted: false,
   abortedInWriting: false,
   suppressEndReply: false,
   landingFailed: false,

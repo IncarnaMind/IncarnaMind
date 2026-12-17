@@ -10,6 +10,11 @@ import {
   shortFolderHash,
   utf8BytesOf,
 } from "./conversationFilesFormat";
+import {
+  type LiveMeetingTranscript,
+  liveTranscriptEntry,
+  type MeetingTranscriptMeta,
+} from "./conversationFilesMeeting";
 
 export const NAME_COLLATOR = new Intl.Collator("en");
 
@@ -134,12 +139,17 @@ export function unreadyReasonOf(doc: {
   readonly status: string;
   readonly fileStatus: string;
   readonly failureReason: string | null;
+  readonly kind?: string;
+  readonly notRead?: string | null;
 }): "missing" | "reading" | "no-text" | "failed" | null {
   if (doc.fileStatus === "missing") return "missing";
   if (doc.status === "queued" || doc.status === "extracting") return "reading";
   if (doc.status === "no-text") return "no-text";
   if (doc.status === "failed") {
-    const partialPdf = doc.failureReason === "pages-unread" || doc.failureReason === "forms-unread";
+    const partialPdf =
+      doc.kind !== "image" &&
+      (doc.failureReason === "pages-unread" || doc.failureReason === "forms-unread") &&
+      doc.notRead !== null;
     return partialPdf ? null : "failed";
   }
   return null;
@@ -229,16 +239,19 @@ export async function collectSyncDocuments<
     readonly name: string;
     readonly kind: import("../api").DocumentKind;
     readonly folderId: string | null;
+    readonly meeting?: MeetingTranscriptMeta;
     readonly contentHash: string;
     readonly updatedAt: string;
     readonly status: string;
     readonly fileStatus: string;
     readonly failureReason: string | null;
+    readonly notRead?: string | null;
   },
 >(input: {
   readonly allDocs: readonly TDoc[];
   readonly documentIds: ReadonlySet<string>;
   readonly folderMap: ReadonlyMap<string, string> | undefined;
+  readonly liveByDocId?: ReadonlyMap<string, LiveMeetingTranscript>;
   readonly maybeYield: () => Promise<void>;
   readonly abandoned: () => boolean;
 }): Promise<{
@@ -255,19 +268,40 @@ export async function collectSyncDocuments<
     const doc = input.allDocs[i];
     if (!doc || !input.documentIds.has(doc.id)) continue;
     const folderId = input.folderMap?.get(doc.id) ?? doc.folderId;
+    const live = input.liveByDocId?.get(doc.id);
+    const meeting = live?.meeting ?? doc.meeting;
+    const liveEntry = live ? liveTranscriptEntry({ ...doc, folderId }, live) : null;
+    if (liveEntry?.kind === "unready") unreadyDocuments.push(liveEntry.meta);
+    if (liveEntry?.kind === "ready") documents.push(liveEntry.meta);
+    if (liveEntry) continue;
     const reason = unreadyReasonOf(doc);
     if (reason !== null) {
-      unreadyDocuments.push({ id: doc.id, name: doc.name, kind: doc.kind, folderId, reason });
+      unreadyDocuments.push({
+        id: doc.id,
+        name: doc.name,
+        kind: doc.kind,
+        folderId,
+        ...(meeting && { meeting }),
+        reason,
+      });
       continue;
     }
+    const notRead = doc.notRead || undefined;
+    const incomplete =
+      notRead !== undefined ||
+      (doc.status === "failed" &&
+        (doc.failureReason === "pages-unread" || doc.failureReason === "forms-unread"));
     documents.push({
       id: doc.id,
       name: doc.name,
       kind: doc.kind,
       folderId,
+      ...(meeting && { meeting }),
       contentHash: doc.contentHash,
-      contentKey: `${doc.contentHash}:${doc.updatedAt}:${doc.status}`,
+      contentKey: `${doc.contentHash}:${doc.updatedAt}:${doc.status}:${notRead ?? ""}`,
       size: 0,
+      ...(notRead !== undefined && { notRead }),
+      ...(incomplete && { incomplete: true }),
     });
   }
   return { documents, unreadyDocuments };
@@ -280,28 +314,4 @@ export function createCoreSliceYielder(budgetMs = 8): () => Promise<void> {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     sliceStart = Date.now();
   };
-}
-
-/** Builds incremental sync items for a conversation's mirrored files and folder listings (#4392). */
-export function buildConversationSyncItems(
-  plan: import("./conversationFilesPlan").ConversationFilePlan,
-  readDocumentText: (documentId: string) => string,
-  noteTexts: ReadonlyMap<string, string>,
-): import("./conversationFilesAdapter").ConversationFileSyncItem[] {
-  return [
-    ...plan.entries.map((entry) => ({
-      relPath: entry.relPath,
-      contentKey: entry.contentKey,
-      readContent: () =>
-        entry.kind === "document"
-          ? readDocumentText(entry.documentId)
-          : (noteTexts.get(entry.mindId) ?? ""),
-    })),
-    ...plan.listings.map((listing) => ({
-      relPath: listing.relPath,
-      contentKey: "",
-      readContent: () => listing.render(),
-      listing: (sizes: ReadonlyMap<string, number>) => listing.render(sizes),
-    })),
-  ];
 }

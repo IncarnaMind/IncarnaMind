@@ -10,7 +10,7 @@ import {
 } from "react";
 import type { SearchScope } from "../../../../core/api";
 import { MAX_NOTE_ASK_CHARS } from "../../../../shared/noteAsk";
-import { hasSearchScope } from "../../../../shared/searchScope";
+import { hasSearchScope, NO_SCOPE } from "../../../../shared/searchScope";
 import { cantReadWordingFor } from "../../askNoneNotice";
 import { clearFieldUndoPending, markFieldUndoPending } from "../../commands/edit";
 import { core } from "../../core";
@@ -18,13 +18,14 @@ import { useLanguage, useT } from "../../i18n";
 import { noteScopeOutsideOf } from "../../noteScopeNotice";
 import { useBackgroundAgent } from "../../ownAiInNote";
 import { useAppStore } from "../../store";
-import { NoteScopeChip } from "../AskScopeChips";
+import { type AllScopeFallback, NoteScopeChip } from "../AskScopeChips";
 import { AskArrowIcon, MindLineIcon, RemoveIcon, StopLineIcon } from "../icons";
 import { ProblemLine, ProblemMark } from "../ProblemLine";
 import { TypingTextarea } from "../TypingTextarea";
 import { NoteAgentChoice } from "./NoteAgentChoice";
 import { NoteModeChoice } from "./NoteModeChoice";
 import { NoteModelChoice } from "./NoteModelChoice";
+import { useNoteAskUnderFit } from "./noteAskUnderFit";
 
 /**
  * Whether the input had the focus, and where its caret was, when it last left its place;
@@ -59,6 +60,7 @@ export function NoteAskInput({
   quote,
   onWholeNote,
   scope = null,
+  allScopeFallback,
   onScopeChange,
   walledFolderId = null,
   working,
@@ -84,6 +86,7 @@ export function NoteAskInput({
   quote: string;
   onWholeNote(): void;
   scope?: SearchScope | null;
+  allScopeFallback?: AllScopeFallback;
   onScopeChange?(next: SearchScope | null): void;
   walledFolderId?: string | null;
   working: boolean;
@@ -134,6 +137,8 @@ export function NoteAskInput({
   }, [tagKey, documents]);
   const limitId = useId();
   const input = useRef<HTMLTextAreaElement | null>(null);
+  const underRef = useRef<HTMLDivElement | null>(null);
+  useNoteAskUnderFit(underRef);
   const questionHere = useAppStore((state) => state.questionToStart?.mindId === mindId);
   useEffect(() => {
     if (!questionHere) return;
@@ -272,7 +277,7 @@ export function NoteAskInput({
             : t("error.agent.selectionTooLong")}
         </p>
       )}
-      <div data-testid="note-ask-under" className="note-ask-under">
+      <div ref={underRef} data-testid="note-ask-under" className="note-ask-under">
         <div
           className={`note-ask-input-about ${workingElsewhere ? "note-ask-input-about--working" : quote !== "" ? "note-ask-input-about--quote" : ""}`}
         >
@@ -324,13 +329,16 @@ export function NoteAskInput({
               <span className="truncate">{noteTitle}</span>
             </span>
           )}
-          {!workingElsewhere && scope && hasSearchScope(scope) && onScopeChange && (
-            <NoteScopeChip
-              scope={scope}
-              onClear={() => onScopeChange(null)}
-              walledFolderId={walledFolderId}
-            />
-          )}
+          {!workingElsewhere &&
+            ((scope && hasSearchScope(scope)) || allScopeFallback !== undefined) &&
+            onScopeChange && (
+              <NoteScopeChip
+                scope={scope ?? NO_SCOPE}
+                onClear={() => onScopeChange(null)}
+                walledFolderId={walledFolderId}
+                allFallback={allScopeFallback}
+              />
+            )}
         </div>
         <NoteAgentChoice mindId={mindId} busy={working && !workingElsewhere} />
         <NoteModelChoice mindId={mindId} conversationId={conversationId} busy={working} />

@@ -6,7 +6,13 @@
  * ("[=table 2]"). One recorder serves every Analysis an Answer runs, in
  * Pyodide or in the OS sandbox (ADR-0025), so their numbers never collide.
  */
-import type { AnalysisInput, AnalysisOutput, AnalysisValue } from "../../shared/analysis";
+import type {
+  AnalysisEnd,
+  AnalysisInput,
+  AnalysisOutput,
+  AnalysisValue,
+} from "../../shared/analysis";
+import type { AnalysisUnavailableReason } from "../../shared/analysisUnavailable";
 import { figureText, rawColumn } from "../../shared/figures";
 import {
   FORMULA_VERSION,
@@ -44,6 +50,7 @@ export interface AnalysisRecorderOptions {
 
 export function createAnalysisRecorder(options: AnalysisRecorderOptions) {
   let runs = 0;
+  let inFlight = 0;
   let tables = 0;
   let charts = 0;
   let pictures = 0;
@@ -89,9 +96,30 @@ export function createAnalysisRecorder(options: AnalysisRecorderOptions) {
 
   return {
     /** The Answer has run as many Analyses as it may: the next is refused before anything runs. */
-    full: (): boolean => runs >= MAX_ANALYSES_PER_ANSWER,
+    full: (): boolean => runs + inFlight >= MAX_ANALYSES_PER_ANSWER,
     /** The next Analysis's number, from 1. */
     next: (): number => ++runs,
+    /**
+     * Reserves a slot while `fn` runs so parallel calls cannot exceed `MAX_ANALYSES_PER_ANSWER`,
+     * assigning an Analysis number only when `counts(value)` holds (a `"still starting"` wait
+     * releases its slot without counting as an Analysis) (#4213).
+     */
+    async run<T>(
+      fn: () => Promise<T>,
+      counts: (value: T) => boolean,
+    ): Promise<{ number: number; value: T } | null> {
+      if (runs + inFlight >= MAX_ANALYSES_PER_ANSWER) return null;
+      inFlight += 1;
+      let done = false;
+      try {
+        const value = await fn();
+        inFlight -= 1;
+        done = true;
+        return { number: counts(value) ? ++runs : 0, value };
+      } finally {
+        if (!done) inFlight -= 1;
+      }
+    },
     /**
      * The markers of what a finished run gave, a `figure()` figure's only when the cells of
      * `inputs`, as IncarnaMind read them, come to the same number; and what each such check found.
@@ -143,6 +171,14 @@ export function createAnalysisRecorder(options: AnalysisRecorderOptions) {
 }
 
 export type AnalysisRecorder = ReturnType<typeof createAnalysisRecorder>;
+
+/** Whether an unavailable reason means the wait ended before this call's own code ran (#4213). */
+export const isUnrunAnalysisReason = (reason: AnalysisUnavailableReason | undefined): boolean =>
+  reason === "starting" || reason === "busy";
+
+/** Whether an Analysis wait ended before this call's own code ran, so it takes no number or record line (#4213). */
+export const isUnrunAnalysisWait = (end: AnalysisEnd): boolean =>
+  end.kind === "unavailable" && isUnrunAnalysisReason(end.reason);
 
 export const noMarkers = (): AnswerAnalysis["markers"] => ({
   figures: [],

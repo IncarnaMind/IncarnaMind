@@ -30,6 +30,7 @@ import { pendingProposals } from "../../src/shared/proposals";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { measureStringWork } from "../helpers/measureStringWork";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 
@@ -123,7 +124,8 @@ async function setupEnv(
     checkingModel({}, []),
     {
       ownAi: adapter,
-      ...(enabled && { conversationFiles: true, conversationFilesStore: store }),
+      conversationFiles: enabled,
+      ...(enabled && { conversationFilesStore: store }),
     },
     { modelSetUp: false },
   );
@@ -554,7 +556,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     expect((await readNoteText(selEnv.core, selMind.id)).pendingCount).toBeGreaterThan(0);
   });
 
-  // protects=Stop, failed request, or program exit mid-writing clears the draft and writes nothing; empty writing lands nothing and ends as changed-nothing (#4392); fails_when=partial draft lands after Stop/fail or empty writing leaves stale draft
+  // protects=Stop mid-writing clears the draft, writes nothing to the Note, and keeps the streamed words in the stopped reply; failed request mid-writing writes nothing and keeps no reply; empty writing lands nothing and ends as changed-nothing (#4392); fails_when=partial draft lands after Stop/fail, Stop loses streamed words, or empty writing leaves stale draft
   it("clears draft and writes nothing on Stop, failure, or empty text after start_writing", async () => {
     const hold = gate();
     const stopEnv = await setupEnv(async (agent, request) => {
@@ -585,7 +587,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     await stopEnv.core.stopInNote(convId);
     const stopped = await stopEnv.waitEnd(stopStart);
     expect(stopped.state).toBe("stopped");
-    expect(stopped.reply).toBe("");
+    expect(stopped.reply).toBe("Half-written draft that must not land");
     expect(await stopEnv.core.noteDrafts()).toEqual([]);
     expect(stopEnv.drafts.some((d) => d.kind === "clear")).toBe(true);
     expect((await readNoteText(stopEnv.core, stopMind.id)).blocks.map((b) => b.text)).toEqual([]);
@@ -879,11 +881,12 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     const chunkSize = 24;
 
     let nextRun: { target: string; count: number } = { target: smallText, count: 1 };
-    let lastMs = 0;
+    let lastWork = { scannedChars: 0, ops: 0 };
     const env = await setupEnv(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
       const { target, count } = nextRun;
-      let streamMs = 0;
+      let scannedChars = 0;
+      let ops = 0;
       for (let r = 0; r < count; r++) {
         const read =
           r === 0
@@ -901,22 +904,31 @@ describe("Live Note writing from the reply stream (#4392)", () => {
           }),
         );
         const part = createStreamedPart(true);
-        const startAt = performance.now();
         for (let i = 0; i < target.length; i += chunkSize) {
-          const step = part.append(target.slice(i, i + chunkSize));
-          if (step) request.progress?.(step);
+          const piece = target.slice(i, i + chunkSize);
+          const chunk = measureStringWork(() => {
+            const step = part.append(piece);
+            if (step) request.progress?.(step);
+          });
+          scannedChars += chunk.scannedChars;
+          ops += chunk.ops;
         }
-        streamMs += performance.now() - startAt;
       }
-      lastMs = streamMs;
+      lastWork = { scannedChars, ops };
       return { kind: "finished", reply: target };
     });
 
-    const measureRun = async (
-      size: number,
-      count: number,
-    ): Promise<{ ms: number; landedLen: number }> => {
+    let emittedDraftChars = 0;
+    env.core.on("agents.noteDraft", (event) => {
+      if (event.kind !== "delta") return;
+      for (const part of event.parts) {
+        if (part.textDelta) emittedDraftChars += part.textDelta.length;
+      }
+    });
+
+    const measureRun = async (size: number, count: number) => {
       nextRun = { target: size === 7_500 ? smallText : largeText, count };
+      emittedDraftChars = 0;
       const mind = await env.core.createMind({
         title: `Size ${size}x${count}`,
         folderId: env.folder.id,
@@ -930,36 +942,24 @@ describe("Live Note writing from the reply stream (#4392)", () => {
       );
       expect(end.state).toBe("landed");
       expect(end.reply).toBe("");
-      const landedText = (await readNoteText(env.core, mind.id)).blocks
+      const landedLen = (await readNoteText(env.core, mind.id)).blocks
         .map((b) => b.text)
-        .join("\n");
-      return { ms: lastMs, landedLen: landedText.length };
+        .join("").length;
+      return { ...lastWork, emittedDraftChars, landedLen };
     };
 
-    const median = (values: number[]) => {
-      const sorted = [...values].sort((a, b) => a - b);
-      return sorted[Math.floor(sorted.length / 2)] ?? 0;
-    };
+    const small = await measureRun(7_500, 4);
+    const large = await measureRun(30_000, 1);
 
-    // Warm up once, then alternate three pairs of (4 x 7,500) vs (1 x 30,000) to avoid JIT/load skew.
-    await measureRun(7_500, 1);
-    const smallTimes: number[] = [];
-    const largeTimes: number[] = [];
-    let largeLandedLen = 0;
-    for (let round = 0; round < 3; round++) {
-      smallTimes.push((await measureRun(7_500, 4)).ms);
-      const large = await measureRun(30_000, 1);
-      largeTimes.push(large.ms);
-      largeLandedLen = large.landedLen;
-    }
-
-    expect(largeLandedLen).toBe(largeText.length);
-    const smallMedian = median(smallTimes);
-    const largeMedian = median(largeTimes);
+    expect(small.landedLen).toBe(smallText.length * 4);
+    expect(large.landedLen).toBe(largeText.length);
+    expect(small.emittedDraftChars).toBe(smallText.length * 4);
+    expect(large.emittedDraftChars).toBe(largeText.length);
+    // Counted work must stay within 1.5x (a quadratic scan over 1x30k vs 4x7.5k is ~4x).
     expect(
-      largeMedian,
-      `1x30k median (${largeMedian.toFixed(2)} ms) grew superlinearly vs 4x7.5k median (${smallMedian.toFixed(2)} ms)`,
-    ).toBeLessThan(Math.max(smallMedian * 2.2, smallMedian + 5));
+      large.scannedChars,
+      `1x30k scanned ${large.scannedChars} chars (${large.ops} ops) vs 4x7.5k scanned ${small.scannedChars} chars (${small.ops} ops)`,
+    ).toBeLessThanOrEqual(Math.max(small.scannedChars * 1.5, largeText.length));
   }, 60_000);
 
   // protects=switch-off parity (#4392): with conversationFiles off, start_writing is not listed, not callable, instructions/prompts/Tool descriptions are unchanged, and standing connections / sealed Checks never list start_writing; fails_when=switch-off path leaks start_writing or alters instructions
@@ -1410,8 +1410,8 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     expect(end.reply).not.toContain("Ferries carried 212,000 passengers.");
   });
 
-  // protects=when a writing is cut off by Stop, a deleted Note, lost access, or Local mode, none of the written text leaks into the reply whether the program ends finished or failed (#4392); fails_when=cut-off written text appears in the request reply
-  it("never leaks written text into the reply on Stop, deleted Note, lost access, or Local mode (finished or failed end)", async () => {
+  // protects=Stop mid-writing keeps only the text streamed before Stop (never post-Stop text), while deleted Note, lost access, and Local mode keep no written text in the reply whether the program ends finished or failed (#4392); fails_when=Stop loses pre-Stop text or keeps post-Stop text, or deleted Note/lost access/Local mode leaks written text
+  it("keeps pre-Stop text on Stop and never leaks written text on deleted Note, lost access, or Local mode (finished or failed end)", async () => {
     const causes = ["deleteMind", "lostAccess", "localMode", "stop"] as const;
     const endKinds = ["finished", "failed"] as const;
 
@@ -1471,13 +1471,14 @@ describe("Live Note writing from the reply stream (#4392)", () => {
         acted.open();
 
         const end = await env.waitEnd(start);
-        expect(end.reply, `${cause}/${endKind}`).toBe("");
         expect(end.applied, `${cause}/${endKind}`).toEqual([]);
         expect(await env.core.noteDrafts(), `${cause}/${endKind}`).toEqual([]);
         if (cause === "stop") {
           expect(end.state, `${cause}/${endKind}`).toBe("stopped");
+          expect(end.reply, `${cause}/${endKind}`).toBe("Half of the writing");
         } else {
           expect(end.state, `${cause}/${endKind}`).toBe("failed");
+          expect(end.reply, `${cause}/${endKind}`).toBe("");
         }
       }
     }

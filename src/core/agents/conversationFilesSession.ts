@@ -1,17 +1,43 @@
 import type { Logger } from "../adapters";
 import type { SearchScope } from "../api";
+import type { RunGrant } from "./askedChecks";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import type { ConversationFilesPromptOptions } from "./conversationFilesPrompt";
 import {
   type ConversationFilesTurnHooks,
   conversationInstructions,
 } from "./conversationFilesReply";
+import type { NoteRequestPurpose } from "./noteAskPurpose";
+import { updateCitationFilesWords } from "./updateCitationFiles";
+
+/** True when a run grant widens check search scope to all shared Documents (#4392). */
+export const allDocumentsOfGrant = (grant: RunGrant | undefined): boolean =>
+  (grant?.kind === "conversation" && grant.allDocuments === true) ||
+  ((grant?.kind === "check" || grant?.kind === "conversation") &&
+    grant.narrow?.allDocuments === true);
+
+export interface ConversationFilesGrantHears {
+  allDocuments?: boolean;
+  lookupFile?(rawPath: string): ConversationFileLookup | null;
+  libraryDir?(): string | null;
+}
+
+/** True when a single request explicitly widens mirrored files to all shared Documents (#4392). */
+export const isAllDocumentsTurn = (turn: {
+  narrow?: { allDocuments?: boolean };
+  purpose?: NoteRequestPurpose;
+}): boolean =>
+  turn.narrow?.allDocuments === true ||
+  (turn.purpose?.kind === "check" && turn.purpose.allDocuments === true);
 
 export interface SentFilesEntry {
   mindId: string;
   scope?: SearchScope;
+  purpose?: NoteRequestPurpose;
+  narrow?: { allDocuments?: boolean };
   filesDir?: string;
   filesUnavailable?: boolean;
+  documentsReadable?: boolean;
 }
 
 /** Builds `beforeSend`/`onBeforeSendFailed` hooks for `createSentHanding` when files mode is on. */
@@ -19,12 +45,12 @@ export function sentFilesHooks<E extends SentFilesEntry>(
   filesHooks: ConversationFilesTurnHooks | undefined,
   conversationId: string,
   pairingId: string,
-  sameScope?: (mindId: string, scope: SearchScope | undefined) => boolean,
+  sameScope?: (entry: SentFilesEntry) => boolean,
 ): { beforeSend?: (entry: E) => Promise<boolean>; onBeforeSendFailed?: (entry: E) => void } {
   if (!filesHooks) return {};
   return {
     beforeSend: async (entry) => {
-      const allow = sameScope ? () => sameScope(entry.mindId, entry.scope) : undefined;
+      const allow = sameScope ? () => sameScope(entry) : undefined;
       if (allow && !allow()) return false;
       const prepared = await filesHooks.prepare(
         conversationId,
@@ -32,20 +58,24 @@ export function sentFilesHooks<E extends SentFilesEntry>(
         entry.mindId,
         entry.scope,
         allow,
+        isAllDocumentsTurn(entry),
       );
       if (allow && !allow()) return false;
       if (!prepared) {
         entry.filesDir = undefined;
         entry.filesUnavailable = true;
+        entry.documentsReadable = false;
         return true;
       }
       entry.filesDir = prepared.libraryDir;
       entry.filesUnavailable = false;
+      entry.documentsReadable = (prepared.documentCount ?? 0) > 0;
       return true;
     },
     onBeforeSendFailed: (entry) => {
       entry.filesDir = undefined;
       entry.filesUnavailable = true;
+      entry.documentsReadable = false;
     },
   };
 }
@@ -74,28 +104,85 @@ export async function prepareTurnFiles(
   mindId: string,
   scope: SearchScope | undefined,
   log: Logger,
-): Promise<ConversationFilesPromptOptions> {
+  allDocuments?: boolean,
+): Promise<ConversationFilesPromptOptions & { documentsReadable?: boolean }> {
   if (!filesHooks) return {};
   try {
-    const prepared = await filesHooks.prepare(conversationId, pairingId, mindId, scope);
-    return { libraryDir: prepared?.libraryDir, filesUnavailable: false };
+    const prepared = await filesHooks.prepare(
+      conversationId,
+      pairingId,
+      mindId,
+      scope,
+      undefined,
+      allDocuments,
+    );
+    return {
+      libraryDir: prepared?.libraryDir,
+      filesUnavailable: false,
+      documentsReadable: (prepared?.documentCount ?? 0) > 0,
+    };
   } catch (error) {
     log.warn("agents.ownAiConversation.filesPrepareFailed", {
       error: error instanceof Error ? error.name : "unknown",
     });
-    return { filesUnavailable: true };
+    return { filesUnavailable: true, documentsReadable: false };
   }
 }
 
+export function applySentFiles(
+  target: { filesPrepareFailed?: boolean; documentsReadable?: boolean },
+  taken: SentFilesEntry | undefined,
+): void {
+  if (taken?.filesUnavailable) target.filesPrepareFailed = true;
+  else if (taken?.documentsReadable) target.documentsReadable = true;
+}
+
 export function sentFilesPromptOpts(
-  filesHooks: ConversationFilesTurnHooks | undefined,
+  readers: ExamplesLineReaders,
   conversationId: string,
   entry: SentFilesEntry,
+  pairingId: string,
+  mindId: string,
 ): ConversationFilesPromptOptions {
-  return {
-    libraryDir: entry.filesDir ?? filesHooks?.libraryDir(conversationId) ?? undefined,
-    filesUnavailable: entry.filesUnavailable,
-  };
+  const filesHooks = readers.conversationFiles;
+  return withExamplesLine(
+    {
+      libraryDir: entry.filesDir ?? filesHooks?.libraryDir(conversationId) ?? undefined,
+      filesUnavailable: entry.filesUnavailable,
+    },
+    readers,
+    pairingId,
+    mindId,
+  );
+}
+
+interface ExamplesLineReaders {
+  conversationFiles?: ConversationFilesTurnHooks;
+  examplesNotShared?(pairingId: string, mindId: string): string | null;
+  log: Logger;
+}
+
+/** `opts` with the line about the built-in examples, where the Library comes as files (#4392). */
+export function withExamplesLine(
+  opts: ConversationFilesPromptOptions,
+  readers: ExamplesLineReaders,
+  pairingId: string,
+  mindId: string,
+): ConversationFilesPromptOptions {
+  if (!readers.conversationFiles) return opts;
+  let line: string | null | undefined;
+  try {
+    line = readers.examplesNotShared?.(pairingId, mindId);
+  } catch (error) {
+    // The line only explains the examples; a request never fails for want of it (#4392).
+    readers.log.warn("agents.ownAiConversation.examplesLineFailed", {
+      pairingId,
+      mindId,
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return opts;
+  }
+  return line ? { ...opts, examplesNotShared: line } : opts;
 }
 
 /** Holds per-run mirrored-file options (`libraryDir`, `filesUnavailable`) and prepares before turns. */
@@ -107,25 +194,77 @@ export function createTurnFilesSession(
   },
   conversationId: string,
   pairingId: string,
-  initialMindId: string,
-  initialScope: SearchScope | undefined,
+  initial: SentFilesEntry,
 ) {
   const filesHooks = ctx.conversationFiles;
   let opts: ConversationFilesPromptOptions = {
     libraryDir: filesHooks?.libraryDir(conversationId) ?? undefined,
     filesUnavailable: false,
   };
-  let activeScopeKey = filesHooks?.scopeKey(pairingId, initialMindId, initialScope) ?? null;
+  let docsReadable = false;
+  let activeScopeKey =
+    filesHooks?.scopeKey(pairingId, initial.mindId, initial.scope, isAllDocumentsTurn(initial)) ??
+    null;
+  let ended = false;
   return {
     instructions: () => conversationInstructions(ctx.language?.() ?? null, filesHooks, opts),
     opts: () => opts,
-    sameScope: (entryMindId: string, entryScope: SearchScope | undefined): boolean =>
-      !filesHooks || activeScopeKey === filesHooks.scopeKey(pairingId, entryMindId, entryScope),
-    async prepare(mindId: string, scope: SearchScope | undefined, onUnavailable: () => void) {
+    documentsReadable: () => docsReadable,
+    end: () => {
+      ended = true;
+    },
+    sameScope: (entry: SentFilesEntry): boolean =>
+      !ended &&
+      (!filesHooks ||
+        activeScopeKey ===
+          filesHooks.scopeKey(pairingId, entry.mindId, entry.scope, isAllDocumentsTurn(entry))),
+    async prepare(
+      entry: SentFilesEntry,
+      target: { filesPrepareFailed?: boolean; documentsReadable?: boolean },
+    ) {
       if (!filesHooks) return;
-      activeScopeKey = filesHooks.scopeKey(pairingId, mindId, scope);
-      opts = await prepareTurnFiles(filesHooks, conversationId, pairingId, mindId, scope, ctx.log);
-      if (opts.filesUnavailable) onUnavailable();
+      ended = false;
+      const allDocuments = isAllDocumentsTurn(entry);
+      activeScopeKey = filesHooks.scopeKey(pairingId, entry.mindId, entry.scope, allDocuments);
+      const prepared = await prepareTurnFiles(
+        filesHooks,
+        conversationId,
+        pairingId,
+        entry.mindId,
+        entry.scope,
+        ctx.log,
+        allDocuments,
+      );
+      opts = { libraryDir: prepared.libraryDir, filesUnavailable: prepared.filesUnavailable };
+      docsReadable = prepared.documentsReadable === true;
+      target.filesPrepareFailed = opts.filesUnavailable === true;
+    },
+    markReadable(
+      target: { filesPrepareFailed?: boolean; documentsReadable?: boolean },
+      hasRunner: boolean,
+    ) {
+      target.documentsReadable = Boolean(hasRunner && !target.filesPrepareFailed && docsReadable);
     },
   };
+}
+
+/** A request's words as sent where Documents are files: Update the sentence names its file (#4392). */
+export function filesRequestWords(
+  filesHooks: ConversationFilesTurnHooks | undefined,
+  conversationId: string,
+  words: string,
+  purpose: NoteRequestPurpose | undefined,
+): string {
+  const fileOf = filesHooks?.fileOf;
+  if (!filesHooks || !fileOf) return words;
+  return updateCitationFilesWords(
+    words,
+    purpose,
+    (documentId) => {
+      const file = fileOf(conversationId, documentId);
+      const found = file ? filesHooks.lookup(conversationId, file) : null;
+      return found?.kind === "document" ? found.name : null;
+    },
+    (documentId) => fileOf(conversationId, documentId),
+  );
 }

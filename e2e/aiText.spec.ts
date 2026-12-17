@@ -258,7 +258,27 @@ function proposalInkOf(
   }, words);
 }
 
-// protects=real multi-step Chinese IME composition ("ni hao" -> "你好") at the end, start, and middle of a pending insert and right after a pending delete is never cut off, carries no Proposal or AI mark, appears once, and stays when the change is rejected; fails_when=stripping marks mid-composition breaks IME or composed characters inherit Proposal marks and vanish on Reject
+/**
+ * Whether the page's caret, where the input method draws its candidates, sits right after
+ * `composing` on the same line.
+ */
+function caretAfterComposition(line: Locator, composing: string): Promise<boolean> {
+  return line.evaluate((element, wanted) => {
+    const selection = getSelection();
+    const node = selection?.focusNode;
+    if (!selection || !node || !element.contains(node)) return false;
+    const before = (node.textContent ?? "").slice(0, selection.focusOffset);
+    if (!before.endsWith(wanted)) return false;
+    const last = document.createRange();
+    last.setStart(node, selection.focusOffset - 1);
+    last.setEnd(node, selection.focusOffset);
+    const caret = selection.getRangeAt(0).getBoundingClientRect();
+    const letter = last.getBoundingClientRect();
+    return Math.abs(caret.left - letter.right) < 2 && Math.abs(caret.top - letter.top) < 4;
+  }, composing);
+}
+
+// protects=real multi-step Chinese IME composition ("ni hao" -> "你好") at the end, start, and middle of a pending insert and right after a pending delete is never cut off, carries no Proposal or AI mark from its first letter, keeps the caret right after it, appears once, and stays when the change is rejected; fails_when=stripping marks mid-composition breaks IME or composed characters inherit Proposal marks and vanish on Reject
 test("multi-step Chinese IME composition at every pending Proposal edge stays once with no Proposal mark and survives Reject", async () => {
   const { app, window } = await launchApp(dataDir);
   try {
@@ -279,7 +299,7 @@ test("multi-step Chinese IME composition at every pending Proposal edge stays on
       "Tides rise twice a day.",
       "Tides rise twice a day.",
       "Tides rise twice a day.",
-      "Ships wait, very early, near the pier each morning along the outer harbour wall.",
+      "Ships wait, very early, near the pier each dawn along the outer harbour wall.",
       anchorOriginal,
     ];
     for (let i = 0; i < initialLines.length; i++) {
@@ -321,6 +341,8 @@ test("multi-step Chinese IME composition at every pending Proposal edge stays on
         await expect(line).toContainText("ni hao");
         const midText = (await line.textContent()) ?? "";
         expect((midText.match(/ni/g) ?? []).length).toBe(1);
+        expect(await proposalInkOf(line, "ni hao")).toMatchObject({ ai: false, proposal: false });
+        expect(await caretAfterComposition(line, "ni hao")).toBe(true);
         await session.send("Input.insertText", { text: "你好" });
         await expect(line).toContainText("你好");
         await expect(line).not.toContainText("ni hao");
@@ -380,7 +402,7 @@ test("multi-step Chinese IME composition at every pending Proposal edge stays on
       await proposeWaiting([
         {
           paragraph: "¶4",
-          text: "Ships wait near the pier each morning along the outer harbour wall.",
+          text: "Ships wait near the pier each dawn along the outer harbour wall.",
         },
       ]);
       const p4 = editor.locator(":scope > p").nth(3);
@@ -392,7 +414,7 @@ test("multi-step Chinese IME composition at every pending Proposal edge stays on
       await composeNiHao(p4);
       await rejectAll();
       await expect(p4).toHaveText(
-        "Ships wait, very early,你好 near the pier each morning along the outer harbour wall.",
+        "Ships wait, very early,你好 near the pier each dawn along the outer harbour wall.",
       );
     } finally {
       await session.detach();

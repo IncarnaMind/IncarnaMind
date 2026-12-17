@@ -14,7 +14,7 @@ import type {
 } from "../../core/api";
 import { ownCheckProblemKey, runnerName } from "./askedAgent";
 import { core } from "./core";
-import { type CheckButtonView, checkButtonOf } from "./editor/checkButtonState";
+import { type CheckButtonView, checkButtonOf, nothingToCheckView } from "./editor/checkButtonState";
 import { type CheckRow, checkRows } from "./editor/healthCounts";
 import { useLanguage, useT } from "./i18n";
 import { useNoteColumns } from "./noteConversations";
@@ -122,7 +122,9 @@ export interface ReplyCheckViewState {
 
 /**
  * Evaluates a reply's check state and CheckButton view. Returns null for non-Document replies
- * (replies with no Citations), which show no Check button or marks (#3889).
+ * (replies with no Citations), which show no Check button or marks (#3889), except on the
+ * conversation-files path, where no reply carries a Citation and any reply with words is checked
+ * as a Note is (#4392).
  */
 export function useReplyCheckView({
   turnId,
@@ -130,12 +132,14 @@ export function useReplyCheckView({
   reply,
   citations,
   checkDoc,
+  filesPath,
 }: {
   turnId: string;
   mindId: string;
   reply: string;
   citations: readonly NoteCitation[];
   checkDoc: Uint8Array | null;
+  filesPath?: true | undefined;
 }): ReplyCheckViewState | null {
   const t = useT();
   const language = useLanguage();
@@ -150,7 +154,7 @@ export function useReplyCheckView({
   const run = useReplyChecks((state) => state.byTurn[turnId]);
 
   const evaluation = useMemo(() => {
-    if (citations.length === 0 || reply.trim() === "") return null;
+    if ((citations.length === 0 && !filesPath) || reply.trim() === "") return null;
     return evaluateReplyCheck({
       reply,
       citations,
@@ -160,7 +164,7 @@ export function useReplyCheckView({
       folderId,
       keptInside,
     });
-  }, [reply, citations, checkDoc, documents, keptCitationTexts, folderId, keptInside]);
+  }, [reply, citations, filesPath, checkDoc, documents, keptCitationTexts, folderId, keptInside]);
 
   if (!evaluation) return null;
 
@@ -205,11 +209,13 @@ export function useReplyCheckView({
     language,
   );
 
-  if (!view) return null;
+  // A reply with nothing to check shows what a Note with nothing to check shows (#4392).
+  const shown = view ?? (filesPath ? nothingToCheckView(t, t("checkButton.nothingToCheck")) : null);
+  if (!shown) return null;
 
   return {
     evaluation,
-    view,
+    view: shown,
     rows: checkRows(evaluation.health),
     run,
     problemText,

@@ -13,8 +13,10 @@ export const EDIT_TOOL_NAMES = new Set([
   "patch",
   "apply_patch",
 ]);
-export const READ_TOOL_NAMES = new Set(["read_file", "read", "zoom_image", "list_directory", "ls"]);
+export const READ_TOOL_NAMES = new Set(["read_file", "read", "zoom_image"]);
+export const LIST_TOOL_NAMES = new Set(["list", "list_directory", "ls"]);
 export const SEARCH_TOOL_NAMES = new Set(["grep_search", "grep", "glob"]);
+export const FILE_SEARCH_TOOL_NAMES = new Set([...SEARCH_TOOL_NAMES, ...LIST_TOOL_NAMES]);
 export const WEB_TOOL_NAMES = new Set(["web_fetch", "webfetch"]);
 export const WEB_SEARCH_TOOL_NAMES = new Set([
   "web_search",
@@ -29,6 +31,7 @@ export const BUILTIN_TOOL_NAMES = new Set([
   ...WRITE_TOOL_NAMES,
   ...EDIT_TOOL_NAMES,
   ...READ_TOOL_NAMES,
+  ...LIST_TOOL_NAMES,
   ...SEARCH_TOOL_NAMES,
   ...WEB_TOOL_NAMES,
   ...WEB_SEARCH_TOOL_NAMES,
@@ -44,6 +47,21 @@ export const BUILTIN_TOOL_NAMES = new Set([
 ]);
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
+
+/**
+ * True when an ACP tool call is a file search or folder listing whose `{ kind: "read" }` action
+ * must never be treated as a Document read (#4392).
+ */
+export function isAcpFileSearchTool(toolCall: Record<string, unknown>, name?: string): boolean {
+  const toolName = (
+    name ??
+    (text(toolCall.name) ||
+      text(object(toolCall._meta).toolName) ||
+      text(object(toolCall._meta).tool))
+  ).toLowerCase();
+  if (FILE_SEARCH_TOOL_NAMES.has(toolName)) return true;
+  return text(toolCall.kind) === "search" && !WEB_SEARCH_TOOL_NAMES.has(toolName);
+}
 
 /** Whether an ACP tool call or permission request is a question for the User (never refused or auto-answered). */
 export function isQuestionAcpCall(toolCall: Record<string, unknown>, paramsKind?: string): boolean {

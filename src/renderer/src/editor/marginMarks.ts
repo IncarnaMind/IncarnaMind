@@ -218,3 +218,57 @@ export function marginTargetAt(
   const dom = editor.view.nodeDOM(text);
   return dom instanceof HTMLElement ? { kind: "block", at: text, dom } : null;
 }
+
+/** A sentence's box on the page; null when its text isn't drawn. */
+export interface SentenceBox {
+  top: number;
+  bottom: number;
+  at: number;
+}
+
+function drawnBox(top: number, bottom: number, at: number): SentenceBox | null {
+  return bottom > top ? { top, bottom, at } : null;
+}
+
+/** The first line's box at a position, from the editor's DOM; null when the sentence isn't drawn. */
+export function startOfSentence(editor: Editor, from: number, to: number): SentenceBox | null {
+  const coords = editor.view.coordsAtPos(from, 1);
+  const drawn = drawnBox(coords.top, coords.bottom, coords.left);
+  if (drawn) return drawn;
+  // The words a waiting change replaces are drawn as none: the sentence's first drawn box is the
+  // line its new words stand on, where the mark stands as it does in a folded margin (#2313).
+  const start = editor.view.domAtPos(from);
+  const end = editor.view.domAtPos(to);
+  const range = document.createRange();
+  range.setStart(start.node, start.offset);
+  range.setEnd(end.node, end.offset);
+  const [first] = [...range.getClientRects()].filter((rect) => rect.width > 1 && rect.height > 1);
+  return first ? { top: first.top, bottom: first.bottom, at: first.left } : null;
+}
+
+/** The last character's own box, after which a folded Mind's mark stands (its reserved room follows it). */
+export function endOfSentence(editor: Editor, to: number): SentenceBox | null {
+  // A Citation or another inline node is a composite: its inner box can end inside its own pill,
+  // so the mark measures the node's outer box, less the room the sentence keeps after it.
+  const atom = editor.state.doc.nodeAt(to - 1);
+  if (atom && !atom.isText) {
+    const dom = editor.view.nodeDOM(to - 1);
+    if (dom instanceof Element) {
+      const style = getComputedStyle(dom);
+      const rect = dom.getBoundingClientRect();
+      const right = rect.right - (Number.parseFloat(style.paddingRight) || 0);
+      return drawnBox(rect.top, rect.bottom, right);
+    }
+  }
+  const start = editor.view.domAtPos(to - 1);
+  const end = editor.view.domAtPos(to);
+  const range = document.createRange();
+  range.setStart(start.node, start.offset);
+  range.setEnd(end.node, end.offset);
+  const [rect] = [...range.getClientRects()].slice(-1);
+  if (!rect) {
+    const coords = editor.view.coordsAtPos(to, -1);
+    return drawnBox(coords.top, coords.bottom, coords.left);
+  }
+  return drawnBox(rect.top, rect.bottom, rect.right);
+}

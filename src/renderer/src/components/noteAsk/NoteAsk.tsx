@@ -57,6 +57,7 @@ import {
   useOtherNoteNotices,
   withGivenBack,
 } from "../../ownAiInNote";
+import { storedPreflightTurnOf } from "../../ownAiTurnRestore";
 import { useAppStore } from "../../store";
 import { useNoteScopeControl } from "../AskScopeChips";
 import { ChevronRightLineIcon } from "../icons";
@@ -118,7 +119,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
   const minds = useAppStore((state) => state.minds);
   const currentMind = minds.find((each) => each.id === mindId);
   const noteTitle = (currentMind && mindName(currentMind)) || t("mind.untitled");
-  const noteScope = useNoteScopeControl(doc, currentMind?.folderId);
+  const noteScope = useNoteScopeControl(doc, currentMind?.folderId, mindId);
 
   const { pairing, conversationId, sendId, seeded, ask } = useActiveConversation(mindId);
   const pairingId = pairing?.id ?? "";
@@ -396,7 +397,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
     }
     if (event.key === "Escape") {
       if (event.nativeEvent.isComposing) return;
-      if (canStop && stopKey !== null) void stopInNote(stopKey);
+      if (canStop && stopKey !== null) void stopInNote(stopKey, footAsk);
       else if (open) setColumnOpen(false);
       else if (meetingNoteViewFor(tabId, mindId) !== "transcript")
         readMindHandle.current?.returnToNote();
@@ -483,13 +484,9 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
           each.outcome !== "held" && each.outcome !== "waiting" && each.outcome !== "unsent",
       )
       .lastIndexOf(true) ?? -1;
-  const storedPreflightTurn =
-    !going && cachedTurns
-      ? cachedTurns
-          .slice(storedRanAt + 1)
-          .filter((each) => each.outcome === "unsent" && each.problem !== null)
-          .at(-1)
-      : undefined;
+  const storedPreflightTurn = !going
+    ? storedPreflightTurnOf(cachedTurns, storedRanAt, shownOpen)
+    : undefined;
   const storedPreflightFailure = storedPreflightTurn
     ? {
         ...askFromStoredTurn(storedPreflightTurn, conversationId, agent, pairingId),
@@ -529,8 +526,6 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       }}
     />
   ) : null;
-  // Open, the conversation shows the line's reply and a failure of its request; a preflight
-  // failure whose turn ended unsent keeps its line above the input.
   const shownLine =
     shownOpen &&
     !isPreflightFailure &&
@@ -561,7 +556,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       stopping={stopping}
       onSend={() => void send()}
       onStop={() => {
-        if (stopKey !== null) void stopInNote(stopKey);
+        if (stopKey !== null) void stopInNote(stopKey, footAsk);
       }}
       onKeyDown={onKeyDown}
       carry={carry}

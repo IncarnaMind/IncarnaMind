@@ -6,7 +6,7 @@
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import type { Core } from "../../src/core";
-import type { OwnAiRunner } from "../../src/core/adapters";
+import type { Logger, OwnAiRunner } from "../../src/core/adapters";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
 import { NotFoundError } from "../../src/core/errors";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
@@ -42,38 +42,78 @@ export interface World {
   readonly seen: RunSeen[];
   /** Pairing ids whose consent requests are declined. */
   readonly declined: Set<string>;
+  /** Every warning and error the core and the store logged. */
+  readonly logged: { level: "warn" | "error"; event: string }[];
+  /** Conversations whose copies a removal took away, in the order the removals began. */
+  readonly removed: string[];
+  /** Conversations whose copies were cleared whole, in the order the clears began. */
+  readonly cleared: string[];
   /** The next run waits here instead of finishing at once. */
   gateNext(): RunGate;
   /** Picks which mirrored file a run reports reading, from the files it found. */
   pickRead: (files: readonly string[]) => string | null;
-  restart(): Promise<void>;
+  /** Store faults, kept across a restart until the test turns them off. */
+  readonly faults: {
+    /** Clears wait here, never run, and fail when the app quits. */
+    holdClears: boolean;
+    /** A clear asked for is lost, as a removal running meanwhile could overwrite it. */
+    dropMarks: boolean;
+    /** The next layout waits at its write until `releaseSync`. */
+    holdNextSync: boolean;
+    /** Each removal of copies waits this long before it starts, as on a slow disk. */
+    removeDelayMs: number;
+    /** Each removal of copies waits before it starts until `releaseRemoves`. */
+    holdRemoves: boolean;
+  };
+  /** How many clears are waiting under `holdClears`. */
+  heldClears(): number;
+  /** Whether a layout waits under `holdNextSync`. */
+  syncHeld(): boolean;
+  /** Lets the layout held by `holdNextSync` write. */
+  releaseSync(): void;
+  /** Lets the removals held by `holdRemoves` start. */
+  releaseRemoves(): void;
+  /** Closes the core, waits for its store, runs `between`, then starts the core again. */
+  restart(between?: () => Promise<void>): Promise<void>;
   close(): Promise<void>;
 }
 
-/** Every file under `dir`, by POSIX path relative to `root`, with its text. */
+/**
+ * What `read` gives, or null once its path is gone. Windows refuses to open a file or folder with
+ * EPERM while its removal is under way, so there a refusal is read again until it settles (#1741).
+ */
+async function unlessGone<T>(read: () => Promise<T>): Promise<T | null> {
+  const giveUpAt = Date.now() + 2_000;
+  for (;;) {
+    try {
+      return await read();
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      if (code === "ENOENT") return null;
+      const settling = process.platform === "win32" && code === "EPERM";
+      if (!settling || Date.now() > giveUpAt) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+}
+
+/**
+ * Every file under `dir`, by POSIX path relative to `root`, with its text. The store writes its
+ * record through a temporary file it renames at once, and clears a folder whole while it is read,
+ * so a file or folder gone in between is left out.
+ */
 export async function filesUnder(root: string, dir: string): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   const walk = async (at: string) => {
-    let entries: import("node:fs").Dirent[];
-    try {
-      entries = await readdir(at, { withFileTypes: true });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-      throw error;
-    }
-    for (const entry of entries) {
+    const entries = await unlessGone(() => readdir(at, { withFileTypes: true }));
+    for (const entry of entries ?? []) {
       const path = join(at, entry.name);
       if (entry.isDirectory()) {
         await walk(path);
         continue;
       }
-      try {
-        out.set(relative(root, path).split(sep).join("/"), await readFile(path, "utf8"));
-      } catch (error) {
-        // The store writes its record through a temporary file it renames at once, and clears a
-        // folder whole while it is read.
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      }
+      const text = await unlessGone(() => readFile(path, "utf8"));
+      if (text !== null) out.set(relative(root, path).split(sep).join("/"), text);
     }
   };
   await walk(dir);
@@ -81,7 +121,7 @@ export async function filesUnder(root: string, dir: string): Promise<Map<string,
 }
 
 export async function startWorld(
-  reuse?: Pick<World, "dataDir" | "conversationsDir" | "stateFile">,
+  reuse?: Partial<Pick<World, "dataDir" | "conversationsDir" | "stateFile">>,
 ): Promise<World> {
   const dataDir = reuse?.dataDir ?? (await createTempDataFolder());
   const conversationsDir = reuse?.conversationsDir ?? (await createTempDataFolder());
@@ -89,7 +129,16 @@ export async function startWorld(
   const events: NoteTurnEvent[] = [];
   const seen: RunSeen[] = [];
   const declined = new Set<string>();
+  const logged: World["logged"] = [];
+  const log: Logger = {
+    info: () => undefined,
+    warn: (event) => logged.push({ level: "warn", event }),
+    error: (event) => logged.push({ level: "error", event }),
+  };
   const gates: { entered: (seen: RunSeen) => void; released: Promise<void> }[] = [];
+  const held: ((error: Error) => void)[] = [];
+  let heldSync: (() => void) | null = null;
+  const heldRemoves: (() => void)[] = [];
   const folderOf = async (key: string) => {
     const dir = join(conversationsDir, key);
     await mkdir(dir, { recursive: true });
@@ -103,6 +152,9 @@ export async function startWorld(
     events,
     seen,
     declined,
+    logged,
+    removed: [],
+    cleared: [],
     pickRead: (files) => files[0] ?? null,
     gateNext() {
       let entered: (seen: RunSeen) => void = () => undefined;
@@ -125,12 +177,35 @@ export async function startWorld(
         },
       };
     },
-    async restart() {
-      await world.core.close();
+    faults: {
+      holdClears: false,
+      dropMarks: false,
+      holdNextSync: false,
+      removeDelayMs: 0,
+      holdRemoves: false,
+    },
+    heldClears: () => held.length,
+    syncHeld: () => heldSync !== null,
+    releaseSync() {
+      const release = heldSync;
+      heldSync = null;
+      release?.();
+    },
+    releaseRemoves() {
+      for (const release of heldRemoves.splice(0)) release();
+    },
+    async restart(between) {
+      for (const fail of held.splice(0)) fail(new Error("The app quit before the clear ran."));
+      await world.core.closingFiles();
+      world.core.close();
+      await settled();
+      await between?.();
       world.core = await launch();
     },
     async close() {
-      await world.core.close();
+      await world.core.closingFiles();
+      world.core.close();
+      await settled();
     },
   };
   const runner: OwnAiRunner = {
@@ -173,13 +248,65 @@ export async function startWorld(
       return { kind: "finished", reply: request.signal?.aborted ? "" : "Done." };
     },
   };
+  const writing = new Set<Promise<unknown>>();
+  const tracked = <T>(work: Promise<T>): Promise<T> => {
+    writing.add(work);
+    const done = () => writing.delete(work);
+    work.then(done, done);
+    return work;
+  };
+  /** A closed core's store finishes the write it is in; the test's folders go only after it. */
+  const settled = async () => {
+    while (writing.size > 0) await Promise.allSettled([...writing]);
+  };
   const launch = async (): Promise<Core> => {
-    const store = createConversationFilesStore({
+    const real = createConversationFilesStore({
       folderOf,
       conversationsRoot: () => conversationsDir,
       stateFile,
+      log,
     });
+    const store: typeof real = {
+      ...real,
+      sync: async (...args) => {
+        if (world.faults.holdNextSync) {
+          world.faults.holdNextSync = false;
+          await new Promise<void>((resolve) => {
+            heldSync = resolve;
+          });
+        }
+        return tracked(real.sync(...args));
+      },
+      clear: (key) => {
+        world.cleared.push(key);
+        return world.faults.holdClears
+          ? new Promise<void>((_, reject) => held.push(reject))
+          : tracked(real.clear(key));
+      },
+      ...(real.markPendingClear && {
+        markPendingClear: (key: string) =>
+          world.faults.dropMarks
+            ? Promise.resolve()
+            : (real.markPendingClear?.(key) ?? Promise.resolve()),
+      }),
+      clearAll: () => tracked(real.clearAll()),
+      ...(real.remove && {
+        remove: (...args: Parameters<NonNullable<typeof real.remove>>) => {
+          world.removed.push(args[0]);
+          const delayMs = world.faults.removeDelayMs;
+          return tracked(
+            (world.faults.holdRemoves
+              ? new Promise<void>((resolve) => heldRemoves.push(resolve))
+              : delayMs > 0
+                ? new Promise((resolve) => setTimeout(resolve, delayMs))
+                : Promise.resolve()
+            ).then(() => real.remove?.(...args)),
+          );
+        },
+      }),
+    };
     const core = startCore(dataDir, {
+      log,
       agents: await agentsAdapter(dataDir),
       ownAi: runner,
       conversationFiles: true,

@@ -8,17 +8,12 @@
  * Chromium, `PageHandler::CaptureScreenshot` calls `RenderWidgetHostImpl::GetSnapshotFromBrowser`,
  * which issues `blink_widget_->ForceRedraw` in order behind prior renderer mutations and waits for
  * the resulting surface to activate before calling `CopyFromSurface`.
- *
- * `webContents.beginFrameSubscription` + `webContents.invalidate()` cannot provide that guarantee
- * on Electron 44: `FrameSubscriber` starts a `viz::ClientFrameSinkVideoCapturer`, whose `Start()`
- * immediately runs `RefreshEntireSourceNow()` on the last already-activated (potentially stale)
- * Viz surface, and `webContents.invalidate()` on a non-OSR BrowserWindow only invalidates the host
- * OS window (`NSView setNeedsDisplay` / `Widget::SchedulePaintInRect`) without forcing Blink to
- * commit a new CompositorFrame.
  */
 import { BrowserWindow, type NativeImage, nativeImage, type WebContents } from "electron";
+import { TranslatableError } from "../core/errors";
+import type { FileLogger } from "./log";
 
-/** Bound so an occluded or non-presenting window fails plainly instead of hanging (#1741). */
+/** Bound so an occluded or unresponsive capture fails plainly instead of hanging (#1741). */
 export const CAPTURE_PRESENT_TIMEOUT_MS = 5_000;
 
 export interface CaptureAreaRect {
@@ -26,8 +21,9 @@ export interface CaptureAreaRect {
   y: number;
   width: number;
   height: number;
-  viewportWidth?: number;
-  viewportHeight?: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  devicePixelRatio: number;
 }
 
 export interface PixelRect {
@@ -39,27 +35,38 @@ export interface PixelRect {
 
 const finite = (each: unknown): each is number => typeof each === "number" && Number.isFinite(each);
 
-/** Whether a value is a valid area rectangle in CSS pixels, with optional CSS viewport size (#118). */
+/** Whether a value is a valid area rectangle in CSS pixels with viewport size and scale (#118, #1741). */
 export function isCaptureAreaRect(value: unknown): value is CaptureAreaRect {
   if (typeof value !== "object" || value === null) return false;
-  const { x, y, width, height, viewportWidth, viewportHeight } = value as Record<string, unknown>;
-  if (!(finite(x) && finite(y) && finite(width) && finite(height) && width > 0 && height > 0)) {
-    return false;
-  }
-  if (viewportWidth !== undefined && (!finite(viewportWidth) || viewportWidth <= 0)) return false;
-  if (viewportHeight !== undefined && (!finite(viewportHeight) || viewportHeight <= 0))
-    return false;
-  return true;
+  const { x, y, width, height, viewportWidth, viewportHeight, devicePixelRatio } = value as Record<
+    string,
+    unknown
+  >;
+  return (
+    finite(x) &&
+    finite(y) &&
+    finite(width) &&
+    finite(height) &&
+    width > 0 &&
+    height > 0 &&
+    finite(viewportWidth) &&
+    viewportWidth > 0 &&
+    finite(viewportHeight) &&
+    viewportHeight > 0 &&
+    finite(devicePixelRatio) &&
+    devicePixelRatio > 0
+  );
 }
 
 /**
  * Maps a CSS-pixel `rect` inside a `viewport` into the integer pixel bounds of a captured `frame`,
- * clamping to the frame so edge rounding never produces an empty crop. Works identically across
- * 1x Linux, 2x Retina macOS, fractional Windows DPI, page zoom, and docked DevTools.
+ * clamping to the frame so edge rounding never produces an empty crop. Uses `devicePixelRatio`
+ * directly when it matches the frame within one CSS pixel so integer-rounded `innerWidth`/
+ * `innerHeight` never drifts across fractional screen scales, page zoom, or docked DevTools (#1741).
  */
 export function cropRectForCapturedFrame(
   rect: { x: number; y: number; width: number; height: number },
-  viewport: { width: number; height: number },
+  viewport: { width: number; height: number; devicePixelRatio?: number },
   frame: { width: number; height: number },
 ): PixelRect | null {
   if (
@@ -77,8 +84,15 @@ export function cropRectForCapturedFrame(
   if (rectRight <= 0 || rectBottom <= 0 || rect.x >= viewport.width || rect.y >= viewport.height) {
     return null;
   }
-  const scaleX = frame.width / viewport.width;
-  const scaleY = frame.height / viewport.height;
+  const dpr = viewport.devicePixelRatio;
+  const useDpr =
+    dpr !== undefined &&
+    finite(dpr) &&
+    dpr > 0 &&
+    Math.abs(frame.width / dpr - viewport.width) <= 1 &&
+    Math.abs(frame.height / dpr - viewport.height) <= 1;
+  const scaleX = useDpr ? dpr : frame.width / viewport.width;
+  const scaleY = useDpr ? dpr : frame.height / viewport.height;
   const x = Math.max(0, Math.min(frame.width - 1, Math.round(rect.x * scaleX)));
   const y = Math.max(0, Math.min(frame.height - 1, Math.round(rect.y * scaleY)));
   const right = Math.max(x + 1, Math.min(frame.width, Math.round(rectRight * scaleX)));
@@ -90,12 +104,10 @@ export interface CaptureWindowLike {
   isDestroyed(): boolean;
   isVisible(): boolean;
   isMinimized(): boolean;
-  getContentSize(): number[];
 }
 
 export interface CaptureWebContentsLike {
   isDestroyed(): boolean;
-  getZoomFactor(): number;
   once(event: "destroyed", listener: () => void): void;
   off(event: "destroyed", listener: () => void): void;
   debugger: {
@@ -113,10 +125,13 @@ export interface CaptureImageLike {
   toPNG(): Buffer;
 }
 
+export type CaptureLogger = Pick<FileLogger, "warn" | "exception">;
+
 export interface CaptureAreaDeps {
   getWindow?: (contents: CaptureWebContentsLike) => CaptureWindowLike | null;
   fromBuffer?: (buffer: Buffer) => CaptureImageLike;
   timeoutMs?: number;
+  logger?: CaptureLogger;
 }
 
 const pendingByContents = new WeakMap<CaptureWebContentsLike, Promise<unknown>>();
@@ -146,18 +161,35 @@ async function takeFreshPng(
   const getWindow = deps.getWindow ?? defaultGetWindow;
   const fromBuffer = deps.fromBuffer ?? defaultFromBuffer;
   const timeoutMs = deps.timeoutMs ?? CAPTURE_PRESENT_TIMEOUT_MS;
+  const { logger } = deps;
 
   if (contents.isDestroyed()) {
-    throw new Error("The picture could not be taken because the window is closed.");
+    logger?.warn("captureArea.windowClosed", { stage: "before" });
+    throw new TranslatableError({ key: "viewer.area.failed" });
   }
   const win = getWindow(contents);
-  if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized()) {
-    throw new Error("The picture could not be taken while the window is hidden or minimised.");
+  if (!win || win.isDestroyed()) {
+    logger?.warn("captureArea.windowClosed", { stage: "before", hasWindow: Boolean(win) });
+    throw new TranslatableError({ key: "viewer.area.failed" });
+  }
+  if (!win.isVisible() || win.isMinimized()) {
+    logger?.warn("captureArea.windowHidden", {
+      visible: win.isVisible(),
+      minimized: win.isMinimized(),
+    });
+    throw new TranslatableError({ key: "viewer.area.windowHidden" });
   }
 
   const tools = contents.debugger;
   const wasAttached = tools.isAttached();
-  if (!wasAttached) tools.attach("1.3");
+  if (!wasAttached) {
+    try {
+      tools.attach("1.3");
+    } catch (error) {
+      logger?.exception("captureArea.attachFailed", error, { wasAttached });
+      throw new TranslatableError({ key: "viewer.area.failed" });
+    }
+  }
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let onDestroyed: (() => void) | undefined;
@@ -170,53 +202,90 @@ async function takeFreshPng(
     command.catch(() => undefined);
 
     const raw = await new Promise<unknown>((resolve, reject) => {
-      onDestroyed = () =>
-        reject(new Error("The picture could not be taken because the window closed."));
+      let settled = false;
+      onDestroyed = () => {
+        if (settled) return;
+        settled = true;
+        logger?.warn("captureArea.windowClosed", { stage: "during" });
+        reject(new TranslatableError({ key: "viewer.area.failed" }));
+      };
       contents.once("destroyed", onDestroyed);
-      timer = setTimeout(
-        () =>
-          reject(
-            new Error("The picture could not be taken because the window did not paint in time."),
-          ),
-        timeoutMs,
+      timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        const closed = win.isDestroyed();
+        logger?.warn("captureArea.timedOut", {
+          timeoutMs,
+          wasAttached,
+          visible: !closed && win.isVisible(),
+          minimized: !closed && win.isMinimized(),
+        });
+        reject(new TranslatableError({ key: "viewer.area.timedOut" }));
+      }, timeoutMs);
+      command.then(
+        (value) => {
+          if (settled) return;
+          settled = true;
+          resolve(value);
+        },
+        (error: unknown) => {
+          if (settled) return;
+          settled = true;
+          logger?.exception("captureArea.commandFailed", error, { wasAttached });
+          reject(new TranslatableError({ key: "viewer.area.failed" }));
+        },
       );
-      command.then(resolve, reject);
     });
 
-    if (
-      typeof raw !== "object" ||
-      raw === null ||
-      typeof (raw as { data?: unknown }).data !== "string" ||
-      (raw as { data: string }).data === ""
-    ) {
-      throw new Error("The picture could not be taken.");
+    const data =
+      typeof raw === "object" &&
+      raw !== null &&
+      typeof (raw as { data?: unknown }).data === "string"
+        ? (raw as { data: string }).data
+        : "";
+    if (data === "") {
+      logger?.warn("captureArea.emptyFrame", { hasData: false });
+      throw new TranslatableError({ key: "viewer.area.failed" });
     }
 
-    const full = fromBuffer(Buffer.from((raw as { data: string }).data, "base64"));
-    if (full.isEmpty()) throw new Error("The picture could not be taken.");
+    const full = fromBuffer(Buffer.from(data, "base64"));
+    if (full.isEmpty()) {
+      logger?.warn("captureArea.emptyFrame", { hasData: true });
+      throw new TranslatableError({ key: "viewer.area.failed" });
+    }
 
     const frame = full.getSize();
-    let viewportWidth = rect.viewportWidth;
-    let viewportHeight = rect.viewportHeight;
-    if (viewportWidth === undefined || viewportHeight === undefined) {
-      if (win.isDestroyed() || contents.isDestroyed()) {
-        throw new Error("The picture could not be taken because the window closed.");
-      }
-      const [contentWidth = 0, contentHeight = 0] = win.getContentSize();
-      const zoom = contents.getZoomFactor() || 1;
-      viewportWidth = contentWidth / zoom;
-      viewportHeight = contentHeight / zoom;
-    }
-
     const crop = cropRectForCapturedFrame(
       rect,
-      { width: viewportWidth, height: viewportHeight },
+      {
+        width: rect.viewportWidth,
+        height: rect.viewportHeight,
+        devicePixelRatio: rect.devicePixelRatio,
+      },
       frame,
     );
-    if (!crop) throw new Error("The area came out empty.");
+    if (!crop) {
+      logger?.warn("captureArea.emptyCrop", {
+        rectWidth: Math.round(rect.width),
+        rectHeight: Math.round(rect.height),
+        viewportWidth: rect.viewportWidth,
+        viewportHeight: rect.viewportHeight,
+        frameWidth: frame.width,
+        frameHeight: frame.height,
+      });
+      throw new TranslatableError({ key: "viewer.area.outOfView" });
+    }
 
     const picture = full.crop(crop);
-    if (picture.isEmpty()) throw new Error("The area came out empty.");
+    if (picture.isEmpty()) {
+      logger?.warn("captureArea.emptyCrop", {
+        rectWidth: crop.width,
+        rectHeight: crop.height,
+        frameWidth: frame.width,
+        frameHeight: frame.height,
+      });
+      throw new TranslatableError({ key: "viewer.area.outOfView" });
+    }
     return picture.toPNG();
   } finally {
     if (timer !== undefined) clearTimeout(timer);

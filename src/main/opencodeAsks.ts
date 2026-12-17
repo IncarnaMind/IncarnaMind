@@ -20,6 +20,7 @@ import { answerOfferedOption, offeredOptionsOfAcp } from "./acpOfferedOptions";
 import { isQuestionAcpCall, QUESTION_TOOL_NAMES } from "./acpToolNames";
 import { object } from "./agentCommand";
 import { type agentSteering, type Places, placeOf } from "./ownPlaces";
+import { searchActionOf } from "./ownSearch";
 
 const KNOWN_AGENT_TOOLS = new Set<string>(AGENT_TOOLS);
 const FILE_TOOL_NAMES = new Set([
@@ -594,19 +595,22 @@ export function actionOfOpenCodeTool(
     return filePath === "" ? null : { kind: "read", ...placeOf(filePath, places) };
   }
 
+  if (name === "list" || name === "ls") {
+    return searchActionOf(filePath, "", places, undefined, "list");
+  }
+
   if (
     name === "glob" ||
     name === "grep" ||
-    name === "list" ||
-    name === "ls" ||
     (kind === "search" && (readByKind || (forCard && filePath !== "")))
   ) {
-    const pattern = text(input.pattern) || text(input.query);
-    const where = filePath === "" ? { value: "", inFolder: true } : placeOf(filePath, places);
-    const value = [where.value, pattern]
-      .filter((part) => part !== "")
-      .join(where.value === "" ? "" : " ");
-    return value === "" ? null : { kind: "read", value, inFolder: where.inFolder };
+    return searchActionOf(
+      filePath,
+      text(input.pattern) || text(input.query),
+      places,
+      undefined,
+      "find",
+    );
   }
 
   if (name === "skill") {

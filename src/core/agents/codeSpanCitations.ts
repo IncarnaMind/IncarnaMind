@@ -6,11 +6,80 @@
  * replies, streamed drafts, and streaming tail trimming.
  */
 
+import { FENCE_LINE, markdownBlockRanges, type TextRange } from "../answers/markdown";
+import { isIncompleteEscapedTagPrefix } from "./escapedTagPrefix";
 import type { SentenceRef } from "./inlineCitations";
 
-export const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})([^\n]*)/;
 const MAX_SHORT_TAG_LENGTH = 600;
 const STREAMING_SHORT_PREFIX = /^[ \t]*\d[ \t\d.,，、;；:a-zA-Z_-]*$/;
+const CLOSING_PUNCT = /[.,;:!?)\]。，、；：！？）》】」』]/;
+
+const restOfLine = (source: string, from: number): string => {
+  const nl = source.indexOf("\n", from);
+  const raw = nl === -1 ? source.slice(from) : source.slice(from, nl);
+  return raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+};
+
+/**
+ * Removes spacing left behind when a matched tag is stripped, keeping two-space hard line breaks
+ * and escaping a following fence opener so stripping a leading tag cannot start a code block.
+ */
+export function stripRemovedTag(
+  out: string,
+  source: string,
+  after: number,
+  preserveSpacing: boolean,
+): { out: string; next: number } {
+  const atLineEnd =
+    after >= source.length ||
+    source[after] === "\n" ||
+    (source[after] === "\r" && source[after + 1] === "\n");
+  if (preserveSpacing) {
+    const lineStartIdx = out.lastIndexOf("\n") + 1;
+    const beforeLine = out.slice(lineStartIdx);
+    const nextChar = source[after];
+    if (/^[ \t]*$/.test(beforeLine)) {
+      const next = nextChar === " " ? after + 1 : after;
+      const escaped =
+        beforeLine.length <= 3 && FENCE_LINE.test(`${beforeLine}${restOfLine(source, next)}`)
+          ? `${out}\\`
+          : out;
+      return { out: escaped, next };
+    }
+    const keepHardBreak = atLineEnd && / {2,}$/.test(beforeLine);
+    const trimmedOut =
+      out[out.length - 1] === " " &&
+      !keepHardBreak &&
+      (atLineEnd || nextChar === " " || (nextChar !== undefined && CLOSING_PUNCT.test(nextChar)))
+        ? out.slice(0, -1)
+        : out;
+    return { out: trimmedOut, next: after };
+  }
+  let trimmed = out.length;
+  while (trimmed > 0 && (out[trimmed - 1] === " " || out[trimmed - 1] === "\t")) trimmed--;
+  const trailing = out.slice(trimmed);
+  const keepHardBreak = atLineEnd && /^ {2,}$/.test(trailing);
+  const followedByNextTag =
+    after < source.length && (source.startsWith("[cite:", after) || source.startsWith("[:", after));
+  let nextOut = out;
+  if (!keepHardBreak) {
+    nextOut = out.slice(0, trimmed);
+    if (
+      followedByNextTag &&
+      trailing.length > 0 &&
+      nextOut.length > 0 &&
+      nextOut[nextOut.length - 1] !== "\n"
+    ) {
+      nextOut += " ";
+    }
+  }
+  let next = after;
+  if (nextOut.length === 0 || nextOut[nextOut.length - 1] === "\n") {
+    while (next < source.length && (source[next] === " " || source[next] === "\t")) next++;
+    if (FENCE_LINE.test(restOfLine(source, next))) nextOut += "\\";
+  }
+  return { out: nextOut, next };
+}
 
 export interface InlineScanOptions {
   /**
@@ -25,6 +94,20 @@ export interface InlineScanOptions {
    * every other code span stays literal (#4383).
    */
   isGivenCodeSpanPassage?: (ref: string) => boolean;
+  /** When true, also match 8-char minted `[cite:xxxxxxxx]` tokens in running text (#4392). */
+  includeMinted?: boolean;
+  /**
+   * When true, removing a tag takes at most one adjacent space so code indentation, nested lists,
+   * and two-space hard line breaks stay intact byte-for-byte (#4392).
+   */
+  preserveSpacing?: boolean;
+  /**
+   * When true, also match backslash-escaped tags (`\[cite:…]`, `\[:…]`) in running text and
+   * remove their escaping backslash along with the tag while leaving code untouched (#4392).
+   */
+  stripEscaped?: boolean;
+  /** On the conversation-files path, also catch invented `[:…]` tokens so none land as text (#4392). */
+  catchAnyShortToken?: boolean;
 }
 
 export function isEscaped(source: string, at: number): boolean {
@@ -33,43 +116,28 @@ export function isEscaped(source: string, at: number): boolean {
   return slashes % 2 === 1;
 }
 
-export function endOfFence(source: string, from: number, char: string, length: number): number {
-  let at = from;
-  while (at < source.length) {
-    const lineEnd = source.indexOf("\n", at);
-    const end = lineEnd === -1 ? source.length : lineEnd + 1;
-    const rawLine = source.slice(at, lineEnd === -1 ? source.length : lineEnd);
-    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-    let i = 0;
-    while (i < 3 && i < line.length && line[i] === " ") i++;
-    let run = 0;
-    while (i + run < line.length && line[i + run] === char) run++;
-    if (run >= length && /^[ \t]*$/.test(line.slice(i + run))) return end;
-    at = end;
-  }
-  return source.length;
+export function inlineLimitAt(
+  ranges: readonly TextRange[],
+  at: number,
+  cursor: { index: number },
+): number {
+  while (cursor.index < ranges.length && (ranges[cursor.index]?.end ?? 0) <= at) cursor.index++;
+  const range = ranges[cursor.index];
+  return range && at >= range.start ? range.end : -1;
 }
 
-export function endOfCodeSpan(source: string, from: number, ticks: number): number {
-  const len = source.length;
-  if (ticks === 1) {
-    for (let i = from; i < len; i++) {
-      const c = source.charCodeAt(i);
-      if (c === 96) {
-        if (source.charCodeAt(i + 1) !== 96) return i + 1;
-        while (i + 1 < len && source.charCodeAt(i + 1) === 96) i++;
-      } else if (c === 10 && source.charCodeAt(i + 1) === 10) {
-        return -1;
-      }
-    }
-    return -1;
-  }
+export function endOfCodeSpan(
+  source: string,
+  from: number,
+  ticks: number,
+  limit = source.length,
+): number {
+  const end = Math.min(limit, source.length);
   let at = from;
-  while (at < len) {
-    if (source.charCodeAt(at) === 10 && source.charCodeAt(at + 1) === 10) return -1;
+  while (at < end) {
     if (source.charCodeAt(at) === 96) {
       let run = 0;
-      while (at + run < len && source.charCodeAt(at + run) === 96) run++;
+      while (at + run < end && source.charCodeAt(at + run) === 96) run++;
       if (run === ticks) return at + run;
       at += run;
       continue;
@@ -174,9 +242,10 @@ export function isIncompleteCitationPrefix(tail: string, options?: { landed?: bo
 export function trimIncompleteTail(
   source: string,
   isCompleteTag: (tag: string) => boolean,
-  options?: { landed?: boolean },
+  options?: { landed?: boolean; stripEscaped?: boolean },
 ): string {
-  if (!source.includes("[")) return source;
+  const checkTrailingSlash = options?.stripEscaped === true && !options?.landed;
+  if (!source.includes("[") && !(checkTrailingSlash && source.endsWith("\\"))) return source;
   const trimFrom = (openPos: number): string => {
     let cut = openPos;
     if (
@@ -190,42 +259,37 @@ export function trimIncompleteTail(
     }
     return source.slice(0, cut);
   };
+  const { fenced: codeRanges, inline: inlineRanges } = markdownBlockRanges(source);
+  const inlineCursor = { index: 0 };
+  let rangeIdx = 0;
   let at = 0;
-  let lineStart = true;
   let openAt = -1;
+  let openCut = -1;
   let depth = 0;
 
   while (at < source.length) {
-    if (lineStart) {
-      const fence = FENCE_OPEN.exec(source.slice(at));
-      if (fence?.[1]) {
-        const mark = fence[1];
-        const info = fence[2] ?? "";
-        if (mark[0] !== "`" || !info.includes("`")) {
-          const newline = source.indexOf("\n", at);
-          if (newline === -1) return source;
-          const end = endOfFence(source, newline + 1, mark[0] ?? "`", mark.length);
-          if (end >= source.length) return source;
-          at = end;
-          lineStart = true;
-          openAt = -1;
-          depth = 0;
-          continue;
-        }
-      }
+    while (rangeIdx < codeRanges.length && (codeRanges[rangeIdx]?.end ?? 0) <= at) rangeIdx++;
+    const activeRange = codeRanges[rangeIdx];
+    if (activeRange && at >= activeRange.start) {
+      if (activeRange.end >= source.length) return source;
+      at = activeRange.end;
+      openAt = -1;
+      openCut = -1;
+      depth = 0;
+      continue;
     }
     const ch = source[at];
-    if (ch === "`") {
+    if (ch === "`" && !isEscaped(source, at)) {
       let ticks = 0;
       while (at + ticks < source.length && source[at + ticks] === "`") ticks++;
-      const close = endOfCodeSpan(source, at + ticks, ticks);
+      const limit = inlineLimitAt(inlineRanges, at, inlineCursor);
+      const close = limit !== -1 ? endOfCodeSpan(source, at + ticks, ticks, limit) : -1;
       if (close !== -1) {
-        if (source[close - 1] === "\n") {
-          lineStart = true;
+        const nl = source.indexOf("\n", at);
+        if (nl !== -1 && nl < close) {
           openAt = -1;
+          openCut = -1;
           depth = 0;
-        } else {
-          lineStart = false;
         }
         at = close;
         continue;
@@ -236,18 +300,23 @@ export function trimIncompleteTail(
       ) {
         return trimFrom(at);
       }
-      return source;
+      if (limit >= source.length) return source;
+      at += ticks;
+      continue;
     }
     if (ch === "\n") {
-      lineStart = true;
       openAt = -1;
+      openCut = -1;
       depth = 0;
       at++;
       continue;
     }
-    if (ch === "[" && !isEscaped(source, at)) {
+    const escapedOpen = ch === "[" && isEscaped(source, at);
+    if (ch === "[" && (!escapedOpen || options?.stripEscaped)) {
+      const cutAt = escapedOpen ? at - 1 : at;
       if (openAt === -1) {
         openAt = at;
+        openCut = cutAt;
         depth = 0;
       } else if (
         source.startsWith("[cite:", at) ||
@@ -255,20 +324,36 @@ export function trimIncompleteTail(
         isIncompleteCitationPrefix(source.slice(at), options)
       ) {
         openAt = at;
+        openCut = cutAt;
         depth = 0;
       } else {
         depth++;
       }
-    } else if (ch === "]" && !isEscaped(source, at) && openAt !== -1) {
-      if (depth === 0) openAt = -1;
-      else depth--;
+    } else if (
+      ch === "]" &&
+      (!isEscaped(source, at) || (options?.stripEscaped && openCut < openAt)) &&
+      openAt !== -1
+    ) {
+      if (depth === 0) {
+        openAt = -1;
+        openCut = -1;
+      } else {
+        depth--;
+      }
     }
-    lineStart = false;
     at++;
   }
 
-  if (openAt === -1) return source;
-  const tail = source.slice(openAt);
-  if (!isIncompleteCitationPrefix(tail, options)) return source;
-  return trimFrom(openAt);
+  if (openAt !== -1) {
+    const tail = source.slice(openAt);
+    if (openCut < openAt) {
+      if (!options?.landed && isIncompleteEscapedTagPrefix(tail)) return trimFrom(openCut);
+      return source;
+    }
+    if (isIncompleteCitationPrefix(tail, options)) return trimFrom(openCut);
+  }
+  if (checkTrailingSlash && isEscaped(source, source.length)) {
+    return trimFrom(source.length - 1);
+  }
+  return source;
 }

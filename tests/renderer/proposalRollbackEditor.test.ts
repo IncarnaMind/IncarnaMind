@@ -14,13 +14,15 @@
  */
 import type { Editor } from "@tiptap/core";
 import { Fragment, Slice } from "@tiptap/pm/model";
-import { EditorState, TextSelection } from "@tiptap/pm/state";
+import { EditorState, TextSelection, type Transaction } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
 import { describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import {
   BLOCK_ID_ATTRIBUTE,
   GENERATED_MARK,
   MIND_CONTENT_FIELD,
+  PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
 } from "../../src/core/api";
@@ -30,7 +32,7 @@ import { ownProposalMarksPlugin } from "../../src/renderer/src/editor/proposalTy
 import { markKeyOf } from "../../src/shared/markKeys";
 import { diffStateVectors, type StagedClockRanges } from "../../src/shared/proposalRollback";
 import { pendingProposals, resolveProposals } from "../../src/shared/proposals";
-import { boundEditorTo, pressEnter, typeText } from "../helpers/editor";
+import { boundEditorTo, headlessEditor, pressEnter, typeText } from "../helpers/editor";
 
 const REQUEST = "req-staged";
 
@@ -188,6 +190,40 @@ function marksOnSubstring(editor: Editor, needle: string): string[] {
     return true;
   });
   return [...found];
+}
+
+/** An input method's updates at the caret, each replacing the one before, as ProseMirror reads them. */
+/** An input method's updates, after the editor's handlers saw it start at a caret with no page. */
+function compose(editor: Editor, updates: readonly string[], id = 1): void {
+  const view = {
+    get state() {
+      return editor.state;
+    },
+    dispatch: (tr: Transaction) => editor.view.dispatch(tr),
+    composing: false,
+    dom: { ownerDocument: { getSelection: () => null }, contains: () => false },
+  } as unknown as EditorView;
+  for (const plugin of editor.state.plugins) {
+    plugin.props.handleDOMEvents?.compositionstart?.call(plugin, view, {} as CompositionEvent);
+  }
+  let shown = "";
+  for (const update of updates) {
+    const to = editor.state.selection.from;
+    editor.view.dispatch(
+      editor.state.tr.insertText(update, to - shown.length, to).setMeta("composition", id),
+    );
+    shown = update;
+  }
+}
+
+async function commitComposition(editor: Editor, committed: string): Promise<void> {
+  for (const plugin of editor.state.plugins) {
+    plugin.props.handleDOMEvents?.compositionend?.call(plugin, editor.view, {
+      data: committed,
+    } as CompositionEvent);
+  }
+  await Promise.resolve();
+  await Promise.resolve();
 }
 
 interface Harness {
@@ -380,42 +416,17 @@ describe("bound-editor staged Proposal rollback (#4392)", () => {
           hMulti.destroy();
         }
 
-        // 4. IME composition: Proposal marks stay untouched mid-composition and strip on compositionend.
+        // 4. IME composition: never the AI's mark; the Proposal's comes off once it commits.
         const hIme = createKindHarness(kind, 1, withReview);
         const edIme = hIme.editors[0];
         if (!edIme) throw new Error("Missing editor");
-        const at = setCursorAt(edIme, anchor, offset);
-        const insertMark = edIme.state.schema.marks[PROPOSAL_INSERT_MARK];
-        const generatedMark = edIme.state.schema.marks[GENERATED_MARK];
-        const composedMarks =
-          kind === "inline-change" && insertMark && generatedMark
-            ? [generatedMark.create(), insertMark.create({ id: "inl-1", request: REQUEST })]
-            : generatedMark
-              ? [generatedMark.create()]
-              : [];
-        edIme.view.dispatch(
-          edIme.state.tr
-            .replaceWith(at, at, edIme.state.schema.text("IME输入", composedMarks))
-            .setMeta("composition", 1),
+        setCursorAt(edIme, anchor, offset);
+        compose(edIme, ["N", "NI", "你好"]);
+        expect(marksOnSubstring(edIme, "你好"), `${kind} mid-composition`).not.toContain(
+          GENERATED_MARK,
         );
-        if (kind === "inline-change") {
-          expect(
-            marksOnSubstring(edIme, "IME输入"),
-            `${kind} mid-composition keeps mark (review=${withReview})`,
-          ).toContain(PROPOSAL_INSERT_MARK);
-        }
-        for (const plugin of edIme.state.plugins) {
-          plugin.props.handleDOMEvents?.compositionend?.call(
-            plugin,
-            edIme.view,
-            {} as CompositionEvent,
-          );
-        }
-        await Promise.resolve();
-        await Promise.resolve();
-        expect(marksOnSubstring(edIme, "IME输入"), `${kind} IME (review=${withReview})`).toEqual(
-          [],
-        );
+        await commitComposition(edIme, "你好");
+        expect(marksOnSubstring(edIme, "你好"), `${kind} IME (review=${withReview})`).toEqual([]);
         hIme.destroy();
       }
     }
@@ -481,6 +492,59 @@ describe("bound-editor staged Proposal rollback (#4392)", () => {
     // Non-composition insertion that inherits the Proposal mark: walks before.doc once and strips it.
     expect(applyAndCountWalks(state.tr.replaceWith(3, 3, schema.text("X", [mark])))).toBe(1);
     expect(state.doc.rangeHasMark(3, 4, insertMark)).toBe(false);
+  });
+
+  const readsPerKey = (paragraphs: number, pendingBlock = false) => {
+    const editor = headlessEditor();
+    const plugins = editor.state.plugins.filter((plugin) =>
+      /^(ownProposalMarks|proposalBlocksTyped)\$/.test((plugin as unknown as { key: string }).key),
+    );
+    expect(plugins).toHaveLength(2);
+    const lines = Array.from({ length: paragraphs }, (_, index) => ({
+      type: "paragraph",
+      attrs: {},
+      content: [{ type: "text", text: `Plain User line ${index}.`, marks: [] as object[] }],
+    }));
+    if (pendingBlock) {
+      lines.splice(paragraphs - 2, 0, {
+        type: "paragraph",
+        attrs: { [PROPOSAL_ATTRIBUTE]: { kind: "insert", id: "p-near-end", request: "r-1" } },
+        content: [{ type: "text", text: "The AI's new line.", marks: [{ type: GENERATED_MARK }] }],
+      });
+    }
+    const doc = editor.schema.nodeFromJSON({ type: "doc", content: lines });
+    let state = EditorState.create({ doc, plugins, selection: TextSelection.create(doc, 3) });
+    const reads = [
+      vi.spyOn(Fragment.prototype, "child"),
+      vi.spyOn(Fragment.prototype, "forEach"),
+      vi.spyOn(Fragment.prototype, "nodesBetween"),
+    ];
+    for (const key of "abc") state = state.apply(state.tr.insertText(key));
+    const count = reads.reduce((sum, spy) => sum + spy.mock.calls.length, 0);
+    for (const spy of reads) spy.mockRestore();
+    return count;
+  };
+
+  // protects=with no pending change, a key typed in a long Note makes the change plugins read no more of it than in a short one: neither walks the Note, by descendants or child by child (carryEscapedProposalText among them); fails_when=a typing guard walks every node on each key
+  it("reads no more of a long Note than a short one per key with nothing pending", () => {
+    expect(readsPerKey(2_000)).toBe(readsPerKey(20));
+  });
+
+  // protects=with a pending Block near the end of a long Note, each key reads the Note once at most (about 5 reads a paragraph), so twice the paragraphs cost at most twice the reads; fails_when=a key walks the Note more than once, or once per pending span
+  it("reads a long Note at most once per key with a pending Block near its end", () => {
+    const half = readsPerKey(500, true);
+    const full = readsPerKey(1_000, true);
+    expect(full).toBeLessThanOrEqual(2 * half);
+    expect(full).toBeLessThanOrEqual(6 * 1_000 * "abc".length);
+  });
+
+  // protects=the typing guards never set the caret's stored marks inside a pending change's words: stored marks there make ProseMirror redraw the caret's marks when an input method starts; fails_when=ownProposalMarksPlugin keeps Proposal marks off typing by setting storedMarks
+  it("never sets stored marks for a caret in the words a change removes", () => {
+    const h = createKindHarness("inline-change");
+    const editor = editorAt(h);
+    setCursorAt(editor, "OLD_WORD", 3);
+    expect(editor.state.storedMarks).toBeNull();
+    h.destroy();
   });
 
   // protects=every blocked structural edit from the #4477 review (Enter in pending paragraph, Enter then type, paste two paragraphs inside, select across two AI paragraphs and type, inline Enter, list item Enter, table cell Enter, Backspace join into User's line with accepted AI text preserved, cross-line selection from User's line into AI's) leaves 0 AI characters, loses 0 User characters, and leaves 0 pending Proposals; fails_when=y-tiptap client rewrite leaves AI words behind or deletes User text

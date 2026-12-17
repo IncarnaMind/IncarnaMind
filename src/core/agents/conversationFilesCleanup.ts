@@ -1,7 +1,7 @@
 import type { Logger } from "../adapters";
 import type { Database } from "../storage";
 import { collectFailedClearPaths, unverifiedFolderPathsOf } from "./conversationFilesAdapter";
-import { CLEAR_CONCURRENCY, clearManyCollectingFailures } from "./conversationFilesHooks";
+import { CLEAR_CONCURRENCY, clearManyCollectingFailures } from "./conversationFilesClearMany";
 import type { ConversationFilesCleaner } from "./conversationFilesReply";
 
 export { createCoreConversationFilesLifecycle } from "./conversationFilesLifecycle";
@@ -54,12 +54,13 @@ export function clearPairingConversationFiles(
   files: ConversationFilesCleaner | undefined,
   pairingId: string,
   aborted = false,
+  inUse?: ReadonlySet<string>,
 ): Promise<void> {
   if (!files || aborted) return Promise.resolve();
   const ids = db
     .all<{ id: string }>("SELECT id FROM own_ai_conversations WHERE pairing_id = ?", [pairingId])
     .map((row) => row.id);
-  return files.clearMany(ids);
+  return files.clearMany(ids, inUse);
 }
 
 /** Removes mirrored files for live conversations tied to one or more Notes with bounded concurrency (#4392). */
@@ -95,6 +96,9 @@ export async function clearMindsConversationFiles(
     return { failedPairings: [], failedPathsByPairing: new Map(), unverifiedPaths: [], errors: [] };
   }
   const pairingById = new Map(rows.map((row) => [row.id, row.pairing_id]));
+  // Marked first: a clear cut short by a quit is finished at the next start, not laid out again
+  // (#4392).
+  await markPendingClearMany(files, [...pairingById.keys()], aborted);
   const { failedIds, errors } = await clearManyCollectingFailures(
     rows.map((row) => row.id),
     (id) => files.clear(id),
@@ -246,8 +250,11 @@ export function conversationFilesCleanup(
     clearConversationFiles: (): Promise<void> => files?.clearAll() ?? Promise.resolve(),
     markPairingConversationFilesPendingClear: (pairingId: string): Promise<void> =>
       markPairingPendingClear(db, files, pairingId, lifetime?.aborted, log),
-    clearPairingConversationFiles: (pairingId: string): Promise<void> =>
-      clearPairingConversationFiles(db, files, pairingId, lifetime?.aborted),
+    clearPairingConversationFiles: (
+      pairingId: string,
+      inUse?: ReadonlySet<string>,
+    ): Promise<void> =>
+      clearPairingConversationFiles(db, files, pairingId, lifetime?.aborted, inUse),
     clearMindConversationFiles: (mindId: string): Promise<void> =>
       clearMindConversationFiles(db, files, mindId, lifetime?.aborted),
     async clearMindsConversationFiles(mindIds: readonly string[]): Promise<void> {

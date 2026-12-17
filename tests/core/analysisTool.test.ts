@@ -5,6 +5,7 @@ import * as Y from "yjs";
 import type { Core } from "../../src/core";
 import { createFakeAnalysisRuntime, type FakeAnswer } from "../../src/core/analysis/fake";
 import { nodeOf } from "../../src/core/answers/blocks";
+import { toolRecord } from "../../src/core/answers/toolRecord";
 import { plainText } from "../../src/core/mindText";
 import { type AnalysisJob, noAnalysisOutput } from "../../src/shared/analysis";
 import { answerBlocks, pageBlocks } from "../../src/shared/answerBlocks";
@@ -1020,6 +1021,105 @@ describe("an Analysis an Answer runs", () => {
     expect(told(model, "run_analysis")).toContainEqual(
       expect.stringContaining("You have run 6 analyses for this Question"),
     );
+  });
+
+  // protects=each "Python is still starting" wait does not consume one of the 6 analyses allowed per Answer, so a job taken at 299 s (7 calls) succeeds and all 6 real analysis slots remain available (#4213); fails_when=still-starting answers increment the analysis counter and block call 7 at the 6-analyses limit
+  test("still-starting waits do not count against the six analyses allowed per Answer", async () => {
+    let attempts = 0;
+    const model = analysingModel({
+      query: "revenue",
+      // 6 "still starting" waits + 6 real analyses + 1 extra (7th real) that must hit the limit.
+      runs: Array.from({ length: 13 }, () => salesRun()),
+      answer: "Revenue came to [=1].",
+    });
+    const { core, runtime } = await setUp(model, () => {
+      attempts += 1;
+      if (attempts <= 6) {
+        return {
+          end: {
+            kind: "unavailable",
+            reason: "starting",
+            detail: "Python is still starting.",
+          },
+        };
+      }
+      return totalOf();
+    });
+
+    const { answer } = await askAndRead(core, "What was the total revenue?");
+
+    // 6 waits + 6 real analyses ran (12 runtime calls); the 13th call (7th real analysis) was refused.
+    expect(runtime.jobs).toHaveLength(12);
+    expect(answer.analyses).toHaveLength(6);
+    expect(answer.analyses.map((each) => each.number)).toEqual([1, 2, 3, 4, 5, 6]);
+    const results = told(model, "run_analysis");
+    expect(results.slice(0, 6).every((text) => text.includes("Python is still starting"))).toBe(
+      true,
+    );
+    expect(results[6]).toContain("Analysis 1:");
+    expect(results.at(-1)).toContain("You have run 6 analyses for this Question");
+    // A still-starting wait is not an analysis: it gets no number and no line in earlier turns' record (#4213).
+    const waitingCalls = answer.toolCalls.filter(
+      (call) =>
+        call.source === "analysis" &&
+        call.analysis?.end === "unavailable" &&
+        call.analysis.reason === "starting",
+    );
+    expect(waitingCalls).toHaveLength(6);
+    expect(waitingCalls.every((call) => call.analysis?.number === undefined)).toBe(true);
+    const record = toolRecord(answer.toolCalls, () => null);
+    expect(record).not.toContain("Analysis 0");
+    expect(record).not.toContain(": unavailable");
+    expect(record).toContain("Analysis 1");
+    expect(record).toContain("Analysis 6");
+    expect(toolRecord(waitingCalls, () => null)).toBe("");
+  });
+
+  // protects=a busy wait that ran out before this call's code was sent tells the AI Python was busy with other analyses, consumes no Analysis number, and leaves no record line (#4213); fails_when=busy waits count toward the 6-analysis limit, emit a record line, or say the code timed out
+  test("busy analysis waits say Python was busy, take no Analysis number, and write no record line", async () => {
+    let attempts = 0;
+    const model = analysingModel({
+      query: "revenue",
+      runs: [salesRun(), salesRun()],
+      answer: "Revenue came to [=1].",
+    });
+    const { core, runtime } = await setUp(model, () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return {
+          end: {
+            kind: "unavailable",
+            reason: "busy",
+            detail: "Python was busy with other analyses.",
+          },
+        };
+      }
+      return totalOf();
+    });
+
+    const { answer } = await askAndRead(core, "What was the total revenue?");
+
+    expect(runtime.jobs).toHaveLength(2);
+    expect(answer.analyses).toHaveLength(1);
+    expect(answer.analyses[0]?.number).toBe(1);
+    const results = told(model, "run_analysis");
+    expect(results[0]).toContain("Python was busy with other analyses");
+    expect(results[0]).not.toContain("ran longer than");
+    expect(results[0]).not.toContain("Analysis 1");
+    expect(results[1]).toContain("Analysis 1:");
+    const busyCalls = answer.toolCalls.filter(
+      (call) =>
+        call.source === "analysis" &&
+        call.analysis?.end === "unavailable" &&
+        call.analysis.reason === "busy",
+    );
+    expect(busyCalls).toHaveLength(1);
+    expect(busyCalls[0]?.analysis?.number).toBeUndefined();
+    const record = toolRecord(answer.toolCalls, () => null);
+    expect(record).not.toContain("Analysis 0");
+    expect(record).not.toContain(": unavailable");
+    expect(record).toContain("Analysis 1");
+    expect(toolRecord(busyCalls, () => null)).toBe("");
   });
 
   test("a sheet longer than an Analysis reads is read only in part, and the model is told to say so", async () => {

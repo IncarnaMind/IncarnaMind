@@ -62,7 +62,7 @@ import type { CheckRow } from "../../shared/noteHealth";
 import { summarizeNoteRead } from "../../shared/noteRead";
 import { noteWriterOf, recordNoteWriter } from "../../shared/noteWriter";
 import { plainText } from "../../shared/plainText";
-import { diffStateVectors } from "../../shared/proposalRollback";
+import { recordStaging } from "../../shared/proposalRollback";
 import {
   addsOnly,
   aiUseOfAccepted,
@@ -222,11 +222,13 @@ import {
   unverifiedReplyCitation,
 } from "./citedPlaces";
 import { conversationFilesAccessFields } from "./conversationFilesPrompt";
+import { allDocumentsOfGrant } from "./conversationFilesSession";
 import {
   createDeckEditTools,
   type ProposeDeckChangesInput,
   type ReadDeckToolInput,
 } from "./deckEdits";
+import { createDraftAnchorResolver } from "./draftAnchor";
 import { fitCheckTaskPassages } from "./fitWorkbookPassages";
 import { type AgentHandedFile, createHandedFileTool, type HandedFileToolDeps } from "./handedFiles";
 import {
@@ -252,9 +254,14 @@ import {
   resolveChangeEnd,
   resolveReadBoundary,
   safeInlineBreak,
-  TOP_ENDED_AT,
   type ToldVersionsState,
 } from "./namedNotePlaces";
+import {
+  buildCheckReportUsage,
+  createNewerVersionCheckStopper,
+  newerVersionStopReport,
+  stoppedCheckMindId,
+} from "./newerVersionCheck";
 import { defaultNoteSearchScope, summarizeFolderParts } from "./noteSearchScope";
 import {
   type AskedChange,
@@ -272,7 +279,7 @@ import {
   noteWriteProblem,
   refusedChangeProblem,
 } from "./noteWriteRefusal";
-import { resolveBuiltOnTold } from "./noteWriteVersion";
+import { inspectNoteVersion, resolveBuiltOnTold } from "./noteWriteVersion";
 import {
   type JudgingRules,
   OWN_VERDICTS,
@@ -396,6 +403,7 @@ import {
   type ReportCiteOutcome,
 } from "./reportCiteOutcome";
 import { createReportFileQuoteResolver, parseReportFileQuote } from "./reportFileQuote";
+import { refreshQuotedLiveTranscripts } from "./reportFileQuoteLive";
 import type {
   AgentRequests,
   KeptRequest,
@@ -406,6 +414,7 @@ import type {
 import {
   DEFAULT_RESULT_BOUND,
   ensureResultFits,
+  fitInWindows,
   fitWhile as fitWhileBound,
   type JsonSize,
   joinedFits,
@@ -464,12 +473,6 @@ import {
   type WorkFor,
   workedFrom,
 } from "./workings";
-
-const assertEditableBlocks = (blocks: Y.XmlFragment) => {
-  if (blocks.doc && contentVersionOf(blocks.doc) > CONTENT_SCHEMA_VERSION) {
-    throw new MindReadOnlyError({ key: "error.mind.newerVersionEdit" });
-  }
-};
 
 // ---------------------------------------------------------------------------
 // The interface
@@ -1398,12 +1401,17 @@ export interface AgentAccess extends AgentPreloadAccess {
   noteFolderParts(mindId: string): AgentNoteFolderParts | null;
   folderParts(folderId: string): AgentNoteFolderParts | null;
   /**
+   * The line search and list_minds add when the built-in examples are lent only inside the example
+   * Note and this pairing reaches no Documents of its own (#3918); else null.
+   */
+  examplesNotShared(): string | null;
+  /**
    * Resolves a streamed `propose_changes` call's target Note mode and paragraph anchors (#4046);
    * returns null when the pairing cannot write to `mindId`.
    */
   draftTarget(
     mindId: string,
-    front: Pick<ConversationRun["front"], "mindId" | "selection">,
+    front: Pick<ConversationRun["front"], "mindId" | "selection" | "reviseProposal">,
     version?: string,
   ): DraftTargetResolver | null;
   search(input: AgentSearchInput, signal?: AbortSignal): Promise<AgentSearchResult>;
@@ -1996,6 +2004,7 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi> {
     sessionReadIds?: readonly string[] | null,
     narrow?: SingleSentenceCheckScope,
     reportedModel?: string | null,
+    allDocuments?: boolean,
   ): Judged<LandedCheck>;
   /** Finalizes any sentences still awaiting repair from unretainable evidence when a check ends (#3961). */
   finalizeUnkept?(mindId: string, share?: CheckShare, runKey?: string): number;
@@ -2169,6 +2178,8 @@ export interface CheckRuns {
   direct: Map<string, DirectCheck>;
   /** How many of those checks began or gave a task, so which came first is known. */
   order: { last: number };
+  /** Pairing/Note keys whose asked Check stopped on a newer-version Note (#4392). */
+  newerVersionStops?: Set<string>;
 }
 
 /** An AI's check of a Note asked for in chat, whichever of its connections it goes on in. */
@@ -2216,6 +2227,7 @@ export const createCheckRuns = (): CheckRuns => ({
   started: new Map(),
   direct: new Map(),
   order: { last: 0 },
+  newerVersionStops: new Set(),
 });
 
 // ---------------------------------------------------------------------------
@@ -2996,7 +3008,7 @@ export const pairingReaches = (
   filedReach(deps, pairing, mind, reached) || deps.lent?.(pairing).mindIds.has(mind.id) === true;
 
 /** Whether the pairing reaches this Mind by where the User filed it and what they shared, lent or not. */
-const filedReach = (
+export const filedReach = (
   deps: ReachDeps,
   pairing: AdmittedPairing,
   mind: Mind,
@@ -3882,13 +3894,21 @@ export function createAgentAccess(
       const summaryField = failedName ? { summary: clip(failedName, SUMMARY_CHARS) } : {};
       if (error instanceof MindReadOnlyError) {
         const refused = new AgentRefusedError("failed", readOnlyMessage(error));
-        record("failed", {
-          problem: "failed",
-          ...(NEWER_VERSION_WRITE_TOOLS.has(tool) && {
-            writeProblem: "newer-version",
-          }),
-          ...summaryField,
-        });
+        const stopMindId = stoppedCheckMindId(tool, effects);
+        if (stopMindId !== null) stopNewerVersionCheck(pairingId, stopMindId, { withRules: true });
+        record(
+          "failed",
+          {
+            problem: "failed",
+            ...(NEWER_VERSION_WRITE_TOOLS.has(tool) && {
+              writeProblem: "newer-version",
+            }),
+            ...summaryField,
+          },
+          undefined,
+          undefined,
+          stopMindId !== null ? newerVersionStopReport(stopMindId) : undefined,
+        );
         throw refused;
       }
       if (error instanceof AgentRefusedError) {
@@ -6400,7 +6420,7 @@ export function createAgentAccess(
     mind: Mind,
   ): { text: string | null; ids: string[] } => {
     const scopedIds =
-      mind.folderId !== null && !narrowCheck.narrowOf(grant)?.allDocuments
+      mind.folderId !== null && !allDocumentsOfGrant(grant)
         ? scopeOf(pairing, [mind.folderId])
         : scopeOf(pairing, undefined);
     const partials = partialFor(scopedIds.length > 0 ? scopedIds : scopeOf(pairing, undefined));
@@ -6655,6 +6675,7 @@ export function createAgentAccess(
    * shown a cleared result, its own report of more sentences than the page holds and nothing after
    * it, told the User it had made up its earlier results (#3948).
    */
+  const holdsSaid = new WeakMap<object, { language: Language; text: string }>();
   const checkFacts = (
     held: readonly { task: string; numbers: readonly number[] }[],
     page: { task: string; numbers: readonly number[]; total: number; left?: number } | null,
@@ -6662,7 +6683,15 @@ export function createAgentAccess(
     const language = deps.language();
     const count = held.reduce((sum, each) => sum + each.numbers.length, 0);
     const separator = language === "zh-CN" ? "；" : "; ";
+    // A page is sized at many lengths, each saying the same results held (#1741).
     const holds = (): string => {
+      const kept = holdsSaid.get(held);
+      if (kept?.language === language) return kept.text;
+      const text = holdsOf();
+      holdsSaid.set(held, { language, text });
+      return text;
+    };
+    const holdsOf = (): string => {
       const sentences = held
         .map(({ task, numbers }) =>
           t("agents.check.holdsOfTask", { numbers: numberRuns(numbers), task }),
@@ -6986,10 +7015,12 @@ export function createAgentAccess(
           : undefined;
 
     const narrow = narrowCheck.narrowOf(grant);
+    const allDocuments = allDocumentsOfGrant(grant);
     const sharedTask = {
       share,
       ...(party !== undefined && { party }),
       ...(narrow && { narrow }),
+      ...(allDocuments && { allDocuments: true }),
     };
     if (conversation) {
       const { scopeMindId, runKey, handed, afterAlone, redo, numbering } = conversation;
@@ -7890,11 +7921,15 @@ export function createAgentAccess(
           );
         };
         const isWorkbookDirect = hasWorkbookCells(eligible);
-        const fitting = (how: string, wrap: (page: AgentCheckTask) => object): number => {
+        const fitting = (how: string, wrap: (page: AgentCheckTask) => object): number =>
+          fitInWindows(eligible.length, fittingIn(how, wrap));
+        const fittingIn = (
+          how: string,
+          wrap: (page: AgentCheckTask) => object,
+        ): ((window: number) => number) => {
           if (!sheets || sheets.length === 0) {
-            return fitWhile(eligible.length, (count) =>
-              wrap(pageOf(count, undefined, undefined, [], how)),
-            ).count;
+            return (window) =>
+              fitWhile(window, (count) => wrap(pageOf(count, undefined, undefined, [], how))).count;
           }
           const sheetNotes = omittedSheetLines(
             sheetFraming && sheetFraming.length > 0
@@ -7904,19 +7939,19 @@ export function createAgentAccess(
           const paged = (count: number) =>
             wrap(pageOf(count, [], Number.MAX_SAFE_INTEGER, sheetNotes, how));
           const beside = sentencesBesideSheets(paged(0), sheets);
-          return fitWorkbookDirectSheetCount({
-            isWorkbookDirect,
-            besideWhole: beside.whole,
-            eligibleCount: eligible.length,
-            fitWithSheets: () =>
-              fitWhile(eligible.length, (each) =>
-                wrap(pageOf(each, sheets, undefined, sheetNotes, how)),
-              ).count,
-            fitBeside: () => fitWhileBound(eligible.length, paged, beside.within).count,
-            fitsWholeAt: (each) =>
-              resultFitsBound(wrap(pageOf(each, sheets, undefined, sheetNotes, how)), bound),
-            fitPagedFallback: () => fitWhile(eligible.length, paged).count,
-          });
+          return (window) =>
+            fitWorkbookDirectSheetCount({
+              isWorkbookDirect,
+              besideWhole: beside.whole,
+              eligibleCount: eligible.length,
+              fitWithSheets: () =>
+                fitWhile(window, (each) => wrap(pageOf(each, sheets, undefined, sheetNotes, how)))
+                  .count,
+              fitBeside: () => fitWhileBound(window, paged, beside.within).count,
+              fitsWholeAt: (each) =>
+                resultFitsBound(wrap(pageOf(each, sheets, undefined, sheetNotes, how)), bound),
+              fitPagedFallback: () => fitWhile(window, paged).count,
+            });
         };
         const rawShownCount = fitting(rules.how, handedOn);
         const shownCount =
@@ -8246,6 +8281,7 @@ export function createAgentAccess(
     token: string,
     recheck: (kept: AgentCitation) => CitationRecheck = recheckKept,
   ): CitationAdvice => {
+    if (conversationFiles) return { text: t("agents.propose.citationUnknownFilesPath") };
     const near = uniqueNearCitation(pairing, inScope, live, token, recheck);
     return near
       ? { text: formatNearCitationAdvice(near, t), documentId: near.documentId }
@@ -8270,6 +8306,7 @@ export function createAgentAccess(
     ref: SentenceRef,
     recheck: (kept: AgentCitation) => CitationRecheck = recheckKept,
   ): CitationAdvice => {
+    if (conversationFiles) return { text: t("agents.propose.citationUnknownFilesPath") };
     if (ref.passageNumber !== undefined && ref.check !== undefined) {
       const inspected = passageCites.inspectNumber(pairing.id, ref.passageNumber, (id, place) =>
         passageSnapshot(pairing, inScope, id, place),
@@ -8364,6 +8401,7 @@ export function createAgentAccess(
     raw: string,
     recheck: (kept: AgentCitation) => CitationRecheck = recheckKept,
   ): CitationAdvice => {
+    if (conversationFiles) return { text: t("agents.propose.citationUnknownFilesPath") };
     const inner = extractNearMalformedInner(raw);
     if (inner !== null) {
       const near = uniqueNearCitation(pairing, inScope, live, inner, recheck);
@@ -8410,12 +8448,22 @@ export function createAgentAccess(
             location: null,
             quote: null,
             changed: false,
-            text: t("agents.propose.citationUnknownToken"),
+            text: t(
+              conversationFiles
+                ? "agents.propose.citationUnknownFilesPath"
+                : "agents.propose.citationUnknownToken",
+            ),
           },
         };
       }
       const advice = kept
-        ? { text: t("agents.propose.citationUnknownToken") }
+        ? {
+            text: t(
+              conversationFiles
+                ? "agents.propose.citationUnknownFilesPath"
+                : "agents.propose.citationUnknownToken",
+            ),
+          }
         : unknownTokenAdvice(pairing, inScope, live, token, recheck);
       return {
         cited: null,
@@ -8646,8 +8694,8 @@ export function createAgentAccess(
     pairing: AdmittedPairing,
     inScope: ReadonlySet<string>,
     previewCache?: Map<string, Citation | null>,
-  ): InlineScanOptions =>
-    buildCodeSpanScanOptions({
+  ): InlineScanOptions => ({
+    ...buildCodeSpanScanOptions({
       pairingId: pairing.id,
       inScope,
       previewCache,
@@ -8658,7 +8706,9 @@ export function createAgentAccess(
       findPassageInScope: (ref) => findPassageInScope(pairing, inScope, ref),
       isNotCitedPlace,
       notCited: deps.notCited,
-    });
+    }),
+    ...(conversationFiles && { catchAnyShortToken: true }),
+  });
 
   /**
    * Synchronously confirms sentence handles (`[cite:<handle>.<n>]`, lists, ranges), inline Passage
@@ -8779,7 +8829,11 @@ export function createAgentAccess(
         location: null,
         quote: null,
         changed: false,
-        text: t("agents.propose.citationUnknownHandle"),
+        text: t(
+          conversationFiles
+            ? "agents.propose.citationUnknownFilesPath"
+            : "agents.propose.citationUnknownHandle",
+        ),
       });
       return null;
     };
@@ -8818,7 +8872,11 @@ export function createAgentAccess(
             location: null,
             quote: null,
             changed: false,
-            text: t("agents.propose.citationUnknownHandle"),
+            text: t(
+              conversationFiles
+                ? "agents.propose.citationUnknownFilesPath"
+                : "agents.propose.citationUnknownHandle",
+            ),
           };
           extraReportSources.set(report, { pendingAdvice: { kind: "handle", ref } });
           failedReports.push(report);
@@ -8883,7 +8941,11 @@ export function createAgentAccess(
             location: null,
             quote: null,
             changed: false,
-            text: t("agents.propose.citationMalformed"),
+            text: t(
+              conversationFiles
+                ? "agents.propose.citationUnknownFilesPath"
+                : "agents.propose.citationMalformed",
+            ),
           };
           extraReportSources.set(report, { pendingAdvice: { kind: "malformed", raw: tag.raw } });
           failedReports.push(report);
@@ -9205,6 +9267,7 @@ export function createAgentAccess(
     }
     const mind = checkTargetInScope(pairing, text(mindId, "mindId", 200));
     if (!wrote(pairing, mind.id)) {
+      assertEditableMind(mind.id);
       throw new AgentRefusedError("invalid", t("agents.check.notYours"));
     }
     return mind;
@@ -9234,9 +9297,15 @@ export function createAgentAccess(
     if (grant?.kind === "conversation" && mindId === grant.front.mindId) {
       return mindInScope(pairing, grant.front.mindId);
     }
-    return typeof mindId === "string" && deps.askedChecks.holds(pairing.id, mindId)
-      ? checkTargetInScope(pairing, text(mindId, "mindId", 200))
-      : ownNote(pairing, mindId);
+    if (typeof mindId === "string") {
+      const asked = deps.askedChecks.holds(pairing.id, mindId);
+      if (asked || deps.checkRuns.newerVersionStops?.has(directKey(pairing.id, mindId))) {
+        const target = checkTargetInScope(pairing, text(mindId, "mindId", 200));
+        if (asked) return target;
+        assertEditableMind(target.id);
+      }
+    }
+    return ownNote(pairing, mindId);
   };
 
   const notJudged = (reason: NotJudgedReason, mind: Mind): AgentRefusedError => {
@@ -9283,6 +9352,15 @@ export function createAgentAccess(
    * report left it going.
    */
   const checkRuns = new Map<string, { scope: string; going: boolean }>();
+  const stopNewerVersionCheck = createNewerVersionCheckStopper({
+    checkRuns,
+    heldTasks,
+    directChecks: deps.checkRuns.direct,
+    askedChecks: deps.askedChecks,
+    rememberedStops: deps.checkRuns.newerVersionStops,
+    keyOf: directKey,
+    endRules: (mindId) => rulesTracker.commit({ mindId, ended: true }),
+  });
   /**
    * The run a `check_mind_yourself` call hands its part out in (#3961). A check the User asked for
    * is one run for as long as the ask holds; a check nobody asked for goes on in its run after a
@@ -9911,7 +9989,13 @@ export function createAgentAccess(
               const keptNow = deps.citations.find(livePairing.id, pending.token);
               advice =
                 pending.existed || keptNow !== null
-                  ? { text: t("agents.propose.citationUnknownToken") }
+                  ? {
+                      text: t(
+                        conversationFiles
+                          ? "agents.propose.citationUnknownFilesPath"
+                          : "agents.propose.citationUnknownToken",
+                      ),
+                    }
                   : unknownTokenAdvice(
                       livePairing,
                       liveScope,
@@ -11503,6 +11587,17 @@ export function createAgentAccess(
       return mind ? this.folderParts(mind.folderId ?? NOT_IN_A_FOLDER_ID) : null;
     },
 
+    examplesNotShared() {
+      try {
+        return hasUnlentExamples(deps, deps.admit(pairingId))
+          ? t("agents.read.examplesNotShared")
+          : null;
+      } catch (error) {
+        if (error instanceof AgentRefusedError) return null;
+        throw error;
+      }
+    },
+
     draftTarget(mindId, front, version) {
       let pairing: AdmittedPairing;
       let mind: Mind;
@@ -11515,41 +11610,45 @@ export function createAgentAccess(
         throw error;
       }
       const own = wrote(pairing, mind.id);
+      const reviseTarget = front.mindId === mind.id ? (front.reviseProposal ?? null) : null;
       const frontForNote = !own && front.mindId === mind.id ? front : null;
       const inScope = new Set(scopeOf(pairing, undefined));
-      const { note, emptyNote } = deps.mindBlocks(mind.id, (blocks) => ({
-        note: namedNote(blocks, namedWords(pairing, inScope, []), namingOf(own)),
-        emptyNote: isEmptyNoteForFirstWrite(blocks),
-      }));
+      const reaches = reachesIn(inScope, deps.liveDocuments());
+      const key = versionKey(pairing, mind.id);
+      const cleanVersion = typeof version === "string" ? version.trim() : "";
+      const inspected = deps.mindBlocks(mind.id, (blocks) => {
+        if (blocks.doc && contentVersionOf(blocks.doc) > CONTENT_SCHEMA_VERSION) return null;
+        const forUser = (ref: { request: string }) => !ownPending.has(ref.request);
+        const note = namedNote(
+          blocks,
+          namedWords(pairing, inScope, []),
+          namingOf(own, mind.id, reviseTarget),
+        );
+        if (note.paragraphs.length === 0 && waitingChanges(blocks, forUser) > 0) return null;
+        const versionState = inspectNoteVersion({
+          blocks,
+          note,
+          version: cleanVersion,
+          versions: deps.versions,
+          key,
+          pairingId: pairing.id,
+          reaches,
+        });
+        if (!versionState.ok) return null;
+        return { note, emptyNote: isEmptyNoteForFirstWrite(blocks), versionState };
+      });
+      if (!inspected) return null;
+      const { note, emptyNote, versionState } = inspected;
       const indexByBlockId = new Map<string, number>();
-      const currentBlockIds = new Set<string>();
-      const currentByNumber = new Map<number, string>();
       for (let i = 0; i < note.paragraphs.length; i += 1) {
         const p = note.paragraphs[i];
-        if (!p) continue;
-        indexByBlockId.set(p.blockId, i);
-        currentBlockIds.add(p.blockId);
-        const n = Number(p.name.slice(1));
-        if (Number.isInteger(n)) currentByNumber.set(n, p.blockId);
+        if (p) indexByBlockId.set(p.blockId, i);
       }
-      const key = versionKey(pairing, mind.id);
-      const toldState = version ? deps.versions.get(key) : undefined;
-      const toldVersion =
-        version && toldState
-          ? toldState.told.find((entry) => entry.version === version)
-          : undefined;
-      const blockIdFor = (n: number): string | null => {
-        if (toldVersion) {
-          const mapped = toldVersion.blocks.get(n);
-          if (mapped !== undefined) return currentBlockIds.has(mapped) ? mapped : null;
-          return null;
-        }
-        return currentByNumber.get(n) ?? null;
-      };
       return {
         emptyNote,
         hasSelection: front.selection !== null,
         modeFor(parts) {
+          if (reviseTarget !== null) return "waiting";
           if (own) return "apply";
           if (frontForNote === null) return "waiting";
           if (frontForNote.selection === null) return "apply";
@@ -11575,33 +11674,7 @@ export function createAgentAccess(
           }
           return askedChangeApplies(frontForNote, placed, note) ? "apply" : "waiting";
         },
-        resolveAnchor(paragraph, previous) {
-          const read = PARAGRAPH_NAME.exec(paragraph.trim());
-          if (!read) return null;
-          if (read[3] === "end") return { kind: "end" };
-          const n = read[1] === undefined ? null : Number(read[1]);
-          const plus = read[2] === "+";
-          if (n === null) {
-            if (previous) {
-              return previous.kind === "replace"
-                ? { kind: "after", blockId: previous.blockId }
-                : previous;
-            }
-            const endedAt = toldVersion?.endedAt;
-            if (endedAt === TOP_ENDED_AT) return { kind: "top" };
-            if (typeof endedAt === "string" && currentBlockIds.has(endedAt)) {
-              return { kind: "after", blockId: endedAt };
-            }
-            return { kind: "end" };
-          }
-          if (n === 0 && plus) {
-            const titleId = currentByNumber.get(0);
-            return titleId ? { kind: "after", blockId: titleId } : { kind: "top" };
-          }
-          const blockId = blockIdFor(n);
-          if (!blockId) return null;
-          return plus ? { kind: "after", blockId } : { kind: "replace", blockId };
-        },
+        resolveAnchor: createDraftAnchorResolver(versionState, emptyNote),
       };
     },
 
@@ -11830,7 +11903,13 @@ export function createAgentAccess(
           const kept = deps.citations.find(pairing.id, token);
           if (!kept || !usable(inScope, kept.documentId)) {
             const advice = kept
-              ? { text: t("agents.propose.citationUnknownToken") }
+              ? {
+                  text: t(
+                    conversationFiles
+                      ? "agents.propose.citationUnknownFilesPath"
+                      : "agents.propose.citationUnknownToken",
+                  ),
+                }
               : unknownTokenAdvice(pairing, inScope, live, token, recheckKept);
             if (advice.documentId !== undefined) checkedDocs.push(advice.documentId);
             citations.push({
@@ -13221,6 +13300,7 @@ export function createAgentAccess(
           throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
         }
         const mind = mindInScope(admitted, text(input?.mindId, "mindId", 200));
+        assertEditableMind(mind.id);
         const rawVersion = input?.version;
         if (rawVersion !== undefined && typeof rawVersion !== "string") {
           throw invalidNoteWrite(t, "reread", "agents.propose.version");
@@ -13340,8 +13420,8 @@ export function createAgentAccess(
           );
         };
         const reaches = reachesIn(inScope, deps.liveDocuments());
+        assertEditableMind(mind.id);
         const assertVersionAndPlace = (blocks: Y.XmlFragment) => {
-          assertEditableBlocks(blocks);
           const note = namedNote(blocks, namedWords(pairing, inScope, []), naming);
           const {
             changes,
@@ -13392,6 +13472,7 @@ export function createAgentAccess(
           visuals,
           newId: deps.newId,
           updateCitation: madeFor?.purpose,
+          cannotCite: conversationFiles,
         };
         // Check >50% User-text rewrite before committing a Checkpoint or Undo step (#3839).
         let held = false;
@@ -13469,8 +13550,7 @@ export function createAgentAccess(
           const requestOwn = hears?.own ?? ownPending;
           const before = countedBy(blocks, requestOwn);
           const isStage = mode === "editor-stage";
-          const beforeStageVector =
-            isStage && blocks.doc ? Y.decodeStateVector(Y.encodeStateVector(blocks.doc)) : null;
+          const staging = isStage ? recordStaging(blocks.doc) : null;
           const proposed = proposeNamed(blocks, note, placed, {
             ...proposeBase,
             made: revise.outsideAgentMade(
@@ -13491,13 +13571,7 @@ export function createAgentAccess(
           });
           const kinds = changeKinds(blocks, mine);
           const isAccept = mode === "core-accept";
-          const stagedRanges =
-            beforeStageVector && blocks.doc
-              ? diffStateVectors(
-                  beforeStageVector,
-                  Y.decodeStateVector(Y.encodeStateVector(blocks.doc)),
-                )
-              : null;
+          const stagedRanges = staging?.();
           const summary = isAccept || isStage ? summarizeProposalChanges(blocks, mine) : null;
           const resolved = isAccept
             ? revise.acceptCoreProposals(blocks, mine, request, pairing.name, deps.now(), summary)
@@ -13621,13 +13695,7 @@ export function createAgentAccess(
                 firstBlockId: null,
               };
               const rollbackStaged = (blocks: Y.XmlFragment) =>
-                resolveProposals(
-                  blocks,
-                  mine,
-                  "reject",
-                  undefined,
-                  staged.stagedRanges ?? undefined,
-                );
+                resolveProposals(blocks, mine, "reject", undefined, staged.stagedRanges);
               let editorOutcome: Awaited<ReturnType<OpenNoteEditor["acceptInEditor"]>>;
               try {
                 const acceptPromise = deps.openNoteEditor.acceptInEditor(
@@ -13887,6 +13955,7 @@ export function createAgentAccess(
           nextToCheck,
           unreadDocuments,
           hasNeedsLookCitation: citations.some(needsLook),
+          omitUncited: conversationFiles,
           written,
           maxUncited: MAX_UNCITED,
           clipFn: clip,
@@ -13942,6 +14011,7 @@ export function createAgentAccess(
           throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
         }
         const mind = mindInScope(admitted, text(input?.mindId, "mindId", 200));
+        assertEditableMind(mind.id);
         const rawVersion = input?.version;
         if (rawVersion !== undefined && typeof rawVersion !== "string") {
           throw invalidNoteWrite(t, "reread", "agents.propose.version");
@@ -13976,7 +14046,6 @@ export function createAgentAccess(
         const reaches = reachesIn(inScope, deps.liveDocuments());
         const forUser = (ref: { request: string }) => !ownPending.has(ref.request);
         const validated = deps.mindBlocks(mind.id, (blocks) => {
-          assertEditableBlocks(blocks);
           const note = namedNote(blocks, namedWords(admitted, inScope, []), naming);
           const target = advanceReplyWritingTarget({
             blocks,
@@ -14120,10 +14189,9 @@ export function createAgentAccess(
         } catch (error) {
           reportHookError("checkTask", mind.id, pairing, error);
         }
-        const { listed: uncited, more: uncitedMore } = uncitedIn(
-          [proseOf(written)],
-          (token) => tokens.get(token)?.cited?.citable === true,
-        );
+        const { listed: uncited, more: uncitedMore } = conversationFiles
+          ? { listed: [] as string[], more: 0 }
+          : uncitedIn([proseOf(written)], (token) => tokens.get(token)?.cited?.citable === true);
         const uncitedLeft =
           uncitedMore > 0
             ? t(
@@ -14234,10 +14302,12 @@ export function createAgentAccess(
 
     checkThisNote(requestSignal) {
       const front = grant?.kind === "conversation" ? grant.front : null;
+      const known = front ? deps.minds().find((mind) => mind.id === front.mindId) : undefined;
+      const name = known ? mindName(known) : "";
       const effects: Effect[] = front
         ? [{ action: "read", scope: { kind: "mind", mindId: front.mindId } }]
         : [];
-      return call<AgentThisNoteCheck>("check_this_note", "", effects, async (pairing, hears) => {
+      return call<AgentThisNoteCheck>("check_this_note", name, effects, async (pairing, hears) => {
         notStopped(hears);
         if (!front || !hears?.checkThisNote)
           throw new AgentRefusedError("invalid", t("agents.check.conversationOnly"));
@@ -14334,7 +14404,7 @@ export function createAgentAccess(
               mind.id,
               checkReach(pairing),
               libraryVersionOf(pairing, scopeMindId),
-              narrowCheck.narrowOf(grant)?.allDocuments,
+              allDocumentsOfGrant(grant),
             );
             // Models have taken sheetsFrom for paging an ordinary Note's sentences (#3948).
             if (sheetsNow?.ok && sheetsNow.value.sheets.length === 0) {
@@ -14532,7 +14602,7 @@ export function createAgentAccess(
             let sent: JudgingRules | undefined;
             const { howOf, givenHow } = checkRulesCallbacks(rulesTracker, {
               mindId: mind.id,
-              folderId: narrowCheck.narrowOf(grant)?.allDocuments ? null : mind.folderId,
+              folderId: allDocumentsOfGrant(grant) ? null : mind.folderId,
               offerFolderId: mind.folderId,
               notRead: checkNotRead !== null,
               way: afterAlone ? "afterAlone" : "call",
@@ -14802,6 +14872,16 @@ export function createAgentAccess(
               t("agents.check.rulesOnlyTask", { task, call: rulesOnly }),
             );
           }
+          const liveRefreshed =
+            grant?.kind === "conversation" && grant.lookupFile
+              ? await refreshQuotedLiveTranscripts(
+                  input.results,
+                  conversationFiles,
+                  grant.lookupFile,
+                  deps.refreshLiveTranscripts,
+                )
+              : undefined;
+          if (liveRefreshed && liveRefreshed.size > 0) stillReaching(liveRefreshed);
           const reach = reachOf(pairing);
           const inScope = reach.documentIds;
           const liveDocs = deps.liveDocuments();
@@ -14826,6 +14906,7 @@ export function createAgentAccess(
                       deps.citing.citeUnit?.(passageId, quote, page, at) ?? null,
                   }),
                   outcomes: resolvedCites,
+                  ...(liveRefreshed && { liveRefreshed }),
                 })
               : null;
           const resolveReportCite = (given: ReportCiteInput): ReportCiteOutcome => {
@@ -14976,7 +15057,7 @@ export function createAgentAccess(
               mind.id,
               checkReach(pairing),
               libraryVersionOf(pairing, scopeMindId),
-              narrowCheck.narrowOf(grant)?.allDocuments,
+              allDocumentsOfGrant(grant),
             );
             if (!live.ok) throw notJudged(live.reason, mind);
             if (live.value.sheets.length > 0) throw notJudged("changed", mind);
@@ -15098,6 +15179,7 @@ export function createAgentAccess(
                   reportedReadIds,
                   narrowCheck.narrowOf(grant),
                   grant?.reportedModel?.() ?? null,
+                  allDocumentsOfGrant(grant),
                 );
           // A report on sentences that changed since is refused, and the ask stands, as the refusal
           // tells the agent to take them again: the User may go on writing while their AI checks.
@@ -15512,9 +15594,16 @@ export function createAgentAccess(
           // Marks already landed: a search failure while drawing the next batch must never turn
           // this report into a refusal or count toward the repeat rule (#3961).
           let more: Awaited<ReturnType<typeof drawShared>> | null = null;
-          let drawError: string | null = null;
-          let drawReadOnly = false;
-          if (share && task === heldTasks.get(mind.id) && (!isConversation || !asksFirst)) {
+          let drawError: string | null = landed.value.settingsReadOnly
+            ? t("error.mind.newerVersionEdit")
+            : null;
+          let drawReadOnly = landed.value.settingsReadOnly === true;
+          if (
+            !drawReadOnly &&
+            share &&
+            task === heldTasks.get(mind.id) &&
+            (!isConversation || !asksFirst)
+          ) {
             if (isConversation && (again || changedCites.length > 0 || unknownCites.length > 0)) {
               const shareEntry = share.tasks.get(task);
               const shareByNumber = shareEntry
@@ -15536,7 +15625,7 @@ export function createAgentAccess(
             }
             const { howOf, givenHow } = checkRulesCallbacks(rulesTracker, {
               mindId: mind.id,
-              folderId: narrowCheck.narrowOf(grant)?.allDocuments ? null : mind.folderId,
+              folderId: allDocumentsOfGrant(grant) ? null : mind.folderId,
               notRead: checkNotRead !== null,
               way: "handed",
               isConversation,
@@ -15586,7 +15675,14 @@ export function createAgentAccess(
             }
           }
           let page: DirectPage<AgentReported> | null = null;
-          if (!share && !isConversation && !asksFirst && morePending && !againUntracked) {
+          if (
+            !drawReadOnly &&
+            !share &&
+            !isConversation &&
+            !asksFirst &&
+            morePending &&
+            !againUntracked
+          ) {
             const redo = again
               ? redoOf(byNumber, unreported, unconfirmed, workings, {
                   changed: changedOf(changedCites),
@@ -15653,14 +15749,18 @@ export function createAgentAccess(
           const ended = share
             ? !shareHasMore
             : !againUntracked && (!morePending || page?.kind === "none");
-          const checkEnds = isConversation
-            ? !asksFirst && ended
-            : !again && changed.length === 0 && explainIn === null && ended;
+          const checkEnds =
+            !drawReadOnly &&
+            (isConversation
+              ? !asksFirst && ended
+              : !again && changed.length === 0 && explainIn === null && ended);
           const checkStopsReadOnly = drawReadOnly;
           let finalizedUnkept = 0;
-          if (checkEnds || checkStopsReadOnly) {
+          if (checkStopsReadOnly) {
+            stopNewerVersionCheck(pairing.id, mind.id, { directCheck: held });
+          } else if (checkEnds) {
             const unkept =
-              checkStopsReadOnly || grant?.kind === "check"
+              grant?.kind === "check"
                 ? 0
                 : (deps.finalizeUnkept?.(mind.id, share, reportRunKey) ?? 0);
             finalizedUnkept = unkept;
@@ -15765,16 +15865,16 @@ export function createAgentAccess(
               ]),
             ],
             ...(reportDisclosed.length > 0 && { disclosedDocumentIds: reportDisclosed }),
-            checkReport: {
+            checkReport: buildCheckReportUsage({
               mindId: mind.id,
               verdicts: [
                 ...(landed.value.verdicts ?? []),
                 ...(more?.ok ? (more.value.tooLongVerdicts ?? []) : []),
               ],
               finished: grant?.kind !== "check" && checkEnds,
-              ...(grant?.kind !== "check" && checkStopsReadOnly && { stopped: true as const }),
+              stoppedReadOnly: checkStopsReadOnly,
               unkept: finalizedUnkept,
-            },
+            }),
             usageMeta: { mindId: mind.id, askedCheckHolds },
           };
         },

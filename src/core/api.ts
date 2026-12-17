@@ -8,7 +8,7 @@ import type {
   CustomAcpSetResult,
 } from "./agents/customAcpTypes";
 import type { NoteAnswer, NoteQuestion } from "./agents/noteAskOptions";
-import type { NoteStep } from "./agents/noteStep";
+import type { NoteActionLibrary, NoteStep } from "./agents/noteStep";
 import type { OwnAiCheckStart, OwnAiCheckStarted } from "./agents/ownAiCheckStarted";
 import type { OwnAiEnvProblem, OwnAiScopeProblem } from "./agents/ownAiProblems";
 import type { ClaimCheckFailure } from "./answers/checks/claimFailureTypes";
@@ -18,7 +18,7 @@ import type {
   FigureScheduleReason,
 } from "./chatModelNames";
 
-export type { FigureScheduleModel, FigureScheduleReason };
+export type { FigureScheduleModel, FigureScheduleReason, NoteActionLibrary };
 
 import type {
   DeckProposal,
@@ -156,11 +156,11 @@ import type {
   AnalysisTable,
   AnalysisTableCheck,
   AnalysisTableKey,
-  AnalysisUnavailableReason,
   AnalysisValue,
   AnalysisVersions,
 } from "../shared/analysis";
 import type { AnalysisTableColumn } from "../shared/analysisTables";
+import type { AnalysisUnavailableReason } from "../shared/analysisUnavailable";
 import type { CitationForm, CitationStyleId, StyleCatalogue } from "../shared/citationStyles";
 import type { DrawnPage } from "../shared/citedPage";
 import type { ClaimCheckShown } from "../shared/claimChecks";
@@ -885,7 +885,9 @@ export interface ProposalAttribute extends ProposalRef {
   /**
    * The Proposals of a top-level Block's change that was made from them, such as a chart drawn
    * again from its table's change (#3958). Accepting or rejecting it decides them too; rejecting
-   * one of them rejects it, and accepting the last of them that waits accepts it.
+   * one of them rejects it, and accepting the last of them that waits accepts it. Inside a Block,
+   * such as a stale Citation's removal following the rewrite of its sentence, they and it are one
+   * change, out of date together (#4392).
    */
   follows?: string[];
 }
@@ -1683,8 +1685,8 @@ export interface CommandProblem {
 
 /** What a `run_analysis` call's step says of its Analysis (#447): "Ran an analysis on Sales.xlsx". */
 export interface AnalysisCall {
-  /** Its number among the Answer's Analyses (`ConversationAnswer.analyses`). */
-  number: number;
+  /** Its number among the Answer's Analyses (`ConversationAnswer.analyses`); absent for a "still starting" wait. */
+  number?: number;
   title: string;
   /** The Documents its inputs read, by name, each once. */
   documents: string[];
@@ -11019,6 +11021,8 @@ export const aiUseKinds = [
   "answer",
   /** A Document search completed by the User's own AI for this Note (#4303). */
   "search-documents",
+  /** A Note conversation request that ran with the User's Documents laid out as files (#4392). */
+  "documents-readable",
   /** A web search completed by the User's own AI for this Note (#4303). */
   "search-web",
 ] as const;
@@ -13670,6 +13674,8 @@ export type OwnAiCheckProblem =
   | "missing"
   /** The program is on disk, but its version or status probe failed (#4260). */
   | "unreachable"
+  /** The Note was written by a newer IncarnaMind and cannot be marked (#4392). */
+  | "newer-version"
   | "failed";
 
 /** A check on the User's own AI ended: its marks landed, the User stopped it, or it failed. */
@@ -13770,45 +13776,22 @@ export interface NoteReviseProposal {
   ids: string[];
 }
 
-/**
- * App-composed Note conversation requests carried as structured data so the core builds the words
- * whole instead of measuring app-written framing against the User's typed-text limit (#822).
- */
-export type NoteComposedRequest =
-  | {
-      kind: "web-search";
-      sentence: string;
-      language: Language;
-    }
-  | {
-      kind: "update-citation";
-      sentence: string;
-      documentName: string;
-      newQuote: string | null;
-      language: Language;
-    }
-  | {
-      kind: "meeting-notes";
-      memo: boolean;
-      templateTitle?: string;
-      language: Language;
-    }
-  | {
-      kind: "card-followup";
-      change: string;
-      request: string;
-      language: Language;
-    }
-  | {
-      kind: "selection";
-      action: "explain" | "improve" | "shorten" | "translate";
-      language?: string;
-      interfaceLanguage: Language;
-    };
-
 import type { NoteRequestPurpose, UpdateCitationTarget } from "./agents/noteAskPurpose";
+import type {
+  NoteComposedRequest,
+  NoteQuoteCheck,
+  NoteTurnRequestPayload,
+  NoteTurnRestoreInput,
+} from "./agents/noteAskRestoreTypes";
 
-export type { NoteRequestPurpose, UpdateCitationTarget };
+export type {
+  NoteComposedRequest,
+  NoteQuoteCheck,
+  NoteRequestPurpose,
+  NoteTurnRequestPayload,
+  NoteTurnRestoreInput,
+  UpdateCitationTarget,
+};
 
 /** A request the User typed at the foot of a Note, for their own command-line AI (ADR-0034). */
 export interface NoteRequestInput {
@@ -13850,6 +13833,10 @@ export interface NoteRequestInput {
   composed?: NoteComposedRequest;
   /** Waiting proposal being revised from its Change Card (#3655). */
   reviseProposal?: NoteReviseProposal;
+  /** Quote-gating record kept after editing a held Fix or reading a damaged/legacy row (#822). */
+  quoteCheck?: NoteQuoteCheck;
+  /** Existing Not sent turn id being resent, so an unshared refusal updates that row in place (#822). */
+  replacingTurnId?: string;
 }
 
 /**
@@ -13897,7 +13884,15 @@ export type NoteTurnProblem =
   /** The Note was written by a newer version of IncarnaMind (#4392). */
   | "newer-version"
   /** A reply-stream writing could not be placed in the Note and was kept in the reply instead (#4392). */
-  | "writing-in-reply";
+  | "writing-in-reply"
+  /** A held or queued request grew past what its connected program takes in one request (#822). */
+  | "too-much-for-program"
+  /** A held or queued Fix all grew past what its connected program takes in one request (#822). */
+  | "fix-too-much-for-program"
+  /** A Document quoted by the request is no longer shared with this AI (#822). */
+  | "document-not-shared"
+  /** A saved quote can no longer be checked (#822). */
+  | "quote-unverifiable";
 
 /** Part of a Note's chosen Search scope that the asked AI cannot read when a turn starts (#4275). */
 export interface NoteScopeOutside {
@@ -14049,8 +14044,8 @@ export interface NoteTurn {
   /**
    * "held": sent while another request ran, and held by IncarnaMind until that reply ends: the User
    * may still send it at once, change it or discard it (#3765). "waiting": sent at once into the
-   * request running, and not yet taken by its AI. "unsent": it could never be sent (its run
-   * failed, IncarnaMind quit, the AI went), so it never reached the AI.
+   * request running (or still being prepared), and not yet taken by its AI. "unsent": it could
+   * never be sent (its run failed, IncarnaMind quit, the AI went), so it never reached the AI.
    */
   outcome: "working" | "landed" | "stopped" | "failed" | "held" | "waiting" | "unsent";
   problem: NoteTurnProblem | null;
@@ -14087,6 +14082,11 @@ export interface NoteTurn {
   workedMs?: number | null;
   /** True Document reading count and per-Document breakdown for this turn (#3977). */
   reading?: NoteTurnReading | null;
+  /**
+   * Its conversation reads the Library from files (#4392): the reply carries no Citation, yet one
+   * with words offers Check and Put it in the Note.
+   */
+  filesPath?: true;
   pairingId?: string;
   client?: AgentClientId;
   agent?: string;
@@ -14096,6 +14096,16 @@ export interface NoteTurn {
   versions?: { found: string; lowest: string };
   /** Explicit purpose recorded when the request was sent (#4267). */
   purpose?: NoteRequestPurpose;
+  /** Structured Fix request persisted so Not sent / interrupted turns resend through the fix path (#822). */
+  fix?: NoteFixRequest;
+  /** Structured composed request persisted so Not sent / interrupted turns resend whole (#822). */
+  composed?: NoteComposedRequest;
+  /** True when the turn originated from a Fix or citation-update action (#822). */
+  fixAsk?: true;
+  /** Waiting proposal being revised by a Change Card follow-up, carried across resends (#822). */
+  reviseProposal?: NoteReviseProposal;
+  /** Quote-gating record carried across resends when structured Fix/composed data is absent (#822). */
+  quoteCheck?: NoteQuoteCheck;
   seenAt?: string | null;
 }
 
@@ -14158,6 +14168,11 @@ export interface NoteUnseenTurn {
   request: string;
   quote: string;
   purpose?: NoteRequestPurpose;
+  fix?: NoteFixRequest;
+  composed?: NoteComposedRequest;
+  fixAsk?: true;
+  reviseProposal?: NoteReviseProposal;
+  quoteCheck?: NoteQuoteCheck;
   reply: string;
   newest?: string;
   problem: NoteTurnProblem | null;
@@ -14180,11 +14195,32 @@ export type RestoreDiscardedResult = "restored" | "already-restored" | "gone";
  * a tool of a server the User set up in it; a skill of the User's; any other tool, by name.
  */
 export interface NoteAction {
-  kind: "command" | "write" | "change" | "read" | "web" | "search" | "tool" | "skill" | "other";
+  kind:
+    | "command"
+    | "write"
+    | "change"
+    | "read"
+    | "find"
+    | "list"
+    | "web"
+    | "search"
+    | "tool"
+    | "skill"
+    | "other";
   /** Exactly what it would run, write, read, open or search, or the tool's or skill's name: whole. */
   value: string;
   /** For a file: it is in the conversation's own folder. */
   inFolder?: boolean;
+  /** For a file search or listing (`find` / `list`): resolved target path and query kept apart. */
+  path?: string;
+  query?: string;
+  /** For a Codex `find` / `list` step: the shell command shown when the step is opened. */
+  command?: string;
+  /**
+   * For a `find` or `list` step inside the conversation's mirrored Library files (#4392): the
+   * Library-facing name(s) shown on the closed row while `value` / `command` keep the raw details.
+   */
+  library?: NoteActionLibrary;
   /** For a web page, or a command that would reach a site: the site. */
   host?: string;
   /** For a command: the folder it runs in, where that isn't the conversation's own. */
@@ -14447,6 +14483,11 @@ export interface NoteModels {
   mode: string | null;
   /** Whether `mode` was chosen by the input rather than the User's own settings for the AI. */
   chosen: boolean;
+  /**
+   * True while `mode` is null only because no request has named the AI's own mode since IncarnaMind
+   * started, though one did before: the picker shows Your setting (#4392).
+   */
+  yours?: boolean;
   /** Modes offered in the conversation's mode picker (defaults to `NOTE_MODES`). */
   offeredModes?: readonly NoteMode[];
   /** Why the AI last refused a mode chosen by the input, by its own code; null for none. */
@@ -17333,7 +17374,7 @@ export interface CoreApi extends VersionsApi {
   restoreDiscardedInNote(
     conversationId: string,
     turnId: string,
-    request: string,
+    restore: NoteTurnRestoreInput | string,
   ): Promise<RestoreDiscardedResult>;
   /**
    * Sends a message held for the conversation at once (#3765): into the request running, whose AI

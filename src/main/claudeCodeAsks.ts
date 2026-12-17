@@ -10,6 +10,7 @@ import { resolve } from "node:path";
 import type { NoteAction, NoteAnswer, NoteKept, NoteRule, NoteSuggested } from "../core/api";
 import { object } from "./agentCommand";
 import { agentSteering, elsewhereOnWindows, leadsTo, type Places, placeOf } from "./ownPlaces";
+import { searchActionOf } from "./ownSearch";
 
 export type { Places } from "./ownPlaces";
 
@@ -143,14 +144,11 @@ export function actionOf(
     const path = text(input.file_path) || text(input.notebook_path);
     return path === "" ? null : { kind: "read", ...placeOf(path, places) };
   }
-  if (name === "Glob" || name === "Grep" || name === "LS") {
-    const path = text(input.path);
-    const pattern = text(input.pattern);
-    const where = path === "" ? { value: "", inFolder: true } : placeOf(path, places);
-    const value = [where.value, pattern]
-      .filter((part) => part !== "")
-      .join(where.value === "" ? "" : " ");
-    return value === "" ? null : { kind: "read", value, inFolder: where.inFolder };
+  if (name === "LS") {
+    return searchActionOf(text(input.path), "", places, undefined, "list");
+  }
+  if (CLAUDE_CODE_SEARCH_TOOLS.has(name)) {
+    return searchActionOf(text(input.path), text(input.pattern), places, undefined, "find");
   }
   if (name === "WebFetch") {
     const url = text(input.url);
@@ -183,6 +181,9 @@ export function actionOf(
 
 /** Claude Code's own tools that read nothing outside the conversation itself (#4050). */
 export const CLAUDE_CODE_CONVERSATION_ONLY_TOOLS: ReadonlySet<string> = new Set(["ToolSearch"]);
+
+/** Claude Code's file search and folder listing tools: never mapped to Document reads (#4392). */
+export const CLAUDE_CODE_SEARCH_TOOLS: ReadonlySet<string> = new Set(["Glob", "Grep", "LS"]);
 
 /** Whether a call is one of IncarnaMind's own Tools, which never ask. */
 export const oursIn = (server: string) => (name: unknown) =>
