@@ -16,9 +16,9 @@ const WRITE_NOTES: NoteRequestPurpose = { kind: "meeting-notes" };
 
 /** The User's own AI program, as the preflight finds it: installed, signed in, allowed. */
 function program() {
-  const state = {
+  const state: { installed: boolean; status: OwnAiStatus; fresh: boolean; consent: boolean } = {
     installed: true,
-    status: { kind: "ready" } as OwnAiStatus,
+    status: { kind: "ready" },
     fresh: true,
     consent: true,
   };
@@ -95,13 +95,13 @@ describe("one line for one press of Write notes (#4319)", { timeout: 60_000 }, (
     [
       "its settings can't be read",
       (own: ReturnType<typeof program>) => {
-        own.state.status = { kind: "settings-unreadable" } as OwnAiStatus;
+        own.state.status = { kind: "settings-unreadable" };
       },
     ],
     [
       "it can't run here",
       (own: ReturnType<typeof program>) => {
-        own.state.status = { kind: "unsupported" } as OwnAiStatus;
+        own.state.status = { kind: "unsupported" };
       },
     ],
   ])("a press handed over by its link leaves no line when %s", async (_why, handOver) => {
@@ -116,10 +116,10 @@ describe("one line for one press of Write notes (#4319)", { timeout: 60_000 }, (
 
   test("two refusals in a row leave one line, with the latest reason", async () => {
     const own = program();
-    own.state.status = { kind: "signed-out" } as OwnAiStatus;
+    own.state.status = { kind: "signed-out" };
     const { ask, lines } = await stoppedMeeting(own);
     expect(await ask(PRESS, WRITE_NOTES)).toMatchObject({ kind: "problem", problem: "signed-out" });
-    own.state.status = { kind: "missing" } as OwnAiStatus;
+    own.state.status = { kind: "missing" };
     expect(await ask(PRESS, WRITE_NOTES)).toMatchObject({
       kind: "problem",
       problem: "unreachable",
@@ -137,7 +137,7 @@ describe("one line for one press of Write notes (#4319)", { timeout: 60_000 }, (
     own.state.installed = false;
     expect(await ask(PRESS, WRITE_NOTES)).toMatchObject({ kind: "problem", problem: "missing" });
     own.state.installed = true;
-    own.state.status = { kind: "signed-out" } as OwnAiStatus;
+    own.state.status = { kind: "signed-out" };
     expect(await ask(PRESS, WRITE_NOTES)).toMatchObject({ kind: "problem", problem: "signed-out" });
     expect(await lines()).toEqual([
       [PRESS, "landed", null],
@@ -147,7 +147,7 @@ describe("one line for one press of Write notes (#4319)", { timeout: 60_000 }, (
 
   test("a request the User typed is never taken by a refused press, nor takes one's place", async () => {
     const own = program();
-    own.state.status = { kind: "signed-out" } as OwnAiStatus;
+    own.state.status = { kind: "signed-out" };
     const { ask, lines } = await stoppedMeeting(own);
     await ask(PRESS, WRITE_NOTES);
     await ask("Add the owners to each point");
