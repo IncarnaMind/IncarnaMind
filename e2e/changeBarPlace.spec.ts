@@ -278,7 +278,13 @@ test("a waiting change's card stays clear of its words and the Note's input", as
         await window.waitForTimeout(120);
         if (!(await bar.isVisible())) continue;
         const now = await boxOf(bar);
-        const from = Math.min(...(await changeLines(window)).map((line) => line.y));
+        const from = await editor.evaluate((board) =>
+          Math.min(
+            ...[...board.querySelectorAll("[data-proposal-id]")].flatMap((part) =>
+              [...part.getClientRects()].map((rect) => rect.top),
+            ),
+          ),
+        );
         places.add(`${Math.round(now.x)},${Math.round(now.y - from)}`);
       }
       console.log(`change-bar ${each.width} ${each.language} typing: ${[...places].join(" ")}`);
