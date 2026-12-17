@@ -440,10 +440,56 @@ async function filters(window: Page, label: string, tag: string, folder: string)
     await expect(window.getByTestId("all-folder-line")).toHaveCount(0);
   }
   for (let turn = 0; turn < 4; turn++) {
+    const cdp = await window.context().newCDPSession(window);
+    await cdp.send("Profiler.enable");
+    await cdp.send("Profiler.setSamplingInterval", { interval: 200 });
+    await cdp.send("Profiler.start");
     await timed(window, `${label}open ⌘K`, () => window.keyboard.press("ControlOrMeta+k"), {
       selector: '[data-testid="palette"]',
       count: 1,
     });
+    const { profile } = await cdp.send("Profiler.stop");
+    await cdp.detach();
+    const self = new Map<string, number>();
+    const total = new Map<number, number>();
+    const parent = new Map<number, number>();
+    for (const node of profile.nodes)
+      for (const child of node.children ?? []) parent.set(child, node.id);
+    const byId = new Map(profile.nodes.map((node) => [node.id, node]));
+    const deltas = profile.timeDeltas ?? [];
+    (profile.samples ?? []).forEach((id, at) => {
+      const ms = (deltas[at + 1] ?? 0) / 1000;
+      const node = byId.get(id);
+      if (!node) return;
+      const f = node.callFrame;
+      const key = `${f.functionName || "(anon)"} ${f.url.split("/").pop()}:${f.lineNumber + 1}`;
+      self.set(key, (self.get(key) ?? 0) + ms);
+      const seen = new Set<string>();
+      for (let up: number | undefined = id; up !== undefined; up = parent.get(up)) {
+        const g = byId.get(up)?.callFrame;
+        if (!g) break;
+        const name = `${g.functionName || "(anon)"} ${g.url.split("/").pop()}:${g.lineNumber + 1}`;
+        if (seen.has(name)) continue;
+        seen.add(name);
+        total.set(up, (total.get(up) ?? 0) + ms);
+      }
+    });
+    const totals = new Map<string, number>();
+    for (const [id, ms] of total) {
+      const g = byId.get(id)?.callFrame;
+      if (!g) continue;
+      const name = `${g.functionName || "(anon)"} ${g.url.split("/").pop()}:${g.lineNumber + 1}`;
+      totals.set(name, Math.max(totals.get(name) ?? 0, ms));
+    }
+    const top = (m: Map<string, number>) =>
+      [...m]
+        .toSorted((a, b) => b[1] - a[1])
+        .slice(0, 30)
+        .map(([k, v]) => `  ${v.toFixed(1)} ${k}`)
+        .join("\n");
+    console.log(
+      `profile ${label}open ⌘K ${turn} ${process.platform}, self:\n${top(self)}\ntotal:\n${top(totals)}`,
+    );
     await window.keyboard.press("Escape");
     await expect(window.getByTestId("palette")).toHaveCount(0);
   }
