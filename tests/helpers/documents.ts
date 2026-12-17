@@ -81,7 +81,10 @@ export function waitForProcessing(
     const wanted = new Set(ids);
     const finished = new Map<string, Document>();
     const settle = (document: Document) => {
-      if (!wanted.has(document.id) || !FINISHED.has(document.status)) return;
+      // Usable while its scanned pages are read (#3289), it has finished once they are.
+      if (!wanted.has(document.id) || !FINISHED.has(document.status) || document.stillReading) {
+        return;
+      }
       finished.set(document.id, document);
       if (finished.size < wanted.size) return;
       clearTimeout(timer);

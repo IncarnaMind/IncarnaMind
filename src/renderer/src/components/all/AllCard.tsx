@@ -92,6 +92,9 @@ export const AllCard = memo(function AllCard({ item, check, at, now, snippet }: 
   const name = item.name || t("mind.untitled");
   const { identity, time } = metaParts(item, at, now, language, t);
   const hasBadge = check !== null || documentHasStatus(document) || recording;
+  // While its scanned pages are read, the status has the line to itself: the kind and the date
+  // come back once they are, and the Info panel has them meanwhile (#3289).
+  const reading = document?.stillReading !== undefined;
   const textKey = [
     language,
     identity,
@@ -103,6 +106,7 @@ export const AllCard = memo(function AllCard({ item, check, at, now, snippet }: 
     document?.fileStatus ?? "",
     document?.progress ?? "",
     recording ? "rec" : "",
+    reading ? "reading" : "",
   ].join("|");
   const fit = useCardMetaFit(textKey, check !== null);
   const showTime = fit.mode === "full" && time.length > 0;
@@ -178,33 +182,35 @@ export const AllCard = memo(function AllCard({ item, check, at, now, snippet }: 
                 : "flex min-w-0 items-center justify-between gap-2"
             }`}
           >
-            <span
-              data-testid="all-meta"
-              className={`leading-[18px] ${
-                fit.measuring ? "shrink-0 whitespace-nowrap" : "min-w-0 truncate"
-              }`}
-            >
-              <span ref={fit.identityRef} className="whitespace-nowrap">
-                {identity}
-                {document?.notCited && (
-                  <>
-                    {" · "}
-                    <NotCitedLabel item={document} />
-                  </>
-                )}
-                {document?.yourNote && (
-                  <>
-                    {" · "}
-                    <YourNoteLabel item={document} />
-                  </>
+            {!reading && (
+              <span
+                data-testid="all-meta"
+                className={`leading-[18px] ${
+                  fit.measuring ? "shrink-0 whitespace-nowrap" : "min-w-0 truncate"
+                }`}
+              >
+                <span ref={fit.identityRef} className="whitespace-nowrap">
+                  {identity}
+                  {document?.notCited && (
+                    <>
+                      {" · "}
+                      <NotCitedLabel item={document} />
+                    </>
+                  )}
+                  {document?.yourNote && (
+                    <>
+                      {" · "}
+                      <YourNoteLabel item={document} />
+                    </>
+                  )}
+                </span>
+                {showTime && (
+                  <span ref={fit.timeRef} className="whitespace-nowrap">
+                    {` · ${time}`}
+                  </span>
                 )}
               </span>
-              {showTime && (
-                <span ref={fit.timeRef} className="whitespace-nowrap">
-                  {` · ${time}`}
-                </span>
-              )}
-            </span>
+            )}
             {hasBadge && (
               <span ref={fit.badgeRef} className="flex shrink-0 items-center gap-1.5">
                 <CheckChip check={check} />

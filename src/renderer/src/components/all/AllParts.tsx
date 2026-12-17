@@ -110,7 +110,12 @@ export function useItemDocument(item: AllItem): Document | undefined {
 
 export function documentHasStatus(document: Document | undefined): boolean {
   if (!document) return false;
-  return fileStatusLabel(document.fileStatus) !== null || document.status !== "ready";
+  return (
+    fileStatusLabel(document.fileStatus) !== null ||
+    document.status !== "ready" ||
+    // Ready while its scanned pages are still read: the row says so (#3289).
+    document.stillReading !== undefined
+  );
 }
 
 /** Quiet descriptors of a Document ("Not cited", "Your note"): shown with name/meta, never in Check. */
@@ -125,7 +130,7 @@ export function DocumentQuietLabels({ item }: { item: AllItem }) {
   );
 }
 
-/** A Document's reading or file state ("Queued", "Failed", "File missing"); nothing once ready. */
+/** A Document's reading or file state ("Queued", "Failed", "File missing"); nothing once read. */
 export function DocumentState({ item }: { item: AllItem }) {
   const document = useItemDocument(item);
   if (!document) return null;

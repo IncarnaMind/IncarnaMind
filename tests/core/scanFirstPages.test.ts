@@ -215,6 +215,18 @@ async function statusesOf(core: Core, ids: readonly string[]) {
   return ids.map((id) => listed.find((each) => each.id === id)?.status);
 }
 
+/**
+ * Whether each is still being read: queued, extracting, or usable by its text pages while its
+ * scanned pages are read (#3289).
+ */
+async function stillBeingRead(core: Core, ids: readonly string[]) {
+  const listed = await core.listDocuments();
+  return ids.map((id) => {
+    const found = listed.find((each) => each.id === id);
+    return found?.status === "queued" || found?.status === "extracting" || !!found?.stillReading;
+  });
+}
+
 // Waits for states, with room for a busy runner reading scans on worker threads.
 const WAIT = { timeout: 120_000, interval: 100 };
 
@@ -286,8 +298,7 @@ describe("Dropped scans are classified from their first pages (#2308)", {
         expect(proposed).toEqual(Array(10).fill(harbour.id));
       }, WAIT);
       // Still being read, every one of them, while its Folder is proposed and it is tagged.
-      for (const status of await statusesOf(core, ids))
-        expect(["queued", "extracting"]).toContain(status);
+      expect(await stillBeingRead(core, ids)).toEqual(Array(10).fill(true));
       // Its Tag waits in the Review beside its Folder (#2339).
       expect(await Promise.all(ids.map((id) => waitingTags(core, id)))).toEqual(
         Array(10).fill([tag.id]),
@@ -316,7 +327,7 @@ describe("Dropped scans are classified from their first pages (#2308)", {
       const proposedIn = () => Promise.all(ids.map((id) => proposedFor(core, id)));
       const wanted = folders.map((folder) => folder.id);
       await vi.waitFor(async () => expect(await proposedIn()).toEqual(wanted), WAIT);
-      expect(await statusesOf(core, ids)).not.toContain("ready");
+      expect(await stillBeingRead(core, ids)).toEqual([true, true]);
       expect(model.asked.organize).toHaveLength(2);
 
       reader.release();
@@ -393,8 +404,8 @@ describe("Dropped scans are classified from their first pages (#2308)", {
     if (!document) throw new Error("Not added.");
     const listed = async () => (await core.listDocuments()).find((each) => each.id === document.id);
     await vi.waitFor(() => expect(model.asked.tags).toHaveLength(1), WAIT);
-    expect([(await listed())?.status, (await listed())?.tagging]).toEqual([
-      "extracting",
+    expect([...(await stillBeingRead(core, [document.id])), (await listed())?.tagging]).toEqual([
+      true,
       "tagging",
     ]);
     model.release();
@@ -404,7 +415,7 @@ describe("Dropped scans are classified from their first pages (#2308)", {
       expect(found?.tagging).toBe("tagged");
       expect(await waitingTags(core, document.id)).toEqual(wanted);
     }, WAIT);
-    expect(await statusesOf(core, [document.id])).not.toContain("ready");
+    expect(await stillBeingRead(core, [document.id])).toEqual([true]);
     reader.release();
     await waitForProcessing(core, [document.id], WAIT.timeout);
     expect(await waitingTags(core, document.id)).toEqual(wanted);

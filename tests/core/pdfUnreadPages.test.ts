@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, onTestFinished, test } from "vitest";
 import { withPassageNotes } from "../../src/core/answers/prompt";
 import {
   notReadLineOfDocument,
@@ -718,6 +718,9 @@ describe("PDF unread pages and form fields across Tools, check, and Answers (#39
       notRead: "Page 2 not read: scanned page the text reader couldn't read.",
     });
 
+    // Cited by its path, it was added then: its scanned page is read after its text (#3289).
+    const outside = (await core.listDocuments()).find((each) => each.name === "OutsideBrief");
+    await waitForProcessing(core, [outside?.id ?? ""]);
     const missedOutside = await call<Cited>("cite", {
       citations: [{ path: outsidePartialPath, quote: "quote from scanned page two" }],
     });
@@ -743,4 +746,57 @@ describe("PDF unread pages and form fields across Tools, check, and Answers (#39
 
     await agent.close();
   }, 60_000);
+
+  // protects=a quote cited by a PDF's path while its scanned page is still read, and not found on its text, tells the AI that page isn't read yet (#3289); fails_when=the AI hears nothing about the page and takes the quote as not in the file; no_claim=the line once the page fails, tested above.
+  test("cite by file path says a scanned page is still being read", async () => {
+    let open = () => {};
+    const opened = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    onTestFinished(() => open());
+    const fake = createFakeTextRecognizer({
+      script: { pages: { 2: { lines: ["Page 2: the quay closes at dusk."] } } },
+    });
+    const kept = await createTempDataFolder();
+    const { core } = await startAgentsCore(
+      scriptedModel(() => ({ text: "ok" })),
+      {
+        canvasFiles: createCanvasFiles(join(kept, "Canvases")),
+        textRecognizer: {
+          load: (files) => fake.load(files),
+          read: async (picture, page) => {
+            await opened;
+            return fake.read(picture, page);
+          },
+          readFile: (file, page) => fake.readFile(file, page),
+          close: () => fake.close(),
+        },
+        textRecognitionModelSource: NO_MODEL_FILES,
+      },
+    );
+    const sources = await createTempDataFolder();
+    const path = join(sources, "QuayNotes.pdf");
+    await writeFile(
+      path,
+      buildPdf([{ lines: ["Page 1: the quay opens at dawn."] }, { scan: SCAN_IMAGE }]),
+    );
+    await core.setAgentsEnabled(true);
+    const folder = await core.createLibraryGroup({ name: "Quay", description: "" });
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      client: "claude-code",
+      folderIds: [folder.id],
+    });
+    const agent = await connectModernAgent(launch);
+    const cite = async (quote: string) =>
+      structured<{ citations: { check: string; notRead?: string }[] }>(
+        await agent.callTool({ name: "cite", arguments: { citations: [{ path, quote }] } }),
+      ).citations[0];
+
+    expect(await cite("the quay opens at dawn.")).toMatchObject({ check: "found" });
+    expect(await cite("the quay closes at dusk.")).toMatchObject({
+      check: "not-found",
+      notRead: "Page 2 not read yet: its picture is still being read.",
+    });
+  });
 });

@@ -121,6 +121,7 @@ function waitForReady(core: Core, ids: readonly string[]): Promise<Document[]> {
     for (const id of ids) {
       const found = documents.find((each) => each.id === id);
       expect(FINISHED_STATUS.has(found?.status ?? "")).toBe(true);
+      expect(found?.stillReading).toBeUndefined();
     }
   }).then((documents) => ids.map((id) => documents.find((each) => each.id === id) as Document));
 }
