@@ -470,11 +470,13 @@ function eachSentence(
       if (node.type.name === "tableRow") {
         if (node.firstChild?.type.name === "tableHeader") return;
         let offset = pos + 1;
-        const cells = workbookRowCells(node, typedIds, formulaIds).map((cell, index) => {
-          const from = offset;
-          offset += node.child(index).nodeSize;
-          return { ...cell, from, to: offset };
-        });
+        const cells = workbookRowCells(node, typedIds, formulaIds, workbook?.cells).map(
+          (cell, index) => {
+            const from = offset;
+            offset += node.child(index).nodeSize;
+            return { ...cell, from, to: offset };
+          },
+        );
         const rowEnd = pos + node.nodeSize;
         const rowClaims = claimsWithin(input.claims, disjointClaims, pos, rowEnd);
         const texts = cells.map((c) => c.text);

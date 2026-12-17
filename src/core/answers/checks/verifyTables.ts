@@ -352,7 +352,7 @@ export function workbookCellHeadings(
     : rowCellsOf(found.row, workbook);
   const row = workbookRowLabel(rowCells, found.column);
   const column = formatWorkbookColumnHeading(found.headings[found.column] ?? "");
-  const cell = workbook?.cells?.[cellBlockIdOf(element)];
+  const cell = workbook?.cells?.[cellBlockIdOf(element, workbook.cells)];
   return { ...(cell && { cell }), ...(row && { row }), ...(column && { column }) };
 }
 
@@ -391,7 +391,7 @@ export function tableClaim(
   if (!isWorkbookClaimCell(rowCells, column, text, colHeading)) return "not-a-claim";
   const rowLabel = workbookRowLabel(rowCells, column);
   const claim = workbookCellClaim(text, rowLabel, colHeading);
-  const cellRef = workbook.cells[cellBlockIdOf(sentence.element)];
+  const cellRef = workbook.cells[cellBlockIdOf(sentence.element, workbook.cells)];
   let fullRow: string;
   if (cachedRow) {
     fullRow = cachedRow.fullRow;

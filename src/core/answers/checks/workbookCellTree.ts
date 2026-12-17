@@ -3,9 +3,15 @@
  * cell a paragraph after a cell's first belongs to.
  */
 import * as Y from "yjs";
-import type { CellTree } from "../../../shared/workbookCell";
+import {
+  type CellTree,
+  workbookCellBlockId,
+  workbookCellLines,
+} from "../../../shared/workbookCell";
+import type { WorkbookRowCell } from "../../../shared/workbookTable";
 import { BLOCK_ID_ATTRIBUTE } from "../../api";
-import { paragraphOf, wordsOf } from "./sentences";
+import { wordsOf } from "./sentences";
+import type { WorkbookCells } from "./verifyTables";
 
 /** The table cell `element` is a line of, however deep in it (a list's item); null outside one. */
 export function cellAround(element: Y.XmlElement): Y.XmlElement | null {
@@ -16,14 +22,31 @@ export function cellAround(element: Y.XmlElement): Y.XmlElement | null {
 }
 
 /**
- * The Block id a per-cell workbook's record knows `element`'s cell by: any paragraph of a cell
- * after its first is a further line of that cell (#4021). Any other paragraph keeps its own.
+ * The Block id a per-cell workbook's record knows `element`'s cell by, with `addresses` its cells
+ * by Block id: any paragraph of a cell is a line of that cell (#4021). Any other keeps its own.
  */
-export function cellBlockIdOf(element: Y.XmlElement): string {
-  const first = paragraphOf(cellAround(element))?.getAttribute(BLOCK_ID_ATTRIBUTE);
-  if (typeof first === "string" && first !== "") return first;
+export function cellBlockIdOf(
+  element: Y.XmlElement,
+  addresses?: Readonly<Record<string, string>>,
+): string {
+  const cell = cellAround(element);
+  const known = cell ? workbookCellBlockId(cell, cellTree, addresses) : "";
+  if (known !== "") return known;
   const own = element.getAttribute(BLOCK_ID_ATTRIBUTE);
   return typeof own === "string" ? own : "";
+}
+
+/**
+ * A row's `cell` as a workbook's check reads it: a formula's value is left out when the workbook
+ * doesn't say which cells are typed.
+ */
+export function rowCellOf(cell: unknown, workbook?: WorkbookCells): WorkbookRowCell {
+  if (!(cell instanceof Y.XmlElement)) return { text: "", isFormula: false, isTyped: false };
+  const blockId = workbookCellBlockId(cell, cellTree, workbook?.cells);
+  const isFormula = workbook?.formulas.has(blockId) === true;
+  const isTyped = workbook?.typed?.has(blockId) === true;
+  const lines = workbook?.typed === null && isFormula ? null : workbookCellLines(cell, cellTree);
+  return { text: lines?.text ?? "", head: lines?.head, isFormula, isTyped };
 }
 
 /** A Note's blocks as a workbook's cells are read from them (#4021). */

@@ -43,7 +43,6 @@ import { INLINE_NODE, onlyNamesItsTable, sentenceSpans } from "../../../shared/s
 import { type CitedSource, onlyNamesItsSource } from "../../../shared/sourceNames";
 import { textOriginOf } from "../../../shared/textOrigins";
 import { verificationOf, type WorkbookCheck } from "../../../shared/verification";
-import { workbookCellLines } from "../../../shared/workbookCell";
 import {
   labelsItsRow,
   onlyLabelsItsRow,
@@ -83,7 +82,7 @@ import {
 } from "./figureOccurrences";
 import { cachedPerBlockAndRecord, cachedPerBlockByRow } from "./standingCache";
 import type { WorkbookCells } from "./verifyTables";
-import { cellAround, cellTree } from "./workbookCellTree";
+import { cellAround, rowCellOf } from "./workbookCellTree";
 
 const BREAK = "hardBreak";
 
@@ -835,14 +834,7 @@ export function rowCellsOf(
   let rows = kept?.get(workbook ?? NO_WORKBOOK);
   const known = rows?.get(row);
   if (known) return known;
-  const cells = row.toArray().map((each) => {
-    const isFormula = isIn(each, workbook?.formulas);
-    const isTyped = isIn(each, workbook?.typed);
-    const left = workbook?.typed === null && isFormula;
-    const lines =
-      left || !(each instanceof Y.XmlElement) ? null : workbookCellLines(each, cellTree);
-    return { text: lines?.text ?? "", head: lines?.head, isFormula, isTyped };
-  });
+  const cells = row.toArray().map((each) => rowCellOf(each, workbook));
   if (kept) {
     rows ??= new WeakMap();
     kept.set(workbook ?? NO_WORKBOOK, rows);

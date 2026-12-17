@@ -304,17 +304,33 @@ async function workbookNote(build = harbourBudget) {
       table.insert(table.toArray().indexOf(row) + 1, [added]);
     });
 
+  /** The paragraph reading `words`, its table cell, and the cell's block that holds it. */
+  const cellReading = (words: string) => {
+    const first = [...elementsOf(client.blocks)].find(
+      (each) => each.nodeName === "paragraph" && each.toString().includes(`>${words}<`),
+    );
+    let block: Y.XmlElement | undefined = first;
+    const inCell = (node: Y.XmlElement) => ["tableCell", "tableHeader"].includes(node.nodeName);
+    while (block?.parent instanceof Y.XmlElement && !inCell(block.parent)) block = block.parent;
+    const cell = block?.parent;
+    if (!first || !block || !(cell instanceof Y.XmlElement)) {
+      throw new Error(`No cell reads "${words}".`);
+    }
+    return { first, cell, block };
+  };
+
   /**
    * Adds `words` as a further line of the cell whose first line reads `after`: after a line
    * break, in a paragraph of its own, or as the one item of a list.
    */
-  const addLine = (after: string, words: string, lines: "break" | "paragraph" | "list") =>
+  const addLine = (
+    after: string,
+    words: string,
+    lines: "break" | "paragraph" | "list",
+    above = false,
+  ) =>
     client.doc.transact(() => {
-      const first = [...elementsOf(client.blocks)].find(
-        (each) => each.nodeName === "paragraph" && each.toString().includes(`>${after}<`),
-      );
-      const cell = first?.parent;
-      if (!first || !(cell instanceof Y.XmlElement)) throw new Error(`No cell reads "${after}".`);
+      const { first, cell, block } = cellReading(after);
       if (lines === "break") {
         first.insert(first.length, [new Y.XmlElement("hardBreak"), new Y.XmlText(words)]);
         return;
@@ -329,7 +345,25 @@ async function workbookNote(build = harbourBudget) {
         added = new Y.XmlElement("bulletList");
         added.insert(0, [item]);
       }
-      cell.insert(cell.toArray().indexOf(first) + 1, [added]);
+      cell.insert(cell.toArray().indexOf(block) + (above ? 0 : 1), [added]);
+    });
+
+  /** Turns the paragraph reading `words` into the one item of a list, as the editor's list button does. */
+  const listFirst = (words: string) =>
+    client.doc.transact(() => {
+      const { first, cell, block } = cellReading(words);
+      const paragraph = new Y.XmlElement("paragraph");
+      for (const [name, value] of Object.entries(first.getAttributes())) {
+        if (value !== undefined) paragraph.setAttribute(name, value);
+      }
+      paragraph.insert(0, [new Y.XmlText(words)]);
+      const item = new Y.XmlElement("listItem");
+      item.insert(0, [paragraph]);
+      const list = new Y.XmlElement("bulletList");
+      list.insert(0, [item]);
+      const at = cell.toArray().indexOf(block);
+      cell.delete(at, 1);
+      cell.insert(at, [list]);
     });
 
   /** Takes away the Note's table row of the cell that reads `text`. */
@@ -346,7 +380,18 @@ async function workbookNote(build = harbourBudget) {
       table.delete(table.toArray().indexOf(row), 1);
     });
 
-  return { client, check, marks, pageNotChecked, stored, edit, addRow, addLine, removeRow };
+  return {
+    client,
+    check,
+    marks,
+    pageNotChecked,
+    stored,
+    edit,
+    addRow,
+    addLine,
+    listFirst,
+    removeRow,
+  };
 }
 
 const CHECKED = ["14000: supported", "2200: supported", "14000: supported"];
@@ -974,11 +1019,19 @@ describe("A cell's paragraphs after its first, read as further lines of it (#402
    * What one check after a line is added shows: the sheets, what it asks of, the marks, and how
    * many lines are not checked, as the check's reply and the Note's page count them.
    */
-  const afterAdding = async (lines: "break" | "paragraph" | "list", rows?: unknown) => {
+  const afterAdding = async (
+    lines: "break" | "paragraph" | "list" | "under a list",
+    rows?: unknown,
+  ) => {
     const note = await workbookNote(fuelBudget);
+    if (lines === "under a list") {
+      note.listFirst("2200");
+      note.listFirst("Fuel includes harbour dues.");
+    }
     await note.check({ rows });
-    note.addLine("2200", "(estimate)", lines);
-    note.addLine("Fuel includes harbour dues.", "300 domestic berths", lines);
+    const adding = lines === "under a list" ? "paragraph" : lines;
+    note.addLine("2200", "(estimate)", adding);
+    note.addLine("Fuel includes harbour dues.", "300 domestic berths", adding);
     const added = await note.marks();
     const { sheets, asked, replies } = await note.check({ rows });
     const counts = replies.at(-1)?.counts as { notChecked?: number } | undefined;
@@ -992,7 +1045,7 @@ describe("A cell's paragraphs after its first, read as further lines of it (#402
     };
   };
 
-  // protects=a paragraph or a list the User adds under a figure or a note is in the sheets the check is given, under its row, is a line the check is asked of by its cell, and asks again what its row frames, exactly as a line break does, with rows answered and without; fails_when=the added line is never given and the figure stays Supported, or the page counts it Not checked while the check never asks it
+  // protects=a paragraph or a list the User adds under a figure or a note is in the sheets the check is given, under its row, is a line the check is asked of by its cell, and asks again what its row frames, exactly as a line break does, with rows answered and without, and the same when the cell's first paragraph was made a list; fails_when=the added line is never given and the figure stays Supported, the page counts it Not checked while the check never asks it, or a cell whose first paragraph is a list loses its address
   test("a paragraph or a list added in a cell is given and asks again, as a line break is", async () => {
     const fuelOnly = ["14000: supported", "2200: needs-recheck", "14000: supported"];
     for (const rows of [FUEL_NOTE, undefined]) {
@@ -1006,7 +1059,7 @@ describe("A cell's paragraphs after its first, read as further lines of it (#402
       );
       expect(asBroken.marks).toEqual(CHECKED);
       expect(asBroken.notChecked).toEqual([0, 0]);
-      for (const lines of ["paragraph", "list"] as const) {
+      for (const lines of ["paragraph", "list", "under a list"] as const) {
         const { note, ...seen } = await afterAdding(lines, rows);
         expect(seen, lines).toEqual(asBroken);
         for (const [from, to, asks] of [
@@ -1054,11 +1107,14 @@ describe("A cell's paragraphs after its first, read as further lines of it (#402
     ]);
   });
 
-  // protects=the core and the editor read a workbook's tables alike over cells with several paragraphs, an empty one, a list, a picture and a merged cell among them, so the page counts what the check asks; fails_when=one reader takes a cell's later lines and the other doesn't
+  // protects=the core and the editor read a workbook's tables alike over cells with several paragraphs, an empty one between two others, a list, a first paragraph made a list, a picture and a merged cell among them, so the page counts what the check asks, and a cell keeps its words and address; fails_when=one reader takes a cell's later lines and the other doesn't, an empty paragraph adds a line, or a cell whose first paragraph is a list loses its address
   test("the core and the editor read the same tables", async () => {
     const note = await workbookNote(fuelBudget);
     note.addLine("2200", "(estimate)", "paragraph");
+    note.addLine("2200", "  ", "paragraph");
+    note.listFirst("14000");
     note.addLine("14000", "", "paragraph");
+    note.addLine("14000", " ", "paragraph", true);
     note.addLine("Fuel includes harbour dues.", "Domestic only", "list");
     note.addLine("2026", "(budget)", "paragraph");
     note.addRow("Fuel", ["Moorings", "2200\n(estimate)"], "paragraphs");
@@ -1109,12 +1165,21 @@ describe("A cell's paragraphs after its first, read as further lines of it (#402
     expect(core[0]?.headings).toEqual(["Item", "2026\n(budget)"]);
   });
 
-  // protects=an empty paragraph adds no line, so the figure stays Supported; a further line in a unit row or a column heading frames every figure, as a line break there does; fails_when=an empty paragraph asks a check again, or a unit or heading line added in a paragraph of its own leaves figures Supported
+  // protects=an empty paragraph, or one of spaces alone, adds no line wherever it stands in the cell, so the figure stays Supported; a further line in a unit row or a column heading frames every figure, as a line break there does; fails_when=an empty paragraph asks a check again, or a unit or heading line added in a paragraph of its own leaves figures Supported
   test("an empty paragraph adds nothing; one in a unit row or a heading asks every figure", async () => {
     const note = await workbookNote(fuelBudget);
+    note.addLine("2200", "(estimate)", "paragraph");
     await note.check({ rows: FUEL_NOTE });
-    note.addLine("2200", "", "paragraph");
     expect(await note.marks()).toEqual(CHECKED);
+    for (const [words, above] of [
+      ["", false],
+      ["   ", false],
+      [" ", true],
+      ["  ", true],
+    ] as const) {
+      note.addLine("2200", words, "paragraph", above);
+      expect(await note.marks(), `"${words}"${above ? " above" : ""}`).toEqual(CHECKED);
+    }
     note.addLine("£ thousands", "(nominal)", "paragraph");
     expect(await note.marks()).toEqual(ALL_ASK);
     const { sheets } = await note.check({ rows: FUEL_NOTE });

@@ -23,13 +23,19 @@ interface CellBlock {
 
 /** A cell as the check reads it. */
 export interface WorkbookCellLines {
-  /** Its first paragraph's Block id: what the workbook's record knows the cell by. */
+  /**
+   * The Block id the workbook's record knows the cell by: the paragraph the import wrote, wherever
+   * it now is in the cell (a list's item), else its first paragraph's.
+   */
   readonly blockId: string;
-  /** Every line of the cell: each paragraph after the first is a further line, as a line break is. */
+  /**
+   * Every line of the cell: each paragraph after the first is a further line, as a line break is;
+   * an empty one, or one of spaces alone, adds nothing.
+   */
   readonly text: string;
   /**
-   * Its first paragraph, where other paragraphs follow it: whether a cell holds a figure is read
-   * from it alone, so "2200" over "(estimate)" stays a figure.
+   * Its first line, where other lines follow it: whether a cell holds a figure is read from it
+   * alone, so "2200" over "(estimate)" stays a figure.
    */
   readonly head?: string;
   /** Each sentence of the cell, by the paragraph it is in. */
@@ -38,7 +44,7 @@ export interface WorkbookCellLines {
 
 const idOf = (value: unknown): string => (typeof value === "string" ? value : "");
 
-function addBlocks<Node>(nodes: readonly Node[], tree: CellTree<Node>, blocks: CellBlock[]): void {
+function addBlocks<Node>(nodes: readonly Node[], tree: CellTree<Node>, blocks: Node[]): void {
   for (const child of nodes) {
     // A paragraph a change would add isn't the Note's until it is accepted; the first stands as
     // the cell's own, as it always has.
@@ -48,11 +54,38 @@ function addBlocks<Node>(nodes: readonly Node[], tree: CellTree<Node>, blocks: C
     ) {
       continue;
     }
-    if (TEXT_BLOCKS.has(tree.name(child))) {
-      const blockId = idOf(tree.attribute(child, BLOCK_ID_ATTRIBUTE));
-      blocks.push({ blockId, words: tree.words(child) });
-    } else addBlocks(tree.children(child), tree, blocks);
+    if (TEXT_BLOCKS.has(tree.name(child))) blocks.push(child);
+    else addBlocks(tree.children(child), tree, blocks);
   }
+}
+
+/** The cell's only paragraph, or its text blocks at any depth, first to last. */
+function blocksOf<Node>(cell: Node, tree: CellTree<Node>): { only?: Node; blocks: Node[] } {
+  const children = tree.children(cell);
+  const first = children[0];
+  if (children.length === 1 && first !== undefined && TEXT_BLOCKS.has(tree.name(first))) {
+    return { only: first, blocks: [first] };
+  }
+  const blocks: Node[] = [];
+  addBlocks(children, tree, blocks);
+  return { blocks };
+}
+
+const addressedIn = (
+  ids: readonly string[],
+  addresses: Readonly<Record<string, string>> | undefined,
+): string => (addresses && ids.find((id) => addresses[id] !== undefined)) ?? ids[0] ?? "";
+
+/** `WorkbookCellLines.blockId` of `cell`, its words unread. */
+export function workbookCellBlockId<Node>(
+  cell: Node,
+  tree: CellTree<Node>,
+  addresses?: Readonly<Record<string, string>>,
+): string {
+  const ids = blocksOf(cell, tree).blocks.map((each) =>
+    idOf(tree.attribute(each, BLOCK_ID_ATTRIBUTE)),
+  );
+  return addressedIn(ids, addresses);
 }
 
 function sentencesOf(blocks: readonly CellBlock[]): WorkbookSentenceInput[] {
@@ -88,21 +121,33 @@ class CellLines implements WorkbookCellLines {
   }
 }
 
-/** The lines of a workbook table `cell` (#4021). */
-export function workbookCellLines<Node>(cell: Node, tree: CellTree<Node>): WorkbookCellLines {
-  const children = tree.children(cell);
-  const first = children[0];
-  const blockId = first === undefined ? "" : idOf(tree.attribute(first, BLOCK_ID_ATTRIBUTE));
-  if (children.length === 1 && first !== undefined && TEXT_BLOCKS.has(tree.name(first))) {
-    const words = tree.words(first);
+/**
+ * The lines of a workbook table `cell` (#4021), with the Block id of the paragraph `addresses`, the
+ * workbook's cells by Block id, gives an address.
+ */
+export function workbookCellLines<Node>(
+  cell: Node,
+  tree: CellTree<Node>,
+  addresses?: Readonly<Record<string, string>>,
+): WorkbookCellLines {
+  const { only, blocks: nodes } = blocksOf(cell, tree);
+  if (only !== undefined) {
+    const words = tree.words(only);
     const text = words.trim();
-    return new CellLines(blockId, text, text, words);
+    return new CellLines(idOf(tree.attribute(only, BLOCK_ID_ATTRIBUTE)), text, text, words);
   }
-  const blocks: CellBlock[] = [];
-  addBlocks(children, tree, blocks);
-  const text = blocks
+  const blocks: CellBlock[] = nodes.map((each) => ({
+    blockId: idOf(tree.attribute(each, BLOCK_ID_ATTRIBUTE)),
+    words: tree.words(each),
+  }));
+  const lines = blocks.filter((block) => block.words.trim() !== "");
+  const text = lines
     .map((block) => block.words)
     .join("\n")
     .trim();
-  return new CellLines(blockId, text, blocks[0]?.words.trim() ?? "", blocks);
+  const blockId = addressedIn(
+    blocks.map((block) => block.blockId),
+    addresses,
+  );
+  return new CellLines(blockId, text, lines[0]?.words.trim() ?? "", blocks);
 }

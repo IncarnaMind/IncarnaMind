@@ -123,7 +123,8 @@ export const workbookTablesFromBlocks = cachedPerVerification(
         const cells: WorkbookCellInput[] = [];
         for (const cellEl of rowEl.toArray()) {
           if (cellEl instanceof Y.XmlElement && cellEl.nodeName === "tableHeader") isHeader = true;
-          const lines = cellEl instanceof Y.XmlElement ? workbookCellLines(cellEl, cellTree) : null;
+          const lines =
+            cellEl instanceof Y.XmlElement ? workbookCellLines(cellEl, cellTree, cellsMap) : null;
           const blockId = lines?.blockId ?? "";
           if (blockId !== "") {
             if (sheetPage === null) {
@@ -463,7 +464,7 @@ export function fileCheckLines(
   const workbook = workbookCellsOf(verification);
   const perCell = isPerCellWorkbook(verification);
   return (sentences ?? everySentence(blocks, { headings: true })).flatMap((sentence) => {
-    const knownBy = perCell ? cellBlockIdOf(sentence.element) : sentence.blockId;
+    const knownBy = perCell ? cellBlockIdOf(sentence.element, workbook?.cells) : sentence.blockId;
     if (!isVerifiedBlock(doc, verification, knownBy)) return [];
     const row = tableClaim(sentence, workbook, tableCache);
     if (row === "not-a-claim") return [];
