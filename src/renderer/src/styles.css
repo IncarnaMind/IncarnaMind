@@ -17640,12 +17640,30 @@ svg.app-icon.note-column-saved-check-icon,
   overflow: hidden;
 }
 
+/*
+ * Notes side by side, a "·" in the gap before each. A dot never ends a line: each note carries its
+ * own, and the row is clipped where a line starts, so a note that wraps below shows none.
+ */
 .change-card-notes {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 6px;
+  gap: 4px 0;
+  margin-inline-start: -16px;
+  clip-path: inset(-4px -4px -4px 16px);
   color: var(--color-ink-meta);
+}
+.change-card-notes > * {
+  position: relative;
+  margin-inline-start: 16px;
+}
+.change-card-notes > *::before {
+  content: "·";
+  position: absolute;
+  inset-inline-start: -10px;
+  color: var(--color-ink-meta);
+  text-decoration: none;
+  pointer-events: none;
 }
 
 .change-card-note {

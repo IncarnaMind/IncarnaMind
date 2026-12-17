@@ -22,6 +22,7 @@ import {
   type ChangeCardMeta,
   describeChangeCard,
   removesWithoutReplacing,
+  takesOut,
 } from "./changeCards";
 import { resolveCardsAndAdvance } from "./changeStepper";
 import { editorDoc } from "./proposalReview";
@@ -78,7 +79,7 @@ export function ChangeCardView({
     : { accept: "Ctrl+Enter", reject: "Ctrl+Backspace" };
 
   const heldNote =
-    held === "most-text"
+    held === "most-text" && takesOut(card)
       ? t("proposal.held.mostText")
       : held === "selection" && removesWithoutReplacing(card)
         ? t("proposal.held.selection")
@@ -258,15 +259,8 @@ export function ChangeCardView({
 
       {notes.length > 0 && (
         <div className="change-card-notes">
-          {notes.map(({ key, node }, at) => (
-            <Fragment key={key}>
-              {at > 0 && (
-                <span aria-hidden="true" className="proposal-dot">
-                  ·
-                </span>
-              )}
-              {node}
-            </Fragment>
+          {notes.map(({ key, node }) => (
+            <Fragment key={key}>{node}</Fragment>
           ))}
         </div>
       )}

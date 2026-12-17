@@ -172,6 +172,15 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(bar.getByTestId("change-bar-uncited")).toHaveText(
         translate(language, "proposal.uncited.one"),
       );
+      // "Rewrites most of your text" stands on the cards that rewrite, not on the one that adds.
+      const cards = window.locator("[data-change-card]");
+      await expect(cards).toHaveCount(3);
+      await expect(bar.getByTestId("change-bar-held")).toHaveCount(0);
+      for (const at of [0, 2]) {
+        await expect(cards.nth(at).getByTestId("change-bar-held")).toHaveText(
+          translate(language, "proposal.held.mostText"),
+        );
+      }
       await expect(added).toHaveCSS("text-decoration-line", "none");
       await expect(added.locator(".generated-text").first()).toHaveCSS(
         "text-decoration-line",
