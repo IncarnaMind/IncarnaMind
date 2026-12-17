@@ -312,44 +312,42 @@ async function singles(window: Page, label: string, times: number, folders: read
   }
 }
 
-async function selectFifty(window: Page, from: number): Promise<string[]> {
+async function selectFifty(window: Page, from: number): Promise<string> {
   const bar = window.getByTestId("all-selection");
   if (await bar.isVisible()) await bar.getByTestId("all-selection-clear").click();
   await expect(bar).toHaveCount(0);
   const { row } = await documentRow(window, from);
   await row.locator("[data-row-main]").focus();
   for (let step = 1; step < FIFTY; step++) await window.keyboard.press("Shift+ArrowDown");
-  await expect(window.getByTestId("all-selection")).toContainText(String(FIFTY));
-  return allPage(window)
-    .locator('[aria-selected="true"][data-item]')
-    .evaluateAll((rows) => rows.map((each) => each.getAttribute("data-item") ?? ""));
+  await expect(bar).toContainText(String(FIFTY));
+  // The last one chosen has the focus, so it is in view: the one whose change shows.
+  return window.evaluate(
+    () => document.activeElement?.closest("[data-item]")?.getAttribute("data-item") ?? "",
+  );
 }
 
 async function fifties(window: Page, folders: readonly string[]) {
   for (let turn = 0; turn < FIFTY_TIMES; turn++) {
-    const keys = await selectFifty(window, turn * 3);
+    const seen = await selectFifty(window, turn * 3);
     const folder = folders[(turn + 1) % folders.length] as string;
     await window.getByTestId("all-selection-move").click();
     const picker = window.getByTestId("move-to-picker");
     await expect(picker).toBeVisible();
-    const drawn = keys.slice(0, 5);
     await timed(
       window,
       "fifty move",
       () => picker.getByTestId("move-to-option").filter({ hasText: folder }).first().click(),
       async () => {
-        for (const key of drawn) {
-          await until(window, `${rowSelector(key)} [data-testid="all-folder"]`, 1, folder);
-        }
+        await until(window, `${rowSelector(seen)} [data-testid="all-folder"]`, 1, folder);
       },
     );
-    await selectFifty(window, turn * 3);
+    const gone = await selectFifty(window, turn * 3);
     await timed(
       window,
       "fifty delete",
       () => window.getByTestId("all-selection-delete").click(),
       async () => {
-        await until(window, rowSelector(keys[0] as string), 0);
+        await until(window, rowSelector(gone), 0);
       },
     );
     await timed(
@@ -357,10 +355,11 @@ async function fifties(window: Page, folders: readonly string[]) {
       "fifty undo",
       () => window.keyboard.press("ControlOrMeta+z"),
       async () => {
-        await until(window, rowSelector(keys[0] as string), 1);
+        await until(window, rowSelector(gone), 1);
       },
     );
     await window.keyboard.press("Escape");
+    await window.mouse.wheel(0, -100_000);
   }
 }
 
