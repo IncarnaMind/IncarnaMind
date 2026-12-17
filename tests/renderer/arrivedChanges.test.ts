@@ -88,7 +88,12 @@ describe("Changes the User asked the assistant for", () => {
     if (!(node instanceof Y.XmlText)) throw new Error("The table cell has no text.");
     const words = node;
     const earlier = Y.createRelativePositionFromTypeIndex(words, 6);
-    doc.transact(() => words.insert(words.length, " Again.", { proposalInsert: ref("b", "next") }));
+    doc.transact(() =>
+      words.insert(words.length, " Again.", {
+        proposalInsert: ref("b", "next"),
+        [GENERATED_MARK]: {},
+      }),
+    );
     undo.stopCapturing();
     writeAccepted(doc, new Set(["next"]), new Aside(), new Asked(), schema);
 
@@ -113,7 +118,10 @@ describe("Changes the User asked the assistant for", () => {
           text("The tides are "),
           text("very ", [{ type: "proposalDelete", attrs: ref("a", "asked") }]),
           text("strong.", []),
-          text(" Truly.", [{ type: "proposalInsert", attrs: ref("b", "asked") }]),
+          text(" Truly.", [
+            { type: "proposalInsert", attrs: ref("b", "asked") },
+            { type: GENERATED_MARK },
+          ]),
         ],
       },
       {
@@ -127,7 +135,10 @@ describe("Changes the User asked the assistant for", () => {
         content: [
           text("Harbours "),
           text("open", [{ type: "proposalDelete", attrs: ref("d", "other") }]),
-          text("close", [{ type: "proposalInsert", attrs: ref("d", "other") }]),
+          text("close", [
+            { type: "proposalInsert", attrs: ref("d", "other") },
+            { type: GENERATED_MARK },
+          ]),
           text(" at nine."),
         ],
       },
@@ -420,6 +431,7 @@ describe("Changes the User asked the assistant for", () => {
           text("foobar", [
             { type: "code" },
             { type: "proposalInsert", attrs: ref("added", "first") },
+            { type: GENERATED_MARK },
           ]),
         ],
       },
@@ -558,7 +570,10 @@ describe("Changes the User asked the assistant for", () => {
         attrs: { id: "p" },
         content: [
           text("Revenue was "),
-          text("about ", [{ type: "proposalInsert", attrs: ref("a", "asked") }]),
+          text("about ", [
+            { type: "proposalInsert", attrs: ref("a", "asked") },
+            { type: GENERATED_MARK },
+          ]),
           text(`10 in May. ${second}`),
         ],
       },
@@ -623,7 +638,10 @@ describe("Changes the User asked the assistant for", () => {
           attrs: { id: "p" },
           content: [
             text("五月收入为"),
-            text("约", [{ type: "proposalInsert", attrs: ref("a", "asked") }]),
+            text("约", [
+              { type: "proposalInsert", attrs: ref("a", "asked") },
+              { type: GENERATED_MARK },
+            ]),
             text(`10亿元。${second}`),
           ],
         },

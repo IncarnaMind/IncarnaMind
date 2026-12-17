@@ -62,6 +62,7 @@ import type { CheckRow } from "../../shared/noteHealth";
 import { summarizeNoteRead } from "../../shared/noteRead";
 import { noteWriterOf, recordNoteWriter } from "../../shared/noteWriter";
 import { plainText } from "../../shared/plainText";
+import { recordStaging } from "../../shared/proposalRollback";
 import {
   addsOnly,
   aiUseOfAccepted,
@@ -13548,6 +13549,8 @@ export function createAgentAccess(
           }
           const requestOwn = hears?.own ?? ownPending;
           const before = countedBy(blocks, requestOwn);
+          const isStage = mode === "editor-stage";
+          const staging = isStage ? recordStaging(blocks.doc) : null;
           const proposed = proposeNamed(blocks, note, placed, {
             ...proposeBase,
             made: revise.outsideAgentMade(
@@ -13561,14 +13564,14 @@ export function createAgentAccess(
               grant?.reportedModel?.() ?? null,
             ),
             ...(mode === "core-accept" && { checkpoint: () => deps.checkpoint(mind.id) }),
-            ...(mode === "editor-stage" && { allowEmptyTab: true }),
+            ...(isStage && { allowEmptyTab: true }),
             ...((askedHere || reviseTarget !== null) && {
               own: revise.withReviseTarget(requestOwn, reviseTarget),
             }),
           });
           const kinds = changeKinds(blocks, mine);
           const isAccept = mode === "core-accept";
-          const isStage = mode === "editor-stage";
+          const stagedRanges = staging?.();
           const summary = isAccept || isStage ? summarizeProposalChanges(blocks, mine) : null;
           const resolved = isAccept
             ? revise.acceptCoreProposals(blocks, mine, request, pairing.name, deps.now(), summary)
@@ -13636,6 +13639,7 @@ export function createAgentAccess(
             summary,
             aiUse,
             stateVector,
+            stagedRanges,
             readBefore: read,
             prevKnown,
             prevMovedFrom,
@@ -13690,6 +13694,8 @@ export function createAgentAccess(
                 ...(fallback.tablesRemoved > 0 && { tablesRemoved: true as const }),
                 firstBlockId: null,
               };
+              const rollbackStaged = (blocks: Y.XmlFragment) =>
+                resolveProposals(blocks, mine, "reject", undefined, staged.stagedRanges);
               let editorOutcome: Awaited<ReturnType<OpenNoteEditor["acceptInEditor"]>>;
               try {
                 const acceptPromise = deps.openNoteEditor.acceptInEditor(
@@ -13723,9 +13729,7 @@ export function createAgentAccess(
                 });
                 editorOutcome = await racedAccept;
               } catch (error) {
-                deps.editMind(mind.id, (blocks) => {
-                  resolveProposals(blocks, mine, "reject");
-                });
+                deps.editMind(mind.id, rollbackStaged);
                 throw error;
               }
               if (editorOutcome === "applied") {
@@ -13748,14 +13752,14 @@ export function createAgentAccess(
                 written = { ...staged, ...refreshed };
               } else if (editorOutcome === "failed") {
                 deps.editMind(mind.id, (blocks) => {
-                  if (pendingProposals(blocks).some(mine)) resolveProposals(blocks, mine, "reject");
+                  if (pendingProposals(blocks).some(mine)) rollbackStaged(blocks);
                 });
                 if (cancelSignal?.aborted) throw stoppedCall(hears);
                 throw new AgentRefusedError("failed", t("agents.problem.failed"));
               } else if (editorOutcome === "timeout") {
                 const confirmed = deps.editMind(mind.id, (blocks) => {
                   if (pendingProposals(blocks).some(mine)) {
-                    resolveProposals(blocks, mine, "reject");
+                    rollbackStaged(blocks);
                     return "rolled-back" as const;
                   }
                   const accepted = blocks.doc ? decisionsOn(blocks.doc, request).accepted : 0;
@@ -13771,9 +13775,7 @@ export function createAgentAccess(
                   throw new AgentRefusedError("changed", t("agents.problem.changedByUser"));
                 }
               } else if (editorOutcome === "changed") {
-                deps.editMind(mind.id, (blocks) => {
-                  resolveProposals(blocks, mine, "reject");
-                });
+                deps.editMind(mind.id, rollbackStaged);
                 if (cancelSignal?.aborted) throw stoppedCall(hears);
                 throw new AgentRefusedError("changed", t("agents.problem.changedByUser"));
               } else {
@@ -13781,7 +13783,7 @@ export function createAgentAccess(
                 deps.editMind(mind.id, (blocks) => {
                   const out = outOfDateProposals(blocks);
                   stale = pendingProposals(blocks).some((ref) => mine(ref) && out.has(ref.id));
-                  resolveProposals(blocks, mine, "reject");
+                  rollbackStaged(blocks);
                 });
                 if (cancelSignal?.aborted) throw stoppedCall(hears);
                 if (stale) {

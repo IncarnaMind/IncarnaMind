@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import {
   BLOCK_ID_ATTRIBUTE,
+  GENERATED_MARK,
   MIND_CONTENT_FIELD,
   MIND_SETTINGS_FIELD,
   PROPOSAL_DELETE_MARK,
@@ -131,6 +132,7 @@ function addProposalOnFirstBlock(doc: Y.Doc, requestId: string, oldText: string,
     text.insert(0, oldText, { [PROPOSAL_DELETE_MARK]: { id: "prop-1", request: requestId } });
     text.insert(text.length, newText, {
       [PROPOSAL_INSERT_MARK]: { id: "prop-1", request: requestId },
+      [GENERATED_MARK]: {},
     });
     recordProposalRequest(doc, requestId, {
       source: "outside-agent",
