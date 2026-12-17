@@ -16,7 +16,14 @@ const WRITE_NOTES: NoteRequestPurpose = { kind: "meeting-notes" };
 
 /** The User's own AI program, as the preflight finds it: installed, signed in, allowed. */
 function program() {
-  const state: { installed: boolean; status: OwnAiStatus; fresh: boolean; consent: boolean } = {
+  const state: {
+    installed: boolean;
+    status: OwnAiStatus;
+    fresh: boolean;
+    consent: boolean;
+    /** Holds a run until it settles. */
+    running?: Promise<void>;
+  } = {
     installed: true,
     status: { kind: "ready" },
     fresh: true,
@@ -30,6 +37,7 @@ function program() {
     choosesModes: (client) => client === "claude-code",
     async run(request) {
       request.started?.();
+      await state.running;
       return { kind: "finished", reply: "Wrote the notes." };
     },
   };
@@ -72,10 +80,11 @@ async function stoppedMeeting(own: ReturnType<typeof program>) {
     const turns = conversationId ? await core.noteConversation(conversationId) : [];
     return turns.map((turn) => [turn.request.split("\n")[0], turn.outcome, turn.problem ?? null]);
   };
-  return { core, pairingId: started.pairing.id, ask, lines };
+  return { core, mindId, pairingId: started.pairing.id, ask, lines };
 }
 
 const PRESS = "Write the notes from the call";
+const EDITED = "Write the notes from the call, and name an owner for each point";
 
 describe("one line for one press of Write notes (#4319)", { timeout: 60_000 }, () => {
   type Meeting = Awaited<ReturnType<typeof stoppedMeeting>>;
@@ -154,6 +163,46 @@ describe("one line for one press of Write notes (#4319)", { timeout: 60_000 }, (
     await ask(PRESS, WRITE_NOTES);
     expect(await lines()).toEqual([
       ["Add the owners to each point", "unsent", "signed-out"],
+      [PRESS, "unsent", "signed-out"],
+    ]);
+  });
+
+  test("a request typed with the press's own words neither takes a press's line nor gives up its own", async () => {
+    const own = program();
+    own.state.status = { kind: "signed-out" };
+    const { ask, lines } = await stoppedMeeting(own);
+    await ask(PRESS, WRITE_NOTES);
+    await ask(PRESS);
+    own.state.status = { kind: "settings-unreadable" };
+    expect(await ask(PRESS)).toMatchObject({ kind: "link" });
+    expect(await lines()).toEqual([
+      [PRESS, "unsent", "signed-out"],
+      [PRESS, "unsent", "signed-out"],
+      [PRESS, "unsent", null],
+    ]);
+  });
+
+  test("a waiting press whose words the User edited keeps its line when the next press is refused", async () => {
+    const own = program();
+    let finish = () => {};
+    own.state.running = new Promise((done) => {
+      finish = done;
+    });
+    const { core, ask, lines } = await stoppedMeeting(own);
+    expect(await ask("Add the owners to each point")).toMatchObject({ kind: "started" });
+    const waiting = await ask(PRESS, WRITE_NOTES);
+    if (waiting.kind !== "sent") throw new Error(`The press did not wait: ${waiting.kind}.`);
+    const edit = { conversationId: waiting.conversationId, turnId: waiting.turnId, clientId: "w" };
+    await core.editHeldInNote({ ...edit, edit: { kind: "open" } });
+    await core.editHeldInNote({ ...edit, edit: { kind: "save", words: EDITED } });
+    own.state.fresh = false;
+    own.state.status = { kind: "signed-out" };
+    finish();
+    await vi.waitFor(async () => expect((await lines())[1]?.[1]).toBe("unsent"));
+    expect(await ask(PRESS, WRITE_NOTES)).toMatchObject({ kind: "problem", problem: "signed-out" });
+    expect(await lines()).toEqual([
+      ["Add the owners to each point", "landed", null],
+      [EDITED, "unsent", "signed-out"],
       [PRESS, "unsent", "signed-out"],
     ]);
   });
