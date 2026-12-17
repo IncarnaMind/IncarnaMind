@@ -1,0 +1,75 @@
+/**
+ * A verdict given on quotes a scan was unsure of a word of (#4346), for the User's own AI's Check
+ * and the built-in one alike.
+ */
+import { verdictBackedBy } from "../../../shared/scanBacked";
+import { unsureStretches, unsureWordsDetail } from "../../../shared/unsureWords";
+import type { CheckedVersion, Citation, ClaimChange, ClaimCheckResult, GivenVerdict } from "../../api";
+
+export interface ScanQuotesInput {
+  /** The sentence as checked. */
+  readonly sentence: string;
+  /** The verdict as it reads on every quote it gave, found or not: what the User may confirm. */
+  readonly asGiven: ClaimCheckResult;
+  readonly change?: ClaimChange | null;
+  /** The quotes the Citation check found. */
+  readonly found: readonly Citation[];
+  /** The quotes in scope the scan was unsure of a word of. */
+  readonly unsure: readonly Citation[];
+  /** The verdict's line of working, where it worked a figure out from `found`. */
+  readonly workedOut?: string;
+}
+
+/**
+ * `result` with the quotes its scan was unsure of (#4346). Where the found quotes alone back the
+ * verdict (`verdictBackedBy`), it stands, and those quotes are shown beside it. Otherwise it is Not
+ * checked for the unsure word until the User says the quote matches the page, and keeps the
+ * verdict given and its found quotes for then. Not found, a view and a verdict a run or a limit
+ * stopped are left as they are: a scan's quote takes Supported away here, never gives it.
+ */
+export function withScanQuotes(result: ClaimCheckResult, input: ScanQuotesInput): ClaimCheckResult {
+  const [first, ...more] = input.unsure;
+  const { asGiven } = input;
+  if (
+    !first ||
+    asGiven.verdict === "not-checked" ||
+    (asGiven.verdict === "unsupported" &&
+      asGiven.unsupported?.word !== "overstated" &&
+      asGiven.unsupported?.word !== "partly-supported") ||
+    (result.verdict === "not-checked" && result.reason !== "unsure-word")
+  ) {
+    return result;
+  }
+  const given: GivenVerdict = {
+    verdict: asGiven.verdict,
+    says: asGiven.says,
+    unsupported: asGiven.unsupported,
+    calculation: asGiven.calculation,
+    ...(input.change && { change: input.change }),
+    found: [...input.found],
+  };
+  const quotes = input.found.map((citation) => citation.quote);
+  if (
+    result.verdict !== "not-checked" &&
+    verdictBackedBy(
+      input.sentence,
+      { ...given, ...(input.workedOut && { workedOut: input.workedOut }) },
+      quotes,
+    )
+  ) {
+    return { ...result, scanQuotes: [...input.unsure] };
+  }
+  const versions = new Map<string, CheckedVersion>();
+  for (const { documentId, contentHash } of [...result.versions, ...input.found, ...input.unsure])
+    versions.set(documentId, { documentId, contentHash });
+  return {
+    verdict: "not-checked",
+    reason: "unsure-word",
+    detail: unsureWordsDetail(unsureStretches(first.quote, first.unsure ?? [])),
+    evidence: first,
+    given,
+    ...(more.length > 0 && { scanQuotes: more }),
+    versions: [...versions.values()],
+    excluded: [...result.excluded],
+  };
+}

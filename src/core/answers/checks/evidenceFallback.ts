@@ -19,6 +19,24 @@ export interface EvidenceFallback {
  * `unsure-word` or `no-text`; `supported` and `contradicted` also report `document-removed` and
  * `outside-scope` (for Library Documents, never path-cited files).
  */
+/** Whether a quote of an outside verdict is in the Note's scope, or a file the sentence cites. */
+export function inScopeCiteOf(
+  scopeDocumentIds: ReadonlySet<string>,
+  scopeAllDocumentIds: readonly string[] | null,
+  citesItself: ReadonlySet<string | undefined>,
+  citedOutside: (documentId: string) => boolean,
+): (citation: Citation) => boolean {
+  // A no-text Document has no Passages so `scopeDocumentIds` omits it even when it sits in scope.
+  const inNoteScope = (documentId: string) =>
+    scopeDocumentIds.has(documentId) ||
+    (scopeAllDocumentIds === null
+      ? !citedOutside(documentId)
+      : scopeAllDocumentIds.includes(documentId));
+  return (citation) =>
+    inNoteScope(citation.documentId) ||
+    (citesItself.has(citation.documentId) && citedOutside(citation.documentId));
+}
+
 export function evidenceFallbackFor(
   item: JudgedSentence,
   inScopeEvidence: readonly Citation[],
@@ -29,15 +47,12 @@ export function evidenceFallbackFor(
 ): EvidenceFallback | undefined {
   if (inScopeEvidence.length > 0) return undefined;
   const { verdict, cantCheckCites } = item;
-  // A no-text Document has no Passages so `scopeDocumentIds` omits it even when it sits in scope.
-  const inNoteScope = (documentId: string) =>
-    scopeDocumentIds.has(documentId) ||
-    (scopeAllDocumentIds === null
-      ? !citedOutside(documentId)
-      : scopeAllDocumentIds.includes(documentId));
-  const inScopeCite = (citation: Citation) =>
-    inNoteScope(citation.documentId) ||
-    (citesItself.has(citation.documentId) && citedOutside(citation.documentId));
+  const inScopeCite = inScopeCiteOf(
+    scopeDocumentIds,
+    scopeAllDocumentIds,
+    citesItself,
+    citedOutside,
+  );
   const inScopeUnsure = (cantCheckCites?.unsureQuotes ?? []).filter(inScopeCite);
   const inScopeNoText = (cantCheckCites?.noTextQuotes ?? []).filter(inScopeCite);
 

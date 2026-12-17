@@ -1682,6 +1682,8 @@ function storedJudgment(basis: ClaimCheckBasis, result: ClaimPartJudgment): Clai
     readDocuments: _read,
     correction: _correction,
     detailDocumentId: _detailDoc,
+    given: _given,
+    scanQuotes: _scanQuotes,
     ...old
   } = basis;
   const common = {
@@ -1692,6 +1694,8 @@ function storedJudgment(basis: ClaimCheckBasis, result: ClaimPartJudgment): Clai
     ...(result.verdict !== "checking" &&
       result.readDocuments !== undefined && { readDocuments: result.readDocuments }),
     ...(result.kept && { kept: true as const }),
+    ...(result.verdict !== "checking" &&
+      result.scanQuotes?.length && { scanQuotes: result.scanQuotes }),
   };
   return result.verdict === "checking" || result.verdict === "not-checked"
     ? {
@@ -1702,6 +1706,7 @@ function storedJudgment(basis: ClaimCheckBasis, result: ClaimPartJudgment): Clai
         ...(result.verdict === "not-checked" &&
           result.detailDocumentId && { detailDocumentId: result.detailDocumentId }),
         evidence: result.verdict === "not-checked" ? (result.evidence ?? null) : null,
+        ...(result.verdict === "not-checked" && result.given && { given: result.given }),
         says: null,
         unsupported: null,
         calculation: null,

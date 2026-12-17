@@ -11,9 +11,9 @@ import type {
   SuggestionRequest,
 } from "../../src/core";
 import { isStrongMatch, queryOf } from "../../src/core/suggestions";
+import { numbersBacked } from "../../src/shared/numbersBacked";
 import {
   continuationOf,
-  numbersBacked,
   readReply,
   suggestionPrompt,
   unfinishedSentence,

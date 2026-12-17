@@ -19,6 +19,7 @@ import {
   claimCheckActions,
   type FigureCheckAttributes,
   type FigureFootingNow,
+  type GivenVerdict,
   type JudgedWith,
   type JudgedWithKind,
   type RecordCiteResult,
@@ -247,6 +248,31 @@ export const sameJudgedWith = (
     (Object.keys({ ...a, ...b }) as JudgedWithKind[]).every((kind) => a[kind] === b[kind]));
 
 /** A check's attributes as a mark holds them, or null when they aren't one's. Unknown values read safely. */
+const citationList = (value: unknown): CitationAttributes[] =>
+  Array.isArray(value)
+    ? value.filter(
+        (item): item is CitationAttributes => isRecord(item) && typeof item.documentId === "string",
+      )
+    : [];
+
+/** The verdict a Check gave on a quote its scan was unsure of (#4346); null when it isn't one. */
+function readGivenVerdict(value: unknown): GivenVerdict | null {
+  if (!isRecord(value)) return null;
+  const verdict = (["supported", "unsupported", "contradicted"] as const).find(
+    (each) => each === value.verdict,
+  );
+  if (!verdict) return null;
+  const change = readClaimChange(value.change);
+  return {
+    verdict,
+    says: text(value.says),
+    unsupported: readUnsupportedReason(value.unsupported),
+    calculation: readClaimCalculation(value.calculation),
+    ...(change && { change }),
+    found: citationList(value.found),
+  };
+}
+
 function readCheckBasis(value: unknown): ClaimCheckBasis | null {
   if (!isRecord(value)) return null;
   const id = text(value.id);
@@ -266,6 +292,8 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
         (item): item is CitationAttributes => isRecord(item) && typeof item.documentId === "string",
       )
     : [];
+  const scanQuotes = citationList(value.scanQuotes);
+  const given = readGivenVerdict(value.given);
   const judgedWith = readJudgedWith(value.judgedWith);
   const judgedRows = text(value.judgedRows);
   const readBeyondEvidence =
@@ -292,6 +320,8 @@ function readCheckBasis(value: unknown): ClaimCheckBasis | null {
     ...(change && { change }),
     ...(otherwise.length > 0 && { otherwise }),
     ...(replaced.length > 0 && { replaced }),
+    ...(scanQuotes.length > 0 && { scanQuotes }),
+    ...(given && state === "not-checked" && value.reason === "unsure-word" && { given }),
     says: text(value.says),
     unsupported: readUnsupportedReason(value.unsupported),
     calculation: readClaimCalculation(value.calculation),

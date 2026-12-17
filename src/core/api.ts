@@ -8459,6 +8459,21 @@ export interface RecordCiteResult {
 }
 
 /** What one claim check found: the claim-check function's result (`checkClaim`). */
+/**
+ * The verdict a Check gave on a quote its scan was unsure of a word of (#4346), kept on the Not
+ * checked mark it stays until the User says the quote matches the page (`pageChecked` on each of
+ * those quotes). `found`: the quotes it gave that the Citation check found, beside them.
+ */
+export interface GivenVerdict {
+  verdict: ClaimVerdict;
+  says: string | null;
+  unsupported: UnsupportedReason | null;
+  calculation: ClaimCalculation | null;
+  /** The words the Check gave in place of the sentence's, for a verdict that needs a look. */
+  change?: ClaimChange;
+  found: CitationAttributes[];
+}
+
 export type ClaimJudgment =
   | {
       verdict: ClaimVerdict;
@@ -8503,6 +8518,8 @@ export type ClaimJudgment =
       readDocuments?: readonly ClaimReadDocument[];
       /** Document ids of Passages read and found for this judgment beyond its stored evidence (#4050). */
       readBeyondEvidence?: readonly string[];
+      /** Quotes it also gave that its scan was unsure of a word of, shown beside it (#4346). */
+      scanQuotes?: CitationAttributes[];
     }
   | {
       verdict: "not-checked";
@@ -8515,6 +8532,10 @@ export type ClaimJudgment =
       detailDocumentId?: string;
       /** Located quote or page for an `unsure-word` or `no-text` check (#4346). */
       evidence?: Citation | null;
+      /** `unsure-word`: the verdict given on the quotes, shown once the User confirms the page. */
+      given?: GivenVerdict;
+      /** `unsure-word`: the other quotes the scan was unsure of a word of, beside `evidence`. */
+      scanQuotes?: CitationAttributes[];
       versions: CheckedVersion[];
       excluded: LeftOutDocument[];
       recordCites?: RecordCiteResult[];
@@ -8791,6 +8812,13 @@ export interface ClaimCheckBasis {
    * (#4376). Absent where none were confirmed.
    */
   replaced?: CitationAttributes[];
+  /** "not-checked" for `unsure-word`: the verdict given, shown once the User confirms the page (#4346). */
+  given?: GivenVerdict;
+  /**
+   * Quotes the scan was unsure of a word of (#4346): beside `evidence` on an `unsure-word` mark,
+   * and beside the quotes a verdict stands on when those back it alone.
+   */
+  scanQuotes?: CitationAttributes[];
   /** "supported" and "contradicted": what the Document says, in one plain sentence. */
   says: string | null;
   /** "unsupported": why. */

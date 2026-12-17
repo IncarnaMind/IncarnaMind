@@ -45,13 +45,13 @@ import { keywordTerms } from "../documents/keywords";
 import { ConsentDeclinedError, InvalidInputError, isRecord, LocalModeError } from "../errors";
 import type { createEventHub } from "../events";
 import { parseIds, parseMindId } from "../minds";
+import { numbersBacked } from "../../shared/numbersBacked";
 import { givesStructuredOutput } from "../providers/capabilities";
 import type { PreparedChatModel } from "../providers/chat";
 import { outputTokens } from "../providers/outputLimits";
 import type { WorkWall } from "../workWall";
 import {
   continuationOf,
-  numbersBacked,
   readReply,
   SUGGESTION_INSTRUCTIONS,
   suggestionPrompt,

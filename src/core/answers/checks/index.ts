@@ -566,6 +566,30 @@ function withResult(
   sourceText = check.text,
   priorParts: readonly ClaimCheckPart[] = check.parts ?? [],
 ): ClaimCheckAttributes {
+  const {
+    given: _given,
+    scanQuotes: _scanQuotes,
+    ...mark
+  } = resultMark(check, result, at, sourceText, priorParts);
+  // A mark's parts don't carry them: the verdict a scan's unsure quote holds back, and those quotes.
+  const given =
+    result.verdict === "not-checked" && result.reason === "unsure-word" && mark.state === "not-checked"
+      ? result.given
+      : undefined;
+  return {
+    ...mark,
+    ...(given && { given }),
+    ...(result.scanQuotes?.length && { scanQuotes: result.scanQuotes }),
+  };
+}
+
+function resultMark(
+  check: ClaimCheckAttributes,
+  result: ClaimCheckResult,
+  at: string,
+  sourceText: string,
+  priorParts: readonly ClaimCheckPart[],
+): ClaimCheckAttributes {
   // Every result is its sentence's one part, a run's own too (a limit, a stop, a time limit): a
   // mark's state is read from its parts, so one left from an earlier check would show that check's.
   if (!result.parts && sourceText.length > 0)
