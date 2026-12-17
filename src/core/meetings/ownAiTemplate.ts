@@ -215,7 +215,8 @@ export function syncOwnAiTemplateWithBlocks(
       continue;
     }
     if (entry.state === "pending-apply") {
-      if (!accepted && (entry.requests.length === 0 || hasPendingRequests(entry, blocks))) {
+      // A rewrite of several Blocks moves the control once the last of its changes is decided.
+      if (hasPendingRequests(entry, blocks) || (!accepted && entry.requests.length === 0)) {
         next.push(entry);
       } else {
         next.push({ ...entry, state: accepted ? "applied" : "undone" });
