@@ -23,11 +23,11 @@ const GIVE_UP_MS = 100 * 60_000;
 const SPEC = /^(e2e\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.spec\.ts)(?::[1-9][0-9]{0,5})?$/;
 const GREP = /^[\p{L}\p{N} _.,:+*?|()[\]^$/\\'#-]*$/u;
 const USAGE =
-  "Usage: node scripts/run-specs.mjs [--os linux|macos|windows] [--repeat 1-10] [--grep REGEX] <spec>...\n" +
+  "Usage: node scripts/run-specs.mjs [--os linux|macos|windows] [--repeat 1-10] [--workers 1|2] [--grep REGEX] <spec>...\n" +
   "A spec is e2e/<name>.spec.ts, or e2e/<name>.spec.ts:<line>. The branch must be pushed.";
 
 /** What is wrong with the inputs, in plain words; nothing is wrong when it is empty. */
-function problemsWith({ specs, os, repeat, grep }) {
+function problemsWith({ specs, os, repeat, grep, workers = "" }) {
   const problems = [];
   const names = specs.trim().split(/\s+/).filter(Boolean);
   if (names.length === 0) problems.push("Name at least one spec, such as e2e/undoPill.spec.ts.");
@@ -50,6 +50,9 @@ function problemsWith({ specs, os, repeat, grep }) {
   }
   if (!/^(10|[1-9])$/.test(repeat)) {
     problems.push(`repeat must be a whole number from 1 to 10, not ${JSON.stringify(repeat)}.`);
+  }
+  if (workers && !/^[12]$/.test(workers)) {
+    problems.push(`workers must be 1 or 2, not ${JSON.stringify(workers)}.`);
   }
   if (grep) {
     if (grep.length > 200 || !GREP.test(grep)) {
@@ -209,6 +212,7 @@ async function main() {
         check: { type: "boolean", default: false },
         os: { type: "string", default: "linux" },
         repeat: { type: "string", default: "1" },
+        workers: { type: "string", default: "" },
         grep: { type: "string", default: "" },
       },
     });
@@ -221,6 +225,7 @@ async function main() {
     const inputs = {
       specs: process.env.SPECS ?? "",
       repeat: process.env.REPEAT ?? "",
+      workers: process.env.WORKERS ?? "",
       grep: process.env.GREP ?? "",
     };
     const problems = problemsWith(inputs);
@@ -233,6 +238,7 @@ async function main() {
     specs: positionals.join(" "),
     os: values.os,
     repeat: values.repeat,
+    workers: values.workers,
     grep: values.grep,
   };
   const problems = problemsWith(inputs);
@@ -248,6 +254,7 @@ async function main() {
     "-f",
     `repeat=${inputs.repeat}`,
   ];
+  if (inputs.workers) flags.push("-f", `workers=${inputs.workers}`);
   if (inputs.grep) flags.push("-f", `grep=${inputs.grep}`);
   const dispatched = gh("workflow", "run", WORKFLOW, "--ref", target.branch, ...flags);
   const id = await runFor(target, since, dispatched);

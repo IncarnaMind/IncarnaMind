@@ -595,14 +595,22 @@ export function actionOfOpenCodeTool(
     return filePath === "" ? null : { kind: "read", ...placeOf(filePath, places) };
   }
 
+  if (name === "list" || name === "ls") {
+    return searchActionOf(filePath, "", places, undefined, "list");
+  }
+
   if (
     name === "glob" ||
     name === "grep" ||
-    name === "list" ||
-    name === "ls" ||
     (kind === "search" && (readByKind || (forCard && filePath !== "")))
   ) {
-    return searchActionOf(filePath, text(input.pattern) || text(input.query), places);
+    return searchActionOf(
+      filePath,
+      text(input.pattern) || text(input.query),
+      places,
+      undefined,
+      "find",
+    );
   }
 
   if (name === "skill") {

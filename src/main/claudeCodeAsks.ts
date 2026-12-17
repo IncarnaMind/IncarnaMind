@@ -144,8 +144,11 @@ export function actionOf(
     const path = text(input.file_path) || text(input.notebook_path);
     return path === "" ? null : { kind: "read", ...placeOf(path, places) };
   }
+  if (name === "LS") {
+    return searchActionOf(text(input.path), "", places, undefined, "list");
+  }
   if (CLAUDE_CODE_SEARCH_TOOLS.has(name)) {
-    return searchActionOf(text(input.path), text(input.pattern), places);
+    return searchActionOf(text(input.path), text(input.pattern), places, undefined, "find");
   }
   if (name === "WebFetch") {
     const url = text(input.url);

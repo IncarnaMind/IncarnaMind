@@ -246,6 +246,7 @@ const ITEM_KEYS = new Map<MessageKey, MessageKey>(
       "check-unsupported",
       "isolation.sealed",
       "managed-settings",
+      "newer-version",
       "no-marks",
       "service.apiKey",
       "signed-out.apiKey",

@@ -6,6 +6,8 @@ export interface RecordedConversationDir {
   readonly libraryDir: string;
   readonly fileCount: number;
   readonly totalBytes?: number;
+  /** Bytes of the file list as last written, which sizes the limit it is read back with. */
+  readonly manifestBytes?: number;
   readonly lastUsedAt?: number;
   readonly pendingClear?: true;
   readonly unsafeSkipCount?: number;
@@ -58,6 +60,7 @@ export function parseState(raw: string): {
         entry.fileCount >= 0
       ) {
         const totalBytes = optionalNonNegInt(entry.totalBytes);
+        const manifestBytes = optionalNonNegInt(entry.manifestBytes);
         const lastUsedAt = optionalNonNegInt(entry.lastUsedAt);
         const unsafeSkipCount = optionalNonNegInt(entry.unsafeSkipCount);
         map.set(key, {
@@ -65,6 +68,7 @@ export function parseState(raw: string): {
           libraryDir: entry.libraryDir,
           fileCount: Math.floor(entry.fileCount),
           ...(totalBytes !== undefined && { totalBytes }),
+          ...(manifestBytes !== undefined && { manifestBytes }),
           ...(lastUsedAt !== undefined && { lastUsedAt }),
           ...(entry.pendingClear === true && { pendingClear: true as const }),
           ...(unsafeSkipCount !== undefined && unsafeSkipCount > 0 && { unsafeSkipCount }),
@@ -84,6 +88,7 @@ export const sameRecord = (a: RecordedConversationDir, b: RecordedConversationDi
   a.libraryDir === b.libraryDir &&
   a.fileCount === b.fileCount &&
   a.totalBytes === b.totalBytes &&
+  a.manifestBytes === b.manifestBytes &&
   a.lastUsedAt === b.lastUsedAt &&
   a.pendingClear === b.pendingClear &&
   a.unsafeSkipCount === b.unsafeSkipCount;

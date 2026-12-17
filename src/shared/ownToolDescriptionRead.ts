@@ -28,9 +28,8 @@ const FLAT_MCP_TOOL_FILE =
  * server name, and a known IncarnaMind Tool JSON file name so a User's own file — even inside a
  * folder named `incarnamind` or sharing a Tool name — stays shown.
  */
-export function isOwnToolDescriptionRead(action: NoteAction): boolean {
-  if (action.kind !== "read") return false;
-  const cleaned = action.value.trim().replace(/(?::\d+(?:-\d+)?|#L\d+(?:-L\d+)?)$/, "");
+function isOwnToolDescriptionPath(raw: string): boolean {
+  const cleaned = raw.trim().replace(/(?::\d+(?:-\d+)?|#L\d+(?:-L\d+)?)$/, "");
   if (cleaned === "") return false;
   const segments = cleaned.split(/[/\\]+/).filter((part) => part !== "");
   const fileName = segments.at(-1);
@@ -73,6 +72,19 @@ export function isOwnToolDescriptionRead(action: NoteAction): boolean {
       (parent !== undefined && MCP_CONTAINERS.has(parent)) ||
       (parent === "tools" && grandParent !== undefined && MCP_CONTAINERS.has(grandParent))
     );
+  }
+  return false;
+}
+
+export function isOwnToolDescriptionRead(action: NoteAction): boolean {
+  if (action.kind !== "read" && action.kind !== "find" && action.kind !== "list") return false;
+  if (action.path !== undefined && isOwnToolDescriptionPath(action.path)) return true;
+  if (isOwnToolDescriptionPath(action.value)) return true;
+  if (action.kind === "find") {
+    const match = /\.(?:schema\.json|json)(?=\s)/.exec(action.value);
+    if (match) {
+      return isOwnToolDescriptionPath(action.value.slice(0, match.index + match[0].length));
+    }
   }
   return false;
 }

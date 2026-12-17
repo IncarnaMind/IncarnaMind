@@ -21,7 +21,7 @@ import { documentTableInput } from "./documentTables";
 import {
   type AnalysisRecorder,
   createAnalysisRecorder,
-  isStillStartingAnalysis,
+  isUnrunAnalysisWait,
   MAX_ANALYSES_PER_ANSWER,
   noMarkers,
 } from "./recorder";
@@ -121,7 +121,9 @@ function libraryRunReport(
     lines.push(
       end.kind === "unavailable" && end.reason === "starting"
         ? "Python is still starting on this computer. Try again in a moment."
-        : `The run did not finish (${end.kind}${at}), so it gave no number. An error's message isn't shown, because it can quote the lists.`,
+        : end.kind === "unavailable" && end.reason === "busy"
+          ? "Python was busy with other analyses on this computer. Try again in a moment."
+          : `The run did not finish (${end.kind}${at}), so it gave no number. An error's message isn't shown, because it can quote the lists.`,
     );
     return lines.join("\n");
   }
@@ -674,7 +676,7 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
       const job = { language: "python" as const, code, inputs: jobs };
       const ran = await recorder.run(
         () => runAnalysis(options.runtime, job, signal, options.onPhase),
-        (each) => !isStillStartingAnalysis(each.result.end),
+        (each) => !isUnrunAnalysisWait(each.result.end),
       );
       if (!ran) return analysesAtTheLimit();
       const { number, value: run } = ran;

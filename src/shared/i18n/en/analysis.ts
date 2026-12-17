@@ -22,6 +22,8 @@ export const messages = {
   "analysis.python.failure.load": "it doesn’t run on this computer",
   "analysis.table.more": "{count} more rows are in the Analysis.",
   "analysis.table.more.one": "1 more row is in the Analysis.",
+  "analysis.unavailable.busy":
+    "Analysis couldn’t run: Python was busy with other analyses. Try again in a moment.",
   "analysis.unavailable.missing":
     "Analysis can’t run: some of its files are missing. Reinstall IncarnaMind.",
   "analysis.unavailable.noSandbox": "Analyses need the app’s sandbox, which is off",

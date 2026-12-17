@@ -21,7 +21,7 @@ export const MAX_UNSAFE_RECORD_SKIPS = 3;
 export interface UnsafeFolderVerifier {
   readManifest(
     folder: string,
-    fileCount: number,
+    recorded: Pick<RecordedConversationDir, "fileCount" | "manifestBytes">,
   ): Promise<
     | { readonly kind: "ok"; readonly manifest: ManifestData }
     | { readonly kind: "missing" | "invalid" }
@@ -188,7 +188,7 @@ async function tryClearVerifiedUnsafeFolder(
   ) {
     return keepVisible("unverified");
   }
-  const read = await unsafeTarget.readManifest(realTarget, recorded.fileCount);
+  const read = await unsafeTarget.readManifest(realTarget, recorded);
   if (read.kind === "error") return keepVisible("unreachable");
   if (
     read.kind !== "ok" ||

@@ -25,6 +25,7 @@ import {
   reservePreviousDocumentPaths,
   resolveFolderDirs,
 } from "./conversationFilesLayout";
+import { buildFolderDirMap } from "./conversationFilesLook";
 
 export {
   CONVERSATION_INDEX_FILE,
@@ -48,6 +49,8 @@ export interface ConversationFileDocMeta {
   readonly contentHash: string;
   readonly contentKey: string;
   readonly size: number;
+  readonly notRead?: string;
+  readonly incomplete?: boolean;
 }
 
 export interface ConversationFileUnreadyMeta {
@@ -78,6 +81,8 @@ export type ConversationFileEntry =
       readonly size: number;
       readonly relPath: string;
       readonly fullRelPath: string;
+      readonly notRead?: string;
+      readonly incomplete?: boolean;
     }
   | {
       readonly kind: "note";
@@ -99,6 +104,7 @@ export interface ConversationFilePlan {
   readonly listings: readonly ConversationFolderListing[];
   readonly byPath: ReadonlyMap<string, ConversationFileLookup>;
   readonly byPathLower: ReadonlyMap<string, ConversationFileLookup>;
+  readonly folderNames: ReadonlyMap<string, string>;
   /**
    * The same plan without the Documents and Notes `keep` refuses, every other path unchanged, so a
    * copy that left reach goes without renaming the copies the program may be reading. A path that
@@ -219,6 +225,7 @@ export function planConversationFiles(input: {
       ) ?? claimUniqueName(takenIn(dir), baseName, ".txt", maxFileChars, nextIn(dir));
     const relPath = `${dir}/${fileName}`;
     const fullRelPath = `${libraryDir}/${relPath}`;
+    const incomplete = doc.incomplete === true || Boolean(doc.notRead);
     const entry: DocEntry = {
       kind: "document",
       documentId: doc.id,
@@ -230,6 +237,8 @@ export function planConversationFiles(input: {
       size: doc.size,
       relPath,
       fullRelPath,
+      ...(doc.notRead !== undefined && { notRead: doc.notRead }),
+      ...(incomplete && { incomplete: true }),
       dir,
     };
     docEntries.push(entry);
@@ -281,5 +290,6 @@ export function planConversationFiles(input: {
     scopeNotice: input.scopeNotice,
     ownTranscriptId: input.ownTranscriptId,
     lookups: lookupsOf(libraryDir, docEntries, noteEntries),
+    folderNames: buildFolderDirMap(libraryDir, input.folders, dirOf),
   });
 }

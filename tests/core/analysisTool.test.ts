@@ -1075,6 +1075,53 @@ describe("an Analysis an Answer runs", () => {
     expect(toolRecord(waitingCalls, () => null)).toBe("");
   });
 
+  // protects=a busy wait that ran out before this call's code was sent tells the AI Python was busy with other analyses, consumes no Analysis number, and leaves no record line (#4213); fails_when=busy waits count toward the 6-analysis limit, emit a record line, or say the code timed out
+  test("busy analysis waits say Python was busy, take no Analysis number, and write no record line", async () => {
+    let attempts = 0;
+    const model = analysingModel({
+      query: "revenue",
+      runs: [salesRun(), salesRun()],
+      answer: "Revenue came to [=1].",
+    });
+    const { core, runtime } = await setUp(model, () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return {
+          end: {
+            kind: "unavailable",
+            reason: "busy",
+            detail: "Python was busy with other analyses.",
+          },
+        };
+      }
+      return totalOf();
+    });
+
+    const { answer } = await askAndRead(core, "What was the total revenue?");
+
+    expect(runtime.jobs).toHaveLength(2);
+    expect(answer.analyses).toHaveLength(1);
+    expect(answer.analyses[0]?.number).toBe(1);
+    const results = told(model, "run_analysis");
+    expect(results[0]).toContain("Python was busy with other analyses");
+    expect(results[0]).not.toContain("ran longer than");
+    expect(results[0]).not.toContain("Analysis 1");
+    expect(results[1]).toContain("Analysis 1:");
+    const busyCalls = answer.toolCalls.filter(
+      (call) =>
+        call.source === "analysis" &&
+        call.analysis?.end === "unavailable" &&
+        call.analysis.reason === "busy",
+    );
+    expect(busyCalls).toHaveLength(1);
+    expect(busyCalls[0]?.analysis?.number).toBeUndefined();
+    const record = toolRecord(answer.toolCalls, () => null);
+    expect(record).not.toContain("Analysis 0");
+    expect(record).not.toContain(": unavailable");
+    expect(record).toContain("Analysis 1");
+    expect(toolRecord(busyCalls, () => null)).toBe("");
+  });
+
   test("a sheet longer than an Analysis reads is read only in part, and the model is told to say so", async () => {
     const rows = Array.from(
       { length: 200_050 },

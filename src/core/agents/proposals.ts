@@ -138,6 +138,7 @@ import {
   unmadeRows,
 } from "./tableChanges";
 import { emptyTab, holdsTab, openTabs, placeTabs, tabFence } from "./tabs";
+import { withoutStaleCites } from "./updateCitationFiles";
 import {
   checkedUpdateCitation,
   type UpdateCitationGuard,
@@ -1539,6 +1540,8 @@ export interface ProposeOptions {
   allowEmptyTab?: boolean;
   /** Enforces Update-the-sentence constraints on `propose_changes` (#4285). */
   updateCitation?: UpdateCitationGuard;
+  /** No write can cite (Documents read as files): the rewrite takes the stale Citation out (#4392). */
+  cannotCite?: boolean;
   /**
    * The requests of this run whose changes apply once it ends (`NamedOptions.ownPending`): a
    * change to what they added or changed replaces theirs there, so the Note takes its last word.
@@ -2079,9 +2082,13 @@ export function proposeNamed(
     ...(options.checkpoint && { checkpoint: options.checkpoint }),
   });
   const outcome = change.write((copy) =>
-    checkedUpdateCitation(copy, writeNamed(copy, note, changes, options), options, (reason) => {
-      throw new ChangeRefused(reason, "");
-    }),
+    withoutStaleCites(
+      copy,
+      checkedUpdateCitation(copy, writeNamed(copy, note, changes, options), options, (reason) => {
+        throw new ChangeRefused(reason, "");
+      }),
+      options,
+    ),
   );
   switch (outcome.kind) {
     case "written":

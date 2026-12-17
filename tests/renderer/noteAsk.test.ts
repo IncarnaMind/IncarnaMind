@@ -10,7 +10,7 @@ import { Editor, getSchema } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { DOMParser } from "linkedom";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import {
   type AgentPairing,
@@ -62,6 +62,10 @@ const bridge = {
   runningTurns: [] as NoteTurnEvent[],
   noteRunningTurns: async () => bridge.runningTurns,
   discardInNote: async () => true,
+  stops: [] as string[],
+  stopInNote: async (key: string) => {
+    bridge.stops.push(key);
+  },
   conversations: [] as NoteConversationSummary[],
   noteConversations: async () => bridge.conversations,
   latestByMind: {} as Record<string, string | null>,
@@ -129,6 +133,7 @@ const {
   sendUnsent,
   setNoteDraft,
   startNewConversation,
+  stopInNote,
   turnApplied,
   useEditedRequests,
   useNoteAsks,
@@ -139,6 +144,7 @@ const {
   withoutCitations,
   writingAsAsked,
 } = await import("../../src/renderer/src/ownAiInNote");
+const { putNoteAgents, useAskable } = await import("../../src/renderer/src/askYourAiStore");
 const { useNotices } = await import("../../src/renderer/src/notices");
 const { useUndo } = await import("../../src/renderer/src/undo");
 const { waitForNoteTurn } = await import("../../src/renderer/src/citationUpdateState");
@@ -189,6 +195,7 @@ beforeEach(() => {
   bridge.updated = [];
   bridge.handed = [];
   bridge.deleted = [];
+  bridge.stops = [];
   bridge.runningTurns = [];
   bridge.conversations = [];
   bridge.latestByMind = {};
@@ -1403,6 +1410,99 @@ describe("a change made while the request runs (#3885)", () => {
       bridge.runningTurns = originalRunning;
       bridge.now = null;
     }
+  });
+
+  describe("a Stop pressed before the request has its conversation (#4392)", () => {
+    const originalAsk = bridge.askInNote;
+    const askable = useAskable.getState();
+    let returns: ((value: NoteRequestStart) => void)[] = [];
+    beforeEach(() => {
+      returns = [];
+      bridge.askInNote = () => new Promise<NoteRequestStart>((resolve) => returns.push(resolve));
+      putNoteAgents("mind-A", [claude]);
+      putNoteAgents("mind-B", [claude]);
+    });
+    afterEach(() => {
+      bridge.askInNote = originalAsk;
+      useAskable.setState(askable, true);
+    });
+    const send = (mindId: string, conversationId?: string | null) =>
+      askInNote(
+        mindId,
+        { words: "Sum up", quote: "", selection: null },
+        { pairingId: claude.id, ...(conversationId !== undefined && { conversationId }) },
+      );
+    const stop = (mindId: string) =>
+      stopInNote(mindId, { conversationId: null, pairingId: claude.id, mindId, startedAt: null });
+    const started = (conversationId: string): NoteRequestStart => ({
+      kind: "started",
+      pairing: claude,
+      conversationId,
+      turnId: `t-${conversationId}`,
+    });
+    const works = (mindId: string, conversationId: string, askedIn: string | null = null) =>
+      tell(
+        event({
+          mindId,
+          pairingId: claude.id,
+          state: "working",
+          conversationId,
+          turnId: `t-${conversationId}`,
+          askedIn,
+        }),
+      );
+
+    // protects=the Stop reaches the request's own conversation when its first working event comes before the Send returns, and no other conversation says Stopping; fails_when=heard() adopts the conversation without passing the Stop on to the core
+    test("stops its conversation when the first event comes before the Send returns", async () => {
+      const sending = send("mind-B", null);
+      await stop("mind-B");
+      works("mind-B", "conv-other", "window-2");
+      expect(ask("conv-other")?.stopping).toBeUndefined();
+      expect(bridge.stops).toEqual(["mind-B"]);
+      works("mind-B", "conv-new");
+      expect(ask("conv-new")?.stopping).toBe(true);
+      expect(bridge.stops).toEqual(["mind-B", "conv-new"]);
+      returns[0]?.(started("conv-new"));
+      await sending;
+      expect(ask("conv-new")?.stopping).toBe(true);
+      expect(bridge.stops).toEqual(["mind-B", "conv-new"]);
+    });
+
+    // protects=the same for a request sent before its Note's conversation was chosen; fails_when=the Stop is dropped once the working event has put the conversation in place
+    test("stops its conversation when the request named none", async () => {
+      const sending = send("mind-B");
+      await stop("mind-B");
+      works("mind-B", "conv-new");
+      returns[0]?.(started("conv-new"));
+      await sending;
+      expect(ask("conv-new")?.stopping).toBe(true);
+      expect(bridge.stops).toEqual(["mind-B", "conv-new"]);
+    });
+
+    // protects=a request the User did not stop runs on when the same program has a stopped one waiting, and the stopped one is still stopped; fails_when=a Send takes the waiting place's Stop without owning it
+    test.each([
+      ["an earlier conversation of the Note", "mind-A", "conv-old"],
+      ["another Note", "mind-B", "conv-old"],
+      ["another Note's new conversation", "mind-B", null],
+    ])("leaves a request to %s running", async (_name, mindId, conversationId) => {
+      const first = send("mind-A", null);
+      await stop("mind-A");
+      const second = send(mindId, conversationId);
+      const at = conversationId ?? "conv-second";
+      if (conversationId === null) works(mindId, at);
+      returns[1]?.(started(at));
+      await second;
+      expect(ask(at)?.state).toBe("working");
+      expect(ask(at)?.stopping).toBeUndefined();
+      expect(bridge.stops).toEqual(["mind-A"]);
+
+      works("mind-A", "conv-first");
+      returns[0]?.(started("conv-first"));
+      await first;
+      expect(ask("conv-first")?.stopping).toBe(true);
+      expect(ask(at)?.stopping).toBeUndefined();
+      expect(bridge.stops).toEqual(["mind-A", "conv-first"]);
+    });
   });
 
   // protects=while a blank Note's first Send is in flight on pairing P, interleaved working events from another Note (or an already-known conversation or another window) on pairing P never switch the active conversation away from the blank Note, and a link failure never wipes the other Note's running conversation (#4113); fails_when=heard() adopts another Note's conversation id or unsent() clears another Note's working state
