@@ -9,7 +9,7 @@ import {
   writeAppliedChangeRecord,
 } from "../../shared/appliedChangeRecord";
 import type { ProposalSummary } from "../../shared/changeSummary";
-import { decideProposals, type ResolvedProposal } from "../../shared/proposals";
+import { decideProposals, pendingProposals, type ResolvedProposal } from "../../shared/proposals";
 import { MIND_SETTINGS_FIELD, type NoteReviseProposal } from "../api";
 import { InvalidInputError } from "../errors";
 
@@ -31,6 +31,33 @@ export function parseReviseProposal(value: unknown): NoteReviseProposal | undefi
     throw new InvalidInputError({ key: "error.agent.askRequest" });
   }
   return { request, ids };
+}
+
+/**
+ * Checks whether `candidate` still names at least one pending proposal on `mindId`, returning
+ * only its live proposal ids, or `undefined` once the Change Card is settled or gone (#822).
+ */
+export function liveReviseProposal(
+  mindBlocks: (<T>(mindId: string, look: (blocks: Y.XmlFragment) => T) => T) | undefined,
+  mindId: string,
+  candidate: NoteReviseProposal | undefined,
+): NoteReviseProposal | undefined {
+  if (!candidate || !mindBlocks) return candidate;
+  try {
+    const wanted = new Set(candidate.ids);
+    const liveIds = [
+      ...new Set(
+        mindBlocks(mindId, (blocks) =>
+          pendingProposals(blocks)
+            .filter((ref) => ref.request === candidate.request && wanted.has(ref.id))
+            .map((ref) => ref.id),
+        ),
+      ),
+    ];
+    return liveIds.length > 0 ? { request: candidate.request, ids: liveIds } : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export interface ScopedOwnProposals {

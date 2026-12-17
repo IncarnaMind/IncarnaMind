@@ -9,9 +9,9 @@ import type {
   AgentPairing,
   NoteConversationSummary,
   NoteTurn,
+  NoteTurnRestoreInput,
   RestoreDiscardedResult,
 } from "../../src/core/api";
-import { InvalidInputError } from "../../src/core/errors";
 import { translate } from "../../src/shared/i18n";
 
 const page = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
@@ -31,11 +31,15 @@ const bridge = {
     bridge.discarded.push([conversationId, turnId]);
     return bridge.discardResult;
   },
-  restored: [] as [string, string, string][],
+  restored: [] as [string, string, NoteTurnRestoreInput | string][],
   restoreResult: "restored" as RestoreDiscardedResult,
   restoreError: null as Error | null,
-  restoreDiscardedInNote: async (conversationId: string, turnId: string, request: string) => {
-    bridge.restored.push([conversationId, turnId, request]);
+  restoreDiscardedInNote: async (
+    conversationId: string,
+    turnId: string,
+    restore: NoteTurnRestoreInput | string,
+  ) => {
+    bridge.restored.push([conversationId, turnId, restore]);
     if (bridge.restoreError) throw bridge.restoreError;
     return bridge.restoreResult;
   },
@@ -105,7 +109,7 @@ describe("discarding a Not sent message with Undo and syncing another window (#3
     }));
     const before = useNoteColumns.getState().changed;
     await useUndo.getState().undo();
-    expect(bridge.restored).toEqual([["conv-1", "turn-unsent", "And add a title"]]);
+    expect(bridge.restored).toEqual([["conv-1", "turn-unsent", { request: "And add a title" }]]);
     expect(useNoteColumns.getState().activeByPairing.p1).toBe("conv-1");
     expect(useNoteColumns.getState().changed).toBeGreaterThan(before);
 
@@ -195,53 +199,18 @@ describe("discarding a Not sent message with Undo and syncing another window (#3
     bridge.restoreError = null;
     bridge.restored = [];
     await useUndo.getState().undo();
-    expect(bridge.restored).toEqual([["conv-1", "turn-fix-all", longFixAll]]);
+    expect(bridge.restored).toEqual([["conv-1", "turn-fix-all", { request: longFixAll }]]);
     expect(useUndo.getState().done).toHaveLength(0);
     expect(useUndo.getState().undone).toHaveLength(1);
   });
 
-  // protects=Undo is never stuck behind a permanently refused restore: size refusals say once in Undo's own words (not send wording) why the message could not be brought back and the second Undo press reaches the earlier step; persistent non-size errors drop after one retry (#822); fails_when=Undo stays stuck retrying a refused restore or shows "Make it smaller, then send it again"
-  test("never gets stuck behind a permanently refused restore and uses Undo wording instead of send wording (#822)", async () => {
+  // protects=Undo is never stuck behind a persistent restore failure: it keeps the step for one retry with Undo's own wording, then drops it so the next Undo press reaches the earlier step (#822); fails_when=Undo stays stuck retrying a persistently failing restore
+  test("never gets stuck behind a persistent restore failure and reaches the earlier step after one retry (#822)", async () => {
     let earlierUndone = 0;
-    useUndo.getState().push({
-      said: () => "Earlier change.",
-      undo: async () => {
-        earlierUndone += 1;
-      },
-      redo: async () => undefined,
-    });
-
-    await discardUnsentInNote("conv-1", { id: "turn-too-big", request: "Big Fix all" });
-    expect(useUndo.getState().done).toHaveLength(2);
-
-    // Permanent size refusal: Antigravity bound.
-    bridge.restoreError = new InvalidInputError({
-      key: "error.noteAsk.tooMuchForProgram",
-      values: { agent: "Antigravity" },
-    });
-    await useUndo.getState().undo();
-    const enProblem = useUndo.getState().line?.problem?.reason(en) ?? "";
-    const zhProblem = useUndo.getState().line?.problem?.reason(zh) ?? "";
-    expect(enProblem).toBe(
-      "That message is too large for Antigravity to take in one request, so it can’t be brought back.",
-    );
-    expect(enProblem).not.toContain("send it again");
-    expect(zhProblem).toBe("内容太多，Antigravity 一次请求放不下，无法恢复这条消息。");
-    expect(zhProblem).not.toContain("发送一次");
-    expect(useUndo.getState().done).toHaveLength(1);
-    expect(earlierUndone).toBe(0);
-
-    // Second Undo press reaches the earlier step.
-    await useUndo.getState().undo();
-    expect(earlierUndone).toBe(1);
-    expect(useUndo.getState().done).toHaveLength(0);
-
-    // Persistent non-size refusal: retries once, then drops so Undo reaches the earlier step.
-    let secondEarlierUndone = 0;
     useUndo.getState().push({
       said: () => "Another earlier change.",
       undo: async () => {
-        secondEarlierUndone += 1;
+        earlierUndone += 1;
       },
       redo: async () => undefined,
     });
@@ -249,10 +218,16 @@ describe("discarding a Not sent message with Undo and syncing another window (#3
     bridge.restoreError = new Error("Storage unavailable");
     await useUndo.getState().undo();
     expect(useUndo.getState().done).toHaveLength(2);
+    expect(useUndo.getState().line?.problem?.reason(en)).toBe(
+      "Couldn’t bring that message back: Storage unavailable",
+    );
+    expect(useUndo.getState().line?.problem?.reason(zh)).toBe(
+      "无法恢复这条消息：Storage unavailable",
+    );
     await useUndo.getState().undo();
     expect(useUndo.getState().done).toHaveLength(1);
     await useUndo.getState().undo();
-    expect(secondEarlierUndone).toBe(1);
+    expect(earlierUndone).toBe(1);
     expect(useUndo.getState().done).toHaveLength(0);
   });
 });

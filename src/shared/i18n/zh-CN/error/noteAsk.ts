@@ -1,6 +1,7 @@
 import type { messages as english } from "../../en/error/noteAsk";
 
 export const messages = {
+  "error.noteAsk.documentNotShared": "这个文档现在未共享给 {agent}，没有发送任何内容。",
   "error.noteAsk.heldEditing": "这条消息正在另一个窗口中编辑。在那里保存或取消后再发送。",
   "error.noteAsk.heldNotSaved": "IncarnaMind 无法保存你的修改。点“保存”再试一次。",
   "error.noteAsk.heldNotSent": "IncarnaMind 无法发送这条消息。点“立即发送”再试一次。",
