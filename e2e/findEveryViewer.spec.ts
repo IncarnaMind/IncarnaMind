@@ -539,7 +539,8 @@ test("a long Document of each kind: the count is right, and typing in the field 
     await field.fill("");
     const oneLetter = Date.now();
     await window.keyboard.type("e");
-    await expect(bar.getByTestId("viewer-find-count")).toHaveText(/^1 of \d{4,}/);
+    // A new query starts at the first match in view, which need not be the Document's first.
+    await expect(bar.getByTestId("viewer-find-count")).toHaveText(/^\d+ of \d{4,}$/);
     const many = Date.now() - oneLetter;
     const longestTask = await window.evaluate(
       () => (globalThis as unknown as { longestTask: number }).longestTask,
