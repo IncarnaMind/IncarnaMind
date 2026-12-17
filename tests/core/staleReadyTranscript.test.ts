@@ -722,9 +722,20 @@ describe("stale ready Document & single read after Stop (#462)", () => {
       const { core, record } = await transcribingCore(await createTempDataFolder(), {
         engine: { lines: ["Turn one.", "Turn two."], theirLines: ["Reply one.", "Reply two."] },
       });
-      const extracting: string[] = [];
+      let tid: string | null = null;
+      let stopStarted = false;
+      let transcriptRequeued = false;
+      const transcriptReads: string[] = [];
+      const extractingAfterRequeue: string[] = [];
       const off = core.on("document.status", (doc) => {
-        if (doc.status === "extracting") extracting.push(doc.id);
+        if (stopStarted && tid !== null && doc.id === tid && doc.status === "queued") {
+          transcriptRequeued = true;
+          extractingAfterRequeue.length = 0;
+        }
+        if (doc.status === "extracting") {
+          if (stopStarted && tid !== null && doc.id === tid) transcriptReads.push(doc.id);
+          if (transcriptRequeued) extractingAfterRequeue.push(doc.id);
+        }
       });
       try {
         const linkedDir = await createSourceFolder();
@@ -738,7 +749,7 @@ describe("stale ready Document & single read after Stop (#462)", () => {
         await core.startMeeting({ meetingId: meeting.id, systemAudio: true });
         record(3 * SECOND, ["microphone"]);
         const first = await until(core, meeting.id, (t) => t.lines >= 1 && t.documentId !== null);
-        const tid = first.documentId as string;
+        tid = first.documentId as string;
         await waitForProcessing(core, [tid]);
 
         await core.addLinkedFolder(linkedDir);
@@ -753,18 +764,23 @@ describe("stale ready Document & single read after Stop (#462)", () => {
         record(5 * SECOND, ["system", "microphone"]);
         await until(core, meeting.id, (t) => t.lines >= 3);
 
-        extracting.length = 0;
+        stopStarted = true;
+        if ((await core.listDocuments()).find((d) => d.id === tid)?.status === "queued") {
+          transcriptRequeued = true;
+        }
         await core.stopMeeting(meeting.id);
         await until(core, meeting.id, (t) => t.state === "saved");
         await waitForProcessing(core, [tid]);
         await expect
-          .poll(() => extracting.filter((id) => id !== tid).length)
+          .poll(() => extractingAfterRequeue.filter((id) => id !== tid).length)
           .toBeGreaterThanOrEqual(5);
         await waitForProcessing(core, [tid]);
 
-        const reads = extracting.filter((id) => id === tid);
-        expect(reads).toHaveLength(1);
-        expect(extracting.indexOf(tid)).toBeLessThanOrEqual(5);
+        expect(transcriptRequeued).toBe(true);
+        expect(transcriptReads).toHaveLength(1);
+        const transcriptPos = extractingAfterRequeue.indexOf(tid);
+        expect(transcriptPos).toBeGreaterThanOrEqual(0);
+        expect(transcriptPos).toBeLessThanOrEqual(5);
         expect(await indexedText(core, tid, "Reply two")).toContain("Reply two.");
       } finally {
         off();

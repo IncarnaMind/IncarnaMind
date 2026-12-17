@@ -3273,23 +3273,20 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         return { taskMs, landMs };
       };
 
-      // Warm up JIT/caches, then compare 12 rows (72 cells) vs 50 rows (300 cells), best of three.
-      await runSizedWorkbook(12, "Warm72.xlsx");
-      const smallRuns = [
-        await runSizedWorkbook(12, "Small72-1.xlsx"),
-        await runSizedWorkbook(12, "Small72-2.xlsx"),
-        await runSizedWorkbook(12, "Small72-3.xlsx"),
-      ];
-      const largeRuns = [
-        await runSizedWorkbook(50, "Large300-1.xlsx"),
-        await runSizedWorkbook(50, "Large300-2.xlsx"),
-        await runSizedWorkbook(50, "Large300-3.xlsx"),
-      ];
+      // Warm up JIT/caches, then compare 18 rows (108 cells, 2 pages) vs 72 rows (432 cells, 4×),
+      // interleaved best of three so a brief runner stall does not hit only one size.
+      await runSizedWorkbook(18, "Warm108.xlsx");
+      const smallRuns: { taskMs: number; landMs: number }[] = [];
+      const largeRuns: { taskMs: number; landMs: number }[] = [];
+      for (let i = 1; i <= 3; i++) {
+        smallRuns.push(await runSizedWorkbook(18, `Small108-${i}.xlsx`));
+        largeRuns.push(await runSizedWorkbook(72, `Large432-${i}.xlsx`));
+      }
       const smallTaskMs = Math.min(...smallRuns.map((r) => r.taskMs));
       const largeTaskMs = Math.min(...largeRuns.map((r) => r.taskMs));
       const smallLandMs = Math.min(...smallRuns.map((r) => r.landMs));
       const largeLandMs = Math.min(...largeRuns.map((r) => r.landMs));
-      // ~4.17× cells scales near linearly (~4–5×); an O(N²) per-cell rescan scales ~9–17×.
+      // 4× cells scales near linearly (~4–5.5×); an O(N²) per-cell rescan scales ~12–16×.
       expect(largeTaskMs).toBeLessThan(smallTaskMs * 8);
       expect(largeLandMs).toBeLessThan(smallLandMs * 8);
     });
