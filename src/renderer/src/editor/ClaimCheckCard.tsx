@@ -2168,7 +2168,6 @@ export function ClaimCard({
           label: t("claim.removeMark"),
           onClick: onRemove,
         },
-      // Checked again, a ✓ waiting on its found Passage gets the same answer: adding it is the way (#3019).
       canEdit &&
         toConfirm && {
           key: "matches-page",
@@ -2178,6 +2177,7 @@ export function ClaimCard({
           primary: true,
           onClick: () => confirmScanQuote(editor, claim, toConfirm),
         },
+      // Checked again, a ✓ waiting on its found Passage gets the same answer: adding it is the way (#3019).
       canEdit &&
         (state === "needs-recheck" ||
           searchFirst ||
