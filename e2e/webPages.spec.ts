@@ -346,7 +346,8 @@ test("an own-AI reply cites a web page by section and paragraph; its card says t
   }
   await setLanguage(window, "en");
 
-  await card.getByTestId("citation-open-live").click();
+  await card.getByTestId("citation-menu").click();
+  await card.getByTestId("citation-actions").getByTestId("document.openLivePage").click();
   await expect.poll(() => urlsOpened(app)).toEqual([`${site}/tea`]);
   await app.close();
 });

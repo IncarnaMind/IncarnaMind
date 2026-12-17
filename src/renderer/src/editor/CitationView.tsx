@@ -86,6 +86,7 @@ import { CitationGroupCard } from "./CitationGroupCard";
 import { ChangedWords, CitationQuotedWords } from "./CitationQuotedWords";
 import { CitationRunPager, focusRunStep } from "./CitationRunPager";
 import { cameBack, enterCard, goingElsewhere, isSpaceKey, returnAtEnds } from "./cardFocus";
+import { citationCardActions } from "./citationCardActions";
 import { citationClusters, clusterPlaceOf, memberMarker } from "./citationClusters";
 import {
   type CitationLook,
@@ -692,14 +693,40 @@ export function CitationView({
   const menuId = useId();
   const objectMenu = useObjectMenu({ kind: "citation", id: menuId });
   const canOpen = Boolean(state.documentId ?? attributes.documentId) && !onScreen;
+  const canRegenerate =
+    state.check === "not-found" &&
+    (regenerateHere !== null || (mindId !== null && answerAround(editor, getPos()) !== null));
+  const webDocument = documents?.find((each) => each.id === state.documentId && each.web);
   const here = {
-    ...(state.reason !== "document-removed" &&
-      canOpen && {
-        "citation.open": () => openFromCardRef.current(),
-      }),
+    ...(canOpen && {
+      "citation.open": () =>
+        openFromCardRef.current(
+          state.check === "not-found" || state.reason === "document-removed" || showsQuote,
+        ),
+    }),
     ...(choices.update && { "citation.update": choices.update }),
     ...(choices.keepOld && { "citation.keepOld": choices.keepOld }),
     ...(choices.pageChecked && { "citation.pageChecked": choices.pageChecked }),
+    ...(canRegenerate && {
+      "answer.regenerate": () => {
+        dismiss();
+        if (regenerateHere) return regenerateHere();
+        const answer = answerAround(editor, getPos());
+        if (answer && mindId)
+          void useAnswers.getState().regenerate(mindId, answer.answerId, answer.questionId);
+      },
+    }),
+    ...(webDocument && {
+      "document.openLivePage": () => {
+        commands
+          .run("document.openLivePage", {
+            selection: [],
+            focus: { kind: "document", id: webDocument.id },
+            surface: "mind",
+          })
+          .catch(useAppStore.getState().reportError);
+      },
+    }),
     ...(canSignOff &&
       (checkedByMe(signOff)
         ? { "citation.signOffRemove": toggleSignOff }
@@ -1105,23 +1132,6 @@ export function CitationView({
                       }
                     : null
                 }
-                onRegenerate={() => {
-                  dismiss();
-                  if (regenerateHere) {
-                    regenerateHere();
-                    return;
-                  }
-                  const answer = answerAround(editor, getPos());
-                  if (answer && mindId) {
-                    void useAnswers
-                      .getState()
-                      .regenerate(mindId, answer.answerId, answer.questionId);
-                  }
-                }}
-                inAnswer={
-                  regenerateHere !== null ||
-                  (mindId !== null && answerAround(editor, getPos()) !== null)
-                }
                 menu={{ target: { kind: "citation", id: menuId }, here }}
                 note={noteOf(formatting, inCluster)}
                 signOff={signOff}
@@ -1152,7 +1162,6 @@ function CitationCard({
   recheckAsked,
   badgeText,
   started,
-  inAnswer,
   note,
   onOpen,
   onUpdate,
@@ -1162,7 +1171,6 @@ function CitationCard({
   otherCall,
   checkAgainOf,
   onRemove,
-  onRegenerate,
   menu,
   signOff,
   onSignOff,
@@ -1188,7 +1196,6 @@ function CitationCard({
   badgeText: string;
   /** When its call started, beside its name (`CallStartsContext`, `useTranscriptStart`). */
   started: string | null;
-  inAnswer: boolean;
   /** In a note style, the note the Citation is written in, as an export will write it. */
   note: readonly StyledRun[] | null;
   onOpen(withQuote: boolean): void;
@@ -1205,7 +1212,6 @@ function CitationCard({
   checkAgainOf: { id: string; conversationId: string } | null;
   /** Null where the text can't be changed, such as an Answer in the assistant. */
   onRemove: (() => void) | null;
-  onRegenerate(): void;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -1293,6 +1299,17 @@ function CitationCard({
   const words = recheck !== null && recheck !== "failed" ? (recheck.changed ?? null) : null;
   // A saved page says it was fetched again, with the day; any other Document says when it changed.
   const changedOn = web ? (changed?.notice ?? null) : on;
+  const actions = citationCardActions({
+    wording: state.check === "not-found" && !!onUseDocumentWording,
+    update: !!onUpdate,
+    checkAgain: !!checkAgainOf,
+    keep: !!onKeep,
+    pageChecked: !!onPageChecked,
+    open: !!(state.documentId ?? attributes.documentId),
+    remove: state.check === "not-found" && !!onRemove,
+    signOff: state.check !== "not-found" && !!onSignOff,
+    signed: checkedByMe(signOff),
+  });
   return (
     <div
       ref={card}
@@ -1305,6 +1322,10 @@ function CitationCard({
             data-testid="citation-badge"
             data-check={state.check}
             data-recheck={recheckAsked || undefined}
+            title={state.check === "found" && !recheckAsked ? t("citation.meaning") : undefined}
+            aria-description={
+              state.check === "found" && !recheckAsked ? t("citation.meaning") : undefined
+            }
             className="citation-badge"
           >
             {recheckAsked ? (
@@ -1454,12 +1475,9 @@ function CitationCard({
           {t("citation.pageChecked.done")}
         </p>
       )}
-      {state.check === "found" && !recheckAsked && (
-        <p className="citation-card-note">{t("citation.meaning")}</p>
-      )}
       <SignOffLine now={signOff} />
       <div className="citation-card-actions">
-        {onUpdate && (
+        {actions.update && onUpdate && (
           <button
             type="button"
             data-testid="citation-update"
@@ -1469,7 +1487,7 @@ function CitationCard({
             {t("citation.update")}
           </button>
         )}
-        {checkAgainOf && (
+        {actions.checkAgain && checkAgainOf && (
           <CheckTheRest
             answer={checkAgainOf}
             label={t("claim.checkAgain")}
@@ -1486,7 +1504,7 @@ function CitationCard({
             )}
           />
         )}
-        {onKeep && (
+        {actions.keep && onKeep && (
           <button
             type="button"
             data-testid="citation-keep-old"
@@ -1496,7 +1514,7 @@ function CitationCard({
             {t("citation.keepOld")}
           </button>
         )}
-        {onPageChecked && (
+        {actions.pageChecked && onPageChecked && (
           <button
             type="button"
             data-testid="citation-matches-page"
@@ -1506,77 +1524,47 @@ function CitationCard({
             {t("citation.pageChecked")}
           </button>
         )}
-        {state.check === "not-found" ? (
-          <>
-            {Boolean(state.documentId ?? attributes.documentId) && (
-              <button
-                type="button"
-                data-testid="citation-open-anyway"
-                className="citation-card-action citation-card-action--primary"
-                // With the quote: the viewer washes it amber wherever it does find it.
-                onClick={() => onOpen(true)}
-              >
-                {t(`citation.openAnyway.${opens}`)}
-              </button>
-            )}
-            {onRemove && (
-              <button
-                type="button"
-                data-testid="citation-remove"
-                className="citation-card-action"
-                onClick={onRemove}
-              >
-                {t("citation.remove")}
-              </button>
-            )}
-            {inAnswer && (
-              <button
-                type="button"
-                data-testid="citation-regenerate"
-                className="citation-card-action"
-                onClick={onRegenerate}
-              >
-                {t("citation.regenerate")}
-              </button>
-            )}
-          </>
-        ) : onUpdate || onKeep || !(state.documentId ?? attributes.documentId) ? null : (
+        {actions.open &&
+          (state.check === "not-found" ? (
+            <button
+              type="button"
+              data-testid="citation-open-anyway"
+              className="citation-card-action citation-card-action--primary"
+              // With the quote: the viewer washes it amber wherever it does find it.
+              onClick={() => onOpen(true)}
+            >
+              {t(`citation.openAnyway.${opens}`)}
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-testid="citation-open"
+              className={`citation-card-action${checkAgainOf || onPageChecked ? "" : " citation-card-action--primary"}`}
+              onClick={() => onOpen(removed || showsQuote)}
+            >
+              {t(removed ? "citation.open.removed" : `citation.open.${opens}`)}
+            </button>
+          ))}
+        {actions.remove && onRemove && (
           <button
             type="button"
-            data-testid="citation-open"
-            className={`citation-card-action${checkAgainOf || onPageChecked ? "" : " citation-card-action--primary"}`}
-            // A deleted Document's view shows the quote it kept.
-            onClick={() => onOpen(removed || showsQuote)}
+            data-testid="citation-remove"
+            className="citation-card-action"
+            onClick={onRemove}
           >
-            {t(removed ? "citation.open.removed" : `citation.open.${opens}`)}
+            {t("citation.remove")}
           </button>
         )}
-        {onSignOff && (
+        {actions.signOff && onSignOff && (
           <SignOffToggle now={signOff} onToggle={onSignOff} className="citation-card-action" />
         )}
         <ObjectMenu
           target={menu.target}
           label={t("citation.more")}
           here={menu.here}
+          without={actions.without}
           className="citation-card-action ml-auto"
         />
-        {web && state.documentId && (
-          <button
-            type="button"
-            data-testid="citation-open-live"
-            title={web.address}
-            className="citation-card-action"
-            onClick={() => {
-              if (!state.documentId) return;
-              const focus = { kind: "document" as const, id: state.documentId };
-              commands
-                .run("document.openLivePage", { selection: [], focus, surface: "mind" })
-                .catch(useAppStore.getState().reportError);
-            }}
-          >
-            {t("webPages.openLive")}
-          </button>
-        )}
       </div>
       {hint}
     </div>

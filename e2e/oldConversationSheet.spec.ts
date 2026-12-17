@@ -206,6 +206,11 @@ test("old assistant conversations open in a plain read-only sheet from ⌘K and 
   await expect(citationCard).toBeVisible();
   await expect(citationCard.getByTestId("citation-regenerate")).toHaveCount(0);
   await expect(citationCard.getByTestId("citation-check-again")).toHaveCount(0);
+  await citationCard.getByTestId("citation-menu").click();
+  await expect(
+    citationCard.getByTestId("citation-actions").getByTestId("answer.regenerate"),
+  ).toHaveCount(0);
+  await window.keyboard.press("Escape");
   const cardText = (await citationCard.textContent()) ?? "";
   for (const fragment of modelFragments) {
     if (fragment) expect(cardText.toLowerCase()).not.toContain(fragment.toLowerCase());

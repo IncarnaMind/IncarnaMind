@@ -128,7 +128,9 @@ for (const language of ["en", "zh-CN"] as const) {
 
       const dialog = await previewLink(app, window, work);
       await expect(dialog.getByTestId("link-folder-promise")).toHaveText(
-        t("linkedFolders.preview.becomesFolder"),
+        language === "en"
+          ? "Your files stay where they are, and new ones join as they arrive. A file changes only when you edit it or accept a change from your AI, and you can put it back."
+          : "文件留在原处，新文件会自动加入。只有你编辑文件或接受 AI 的修改时，文件才会改动，并且可以恢复。",
       );
       await shot(window, `link-dialog-${language}`);
       await confirmLink(dialog);

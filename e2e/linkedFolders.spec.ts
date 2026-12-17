@@ -164,7 +164,21 @@ for (const language of ["en", "zh-CN"] as const) {
         ["long", long],
       ] as const) {
         const dialog = await previewLink(app, window, path);
-        await expect(dialog.getByTestId("link-folder-path")).toHaveText(path);
+        const pathLine = dialog.getByTestId("link-folder-path");
+        await expect(pathLine).toHaveText(path);
+        await expect(pathLine).toHaveAttribute("title", path);
+        if (name === "long") {
+          const geometry = await pathLine.evaluate((line) => {
+            const [start, end] = Array.from(line.children) as HTMLElement[];
+            if (!start || !end) throw new Error("The path is missing a part.");
+            return {
+              clipped: start.scrollWidth > start.clientWidth,
+              endVisible: end.scrollWidth <= end.clientWidth,
+              sameLine: start.getBoundingClientRect().top === end.getBoundingClientRect().top,
+            };
+          });
+          expect(geometry).toEqual({ clipped: true, endVisible: true, sameLine: true });
+        }
         await expect(dialog.getByTestId("link-folder-promise")).toBeVisible();
         await test.info().attach(`linked-folder-${name}-${width}-${language}`, {
           body: await window.screenshot(),
@@ -319,6 +333,15 @@ test("Add folder… shows what linking would take, then the folder's line in All
   await expect(next.getByTestId("link-folder-time")).toHaveText(
     "Reading takes under a minute, newest first.",
   );
+  await expect(next.getByTestId("link-folder-files")).toContainText(
+    "Reading takes under a minute, newest first.",
+  );
+  expect(
+    await next.getByTestId("link-folder-files").evaluate((line) => ({
+      fits: line.scrollWidth <= line.clientWidth,
+      oneLine: line.getBoundingClientRect().height <= 37,
+    })),
+  ).toEqual({ fits: true, oneLine: true });
   await screenshot(window, "link-dialog-time");
   await next.getByRole("button", { name: "Cancel" }).click();
   await expect(next).toBeHidden();

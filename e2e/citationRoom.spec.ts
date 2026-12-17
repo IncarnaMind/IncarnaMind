@@ -116,6 +116,10 @@ for (const language of ["en", "zh-CN"] as const) {
       await pointAndClick(window, editor.getByTestId("citation-chip"));
       const card = window.getByTestId("citation-card");
       await expect(card).toHaveAttribute("data-check", "found");
+      await expect(card.getByTestId("citation-badge")).toHaveAttribute("aria-description", /.+/);
+      expect(
+        await card.locator(".citation-card-actions > button:not([data-object-menu])").count(),
+      ).toBeLessThanOrEqual(2);
       await motionSettled(window);
       await test.info().attach(`citation-found-${width}-${language}`, {
         body: await window.screenshot(),
@@ -132,6 +136,9 @@ for (const language of ["en", "zh-CN"] as const) {
         });
       });
       await expect(card).toHaveAttribute("data-check", "not-found");
+      expect(
+        await card.locator(".citation-card-actions > button:not([data-object-menu])").count(),
+      ).toBeLessThanOrEqual(2);
       await motionSettled(window);
       await test.info().attach(`citation-not-found-${width}-${language}`, {
         body: await window.screenshot(),
