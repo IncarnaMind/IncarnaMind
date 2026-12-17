@@ -7,7 +7,7 @@ import {
   type ToldVersionEntry,
   type ToldVersionsState,
 } from "./namedNotePlaces";
-import { type ChangedCause, changedCause, wroteSince } from "./noteWriteCause";
+import { type Beside, besideOf, changedCause, wroteSince } from "./noteWriteCause";
 import {
   type AskedChange,
   isFirstWriteAddOnly,
@@ -46,7 +46,7 @@ export type InspectedNoteVersion =
       waitingStillPending: boolean;
       waitingAccepted: boolean;
       /** Set when the Note changed since `then`: each Block a write names is checked on its own. */
-      beside: (() => ChangedCause) | null;
+      beside: Beside | null;
     }
   | { ok: false; reason: "too-long" }
   | {
@@ -93,13 +93,13 @@ export function inspectNoteVersion(input: {
   if (moved && wroteSince(kept, then)) {
     return { ok: false, reason: "conflict", kept, then, settled };
   }
-  // A write lands beside the User's edits: what it names is checked Block by Block (#4392).
-  const beside = moved
-    ? () => changedCause({ blocks, version, versions, kept, then, settled, pairingId, mindId })
-    : null;
   const now = new Map(
     note.paragraphs.map((paragraph) => [paragraph.blockId, Number(paragraph.name.slice(1))]),
   );
+  // A write lands beside the User's edits: what it names is checked Block by Block (#4392).
+  const beside = moved
+    ? besideOf({ blocks, version, versions, kept, then, settled, pairingId, mindId, now })
+    : null;
   const latest = kept?.told.at(-1);
   const effective = latest && latest.settled === settled.version ? latest : then;
   const waitingStillPending =
@@ -180,7 +180,7 @@ export function resolveVersionedChanges(
   const { note, then, effective, settled, now, waitingStillPending, waitingAccepted, beside } =
     inspected;
   const changedHere = () =>
-    new AgentRefusedError("changed", t(`agents.problem.${beside?.() ?? "changedByUser"}`));
+    new AgentRefusedError("changed", t(`agents.problem.${beside?.cause() ?? "changedByUser"}`));
   const noteTitled = note.paragraphs[0]?.name === "¶0";
   let goesOn: number | undefined;
   let placedAtEndFromRead = false;
@@ -265,12 +265,12 @@ export function resolveVersionedChanges(
         throw new AgentRefusedError("changed", t("agents.problem.citedOutOfReach"));
       }
     }
-    const n = now.get(blockId);
+    const n = now.get(blockId) ?? (change.kind === "add" ? beside?.after(blockId) : undefined);
     if (n === undefined && beside) throw changedHere();
     if (n === undefined) throw new AgentRefusedError("changed", t("agents.problem.changedByYou"));
     return { ...change, n };
   });
-  const cause = beside?.();
+  const cause = beside?.cause();
   return {
     changes,
     elsewhere:

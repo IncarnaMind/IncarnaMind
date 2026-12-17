@@ -1,4 +1,5 @@
-import type * as Y from "yjs";
+import * as Y from "yjs";
+import { BLOCK_ID_ATTRIBUTE } from "../api";
 import {
   type ToldVersionEntry,
   type ToldVersionsState,
@@ -46,4 +47,43 @@ export function changedCause(input: {
   );
   if (otherAgent) return "changedByAnotherAgent";
   return then ? "changedByUser" : "versionOutOfDate";
+}
+
+/**
+ * Where an add goes after a Block that is still in the Note but has no name now, as a paragraph the
+ * User emptied: after the last named paragraph before it, by its number today; 0 with none before
+ * it, undefined once the Block is gone.
+ */
+export function afterUnnamed(
+  blocks: Y.XmlFragment,
+  now: ReadonlyMap<string, number>,
+  blockId: string,
+): number | undefined {
+  let last = 0;
+  const visit = (node: Y.XmlFragment | Y.XmlElement): boolean => {
+    for (const child of node.toArray()) {
+      if (!(child instanceof Y.XmlElement)) continue;
+      const id = child.getAttribute(BLOCK_ID_ATTRIBUTE);
+      if (id === blockId) return true;
+      last = (typeof id === "string" && now.get(id)) || last;
+      if (visit(child)) return true;
+    }
+    return false;
+  };
+  return visit(blocks) ? last : undefined;
+}
+
+/** What a write beside other edits needs to know of the Note: who changed it, and where an add goes. */
+export interface Beside {
+  cause: () => ChangedCause;
+  after: (blockId: string) => number | undefined;
+}
+
+export function besideOf(
+  input: Parameters<typeof changedCause>[0] & { now: ReadonlyMap<string, number> },
+): Beside {
+  return {
+    cause: () => changedCause(input),
+    after: (blockId) => afterUnnamed(input.blocks, input.now, blockId),
+  };
 }

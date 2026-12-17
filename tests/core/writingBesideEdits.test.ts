@@ -6,7 +6,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { CITATION_NODE } from "../../src/core/api";
+import { CALCULATED_FIGURE_NODE, CITATION_NODE } from "../../src/core/api";
 import { translate } from "../../src/shared/i18n";
 import { pendingProposals } from "../../src/shared/proposals";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
@@ -122,6 +122,18 @@ function typeIn(client: MindClient, words: string, text: string): void {
   if (!visit(client.blocks)) throw new Error(`No paragraph holds “${words}”.`);
 }
 
+/** Takes every word out of the paragraph holding `words`, leaving its Block, as the User's deleting does. */
+function clearIn(client: MindClient, words: string): void {
+  for (const child of client.blocks.toArray()) {
+    const content = child instanceof Y.XmlElement ? child.get(0) : null;
+    if (content instanceof Y.XmlText && plain(content).includes(words)) {
+      content.delete(0, content.length);
+      return;
+    }
+  }
+  throw new Error(`No paragraph holds “${words}”.`);
+}
+
 const at = (blocks: JSONContent[], index: number, ...added: JSONContent[]) => [
   ...blocks.slice(0, index),
   ...added,
@@ -200,6 +212,13 @@ describe("a writing beside the User's edits elsewhere in the Note (#4392)", () =
       answer: refused,
     },
     {
+      name: "the paragraph it adds after emptied",
+      edit: (client: MindClient) => clearIn(client, P1),
+      changes: [{ paragraph: "¶2+", text: "Added." }],
+      lines: [P0, "Added.", P2, P3],
+      answer: landed,
+    },
+    {
       name: "the last paragraph removed, adding at the end",
       edit: (client: MindClient) => editMind(client, (blocks) => without(blocks, 3)),
       changes: [{ paragraph: "¶end+", text: "At the end." }],
@@ -245,6 +264,37 @@ describe("a writing beside the User's edits elsewhere in the Note (#4392)", () =
     expect(told(await propose(agent, mindId, version, changes))).toEqual(answer);
     await expect.poll(() => linesOf(client)).toEqual(lines);
     expect(pendingProposals(client.blocks)).toEqual([]);
+  });
+
+  // protects=a Figure the AI read is part of its paragraph: a removal built before the Figure changed is refused, though the User also typed elsewhere; fails_when=the removal takes out a Figure the AI never read
+  it("refuses removing a paragraph whose Figure changed since the AI read it", async () => {
+    const figure = (value: number): JSONContent => ({
+      type: CALCULATED_FIGURE_NODE,
+      attrs: { id: "rise", figure: { id: "fig-rise", value, shown: value.toFixed(1) } },
+    });
+    const rise = (value: number) => [
+      { type: "text", text: "Spring tides rise " },
+      figure(value),
+      { type: "text", text: " metres." },
+    ];
+    const { agent, mindId, client } = await paired([
+      note(P0),
+      { ...note(""), content: rise(15) },
+      note(P3),
+    ]);
+    const { version } = await read(agent, mindId);
+    editMind(client, (blocks) =>
+      blocks.map((block, index) => (index === 1 ? { ...block, content: rise(28) } : block)),
+    );
+    typeIn(client, P3, TYPED);
+    await client.settled();
+    const answer = await propose(agent, mindId, version, [{ paragraph: "¶2", remove: true }]);
+    expect(told(answer)).toEqual(refused);
+    const figures: unknown[] = [];
+    readMind(client).descendants((node) => {
+      if (node.type.name === CALCULATED_FIGURE_NODE) figures.push(node.attrs.figure);
+    });
+    expect(figures).toEqual([{ id: "fig-rise", value: 28, shown: "28.0" }]);
   });
 
   // protects=typing in a second window is the User's edit like any other: the writing lands beside it; fails_when=a second window's typing refuses the writing or is lost

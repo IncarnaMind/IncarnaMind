@@ -1188,8 +1188,7 @@ function settledIn(
           reach.push(reaches(attributes) ? "1" : "0");
           continue;
         }
-        const latex = child.getAttribute("latex");
-        words.push(`<${child.nodeName}${typeof latex === "string" ? latex : ""}>`);
+        words.push(`<${child.nodeName}${wholeBlockContent(child)}>`);
         read(child);
         ended();
         words.push(`</${child.nodeName}>`);
