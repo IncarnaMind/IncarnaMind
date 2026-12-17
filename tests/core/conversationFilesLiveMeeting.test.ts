@@ -337,6 +337,61 @@ describe("live recording Meeting Transcript on the conversation-files path (#439
     expect(on?.index).not.toContain("Not ready yet");
   });
 
+  // protects=the files laid out while the User types follow a recording Meeting's Transcript as a Send's do: a line confirmed after the typing is in the Send's file, and Stop keeps the same path (#4392); fails_when=the Send reuses the typed layout without the new line, or the path changes after Stop
+  it("typing's layout during a recording: the Send has the line confirmed since, and Stop keeps the path", async () => {
+    const env = await setupMeetingHarness({
+      conversationFiles: true,
+      lines: [
+        "We start with the rollout schedule.",
+        "Our updated price is sixty-two dollars per seat.",
+      ],
+    });
+    try {
+      const meeting = await env.core.createMeeting({ folderId: null });
+      await env.core.renameMind(meeting.mindId, "Pricing call");
+      await env.core.startMeeting({ meetingId: meeting.id, systemAudio: true });
+      await until(env.core, meeting.id, (t) => t.cloud === "soniox");
+      await env.core.setMeetingMicrophone({ meetingId: meeting.id, paused: true });
+      env.pushSystem(2_500);
+      const first = await until(env.core, meeting.id, (t) => t.lines >= 1 && t.documentId !== null);
+      if (!first.documentId) throw new Error("Missing transcript documentId");
+      await transcriptRead(env.core, env.dataDir, meeting.id, first.documentId);
+      const { pairing } = await env.core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [ALL_SHARED_ID],
+      });
+      const path = "Meetings/Transcript · Pricing call.txt";
+
+      await env.core.typedInNote({ mindId: meeting.mindId, pairingId: pairing.id });
+      env.pushSystem(3_000);
+      await until(env.core, meeting.id, (t) => t.lines >= 2);
+      const during = await env.ask(meeting.mindId, pairing.id, "What did they just say?");
+      expect(during.capture?.files).toEqual([path]);
+      expect(during.capture?.contents[path]).toContain(
+        "Our updated price is sixty-two dollars per seat.",
+      );
+      expect(during.capture?.index).toContain("still recording");
+
+      await stopAndReadTranscript(env.core, env.dataDir, meeting.id);
+      const { conversationId } = during;
+      await env.core.typedInNote({ mindId: meeting.mindId, pairingId: pairing.id, conversationId });
+      const after = await env.ask(
+        meeting.mindId,
+        pairing.id,
+        "And after the call?",
+        conversationId,
+      );
+      expect(after.capture?.files).toEqual([path]);
+      expect(after.capture?.contents[path]).toContain(
+        "Our updated price is sixty-two dollars per seat.",
+      );
+      expect(after.capture?.index).not.toContain("still recording");
+    } finally {
+      await env.core.close();
+    }
+  });
+
   // protects=covers no words yet, no timer writes, pause/resume, recording ending between requests at the same path, and report_check quoting on formatted Transcript files (#4392); fails_when=no-words-yet is missing, lines write on a timer without a request, path changes after Stop, or still-recording text lingers after Stop
   it("handles no words yet, no timer writes, pause/resume, Stop at the same path, and report_check quotes", async () => {
     const lines = [

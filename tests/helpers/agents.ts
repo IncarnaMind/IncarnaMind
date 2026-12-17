@@ -92,9 +92,9 @@ export async function agentsAdapter(dataDir: string): Promise<CoreAdapters["agen
 export async function startAgentsCore(
   model: MockLanguageModelV4,
   overrides: TestAdapters = {},
-  { modelSetUp = true } = {},
+  { modelSetUp = true, dataDir: reopened }: { modelSetUp?: boolean; dataDir?: string } = {},
 ) {
-  const dataDir = await createTempDataFolder();
+  const dataDir = reopened ?? (await createTempDataFolder());
   const log = captureLog();
   const models = scriptedModels(model);
   const core = startCore(dataDir, {

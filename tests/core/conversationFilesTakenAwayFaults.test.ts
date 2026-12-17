@@ -187,11 +187,10 @@ describe.skipIf(process.platform === "win32")(
   },
 );
 
-// The reach watch removes a deleted Document once no layout of the conversation runs. Two layouts
-// of one conversation at once are not reached through the core's interface on this head (a Send,
-// a Stop and a message sent meanwhile each wait for the layout before), so this drives the module.
+// Two layouts of one conversation asked for at once run in turn in its lane, so the newer one,
+// which reads the Library after the Document was deleted, has the last word. This drives the module.
 describe("two layouts of one conversation at once (#4392)", () => {
-  it("waits for both, and the older one never writes a deleted Document back", async () => {
+  it("runs them in turn, and a Document deleted between them is not left", async () => {
     const base = await createTempDataFolder();
     const root = join(base, "conversations");
     const real = createConversationFilesStore({
@@ -230,17 +229,17 @@ describe("two layouts of one conversation at once (#4392)", () => {
     const before = [doc("doc-stale", "StaleDoc"), doc("doc-kept", "Kept")];
     const after = [doc("doc-kept", "Kept")];
     // The older layout reads the Library as it was before the Document was deleted.
-    let seen = before;
+    const seenNow = () => (targets <= 1 ? before : after);
     const sync = createConversationFilesSync({
       store,
       reach: () => ({
         nothingShared: false,
-        documentIds: new Set(seen.map((each) => each.id)),
+        documentIds: new Set(seenNow().map((each) => each.id)),
         mindIds: new Set<string>(),
         notSharedCount: 0,
       }),
       folders: () => [{ id: "f1", name: "Alpha", parentId: null }],
-      documents: () => seen,
+      documents: () => seenNow(),
       minds: () => [],
       readUnits: (id) => [
         { page: 1, kind: "page", text: `${id} text qd0v9q`, label: null, anchors: null },
@@ -249,24 +248,26 @@ describe("two layouts of one conversation at once (#4392)", () => {
     });
 
     const older = sync.prepare("c1", "p1", "m1");
-    seen = after;
-    await sync.prepare("c1", "p1", "m1");
     let settled = false;
-    const waiting = sync.whenPrepared("c1").then(() => {
+    const newer = sync.prepare("c1", "p1", "m1").then(() => {
       settled = true;
     });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(settled).toBe(false);
+    expect(targets).toBe(1);
     expect(sync.inFlightIds().has("c1")).toBe(true);
 
-    seen = before;
     letFirstOn();
     await older;
-    await waiting;
-    seen = after;
+    await newer;
+    expect(targets).toBe(2);
     const files = await filesUnder(root, root);
+    // The record keeps the path the deleted Document had, as after any deletion, so that path
+    // never goes to another Document; no copy or index names it.
     const stale = [...files].filter(
-      ([path, text]) => path.includes("StaleDoc") || text.includes("doc-stale"),
+      ([path, text]) =>
+        !path.endsWith(".incarnamind-library-manifest.json") &&
+        (path.includes("StaleDoc") || text.includes("doc-stale")),
     );
     expect(stale.map(([path]) => path)).toEqual([]);
     expect([...files.keys()].some((path) => path.endsWith("Alpha/Kept.txt"))).toBe(true);

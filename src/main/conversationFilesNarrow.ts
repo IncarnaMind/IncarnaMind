@@ -23,6 +23,7 @@ import {
   writeOwnerFileAtomic,
 } from "./conversationFilesState";
 import { canonicalFolderKey } from "./conversationFilesVerify";
+import { CONVERSATION_KEY } from "./conversationsFolder";
 
 const UNLINK_BATCH = 64;
 
@@ -147,6 +148,7 @@ export async function removeConversationCopies(params: {
     params.key,
     {
       folder: params.folder,
+      realFolder,
       libraryDir: params.libraryDir,
       fileCount: Object.keys(manifest.files).length,
       totalBytes,
@@ -200,11 +202,15 @@ export function createCopiesRemover(deps: {
   };
 }
 
-/** Every conversation the record lists, for the pass at the next start (#4392). */
+/**
+ * Every conversation the record lists, for the pass at the next start (#4392); a record of anything
+ * else is never passed on.
+ */
 export async function laidOutRecords(
   state: ConversationFilesState,
 ): Promise<LaidOutConversationRecord[]> {
-  return (await state.all()).map(({ key, entry }) => ({
+  const conversations = (await state.all()).filter(({ key }) => CONVERSATION_KEY.test(key));
+  return conversations.map(({ key, entry }) => ({
     key,
     ...(entry.lastUsedAt !== undefined && { lastUsedAt: entry.lastUsedAt }),
     pendingClear: entry.pendingClear === true,

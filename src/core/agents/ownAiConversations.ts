@@ -1419,7 +1419,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const createConversation = (mindId: string, pairingId: string): ConversationRow => {
     const at = options.now();
     const row: ConversationRow = {
-      id: options.newId(),
+      id: typing.takeReserved(mindId) ?? options.newId(),
       mind_id: mindId,
       pairing_id: pairingId,
       session_id: options.newId(),
@@ -1447,7 +1447,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       `SELECT id, read_versions, compacted
        FROM own_ai_turns
        WHERE conversation_id = ? AND deleted_at IS NULL
-       ORDER BY created_at, rowid`,
+       ORDER BY COALESCE(started_at, created_at), rowid`,
       [conversationId],
     );
     let active = fromTurnId === null;
@@ -3113,7 +3113,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     message.words = wordsNow;
     try {
       db.run(
-        "UPDATE own_ai_turns SET request = ?, outcome = 'working', updated_at = ? WHERE id = ? AND outcome = 'waiting'",
+        "UPDATE own_ai_turns SET request = ?1, outcome = 'working', started_at = ?2, updated_at = ?2 WHERE id = ?3 AND outcome = 'waiting'",
         [wordsNow, options.now(), message.turnId],
       );
     } catch (error) {
@@ -3946,8 +3946,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       current = latest;
       try {
         db.run(
-          "UPDATE own_ai_turns SET outcome = 'working', updated_at = ? WHERE id = ? AND outcome = 'waiting'",
-          [options.now(), id],
+          "UPDATE own_ai_turns SET outcome = 'working', started_at = ?1, updated_at = ?1 WHERE id = ?2 AND outcome = 'waiting'",
+          [latest.startedAt, id],
         );
       } catch (error) {
         options.log.warn("agents.ownAiConversation.takenNotKept", {
@@ -4019,7 +4019,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           return;
         }
         db.run(
-          "UPDATE own_ai_turns SET request = ?, outcome = 'working', updated_at = ? WHERE id = ? AND outcome = 'waiting'",
+          "UPDATE own_ai_turns SET request = ?1, outcome = 'working', started_at = ?2, updated_at = ?2 WHERE id = ?3 AND outcome = 'waiting'",
           [firstWords, options.now(), first.turnId],
         );
         const liveFirstRevise = resolveLiveRevise(first.mindId, first.reviseProposal);
@@ -4719,6 +4719,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             }
           : undefined,
       );
+      trace?.close(signal.aborted ? "stopped" : "failed");
       handOn(next);
       return;
     }
@@ -5698,6 +5699,46 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     );
 
   const filesCleanup = convFiles.conversationFilesCleanup(db, options);
+  // The first character typed checks the program a Send would use, so the Send finds it checked or
+  // joins the check under way (#4392): the Send's preflight, without anything it asks the User. A
+  // failed check says nothing; the Send reports it.
+  const checkTyped = async (pairing: AgentPairing, conversationId: string, mindId: string) => {
+    const client = clientOf(pairing);
+    const runner = options.runner;
+    // Background work never asks: only a consent and reach that still hold let it go on.
+    const held = () => options.heldBack(pairing, mindId) !== null || options.lifetime.aborted;
+    if (!runner || !client || preflightReady.has(client) || held()) return;
+    if (!(await runner.installed(client)) || held()) return;
+    // The Send reports a socket it can't reach when it asks for it.
+    const unreachable = await options.ensureReachable?.().catch(() => true);
+    if (held()) return;
+    const prewarm = unreachable
+      ? null
+      : getOrCreatePrewarmLease(pairing.id, client, conversationId, mindId);
+    const lost = new AbortController();
+    const offReach = options.onReachChange(() => held() && lost.abort());
+    const signal = AbortSignal.any([lost.signal, options.lifetime]);
+    try {
+      const warm = prewarm && { ...prewarm.warm, conversationKey: conversationId, signal };
+      const status = await runner.status(client, warm ?? undefined);
+      if ((status.kind !== "ready" || held()) && prewarm && !prewarm.entry.inUse) {
+        await closeLeaseEntry(prewarm.entry);
+      }
+    } finally {
+      offReach();
+    }
+  };
+  const typing = convFiles.createConversationFilesTyping(db, options, {
+    runsOn: async (mindId) => (await availableHostedCandidates(options.askable(mindId)))[0] ?? null,
+    latestConversationId,
+    busy: (id) => running.has(id) || preflighting.has(id) || held.has(id),
+    check: (pairing, conversationId, mindId) =>
+      checkTyped(pairing, conversationId, mindId).catch((error: unknown) => {
+        options.log.warn("agents.ownAiConversation.typedCheckFailed", {
+          error: error instanceof Error ? error.name : "unknown",
+        });
+      }),
+  });
   const controls = createNoteControls({
     db,
     newId: options.newId,
@@ -6398,6 +6439,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           [pairingId],
         ),
       );
+      await filesCleanup.clearOwnedByPairing(pairingId);
       activeNoteConversation.dropPairing(db, options.newId, options.now(), pairingId);
       options.changed?.();
     },
@@ -6410,14 +6452,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       });
     },
 
-    /** The connections that have conversations kept, for the consent to be checked against. */
-    pairingsWithConversations(): string[] {
-      return db
-        .all<{ pairing_id: string }>(
-          "SELECT DISTINCT pairing_id FROM own_ai_conversations WHERE deleted_at IS NULL",
-        )
-        .map((row) => row.pairing_id);
-    },
+    pairingsWithConversations: typing.pairingsWithConversations,
+    typed: typing.typed,
 
     clearUsage(): void {
       for (const run of running.values()) run.live.clearUsage();
