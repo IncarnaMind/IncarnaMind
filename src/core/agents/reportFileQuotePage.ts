@@ -5,10 +5,10 @@ import {
   unitSlicesForRange,
 } from "./reportFileQuoteMatch";
 
-// A page's line in a Document's file ("[Page 2]", "[Page 2 (ii)]"), which starts a line there,
-// or a page mark ("[p. 2]"). "[Page 9]" inside a sentence is the Document's own words.
+// A page's line in a Document's file ("[Page 2]", "[Page 2 (ii)]"), a line of its own there, or
+// a page mark ("[p. 2]"). "[Page 9]" with other words on its line is the Document's own words.
 const PAGE_MARK =
-  /^[ \t]*\[Page\s+(\d+)(?:\s*\([^)\]\n]*\))?\]|\[p\.\s*(\d+)(?:\s*\([^)\]\n]*\))?\]/gim;
+  /^[ \t]*\[Page\s+(\d+)(?:\s*\([^)\]\n]*\))?\][ \t]*$|\[p\.\s*(\d+)(?:\s*\([^)\]\n]*\))?\]/gim;
 
 /**
  * A file quote without the page lines or marks the AI copied with it, and the one page they name:

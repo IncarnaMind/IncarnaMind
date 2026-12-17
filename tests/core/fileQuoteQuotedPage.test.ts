@@ -92,12 +92,15 @@ describe("a phrase on two pages of one Passage (#4392)", () => {
     expect(resolve(literal, [first, second])).toEqual({ pages: [1, 2], units: [] });
   });
 
-  // protects=a page line copied before a sentence names the page, and a page line inside the sentence stays its words; fails_when=the words inside are taken out too, so the sentence is not found, or a page holding the sentence without them is cited
+  // protects=a page line copied on its own line before a sentence names the page, and "[Page 9]" with other words on its line stays the Document's words, in the sentence or at its start; fails_when=those words are taken out too, so the sentence is not found, or a page holding the sentence without them is cited
   it.each([
-    ["holds the sentence", "Setup. Enter [Page 9] as the exact identifier.", [2, 2]],
-    ["holds it without the bracketed words", "Setup. Enter as the exact identifier.", null],
-  ])("reads only the line-start page line when the named page %s", (_, second, pages) => {
-    const quote = "[Page 2]\nEnter [Page 9] as the exact identifier.";
-    expect(resolve(quote, ["Unrelated text.", second]).pages).toEqual(pages);
+    ["Enter [Page 9] as the exact identifier.", "holds the sentence", [2, 2]],
+    ["Enter [Page 9] as the exact identifier.", "holds it without the bracketed words", null],
+    ["[Page 9] is the exact identifier.", "holds the sentence", [2, 2]],
+    ["[Page 9] is the exact identifier.", "holds it without the bracketed words", null],
+  ])("reads only a whole page line in “%s” when the named page %s", (sentence, holds, pages) => {
+    const second = holds === "holds the sentence" ? sentence : sentence.replace("[Page 9] ", "");
+    const quote = `[Page 2]\n${sentence}`;
+    expect(resolve(quote, ["Unrelated text.", `Setup. ${second}`]).pages).toEqual(pages);
   });
 });
