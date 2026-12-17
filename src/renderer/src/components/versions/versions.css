@@ -124,7 +124,8 @@
 
   .version-row-time {
     flex: none;
-    white-space: nowrap;
+    /* A flex item drops the space it starts with. */
+    white-space: pre;
   }
 
   .version-row-badge {
