@@ -176,6 +176,30 @@ test("typing after a picture inserted above another keeps both pictures", async 
   }
 });
 
+test("a picture inside a table cell stays within the cell", async () => {
+  const { app, window, editor } = await startNote("en", 900);
+  try {
+    await window.keyboard.type("/table");
+    await expect(window.getByTestId("slash-item-table")).toHaveAttribute("aria-selected", "true");
+    await window.keyboard.press("Enter");
+    await expect(window.getByTestId("table-grid-picker")).toBeVisible();
+    await window.keyboard.press("Enter");
+    const cell = editor.locator("table tr").first().locator("th, td").first();
+    await pointAndClick(window, cell);
+    const png = writePicture("wide.png", gradientPng(800));
+    await loadFiles(window, [png]);
+    await paste(window);
+    const picture = cell.getByTestId("mind-picture-image");
+    await expect(picture).toBeVisible();
+    const cellBox = await cell.boundingBox();
+    const pictureBox = await picture.boundingBox();
+    if (!cellBox || !pictureBox) throw new Error("Missing cell or picture geometry");
+    expect(pictureBox.width).toBeLessThanOrEqual(cellBox.width + 1);
+  } finally {
+    await app.close();
+  }
+});
+
 test("a photo of about 20 MB dropped is made small enough to keep", async () => {
   // Making a 24-megapixel photo in the page, and reading it, takes a while on CI's runners.
   test.setTimeout(90_000);

@@ -80,6 +80,141 @@ describe("insertPictures selection preservation (#1741)", () => {
     vi.unstubAllGlobals();
   });
 
+  test.each([
+    {
+      name: "table",
+      block: {
+        type: "table",
+        content: ["AB", "CD"].map((row) => ({
+          type: "tableRow",
+          content: [...row].map((word) => ({
+            type: "tableCell",
+            content: [{ type: "paragraph", content: [{ type: "text", text: word }] }],
+          })),
+        })),
+      },
+    },
+    ...(["bulletList", "taskList"] as const).map((name) => ({
+      name,
+      block: {
+        type: name,
+        content: ["One", "Two"].map((word) => ({
+          type: name === "taskList" ? "taskItem" : "listItem",
+          content: [{ type: "paragraph", content: [{ type: "text", text: word }] }],
+        })),
+      },
+    })),
+    {
+      name: "quote",
+      block: {
+        type: "blockquote",
+        content: [{ type: "paragraph", content: [{ type: "text", text: "Quote" }] }],
+      },
+    },
+    { name: "code", block: { type: "codeBlock", content: [{ type: "text", text: "x = 1" }] } },
+    {
+      name: "footnote",
+      block: {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "Before" },
+          { type: "footnote", content: [{ type: "text", text: "footnote" }] },
+          { type: "text", text: "After" },
+        ],
+      },
+    },
+    {
+      name: "answer",
+      block: {
+        type: "answer",
+        content: [{ type: "paragraph", content: [{ type: "text", text: "Answer" }] }],
+      },
+    },
+    {
+      name: "comparison",
+      block: {
+        type: "comparisonTable",
+        content: [
+          {
+            type: "comparisonRow",
+            content: [
+              {
+                type: "comparisonCell",
+                content: [{ type: "paragraph", content: [{ type: "text", text: "Comparison" }] }],
+              },
+            ],
+          },
+        ],
+      },
+    },
+  ])("keeps $name intact at every insertion position", async ({ name, block }) => {
+    const content: JSONContent[] = [
+      block,
+      { type: "paragraph", content: [{ type: "text", text: "End" }] },
+    ];
+    const sample = editorWithBlocks(content);
+    const size = sample.state.doc.content.size;
+    const counts = (editor: Editor) => {
+      const nodes: Record<string, number> = {};
+      const words: string[] = [];
+      editor.state.doc.descendants((node) => {
+        nodes[node.type.name] = (nodes[node.type.name] ?? 0) + 1;
+        if (node.isTextblock && node.textContent) words.push(node.textContent);
+      });
+      return { nodes, words, text: editor.state.doc.textContent };
+    };
+    const before = counts(sample);
+    for (let at = 0; at <= size; at++) {
+      vi.unstubAllGlobals();
+      const editor = editorWithBlocks(content);
+      const initialTopSize = editor.state.doc.child(0).nodeSize;
+      const initialPosition = editor.state.doc.resolve(at);
+      let textblock = 0;
+      for (let depth = 1; depth <= initialPosition.depth; depth++) {
+        if (textblock === 0 && initialPosition.node(depth).isTextblock) textblock = depth;
+      }
+      vi.stubGlobal("document", { activeElement: {}, body: {} });
+      preparePictureMock.mockResolvedValueOnce(READY_PICTURE);
+      await insertPictures(editor, [new File(["x"], "picture.jpg")], { at });
+      editor.state.doc.check();
+      const after = counts(editor);
+      expect(after.nodes[PICTURE_NODE], `${name} at ${at}`).toBe(1);
+      expect(after.text, `${name} at ${at}`).toBe(before.text);
+      expect(after.words, `${name} at ${at}`).toEqual(before.words);
+      for (const type of [
+        "table",
+        "tableRow",
+        "tableCell",
+        "tableHeader",
+        "bulletList",
+        "listItem",
+        "taskList",
+        "taskItem",
+        "blockquote",
+        "codeBlock",
+        "footnote",
+        "answer",
+        "comparisonTable",
+        "comparisonRow",
+        "comparisonCell",
+      ]) {
+        expect(after.nodes[type] ?? 0, `${name} at ${at}: ${type}`).toBe(before.nodes[type] ?? 0);
+      }
+      if (
+        (name === "answer" || name === "comparison" || textblock === 0) &&
+        at > 0 &&
+        at < initialTopSize
+      ) {
+        expect(editor.state.doc.child(1).type.name, `${name} at ${at}`).toBe(PICTURE_NODE);
+      } else if (textblock > 0) {
+        expect(
+          editor.state.doc.nodeAt(initialPosition.after(textblock))?.type.name,
+          `${name} at ${at}`,
+        ).toBe(PICTURE_NODE);
+      }
+    }
+  });
+
   test("typing after a new picture above two existing pictures keeps both", async () => {
     const picture: JSONContent = { type: PICTURE_NODE, attrs: READY_PICTURE.picture };
     const editor = editorWithBlocks([

@@ -2,7 +2,7 @@ import type { Editor } from "@tiptap/core";
 import { Extension } from "@tiptap/core";
 import { Plugin, PluginKey } from "@tiptap/pm/state";
 import { Mapping } from "@tiptap/pm/transform";
-import { PICTURE_NODE } from "../../../core/api";
+import { ANSWER_BLOCK, COMPARISON_TABLE_NODE, PICTURE_NODE } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
 import { files } from "../core";
 import { translateNow } from "../i18n";
@@ -113,7 +113,15 @@ export async function insertPictures(
     Math.min(Math.max(mapping.map(position), 0), editor.state.doc.content.size),
   );
   // The block the pointer or the cursor is in ends before the picture goes in.
-  const from = $at.depth > 0 ? $at.after($at.depth) : $at.pos;
+  let textblock = 0;
+  let appWritten = false;
+  for (let depth = 1; depth <= $at.depth; depth++) {
+    const node = $at.node(depth);
+    if (node.type.name === ANSWER_BLOCK || node.type.name === COMPARISON_TABLE_NODE)
+      appWritten = true;
+    if (textblock === 0 && node.isTextblock) textblock = depth;
+  }
+  const from = $at.depth === 0 ? $at.pos : $at.after(appWritten ? 1 : textblock || 1);
   const next = editor.state.doc.resolve(from).nodeAfter;
   // If the User moved the caret or edited while the picture was being prepared, keep their caret
   // where they are typing instead of jumping it to after the picture (#1741).
