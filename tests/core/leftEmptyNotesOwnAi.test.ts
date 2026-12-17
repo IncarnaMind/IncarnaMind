@@ -106,6 +106,15 @@ describe("A New note the User's own AI works in is kept when its tab closes (#13
     expect(await listed(core, mindId)).toBe(true);
   });
 
+  // protects=a permission mode chosen in a blank Note's box, kept only in the core's memory, keeps the Note; fails_when=choosing Auto and closing the tab discards it; no_claim=none beyond protects.
+  test("a mode is chosen in its box", async () => {
+    const { core, pairingId } = await ownAiCore(async () => ({ kind: "finished", reply: "" }));
+    const { mindId, tabId } = await newNote(core);
+    await core.chooseNoteMode(mindId, null, "auto", pairingId);
+    await core.changeLayout("main", { type: "close", tabId });
+    expect(await listed(core, mindId)).toBe(true);
+  });
+
   // protects=a Note the User's own AI is writing into now is kept when its tab closes mid-stream; fails_when=the Note is discarded under the writing; no_claim=none beyond protects.
   test("a program is writing a draft into it now", async () => {
     const writing = gate();

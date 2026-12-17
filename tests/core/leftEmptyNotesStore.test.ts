@@ -22,6 +22,9 @@ interface Column {
 const columnsOf = (dataDir: string, table: string) =>
   queryDatabase<Column>(dataDir, `SELECT * FROM pragma_table_info('${table}')`);
 
+/** Columns that hold a Note id under another name. */
+const OTHER_NOTE_ID_COLUMNS = ["ai_outputs.target_id"];
+
 /** Every `table.column` naming a Note by its id, other than a Note's own row. */
 function noteIdColumns(dataDir: string): string[] {
   const tables = queryDatabase<{ name: string }>(
@@ -30,8 +33,8 @@ function noteIdColumns(dataDir: string): string[] {
   );
   return tables.flatMap(({ name }) =>
     columnsOf(dataDir, name)
-      .filter((column) => /(^|_)mind_id$/.test(column.name))
-      .map((column) => `${name}.${column.name}`),
+      .map((column) => `${name}.${column.name}`)
+      .filter((column) => /[._]mind_id$/.test(column) || OTHER_NOTE_ID_COLUMNS.includes(column)),
   );
 }
 
@@ -84,7 +87,7 @@ const listed = async (core: Core, mindId: string) =>
   (await core.listMinds()).some((mind) => mind.id === mindId);
 
 describe("The store's rows that name a Note (#1337)", () => {
-  // protects=a table added with a Note id is decided on: it keeps the Note, or holds what every Note has; fails_when=a new table names a Note and is in neither list, so a Note used there could be discarded; no_claim=columns naming a Note other than by `mind_id`.
+  // protects=a table added with a Note id is decided on: it keeps the Note, or holds what every Note has; fails_when=a new table names a Note and is in neither list, so a Note used there could be discarded; no_claim=columns naming a Note other than by `mind_id`, beyond those named in the test.
   test("every column with a Note id counts, or is named as what every Note has", async () => {
     const dataDir = await createTempDataFolder();
     startCore(dataDir).close();

@@ -5718,7 +5718,7 @@ export function createCore(adapters: CoreAdapters): Core {
     leftEmpty: () => leftEmptyNotes,
   });
   const parts = { db, content, minds, layouts, recentlyDeleted, removeMind, now };
-  const leftEmptyNotes = createLeftEmptyNotes(parts, () => ownAiConversations.noteDrafts());
+  const leftEmptyNotes = createLeftEmptyNotes(parts, () => ownAiConversations);
   // The example Mind: its Citations are checked once its Documents have been read.
   const examples = createExamples({
     source: adapters.paths.examples,

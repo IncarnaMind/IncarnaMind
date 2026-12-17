@@ -39,7 +39,13 @@ export function holdsNothing(blocks: Y.XmlFragment): boolean {
 export function holdsNothingAtAll(blocks: Y.XmlFragment): boolean {
   return (
     holdsNothing(blocks) &&
-    blocks.toArray().every((block) => !(block instanceof Y.XmlElement) || textOf(block) === "")
+    blocks
+      .toArray()
+      .every(
+        (block) =>
+          !(block instanceof Y.XmlElement) ||
+          block.toArray().every((child) => child instanceof Y.XmlText && child.length === 0),
+      )
   );
 }
 

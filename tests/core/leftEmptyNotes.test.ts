@@ -108,6 +108,30 @@ describe("A Note New note made and left empty", () => {
     },
   );
 
+  // protects=a pinned Note is kept for good, also when the app quits or its window closes with its tab open (#1337); fails_when=it is discarded at quit or window close because its pinned tab was never closed; no_claim=none beyond protects.
+  test.each(["quit", "window"] as const)(
+    "is kept, pinned, when the app quits or its window closes (%s)",
+    async (how) => {
+      const dataDir = await createTempDataFolder();
+      const core = startCore(dataDir);
+      await newNote(core, "main");
+      const windowId = how === "window" ? "second" : "main";
+      const { mind, tabId } = await newNote(core, windowId);
+      await core.changeLayout(windowId, { type: "pin", tabId, pinned: true });
+      if (how === "window") {
+        core.dropLayout(windowId);
+        expect(await listed(core, mind.id)).toEqual({ minds: true, deleted: false });
+      }
+      core.close();
+      const again = startCore(dataDir);
+      try {
+        expect(await listed(again, mind.id)).toEqual({ minds: true, deleted: false });
+      } finally {
+        again.close();
+      }
+    },
+  );
+
   // protects=a keystroke that reaches the core just after its tab closed or its window went is kept, and so is its Note (#1337); fails_when=the late keystroke is refused or the Note is gone after a restart; no_claim=a keystroke the window never sent.
   test.each(["tab", "window"] as const)(
     "comes back, kept, when a keystroke reaches it after it went (%s)",
@@ -184,6 +208,18 @@ describe("A Note New note made is kept when", () => {
       async (core, mindId) => {
         const client = await connectToMind(core, mindId);
         client.doc.getMap(MIND_SETTINGS_FIELD).set("pageSize", "a5");
+        await client.settled();
+      },
+    ],
+    [
+      "a footnote is written on its title",
+      async (core, mindId) => {
+        const client = await connectToMind(core, mindId);
+        const heading = client.blocks.get(0);
+        if (!(heading instanceof Y.XmlElement)) throw new Error("The Note has no heading.");
+        const footnote = new Y.XmlElement("footnote");
+        footnote.insert(0, [new Y.XmlText("Tide tables from the harbour office.")]);
+        heading.insert(0, [footnote]);
         await client.settled();
       },
     ],

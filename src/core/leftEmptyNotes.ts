@@ -43,12 +43,15 @@ function outsideBlocks(blocks: Y.XmlFragment): string {
 /**
  * Notes made by New note that are still as they were made when their last tab closes: discarded,
  * never listed again and purged at the next start, as an empty tab goes (#1337). Anything that
- * might be worth keeping keeps one: what is checked is in `leftEmpty`. `drafting` lists the Notes
- * a program is writing a draft into now.
+ * might be worth keeping keeps one: what is checked is in `leftEmpty`. `conversations` says which
+ * Notes a program is writing a draft into now, and which have a mode or model chosen in their box.
  */
 export function createLeftEmptyNotes(
   parts: LeftEmptyParts,
-  drafting: () => readonly { mindId: string }[],
+  conversations: () => {
+    noteDrafts(): readonly { mindId: string }[];
+    choiceWaits(mindId: string): boolean;
+  },
 ) {
   /** Notes made by New note this session, with their Folder and what they held outside their Blocks then. */
   const made = new Map<string, { folderId: string | null; outside: string }>();
@@ -68,7 +71,13 @@ export function createLeftEmptyNotes(
     if (!as || !row) return false;
     if (row.title !== "" || row.auto_title !== "" || row.folder_id !== as.folderId) return false;
     if (held(mindId) || noteUsedInStore(parts.db, mindId)) return false;
-    if (drafting().some((draft) => draft.mindId === mindId)) return false;
+    if (conversations().choiceWaits(mindId)) return false;
+    if (
+      conversations()
+        .noteDrafts()
+        .some((draft) => draft.mindId === mindId)
+    )
+      return false;
     return parts.content.peek(
       mindId,
       (blocks) => holdsNothingAtAll(blocks) && outsideBlocks(blocks) === as.outside,
@@ -143,14 +152,12 @@ export function createLeftEmptyNotes(
 
     /**
      * A window's tabs changed, from the Notes they showed `before` to those `after`, true where a
-     * pinned tab showed it: a Note no tab shows now is settled, kept for good if pinned.
+     * pinned tab showed it: a Note a pinned tab shows is kept for good, and one no tab shows now
+     * is settled.
      */
     closed(before: ReadonlyMap<string, boolean>, after: ReadonlyMap<string, boolean>): void {
-      for (const [mindId, pinned] of before) {
-        if (after.has(mindId)) continue;
-        if (pinned) made.delete(mindId);
-        else settle(mindId, false);
-      }
+      for (const [mindId, pinned] of after) if (pinned) made.delete(mindId);
+      for (const mindId of before.keys()) if (!after.has(mindId)) settle(mindId, false);
     },
 
     /** A window closed: its Notes are settled with what its box held, which goes with it. */

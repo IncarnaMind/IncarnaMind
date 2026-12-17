@@ -4,7 +4,8 @@ import type { Database } from "./storage";
  * Every column that names a Note by its id, outside the Note's own row, and whether a row there
  * says the Note was used: a Note made by New note with one is never discarded when its tab closes
  * (#1337). A row counts whether or not it is deleted. A new column with a Note id goes in one of
- * the two lists; a test fails until it does.
+ * the two lists; a test fails until it does. `ai_outputs.target_id` names a Note or another
+ * target, and counts.
  */
 export const NOTE_USED_COLUMNS: readonly (readonly [table: string, column: string])[] = [
   ["mind_checkpoints", "mind_id"],
@@ -26,6 +27,7 @@ export const NOTE_USED_COLUMNS: readonly (readonly [table: string, column: strin
   ["documents", "your_note_mind_id"],
   ["documents", "meeting_mind_id"],
   ["minds", "duplicated_from_mind_id"],
+  ["ai_outputs", "target_id"],
 ];
 
 /** The columns with a Note id whose rows every Note has, worked out from its own content. */
