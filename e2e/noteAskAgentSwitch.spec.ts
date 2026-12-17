@@ -155,7 +155,16 @@ test("the Note's box names the AI, switches between two connected programs, and 
     await expect(box.getByTestId("note-ask-model")).toHaveCount(0);
     await expect(box.getByTestId("note-ask-mode-choice")).toHaveCount(0);
     await expectInputRows(box);
-    const agentBeforeRun = await box.getByTestId("note-ask-agent-only").boundingBox();
+    // Sending makes room beside the text for change cards and moves the whole page with the box
+    // (#4291), so the AI's name is measured from the box's edge.
+    const agentInBox = async () => {
+      const [agent, edge] = await Promise.all([
+        box.getByTestId("note-ask-agent-only").boundingBox(),
+        box.boundingBox(),
+      ]);
+      return agent && edge ? { x: agent.x - edge.x, width: agent.width } : null;
+    };
+    const agentBeforeRun = await agentInBox();
     expect(agentBeforeRun).not.toBeNull();
     await captureState(app, window, "01-one-program-never-run");
 
@@ -169,7 +178,7 @@ test("the Note's box names the AI, switches between two connected programs, and 
     });
     await expect(box.getByTestId("note-ask-model")).toHaveText("Sonnet 5.5");
     await expect(box.getByTestId("note-ask-mode-choice")).toHaveText("Asks first");
-    const agentAfterRun = await box.getByTestId("note-ask-agent-only").boundingBox();
+    const agentAfterRun = await agentInBox();
     expect(agentAfterRun).not.toBeNull();
     if (agentBeforeRun && agentAfterRun) {
       expect(Math.abs(agentAfterRun.x - agentBeforeRun.x)).toBeLessThanOrEqual(0.5);

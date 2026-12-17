@@ -210,6 +210,8 @@ export type ConversationHears = import("./replyWritingTypes").ReplyWritingHears 
   noteDocumentsRead?(documentIds: readonly string[]): void;
   /** Marks this conversation's read set as unknown (safe side under a wall, #4050). */
   markReadsUnknown?(): void;
+  /** The sentence handles this conversation was given, a slipped one's only match (#4131). */
+  givenHandles?(): import("./handleRepair").GivenHandles;
   /**
    * Document ids shown to this conversation so far in this session, or null when the session
    * resumed with earlier reads unknown (#4050).
