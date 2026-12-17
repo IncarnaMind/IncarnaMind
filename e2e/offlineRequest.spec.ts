@@ -137,7 +137,7 @@ test("a request that fails while the computer is offline says to check the conne
     // Back online, Try again sends it anew; the same failure then keeps its own line.
     await online();
     await pointAndClick(window, tryAgain);
-    await expect(problem).toHaveText("Claude Code stopped before it finished.", {
+    await expect(problem).toHaveText("Claude Code stopped before it finished. · Try again", {
       timeout: 30_000,
     });
 
