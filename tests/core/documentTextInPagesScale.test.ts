@@ -38,23 +38,35 @@ const median = (values: readonly number[]) =>
   [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
-/** The longest stretch of writing `text` as the store writes a copy, between its turns. */
+/**
+ * The longest the main thread is held while writing `text` as the store writes a copy: the longest
+ * gap between two turns of a loop that does nothing else, so time spent waiting for the disk, when
+ * other work runs, is not counted. The whole write's time is its own figure.
+ */
 async function writeStretches(text: string) {
   const dir = await mkdtemp(join(tmpdir(), "incarnamind-write-scale-"));
   try {
     let longest = 0;
-    let last = performance.now();
-    const started = last;
-    const entry = await writeOwnerFile(join(dir, "copy.txt"), text, "k", {
-      between: async () => {
-        longest = Math.max(longest, performance.now() - last);
+    let writing = true;
+    const beat = (async () => {
+      let last = performance.now();
+      while (writing) {
         await nextTurn();
-        last = performance.now();
-      },
+        const now = performance.now();
+        longest = Math.max(longest, now - last);
+        last = now;
+      }
+    })();
+    const started = performance.now();
+    const entry = await writeOwnerFile(join(dir, "copy.txt"), text, "k", {
+      between: () => nextTurn().then(() => undefined),
       stopped: () => false,
+    }).finally(() => {
+      writing = false;
     });
     const totalMs = performance.now() - started;
-    return { longest: Math.max(longest, performance.now() - last), totalMs, sha256: entry.sha256 };
+    await beat;
+    return { longest, totalMs, sha256: entry.sha256 };
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
