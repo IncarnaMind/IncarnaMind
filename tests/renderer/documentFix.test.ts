@@ -91,6 +91,14 @@ describe("A Document's fix (#763)", () => {
       open: true,
       retry: null,
     });
+    // A part over its limit, or parts together: no number the file's size would show.
+    expect(en("library.fix.tooLarge")).toBe(
+      "This file is too large to open: split it into smaller files",
+    );
+    expect(zh("library.fix.tooLarge")).toBe("这个文件太大，无法打开：请把它拆分成几个较小的文件");
+    expect(documentStatusText(failed("too-large"), en, "en", null)).toBe(
+      "Failed: the file is too large to open",
+    );
     expect(documentFix(failed("processing-error"))).toMatchObject({
       reason: "library.fix.processing",
       open: false,
@@ -119,7 +127,7 @@ describe("A Document's fix (#763)", () => {
     expect(words(over(150, "markdown"), zh)).toBe(
       "这个文件太大，无法打开（上限 150 MB）：请把它拆分成几个较小的文件",
     );
-    expect(words(over(1024, "pptx"), en)).toContain("(limit 1 GB)");
+    expect(words(over(500, "pptx"), en)).toContain("(limit 500 MB)");
     expect(documentStatusText(over(64, "html"), en, "en", null)).toBe(
       "Failed: the file is too large to open (limit 64 MB)",
     );

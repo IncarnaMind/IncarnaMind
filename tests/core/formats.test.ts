@@ -911,11 +911,33 @@ describe("Processing", { timeout: 30_000 }, () => {
 
     expect(refused).toMatchObject({
       status: "failed",
-      failure: { reason: "too-large", message: "Too large to open (limit 500 MB)." },
+      failure: { reason: "too-large", message: "Too large to open (limit 500 MB).", limit: 500 },
       size: MAX_PACKAGE_BYTES + 1,
       pageCount: null,
     });
     expect(indexed).toMatchObject({ status: "ready", failure: null });
+    core.close();
+  });
+
+  test("a small Word file with a part over 64 MB fails as too large, without a number its size doesn't show", async () => {
+    const sources = await createSourceFolder();
+    const core = startCore(await createTempDataFolder());
+    const bomb = buildZip([
+      {
+        name: "word/document.xml",
+        data: `<root>${" ".repeat(70 * 1024 * 1024)}</root>`,
+      },
+    ]);
+    const path = await writeSourceFile(sources, "Small.docx", bomb);
+
+    const [refused] = await addAndProcess(core, [path]);
+
+    expect(refused?.size).toBeLessThan(1024 * 1024);
+    expect(refused).toMatchObject({ status: "failed" });
+    expect(refused?.failure).toEqual({
+      reason: "too-large",
+      message: "Too large to open (limit 64 MB): word/document.xml",
+    });
     core.close();
   });
 });

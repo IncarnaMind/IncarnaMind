@@ -5,7 +5,7 @@ import type { DocumentKind } from "../api";
 import { readReference } from "../referenceRecords/read";
 import { type ExtractionError, tooLargeToOpen } from "./formats/errors";
 import { MAX_HTML_BYTES } from "./formats/html";
-import { isPackageKind, packageSizeError } from "./formats/zip";
+import { isPackageKind, MAX_PACKAGE_BYTES } from "./formats/zip";
 import type { ProcessingResult } from "./processing";
 
 export interface ReadStamp {
@@ -56,12 +56,17 @@ export const MAX_TEXT_MB = 150;
 
 const TEXT_KINDS: ReadonlySet<DocumentKind> = new Set(["text", "markdown", "transcript"]);
 
+/** The largest file of `kind` read, in megabytes; null for a kind with no limit of its own size. */
+export function fileSizeLimit(kind: DocumentKind): number | null {
+  if (isPackageKind(kind)) return MAX_PACKAGE_BYTES / MB;
+  if (kind === "html") return MAX_HTML_BYTES / MB;
+  return TEXT_KINDS.has(kind) ? MAX_TEXT_MB : null;
+}
+
 /** Why a file of `kind` and `size` bytes isn't read at all, or null if it can be. */
 function sizeError(kind: DocumentKind, size: number): ExtractionError | null {
-  if (isPackageKind(kind)) return packageSizeError(size);
-  if (kind === "html" && size > MAX_HTML_BYTES) return tooLargeToOpen(MAX_HTML_BYTES / MB);
-  if (TEXT_KINDS.has(kind) && size > MAX_TEXT_MB * MB) return tooLargeToOpen(MAX_TEXT_MB);
-  return null;
+  const limit = fileSizeLimit(kind);
+  return limit !== null && size > limit * MB ? tooLargeToOpen(limit) : null;
 }
 
 /**
