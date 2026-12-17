@@ -8,12 +8,13 @@ import type { ExportLabels } from "./labels";
 
 export type ChartSource = Extract<Inline, { kind: "citation" | "cite" }>;
 
-/** What ends the list after its last source: nothing when that one ends a sentence already. */
+/**
+ * What ends the list after its last source: nothing when that one ends a sentence already, as a
+ * note style's does, before or after "[unverified]".
+ */
 function sourcesEnd(last: ChartSource, labels: ExportLabels): string {
   const words =
-    last.kind === "citation"
-      ? last.footnote.source + (last.footnote.unverified ? labels.unverified : "")
-      : last.runs.map((each) => each.text).join("") + (last.unverified ? labels.unverified : "");
+    last.kind === "citation" ? last.footnote.source : last.runs.map((each) => each.text).join("");
   return /[.。!?！？]$/.test(words.trim()) ? "" : labels.chartSourcesEnd;
 }
 

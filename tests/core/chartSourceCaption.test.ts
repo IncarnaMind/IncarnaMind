@@ -355,6 +355,57 @@ describe("a Chart's sources in the files (#2412)", () => {
     },
   );
 
+  test.each([
+    {
+      shape: "a Chart, then a note of its work",
+      style: "oscola",
+      blocks: (at: Library) => [chart([[at.alpha]]), said("Later.", cite(at.alpha, 1))],
+      caption: "Source: ‘Alpha’ 1.",
+      notes: { "1": "‘Alpha’ 1." },
+    },
+    {
+      shape: "a note, a Chart of the same work, a note",
+      style: "oscola",
+      blocks: (at: Library) => [
+        said("First.", cite(at.alpha, 1)),
+        chart([[at.alpha]]),
+        said("Later.", cite(at.alpha, 1)),
+      ],
+      caption: "Source: ‘Alpha’ 1.",
+      notes: { "1": "‘Alpha’ 1.", "2": "ibid." },
+    },
+    {
+      shape: "a note, a Chart of another work, a note",
+      style: "oscola",
+      blocks: (at: Library) => [
+        said("First.", cite(at.alpha, 1)),
+        chart([[at.beta]]),
+        said("Later.", cite(at.alpha, 1)),
+      ],
+      caption: "Source: ‘Beta’ 1.",
+      notes: { "1": "‘Alpha’ 1.", "2": "ibid." },
+    },
+    {
+      shape: "a Chart, then a note of its work",
+      style: "chicago-notes",
+      blocks: (at: Library) => [chart([[at.alpha]]), said("Later.", cite(at.alpha, 1))],
+      caption: "Source: “Alpha,” n.d., 1.",
+      notes: { "1": "“Alpha,” n.d., 1." },
+    },
+  ])(
+    "in $style, $shape: the caption names its sources in full and the notes read as if the Chart weren't there",
+    async ({ style, blocks, caption, notes }) => {
+      const at = await library();
+      await at.core.setMindCitationStyle(at.mindId, style);
+      const read = await surfaces(at, blocks(at));
+      expect(read.captions).toEqual({ word: [caption], pdf: [caption], markdown: [caption] });
+      expect(read.wordNotes).toEqual(notes);
+      expect(read.pdfNotes).toEqual(Object.values(notes));
+      // A work cited only by the Chart keeps its entry.
+      expect(read.wordParagraphs).toContain(caption.includes("Beta") ? "Beta." : "Alpha.");
+    },
+  );
+
   test("ten values from three places name each place once, in the order they first appear", async () => {
     const at = await library();
     const { alpha, beta, gamma } = at;
@@ -399,6 +450,18 @@ describe("a Chart's sources in the files (#2412)", () => {
     expect(line.indexOf("<w:commentRangeEnd")).toBeGreaterThan(line.indexOf("Beta, p. 1"));
     expect(read.comments).toContain("Beta, p. 1");
     expect(read.comments).not.toContain("Alpha, p. 1");
+  });
+
+  test("in a note style, a failed source the style ends with a full stop takes no second one", async () => {
+    const at = await library();
+    await at.core.setMindCitationStyle(at.mindId, "oscola");
+    const read = await surfaces(at, [
+      chart([[at.alpha, "not-found"]]),
+      said("Later.", cite(at.alpha, 1)),
+    ]);
+    const caption = "Source: ‘Alpha’ 1. [unverified]";
+    const markdown = "Source: ‘Alpha’ 1. \\[unverified\\]";
+    expect(read.captions).toEqual({ word: [caption], pdf: [caption], markdown: [markdown] });
   });
 
   test("a Chart with a value that has no Citation keeps saying so, and gains no Citation", async () => {

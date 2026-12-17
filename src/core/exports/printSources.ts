@@ -1,6 +1,7 @@
 /** A Citation's source and a citation style's text as the print page and the shared page write them. */
 import type { StyledRun } from "../api";
-import type { Footnote } from "../mindText";
+import type { Block, Footnote } from "../mindText";
+import { chartSourcesCaption } from "./chartCaption";
 import { escapeHtml } from "./escapeHtml";
 import type { ExportLabels } from "./labels";
 
@@ -53,4 +54,32 @@ export function sourceHtml(
       escapeHtml(footnote.source.slice(at + link.length));
   }
   return footnote.unverified ? html + unverifiedHtml(labels) : html;
+}
+
+/**
+ * What a Chart's caption says under its title: its sources by name, each through `named`, and the
+ * values it calculated, left uncited or cut; "" when it says nothing.
+ */
+export function chartSourcesLine(
+  block: Extract<Block, { kind: "chart" }>,
+  labels: ExportLabels,
+  isLink: LinkTest,
+  named: (footnote: Footnote, name: string) => string,
+): string {
+  const said: string[] = [];
+  const cited = chartSourcesCaption(
+    block.sources,
+    labels,
+    (each) =>
+      each.kind === "citation"
+        ? named(each.footnote, sourceHtml(each.footnote, labels, isLink))
+        : runsHtml(each.runs, isLink) + (each.unverified ? unverifiedHtml(labels) : ""),
+    escapeHtml,
+  );
+  if (cited) said.push(cited);
+  if (block.calculated > 0) said.push(escapeHtml(labels.chartCalculated(block.calculated)));
+  if (block.uncited > 0) said.push(escapeHtml(labels.chartUncited(block.uncited)));
+  const { rows, cutFrom } = block.chart.data;
+  if (cutFrom !== null) said.push(escapeHtml(labels.chartCut(rows.length, cutFrom)));
+  return said.join(" ");
 }

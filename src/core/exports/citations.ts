@@ -13,6 +13,7 @@ import type { Translate } from "../../shared/locations";
 import { type SourceContext, sourceEntry, sourceKeyOf, sourcesOf } from "../../shared/sources";
 import type { CitationFormatRequest, CitedWork, FormattedCitations, StyledRun } from "../api";
 import { type Block, type Inline, NO_MARKS, type Pendings, trimTrailingSpace } from "../mindText";
+import { formatChartsApart } from "./chartClusters";
 import {
   type FigureInline,
   type FigureWriting,
@@ -146,11 +147,12 @@ export async function styleCitations(
   figures: FigureWriting,
 ): Promise<Block[]> {
   const works: CitedWork[][] = [];
+  const charted = new Set<number>();
   const checkedOf = new Map<string, Set<string>>();
   const walk = style.format === "numeric" ? mapProse : mapInlines;
   // A figure whose Analysis record is lost has no work to format, but still writes its note (#2378).
   let lostFigure = false;
-  walk(blocks, (content) => {
+  walk(blocks, (content, inChart) => {
     for (const cited of citedIn(content, figures)) {
       if ("figure" in cited) {
         if (figureWithheldText(cited.figure, figures) !== null) {
@@ -162,6 +164,7 @@ export async function styleCitations(
         else lostFigure = true;
         continue;
       }
+      if (inChart) charted.add(works.length);
       works.push(cited.citations.map((citation) => citation.work));
       for (const { work, footnote } of cited.citations) {
         if (!work.documentId || !footnote.checked) continue;
@@ -176,10 +179,7 @@ export async function styleCitations(
 
   const formatted =
     works.length > 0
-      ? await format({
-          style: style.id,
-          clusters: works.map((each) => ({ works: each })),
-        })
+      ? await formatChartsApart(format, style.id, works, charted)
       : {
           style: style.id,
           form: style.form,

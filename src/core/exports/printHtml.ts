@@ -30,13 +30,13 @@ import {
 } from "../mindText";
 import { tabHeading } from "../noteTabs";
 import { changedContent, changeEnding, changeSpans } from "../shownChanges";
-import { chartSourcesCaption } from "./chartCaption";
 import { markRun } from "./citations";
 import { escapeHtml } from "./escapeHtml";
 import type { ExportLabels } from "./labels";
 import { latexToMathMl } from "./math";
 import { noteChecks } from "./noteChecks";
 import {
+  chartSourcesLine,
   checkedHtml,
   type LinkTest,
   runsHtml,
@@ -60,6 +60,8 @@ export interface PrintHtml {
 export interface CitationWriter {
   note(footnote: Footnote): string;
   marker(footnote: Footnote, number: number): string;
+  /** A Chart's source, `name` as its caption writes it, which takes no number (#2412). */
+  named?(footnote: Footnote, name: string): string;
 }
 
 /** Where a page break was: the print page starts a new page there, and so does a browser printing it. */
@@ -368,26 +370,12 @@ class PrintWriter {
     const shown = picture
       ? `<p class="image chart-picture keep-next">${picture}</p>`
       : this.table(block.table);
-    const sources: string[] = [];
-    const cited = chartSourcesCaption(
-      block.sources,
-      labels,
-      (each) =>
-        each.kind === "citation"
-          ? sourceHtml(each.footnote, labels, this.isLink)
-          : runsHtml(each.runs, this.isLink) + (each.unverified ? unverifiedHtml(labels) : ""),
-      escapeHtml,
+    const sources = chartSourcesLine(block, labels, this.isLink, (footnote, name) =>
+      this.citations?.named ? this.citations.named(footnote, name) : name,
     );
-    if (cited) sources.push(cited);
-    if (block.calculated > 0) sources.push(escapeHtml(labels.chartCalculated(block.calculated)));
-    if (block.uncited > 0) sources.push(escapeHtml(labels.chartUncited(block.uncited)));
-    const { rows, cutFrom } = block.chart.data;
-    if (cutFrom !== null) sources.push(escapeHtml(labels.chartCut(rows.length, cutFrom)));
-    const keep = sources.length > 0 ? " keep-next" : "";
+    const keep = sources ? " keep-next" : "";
     const caption = `<p class="caption${keep}">${escapeHtml(labels.chart(block.chart.title))}</p>`;
-    const line =
-      sources.length > 0 ? `<p class="caption chart-sources">${sources.join(" ")}</p>` : "";
-    return shown + caption + line;
+    return shown + caption + (sources ? `<p class="caption chart-sources">${sources}</p>` : "");
   }
 
   /** A table as laid out for Word and Markdown, its cells spanning as in the Mind. */
