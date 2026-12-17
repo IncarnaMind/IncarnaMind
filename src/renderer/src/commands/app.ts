@@ -137,7 +137,11 @@ const appCommands: readonly Command[] = [
     reversible: true,
     run: async () => {
       holdNewMindKeys(translateNow("mind.opening"));
-      if ((await useAppStore.getState().createMind({ titled: true })) === null) forgetNewMindKeys();
+      if (
+        (await useAppStore.getState().createMind({ titled: true, discardIfLeftEmpty: true })) ===
+        null
+      )
+        forgetNewMindKeys();
     },
   },
   {
