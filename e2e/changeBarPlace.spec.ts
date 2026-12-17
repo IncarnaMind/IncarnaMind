@@ -71,8 +71,8 @@ async function connectAgent(window: Page): Promise<AgentLaunch> {
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     await bridge.setAgentsEnabled(true);
     const connected = await bridge.connectAgent({
-      name: "Claude Code",
-      client: "claude-code",
+      name: "Research assistant",
+      client: "other",
       folderIds: [allShared],
       propose: true,
     });
