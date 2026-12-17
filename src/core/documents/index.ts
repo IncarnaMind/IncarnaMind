@@ -809,7 +809,7 @@ export function createDocuments(options: DocumentsOptions) {
     progressOf,
     scanProgressOf: (documentId) => scanProgress.get(documentId) ?? null,
     stillReadingOf: (row) => {
-      const pages = earlyStore(row) ? stillReading.pagesOf(row.id, row.content_hash) : [];
+      const pages = readingOn(row) ? stillReading.pagesOf(row.id, row.content_hash) : [];
       if (pages.length === 0) return null;
       const reading = processor.stateOf(row.id) === "running" && scanProgress.has(row.id);
       return { pages, waiting: !reading || textRecognition?.status().state !== "ready" };
@@ -1294,6 +1294,8 @@ export function createDocuments(options: DocumentsOptions) {
   /** Whether a Document was stored while its scanned pages are read, its last store to come (#3289). */
   const earlyStore = (row: DocumentRow): boolean =>
     USABLE_STATUSES.has(row.status) && stillReading.has(row.id, row.content_hash);
+  /** Stored early, its file still there: a moved file's pages aren't being read. */
+  const readingOn = (row: DocumentRow) => earlyStore(row) && row.file_status !== "missing";
 
   /** The last store of a version stored early (#3289). Run in a transaction. */
   function storeTheRest(
@@ -1427,7 +1429,9 @@ export function createDocuments(options: DocumentsOptions) {
             );
             return { status: kept, replaced: false };
           }
-          // Its content hash, Passages, pages and vectors are the last good version's still.
+          // Its content hash, Passages, pages and vectors are the last good version's still; pages
+          // whose reading failed are no longer read, so it shows the failure and Retry (#3289).
+          if (early) stillReading.forget(row.id);
           db.run(
             `UPDATE documents SET status = ?, failure_reason = ?, failure_message = ?, updated_at = ?
              WHERE id = ?`,
@@ -3923,13 +3927,13 @@ export function createDocuments(options: DocumentsOptions) {
     stillReadingIds(): string[] {
       return stillReading.all().flatMap(({ documentId }) => {
         const row = find(documentId);
-        return row && earlyStore(row) ? [documentId] : [];
+        return row && readingOn(row) ? [documentId] : [];
       });
     },
     /** Whether its text is stored while its scanned pages are still read (#3289). */
     stillReading(id: string): boolean {
       const row = find(id);
-      return row !== undefined && earlyStore(row);
+      return row !== undefined && readingOn(row);
     },
     /** The ids of the Documents whose first pages are read while the rest is. */
     headIds(): string[] {

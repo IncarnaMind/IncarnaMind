@@ -409,6 +409,9 @@ describe("a PDF with a text layer is usable while its scanned pages are read (#3
 
     await rename(file, join(elsewhere, "Harbour plan.pdf"));
     await core.reconcileDocuments();
+    const moved = one(await core.listDocuments(), document.id);
+    expect(moved?.fileStatus).toBe("missing");
+    expect(moved?.stillReading).toBeUndefined();
     held.open();
     await writeSourceFile(files, "Other plan.pdf", buildPdf([textPage(7), { scan: picture }]));
     await core.reconcileDocuments();
