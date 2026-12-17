@@ -506,7 +506,7 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
   expect(await menuCommands(answerMenu)).toEqual(answerByRightClick);
   await window.keyboard.press("Escape");
 
-  // A Citation: Open, Checked by me (a toggle, #1933), then Remove; its card's ⋯ opens the same.
+  // A Citation's right-click menu has all actions; its card leaves out the visible ones.
   await openFromAll(window, "Cited notes", false);
   const citation = window.getByTestId("mind-editor").getByTestId("citation");
   const citationMenu = citation.getByTestId("citation-actions");
@@ -524,13 +524,7 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
   const card = window.getByTestId("citation-card");
   await expect(card).toBeVisible();
   await card.getByTestId("citation-menu").click();
-  expect(await menuCommands(card.getByTestId("citation-actions"))).toEqual([
-    "citation.open",
-    "—",
-    "citation.signOff",
-    "—",
-    "citation.remove",
-  ]);
+  expect(await menuCommands(card.getByTestId("citation-actions"))).toEqual(["citation.remove"]);
   await window.keyboard.press("Escape");
 
   await app.close();
