@@ -6224,35 +6224,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * revoked, keeping every saved conversation, reply, and Citation with zero purge calls.
      */
     async stopPairing(pairingId: string, stopOpts?: { skipFilesClear?: boolean }): Promise<void> {
+      const ofPairing = (each: Held) => each.pairing.id === pairingId;
       for (const [conversationId, queued] of [...held.entries()]) {
-        const removed = queued.filter((each) => each.pairing.id === pairingId);
-        if (removed.length === 0) continue;
-        const remaining = queued.filter((each) => each.pairing.id !== pairingId);
-        const ids = removed.map((each) => each.turnId);
-        if (!options.lifetime.aborted) {
-          try {
-            db.run(
-              `UPDATE own_ai_turns SET outcome = 'unsent', updated_at = ?
-               WHERE outcome = 'waiting' AND id IN (${ids.map(() => "?").join(", ")})`,
-              [options.now(), ...ids],
-            );
-          } catch (error) {
-            options.log.warn("agents.ownAiConversation.unsentNotKept", {
-              turnIds: ids.join(","),
-              error: error instanceof Error ? error.name : "unknown",
-            });
-            for (const each of removed) each.stays = true;
-            continue;
-          }
-        }
-        if (remaining.length === 0) held.delete(conversationId);
-        else held.set(conversationId, remaining);
-        for (const id of ids) {
-          askers.delete(id);
-          windowless.delete(id);
-        }
+        if (!queued.some(ofPairing)) continue;
+        heldUnsent(conversationId, ofPairing);
         toldHeld(conversationId);
-        options.changed?.(conversationId);
       }
       await stopPairingWork({
         pairingId,

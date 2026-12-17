@@ -4,8 +4,10 @@
  * the same conversation, overwrite the live Running entry, or lose the pressed request.
  */
 import { rm } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
+import { DATABASE_FILE } from "../../src/core";
 import { stopPairingWork } from "../../src/core/agents/heldEdit";
 import {
   ALL_SHARED_ID,
@@ -14,6 +16,7 @@ import {
   type NoteTurn,
   type NoteTurnEvent,
 } from "../../src/core/api";
+import { openDatabase } from "../../src/core/storage";
 import { startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -101,6 +104,7 @@ describe("Note conversation preflight concurrency (#4113)", () => {
     core.on("agents.noteTurn", (event) => events.push(event));
     return {
       core,
+      dataDir,
       mindId,
       pairingId: pairing.id,
       runs,
@@ -703,6 +707,65 @@ describe("Note conversation preflight concurrency (#4113)", () => {
       await expect.poll(() => receivedByAsk["run without share"]).toBeDefined();
       expect(receivedByAsk["run without share"]).not.toContain(quoteText);
     } finally {
+      await env.shutdown();
+    }
+  });
+
+  // protects=a pressed Send now whose program is turned off while its row can't be kept as Not sent goes back to Held in every window, with Send now, Edit and Discard, and nothing runs (#4113); fails_when=the pressed request keeps showing Waiting, its editor refuses to open, or a run starts
+  it("shows a pressed request Held again when its program is turned off and its row can't be kept Not sent", async () => {
+    const preflight = gate();
+    const env = await setup({
+      status: async () => {
+        preflight.reached();
+        await preflight.shut;
+        return { kind: "ready" };
+      },
+      run: async () => ({ kind: "finished", reply: "Should not run." }),
+    });
+    const db = openDatabase(join(env.dataDir, DATABASE_FILE));
+    try {
+      const turn1Promise = env.core.askInNote({ mindId: env.mindId, words: "first request" });
+      await preflight.at;
+      const turn2 = await env.core.askInNote({ mindId: env.mindId, words: "urgent follow-up" });
+      const convId = convOf(turn2);
+      const turn2Id = idOf(turn2);
+      await env.core.sendNowInNote(convId, turn2Id);
+      expect((await env.core.noteConversation(convId)).map(recordOf)).toEqual([
+        ["first request", "", "working"],
+        ["urgent follow-up", "", "waiting"],
+      ]);
+
+      db.run(`CREATE TRIGGER refuse_unsent BEFORE UPDATE ON own_ai_turns
+        WHEN OLD.id = '${turn2Id}' AND NEW.outcome = 'unsent'
+        BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+      const eventsBefore = env.events.length;
+      const turnedOff = env.core.setOwnAiProgram("claude-code", false);
+      await expect
+        .poll(async () => (await env.core.noteConversation(convId)).at(-1)?.outcome)
+        .toBe("held");
+      const told = env.events
+        .slice(eventsBefore)
+        .filter((each) => each.conversationId === convId)
+        .at(-1);
+      expect(told?.held).toEqual([turn2Id]);
+      expect(told?.queued ?? []).toEqual([]);
+      await expect(
+        env.core.editHeldInNote({
+          conversationId: convId,
+          turnId: turn2Id,
+          clientId: "win-1",
+          edit: { kind: "open" },
+        }),
+      ).resolves.toBe(true);
+
+      preflight.open();
+      await turnedOff;
+      await turn1Promise;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(env.runs).toHaveLength(0);
+      db.run("DROP TRIGGER refuse_unsent");
+    } finally {
+      db.close();
       await env.shutdown();
     }
   });

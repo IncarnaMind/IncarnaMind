@@ -111,7 +111,10 @@ export function markHeldUnsent<T extends HeldEditable>(
   const ids = list.map((each) => each.turnId);
   if (ids.length === 0) return false;
   if (deps.aborted) {
-    deps.held.delete(conversationId);
+    for (const id of ids) {
+      deps.unhold(conversationId, id);
+      deps.cleanup(id);
+    }
     return true;
   }
   try {
