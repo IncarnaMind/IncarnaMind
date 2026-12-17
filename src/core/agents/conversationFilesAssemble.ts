@@ -13,6 +13,7 @@ import type {
   LiveTranscriptStatus,
   MeetingTranscriptMeta,
 } from "./conversationFilesMeeting";
+import { readTranscriptKey } from "./conversationFilesMeeting";
 import type {
   ConversationFileEntry,
   ConversationFileLookup,
@@ -124,6 +125,7 @@ export function lookupsOf(
   const indexRel = conversationIndexRel(libraryDir);
   register(lookups, indexRel, { kind: "index", fullRelPath: indexRel });
   for (const doc of docEntries) {
+    const readKey = readTranscriptKey(doc.contentKey);
     register(lookups, doc.fullRelPath, {
       kind: "document",
       documentId: doc.documentId,
@@ -131,6 +133,7 @@ export function lookupsOf(
       contentHash: doc.contentHash,
       fullRelPath: doc.fullRelPath,
       ...(doc.incomplete && { incomplete: true }),
+      ...(readKey !== null && { readTranscriptKey: readKey }),
     });
   }
   for (const note of noteEntries) {

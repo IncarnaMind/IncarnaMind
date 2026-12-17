@@ -19,7 +19,7 @@ import {
   type ConversationFilePlan,
   planConversationFiles,
 } from "./conversationFilesPlan";
-import { savedFileOf } from "./conversationFilesSaved";
+import { savedDocuments, savedFileOf } from "./conversationFilesSaved";
 
 export type {
   ConversationFileSourceDoc,
@@ -277,6 +277,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
 
     fileOf: (conversationId: string, documentId: string): string | null =>
       savedFileOf(plans.get(conversationId), documentId),
+    documentsLaidOut: (conversationId: string) => savedDocuments(plans.get(conversationId)),
 
     forgetPlan: dropState,
     saved: (conversationId: string): SavedConversationPlan | undefined => plans.get(conversationId),

@@ -49,6 +49,8 @@ export interface ResolveReportFileQuoteDeps {
   docCache?: Map<string, CachedDocumentText>;
   /** Recording Meetings' Transcripts indexed again for this report: read as they are now (#4392). */
   liveRefreshed?: ReadonlySet<string>;
+  /** A Transcript Document's text key as it stands now, as a live Meeting's lines give it. */
+  transcriptKeyNow?(documentId: string): string | null;
 }
 
 function outcomeOfCitation(citation: Citation | null): ReportCiteOutcome | null {
@@ -201,9 +203,16 @@ export function resolveReportFileQuote(
   const live = deps.liveById.get(entry.documentId);
   if (!live) return { kind: "document-removed" };
   if (!deps.usableInScope(entry.documentId)) return { kind: "not-found" };
-  const contentHash = deps.liveRefreshed?.has(entry.documentId)
-    ? live.contentHash
-    : entry.contentHash;
+  // A Transcript read while its Meeting was live, now stopped with the same words, is the
+  // version read: only its Document's version moved on.
+  const sameWords = () =>
+    entry.readTranscriptKey !== undefined &&
+    deps.transcriptKeyNow?.(entry.documentId) === entry.readTranscriptKey;
+  const contentHash =
+    deps.liveRefreshed?.has(entry.documentId) ||
+    (live.contentHash !== entry.contentHash && sameWords())
+      ? live.contentHash
+      : entry.contentHash;
   if (live.contentHash !== contentHash) {
     return { kind: "changed", document: live.name ?? entry.name, documentId: entry.documentId };
   }

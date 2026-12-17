@@ -38,6 +38,10 @@ export const messages = {
   "agents.check.changedCites.fallbackDocument": "该文档",
   "agents.check.changedCites.one":
     "第 {sentences} 句未标记，因为读取之后{documents}的该段落有了改动。请带 cited: true 重新读取{documents}后再交回结果。",
+  "agents.check.changedFiles":
+    "第 {sentences} 句未标记，因为读取之后{documents}有了改动。新版本在 {files}：请重新读取这些文件后再交回结果。",
+  "agents.check.changedFiles.one":
+    "第 {sentences} 句未标记，因为读取之后{documents}有了改动。新版本在 {files}：请重新读取该文件后再交回结果。",
   "agents.check.chosenOmitted": "这篇笔记搜索范围中的部分文档未参与搜索。",
   "agents.check.chosenOmitted.all": "这篇笔记搜索范围中的文档无法在这里搜索。",
   "agents.check.claimsLeft.one": "还有 1 条核对结果放不下：调用 read_mind 可查看笔记中的标记。",
@@ -118,6 +122,10 @@ export const messages = {
     "这篇笔记的下一句太长，无法随这次交回的结果一起给出。请调用 {call} 获取这一句。",
   "agents.check.nextPageFailed":
     "这次交回的结果已写入，但无法给出这篇笔记接下来的句子；请调用 {call} 继续。",
+  "agents.check.documentsDeleted":
+    "你处理期间已删除：{documents}。这篇笔记已没有可对照的文档，请告诉用户。",
+  "agents.check.documentsUnshared":
+    "已不再与你共享：{documents}。这篇笔记已没有可对照的文档，请告诉用户。",
   "agents.check.noDocuments": "这篇笔记所在的文件夹里没有可对照的文档。",
   "agents.check.noDocuments.unfiled":
     "还没有可用来核对这篇笔记的文档。用户可以在 IncarnaMind 中添加。",
