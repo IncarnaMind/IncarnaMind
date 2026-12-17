@@ -24,6 +24,9 @@ export function createHostedReach(deps: HostedReachDeps) {
   // alone, and a Folder it wasn't given or a walled one stays out.
   const checkable = (mindId: string) => askable(folderOf(mindId) === null ? null : mindId);
 
+  // A Check a program in the Note's conversation starts itself keeps to the Note's own reach.
+  const pressed = (target: CheckTarget) => target.kind === "note" && target.pressed === true;
+
   const heldBack = (pairing: AgentPairing, mindId: string, pressedCheck = false) => {
     // Local mode pauses every pairing, so it comes before the reach it takes away.
     if (deps.embedding.localOnly()) return "local-mode" as const;
@@ -46,11 +49,11 @@ export function createHostedReach(deps: HostedReachDeps) {
     heldBack,
 
     /** The programs a Check of this target may run on now, the one connected or used last first. */
-    checkAskable: ({ kind, scopeMindId }: CheckTarget) =>
-      kind === "note" ? checkable(scopeMindId) : askable(scopeMindId),
+    checkAskable: (target: CheckTarget) =>
+      pressed(target) ? checkable(target.scopeMindId) : askable(target.scopeMindId),
 
-    checkHeldBack: (pairing: AgentPairing, { kind, scopeMindId }: CheckTarget) =>
-      heldBack(pairing, scopeMindId, kind === "note"),
+    checkHeldBack: (pairing: AgentPairing, target: CheckTarget) =>
+      heldBack(pairing, target.scopeMindId, pressed(target)),
 
     checkReach,
 

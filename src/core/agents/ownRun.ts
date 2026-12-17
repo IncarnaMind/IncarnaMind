@@ -53,6 +53,7 @@ import {
   type OwnAiNoteCheck,
   observeCheck,
   pickOwnAiCheckCandidate,
+  pressedNote,
   RETRY_OTHER_PROGRAM,
   runNarrowedAttempt,
   SINGLE_RUN_INSTRUCTIONS,
@@ -806,10 +807,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
 
   return {
     check(mindId: string, pairingId?: string, again?: boolean): Promise<OwnAiCheckStart> {
-      return startTarget(
-        { kind: "note", targetId: mindId, scopeMindId: mindId, ...(again && { again: true }) },
-        pairingId,
-      ).started;
+      return startTarget(pressedNote(mindId, again), pairingId).started;
     },
     checkFromConversation(mindId: string): OwnAiNoteCheck {
       return startTarget(
@@ -847,9 +845,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
         pressing.has(input.mindId) || running.has(input.mindId),
         () =>
           startTarget({
-            kind: "note",
-            targetId: input.mindId,
-            scopeMindId: input.mindId,
+            ...pressedNote(input.mindId),
             narrow: input.narrow,
             onReady: input.onReady,
           }),
