@@ -11,6 +11,7 @@ import type {
 import type { CheckVerdictTracker } from "../ownAiUsage";
 import type * as noteAskPurpose from "./noteAskPurpose";
 import type { createTurnChecks } from "./noteCheckShares";
+import type { NotePartRead } from "./noteStep";
 import type { NoteChangesState } from "./noteTurnChanges";
 import type { OwnAiNoteCheck } from "./ownRun";
 import { createRunReadTracker, type RunReadTracker } from "./readCoverage";
@@ -61,6 +62,7 @@ export interface Taken extends NoteChangesState {
     priorRead: number;
     total: number;
     continuation?: string;
+    replay?: NotePartRead;
   }[];
   calledSince: boolean;
   filesPrepareFailed?: boolean;

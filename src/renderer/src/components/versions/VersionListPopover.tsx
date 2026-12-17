@@ -12,7 +12,7 @@ import {
   versionCheckBadge,
   versionDayHeading,
   versionDayKey,
-  versionRowMeta,
+  versionRowMetaParts,
   versionTitle,
 } from "./versionLabels";
 
@@ -110,7 +110,8 @@ export function VersionListPopover({
     const isRenaming = renamingId === version.id;
     const badge = versionCheckBadge(version.check, language, t);
     const title = versionTitle(version, list.numbered, language, t, now);
-    const meta = versionRowMeta(version, list, language, t, now);
+    const { actor, time } = versionRowMetaParts(version, list, language, t, now);
+    const meta = time ? `${actor} · ${time}` : actor;
 
     if (isRenaming) {
       return (
@@ -167,7 +168,10 @@ export function VersionListPopover({
           }
         >
           <span className="version-row-title">{title}</span>
-          <span className="version-row-meta">{meta}</span>
+          <span className="version-row-meta" title={meta}>
+            <span className="version-row-actor">{actor}</span>
+            {time && <span className="version-row-time">{` · ${time}`}</span>}
+          </span>
           {badge && (
             <span
               className="version-row-badge"

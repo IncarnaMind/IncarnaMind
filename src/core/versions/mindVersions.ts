@@ -13,6 +13,7 @@ import { InvalidInputError } from "../errors";
 import type { MindContent } from "../mindContent";
 import { docOf } from "../proposals/merge";
 import type { Database } from "../storage";
+import { createCheckpointFingerprints } from "./checkpointFingerprints";
 import { assignFoldedNumbers } from "./folding";
 import {
   actorFromCheckpoint,
@@ -66,6 +67,7 @@ export interface MindVersionsDeps {
 
 export function createMindVersions(deps: MindVersionsDeps) {
   const { db, content, checkpoints, handedFiles } = deps;
+  const checkpointFingerprints = createCheckpointFingerprints(db);
 
   const listMind = (mindId: string): ItemVersionList => {
     deps.requireMind(mindId);
@@ -85,15 +87,7 @@ export function createMindVersions(deps: MindVersionsDeps) {
     if (unlinked.length > 0) {
       const liveFp =
         cpList.current === null ? writtenFingerprint(content.storedState(mindId)) : null;
-      const cpFingerprints = new Map<string, string>();
-      for (const row of metaRows) {
-        if (row.actor_kind !== null && row.actor_kind !== "ai") continue;
-        const data = db.get<{ data: Uint8Array }>(
-          "SELECT data FROM mind_checkpoints WHERE id = ? AND deleted_at IS NULL",
-          [row.id],
-        )?.data;
-        if (data && data.byteLength > 0) cpFingerprints.set(row.id, writtenFingerprint(data));
-      }
+      const cpFingerprints = checkpointFingerprints(metaRows);
       for (const out of unlinked) {
         if (!out.snapshot || out.snapshot.byteLength === 0) continue;
         const fp = writtenFingerprint(out.snapshot);
@@ -133,7 +127,7 @@ export function createMindVersions(deps: MindVersionsDeps) {
 
     const cpItems: ItemVersion[] = metaRows.map((row) => {
       const current = cpList.current === row.id;
-      const actor = actorFromCheckpoint(row, matchedByCp.get(row.id));
+      const actor = actorFromCheckpoint(row, matchedByCp.get(row.id), metaRows);
       const autosave = row.reason === "idle" && row.name === null && actor.kind === "user";
       return {
         id: row.id,
@@ -267,7 +261,7 @@ export function createMindVersions(deps: MindVersionsDeps) {
         const fromRef =
           targetEntry?.number !== null && targetEntry?.number !== undefined
             ? String(targetEntry.number)
-            : (targetEntry?.name ?? null);
+            : (targetEntry?.name ?? (targetEntry?.autosave ? `autosave:${targetEntry.id}` : null));
         stampRestoredCheckpoints(
           db,
           () => checkpoints.save(mindId, "restore"),
