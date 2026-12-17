@@ -4,6 +4,8 @@ import type { Database } from "../storage";
 
 /** About the most text one read of a Document's Units takes before the next yield. */
 export const UNITS_READ_BYTES = 1024 * 1024;
+/** The most Units one read takes before the next yield, however short they are. */
+export const UNITS_READ_ROWS = 2_000;
 
 interface StoredUnit {
   id: string;
@@ -30,7 +32,7 @@ export interface UnitsReadPace {
 export type UnitsInPages =
   | { kind: "read"; contentHash: string; units: UnitText[] }
   /** All of it fits one part: not read, for one read of it as `readUnits` does. */
-  | { kind: "one part" }
+  | { kind: "one part"; contentHash: string }
   /** The Document went, or another version of its text was kept, while it was read. */
   | { kind: "changed" }
   | { kind: "stopped" };
@@ -62,8 +64,12 @@ export async function readUnitsInPages(
   if (!head) throw new NotFoundError({ key: "error.document.notFound" });
   const { contentHash } = head;
   const most = pace.partBytes ?? UNITS_READ_BYTES;
+  // A slice of no bytes would never move the long Unit's read on.
+  if (!Number.isSafeInteger(most) || most < 1) {
+    throw new RangeError(`A part of a Document's text takes at least one byte, not ${most}.`);
+  }
   if (pace.stopped?.()) return { kind: "stopped" };
-  if (head.bytes <= most) return { kind: "one part" };
+  if (head.bytes <= most) return { kind: "one part", contentHash };
   const current = () =>
     db.get<{ content_hash: string }>(
       "SELECT content_hash FROM documents WHERE id = ? AND deleted_at IS NULL",
@@ -77,11 +83,11 @@ export async function readUnitsInPages(
     if (!current()) return { kind: "changed" };
     const read =
       part.length === 1 && (part[0]?.bytes ?? 0) > most
-        ? await readLongUnit(db, part[0] as UnitSize, contentHash, most, { ...pace, current })
+        ? await readLongUnit(db, part[0] as UnitSize, contentHash, most, pace, current)
         : readUnits(db, part, contentHash);
     if (read === "stopped") return { kind: "stopped" };
     if (read === null) return { kind: "changed" };
-    units.push(...read.map(toUnit));
+    for (const row of read) units.push(toUnit(row));
   }
   const now = db.all<UnitSize>(SIZES, [documentId, contentHash]);
   const same =
@@ -91,13 +97,16 @@ export async function readUnitsInPages(
   return same ? { kind: "read", contentHash, units } : { kind: "changed" };
 }
 
-/** Consecutive Units of about `most` bytes together; a longer Unit is a part of its own. */
+/**
+ * Consecutive Units of about `most` bytes together, and at most `UNITS_READ_ROWS` of them; a
+ * longer Unit is a part of its own.
+ */
 function partsOf(sizes: readonly UnitSize[], most: number): UnitSize[][] {
   const parts: UnitSize[][] = [];
   let part: UnitSize[] = [];
   let bytes = 0;
   for (const each of sizes) {
-    if (part.length > 0 && bytes + each.bytes > most) {
+    if (part.length > 0 && (bytes + each.bytes > most || part.length >= UNITS_READ_ROWS)) {
       parts.push(part);
       part = [];
       bytes = 0;
@@ -137,7 +146,8 @@ async function readLongUnit(
   { id, bytes }: UnitSize,
   contentHash: string,
   most: number,
-  pace: UnitsReadPace & { current(): boolean },
+  pace: UnitsReadPace,
+  current: () => boolean,
 ): Promise<StoredUnit[] | null | "stopped"> {
   const kept = () =>
     db.get<Omit<StoredUnit, "text"> & { bytes: number }>(
@@ -147,13 +157,14 @@ async function readLongUnit(
     );
   const unit = kept();
   if (unit?.bytes !== bytes) return null;
-  const decoder = new TextDecoder();
+  // A U+FEFF the text starts with is its own, as one read of the Unit keeps it.
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   let text = "";
   for (let from = 1; from <= bytes; from += most) {
     if (from > 1) {
       await pace.yieldNow();
       if (pace.stopped?.()) return "stopped";
-      if (!pace.current()) return null;
+      if (!current()) return null;
     }
     const slice = db.get<{ part: Uint8Array | null }>(
       `SELECT substr(CAST(text AS BLOB), ?, ?) AS part FROM document_pages

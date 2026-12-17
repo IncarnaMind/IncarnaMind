@@ -4,11 +4,12 @@
  * reaches the disk; the app closing between two parts publishes nothing.
  */
 
-import { readdir } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { setMindScope } from "../../src/shared/mindScope";
 import { ended, startConversationFilesCore } from "../helpers/conversationFilesCore";
-import { buildSyntheticLibrary } from "../helpers/conversationFilesScale";
+import { buildSyntheticLibrary, changeDocumentText } from "../helpers/conversationFilesScale";
 import { createTempDataFolder } from "../helpers/core";
 import { connectToMind } from "../helpers/mindClient";
 
@@ -130,5 +131,37 @@ describe("a large Document's copy read in parts while the User types (#4392)", {
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     expect(await watch.stop()).toBe(false);
     expect(await namesUnder(env.conversationsDir)).not.toContain("INDEX.txt");
+  });
+
+  // protects=a large Document that gets a new version between two parts of its copy's read is laid out again for that version: the copy holds its text and its path names that version, so a quote of it is judged against the version it was read from (#4392); fails_when=the copy holds the new text under the path of the version planned before
+  it("lays the copy out again when another version is kept between two of its parts", async () => {
+    const world = await setUp();
+    const { env } = world;
+    const NEW_TEXT = "The second version of the report.";
+    let changed = false;
+    let parts = 0;
+    let bound: Readonly<Record<string, { documentId: string; contentHash: string }>> = {};
+    env.hooks.afterSync = (_key, bindings) => {
+      bound = bindings;
+    };
+    env.hooks.onPart = (relPath) => {
+      if (!relPath.endsWith("Report-0.txt") || changed) return;
+      parts += 1;
+      if (parts < 2) return;
+      changed = true;
+      changeDocumentText(env.dataDir, world.large, NEW_TEXT);
+    };
+    await env.core.typedInNote({ mindId: world.asking.id, conversationId: null });
+    expect(changed, "a new version between two parts").toBe(true);
+
+    const [relPath, binding] =
+      Object.entries(bound).find(([path]) => path.endsWith("Report-0.txt")) ?? [];
+    if (!relPath || !binding) throw new Error("No copy of the large Document was laid out");
+    const now = (await env.core.listDocuments()).find((each) => each.id === world.large);
+    expect(binding.contentHash).toBe(now?.contentHash);
+    const copies = await readdir(env.conversationsDir, { recursive: true, withFileTypes: true });
+    const copy = copies.find((each) => each.isFile() && each.name === "Report-0.txt");
+    if (!copy) throw new Error("The copy is not on disk");
+    expect(await readFile(join(copy.parentPath, copy.name), "utf8")).toContain(NEW_TEXT);
   });
 });

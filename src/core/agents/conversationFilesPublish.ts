@@ -226,7 +226,9 @@ export function createConversationLayOut(
           (entry, pace) =>
             liveTexts.has(entry.documentId)
               ? Promise.resolve(undefined)
-              : copyTextInPages(deps, entry, pace),
+              : copyTextInPages(deps, entry, pace, () => {
+                  run.stopped = true;
+                }),
         );
         // Taken away while this was planned: never written, laid out again with the reach now.
         if (leftReach(plan.entries, reach, reachNow())) {

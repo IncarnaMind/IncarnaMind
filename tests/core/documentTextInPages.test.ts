@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { documentTextOf } from "../../src/core/agents/conversationFilesGather";
 import { documentTextInPages } from "../../src/core/agents/conversationFilesPagedText";
-import { UNITS_READ_BYTES } from "../../src/core/documents/unitsInPages";
+import { UNITS_READ_BYTES, UNITS_READ_ROWS } from "../../src/core/documents/unitsInPages";
 import type { Database } from "../../src/core/storage";
 import { buildSyntheticLibrary } from "../helpers/conversationFilesScale";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
@@ -92,7 +92,9 @@ describe("a Document's copy read a part at a time (#4392)", () => {
           // The Units themselves, their places included, as one read gives them.
           const units = await library.documents.readUnitsInPages(id, paceOf(partBytes));
           expect(units).toEqual(
-            fits ? { kind: "one part" } : { kind: "read", ...library.documents.readUnits(id) },
+            fits
+              ? { kind: "one part", contentHash: library.documents.readUnits(id).contentHash }
+              : { kind: "read", ...library.documents.readUnits(id) },
           );
         }
       }
@@ -259,6 +261,25 @@ describe("a Document's copy read a part at a time (#4392)", () => {
       library.close();
     }
   });
+  // protects=a Document of very many short Units, then one longer than a part that starts with U+FEFF, reads in parts as one read gives it, a bounded number of its Units at a time (#4392); fails_when=the read throws, its text differs, or one part takes more Units than the bound
+  it("reads 200,000 short Units, then one long line, as one read gives them", {
+    timeout: 120_000,
+  }, async () => {
+    const library = await libraryOf(async (core, sourceDir, dataDir) => [
+      ...(await buildSyntheticLibrary(core, dataDir, sourceDir, 1, 1, [2_000])).documentIds,
+    ]);
+    try {
+      const id = library.ids[0] ?? "";
+      const count = 200_000;
+      manyUnits(library.db, id, count, `\uFEFF${"x".repeat(UNITS_READ_BYTES + 10)}`);
+      const pace = paceOf(undefined);
+      const read = await library.documents.readUnitsInPages(id, pace);
+      expect(read).toEqual({ kind: "read", ...library.documents.readUnits(id) });
+      expect(pace.yields).toBeGreaterThanOrEqual(count / UNITS_READ_ROWS);
+    } finally {
+      library.close();
+    }
+  });
 });
 
 function countReads<S extends { readUnitsInPages: (...args: never[]) => unknown }>(source: S) {
@@ -324,4 +345,23 @@ function textBytes(db: Database, id: string): number {
       [id],
     )?.bytes ?? 0
   );
+}
+
+/** The Document's Units made `count` one-character ones, then `last`, as a long Markdown file keeps them. */
+function manyUnits(db: Database, id: string, count: number, last: string): void {
+  const hash = db.get<{ content_hash: string }>("SELECT content_hash FROM documents WHERE id = ?", [
+    id,
+  ])?.content_hash;
+  if (!hash) throw new Error("No such Document");
+  const now = new Date().toISOString();
+  db.transaction(() => {
+    db.run("DELETE FROM document_pages WHERE document_id = ?", [id]);
+    for (let n = 0; n <= count; n += 1) {
+      db.run(
+        `INSERT INTO document_pages (id, document_id, content_hash, page, kind, label, anchors, scale_marker, text, created_at, updated_at, version_at)
+         VALUES (?, ?, ?, ?, 'page', NULL, NULL, '', ?, ?, ?, ?)`,
+        [randomUUID(), id, hash, n + 1, n < count ? String(n % 10) : last, now, now, now],
+      );
+    }
+  });
 }

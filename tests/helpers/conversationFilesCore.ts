@@ -32,7 +32,10 @@ export interface ConversationFilesHooks {
   /** `stopped` says when a removal told the layout to stop; a real write stops then. */
   beforeSync?: (key: string, indexText: string, stopped: () => boolean) => Promise<void>;
   /** As a layout's files and its path bindings are written. */
-  afterSync?: (key: string, bindings: Readonly<Record<string, { documentId: string }>>) => void;
+  afterSync?: (
+    key: string,
+    bindings: Readonly<Record<string, { documentId: string; contentHash: string }>>,
+  ) => void;
   onEvicted?: (key: string) => void;
   /** Set, a layout reads every Document's text first and then waits here before it writes. */
   beforeWrite?: (key: string) => Promise<void>;
