@@ -39,20 +39,14 @@ export function useScopeEmpty(scope: SearchScope | null): boolean {
 /**
  * How many Documents a Search scope holds that can be searched now; null scope: every Document,
  * unless `everyDocument` is false. Null until the core has answered, or for a scope not asked
- * about. Asked again when Documents come or change. `checkOf`: the Note whose Check this counts
- * for, which searches only what its AI was given (#4292).
+ * about. Asked again when Documents come or change.
  */
 export function useScopeDocumentCount(
   scope: SearchScope | null,
-  { everyDocument = true, checkOf }: { everyDocument?: boolean; checkOf?: string } = {},
+  { everyDocument = true }: { everyDocument?: boolean } = {},
 ): number | null {
   // Kept with the scope it counts: another scope's count is never this one's while it is asked.
   const [counted, setCounted] = useState<{ wanted: string; count: number | null } | null>(null);
-  const [reach, setReach] = useState(0);
-  useEffect(() => {
-    if (checkOf === undefined) return;
-    return core.on("agents.changed", () => setReach((each) => each + 1));
-  }, [checkOf]);
   const wanted = scope ? JSON.stringify(scope) : everyDocument ? "null" : null;
   const state = useAppStore((store) =>
     [
@@ -64,7 +58,7 @@ export function useScopeDocumentCount(
       ...store.documents.map((each) => `${each.id}:${each.tags.length}:${each.folderId}`),
     ].join("|"),
   );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `state` and `reach` are when to ask again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `state` is when to ask again.
   useEffect(() => {
     if (wanted === null) {
       setCounted(null);
@@ -72,7 +66,7 @@ export function useScopeDocumentCount(
     }
     let current = true;
     core
-      .countScopeDocuments(JSON.parse(wanted) as SearchScope | null, checkOf)
+      .countScopeDocuments(JSON.parse(wanted) as SearchScope | null)
       .then((count) => {
         if (current) setCounted({ wanted, count });
       })
@@ -83,8 +77,46 @@ export function useScopeDocumentCount(
     return () => {
       current = false;
     };
-  }, [wanted, state, checkOf, reach]);
+  }, [wanted, state]);
   return counted !== null && counted.wanted === wanted ? counted.count : null;
+}
+
+/**
+ * For the Check of a Note with no Search scope of its own, asked while `shown`: the AI that runs it
+ * and how many Documents it may search, when fewer than every Document (#4292). Asked again when
+ * Documents or what the AI was given change.
+ */
+export function useCheckReach(
+  mindId: string,
+  shown: boolean,
+): { agent: string; documents: number } | null {
+  const [reach, setReach] = useState<{ agent: string; documents: number } | null>(null);
+  const [asked, setAsked] = useState(0);
+  const documents = useAppStore((store) =>
+    store.documents.map((each) => `${each.id}:${each.status}:${each.fileStatus}`).join("|"),
+  );
+  useEffect(() => core.on("agents.changed", () => setAsked((each) => each + 1)), []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `documents` and `asked` are when to ask again.
+  useEffect(() => {
+    if (!shown) {
+      setReach(null);
+      return;
+    }
+    let current = true;
+    core
+      .checkReach(mindId)
+      .then((found) => {
+        if (current) setReach(found);
+      })
+      .catch((error: unknown) => {
+        console.warn("Couldn't read what the AI that checks this Note may search.", error);
+        if (current) setReach(null);
+      });
+    return () => {
+      current = false;
+    };
+  }, [mindId, shown, documents, asked]);
+  return reach;
 }
 
 /**

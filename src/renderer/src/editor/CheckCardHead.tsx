@@ -4,7 +4,12 @@ import { hasSearchScope, mindSearchScope } from "../../../shared/searchScope";
 import { ClaimMarkIcon } from "../components/icons";
 import { useLanguage, useT } from "../i18n";
 import { useMindScope } from "../keptScope";
-import { useFolderHoldsDocuments, useScopeDocumentCount, useScopeName } from "../scopeDocuments";
+import {
+  useCheckReach,
+  useFolderHoldsDocuments,
+  useScopeDocumentCount,
+  useScopeName,
+} from "../scopeDocuments";
 import { useAppStore } from "../store";
 import { Counted } from "./Counted";
 import { type CardStage, cardHeadWords } from "./checkCardStage";
@@ -136,11 +141,12 @@ function lineOf(
 
 /**
  * What the Note's check reads against: its Search scope by name, or every Document, and how many
- * Documents that is.
+ * Documents that is; `reach`: with no scope, the AI that runs it when it may search fewer.
  */
 interface CheckedAgainst {
   scope: string | null;
   documents: number | null;
+  reach: { agent: string; documents: number } | null;
 }
 
 /**
@@ -161,8 +167,8 @@ function useCheckedAgainst(doc: Y.Doc, mindId: string, shown: boolean): CheckedA
   const named = useScopeName(hasSearchScope(scope) ? scope : null);
   const documents = useScopeDocumentCount(shown && hasSearchScope(scope) ? scope : null, {
     everyDocument: shown,
-    checkOf: mindId,
   });
+  const reach = useCheckReach(mindId, shown && !hasSearchScope(scope));
   return {
     scope: named
       ? named.more > 0
@@ -170,15 +176,21 @@ function useCheckedAgainst(doc: Y.Doc, mindId: string, shown: boolean): CheckedA
         : named.name
       : null,
     documents,
+    reach,
   };
 }
 
 function againstWords(
-  { scope, documents }: CheckedAgainst,
+  { scope, documents, reach }: CheckedAgainst,
   t: ReturnType<typeof useT>,
   format: (value: number) => string,
 ): string {
   const count = documents === null ? "" : format(documents);
+  if (scope === null && reach !== null && reach.documents > 0) {
+    const key =
+      reach.documents === 1 ? "checks.head.against.reach.one" : "checks.head.against.reach";
+    return t(key, { agent: reach.agent, count: format(reach.documents) });
+  }
   if (scope === null) {
     if (documents === null) return t("checks.head.against.all.uncounted");
     if (documents === 0) return t("checks.head.against.all.none");
@@ -193,11 +205,15 @@ function againstWords(
 
 function checkedWords(
   sentences: number,
-  { scope }: CheckedAgainst,
+  { scope, reach }: CheckedAgainst,
   t: ReturnType<typeof useT>,
   format: (value: number) => string,
 ): string {
   const count = format(sentences);
+  if (scope === null && reach !== null) {
+    const key = sentences === 1 ? "checks.head.checked.reach.one" : "checks.head.checked.reach";
+    return t(key, { agent: reach.agent, count });
+  }
   if (scope === null)
     return t(sentences === 1 ? "checks.head.checked.all.one" : "checks.head.checked.all", {
       count,

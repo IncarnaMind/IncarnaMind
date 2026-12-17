@@ -8991,12 +8991,10 @@ export function createCore(adapters: CoreAdapters): Core {
         throw new InvalidInputError({ key: "error.meeting.callHelpAgentRetry" });
       return answers.regenerateInConversation(input);
     },
-    countScopeDocuments: async (scope, checkOf) => {
-      const wanted = parseSearchScope(scope);
-      const ids = scopeDocuments(wanted) ?? undefined;
-      const own = typeof checkOf === "string" && wanted === null && (await noModelForChecks());
-      return documents.searchableCount((own && hosted.searchedBy(checkOf, ids)) || ids);
-    },
+    countScopeDocuments: async (scope) =>
+      documents.searchableCount(scopeDocuments(parseSearchScope(scope)) ?? undefined),
+    checkReach: async (mindId) =>
+      typeof mindId === "string" && (await noModelForChecks()) ? hosted.reachOf(mindId) : null,
     stopConversationAnswer: async (input) => answers.stopInConversation(input),
     checkAnswerAgain: (input) => answers.checkAnswerAgain(input),
     estimateAnswerCheck: (input) => answers.estimateAnswerCheck(input),
