@@ -1885,7 +1885,11 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
         progress: (step) => steps.push(step),
         signal: new AbortController().signal,
       });
-      return { end, models: steps.filter((step) => (step as { kind: string }).kind === "models") };
+      return {
+        end,
+        steps,
+        models: steps.filter((step) => (step as { kind: string }).kind === "models"),
+      };
     } finally {
       await rm(conversations, { recursive: true, force: true });
     }
@@ -1925,6 +1929,14 @@ describe("a request at a Note's foot, in the Note's own conversation (ADR-0034)"
       await rm(dirname(heard), { recursive: true, force: true });
     },
   );
+
+  // protects=Claude Code's answer to the start of its connection counts as a sign of life before the prompt goes, so the start limit never ends a Claude Code that answered and then waits on the User's own servers (#4213); fails_when=nothing is heard until its first line after the prompt
+  it("tells its answer to the start as a sign of life, before anything else", async () => {
+    useClaude({ run: listing(false, "after", "", 300) });
+    const answered = await listen();
+    expect(answered.end).toEqual({ kind: "finished", reply: "Checked." });
+    expect(answered.steps[0]).toEqual({ kind: "heard" });
+  });
 
   // protects=the wait for initialize ends once Claude Code has taken the hook: a request that takes longer than that wait still finishes; fails_when=every conversation is cut at a minute and the User is told to update a Claude Code that works
   it("lets a request run past the initialize wait once the hook is taken", async () => {

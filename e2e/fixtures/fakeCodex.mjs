@@ -58,7 +58,11 @@ if (args[0] === "--version") {
   console.log(mode === "old" ? "codex-cli 0.169.0" : "codex-cli 0.170.0");
   process.exit(0);
 }
-if (args[0] === "login" && args[1] === "status") process.exit(mode === "signed-out" ? 1 : 0);
+if (args[0] === "login" && args[1] === "status") {
+  if (mode.startsWith("slow-login:"))
+    await new Promise((r) => setTimeout(r, Number(mode.slice(11))));
+  process.exit(mode === "signed-out" ? 1 : 0);
+}
 // A Note's conversation (#3653): the app-server, which never returns from here.
 if (args[0] === "app-server") {
   await import("./fakeCodexAppServer.mjs");

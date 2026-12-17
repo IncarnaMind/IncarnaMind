@@ -4659,10 +4659,13 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   it("doesn't say the AI is quiet while a call of it runs here", async () => {
     const held = gate();
     let told: { quiet: boolean }[] = [];
+    let beforeCall = 0;
     let whileCalled = 0;
     const run = runner(async (agent) => {
+      await expect.poll(() => told.some((turn) => turn.quiet), { timeout: 5_000 }).toBe(true);
       const published = agent.callTool({ name: "publish_canvas", arguments: PAGE });
       await held.at;
+      beforeCall = told.length;
       await pause(900);
       whileCalled = told.length;
       held.open();
@@ -4677,7 +4680,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     told = turns;
     await core.askInNote({ mindId, words: "make a page of the ferry figures" });
     expect(await ended()).toMatchObject({ state: "landed" });
-    expect(turns.slice(0, whileCalled).filter((turn) => turn.quiet)).toEqual([]);
+    expect(turns.slice(beforeCall, whileCalled).filter((turn) => turn.quiet)).toEqual([]);
   });
 
   // protects=a Note the AI writes is named with its id at the end, so the line can open it; fails_when=the line says it wrote a Note the User has no way to open
