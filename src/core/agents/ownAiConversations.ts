@@ -120,7 +120,14 @@ import {
   warmLeaseKey,
 } from "./conversationLease";
 import { handedTitleOf } from "./handedFiles";
-import { editHeldMessage } from "./heldEdit";
+import {
+  editHeldMessage,
+  flushDeferredSendNow,
+  markHeldUnsent,
+  pickNextHeld,
+  sendNowHeldMessage,
+  unholdFromMap,
+} from "./heldEdit";
 import { extractCitationTokens } from "./inlineCitations";
 import * as activeNoteConversation from "./noteActiveConversation";
 import { optionAnswerOf, recordedNoteAnswer } from "./noteAskOptions";
@@ -1358,51 +1365,32 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
   const askingFrom = new Set<{ clientId: string; gone: boolean }>();
   const heldIds = (conversationId: string) =>
     (held.get(conversationId) ?? []).map((each) => each.turnId);
-  const unhold = (conversationId: string, turnId: string): Held | null => {
-    const list = held.get(conversationId) ?? [];
-    const at = list.findIndex((each) => each.turnId === turnId);
-    if (at === -1) return null;
-    const [gone] = list.splice(at, 1);
-    if (list.length === 0) held.delete(conversationId);
-    return gone ?? null;
-  };
+  const unhold = (conversationId: string, turnId: string): Held | null =>
+    unholdFromMap(held, conversationId, turnId);
   /**
    * No run can take the conversation's held messages now, or those `only` picks: each is kept as
    * never sent, and the conversation told changed, so a Note's Check waiting there ends (#4343).
    * Whether there was one, which the windows must then hear of. If that can't be written, they stay
    * held, and none goes by itself: Send now, Edit and Discard still reach each.
    */
-  const heldUnsent = (conversationId: string, only: (each: Held) => boolean = () => true) => {
-    const list = (held.get(conversationId) ?? []).filter(only);
-    const ids = list.map((each) => each.turnId);
-    if (ids.length === 0) return false;
-    // Quitting, the database may be closed; the next start keeps them as never sent.
-    if (options.lifetime.aborted) {
-      held.delete(conversationId);
-      return true;
-    }
-    try {
-      db.run(
-        `UPDATE own_ai_turns SET outcome = 'unsent', updated_at = ?
-         WHERE outcome = 'waiting' AND id IN (${ids.map(() => "?").join(", ")})`,
-        [options.now(), ...ids],
-      );
-    } catch (error) {
-      options.log.warn("agents.ownAiConversation.unsentNotKept", {
-        turnIds: ids.join(","),
-        error: error instanceof Error ? error.name : "unknown",
-      });
-      for (const each of list) each.stays = true;
-      return false;
-    }
-    for (const id of ids) {
-      unhold(conversationId, id);
-      askers.delete(id);
-      windowless.delete(id);
-    }
-    options.changed?.(conversationId);
-    return true;
-  };
+  const heldUnsent = (conversationId: string, only: (each: Held) => boolean = () => true) =>
+    markHeldUnsent(
+      {
+        db,
+        now: options.now,
+        log: options.log,
+        aborted: options.lifetime.aborted,
+        held,
+        unhold,
+        cleanup: (id) => {
+          askers.delete(id);
+          windowless.delete(id);
+        },
+        ...(options.changed && { changed: options.changed }),
+      },
+      conversationId,
+      only,
+    );
   /** By conversation, the end of its last request every window was told, while none runs. */
   const lastEnded = new Map<string, NoteTurnEvent>();
   /**
@@ -2508,6 +2496,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       preflightSettled = true;
       if (preflighting.get(conversation.id) === preflight) preflighting.delete(conversation.id);
       if (askedIn() === null) askers.delete(turnId);
+      const idle = !running.has(conversation.id) && !preflighting.has(conversation.id);
       endTurn(
         { conversationId: conversation.id, mindId, pairingId: pairing.id, turnId },
         { state: "stopped", problem: null },
@@ -2523,9 +2512,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           : undefined,
         undefined,
         undefined,
-        !running.has(conversation.id),
+        idle,
       );
-      if (!running.has(conversation.id)) nextHeld(conversation.id);
+      if (idle) nextHeld(conversation.id);
       return { kind: "started", pairing, conversationId: conversation.id, turnId, model: null };
     };
 
@@ -2792,6 +2781,18 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(narrow && { narrow }),
       });
       if (stopped.signal.aborted) run.stop.abort();
+      else
+        flushDeferredSendNow(held.get(conversation.id) ?? [], (each) => {
+          try {
+            deliverHeldToRun(conversation.id, each, run);
+          } catch (error) {
+            delete each.sendNowOnStart;
+            options.log.warn("agents.ownAiConversation.deferredSendNowFailed", {
+              turnId: each.turnId,
+              error: error instanceof Error ? error.name : "unknown",
+            });
+          }
+        });
       options.changed?.(conversation.id);
       const outside = options.noteScopeOutside?.(pairing.id, mindId);
       return noteStartResult(
@@ -2940,6 +2941,19 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     return run;
   }
 
+  function deliverHeldToRun(
+    conversationId: string,
+    message: Held,
+    run = running.get(conversationId),
+  ): boolean {
+    if (!run) return false;
+    const { turnId, words, fix, pairing, mindId } = message;
+    message.words = syncFixRequest(turnId, words, fix, pairing, mindId, true);
+    unhold(conversationId, turnId);
+    run.live.send(turnId, message.words, message);
+    return true;
+  }
+
   /**
    * Sends a message still held as a request of its own, in a run begun now; when no run can take
    * it, the conversation's held messages are kept as never sent. False if either couldn't be
@@ -2947,6 +2961,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
    */
   function startHeld(conversationId: string, message: Held): boolean {
     if (isDeleting(conversationId)) return true;
+    if (running.has(conversationId) || preflighting.has(conversationId)) return false;
     const conversation = conversationById(conversationId);
     const cannot = (each: Held) =>
       options.lifetime.aborted || options.heldBack(each.pairing, each.mindId) !== null;
@@ -3001,9 +3016,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
    * waits for the User.
    */
   function nextHeld(conversationId: string): void {
-    if (running.has(conversationId) || isDeleting(conversationId)) return;
-    const [first] = held.get(conversationId) ?? [];
-    if (first && first.editors.size === 0 && !first.stays) startHeld(conversationId, first);
+    if (
+      running.has(conversationId) ||
+      preflighting.has(conversationId) ||
+      isDeleting(conversationId)
+    )
+      return;
+    const first = pickNextHeld(held.get(conversationId) ?? []);
+    if (first) startHeld(conversationId, first);
   }
 
   async function converse(turn: {
@@ -5984,27 +6004,17 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
      * message sent into it is, its AI taking it at its next step; as a request of its own when
      * none runs. Not while its editor is open in a window: its words may still change there.
      */
-    sendNow(conversationId: string, turnId: string): void {
-      const message = (held.get(conversationId) ?? []).find((each) => each.turnId === turnId);
-      if (!message) return;
-      if (message.editors.size > 0)
-        throw new TranslatableError({ key: "error.noteAsk.heldEditing" });
-      const run = running.get(conversationId);
-      if (run) {
-        const wordsNow = syncFixRequest(
-          turnId,
-          message.words,
-          message.fix,
-          message.pairing,
-          message.mindId,
-          true,
-        );
-        message.words = wordsNow;
-        unhold(conversationId, turnId);
-        run.live.send(message.turnId, wordsNow, message);
-      } else if (!startHeld(conversationId, message))
-        throw new TranslatableError({ key: "error.noteAsk.heldNotSent" });
-    },
+    sendNow: (conversationId: string, turnId: string) =>
+      sendNowHeldMessage(
+        {
+          held: (id) => held.get(id) ?? [],
+          isPreflighting: (id) => preflighting.has(id),
+          deliverToRunning: deliverHeldToRun,
+          startHeld,
+        },
+        conversationId,
+        turnId,
+      ),
 
     editHeld: (input: NoteHeldEditInput) =>
       editHeldMessage(
@@ -6570,4 +6580,6 @@ interface Held extends SentMeta {
   editors: Set<string>;
   /** It couldn't be kept as never sent: it goes only when the User sends it. */
   stays?: boolean;
+  /** Send now was pressed while an earlier turn was still in preflight (#4113). */
+  sendNowOnStart?: true;
 }
