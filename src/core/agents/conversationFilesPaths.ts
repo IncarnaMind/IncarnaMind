@@ -94,12 +94,16 @@ function normalizeRelSegments(rel: string): string | null {
 
 function stripAbsoluteRoot(slashed: string, roots: readonly string[] | undefined): string | null {
   if (!roots || roots.length === 0) return null;
-  const folded = foldFileKey(slashed);
+  const parts = slashed.split("/");
   for (const rawRoot of roots) {
     const root = rawRoot.replaceAll("\\", "/").replace(/\/+$/, "");
     if (root === "") continue;
-    if (folded.startsWith(`${foldFileKey(root)}/`)) {
-      return normalizeRelSegments(slashed.slice(root.length + 1));
+    const rootParts = root.split("/");
+    if (
+      parts.length > rootParts.length &&
+      rootParts.every((part, at) => foldFileKey(part) === foldFileKey(parts[at] ?? ""))
+    ) {
+      return normalizeRelSegments(parts.slice(rootParts.length).join("/"));
     }
   }
   return null;
