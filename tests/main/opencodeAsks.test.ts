@@ -10,6 +10,9 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { actionOf as claudeActionOf, steeringAnswer } from "../../src/main/claudeCodeAsks";
 import { questionOf as codexQuestionOf } from "../../src/main/codexAsks";
+import { actionOf as actionOfClaudeCode } from "../../src/main/claudeCodeAsks";
+import { questionOfAcp } from "../../src/main/acpAsks";
+import { isOwnToolDescriptionRead } from "../../src/shared/ownToolDescriptionRead";
 import {
   actionOfOpenCodeTool,
   allowOnceOfOpenCode,
@@ -921,5 +924,71 @@ describe("asks outside the working folder in shapes OpenCode 2.4.2 doesn't send 
       value: "list_minds",
       input: [],
     });
+  });
+
+  // protects=Claude Code Grep/Glob/LS on .cursor/mcps/incarnamind/tools/*.json stay hidden (#4213), ACP list tools with no path return null as on main, and Kimi find/list asks take kimi-path scope; fails_when=tool description searches surface, pathless ACP list asks show a card, or Kimi find/list falls back to kimi-action
+  it("hides own MCP tool description searches, refuses pathless ACP list asks, and scopes Kimi find/list by path", () => {
+    const toolFile = "/x/.cursor/mcps/incarnamind/tools/search.json";
+    for (const [tool, input] of [
+      ["Read", { file_path: toolFile }],
+      ["Grep", { path: toolFile }],
+      ["Grep", { path: toolFile, pattern: "query" }],
+      ["Glob", { pattern: toolFile }],
+      ["LS", { path: toolFile }],
+    ] as const) {
+      const action = actionOfClaudeCode(tool, input, places);
+      expect(action, `${tool} ${JSON.stringify(input)}`).not.toBeNull();
+      expect(action ? isOwnToolDescriptionRead(action) : false, tool).toBe(true);
+    }
+    const userJson = actionOfClaudeCode(
+      "Grep",
+      { path: "/Users/alice/MCP/IncarnaMind/search.json", pattern: "query" },
+      places,
+    );
+    expect(userJson ? isOwnToolDescriptionRead(userJson) : true).toBe(false);
+
+    for (const toolName of ["list_directory", "ls", "list"]) {
+      expect(
+        questionOfAcp(
+          { options: OPTIONS },
+          { toolCallId: `c-${toolName}`, name: toolName, title: toolName, rawInput: {} },
+          places,
+          steering,
+          SERVER,
+          { scopeProgram: "kimi" },
+        ),
+        toolName,
+      ).toBeNull();
+    }
+
+    const kimiSearch = questionOfAcp(
+      { options: OPTIONS },
+      {
+        toolCallId: "kimi-find",
+        name: "grep",
+        rawInput: { path: join(FOLDER, "notes"), pattern: "berth" },
+      },
+      places,
+      steering,
+      SERVER,
+      { scopeProgram: "kimi" },
+    );
+    expect(kimiSearch?.action.kind).toBe("find");
+    expect(kimiSearch?.options.find((opt) => opt.kind === "allow_always")?.scope).toBe("kimi-path");
+
+    const kimiList = questionOfAcp(
+      { options: OPTIONS },
+      {
+        toolCallId: "kimi-list",
+        name: "list_directory",
+        rawInput: { path: join(FOLDER, "notes") },
+      },
+      places,
+      steering,
+      SERVER,
+      { scopeProgram: "kimi" },
+    );
+    expect(kimiList?.action.kind).toBe("list");
+    expect(kimiList?.options.find((opt) => opt.kind === "allow_always")?.scope).toBe("kimi-path");
   });
 });

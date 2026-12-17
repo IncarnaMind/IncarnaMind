@@ -138,7 +138,19 @@ export function createMirroredStepTracker<TTurn extends MirroredTurnTarget>(deps
       const existing = mirrored.get(step.id);
       const target = existing?.target ?? lookupStep(step);
       if (!target) {
-        if (!step.preview && step.state !== "dropped" && step.conversationOnly !== true) {
+        if (step.state === "dropped") {
+          const priorOwn = deps.ownSteps.get(step.id);
+          if (priorOwn) {
+            const idx = priorOwn.of.steps.indexOf(priorOwn.step);
+            if (idx >= 0) priorOwn.of.steps.splice(idx, 1);
+            deps.ownSteps.delete(step.id);
+            if (priorOwn.of === now && !deps.keepsDoing(now)) {
+              now.doing = deps.remainingDoing(now);
+            }
+          }
+          return true;
+        }
+        if (!step.preview && step.conversationOnly !== true) {
           const st = stateOf(now);
           st.opaqueActivity = true;
           if (!isInFolderLook(step.action)) {

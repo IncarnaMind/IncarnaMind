@@ -7,6 +7,10 @@ import type { Core } from "../../src/core";
 import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
 import { ALL_SHARED_ID, type NoteRequestStart, type NoteTurnEvent } from "../../src/core/api";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import {
+  isReadOnlyListCommand,
+  isReadOnlySearchCommand,
+} from "../../src/main/codexReadOnlyCommand";
 import { createOwnAi } from "../../src/main/ownAi";
 import { agentsAdapter, buildAgentShim } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
@@ -1497,6 +1501,184 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
         true,
       );
       expect(e3.reading?.kind).toBe("unknown");
+
+      // Option-value `--` bypasses, program-executing flags, file-writing tree flags, and unknown
+      // options on rg/grep/fd/find/tree/ls are refused by the positive allowlist.
+      for (const unsafeSearch of [
+        "rg -e -- --pre ./pre.sh library/Harbour",
+        "rg -ie -- --pre ./pre.sh library/Harbour",
+        "rg --regexp -- --pre ./pre.sh library/Harbour",
+        "rg --regexp=-- --pre ./pre.sh library/Harbour",
+        "rg -f -- --pre ./pre.sh library/Harbour",
+        "rg -g -- --pre ./pre.sh library/Harbour",
+        "rg -t -- --pre ./pre.sh library/Harbour",
+        "rg --hostname-bin=./host.sh --hyperlink-format=default berth library/Harbour",
+        "rg --unknown-future-flag berth library/Harbour",
+        "grep -e -- --unknown-flag library/Harbour",
+        "fd -E -- -x rm library/Harbour",
+        "fd --unknown-flag library/Harbour",
+        "find library/Harbour -exec rm {} +",
+        "find library/Harbour -unknown-flag",
+      ]) {
+        expect(isReadOnlySearchCommand(unsafeSearch), unsafeSearch).toBe(false);
+      }
+      for (const unsafeList of [
+        "tree -P -- -o out.txt library/Harbour",
+        "tree -I -- -o out.txt library/Harbour",
+        "tree -H -- -o out.txt library/Harbour",
+        "tree -T -- -o out.txt library/Harbour",
+        "tree -R -L 1 library/Harbour",
+        "tree --unknown-flag library/Harbour",
+        "ls -I -- --unknown-flag library/Harbour",
+        "fd -E -- --exec rm library/Harbour",
+        "rg -e -- --files --pre ./pre.sh library/Harbour",
+      ]) {
+        expect(isReadOnlyListCommand(unsafeList), unsafeList).toBe(false);
+      }
+      for (const safeSearch of [
+        "rg -- --pre library/Harbour",
+        "rg -n -i -C 2 --glob '*.txt' berth library/Harbour",
+        "grep -rn -e berth library/Harbour",
+        "fd -e txt -d 2 library/Harbour",
+        "find library/Harbour -maxdepth 2 -name '*.txt'",
+      ]) {
+        expect(isReadOnlySearchCommand(safeSearch), safeSearch).toBe(true);
+      }
+      for (const safeList of [
+        "ls -la library/Harbour",
+        "tree -L 2 -P '*.txt' library/Harbour",
+        "rg --files library/Harbour",
+      ]) {
+        expect(isReadOnlyListCommand(safeList), safeList).toBe(true);
+      }
+
+      // End-to-end Codex turn with the exact bypass shapes: all stay raw commands, unknown reading.
+      await env.setPlan([
+        {
+          id: "exec-rg-e-dashdash",
+          command: "/bin/zsh -lc 'rg -e -- --pre ./pre.sh library/Harbour'",
+          commandActions: [
+            {
+              type: "search",
+              command: "rg -e -- --pre ./pre.sh library/Harbour",
+              query: "--",
+              path: "library/Harbour",
+            },
+          ],
+        },
+        {
+          id: "exec-rg-hostname-bin",
+          command:
+            "/bin/zsh -lc 'rg --hostname-bin=./host.sh --hyperlink-format=default berth library/Harbour'",
+          commandActions: [
+            {
+              type: "search",
+              command:
+                "rg --hostname-bin=./host.sh --hyperlink-format=default berth library/Harbour",
+              query: "berth",
+              path: "library/Harbour",
+            },
+          ],
+        },
+        {
+          id: "exec-tree-P-dashdash",
+          command: "/bin/zsh -lc 'tree -P -- -o out.txt library/Harbour'",
+          commandActions: [
+            {
+              type: "listFiles",
+              command: "tree -P -- -o out.txt library/Harbour",
+              path: "library/Harbour",
+            },
+          ],
+        },
+        {
+          id: "exec-tree-R",
+          command: "/bin/zsh -lc 'tree -R -L 1 library/Harbour'",
+          commandActions: [
+            {
+              type: "listFiles",
+              command: "tree -R -L 1 library/Harbour",
+              path: "library/Harbour",
+            },
+          ],
+        },
+      ]);
+      const s4 = await env.core.askInNote({
+        mindId: env.mind.id,
+        pairingId: env.pairing.id,
+        conversationId: null,
+        words: "Bypass flags on rg and tree",
+      });
+      const e4 = await waitTurnEnded(env.core, s4, env.events);
+      expect(e4.state).toBe("landed");
+      expect(workSteps(e4)).toHaveLength(4);
+      expect(workSteps(e4).every((s) => s.kind === "own" && s.action.kind === "command")).toBe(
+        true,
+      );
+      expect(e4.reading?.kind).toBe("unknown");
+
+      // Codex search and listing refused AFTER item/started match refusal before start:
+      // raw command step with by: "deny" and reading.kind === "unknown" (never "Didn't search files").
+      const denyNextAsk = () => {
+        const off = env.core.on("agents.noteTurn", (ev) => {
+          for (const q of ev.questions ?? []) {
+            void env.core.answerInNote(ev.conversationId, q.id, "deny");
+          }
+        });
+        return off;
+      };
+      for (const approvalBeforeStart of [false, true]) {
+        const stopDenying = denyNextAsk();
+        try {
+          await env.setPlan([
+            {
+              id: `exec-deny-search-${approvalBeforeStart ? "before" : "after"}`,
+              command: "/bin/zsh -lc 'rg berth library/Harbour'",
+              commandActions: [
+                {
+                  type: "search",
+                  command: "rg berth library/Harbour",
+                  query: "berth",
+                  path: "library/Harbour",
+                },
+              ],
+              approval: true,
+              approvalBeforeStart,
+            },
+            {
+              id: `exec-deny-list-${approvalBeforeStart ? "before" : "after"}`,
+              command: "/bin/zsh -lc 'ls library/Harbour'",
+              commandActions: [
+                {
+                  type: "listFiles",
+                  command: "ls library/Harbour",
+                  path: "library/Harbour",
+                },
+              ],
+              approval: true,
+              approvalBeforeStart,
+            },
+          ]);
+          const sDeny = await env.core.askInNote({
+            mindId: env.mind.id,
+            pairingId: env.pairing.id,
+            conversationId: null,
+            words: `Denied search and list (${approvalBeforeStart ? "before" : "after"} start)`,
+          });
+          const eDeny = await waitTurnEnded(env.core, sDeny, env.events);
+          expect(eDeny.state).toBe("landed");
+          const deniedSteps = workSteps(eDeny);
+          expect(deniedSteps).toHaveLength(2);
+          expect(
+            deniedSteps.every(
+              (s) => s.kind === "own" && s.action.kind === "command" && s.by === "deny",
+            ),
+          ).toBe(true);
+          expect(eDeny.reading?.kind).toBe("unknown");
+        } finally {
+          stopDenying();
+        }
+      }
     } finally {
       await env.core.close();
     }

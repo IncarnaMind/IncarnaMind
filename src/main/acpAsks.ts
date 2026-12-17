@@ -397,7 +397,7 @@ export function actionOfAcpTool(
   }
 
   if (LIST_TOOL_NAMES.has(name)) {
-    return searchActionOf(filePath, input, title, places, "list");
+    return filePath === "" ? null : searchActionOf(filePath, input, title, places, "list");
   }
 
   if (READ_TOOL_NAMES.has(name) || kind === "read") {

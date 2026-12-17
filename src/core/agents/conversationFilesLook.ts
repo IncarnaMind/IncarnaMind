@@ -98,18 +98,6 @@ export const lookupSavedPlace = (
       })
     : null;
 
-function isUnderLibraryPath(raw: string, libraryDir: string): boolean {
-  const cleaned = raw
-    .trim()
-    .replaceAll("\\", "/")
-    .replace(/^(?:\.\/)+/, "")
-    .replace(/\/+$/, "");
-  if (cleaned === "") return false;
-  const folded = foldFileKey(cleaned);
-  const libFolded = foldFileKey(libraryDir);
-  return folded === libFolded || folded.startsWith(`${libFolded}/`);
-}
-
 function parentDirOf(relPath: string): string {
   const slash = relPath.lastIndexOf("/");
   return slash > 0 ? relPath.slice(0, slash) : "";
@@ -149,7 +137,7 @@ export function resolveLibraryLook(
     const rawPath = (action.path ?? action.value).trim();
     if (rawPath === "" || rawPath === ".") return { kind: "library" };
     const place = placeOf(rawPath);
-    if (!place) return isUnderLibraryPath(rawPath, libraryDir) ? { kind: "library" } : undefined;
+    if (!place) return undefined;
     if (place.kind === "folder") return { kind: "folder", name: place.name };
     if (place.kind === "index") {
       const parent = parentDirOf(place.fullRelPath);
@@ -167,19 +155,19 @@ export function resolveLibraryLook(
     const direct = placeOf(raw);
     if (direct?.kind === "document") return { kind: "document", name: direct.name };
     if (direct?.kind === "note") return { kind: "document", name: direct.title };
-    if (direct || isUnderLibraryPath(raw, libraryDir)) return { kind: "documents" };
+    if (direct) return { kind: "documents" };
     return undefined;
   }
 
   const rawPath = action.path?.trim() ?? "";
   const rawQuery = action.query?.trim() ?? "";
   const target = rawPath !== "" && rawPath !== "." ? placeOf(rawPath) : null;
-  if (rawPath !== "" && rawPath !== "." && !target && !isUnderLibraryPath(rawPath, libraryDir)) {
+  if (rawPath !== "" && rawPath !== "." && !target) {
     return undefined;
   }
   const safeQuery = (q: string): string | undefined => {
     if (q === "") return undefined;
-    if (placeOf(q) !== null || isUnderLibraryPath(q, libraryDir)) return undefined;
+    if (placeOf(q) !== null) return undefined;
     return q;
   };
   if (target?.kind === "document" || target?.kind === "note") {
