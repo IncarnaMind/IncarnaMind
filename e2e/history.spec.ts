@@ -5,6 +5,8 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { expect, type Page, test } from "@playwright/test";
 import * as Y from "yjs";
 import type { CoreBridge } from "../src/core/api";
+import { openDatabase } from "../src/core/storage";
+import { formatDateTime, formatTime } from "../src/shared/dates";
 import { translate } from "../src/shared/i18n";
 import { buildPdf } from "../tests/helpers/pdf";
 import { pptxOf, sp, txBody, xfrm } from "../tests/helpers/pptx";
@@ -514,56 +516,150 @@ test("old Note version blocks ⋯ menu and ⌘K live actions and leaves current 
 });
 
 for (const language of ["en", "zh-CN"] as const) {
-  test(`restored autosave line at the narrowest window (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { home });
-    try {
-      await setWindowSize(app, window, 900, 560);
-      await dismissChatSetup(window);
-      await setLanguage(window, language);
-      await newMind(window);
-      const editor = window.getByTestId("mind-editor").first();
-      await editor.click();
-      await window.keyboard.type("First saved draft.");
-      const first = await window.evaluate(async () => {
-        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        const id = (await bridge.listMinds())[0]?.id ?? "";
-        const checkpoint = await bridge.saveCheckpoint(id, "idle");
-        return { id, checkpoint: checkpoint.id };
-      });
-      await editor.click();
-      await window.keyboard.press("Enter");
-      await window.keyboard.type("Second saved draft.");
-      await window.evaluate(async (id) => {
-        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        await bridge.saveCheckpoint(id, "idle");
-      }, first.id);
-      await editor.click();
-      await window.keyboard.press("Enter");
-      await window.keyboard.type("Current draft.");
-      await window.evaluate(async ({ id, checkpoint }) => {
-        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        await bridge.putBackVersion({ kind: "mind", id }, checkpoint);
-      }, first);
-      await runFromPalette(window, translate(language, "versions.command"));
-      const popover = window.getByTestId("version-list-popover");
-      const line = popover.locator(".version-row-meta").filter({
-        hasText: language === "en" ? "Put back from autosave ·" : "从自动保存恢复 ·",
-      });
-      await expect(line).toBeVisible();
-      await test.info().attach(`autosave-${language}`, {
-        body: await window.screenshot({ animations: "disabled" }),
-        contentType: "image/png",
-      });
-      const width = await line.evaluate((node) => ({
-        available: node.clientWidth,
-        needed: node.scrollWidth,
-      }));
-      test.info().annotations.push({
-        type: "line-width",
-        description: `${width.needed}px needed, ${width.available}px available`,
-      });
-    } finally {
-      await app.close();
-    }
-  });
+  for (const differentDay of [false, true]) {
+    test(`restored autosave line at the narrowest window (${language}, ${differentDay ? "another day" : "same day"})`, async () => {
+      const { app, window } = await launchApp(dataDir, { home });
+      try {
+        await setWindowSize(app, window, 900, 560);
+        await dismissChatSetup(window);
+        await setLanguage(window, language);
+        await newMind(window);
+        const editor = window.getByTestId("mind-editor").first();
+        await editor.click();
+        await window.keyboard.type("First saved draft.");
+        const first = await window.evaluate(async () => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          const id = (await bridge.listMinds())[0]?.id ?? "";
+          const checkpoint = await bridge.saveCheckpoint(id, "idle");
+          return { id, checkpoint: checkpoint.id, createdAt: checkpoint.createdAt };
+        });
+        await editor.click();
+        await window.keyboard.press("Enter");
+        await window.keyboard.type("Second saved draft.");
+        await window.evaluate(async (id) => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          await bridge.saveCheckpoint(id, "idle");
+        }, first.id);
+        let sourceAt = first.createdAt;
+        if (differentDay) {
+          const yesterday = new Date();
+          yesterday.setDate(yesterday.getDate() - 1);
+          sourceAt = yesterday.toISOString();
+          const db = openDatabase(join(dataDir, "incarnamind.db"));
+          try {
+            db.run("UPDATE mind_checkpoints SET created_at = ? WHERE id = ?", [
+              sourceAt,
+              first.checkpoint,
+            ]);
+          } finally {
+            db.close();
+          }
+        }
+        await editor.click();
+        await window.keyboard.press("Enter");
+        await window.keyboard.type("Current draft.");
+        await window.evaluate(async ({ id, checkpoint }) => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          return bridge.putBackVersion({ kind: "mind", id }, checkpoint);
+        }, first);
+        await runFromPalette(window, translate(language, "versions.command"));
+        const popover = window.getByTestId("version-list-popover");
+        const line = popover.locator(".version-row-meta").filter({
+          hasText: language === "en" ? "Put back from " : "的版本恢复",
+        });
+        await expect(line).toBeVisible();
+        await expect(line.locator(".version-row-actor")).toContainText(
+          differentDay ? formatDateTime(sourceAt, language) : formatTime(sourceAt, language),
+        );
+        await expect(line.locator(".version-row-time")).toBeVisible();
+        await expect(line.locator("..").getByTestId("version-check-badge")).toBeVisible();
+        const checkLine = async (meta: typeof line, actorFit: "fits" | "cut" | "either") => {
+          const dimensions = await meta.evaluate((node) => {
+            const actor = node.querySelector<HTMLElement>(".version-row-actor");
+            const time = node.querySelector<HTMLElement>(".version-row-time");
+            if (!actor || !time) throw new Error("Missing version text");
+            return {
+              actorWidth: actor.clientWidth,
+              actorNeeded: actor.scrollWidth,
+              timeWidth: time.clientWidth,
+              timeNeeded: time.scrollWidth,
+              timeRight: time.getBoundingClientRect().right,
+              lineRight: node.getBoundingClientRect().right,
+              text: node.textContent,
+              title: node.getAttribute("title"),
+            };
+          });
+          expect(dimensions.timeWidth).toBeGreaterThanOrEqual(dimensions.timeNeeded);
+          expect(dimensions.timeRight).toBeLessThanOrEqual(dimensions.lineRight + 1);
+          expect(dimensions.title).toBe(dimensions.text);
+          if (actorFit === "fits")
+            expect(dimensions.actorWidth).toBeGreaterThanOrEqual(dimensions.actorNeeded);
+          if (actorFit === "cut")
+            expect(dimensions.actorNeeded).toBeGreaterThan(dimensions.actorWidth);
+        };
+        await checkLine(line, differentDay ? "either" : "fits");
+        const still = test
+          .info()
+          .outputPath(`autosave-${language}-${differentDay ? "another-day" : "same-day"}.png`);
+        await window.screenshot({ path: still, animations: "disabled" });
+        await test
+          .info()
+          .attach(`autosave-${language}-${differentDay ? "another-day" : "same-day"}`, {
+            path: still,
+            contentType: "image/png",
+          });
+        const currentId = await window.evaluate(async (id) => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          return (
+            (await bridge.listVersions({ kind: "mind", id })).versions.find((v) => v.current)?.id ??
+            ""
+          );
+        }, first.id);
+        expect(currentId).not.toBe("");
+        await window.keyboard.press("Escape");
+        await expect(popover).toBeHidden();
+        const request =
+          "Explain the entire history of the harbour and every vessel that visited it.";
+        const db = openDatabase(join(dataDir, "incarnamind.db"));
+        try {
+          db.run(
+            "UPDATE mind_checkpoints SET actor_kind = 'ai', agent = 'Example AI', request = ? WHERE id = ?",
+            [request, currentId],
+          );
+        } finally {
+          db.close();
+        }
+        await window.evaluate(
+          async ({ id, versionId }) => {
+            const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            await bridge.renameVersion({ kind: "mind", id }, versionId, "Current draft");
+          },
+          { id: first.id, versionId: currentId },
+        );
+        await runFromPalette(window, translate(language, "versions.command"));
+        const aiLine = popover.locator(".version-row-meta").filter({ hasText: request });
+        await expect(aiLine).toBeVisible();
+        await expect(aiLine.locator("..").getByTestId("version-check-badge")).toBeVisible();
+        await checkLine(aiLine, "cut");
+        const aiRow = aiLine.locator("..");
+        const aiTitle = (await aiRow.locator(".version-row-title").textContent())?.trim() ?? "";
+        const aiMeta = (await aiLine.textContent())?.trim() ?? "";
+        const aiBadge =
+          (await aiRow.getByTestId("version-check-badge").textContent())?.trim() ?? "";
+        await expect(aiRow).toHaveAccessibleName(`${aiTitle} ${aiMeta} ${aiBadge}`);
+        const aiStill = test
+          .info()
+          .outputPath(`long-ai-${language}-${differentDay ? "another-day" : "same-day"}.png`);
+        await window.screenshot({ path: aiStill, animations: "disabled" });
+        await test
+          .info()
+          .attach(`long-ai-${language}-${differentDay ? "another-day" : "same-day"}`, {
+            path: aiStill,
+            contentType: "image/png",
+          });
+      } finally {
+        await app.close();
+      }
+    });
+  }
 }
