@@ -15,8 +15,17 @@ import {
   GENERATED_MARK,
   MIND_CONTENT_FIELD,
   MIND_PROPOSAL_REQUESTS_FIELD,
+  PROPOSAL_ATTRIBUTE,
+  PROPOSAL_INSERT_MARK,
 } from "../../../core/api";
-import { decisionsOn, pendingProposals, proposalRequestOf } from "../../../shared/proposals";
+import { keyedMarkOf } from "../../../shared/markKeys";
+import {
+  decisionsOn,
+  pendingProposals,
+  proposalRequestOf,
+  readProposalAttribute,
+  readProposalRef,
+} from "../../../shared/proposals";
 
 type DeleteSet = Y.UndoManager["undoStack"][number]["deletions"];
 
@@ -64,12 +73,29 @@ function someItem(tr: Y.Transaction, ds: DeleteSet, test: (item: Y.Item) => bool
   return found;
 }
 
-// No public Yjs call reads the formatting of a deleted item, so this walks to the nearest format.
-function isGenerated(item: Y.Item): boolean {
+// No public Yjs call reads the formatting of a deleted item, so this walks to the nearest formats.
+function formatsAt(item: Y.Item): Map<string, unknown> {
+  const formats = new Map<string, unknown>();
   for (let at = item.left; at !== null; at = at.left) {
-    if (at.content instanceof Y.ContentFormat && at.content.key === GENERATED_MARK) {
-      return at.content.value !== null;
+    const { content } = at;
+    if (content instanceof Y.ContentFormat && !formats.has(content.key)) {
+      formats.set(content.key, content.value);
     }
+  }
+  return formats;
+}
+
+/** Whether `item` was in the writing before `before`: under its change mark or in its Block. */
+function inWriting(item: Y.Item, request: string, before: Y.Snapshot): boolean {
+  for (const [key, value] of formatsAt(item)) {
+    const mark = keyedMarkOf(key) === PROPOSAL_INSERT_MARK ? readProposalRef(value) : null;
+    if (mark?.request === request) return true;
+  }
+  let type: unknown = item.content instanceof Y.ContentType ? item.content.type : item.parent;
+  for (; type instanceof Y.AbstractType; type = type.parent) {
+    if (!(type instanceof Y.XmlElement)) continue;
+    const attribute = readProposalAttribute(Y.typeMapGetSnapshot(type, PROPOSAL_ATTRIBUTE, before));
+    if (attribute?.request === request) return true;
   }
   return false;
 }
@@ -86,12 +112,8 @@ function without(tr: Y.Transaction, ds: DeleteSet, drop: (item: Y.Item) => boole
 
 /** The User's words written before the writing arrived that the rollback took out with it. */
 function giveBack(tr: Y.Transaction, undo: Y.UndoManager, writing: Staged): void {
-  const local = tr.doc.clientID;
-  const since = writing.before.get(local) ?? 0;
-  const step = undo.undoStack.find(
-    (each) =>
-      (each.insertions.clients.get(local) ?? []).some((range) => range.clock + range.len > since) &&
-      someItem(tr, each.insertions, (item) => isText(item) && Y.isDeleted(tr.deleteSet, item.id)),
+  const step = undo.undoStack.find((each) =>
+    someItem(tr, each.insertions, (item) => isText(item) && Y.isDeleted(tr.deleteSet, item.id)),
   );
   if (!step) return;
   const lost = Y.createDeleteSet();
@@ -104,13 +126,18 @@ function giveBack(tr: Y.Transaction, undo: Y.UndoManager, writing: Staged): void
   if (lost.clients.size > 0) step.deletions = Y.mergeDeleteSets([step.deletions, lost]);
 }
 
-function stopped(tr: Y.Transaction, undo: Y.UndoManager, writing: Staged): void {
+type Test = (item: Y.Item) => boolean;
+
+function stopped(tr: Y.Transaction, undo: Y.UndoManager, writing: Staged, inIt: Test): void {
   const local = tr.doc.clientID;
   const since = writing.before.get(local) ?? 0;
   // The writing's own items, and the editor's copies of its words made while it waited.
-  const wrote = (item: Y.Item) =>
-    Y.isDeleted(writing.added, item.id) ||
-    (item.id.client === local && item.id.clock >= since && isText(item) && isGenerated(item));
+  const copy = (item: Y.Item) =>
+    item.id.client === local &&
+    item.id.clock >= since &&
+    isText(item) &&
+    formatsAt(item).get(GENERATED_MARK) != null;
+  const wrote = (item: Y.Item) => (Y.isDeleted(writing.added, item.id) || copy(item)) && inIt(item);
   const live = (item: Y.Item) => !item.deleted && !(item.content instanceof Y.ContentFormat);
   for (const stack of [undo.undoStack, undo.redoStack]) {
     for (let at = stack.length - 1; at >= 0; at--) {
@@ -148,8 +175,12 @@ function watch(doc: Y.Doc, undo: Y.UndoManager): () => void {
       staged.delete(request);
       // A decision, a writing held for review, or an Accept, which leaves the writing's words in.
       if (!staging || decidedOn(doc, request) !== writing.decided) continue;
-      if (someItem(tr, writing.added, (item) => !item.deleted && isText(item))) continue;
-      stopped(tr, undo, writing);
+      const before = Y.createSnapshot(Y.createDeleteSet(), tr.beforeState);
+      const inIt = (item: Y.Item) => inWriting(item, request, before);
+      if (someItem(tr, writing.added, (item) => !item.deleted && isText(item) && inIt(item))) {
+        continue;
+      }
+      stopped(tr, undo, writing, inIt);
     }
   };
   requests.observe(onRequests);
@@ -165,12 +196,6 @@ const watching = new WeakMap<Y.UndoManager, () => void>();
 const undoOf = (state: EditorState): Y.UndoManager | undefined =>
   yUndoPluginKey.getState(state)?.undoManager;
 
-function watchFrom(state: EditorState): void {
-  const doc: Y.Doc | undefined = ySyncPluginKey.getState(state)?.binding?.doc;
-  const undo = undoOf(state);
-  if (doc && undo && !watching.has(undo)) watching.set(undo, watch(doc, undo));
-}
-
 /** Keeps a stopped writing out of the editor's Undo and Redo (#4392). */
 export function proposalRollbackUndoPlugin(): Plugin {
   return new Plugin({
@@ -178,7 +203,9 @@ export function proposalRollbackUndoPlugin(): Plugin {
     state: {
       init: () => null,
       apply: (_tr, _value, _old, state) => {
-        watchFrom(state);
+        const doc: Y.Doc | undefined = ySyncPluginKey.getState(state)?.binding?.doc;
+        const undo = undoOf(state);
+        if (doc && undo && !watching.has(undo)) watching.set(undo, watch(doc, undo));
         return null;
       },
     },

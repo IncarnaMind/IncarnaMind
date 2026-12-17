@@ -522,6 +522,55 @@ describe("Undo after a staged writing is stopped (#4392)", () => {
     }
   });
 
+  // protects=words of the User's that reach the editor in the same update as the writing are not the writing's; fails_when=Stop takes the Undo of their deletion away
+  it("a paragraph of the User's arriving with the writing, deleted, then Stop: Undo gives it back", () => {
+    const h = withOpening((blocks) => {
+      blocks.insert(1, [makeParagraph("p-other", "Other line.")]);
+      stageAiParagraph(blocks);
+    });
+    try {
+      step(h.editor, () => {
+        selectWord(h.editor, "Other line.");
+        pressBackspace(h.editor);
+      });
+      h.rollback();
+      expect(wordsOf(h.editor)).toEqual([OPENING]);
+      expect(h.editor.commands.undo()).toBe(true);
+      expect(wordsOf(h.editor)).toEqual([OPENING, "Other line."]);
+      expectNoWriting(h);
+    } finally {
+      h.destroy();
+    }
+  });
+
+  // protects=AI words accepted earlier that the User moves and deletes elsewhere while a writing waits still come back by Undo after Stop; fails_when=Stop takes them for the writing's copies
+  it("accepted AI words joined into the User's line and deleted, then Stop: Undo gives them back", () => {
+    const h = createUndoHarness(
+      (blocks) =>
+        blocks.insert(0, [
+          makeParagraph("p-open", OPENING),
+          makeParagraph("p-accepted", "Accepted words.", { generated: true }),
+        ]),
+      stageAiParagraph,
+    );
+    try {
+      step(h.editor, () => {
+        setCursorAt(h.editor, "Accepted words.");
+        pressBackspace(h.editor);
+      });
+      step(h.editor, () => {
+        selectWord(h.editor, "Accepted");
+        pressBackspace(h.editor);
+      });
+      h.rollback();
+      expect(wordsOf(h.editor)).toEqual([`${OPENING} words.`]);
+      expect(h.editor.commands.undo()).toBe(true);
+      expect(wordsOf(h.editor)).toEqual([`${OPENING}Accepted words.`]);
+    } finally {
+      h.destroy();
+    }
+  });
+
   // protects=an accepted writing is the User's, so the AI word they typed over comes back by Undo; fails_when=an Accept is taken for a Stop
   it("type over an AI word, the writing is accepted, then Undo brings the accepted word back", () => {
     const h = withOpening(stageAiParagraph);
