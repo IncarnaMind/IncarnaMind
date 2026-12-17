@@ -157,12 +157,16 @@ export function createConversationFilesReachWatch(deps: {
    * for the next start and the sweep; a failure is tried once more, then told to the User, and
    * the conversation is kept to be cleared again at each later pass (#4392).
    */
-  const clearOrKeep = async (conversationId: string, pairingId: string | undefined) => {
+  const clearOrKeep = async (
+    conversationId: string,
+    pairingId: string | undefined,
+    inTurn = false,
+  ) => {
     let error: unknown = null;
     for (let attempt = 0; attempt < 2 && !lifetime.aborted; attempt += 1) {
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, CLEAR_RETRY_MS));
       try {
-        await sync.clear(conversationId);
+        await (inTurn ? sync.clearInTurn(conversationId) : sync.clear(conversationId));
         failing.delete(conversationId);
         return;
       } catch (caught) {
@@ -171,6 +175,8 @@ export function createConversationFilesReachWatch(deps: {
     }
     if (lifetime.aborted) return;
     log?.warn("agents.conversationFiles.clearAfterNarrowFailed", { error: nameOf(error) });
+    // Copies that may not be read are left: what waits behind lays out none among them.
+    if (inTurn) sync.cancelAsked(conversationId);
     const known = failing.has(conversationId);
     failing.set(conversationId, pairingId ?? failing.get(conversationId));
     if (!known) deps.onClearFailed?.(pairingId, error);
@@ -187,16 +193,17 @@ export function createConversationFilesReachWatch(deps: {
     // after the narrowing, keeping what it wrote that may still be read (#4392).
     const turnCame = sync.removalWaits(conversationId, { takesAway: takesAway(conversationId) });
     try {
-      await sync.inLane(conversationId, () => {
+      await sync.inLane(conversationId, async () => {
         turnCame();
-        return narrow(conversationId);
+        try {
+          await narrow(conversationId);
+        } catch (error) {
+          log?.warn("agents.conversationFiles.narrowFailed", { error: nameOf(error) });
+          // Copies we could not narrow are removed whole, in this turn: a layout waiting behind
+          // lays them out again after the clear. A first layout has its pairing only once done.
+          await clearOrKeep(conversationId, sync.saved(conversationId)?.pairingId ?? before, true);
+        }
       });
-    } catch (error) {
-      log?.warn("agents.conversationFiles.narrowFailed", { error: nameOf(error) });
-      // Copies we could not narrow are removed whole; the next request lays them out again. The
-      // clear is asked for once the lane job is over, as it queues in the same lane. A first
-      // layout has its pairing only once it is done.
-      await clearOrKeep(conversationId, sync.saved(conversationId)?.pairingId ?? before);
     } finally {
       turnCame();
     }

@@ -70,14 +70,16 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
   const forget = (conversationId: string): Promise<void> => {
     drop(conversationId);
     registry.cancel(conversationId);
-    return (deps.store.markPendingClear?.(conversationId) ?? Promise.resolve()).catch(
-      (error: unknown) => {
-        deps.log?.warn("agents.conversationFiles.markPendingClearFailed", {
-          error: error instanceof Error ? error.name : "unknown",
-        });
-      },
-    );
+    return markPending(conversationId);
   };
+
+  /** A clear's mark; a mark the disk refuses is logged, and the clear still runs. */
+  const markPending = (conversationId: string): Promise<void> =>
+    (deps.store.markPendingClear?.(conversationId) ?? Promise.resolve()).catch((error: unknown) => {
+      deps.log?.warn("agents.conversationFiles.markPendingClearFailed", {
+        error: error instanceof Error ? error.name : "unknown",
+      });
+    });
 
   const clearInLane = (conversationId: string): Promise<void> => {
     const marked = forget(conversationId);
@@ -252,6 +254,20 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     owned: registry.owned,
 
     clear: (conversationId: string): Promise<void> => clearInLane(conversationId),
+
+    /**
+     * Clears within the lane turn it is called from, so the layouts asked before it run after it
+     * and lay out again, rather than before a clear queued behind them (#4392).
+     */
+    async clearInTurn(conversationId: string): Promise<void> {
+      drop(conversationId);
+      await markPending(conversationId);
+      await deps.store.clear(conversationId);
+      registry.disown(conversationId);
+    },
+
+    /** Cancels every layout asked for so far: each ends with nothing laid out. */
+    cancelAsked: (conversationId: string): void => registry.cancel(conversationId),
 
     inUse,
     byUse,
