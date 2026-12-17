@@ -833,8 +833,7 @@ for (const [foot, said] of Object.entries(FOOTS) as [keyof typeof FOOTS, string]
           await bridge.setAgentsEnabled(false);
         });
       }
-      const front = frontMind(window);
-      await expect(front.getByTestId("note-ask-input")).toHaveCount(foot === "box" ? 1 : 0);
+      await expect(window.getByTestId("note-ask-input")).toHaveCount(foot === "box" ? 1 : 0);
       await expect(window.getByTestId("own-ai-pill")).toHaveCount(foot === "pill" ? 1 : 0);
 
       for (const width of [1440, 1100, 900]) {
@@ -850,8 +849,22 @@ for (const [foot, said] of Object.entries(FOOTS) as [keyof typeof FOOTS, string]
           const page = [...document.querySelectorAll(".mind-tab-page")].find(
             (each) => each.getClientRects().length > 0,
           );
+          const barEl = document.querySelector<HTMLElement>('[data-testid="changes-foot-bar"]');
+          const holders: string[] = [];
+          for (let el = barEl?.parentElement; el; el = el.parentElement) {
+            const css = getComputedStyle(el);
+            const odd = [
+              css.transform !== "none" && `transform ${css.transform}`,
+              css.contain !== "none" && `contain ${css.contain}`,
+              css.containerType !== "normal" && `container ${css.containerType}`,
+              css.filter !== "none" && `filter ${css.filter}`,
+              css.willChange !== "auto" && `will-change ${css.willChange}`,
+            ].filter(Boolean);
+            if (odd.length > 0) holders.push(`${el.className}: ${odd.join(", ")}`);
+          }
           return {
-            bar: box(document.querySelector('[data-testid="changes-foot-bar"]')),
+            said: `left ${barEl?.style.left} top ${barEl?.style.top} max ${barEl?.style.maxWidth}; ${holders.join(" | ")}`,
+            bar: box(barEl),
             page: box(page),
             column: box(page?.querySelector(".note-ask-foot > .mind-measure")),
             cards: [
@@ -861,8 +874,10 @@ for (const [foot, said] of Object.entries(FOOTS) as [keyof typeof FOOTS, string]
               .filter((each) => each !== null && each.right > each.left),
           };
         });
+        await shot(window, `change-foot-bar-${foot}-en-light-${width}`);
         const { bar: barBox, page, column } = placed;
         if (!barBox || !page || !column) throw new Error(`Nothing measured at ${width}.`);
+        console.log(`${foot} ${width}: ${JSON.stringify({ barBox, page, column })} ${placed.said}`);
         expect(barBox.left, `inside the page at ${width}`).toBeGreaterThanOrEqual(page.left);
         expect(barBox.right, `inside the page at ${width}`).toBeLessThanOrEqual(page.right);
         expect(barBox.bottom, `inside the page at ${width}`).toBeLessThanOrEqual(page.bottom);
@@ -878,7 +893,6 @@ for (const [foot, said] of Object.entries(FOOTS) as [keyof typeof FOOTS, string]
           if (card)
             expect(boxesOverlap(barBox, card), `clear of the cards at ${width}`).toBe(false);
         }
-        await shot(window, `change-foot-bar-${foot}-en-light-${width}`);
         await setLanguage(window, "zh-CN");
         await settle(window);
         await shot(window, `change-foot-bar-${foot}-zh-light-${width}`);
