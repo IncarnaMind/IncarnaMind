@@ -67,6 +67,10 @@ export function heldWhileRead(
   if (!result.parts) {
     return {
       ...notChecked(result),
+      ...(result.figures && {
+        figures: result.figures.map((figure) => ({ ...figure, result: waiting(figure.result) })),
+      }),
+      ...(result.remainder && { remainder: waiting(result.remainder) }),
       ...(result.readDocuments && { readDocuments: result.readDocuments }),
     };
   }
