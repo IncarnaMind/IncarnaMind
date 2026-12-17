@@ -53,26 +53,27 @@ export function directLookups(
   say: () => string,
 ) {
   const lookups = new WeakMap<object, DirectLookup>();
+  /** A page with the Blocks it asks about. */
+  const withAsked = <P extends { how: string }>(page: P, asked: ReferenceAsked[] | undefined): P =>
+    asked ? { ...page, references: asked, how: `${page.how}\n${say()}` } : page;
   return {
     /** The line that tells the model what to give, on a page that asks about the list. */
     ask: (part: { references?: unknown }) => (part.references ? `\n${say()}` : ""),
 
-    /** A page with the Blocks it asks about. */
-    withAsked<P extends { how: string }>(page: P, asked: ReferenceAsked[] | undefined): P {
-      return asked ? { ...page, references: asked, how: `${page.how}\n${say()}` } : page;
-    },
+    withAsked,
 
     /**
      * The Blocks a page of `task` asks about, as many as `fit` finds room for beside its sentences
-     * (`pageWith`), held for its report; none beside a workbook's `sheets`.
+     * on `page` as `handOn` hands it on, held for its report; none beside a workbook's `sheets`.
      */
-    beside(
+    beside<P extends { how: string }>(
       check: object,
       mindId: string,
       task: string,
       sheets: readonly unknown[] | undefined,
       fit: (total: number, build: (count: number) => object) => { count: number },
-      pageWith: (asked: ReferenceAsked[] | undefined) => object,
+      page: P,
+      handOn: (page: P) => object,
     ): ReferenceAsked[] | undefined {
       if ((sheets && sheets.length > 0) || !questions.lookupAsks) return undefined;
       const lookup = lookups.get(check) ?? { asked: new Set(), byTask: new Map() };
@@ -80,7 +81,7 @@ export function directLookups(
       const asks = questions.lookupAsks(mindId, lookup.asked);
       const plain = (count: number) =>
         count > 0 ? asks.slice(0, count).map(({ b, text }) => ({ b, text })) : undefined;
-      const { count } = fit(asks.length, (each) => pageWith(plain(each)));
+      const { count } = fit(asks.length, (each) => handOn(withAsked(page, plain(each))));
       if (count === 0) return undefined;
       const taken = asks.slice(0, count);
       lookup.byTask.set(task, taken);

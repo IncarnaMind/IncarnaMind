@@ -7997,9 +7997,8 @@ export function createAgentAccess(
         check.givenAt.set(task, nextInOrder());
         check.ended = false;
         lastDirectTaskByMind.set(mind.id, task);
-        const asked = refs.beside(check, mind.id, task, sheets, fitWhile, (each) =>
-          handedOn(refs.withAsked(pageOf(shownCount, undefined, undefined, []), each)),
-        );
+        const blank = pageOf(shownCount, undefined, undefined, []);
+        const asked = refs.beside(check, mind.id, task, sheets, fitWhile, blank, handedOn);
         return {
           kind: "page",
           result: packDirectSheets(shown, (useSheets, sheetsNext, sheetNotes) =>
