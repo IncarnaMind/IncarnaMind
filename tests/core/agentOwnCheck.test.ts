@@ -3229,6 +3229,10 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
         const ver = await checkNote(path);
         if (!ver.ok) throw new Error(`Not verified: ${ver.reason}`);
         await askCheck(ver.mind.id);
+        const workbook = (await core.listDocuments()).find(
+          (doc) => doc.name === name.replace(/\.xlsx$/, ""),
+        );
+        if (!workbook) throw new Error("Workbook missing.");
 
         // Bounded check_mind_yourself (#3941) pages a workbook across small results.
         let totalSentences = 0;
@@ -3242,9 +3246,14 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
           const marks = vi.spyOn(checkSentences, "markedSentences");
           try {
             const result = await call();
+            const fromWorkbook = (blocks: Y.XmlFragment) =>
+              blocks.doc !== null && verificationOf(blocks.doc)?.documentId === workbook.id;
             return {
               result,
-              reads: { sentences: sentences.mock.calls.length, marks: marks.mock.calls.length },
+              reads: {
+                sentences: sentences.mock.calls.filter(([blocks]) => fromWorkbook(blocks)).length,
+                marks: marks.mock.calls.filter(([blocks]) => fromWorkbook(blocks)).length,
+              },
             };
           } finally {
             sentences.mockRestore();
@@ -3293,6 +3302,7 @@ describe("a cell an agent corrects in a Note it wrote (#3466)", () => {
       const small = await runSizedWorkbook(18, "Small108.xlsx");
       const large = await runSizedWorkbook(72, "Large432.xlsx");
       for (const size of [small, large]) {
+        expect(size.firstTaskReads?.sentences).toBeGreaterThan(0);
         expect(size.firstTaskReads?.sentences).toBeLessThanOrEqual(2);
         expect(size.firstTaskReads?.marks).toBeLessThanOrEqual(3);
         expect(size.firstReportReads?.sentences).toBeLessThanOrEqual(4);
