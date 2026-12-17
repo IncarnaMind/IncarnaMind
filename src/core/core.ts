@@ -7656,6 +7656,7 @@ export function createCore(adapters: CoreAdapters): Core {
               : mind,
           ),
       fileCheckTarget: checkTargets.mind,
+      checksAFile: (targetId) => checkTargets.documentOf(targetId) !== null,
       exampleNotes: () => examples.made().mindIds,
       exampleDocuments: (mindId) => examples.documentsOf(mindId),
       duplicatedFrom: (mindId) => minds.duplicatedFrom(mindId),
@@ -8144,7 +8145,16 @@ export function createCore(adapters: CoreAdapters): Core {
       throw error;
     }
   };
-  const hosted = createHostedReach({ agents, minds, checkTargets, documents, embedding, consent });
+  const { ownAi } = adapters;
+  const hosted = createHostedReach({
+    agents,
+    minds,
+    checkTargets,
+    documents,
+    embedding,
+    consent,
+    ownAi,
+  });
   const onHostedReachChange = (listener: () => void) => {
     const off = (
       [
@@ -8989,7 +8999,9 @@ export function createCore(adapters: CoreAdapters): Core {
     countScopeDocuments: async (scope) =>
       documents.searchableCount(scopeDocuments(parseSearchScope(scope)) ?? undefined),
     checkReach: async (mindId) =>
-      typeof mindId === "string" && (await noModelForChecks()) ? hosted.reachOf(mindId) : null,
+      typeof mindId === "string" && (await noModelForChecks())
+        ? await hosted.reachOf(mindId)
+        : null,
     stopConversationAnswer: async (input) => answers.stopInConversation(input),
     checkAnswerAgain: (input) => answers.checkAnswerAgain(input),
     estimateAnswerCheck: (input) => answers.estimateAnswerCheck(input),

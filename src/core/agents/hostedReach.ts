@@ -1,11 +1,16 @@
+import type { OwnAiRunner } from "../adapters";
 import type { AgentPairing, Mind } from "../api";
 import { type Agents, serviceOf } from "./index";
-import type { CheckTarget } from "./ownRunPrompts";
+import { type CheckTarget, ownAiClientOf } from "./ownRunPrompts";
 
 export interface HostedReachDeps {
   agents: Pick<Agents, "askable" | "reads">;
   minds: { list(): readonly Mind[] };
-  checkTargets: { mind(targetId: string): Mind | undefined };
+  checkTargets: {
+    mind(targetId: string): Mind | undefined;
+    documentOf(targetId: string): { id: string } | null;
+  };
+  ownAi?: Pick<OwnAiRunner, "installed">;
   documents: { searchableBySize(documentIds?: readonly string[]): readonly { id: string }[] };
   embedding: { localOnly(): boolean };
   consent: { allows(flowId: "hosted-agents", service: ReturnType<typeof serviceOf>): boolean };
@@ -19,10 +24,16 @@ export function createHostedReach(deps: HostedReachDeps) {
     (deps.minds.list().find((each) => each.id === mindId) ?? deps.checkTargets.mind(mindId))
       ?.folderId;
 
-  // A Check the User presses sends a Note, file or Canvas in no Folder to a program that may run
-  // though it may not ask there (#4292, ADR-0013): access admits it to that pressed Check's grant
-  // alone, and a Folder it wasn't given or a walled one stays out.
-  const checkable = (mindId: string) => askable(folderOf(mindId) === null ? null : mindId);
+  // A Check the User presses sends a Note or Canvas in no Folder to a program that may run though
+  // it may not ask there (#4292, ADR-0013): access admits it to that pressed Check's grant alone,
+  // and a Folder it wasn't given or a walled one stays out. The programs that may read it come
+  // first. A file stays out: its check would send a Document the program was never given.
+  const checkable = (mindId: string) => {
+    const reading = askable(mindId);
+    if (folderOf(mindId) !== null || deps.checkTargets.documentOf(mindId)) return reading;
+    const first = new Set(reading.map((each) => each.id));
+    return [...reading, ...askable(null).filter((each) => !first.has(each.id))];
+  };
 
   // A Check a program in the Note's conversation starts itself keeps to the Note's own reach.
   const pressed = (target: CheckTarget) => target.kind === "note" && target.pressed === true;
@@ -58,15 +69,18 @@ export function createHostedReach(deps: HostedReachDeps) {
     checkReach,
 
     /**
-     * The program a Check of `mindId` would run on and how many Documents it may search, when that
-     * is fewer than every Document; null otherwise.
+     * The program a Check of `mindId` would run on, the first that can run one here, and how many
+     * Documents it may search, when that is fewer than every Document; null otherwise.
      */
-    reachOf(mindId: string): { agent: string; documents: number } | null {
-      const pairing = checkable(mindId)[0];
-      if (!pairing) return null;
-      const every = deps.documents.searchableBySize(undefined).length;
-      const documents = checkReach(pairing.id, mindId).size;
-      return documents < every ? { agent: pairing.name, documents } : null;
+    async reachOf(mindId: string): Promise<{ agent: string; documents: number } | null> {
+      for (const pairing of checkable(mindId)) {
+        const client = ownAiClientOf(pairing);
+        if (!client || !(await deps.ownAi?.installed(client))) continue;
+        const every = deps.documents.searchableBySize(undefined).length;
+        const documents = checkReach(pairing.id, mindId).size;
+        return documents < every ? { agent: pairing.name, documents } : null;
+      }
+      return null;
     },
   };
 }

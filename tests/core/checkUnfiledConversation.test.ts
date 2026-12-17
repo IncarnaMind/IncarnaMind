@@ -33,7 +33,7 @@ async function checkGiven(agent: Agent, mindId: string) {
   });
 }
 
-async function setup(start: Start) {
+async function setup(start: Start, missing: readonly string[] = []) {
   const dataDir = await createTempDataFolder();
   const sources = await createSourceFolder();
   const checkedOn: string[] = [];
@@ -42,7 +42,7 @@ async function setup(start: Start) {
   let inTurn = false;
   const adapter: OwnAiRunner = {
     choosesModes: (client) => client === "claude-code",
-    installed: async () => true,
+    installed: async (client) => !missing.includes(client),
     preflightFresh: async () => true,
     status: async (client) =>
       inTurn && client === "claude-code" ? { kind: "settings-invalid" } : { kind: "ready" },
@@ -106,7 +106,7 @@ async function setup(start: Start) {
   const client = await connectToMind(core, mind.id);
   writeMind(client, [note(CLAIM)]);
   await client.settled();
-  return { core, claude, codex, mindId: mind.id, checkedOn, ended, turns };
+  return { core, claude, codex, harbor, sources, mindId: mind.id, checkedOn, ended, turns };
 }
 
 describe("who a Check of a Note in no Folder may go to, by how it starts (#4292)", () => {
@@ -115,6 +115,35 @@ describe("who a Check of a Note in no Folder may go to, by how it starts (#4292)
     expect((await env.core.checkWithOwnAi(env.mindId, env.codex.id)).kind).toBe("started");
     await expect.poll(() => env.ended.some((end) => end.mindId === env.mindId)).toBe(true);
     expect(env.checkedOn).toEqual(["codex"]);
+  });
+
+  it("a press goes first to a program that may read the Note, though another was set up after it", async () => {
+    const env = await setup("press");
+    expect(await env.core.checkReach(env.mindId)).toBeNull();
+    expect((await env.core.checkWithOwnAi(env.mindId)).kind).toBe("started");
+    await expect.poll(() => env.ended.some((end) => end.mindId === env.mindId)).toBe(true);
+    expect(env.checkedOn).toEqual(["claude-code"]);
+  });
+
+  it("the card names the program a press runs on, not one that can't run a Check", async () => {
+    const env = await setup("press", ["codex"]);
+    await addAndProcess(env.core, [
+      await writeSourceFile(env.sources, "Desert.md", "# Desert\n\nThe tower flashes red.\n"),
+    ]);
+    await env.core.updateAgent(env.claude.id, { folderIds: [env.harbor.id] });
+    await env.core.connectAgent({
+      name: "Desktop AI",
+      client: "other",
+      folderIds: [env.harbor.id],
+      propose: false,
+    });
+    expect(await env.core.checkReach(env.mindId)).toEqual({
+      agent: env.claude.name,
+      documents: 1,
+    });
+    expect((await env.core.checkWithOwnAi(env.mindId)).kind).toBe("started");
+    await expect.poll(() => env.ended.some((end) => end.mindId === env.mindId)).toBe(true);
+    expect(env.checkedOn).toEqual(["claude-code"]);
   });
 
   it.each(["conversation", "conversation after writing"] as const)(

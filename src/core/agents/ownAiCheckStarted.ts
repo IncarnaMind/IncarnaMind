@@ -60,15 +60,17 @@ export interface OwnAiCheckStarted {
 /** The refusal for a Check with nothing to search, naming the Folder found empty when there is one. */
 export const emptyScopeRefusal = (
   pairing: AgentPairing,
-  empty: Extract<CheckSentencesResult, { kind: "no-documents" }>,
+  empty: Extract<CheckSentencesResult, { kind: "no-documents" }> | { kind: "beyond-reach" },
 ): OwnAiCheckStart =>
-  empty.unsearchable === "reading"
-    ? { kind: "problem", pairing, problem: "reading" }
-    : {
-        kind: "problem",
-        pairing,
-        problem: "no-documents",
-        ...(empty.folderId !== null && { folderId: empty.folderId }),
-        ...(empty.unsearchable === "unreadable" && { unsearchable: "unreadable" }),
-        ...(empty.chosen && { chosen: empty.chosen }),
-      };
+  empty.kind === "beyond-reach"
+    ? { kind: "problem", pairing, problem: "beyond-reach" }
+    : empty.unsearchable === "reading"
+      ? { kind: "problem", pairing, problem: "reading" }
+      : {
+          kind: "problem",
+          pairing,
+          problem: "no-documents",
+          ...(empty.folderId !== null && { folderId: empty.folderId }),
+          ...(empty.unsearchable === "unreadable" && { unsearchable: "unreadable" }),
+          ...(empty.chosen && { chosen: empty.chosen }),
+        };

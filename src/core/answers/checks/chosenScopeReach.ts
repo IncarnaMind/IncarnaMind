@@ -182,9 +182,17 @@ export function admitReachDocuments<
 
 type EmptyCheck = { scope: EvidenceScope; marked: ClaimCheckScope };
 
+/** A Note's chosen Search scope reaches past what the AI may read. */
+export type BeyondReach = { kind: "beyond-reach" };
+
+/** Why a Check is refused before it starts: nothing to search, or a scope past reach. */
+export type ScopeRefusal = NoDocuments | BeyondReach;
+
 /**
  * Why a run with `reach` would search no Document of this check, as `admitReachDocuments` refuses
  * it, told before any request is spent (#4292); null when it would search one, or refuse otherwise.
+ * A Note in no Folder is refused here for a chosen scope beyond reach too, since the run it would
+ * start could mark nothing.
  */
 export function emptyInReach(
   found: { empty: NoDocuments | null; check: EmptyCheck; folderId: string | null },
@@ -192,11 +200,16 @@ export function emptyInReach(
   searched: Searched,
   allDocuments: boolean,
   documents: { unsearchable(documentIds: readonly string[]): { reading: number } },
-): NoDocuments | null {
+): ScopeRefusal | null {
   const { empty, check, folderId } = found;
   if (empty || reach === undefined) return empty;
   const admitted = admitReachDocuments(check, reach, searched, allDocuments);
-  if (admitted.ok || admitted.reason !== "no-documents") return null;
+  if (admitted.ok) return null;
+  if (admitted.reason === "beyond-reach") {
+    // `reach` holds only searchable Documents, so a chosen one not read yet doesn't count here.
+    const past = searched(check.scope.documentIds).some((id) => !reach.has(id));
+    return folderId === null && check.marked.chosen && past ? { kind: "beyond-reach" } : null;
+  }
   const wanted = check.scope.documentIds;
   const inReach = [...reach].filter((id) => wanted === null || wanted.includes(id));
   const none: NoDocuments = { kind: "no-documents", folderId };

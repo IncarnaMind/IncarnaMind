@@ -1,6 +1,6 @@
 import type { Logger } from "../adapters";
+import type { ScopeRefusal } from "../answers/checks/chosenScopeReach";
 import { type CheckShare, releaseUnlanded } from "../answers/checks/judgedOutside";
-import type { NoDocuments } from "../answers/checks/verify";
 import type {
   AgentPairing,
   MindCheckEarly,
@@ -182,7 +182,7 @@ export function ownCheckCoreFeedback(
     on(name: "mind.update", listener: (ev: { mindId: string }) => void): () => void;
   },
   checks: {
-    emptyScope(mindId: string, allDocuments: boolean, reach?: Set<string>): NoDocuments | null;
+    emptyScope(mindId: string, allDocuments: boolean, reach?: Set<string>): ScopeRefusal | null;
     toJudgeOutside(mindId: string): number;
     progressOutside(
       mindId: string,

@@ -4,8 +4,14 @@
  * sentences; a Note in a Folder the AI wasn't given, or in a walled Folder, stays refused.
  */
 import { describe, expect, it } from "vitest";
+import * as Y from "yjs";
 import type { OwnAiRunner } from "../../src/core/adapters";
-import { NOT_IN_A_FOLDER_ID, type OwnAiCheckEnd, type SearchScope } from "../../src/core/api";
+import {
+  MIND_CONTENT_FIELD,
+  NOT_IN_A_FOLDER_ID,
+  type OwnAiCheckEnd,
+  type SearchScope,
+} from "../../src/core/api";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { checkedScope } from "../../src/shared/claimChecks";
 import { setMindScope } from "../../src/shared/mindScope";
@@ -137,7 +143,9 @@ async function setup() {
   };
   return {
     core,
+    sources,
     pairing,
+    ended,
     harbor,
     desert,
     empty,
@@ -173,6 +181,70 @@ describe("a Check pressed on a Note in no Folder (#4292)", () => {
       expect(told).toContain("read_mind: refused");
       expect(told).not.toContain(env.docC.id);
       expect(told).not.toContain("tower flashes red");
+    } finally {
+      await env.core.close();
+    }
+  });
+
+  it("lands a second press with nothing new to check", async () => {
+    const env = await setup();
+    try {
+      await env.core.updateAgent(env.pairing.id, { folderIds: [env.harbor.id] });
+      const mindId = await env.noteIn(null, "Unfiled plan");
+      expect((await env.press(mindId)).end).toMatchObject({ outcome: "landed", problem: null });
+      const first = env.ended.length;
+      expect((await env.core.checkWithOwnAi(mindId)).kind).toBe("started");
+      await expect.poll(() => env.ended.length > first, { timeout: 15_000 }).toBe(true);
+      expect(env.ended.at(-1)).toMatchObject({ mindId, outcome: "landed", problem: null });
+    } finally {
+      await env.core.close();
+    }
+  });
+
+  it("refuses, as main does, a file in no Folder and a sentence of it, sending none of its text", async () => {
+    const env = await setup();
+    try {
+      const words = "The unfiled survey counts nine hundred gulls on the breakwater.";
+      const [file] = await addAndProcess(env.core, [
+        await writeSourceFile(env.sources, "Gull survey.md", `# Gull survey\n\n${words}\n`),
+      ]);
+      if (!file) throw new Error("Not added.");
+      await env.core.updateAgent(env.pairing.id, { folderIds: [env.harbor.id] });
+      const pressed = await env.core.checkItem({ item: { kind: "file", documentId: file.id } });
+      expect(pressed.kind).toBe("ask");
+      expect(env.prompts).toEqual([]);
+
+      // Checked once while the AI was given everything, its card's sentence stays out after.
+      await env.core.updateAgent(env.pairing.id, { folderIds: ["all"] });
+      const first = await env.core.checkItem({ item: { kind: "file", documentId: file.id } });
+      if (first.kind !== "own-ai") throw new Error(`Checked by ${first.kind}.`);
+      await expect.poll(() => env.ended.some((end) => end.mindId === first.targetId)).toBe(true);
+      await env.core.updateAgent(env.pairing.id, { folderIds: [env.harbor.id] });
+      const kept = await env.core.readCheckDoc({
+        kind: "file",
+        documentId: file.id,
+        contentHash: file.contentHash,
+      });
+      const doc = new Y.Doc();
+      if (kept) Y.applyUpdate(doc, kept.state);
+      const line = doc
+        .getXmlFragment(MIND_CONTENT_FIELD)
+        .toArray()
+        .find((each) => each instanceof Y.XmlElement && each.toString().includes("gulls"));
+      const blockId = line instanceof Y.XmlElement ? String(line.getAttribute("id")) : "";
+      expect(blockId).not.toBe("");
+      const told = env.prompts.length;
+      const seen = env.seen.length;
+      const one = await env.core.checkSentences({
+        requestId: "req-unfiled-file",
+        mindId: first.targetId,
+        from: { blockId, offset: 0 },
+        to: { blockId, offset: words.length },
+        action: "check-against-documents",
+      });
+      expect(one).not.toMatchObject({ kind: "checked" });
+      expect(env.prompts.slice(told)).toEqual([]);
+      expect(env.seen.slice(seen).join("\n")).not.toContain("gulls");
     } finally {
       await env.core.close();
     }
@@ -228,6 +300,21 @@ describe("a Check pressed on a Note in no Folder (#4292)", () => {
       const { start, end } = await env.press(mindId);
       expect(start.kind === "problem" ? start.problem : end?.problem).toBe("no-documents");
       expect(env.seen.join("\n")).not.toContain(CLAIM);
+    } finally {
+      await env.core.close();
+    }
+  });
+
+  it("refuses at the press a Search scope the AI reaches only in part, as in a Folder", async () => {
+    const env = await setup();
+    try {
+      await env.core.updateAgent(env.pairing.id, { folderIds: [env.harbor.id] });
+      const scope = { folderIds: [env.harbor.id, env.desert.id], tagIds: [], documentIds: [] };
+      const mindId = await env.noteIn(null, "Unfiled plan", scope);
+      const { start } = await env.press(mindId);
+      expect(start).toMatchObject({ kind: "problem", problem: "beyond-reach" });
+      expect(env.prompts).toEqual([]);
+      expect(await env.marks()).toEqual([]);
     } finally {
       await env.core.close();
     }
