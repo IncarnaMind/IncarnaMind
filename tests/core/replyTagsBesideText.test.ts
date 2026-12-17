@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { stripRawHandlesFromReply } from "../../src/core/agents/conversationFilesPrompt";
+import { rewriteInlineQuoteTags } from "../../src/core/agents/inlineCitations";
 import { markdownToBlocks } from "../../src/core/answers/markdown";
 
 const shapes = (reply: string): string[] => {
@@ -70,6 +71,26 @@ describe("tags next to other text in the reply on the files path (#4392)", () =>
     },
     { reply: "[:12.3ab]     text", expected: "text", blocks: ["paragraph"] },
     { reply: "[cite:abcd1234] ---", expected: "\\---", blocks: ["paragraph"] },
+    {
+      reply: "The law:\n\n[:12.3ab] $$\nE = mc^2\n$$\nSo mass is energy.",
+      expected: "The law:\n\n$$\nE = mc^2\n$$\nSo mass is energy.",
+      blocks: ["paragraph", "blockMath", "paragraph"],
+    },
+    {
+      reply: "[:12.3ab] $$E = mc^2$$",
+      expected: "$$E = mc^2$$",
+      blocks: ["blockMath"],
+    },
+    {
+      reply: "> [:12.3ab] ```js\n> const a = 1;\n> ```\n\nAfter words here.",
+      expected: "> ```js\n> const a = 1;\n> ```\n\nAfter words here.",
+      blocks: ["blockquote", "codeBlock", "paragraph"],
+    },
+    {
+      reply: "[:12.3ab] ```js\nconst a = 1;\n```\nAfter words here.",
+      expected: "```js\nconst a = 1;\n```\nAfter words here.",
+      blocks: ["codeBlock", "paragraph"],
+    },
   ];
 
   it.each(lineStarts)(
@@ -80,4 +101,16 @@ describe("tags next to other text in the reply on the files path (#4392)", () =>
       expect(shapes(out)).toEqual(blocks);
     },
   );
+});
+
+describe("tags at a line's start in a Note write or a deck change (#4392)", () => {
+  // Slide text and a rewritten paragraph keep the written line, so an escape would show.
+  it.each([
+    ["[:1.1fc] > 17 boats in winter", "> 17 boats in winter"],
+    ["[:1.1fc] # of boats", "# of boats"],
+    ["[:1.1fc] - 17 boats", "- 17 boats"],
+    ["[:1.1fc] $$ x", "$$ x"],
+  ])("adds no backslash: %s", (written, expected) => {
+    expect(rewriteInlineQuoteTags([written], () => null)).toEqual([expected]);
+  });
 });

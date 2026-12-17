@@ -7,40 +7,19 @@
  */
 
 import { markdownBlockRanges, type TextRange } from "../answers/markdown";
-import { startsBlock } from "../answers/markdownLines";
+import { FENCE_LINE } from "../answers/markdownLines";
 import { isIncompleteEscapedTagPrefix } from "./escapedTagPrefix";
 import type { SentenceRef } from "./inlineCitations";
+import { CONTAINER_ONLY, keepLineAsText, restOfLine } from "./tagLineStart";
 
 const MAX_SHORT_TAG_LENGTH = 600;
 const STREAMING_SHORT_PREFIX = /^[ \t]*\d[ \t\d.,，、;；:a-zA-Z_-]*$/;
 const CLOSING_PUNCT = /[.,;:!?)\]。，、；：！？）》】」』]/;
 
-const restOfLine = (source: string, from: number): string => {
-  const nl = source.indexOf("\n", from);
-  const raw = nl === -1 ? source.slice(from) : source.slice(from, nl);
-  return raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-};
-
-/** Only list markers, quote markers and spaces: where a line's own text starts. */
-const CONTAINER_ONLY = /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*$/;
-
-/**
- * Where a removed tag started a line's text, skips the spaces after it and escapes a marker there,
- * so the rest of the line stays text rather than becoming code, a list item, a quote or a heading
- * (#4392).
- */
-function keepLineAsText(source: string, from: number): { escape: string; next: number } {
-  let next = from;
-  while (next < source.length && (source[next] === " " || source[next] === "\t")) next++;
-  const line = restOfLine(source, next);
-  if (!startsBlock(line)) return { escape: "", next };
-  const number = /^\d{1,9}(?=[.)])/.exec(line)?.[0];
-  return number ? { escape: `${number}\\`, next: next + number.length } : { escape: "\\", next };
-}
-
 /**
  * Removes spacing left behind when a matched tag is stripped, keeping two-space hard line breaks
- * and escaping a following block marker so stripping a leading tag cannot start a new block.
+ * and escaping a following block marker so stripping a leading tag cannot start a new block
+ * (in a Note write or a deck change, only a fence opener).
  */
 export function stripRemovedTag(
   out: string,
@@ -54,7 +33,7 @@ export function stripRemovedTag(
     (source[after] === "\r" && source[after + 1] === "\n");
   const lineStartIdx = out.lastIndexOf("\n") + 1;
   const beforeLine = out.slice(lineStartIdx);
-  if (!atLineEnd && CONTAINER_ONLY.test(beforeLine) && (preserveSpacing || /\S/.test(beforeLine))) {
+  if (preserveSpacing && !atLineEnd && CONTAINER_ONLY.test(beforeLine)) {
     const kept = keepLineAsText(source, after);
     return { out: `${out}${kept.escape}`, next: kept.next };
   }
@@ -89,9 +68,8 @@ export function stripRemovedTag(
   }
   let next = after;
   if (nextOut.length === 0 || nextOut[nextOut.length - 1] === "\n") {
-    const kept = keepLineAsText(source, next);
-    nextOut += kept.escape;
-    next = kept.next;
+    while (next < source.length && (source[next] === " " || source[next] === "\t")) next++;
+    if (FENCE_LINE.test(restOfLine(source, next))) nextOut += "\\";
   }
   return { out: nextOut, next };
 }
