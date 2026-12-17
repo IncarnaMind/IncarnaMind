@@ -66,6 +66,7 @@ import { ConversationMenu } from "./ConversationMenu";
 import { useLineBackOnRedo } from "./lineBackOnRedo";
 import { type InputCarry, NoteAskInput } from "./NoteAskInput";
 import { NoteAskPill, unaskingModeOf } from "./NoteAskPill";
+import { NoteAskStarters } from "./NoteAskStarters";
 import { NoteColumn, NoteConversationBody } from "./NoteColumn";
 import { drawnNoteAskBox, noteScrollerOf } from "./noteAskBox";
 import {
@@ -305,8 +306,8 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
     });
   }, [edited, mindId, setWhole]);
 
-  const send = async (now = false) => {
-    const typed = words.trim();
+  const send = async (now = false, given?: string) => {
+    const typed = (given ?? words).trim();
     const selected = whole || going ? null : selectedForRequest(editor.state);
     if (typed === "" || isNoteAskOverLimit(typed, selected?.quote)) return;
     const wasOpen = useNoteColumns.getState().open;
@@ -356,6 +357,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
     }
   };
 
+  const sendGiven = (given: string) => void send(false, given);
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (
       event.currentTarget.value === "" &&
@@ -686,6 +688,7 @@ function NoteAskBox({ mindId, editor, doc }: { mindId: string; editor: Editor; d
       className="note-ask"
     >
       {input}
+      <NoteAskStarters mindId={mindId} editor={editor} scope={noteScope.scope} onAsk={sendGiven} />
     </div>
   );
 }

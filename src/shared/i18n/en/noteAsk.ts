@@ -282,6 +282,11 @@ export const messages = {
   "noteAsk.tryAgain": "Try again",
   "noteAsk.unreadFoot": "Based on {read} of {total} Documents",
   "noteAsk.wholeNote": "Ask about the whole note",
+  "noteAsk.starter.document.points": "What are its main points?",
+  "noteAsk.starter.document.summary": "Summarize this Document",
+  "noteAsk.starter.documents.disagree": "What do these Documents disagree on?",
+  "noteAsk.starter.documents.summary": "Summarize these Documents",
+  "noteAsk.starter.meeting": "Write notes from this meeting",
   "noteAsk.working": "{agent} is working…",
   // Conversation follows the User across Notes (#3731): target chip, History list, delete dialog.
   "noteAsk.workingIn": "Working in “{title}”",

@@ -3317,6 +3317,31 @@
   .note-ask {
     position: relative;
   }
+  /* Over the empty Note, so nothing moves when they go; on the edge where the input's words start. */
+  .note-ask-starters {
+    position: absolute;
+    inset-inline: 0;
+    bottom: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 0 0 8px 18px;
+  }
+  .note-ask-starter {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    border-radius: 4px;
+    font-family: var(--font-sans);
+    font-size: var(--text-ui);
+    line-height: var(--text-ui--line-height);
+    color: var(--color-ink-meta);
+    &:hover {
+      color: var(--color-ink);
+    }
+  }
   /*
    * An example's one line, just above its input, starting where the input's words start (#3791),
    * 8px above the input's border, as the AI's line stands inside it. With no input, the line saying

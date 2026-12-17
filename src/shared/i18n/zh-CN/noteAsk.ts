@@ -255,6 +255,11 @@ export const messages = {
   "noteAsk.tryAgain": "重试",
   "noteAsk.unreadFoot": "基于 {read}/{total} 个文档",
   "noteAsk.wholeNote": "改为针对整篇笔记",
+  "noteAsk.starter.document.points": "此文档的要点有哪些？",
+  "noteAsk.starter.document.summary": "总结此文档",
+  "noteAsk.starter.documents.disagree": "这些文档有哪些分歧？",
+  "noteAsk.starter.documents.summary": "总结这些文档",
+  "noteAsk.starter.meeting": "根据这次会议整理笔记",
   "noteAsk.working": "{agent} 正在处理…",
   // 对话跟着你走（#3731）：笔记标签、历史对话、彻底删除。
   "noteAsk.workingIn": "正在处理“{title}”",
