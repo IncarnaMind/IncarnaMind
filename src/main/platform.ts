@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { availableParallelism, homedir, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
-import { app, net, safeStorage, session, shell } from "electron";
+import { app, net, powerMonitor, safeStorage, session, shell } from "electron";
 import {
   type AnalysisRuntime,
   type AudioCapture,
@@ -1185,7 +1185,7 @@ export async function createElectronAdapters(
     log,
   );
   return {
-    requestTraces: createRequestTraceStore(dataDir, log),
+    requestTraces: createRequestTraceStore(dataDir, log, (wake) => powerMonitor.on("resume", wake)),
     ...(connectorDirectory !== undefined && { connectorDirectory }),
     ...(connectorRegistryUrl && { connectorRegistryUrl }),
     ...(chatGptStore && { chatGptStore }),

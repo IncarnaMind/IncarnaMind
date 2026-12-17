@@ -4719,6 +4719,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             }
           : undefined,
       );
+      trace?.close(signal.aborted ? "stopped" : "failed");
       handOn(next);
       return;
     }
