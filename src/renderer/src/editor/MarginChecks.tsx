@@ -60,12 +60,7 @@ import {
 import { resolveEarlySentence } from "./earlySentencePlace";
 import { figurePlace } from "./figurePlaces";
 import { isSelectionHeld } from "./heldSelection";
-import {
-  type LiveBoxRead,
-  type ResolvedHeightShift,
-  resolveHeightShift,
-  verifySingleDeltaShift,
-} from "./marginHeightShift";
+import type { LiveBoxRead } from "./marginHeightShift";
 import {
   endOfSentence,
   MARK_HEIGHT,
@@ -80,6 +75,11 @@ import {
   startOfSentence,
   type TouchedTarget,
 } from "./marginMarks";
+import {
+  countDisjointStepRanges,
+  selectShiftShortcut,
+  togglesHiddenSubtreeClass,
+} from "./marginShiftGuard";
 import { InReplyContext } from "./mindContext";
 import { OpinionCard } from "./OpinionCard";
 import {
@@ -517,8 +517,8 @@ export function MarginChecks({
     let domRect: DOMRect | null = null;
     /** Size of `editor.view.dom` when `measure` last ran, so height-only resizes compute `deltaY` (#1741). */
     let lastMeasuredDomRect: DOMRect | null = null;
-    let heightChanged = false;
-    let structuralChange = false;
+    let structuralTransactions = 0;
+    let structuralMutation = false;
     /** Cached `--check-gap` from `.margin-checks`, reset on mount/resize to avoid per-measure `getComputedStyle` (#3943). */
     let cachedGap: number | null = null;
 
@@ -549,10 +549,10 @@ export function MarginChecks({
       const prevMeasuredDom = lastMeasuredDomRect;
       const nextDomRect = editor.view.dom.getBoundingClientRect();
       domRect = nextDomRect;
-      const hadHeightChange = heightChanged;
-      const hadStructural = structuralChange;
-      heightChanged = false;
-      structuralChange = false;
+      const hadStructuralTx = structuralTransactions;
+      const hadStructural = hadStructuralTx > 0 || structuralMutation;
+      structuralTransactions = 0;
+      structuralMutation = false;
       if (prevMeasuredDom !== null && !samePx(nextDomRect.width, prevMeasuredDom.width)) {
         all = true;
       }
@@ -705,8 +705,7 @@ export function MarginChecks({
       // none when they hold no check, and held none before, which the change may have taken.
       // Every other mark stays where it was measured (#3943).
       const hasEarly = (useEarlyChecks.getState().byMind[mind.id]?.sentences.length ?? 0) > 0;
-      const domHeightKept =
-        !hadHeightChange || (domDeltaY !== null && samePx(domDeltaY, 0) && !hadStructural);
+      const domHeightKept = (domDeltaY === null || samePx(domDeltaY, 0)) && !hadStructural;
       const inPlace =
         !all &&
         folded === measuredFolded &&
@@ -773,56 +772,17 @@ export function MarginChecks({
           )
         : null;
 
-      // When a single block (or table) grew/shrank vertically with unchanged width, check if all
-      // marks strictly below it shifted rigidly by `deltaY` using two anchor measurements (#3943).
-      let deltaShift: { from: number; to: number; deltaY: number } | null = null;
-      const single = changed.length === 1 ? changed[0] : undefined;
-      const singleDeltaY =
-        single && single.width !== null && single.height !== null
-          ? single.prevHeight !== null &&
-            single.prevWidth !== null &&
-            samePx(single.width, single.prevWidth)
-            ? single.height - single.prevHeight
-            : single.prevHeight === null && domDeltaY !== null && !samePx(domDeltaY, 0)
-              ? domDeltaY
-              : null
-          : null;
-      if (
-        canShift &&
-        priorByKey &&
-        single &&
-        single.to !== null &&
-        singleDeltaY !== null &&
-        verifySingleDeltaShift(
-          shiftClaims,
-          single.to,
-          singleDeltaY,
-          priorByKey,
-          (entry, before) => readLiveBox(entry.claim, before.spanEl),
-          samePx,
-        )
-      ) {
-        deltaShift = { from: single.from, to: single.to, deltaY: singleDeltaY };
-      }
-
-      // Height-only change with nothing touched (ResizeObserver) or a block added/removed with
-      // unchanged width: binary-search the split in O(log N) reads instead of wiping `boxes` (#1741).
-      const heightShift: ResolvedHeightShift | null =
-        canShift &&
-        priorByKey &&
-        deltaShift === null &&
-        domDeltaY !== null &&
-        !samePx(domDeltaY, 0) &&
-        last.size > 0
-          ? resolveHeightShift(
-              shiftClaims,
-              changed,
-              priorByKey,
-              domDeltaY,
-              (entry, before) => readLiveBox(entry.claim, before.spanEl),
-              samePx,
-            )
-          : null;
+      const { deltaShift, heightShift } = selectShiftShortcut({
+        doc: editor.state.doc,
+        canShift,
+        claims: shiftClaims,
+        changed,
+        priorByKey,
+        domDeltaY,
+        hadStructuralTx,
+        readLive: (entry, before) => readLiveBox(entry.claim, before.spanEl),
+        samePx,
+      });
 
       all = false;
       measuredFolded = folded;
@@ -1133,18 +1093,16 @@ export function MarginChecks({
       }
       const changed = textBlocksChanged(transaction.before, transaction.doc);
       const targets = changed?.map(targetAt) ?? [null];
+      for (const target of targets) if (target) recordTarget(target);
       if (targets.some((target) => target === null)) {
         if (!all && !foldedNow.current && last.size > 0) {
-          touched.clear();
-          heightChanged = true;
-          structuralChange = true;
+          structuralTransactions += Math.max(1, countDisjointStepRanges(transaction));
           schedule();
         } else {
           request();
         }
         return;
       }
-      for (const target of targets) if (target) recordTarget(target);
       schedule();
     };
     editor.on("transaction", onTransaction);
@@ -1161,10 +1119,7 @@ export function MarginChecks({
       }
       if (!samePx(next.height, domRect.height)) {
         domRect = next;
-        if (touched.size === 0) {
-          heightChanged = true;
-          schedule();
-        }
+        if (touched.size === 0) schedule();
       }
     });
     resizes.observe(editor.view.dom);
@@ -1223,19 +1178,21 @@ export function MarginChecks({
       const seenTargets = new Set<Node>();
       for (const record of records) {
         if (!mayMoveMarks(record) || nonLayoutRootClassChange(record)) continue;
+        if (togglesHiddenSubtreeClass(record)) {
+          request();
+          return;
+        }
         if (seenTargets.has(record.target)) continue;
         seenTargets.add(record.target);
         if (isTouchedDescendant(record.target)) continue;
         const target = targetOf(record.target);
         if (!target) {
           if (!all && !foldedNow.current && last.size > 0) {
-            touched.clear();
-            heightChanged = true;
-            structuralChange = true;
+            structuralMutation = true;
             schedule();
-          } else {
-            request();
+            continue;
           }
+          request();
           return;
         }
         recordTarget(target);
