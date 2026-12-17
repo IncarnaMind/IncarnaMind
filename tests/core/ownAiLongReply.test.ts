@@ -3,8 +3,11 @@
  * English or Simplified Chinese — including Citations beyond 4,000 and 12,000 characters — reaches
  * the UI intact, converts to Blocks cleanly, and survives a full core reload from storage.
  */
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { OwnAiRunner } from "../../src/core/adapters";
+import { CONVERSATION_INDEX_REL } from "../../src/core/agents/conversationFilesFormat";
 import type { NoteTurnEvent } from "../../src/core/api";
 import { replyBlocks } from "../../src/shared/replyBlocks";
 import {
@@ -14,6 +17,7 @@ import {
   startAgentsCore,
 } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
+import { filesFolderOf, ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
@@ -68,153 +72,170 @@ describe("long Note conversation replies survive end-to-end and across reload", 
     await buildAgentShim();
   }, 60_000);
 
-  it("preserves a 12,000+ character English reply and a 12,000+ character Chinese reply with Citations through reload", async () => {
-    let nextKind: "en" | "zh" = "en";
-    let enEnding = "";
-    let zhEnding = "";
-    let enExpectedMinLen = 0;
-    let zhExpectedMinLen = 0;
+  it.each([false, true])(
+    "preserves a 12,000+ character English reply and a 12,000+ character Chinese reply through reload (conversation files %s)",
+    async (files) => {
+      let nextKind: "en" | "zh" = "en";
+      let enEnding = "";
+      let zhEnding = "";
+      let enExpectedMinLen = 0;
+      let zhExpectedMinLen = 0;
 
-    const ownAi: OwnAiRunner = {
-      installed: async () => true,
-      status: async () => ({ kind: "ready" }),
-      choosesModes: () => true,
-      async purge() {
-        return true;
-      },
-      async run(request) {
-        request.started?.();
-        const agent = await connectLegacyAgent(request.server);
-        const query = nextKind === "en" ? "Harborview temperature" : "青湾保税冷库";
-        const found = await agent.callTool({
-          name: "search",
-          arguments: { query, cited: true },
-        });
-        const [firstHandle, lastHandle] = extractSearchHandles(found);
-        const built =
-          nextKind === "en"
-            ? buildEnglishReply(firstHandle, lastHandle)
-            : buildChineseReply(firstHandle, lastHandle);
-        if (nextKind === "en") {
-          enEnding = built.ending.replace(lastHandle, "").trim();
-          enExpectedMinLen = built.reply.length;
-        } else {
-          zhEnding = built.ending.replace(lastHandle, "").trim();
-          zhExpectedMinLen = built.reply.length;
-        }
-        request.progress?.({ kind: "said", text: built.reply });
-        return { kind: "finished", reply: built.reply };
-      },
-    };
+      const ownAi: OwnAiRunner = {
+        installed: async () => true,
+        status: async () => ({ kind: "ready" }),
+        choosesModes: () => true,
+        async purge() {
+          return true;
+        },
+        async run(request) {
+          request.started?.();
+          let firstHandle = "";
+          let lastHandle = "";
+          if (files) {
+            const folder = filesFolderOf(request);
+            if (!folder) throw new Error("Expected conversation files folder");
+            const index = await readFile(join(folder, CONVERSATION_INDEX_REL), "utf8");
+            expect(index).toContain(nextKind === "en" ? "Harborview transcript" : "青湾冷库访谈");
+          } else {
+            const agent = await connectLegacyAgent(request.server);
+            const query = nextKind === "en" ? "Harborview temperature" : "青湾保税冷库";
+            const found = await agent.callTool({
+              name: "search",
+              arguments: { query, cited: true },
+            });
+            [firstHandle, lastHandle] = extractSearchHandles(found);
+          }
+          const built =
+            nextKind === "en"
+              ? buildEnglishReply(firstHandle, lastHandle)
+              : buildChineseReply(firstHandle, lastHandle);
+          if (nextKind === "en") {
+            enEnding = (lastHandle ? built.ending.replace(lastHandle, "") : built.ending).trim();
+            enExpectedMinLen = built.reply.length;
+          } else {
+            zhEnding = (lastHandle ? built.ending.replace(lastHandle, "") : built.ending).trim();
+            zhExpectedMinLen = built.reply.length;
+          }
+          request.progress?.({ kind: "said", text: built.reply });
+          return { kind: "finished", reply: built.reply };
+        },
+      };
 
-    const { core, dataDir } = await startAgentsCore(
-      checkingModel({}, []),
-      { ownAi },
-      { modelSetUp: false },
-    );
+      const { core, dataDir } = await startAgentsCore(
+        checkingModel({}, []),
+        await ownAiWithFiles(ownAi, files),
+        { modelSetUp: false },
+      );
 
-    const sources = await createSourceFolder();
-    const [enDoc, zhDoc] = await addAndProcess(core, [
-      await writeSourceFile(
-        sources,
-        "Harborview transcript.md",
-        "# Harborview\n\nHarborview depot recorded 19 cold-room temperature excursions in 2025. Peak summer demand surcharges raised electricity bills by 21.4% year over year.\n",
-      ),
-      await writeSourceFile(
-        sources,
-        "青湾冷库访谈.md",
-        "# 青湾保税冷库\n\n青湾保税冷库累计发生27次温控偏差，压缩机停机214小时。夏季高峰电价使全年电费同比上升28.7%至964万元。\n",
-      ),
-    ]);
-    if (!enDoc || !zhDoc) throw new Error("Documents were not added.");
+      const sources = await createSourceFolder();
+      const [enDoc, zhDoc] = await addAndProcess(core, [
+        await writeSourceFile(
+          sources,
+          "Harborview transcript.md",
+          "# Harborview\n\nHarborview depot recorded 19 cold-room temperature excursions in 2025. Peak summer demand surcharges raised electricity bills by 21.4% year over year.\n",
+        ),
+        await writeSourceFile(
+          sources,
+          "青湾冷库访谈.md",
+          "# 青湾保税冷库\n\n青湾保税冷库累计发生27次温控偏差，压缩机停机214小时。夏季高峰电价使全年电费同比上升28.7%至964万元。\n",
+        ),
+      ]);
+      if (!enDoc || !zhDoc) throw new Error("Documents were not added.");
 
-    const folder = await core.createLibraryGroup({ name: "Field Study", description: "" });
-    await core.assignDocumentGroup(enDoc.id, folder.id);
-    await core.assignDocumentGroup(zhDoc.id, folder.id);
-    await core.setAgentsEnabled(true);
-    await core.connectAgent({
-      name: "Claude Code",
-      client: "claude-code",
-      folderIds: [folder.id],
-      propose: true,
-    });
+      const folder = await core.createLibraryGroup({ name: "Field Study", description: "" });
+      await core.assignDocumentGroup(enDoc.id, folder.id);
+      await core.assignDocumentGroup(zhDoc.id, folder.id);
+      await core.setAgentsEnabled(true);
+      await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [folder.id],
+        propose: true,
+      });
 
-    const mind = await core.createMind({ title: "Long reply test", folderId: folder.id });
-    const client = await connectToMind(core, mind.id);
-    writeMind(client, [note("Draft notes.")]);
-    await client.settled();
+      const mind = await core.createMind({ title: "Long reply test", folderId: folder.id });
+      const client = await connectToMind(core, mind.id);
+      writeMind(client, [note("Draft notes.")]);
+      await client.settled();
 
-    const events: NoteTurnEvent[] = [];
-    core.on("agents.noteTurn", (event) => events.push(event));
+      const events: NoteTurnEvent[] = [];
+      core.on("agents.noteTurn", (event) => events.push(event));
 
-    // Turn 1: 12,000+ character English reply
-    nextKind = "en";
-    const firstAsk = await core.askInNote({
-      mindId: mind.id,
-      words: "Compare Harborview in detail.",
-    });
-    expect(firstAsk.kind).toBe("started");
-    if (firstAsk.kind !== "started") throw new Error("Expected started");
-    const conversationId = firstAsk.conversationId;
+      // Turn 1: 12,000+ character English reply
+      nextKind = "en";
+      const firstAsk = await core.askInNote({
+        mindId: mind.id,
+        words: "Compare Harborview in detail.",
+      });
+      expect(firstAsk.kind).toBe("started");
+      if (firstAsk.kind !== "started") throw new Error("Expected started");
+      const conversationId = firstAsk.conversationId;
 
-    await expect
-      .poll(() => events.find((e) => e.turnId === firstAsk.turnId && e.state === "landed"), {
-        timeout: 15_000,
-      })
-      .toBeDefined();
-    const enLanded = events.find((e) => e.turnId === firstAsk.turnId && e.state === "landed");
-    expect(enLanded?.reply.length).toBeGreaterThanOrEqual(enExpectedMinLen);
-    expect(enLanded?.reply).toContain(enEnding.slice(0, 40));
-    expect(enLanded?.citations.length).toBeGreaterThanOrEqual(2);
+      await expect
+        .poll(() => events.find((e) => e.turnId === firstAsk.turnId && e.state === "landed"), {
+          timeout: 15_000,
+        })
+        .toBeDefined();
+      const enLanded = events.find((e) => e.turnId === firstAsk.turnId && e.state === "landed");
+      expect(enLanded?.reply.length).toBeGreaterThanOrEqual(enExpectedMinLen);
+      expect(enLanded?.reply).toContain(enEnding.slice(0, 40));
+      if (files) expect(enLanded?.citations).toEqual([]);
+      else expect(enLanded?.citations.length).toBeGreaterThanOrEqual(2);
 
-    // Turn 2: 12,000+ character Simplified Chinese reply
-    nextKind = "zh";
-    const secondAsk = await core.askInNote({
-      mindId: mind.id,
-      words: "详细比较青湾冷库情况。",
-      conversationId,
-    });
-    expect(secondAsk.kind).toBe("started");
-    if (secondAsk.kind !== "started") throw new Error("Expected started");
+      // Turn 2: 12,000+ character Simplified Chinese reply
+      nextKind = "zh";
+      const secondAsk = await core.askInNote({
+        mindId: mind.id,
+        words: "详细比较青湾冷库情况。",
+        conversationId,
+      });
+      expect(secondAsk.kind).toBe("started");
+      if (secondAsk.kind !== "started") throw new Error("Expected started");
 
-    await expect
-      .poll(() => events.find((e) => e.turnId === secondAsk.turnId && e.state === "landed"), {
-        timeout: 15_000,
-      })
-      .toBeDefined();
-    const zhLanded = events.find((e) => e.turnId === secondAsk.turnId && e.state === "landed");
-    expect(zhLanded?.reply.length).toBeGreaterThanOrEqual(zhExpectedMinLen);
-    expect(zhLanded?.reply).toContain(zhEnding.slice(0, 16));
-    expect(zhLanded?.citations.length).toBeGreaterThanOrEqual(2);
+      await expect
+        .poll(() => events.find((e) => e.turnId === secondAsk.turnId && e.state === "landed"), {
+          timeout: 15_000,
+        })
+        .toBeDefined();
+      const zhLanded = events.find((e) => e.turnId === secondAsk.turnId && e.state === "landed");
+      expect(zhLanded?.reply.length).toBeGreaterThanOrEqual(zhExpectedMinLen);
+      expect(zhLanded?.reply).toContain(zhEnding.slice(0, 16));
+      if (files) expect(zhLanded?.citations).toEqual([]);
+      else expect(zhLanded?.citations.length).toBeGreaterThanOrEqual(2);
 
-    // Before reload: noteConversation returns both full replies and renders cleanly into Blocks
-    const beforeReload = await core.noteConversation(conversationId);
-    expect(beforeReload).toHaveLength(2);
-    expect(beforeReload[0]?.reply).toBe(enLanded?.reply);
-    expect(beforeReload[1]?.reply).toBe(zhLanded?.reply);
+      // Before reload: noteConversation returns both full replies and renders cleanly into Blocks
+      const beforeReload = await core.noteConversation(conversationId);
+      expect(beforeReload).toHaveLength(2);
+      expect(beforeReload[0]?.reply).toBe(enLanded?.reply);
+      expect(beforeReload[1]?.reply).toBe(zhLanded?.reply);
 
-    const enRendered = blockText(
-      replyBlocks(beforeReload[0]?.reply ?? "", beforeReload[0]?.citations ?? []),
-    );
-    expect(enRendered).toContain("Final closing conclusion after twelve thousand characters");
-    const zhRendered = blockText(
-      replyBlocks(beforeReload[1]?.reply ?? "", beforeReload[1]?.citations ?? []),
-    );
-    expect(zhRendered).toContain("超过一万二千字后的完整结尾结论依然原样保留");
+      const enRendered = blockText(
+        replyBlocks(beforeReload[0]?.reply ?? "", beforeReload[0]?.citations ?? []),
+      );
+      expect(enRendered).toContain("Final closing conclusion after twelve thousand characters");
+      const zhRendered = blockText(
+        replyBlocks(beforeReload[1]?.reply ?? "", beforeReload[1]?.citations ?? []),
+      );
+      expect(zhRendered).toContain("超过一万二千字后的完整结尾结论依然原样保留");
 
-    // Full reload: start a fresh core on the same data directory and read the conversation back
-    await core.close();
-    const reloaded = startCore(dataDir, {
-      createChatModel: scriptedModels(checkingModel({}, [])).createChatModel,
-      agents: await agentsAdapter(dataDir),
-      ownAi,
-    });
+      // Full reload: start a fresh core on the same data directory and read the conversation back
+      await core.close();
+      const reloaded = startCore(dataDir, {
+        createChatModel: scriptedModels(checkingModel({}, [])).createChatModel,
+        agents: await agentsAdapter(dataDir),
+        ...(await ownAiWithFiles(ownAi, files)),
+      });
 
-    const afterReload = await reloaded.noteConversation(conversationId);
-    expect(afterReload).toHaveLength(2);
-    expect(afterReload[0]?.reply).toBe(enLanded?.reply);
-    expect(afterReload[0]?.citations.length).toBeGreaterThanOrEqual(2);
-    expect(afterReload[1]?.reply).toBe(zhLanded?.reply);
-    expect(afterReload[1]?.citations.length).toBeGreaterThanOrEqual(2);
-  }, 60_000);
+      const afterReload = await reloaded.noteConversation(conversationId);
+      expect(afterReload).toHaveLength(2);
+      expect(afterReload[0]?.reply).toBe(enLanded?.reply);
+      if (files) expect(afterReload[0]?.citations).toEqual([]);
+      else expect(afterReload[0]?.citations.length).toBeGreaterThanOrEqual(2);
+      expect(afterReload[1]?.reply).toBe(zhLanded?.reply);
+      if (files) expect(afterReload[1]?.citations).toEqual([]);
+      else expect(afterReload[1]?.citations.length).toBeGreaterThanOrEqual(2);
+    },
+    60_000,
+  );
 });

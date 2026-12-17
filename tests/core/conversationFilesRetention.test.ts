@@ -1244,7 +1244,7 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
     expect(await readFile(stateFile, "utf8")).not.toContain("conv-retry");
   });
 
-  it("clears via readable in-folder manifest when state file returns EACCES, rethrows the state error, and never guesses without a record (C18)", async () => {
+  it("clears via readable in-folder manifest when state file returns EACCES, reports no failure when nothing is left, and never guesses without a record (C18)", async () => {
     if (process.platform === "win32" || isRoot()) return;
     const convsRoot = await createTempDataFolder();
     const stateDir = await createTempDataFolder();
@@ -1280,8 +1280,9 @@ describe("conversationFiles retention (B) & safety fixes (C8–C13) (#4392)", ()
         conversationsRoot: () => convsRoot,
         stateFile,
       });
-      // Readable in-folder manifest establishes ownership -> folder & manifest removed first, then state error reported!
-      await expect(store2.clear("conv-eacces")).rejects.toThrow();
+      // Readable in-folder manifest establishes ownership -> folder & manifest removed; nothing is
+      // left, so the state error is only logged, never told to the User as a failed clear (#4392).
+      await expect(store2.clear("conv-eacces")).resolves.toBeUndefined();
       expect(existsSync(join(convFolder, CONVERSATION_LIBRARY_DIR))).toBe(false);
       expect(existsSync(join(convFolder, MANIFEST_FILE))).toBe(false);
 

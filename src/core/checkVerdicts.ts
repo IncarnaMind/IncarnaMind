@@ -28,6 +28,8 @@ export interface CheckReportUsage {
   finished: boolean;
   /** True when the check ended part-way for a final reason such as a newer-version Note (#4392). */
   stopped?: boolean;
+  /** Why a check stopped part-way when it was not the User's Stop (#4392). */
+  stopReason?: "newer-version";
   unkept: number;
 }
 

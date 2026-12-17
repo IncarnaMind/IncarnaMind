@@ -15,18 +15,38 @@ import {
   namedNote,
   proposeNamed,
 } from "../../src/core/agents/proposals";
+import { withoutStaleCites } from "../../src/core/agents/updateCitationFiles";
 import { assertUpdateCitationScope } from "../../src/core/agents/updateCitationGuard";
-import { CITATION_NODE, MIND_CONTENT_FIELD } from "../../src/core/api";
+import {
+  CITATION_NODE,
+  GENERATED_MARK,
+  MIND_CONTENT_FIELD,
+  PROPOSAL_ATTRIBUTE,
+} from "../../src/core/api";
+import { setProposal } from "../../src/core/proposals/write";
+import { writeAccepted } from "../../src/renderer/src/editor/arrivedChanges";
+import { groupChangeCards } from "../../src/renderer/src/editor/changeCards";
 import {
   citationSentenceSpan,
   sentenceAround,
   sentenceForUpdate,
 } from "../../src/renderer/src/editor/citationSentence";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { proposalsIn } from "../../src/renderer/src/editor/proposalReview";
 import type { NodeJSON } from "../../src/shared/blockJson";
 import { updateCitationRequestWords } from "../../src/shared/fixRequest";
 import { translate } from "../../src/shared/i18n";
+import {
+  decideProposals,
+  followsOf,
+  outOfDateProposals,
+  pendingProposals,
+  readProposalAttribute,
+  recordedTarget,
+  resolveProposals,
+} from "../../src/shared/proposals";
 import { accessAnswering } from "../helpers/fakeAgentAccess";
+import { ORIGINAL, proposedTwoSpans, REWRITTEN, wordsOf } from "../helpers/staleCitationRewrite";
 
 const schema = getSchema(noteExtensions());
 
@@ -118,6 +138,7 @@ function runPropose(
   blocks: Y.XmlFragment,
   changes: readonly NamedChange[],
   target: UpdateCitationTarget,
+  cannotCite = false,
 ): { ok: true; waiting: number } | { ok: false; key: string } {
   const note = namedNote(blocks, { citation: () => null, waiting: "", busy: "" });
   let seq = 0;
@@ -135,6 +156,7 @@ function runPropose(
         notFound: "[not found]",
         newId: () => `id-${++seq}`,
         updateCitation: { kind: "update-citation", target },
+        cannotCite,
       }),
     );
     return { ok: true, waiting: written.waiting };
@@ -2204,4 +2226,333 @@ describe("#4292 Part B Update-the-sentence follow-ups", () => {
       for (const line of rendered) expect(line.trim().length).toBeGreaterThan(10);
     }
   });
+});
+
+describe("Update the sentence where the AI reads Documents as files (#4392)", () => {
+  const cited = (): JSONContent[] => [
+    {
+      type: "paragraph",
+      attrs: { id: "p1" },
+      content: [
+        { type: "text", text: "Governing law is England and Wales " },
+        citeNode("c-keep", "docB", OTHER_DOC_HASH, "England and Wales"),
+        { type: "text", text: ". Notice period is sixty days" },
+        citeNode("c-stale", "docA", V1, "Notice period is sixty days."),
+        { type: "text", text: "." },
+      ],
+    },
+  ];
+  const target: UpdateCitationTarget = {
+    blockId: "p1",
+    before: "Governing law is England and Wales . ",
+    sentence: "Notice period is sixty days.",
+    after: "",
+    documentId: "docA",
+    newContentHash: V2,
+    citationId: "c-stale",
+  };
+  const proposalOf = (blocks: Y.XmlFragment, id: string): unknown => {
+    const paragraph = blocks.get(0) as Y.XmlElement;
+    const node = paragraph
+      .toArray()
+      .find(
+        (child): child is Y.XmlElement =>
+          child instanceof Y.XmlElement && child.getAttribute("id") === id,
+      );
+    return node?.getAttribute(PROPOSAL_ATTRIBUTE);
+  };
+
+  // fails_when=the guard still requires a new-version Citation where no write can cite
+  test.each([
+    [false, { ok: false, key: "agents.propose.updateCitationNeedNewCite" }],
+    [true, { ok: true, waiting: 1 }],
+  ])("a rewrite that keeps only the old Citation, files %s", (files, expected) => {
+    const { doc, blocks } = makeNote(cited());
+    const res = runPropose(
+      doc,
+      blocks,
+      [
+        {
+          kind: "rewrite",
+          at: 0,
+          text: "Governing law is England and Wales [kept:1]. Notice period is forty-five days[kept:2].",
+        },
+      ],
+      target,
+      files,
+    );
+    expect(res).toEqual(expected);
+    if (!files) return;
+    expect(proposalOf(blocks, "c-stale")).toMatchObject({ request: "req-update", kind: "delete" });
+    expect(proposalOf(blocks, "c-keep")).toBeUndefined();
+  });
+
+  test("keeps every other refusal where no write can cite", () => {
+    for (const [text, key] of [
+      [
+        "Governing law is England and Wales [kept:1]. Notice period is sixty  days[kept:2].",
+        "agents.propose.updateCitationUnchanged",
+      ],
+      [
+        "Governing law is Scotland [kept:1]. Notice period is forty-five days[kept:2].",
+        "agents.propose.updateCitationOutside",
+      ],
+      ["Governing law is England and Wales [kept:1].", "agents.propose.updateCitationEmpty"],
+    ] as const) {
+      const { doc, blocks } = makeNote(cited());
+      const res = runPropose(doc, blocks, [{ kind: "rewrite", at: 0, text }], target, true);
+      expect(res).toEqual({ ok: false, key });
+    }
+  });
+
+  const staleAttribute = (blocks: Y.XmlFragment): unknown =>
+    (blocks.get(0) as Y.XmlElement)
+      .toArray()
+      .find(
+        (child): child is Y.XmlElement =>
+          child instanceof Y.XmlElement && child.getAttribute("id") === "c-stale",
+      )
+      ?.getAttribute(PROPOSAL_ATTRIBUTE);
+  const stalePart = (blocks: Y.XmlFragment) => readProposalAttribute(staleAttribute(blocks));
+  const words = (blocks: Y.XmlFragment) =>
+    (yXmlFragmentToProsemirrorJSON(blocks).content?.[0]?.content ?? [])
+      .map((each: JSONContent) => (each.type === "text" ? each.text : `[${each.attrs?.id}]`))
+      .join("");
+  const sentences = {
+    one: "Notice period is forty-five days",
+    two: "The notice period is forty-five days",
+  } as const;
+  const shapes = [
+    ["one", "kept"],
+    ["one", "left out"],
+    ["two", "kept"],
+    ["two", "left out"],
+  ] as const;
+  type Spans = keyof typeof sentences;
+  const rewriteOf = (spans: Spans, handle: "kept" | "left out") =>
+    `Governing law is England and Wales [kept:1]. ${sentences[spans]}${handle === "kept" ? "[kept:2]" : ""}.`;
+  const proposed = (spans: Spans, handle: "kept" | "left out") => {
+    const { doc, blocks } = makeNote(cited());
+    const text = rewriteOf(spans, handle);
+    expect(runPropose(doc, blocks, [{ kind: "rewrite", at: 0, text }], target, true)).toMatchObject(
+      { ok: true },
+    );
+    const removal = stalePart(blocks);
+    if (removal?.kind !== "delete")
+      throw new Error("The stale Citation is not marked to come out.");
+    return { doc, blocks, removal, ids: pendingProposals(blocks).map((ref) => ref.id) };
+  };
+  const oneCard = (blocks: Y.XmlFragment, ids: readonly string[], outOfDate: boolean) => {
+    const shown = schema.nodeFromJSON(yXmlFragmentToProsemirrorJSON(blocks));
+    const cards = groupChangeCards(shown, proposalsIn(shown));
+    expect(cards.map((card) => [[...card.ids].sort(), card.outOfDate])).toEqual([
+      [[...ids].sort(), outOfDate],
+    ]);
+    return cards[0]?.ids ?? [];
+  };
+  const original =
+    "Governing law is England and Wales [c-keep]. Notice period is sixty days[c-stale].";
+
+  // fails_when=the rewrite and the stale Citation's removal can be decided apart, split into two cards, or one goes out of date alone
+  test.each(shapes)(
+    "with %s changed span(s) and the handle %s, the rewrite and the Citation's removal are one card and one decision",
+    (spans, handle) => {
+      const rewritten = `Governing law is England and Wales [c-keep]. ${sentences[spans]}.`;
+      const accepted = proposed(spans, handle);
+      expect(accepted.ids.length).toBeGreaterThan(1);
+      expect(followsOf(staleAttribute(accepted.blocks))).toEqual(
+        accepted.ids.filter((id) => id !== accepted.removal.id),
+      );
+      const card = oneCard(accepted.blocks, accepted.ids, false);
+      accepted.doc.transact(() =>
+        decideProposals(accepted.blocks, (ref) => card.includes(ref.id), "accept"),
+      );
+      expect(words(accepted.blocks)).toBe(rewritten);
+      expect(pendingProposals(accepted.blocks)).toEqual([]);
+
+      const rejected = proposed(spans, handle);
+      const shown = oneCard(rejected.blocks, rejected.ids, false);
+      rejected.doc.transact(() =>
+        decideProposals(rejected.blocks, (ref) => shown.includes(ref.id), "reject"),
+      );
+      expect(words(rejected.blocks)).toBe(original);
+
+      const rest = proposed(spans, handle);
+      rest.doc.transact(() =>
+        decideProposals(rest.blocks, (ref) => ref.id !== rest.removal.id, "accept"),
+      );
+      expect(words(rest.blocks)).toBe(rewritten);
+      expect(pendingProposals(rest.blocks)).toEqual([]);
+
+      const removal = proposed(spans, handle);
+      removal.doc.transact(() =>
+        decideProposals(removal.blocks, (ref) => ref.id === removal.removal.id, "reject"),
+      );
+      expect(words(removal.blocks)).toBe(original);
+
+      for (const word of spans === "two" ? ["Notice", "sixty"] : ["sixty"]) {
+        const edited = proposed(spans, handle);
+        const tail = (edited.blocks.get(0) as Y.XmlElement).get(2) as Y.XmlText;
+        const plain = (tail.toDelta() as { insert: string }[]).map((run) => run.insert).join("");
+        expect(plain).toContain(word);
+        edited.doc.transact(() => tail.insert(plain.indexOf(word) + 2, "x"));
+        expect([...outOfDateProposals(edited.blocks)].sort()).toEqual([...edited.ids].sort());
+        oneCard(edited.blocks, edited.ids, true);
+      }
+
+      const before = proposed(spans, handle);
+      const doc = new Y.Doc();
+      Y.applyUpdate(doc, Y.encodeStateAsUpdate(before.doc));
+      const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+      expect(staleAttribute(blocks)).toEqual(staleAttribute(before.blocks));
+      const again = oneCard(blocks, before.ids, false);
+      doc.transact(() => decideProposals(blocks, (ref) => again.includes(ref.id), "accept"));
+      expect(words(blocks)).toBe(rewritten);
+    },
+  );
+
+  const fromEach = ["the first span", "the second span", "the Citation's removal"] as const;
+  const decisions = (["kept", "left out"] as const).flatMap((handle) =>
+    (["accept", "reject"] as const).flatMap((outcome) =>
+      fromEach.flatMap((from) =>
+        [false, true].flatMap((edited) =>
+          (["decideProposals", "resolveProposals"] as const).map(
+            (by) => [handle, outcome, from, edited, by] as const,
+          ),
+        ),
+      ),
+    ),
+  );
+
+  // fails_when=deciding one Proposal of a two-span rewrite leaves the other span or the Citation's removal waiting, or lands new words beside the stale Citation
+  test.each(decisions)(
+    "two spans, handle %s: %s from %s (words edited: %s) through %s decides the whole rewrite",
+    (handle, outcome, from, edited, by) => {
+      const { doc, blocks } = proposedTwoSpans(handle);
+      const removal = stalePart(blocks);
+      if (!removal) throw new Error("The stale Citation is not marked to come out.");
+      const ids = pendingProposals(blocks).map((ref) => ref.id);
+      const spans = ids.filter((id) => id !== removal.id);
+      expect(spans).toHaveLength(2);
+      const picked = [spans[0], spans[1], removal.id][fromEach.indexOf(from)];
+      if (edited) {
+        const tail = (blocks.get(0) as Y.XmlElement).get(2) as Y.XmlText;
+        const plain = (tail.toDelta() as { insert: string }[]).map((run) => run.insert).join("");
+        doc.transact(() => tail.insert(plain.indexOf("Notice") + 2, "x"));
+      }
+      const decide = by === "decideProposals" ? decideProposals : resolveProposals;
+      doc.transact(() => decide(blocks, (ref) => ref.id === picked, outcome));
+      if (outcome === "accept" && edited) {
+        expect(pendingProposals(blocks).map((ref) => ref.id)).toEqual(ids);
+        return;
+      }
+      expect(pendingProposals(blocks)).toEqual([]);
+      const rejected = edited ? ORIGINAL.replace("Notice", "Noxtice") : ORIGINAL;
+      expect(wordsOf(blocks)).toBe(outcome === "accept" ? REWRITTEN : rejected);
+    },
+  );
+
+  // fails_when=another request's waiting deletion before the sentence moves which Citation is taken out
+  test("finds the stale Citation past another request's waiting deletion", () => {
+    const { doc, blocks } = makeNote([
+      {
+        type: "paragraph",
+        attrs: { id: "p1" },
+        content: [
+          { type: "text", text: "Governing law is " },
+          {
+            type: "text",
+            text: "England and ",
+            marks: [{ type: "proposalDelete", attrs: { id: "other-1", request: "req-other" } }],
+          },
+          { type: "text", text: "Wales " },
+          citeNode("c-keep", "docB", OTHER_DOC_HASH, "England and Wales"),
+          { type: "text", text: ". Notice period is forty-five days" },
+          citeNode("c-stale", "docA", V1, "Notice period is sixty days."),
+          { type: "text", text: "." },
+        ],
+      },
+    ]);
+    const tail = (blocks.get(0) as Y.XmlElement).get(2) as Y.XmlText;
+    doc.transact(() => {
+      tail.format(19, 10, {
+        proposalInsert: { id: "id-1", request: "req-update", target: "t" },
+      });
+      tail.insert(19, "sixty", {
+        proposalDelete: { id: "id-1", request: "req-update", target: recordedTarget("sixty") },
+      });
+    });
+    doc.transact(() =>
+      withoutStaleCites(
+        blocks,
+        { changed: true },
+        {
+          request: "req-update",
+          updateCitation: { kind: "update-citation", target },
+          cannotCite: true,
+          newId: () => "id-2",
+        },
+      ),
+    );
+    expect(stalePart(blocks)).toMatchObject({ id: "id-2", request: "req-update", kind: "delete" });
+  });
+
+  // fails_when=a stale Citation another request already takes out is marked again as this request's
+  test("leaves a stale Citation another request already holds", () => {
+    const { doc, blocks } = makeNote(cited());
+    const paragraph = blocks.get(0) as Y.XmlElement;
+    const tail = paragraph.get(2) as Y.XmlText;
+    const held = { id: "other-1", request: "req-other", target: "t", kind: "delete" } as const;
+    doc.transact(() => {
+      setProposal(paragraph.get(3) as Y.XmlElement, held);
+      tail.format(19, 5, {
+        proposalDelete: { id: "id-1", request: "req-update", target: recordedTarget("sixty") },
+      });
+      tail.insert(24, "forty-five", {
+        proposalInsert: { id: "id-1", request: "req-update", target: "t" },
+      });
+    });
+    doc.transact(() =>
+      withoutStaleCites(
+        blocks,
+        { changed: true },
+        {
+          request: "req-update",
+          updateCitation: { kind: "update-citation", target },
+          cannotCite: true,
+          newId: () => "id-2",
+        },
+      ),
+    );
+    expect(staleAttribute(blocks)).toEqual(held);
+  });
+
+  // fails_when=one Undo after an applied rewrite of the AI's own words leaves the new words, a doubled stop, or no old Citation
+  test.each(shapes)(
+    "with %s changed span(s) and the handle %s, one Undo brings back the AI's own sentence and its old Citation exactly",
+    (spans, handle) => {
+      const own = cited().map((block) => ({
+        ...block,
+        content: block.content?.map((each) =>
+          each.type === "text" ? { ...each, marks: [{ type: GENERATED_MARK }] } : each,
+        ),
+      }));
+      const { doc, blocks } = makeNote(own);
+      const was = blocks.toString();
+      class Editing {}
+      class Aside {}
+      const undo = new Y.UndoManager(blocks, { trackedOrigins: new Set([Editing]) });
+      const text = rewriteOf(spans, handle);
+      expect(
+        runPropose(doc, blocks, [{ kind: "rewrite", at: 0, text }], target, true),
+      ).toMatchObject({ ok: true });
+      writeAccepted(doc, new Set(["req-update"]), new Aside(), new Editing(), schema);
+      expect(words(blocks)).toBe(
+        `Governing law is England and Wales [c-keep]. ${sentences[spans]}.`,
+      );
+      undo.undo();
+      expect(blocks.toString()).toBe(was);
+      expect(pendingProposals(blocks)).toEqual([]);
+    },
+  );
 });

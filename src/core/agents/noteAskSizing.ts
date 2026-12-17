@@ -8,6 +8,7 @@ import {
   conversationInstructions,
   conversationPrompt,
 } from "./conversationFilesReply";
+import { filesRequestWords } from "./conversationFilesSession";
 import { requestBytesFor } from "./hostResultLimits";
 import {
   assertFitsHostRequest,
@@ -16,6 +17,7 @@ import {
   parseSelectionQuote,
 } from "./noteAskComposed";
 import { formatFixRequest, parseFixRequest, syncFixRequestInDb } from "./noteAskFix";
+import type { NoteRequestPurpose } from "./noteAskPurpose";
 import { type OwnAiLiveMeeting, withMeetingTemplate } from "./noteRequestPrompt";
 import { type NoteSearchScopeReader, resolvePromptScope } from "./noteSearchScope";
 
@@ -135,6 +137,18 @@ export function createNoteRequestSizing(deps: {
         )
       : currentWords;
 
+  /** A request's words at delivery: its fix's sentences as they are now, and where Documents are files, the file Update the sentence reads (#4392). */
+  const syncSentRequest = (
+    sent: { turnId: string; words: string; fix?: NoteFixRequest; purpose?: NoteRequestPurpose },
+    pairing: BoundPairing,
+    targetMindId: string,
+    conversationId: string,
+  ): string => {
+    const fixed = syncFixRequest(sent.turnId, sent.words, sent.fix, pairing, targetMindId);
+    const files = filesRequestWords(deps.conversationFiles, conversationId, fixed, sent.purpose);
+    return syncFixRequestInDb(deps.db, deps.now, sent.turnId, fixed, files);
+  };
+
   const parseIncoming = (input: {
     fix?: unknown;
     composed?: unknown;
@@ -192,5 +206,5 @@ export function createNoteRequestSizing(deps: {
     );
   };
 
-  return { checkRestoredBound, fixWordsFor, syncFixRequest, parseIncoming };
+  return { checkRestoredBound, fixWordsFor, syncFixRequest, syncSentRequest, parseIncoming };
 }

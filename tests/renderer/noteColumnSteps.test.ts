@@ -3105,4 +3105,137 @@ describe("NoteConversationBody working line and grouped steps (#3940)", () => {
     expect(container.querySelector('[data-testid="reply-check"]')).toBeNull();
     expect(container.querySelector('[data-testid="note-column-put-in-note"]')).toBeNull();
   });
+
+  // protects=in-library listing, file search (general, single-file with word, single-file without word), and Document read render plain Library wording with distinct icons in EN and zh-CN, reveal the raw command/path when opened, and leave outside/switch-off wording unchanged (#4392); fails_when=library/ paths leak onto closed rows, icons stay open-book, or opened steps hide the raw command/path
+  test("words in-library listing, search, and read steps with Library wording and distinct icons in EN and zh-CN (#4392)", async () => {
+    const turn = makeTurn("turn-search-list-read", {
+      outcome: "landed",
+      reply: "Alpha berth depth is 11.4 metres.",
+      steps: [
+        {
+          kind: "own",
+          action: {
+            kind: "list",
+            value: "library/Harbour",
+            inFolder: true,
+            command: "ls library/Harbour",
+            library: { kind: "folder", name: "Harbour" },
+          },
+          output: "Alpha.txt\nBeta.txt",
+        },
+        {
+          kind: "own",
+          action: {
+            kind: "list",
+            value: "library",
+            inFolder: true,
+            library: { kind: "library" },
+          },
+        },
+        {
+          kind: "own",
+          action: {
+            kind: "find",
+            value: "library/Harbour berth",
+            inFolder: true,
+            command: "rg berth library/Harbour",
+            library: { kind: "documents", query: "berth" },
+          },
+          output: "Alpha.txt:1:Alpha berth depth is 11.4 metres.",
+        },
+        {
+          kind: "own",
+          action: {
+            kind: "find",
+            value: "library/Harbour/Alpha.txt 11.4",
+            inFolder: true,
+            library: { kind: "document", name: "Alpha", query: "11.4" },
+          },
+        },
+        {
+          kind: "own",
+          action: {
+            kind: "find",
+            value: "library/Harbour/Alpha.txt",
+            inFolder: true,
+            library: { kind: "document", name: "Alpha" },
+          },
+        },
+        readStep("doc-alpha", "Alpha"),
+        {
+          kind: "own",
+          action: { kind: "list", value: "/outside/notes", inFolder: false },
+        },
+        {
+          kind: "own",
+          action: { kind: "find", value: "/outside/notes berth", inFolder: false },
+        },
+        { kind: "call", tool: "list_sorting", summary: "", done: true },
+        { kind: "call", tool: "search", summary: "berth", done: true },
+      ],
+      workedMs: 3000,
+    });
+    await renderTurns([turn]);
+
+    const toggle = container.querySelector('[data-testid="note-column-steps-toggle"]');
+    expect(toggle).not.toBeNull();
+    await act(async () => {
+      (toggle as HTMLElement).click();
+    });
+
+    const stepRows = () =>
+      Array.from(
+        container.querySelectorAll('[data-testid="note-column-steps-list"] .note-column-step-row'),
+      ).map((row) => ({
+        icon: row.querySelector("[data-step-icon]")?.getAttribute("data-step-icon"),
+        text: (row.querySelector(":scope > .note-column-step-label")?.textContent ?? "")
+          .replace(/\s+/g, " ")
+          .trim(),
+      }));
+
+    expect(stepRows()).toEqual([
+      { icon: "list", text: "Looked through “Harbour”" },
+      { icon: "list", text: "Looked through your Library" },
+      { icon: "search", text: "Searched your Documents for “berth”" },
+      { icon: "search", text: "Searched “Alpha” for “11.4”" },
+      { icon: "search", text: "Searched “Alpha”" },
+      { icon: "read", text: "Read “Alpha”" },
+      { icon: "list", text: "Listed /outside/notes" },
+      { icon: "search", text: "Searched /outside/notes berth" },
+      { icon: "list", text: "Looked through your Library" },
+      { icon: "search", text: "Searched your Documents for “berth”" },
+    ]);
+    expect(
+      container.querySelector('[data-testid="note-column-steps-list"]')?.textContent,
+    ).not.toContain("library/");
+
+    // Opening an in-library step reveals its raw command/path and output.
+    const firstToggle = container.querySelector(
+      '[data-testid="note-column-steps-list"] button.note-column-step-toggle',
+    ) as HTMLButtonElement | null;
+    expect(firstToggle).not.toBeNull();
+    await act(async () => {
+      firstToggle?.click();
+    });
+    expect(container.querySelector('[data-testid="note-column-command-code"]')?.textContent).toBe(
+      "ls library/Harbour",
+    );
+    expect(container.querySelector(".note-column-step-output")?.textContent).toContain("Alpha.txt");
+
+    await act(async () => {
+      setLanguage("zh-CN");
+    });
+    expect(stepRows()).toEqual([
+      { icon: "list", text: "查看了“Harbour”" },
+      { icon: "list", text: "查看了你的资料库" },
+      { icon: "search", text: "在你的文档中搜索了“berth”" },
+      { icon: "search", text: "在“Alpha”中搜索了“11.4”" },
+      { icon: "search", text: "搜索了“Alpha”" },
+      { icon: "read", text: "读了“Alpha”" },
+      { icon: "list", text: "查看了目录 /outside/notes" },
+      { icon: "search", text: "搜索了 /outside/notes berth" },
+      { icon: "list", text: "查看了你的资料库" },
+      { icon: "search", text: "在你的文档中搜索了“berth”" },
+    ]);
+  });
 });

@@ -21,10 +21,19 @@ export type { RecordedConversationDir };
 
 export const MANIFEST_BYTES_PER_FILE = 1024;
 
-/** Scales the manifest read limit from the file count so large Libraries stay readable (#4392). */
-export function manifestReadLimit(fileCount: number): number {
+/**
+ * The limit a conversation's file list is read back with: the bytes it was last written with, or
+ * for a record from before those were kept, its number of entries; long names make an entry far
+ * larger than its share (#4392).
+ */
+export function manifestReadLimit(fileCount: number, writtenBytes = 0): number {
   const safeCount = Number.isFinite(fileCount) && fileCount > 0 ? Math.ceil(fileCount) : 0;
-  return Math.max(MAX_MANIFEST_BYTES, safeCount * MANIFEST_BYTES_PER_FILE + 1024 * 1024);
+  const safeBytes = Number.isFinite(writtenBytes) && writtenBytes > 0 ? Math.ceil(writtenBytes) : 0;
+  return Math.max(
+    MAX_MANIFEST_BYTES,
+    safeCount * MANIFEST_BYTES_PER_FILE + 1024 * 1024,
+    safeBytes + 1024 * 1024,
+  );
 }
 
 let atomicSeq = 0;

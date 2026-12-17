@@ -129,6 +129,7 @@ import {
   unholdFromMap,
 } from "./heldEdit";
 import { extractCitationTokens } from "./inlineCitations";
+import { isNewerVersionCheckEnd, recordConversationCheckReport } from "./newerVersionCheck";
 import * as activeNoteConversation from "./noteActiveConversation";
 import { optionAnswerOf, recordedNoteAnswer } from "./noteAskOptions";
 import * as noteAskPurpose from "./noteAskPurpose";
@@ -1933,7 +1934,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     }
   }
 
-  const { checkRestoredBound, fixWordsFor, syncFixRequest, parseIncoming } =
+  const { checkRestoredBound, fixWordsFor, syncFixRequest, syncSentRequest, parseIncoming } =
     createNoteRequestSizing({
       ...options,
       db,
@@ -3071,7 +3072,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     // requests store their structured `fix` and format strictly at delivery (#4059).
     const sent: (SentRequest & { words: string } & convFiles.SentFilesEntry & SentMeta)[] = [];
     const formatSentAtDelivery = (entry: (typeof sent)[number]) => {
-      const wordsNow = syncFixRequest(entry.turnId, entry.words, entry.fix, pairing, mindId);
+      const wordsNow = syncSentRequest(entry, pairing, mindId, conversation.id);
       entry.words = wordsNow;
       // About the whole Note, as the record keeps it: the selection was the first request's.
       const meeting = withMeetingTemplate(
@@ -3447,6 +3448,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         unwatch();
         signal.removeEventListener("abort", onAbort);
         if (current === of && of.wholeCheck === watched) {
+          if (isNewerVersionCheckEnd(outcome)) of.newerVersion = true;
           if (outcome.kind === "complete" && outcome.end.outcome === "landed") {
             of.landedOnNote = "checked";
             if (of.activeCalls.length === 0) {
@@ -3920,7 +3922,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
           return;
         }
-        runSteps.titled(ownStep(current, step.id, step.action).step, step);
+        runSteps.titled(ownStep(current, step.id, mirroredSteps.actionFor(step.action)).step, step);
         tellWorking();
         return;
       }
@@ -4120,11 +4122,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           return;
         }
         if (step.state === "dropped") return;
-        const entry = ownStep(now, step.id, step.action);
+        const action = mirroredSteps.actionFor(step.action);
+        const entry = ownStep(now, step.id, action);
         const taken = entry.step;
         runSteps.classified(taken);
-        if (taken.action.kind === "other" || step.action.kind !== "other") {
-          taken.action = step.action;
+        if (taken.action.kind === "other" || action.kind !== "other") {
+          taken.action = action;
         }
         if (step.output !== undefined) taken.output = step.output;
         if (step.state === "refused") {
@@ -4138,10 +4141,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           now.calledSince = true;
           // A tool it names by its own name only ("ToolSearch") says nothing to the User: keep any
           // other running work on the line, else say it works.
-          now.doing =
-            step.action.kind === "other"
-              ? remainingDoing(now)
-              : { kind: "own", action: step.action };
+          now.doing = action.kind === "other" ? remainingDoing(now) : { kind: "own", action };
         }
         tellWorking();
         return;
@@ -4612,40 +4612,20 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }
         }
       }
-      if (
-        call.outcome === "done" &&
-        call.tool === "report_check" &&
-        call.checkReport &&
-        of.usageTracked &&
-        (options.usageEnabled?.() ?? true)
-      ) {
-        const { mindId: checkedId, verdicts, finished, stopped, unkept } = call.checkReport;
-        let entry = of.checks.get(checkedId);
-        if (!entry) {
-          entry = {
-            startedAt: Date.parse(of.startedAt),
-            verdicts: createCheckVerdictTracker(),
-            hadReport: false,
-          };
-          of.checks.set(checkedId, entry);
-        }
-        entry.hadReport = true;
-        entry.verdicts.record(verdicts);
-        if (finished || stopped) {
-          if (unkept > 0) entry.verdicts.addUnkept(unkept);
-          of.checks.delete(checkedId);
+      if (of.usageTracked && (options.usageEnabled?.() ?? true)) {
+        recordConversationCheckReport(of.checks, call, Date.parse(of.startedAt), (settled) => {
           if (!options.lifetime.aborted) {
             options.onCheckRun?.(
               checkRunFields({
                 startedBy: "conversation",
                 program: aiProgramOf(pairing.client),
-                outcome: finished ? "done" : "stopped",
-                durationMs: Date.parse(options.now()) - entry.startedAt,
-                verdicts: entry.verdicts.summary(),
+                outcome: settled.outcome,
+                durationMs: Date.parse(options.now()) - settled.startedAt,
+                verdicts: settled.verdicts,
               }),
             );
           }
-        }
+        });
       }
       if (
         call.outcome === "done" &&
@@ -5012,7 +4992,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     let resolvedMeetingTemplate: OwnAiLiveMeeting["template"] | undefined;
     /** `only`: what goes in it, else what was prepared that the program takes whole. */
     const promptForTurn = (resume: boolean, recordDelivery = false, only?: RequestPreloads) => {
-      const wordsNow = syncFixRequest(turnId, turn.request, turn.fix, pairing, mindId);
+      const sentNow = { turnId, words: turn.request, fix: turn.fix, purpose: turn.purpose };
+      const wordsNow = syncSentRequest(sentNow, pairing, mindId, conversation.id);
       turn.request = wordsNow;
       const live = withMeetingTemplate(
         options.liveMeeting?.(mindId, isMeetingNotes) ?? null,

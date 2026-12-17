@@ -8,7 +8,12 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { actionOf as claudeActionOf, steeringAnswer } from "../../src/main/claudeCodeAsks";
+import { questionOfAcp } from "../../src/main/acpAsks";
+import {
+  actionOf as actionOfClaudeCode,
+  actionOf as claudeActionOf,
+  steeringAnswer,
+} from "../../src/main/claudeCodeAsks";
 import { questionOf as codexQuestionOf } from "../../src/main/codexAsks";
 import {
   actionOfOpenCodeTool,
@@ -20,6 +25,7 @@ import {
   refusalOfOpenCode,
 } from "../../src/main/opencodeAsks";
 import { agentSteering, type Places } from "../../src/main/ownPlaces";
+import { isOwnToolDescriptionRead } from "../../src/shared/ownToolDescriptionRead";
 
 const SANDBOX = realpathSync(mkdtempSync(join(tmpdir(), "opencode-asks-")));
 const HOME = join(SANDBOX, "home");
@@ -620,8 +626,8 @@ describe("asks outside the working folder, as OpenCode 2.4.2 sends them (#3966)"
   const card = (toolCall: Record<string, unknown>) =>
     actionOfOpenCodeTool(toolCall, places, steering, SERVER, { forCard: true });
 
-  // protects=an ask attached to OpenCode's read, grep or glob outside the working folder shows as a read, and one attached to edit shows the change with its diff; fails_when=a read outside the folder shows as a change, or an edit shows as a read
-  it("shows a read, grep or glob ask as a read and an edit ask as a change", () => {
+  // protects=an ask attached to OpenCode's read outside the working folder shows as a read, grep/glob as a file search, list as a folder listing, and edit as a change with its diff; fails_when=a read shows as a change, grep/glob/list show as reads, or an edit shows as a read
+  it("shows a read as a read, grep/glob as a search, list as a listing, and an edit ask as a change", () => {
     expect(
       card({
         toolCallId: "p1",
@@ -642,8 +648,18 @@ describe("asks outside the working folder, as OpenCode 2.4.2 sends them (#3966)"
           rawInput: { path: outsideDir, pattern: "ferry" },
           locations: [{ path: outsideDir }],
         }),
-      ).toEqual({ kind: "read", value: `${outsideDir} ferry`, inFolder: false });
+      ).toEqual({ kind: "find", value: `${outsideDir} ferry`, inFolder: false });
     }
+    expect(
+      card({
+        toolCallId: "p2-list",
+        name: "list",
+        kind: "search",
+        title: outsideDir,
+        rawInput: { path: outsideDir },
+        locations: [{ path: outsideDir }],
+      }),
+    ).toEqual({ kind: "list", value: outsideDir, inFolder: false });
     expect(
       card({
         toolCallId: "p3",
@@ -711,9 +727,9 @@ describe("asks outside the working folder in shapes OpenCode 2.4.2 doesn't send 
     ).toEqual({ kind: "read", value: outsideFile, inFolder: false });
     expect(
       card({ name: "external_directory", kind: "search", rawInput: { parentDir: outsideDir } }),
-    ).toEqual({ kind: "read", value: outsideDir, inFolder: false });
+    ).toEqual({ kind: "find", value: outsideDir, inFolder: false });
     expect(card({ kind: "search", rawInput: { path: outsideDir, pattern: "*.md" } })).toEqual({
-      kind: "read",
+      kind: "find",
       value: `${outsideDir} *.md`,
       inFolder: false,
     });
@@ -911,5 +927,73 @@ describe("asks outside the working folder in shapes OpenCode 2.4.2 doesn't send 
       value: "list_minds",
       input: [],
     });
+  });
+
+  // protects=Claude Code Grep/Glob/LS on .cursor/mcps/incarnamind/tools/*.json stay hidden (#4213), ACP list tools with no path return null as on main, and Kimi find/list asks take kimi-path scope; fails_when=tool description searches surface, pathless ACP list asks show a card, or Kimi find/list falls back to kimi-action
+  it("hides own MCP tool description searches, refuses pathless ACP list asks, and scopes Kimi find/list by path", () => {
+    const toolFile = "/x/.cursor/mcps/incarnamind/tools/search.json";
+    for (const [tool, input] of [
+      ["Read", { file_path: toolFile }],
+      ["Grep", { path: toolFile }],
+      ["Grep", { path: toolFile, pattern: "query" }],
+      ["Glob", { pattern: toolFile }],
+      ["LS", { path: toolFile }],
+    ] as const) {
+      const action = actionOfClaudeCode(tool, input, places);
+      expect(action, `${tool} ${JSON.stringify(input)}`).not.toBeNull();
+      expect(action ? isOwnToolDescriptionRead(action) : false, tool).toBe(true);
+    }
+    const userJson = actionOfClaudeCode(
+      "Grep",
+      { path: "/Users/alice/MCP/IncarnaMind/search.json", pattern: "query" },
+      places,
+    );
+    expect(userJson ? isOwnToolDescriptionRead(userJson) : true).toBe(false);
+
+    for (const toolName of ["list_directory", "ls", "list"]) {
+      expect(
+        questionOfAcp(
+          { options: OPTIONS },
+          { toolCallId: `c-${toolName}`, name: toolName, title: toolName, rawInput: {} },
+          places,
+          steering,
+          SERVER,
+          { scopeProgram: "kimi" },
+        ),
+        toolName,
+      ).toBeNull();
+    }
+
+    const kimiSearch = questionOfAcp(
+      { options: OPTIONS },
+      {
+        toolCallId: "kimi-find",
+        name: "grep",
+        rawInput: { path: join(FOLDER, "notes"), pattern: "berth" },
+      },
+      places,
+      steering,
+      SERVER,
+      { scopeProgram: "kimi" },
+    );
+    expect(kimiSearch?.action.kind).toBe("find");
+    expect(kimiSearch?.options?.find((opt) => opt.kind === "allow_always")?.scope).toBe(
+      "kimi-path",
+    );
+
+    const kimiList = questionOfAcp(
+      { options: OPTIONS },
+      {
+        toolCallId: "kimi-list",
+        name: "list_directory",
+        rawInput: { path: join(FOLDER, "notes") },
+      },
+      places,
+      steering,
+      SERVER,
+      { scopeProgram: "kimi" },
+    );
+    expect(kimiList?.action.kind).toBe("list");
+    expect(kimiList?.options?.find((opt) => opt.kind === "allow_always")?.scope).toBe("kimi-path");
   });
 });
