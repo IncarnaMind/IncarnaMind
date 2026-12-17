@@ -137,6 +137,41 @@ function makeCheckDoc(
   }
 }
 
+function referenceListDoc(documentId: string, contentHash: string, targetId: string): CheckDoc {
+  const doc = new Y.Doc();
+  try {
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    const lines = [
+      { type: "heading", text: "References" },
+      { type: "paragraph", text: "Smith, J. (2019). Harbour tides. Journal of Ports, 4, 1-9." },
+      { type: "paragraph", text: "Lee, M. (2021). Ferry crossings. Harbour Press." },
+    ];
+    const pages: Record<string, number> = {};
+    lines.forEach(({ type, text }, index) => {
+      const blockId = `r-${index + 1}`;
+      pages[blockId] = 1;
+      const attrs = { [BLOCK_ID_ATTRIBUTE]: blockId, ...(type === "heading" && { level: 1 }) };
+      blocks.insert(blocks.length, [
+        createYElement({ type, attrs, content: [{ type: "text", text }] }),
+      ]);
+    });
+    writeVerification(doc.getMap(MIND_SETTINGS_FIELD), {
+      documentId,
+      documentName: "Ferry-Study.docx",
+      pages,
+      claims: null,
+      comments: false,
+    });
+    return {
+      targetId,
+      of: { kind: "file", documentId, contentHash },
+      state: Y.encodeStateAsUpdate(doc),
+    };
+  } finally {
+    doc.destroy();
+  }
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((res) => {
@@ -688,6 +723,216 @@ describe("file check counts at start and end (#4374)", () => {
     } finally {
       errorSpy.mockRestore();
     }
+  });
+
+  const ADD_DOCUMENTS = { en: "Add Documents…", "zh-CN": "添加文档…" } as const;
+  const NOTHING_TO_CHECK_AGAINST = {
+    all: {
+      en: "Nothing to check against: add Documents first.",
+      "zh-CN": "没有可核对的文档：请先添加文档。",
+    },
+    folder: {
+      en: "Nothing to check against: add Documents to this Folder.",
+      "zh-CN": "没有可核对的文档：请在这个文件夹中添加文档。",
+    },
+  } as const;
+  const nothingAnswers = [
+    {
+      by: "app",
+      words: "all",
+      folderId: null,
+      result: { kind: "no-documents", folderId: null },
+    },
+    {
+      by: "own-ai",
+      words: "all",
+      folderId: null,
+      problem: "no-documents",
+    },
+    {
+      by: "app, a Folder with no Document",
+      words: "folder",
+      folderId: "folder-bay",
+      result: { kind: "no-documents", folderId: "folder-bay" },
+    },
+    {
+      by: "app, a Folder holding only cited Documents",
+      words: "folder",
+      folderId: "folder-bay",
+      result: { kind: "only-cited", folderId: "folder-bay" },
+    },
+  ] as const;
+  for (const answer of nothingAnswers) {
+    for (const language of ["en", "zh-CN"] as const) {
+      // protects=#4244: a file with no Document to check it against offers Add Documents, the app's own picker, adding into the Folder the check searched when it names one, not a Try again that can only fail again, on the built-in check and the User's own AI alike; the pill stays Check for the next press; fails_when=the card offers Try again, Add Documents opens nothing or adds outside that Folder, or the card stays on its old answer
+      test(`a file with nothing to check it against offers Add Documents (${answer.by}, ${language})`, async () => {
+        const doc = docxDocument(`doc-none-${language}`, `hash-none-${language}`);
+        const targetId = `file:none-${language}`;
+        let presses = 0;
+        readCheckDocImpl = () => Promise.resolve(null);
+        checkItemImpl = async () => {
+          presses += 1;
+          return "result" in answer
+            ? { kind: "app", targetId, result: answer.result }
+            : {
+                kind: "own-ai",
+                targetId,
+                start: { kind: "problem", pairing: CLAUDE_PAIRING, problem: answer.problem },
+              };
+        };
+        const { useAppStore } = await import("../../src/renderer/src/store");
+        const pickDocuments = vi.fn(async () => undefined);
+        const pickDocumentsIntoFolder = vi.fn(async (_folderId: string) => undefined);
+        const original = useAppStore.getState();
+        useAppStore.setState({ pickDocuments, pickDocumentsIntoFolder });
+        try {
+          const ui = await mountButton(language, doc);
+          await act(() => ui.button()?.click());
+          await flushMicrotasks();
+          const problem = ui.card()?.querySelector('[data-testid="file-check-problem"]');
+          expect(problem?.textContent).toContain(NOTHING_TO_CHECK_AGAINST[answer.words][language]);
+          expect(ui.card()?.querySelector('[data-testid="file-check-try-again"]')).toBeNull();
+          const adding = ui
+            .card()
+            ?.querySelector<HTMLButtonElement>('[data-testid="file-check-add-documents"]');
+          expect(adding?.textContent).toBe(ADD_DOCUMENTS[language]);
+          expect(ui.button()?.getAttribute("data-state")).toBe("check");
+          await act(() => adding?.click());
+          await flushMicrotasks();
+          if (answer.folderId) {
+            expect(pickDocumentsIntoFolder.mock.calls).toEqual([[answer.folderId]]);
+            expect(pickDocuments).not.toHaveBeenCalled();
+          } else {
+            expect(pickDocuments).toHaveBeenCalledTimes(1);
+            expect(pickDocumentsIntoFolder).not.toHaveBeenCalled();
+          }
+          expect(ui.card()).toBeNull();
+          expect(ui.button()?.getAttribute("data-state")).toBe("check");
+          await act(() => ui.button()?.click());
+          await flushMicrotasks();
+          expect(presses).toBe(2);
+          ui.stop();
+        } finally {
+          useAppStore.setState({
+            pickDocuments: original.pickDocuments,
+            pickDocumentsIntoFolder: original.pickDocumentsIntoFolder,
+          });
+        }
+      });
+    }
+  }
+
+  // protects=#4244: while the pill reads Check because nothing has run, a press runs the check again, with the refusal's card open or closed, so a refusal whose reason has gone never sticks; fails_when=the press only closes or reopens the old card
+  test("a press on the Check pill after a refusal runs the check again", async () => {
+    const doc = docxDocument("doc-again", "hash-again");
+    let presses = 0;
+    readCheckDocImpl = () => Promise.resolve(null);
+    checkItemImpl = async () => {
+      presses += 1;
+      return {
+        kind: "own-ai",
+        targetId: "file:again",
+        start: { kind: "problem", pairing: CLAUDE_PAIRING, problem: "signed-out" },
+      };
+    };
+    const ui = await mountButton("en", doc);
+    await act(() => ui.button()?.click());
+    await flushMicrotasks();
+    expect(ui.card()).not.toBeNull();
+    await act(() => ui.button()?.click());
+    await flushMicrotasks();
+    expect(presses).toBe(2);
+    expect(ui.card()?.textContent).toContain("Claude Code isn’t signed in on this computer.");
+    const close = [...(ui.card()?.querySelectorAll("button") ?? [])].find(
+      (each) => each.textContent === "Close",
+    );
+    await act(() => close?.click());
+    expect(ui.card()).toBeNull();
+    await act(() => ui.button()?.click());
+    await flushMicrotasks();
+    expect(presses).toBe(3);
+    expect(ui.card()).not.toBeNull();
+    ui.stop();
+  });
+
+  // protects=#4244: a file with no sentence to check opens its card on the next press, with its reference list, instead of running the check again; fails_when=every press runs the check and the card never opens
+  test("a press after a check found no sentences opens the card", async () => {
+    const doc = docxDocument("doc-none", "hash-none");
+    let presses = 0;
+    const listed = referenceListDoc(doc.id, doc.contentHash, "file:none");
+    readCheckDocImpl = () => Promise.resolve(listed);
+    checkItemImpl = async () => {
+      presses += 1;
+      return { kind: "app", targetId: "file:none", result: { kind: "nothing" } };
+    };
+    const ui = await mountButton("en", doc);
+    await flushMicrotasks();
+    await act(() => ui.button()?.click());
+    await flushMicrotasks();
+    expect(ui.card()).toBeNull();
+    expect(ui.button()?.getAttribute("data-state")).toBe("check");
+    await act(() => ui.button()?.click());
+    await flushMicrotasks();
+    expect(presses).toBe(1);
+    expect(ui.card()?.textContent).toContain("This file has no sentences to check.");
+    ui.stop();
+  });
+
+  // protects=#4244: Home's press opens the refusal only while it stands: a refusal dismissed before the file is shown opens no card; fails_when=a bare card opens by itself the next time the file is shown
+  test("a Check pressed from elsewhere opens no card once its refusal is dismissed", async () => {
+    const { pressCheckFrom } = await import("../../src/renderer/src/itemCard");
+    const { dismissItemOutcome } = await import("../../src/renderer/src/itemCheck");
+    const doc = docxDocument("doc-gone", "hash-gone");
+    readCheckDocImpl = () => Promise.resolve(null);
+    checkItemImpl = async () => ({
+      kind: "own-ai",
+      targetId: "file:gone",
+      start: { kind: "problem", pairing: CLAUDE_PAIRING, problem: "no-documents" },
+    });
+    const item = { kind: "file", documentId: doc.id } as const;
+    await act(() => pressCheckFrom(item));
+    dismissItemOutcome(item);
+    const ui = await mountButton("en", doc);
+    await flushMicrotasks();
+    expect(ui.card()).toBeNull();
+    ui.stop();
+  });
+
+  // protects=#4244: a Check pressed from Home is never answered with nothing: its refusal opens in the file's card, under its Check pill, with the same way on; a press that started a run opens nothing; fails_when=Home's press leaves the pill at Check and the card shut
+  test("a Check pressed from elsewhere opens its refusal in the file's card", async () => {
+    const { pressCheckFrom } = await import("../../src/renderer/src/itemCard");
+    const doc = docxDocument("doc-home", "hash-home");
+    readCheckDocImpl = () => Promise.resolve(null);
+    checkItemImpl = async () => ({
+      kind: "own-ai",
+      targetId: "file:home",
+      start: { kind: "problem", pairing: CLAUDE_PAIRING, problem: "no-documents" },
+    });
+    const ui = await mountButton("zh-CN", doc);
+    await act(() => pressCheckFrom({ kind: "file", documentId: doc.id }));
+    await flushMicrotasks();
+    expect(ui.card()?.textContent).toContain("没有可核对的文档：请先添加文档。");
+    expect(ui.card()?.querySelector('[data-testid="file-check-add-documents"]')).not.toBeNull();
+    expect(ui.button()?.getAttribute("data-state")).toBe("check");
+    ui.stop();
+  });
+
+  // protects=#4244: a file in no Folder has no Folder to add into, so its card keeps Try again; fails_when=the card offers an Add Documents that adds nowhere useful
+  test("a file in no Folder keeps Try again", async () => {
+    const doc = docxDocument("doc-no-folder", "hash-no-folder");
+    readCheckDocImpl = () => Promise.resolve(null);
+    checkItemImpl = async () => ({
+      kind: "app",
+      targetId: "file:no-folder",
+      result: { kind: "no-folder" },
+    });
+    const ui = await mountButton("en", doc);
+    await act(() => ui.button()?.click());
+    await flushMicrotasks();
+    expect(ui.card()?.querySelector('[data-testid="file-check-try-again"]')).not.toBeNull();
+    expect(ui.card()?.querySelector('[data-testid="file-check-add-documents"]')).toBeNull();
+    expect(ui.button()?.getAttribute("data-state")).toBe("check");
+    ui.stop();
   });
 
   // protects=stopping an own-AI file Check reads landed marks before clearing checking and does not auto-open the card (#4374); fails_when=forced final read is skipped, button stays checking, or card auto-opens on stopped
