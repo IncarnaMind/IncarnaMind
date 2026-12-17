@@ -2,13 +2,14 @@ import { type FormEvent, useEffect, useMemo, useState } from "react";
 import type { Tag } from "../../../core/api";
 import { sameName } from "../../../shared/names";
 import { nextTagColour, type TagColour } from "../../../shared/tagColours";
+import { showTagged } from "../allView";
 import { core } from "../core";
 import { errorMessage } from "../errors";
 import { useLanguage, useT } from "../i18n";
 import { formatCount } from "../linkedFolders";
 import { matchName, queryWords } from "../matcher";
 import { tagDocuments } from "../organizeReview";
-import { useOwnDocuments } from "../ownDocuments";
+import { useListedDocuments } from "../ownDocuments";
 import { useRequests } from "../requests";
 import { useAppStore } from "../store";
 import { deleteTag, editTag, mergeTags } from "../tagChanges";
@@ -58,8 +59,8 @@ export function TagsDialog() {
     closeDialog();
   };
   const tags = useAppStore((state) => state.tags);
-  // The User's own Documents, as the sidebar counts them: the examples' don't make a Tag.
-  const documents = useOwnDocuments();
+  // The Documents All lists, examples' too: a count shows them there, so its number is what shows.
+  const documents = useListedDocuments();
   const dialog = useModal(open);
   const [error, setError] = useState<string | null>(null);
   const [retagStarted, setRetagStarted] = useState(false);
@@ -298,10 +299,9 @@ function TagRow({
         aria-label={t("tags.dialog.show", { name: tag.name })}
         title={t("tags.dialog.show", { name: tag.name })}
         onClick={() => {
-          const store = useAppStore.getState();
-          store.setTagFilter([tag.id]);
-          store.closeTagsDialog();
-          store.openLibrary();
+          showTagged(tag.id);
+          useAppStore.getState().closeTagsDialog();
+          useAppStore.getState().openLibrary();
         }}
         className="mt-1 shrink-0 rounded-sm px-1 text-right text-small leading-5 text-ink-meta tabular-nums hover:text-ink hover:underline disabled:hover:no-underline"
       >
