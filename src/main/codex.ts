@@ -388,22 +388,32 @@ export type CodexAuthState = "account" | "custom-provider" | "signed-out" | "inc
  * - `"inconclusive"`: `codex login status` timed out or could not be read
  * - `"signed-out"`: confirmed signed out with no ready custom provider
  */
-export async function codexAuthState(
-  path: string,
-  onEnvKey?: (key: string) => void,
-): Promise<CodexAuthState> {
+async function inspectCodexAuth(path: string): Promise<{
+  state: CodexAuthState;
+  userProvider?: CodexUserProvider | null;
+  environment?: Readonly<Record<string, string | undefined>>;
+}> {
   const login = await short(path, ["login", "status"]);
-  if (login.kind === "exited" && login.code === 0) return "account";
-  if (login.kind === "no-answer") return "inconclusive";
+  if (login.kind === "exited" && login.code === 0) return { state: "account" };
+  if (login.kind === "no-answer") return { state: "inconclusive" };
   const [userProvider, environment] = await Promise.all([
     readCodexUserProvider(path),
     processes.environment(),
   ]);
   if (isCustomProviderReady(userProvider, environment)) {
-    if (userProvider?.provider?.env_key) onEnvKey?.(userProvider.provider.env_key);
-    return "custom-provider";
+    return { state: "custom-provider", userProvider, environment };
   }
-  return "signed-out";
+  return { state: "signed-out", userProvider, environment };
+}
+
+export async function codexAuthState(
+  path: string,
+  onEnvKey?: (key: string) => void,
+): Promise<CodexAuthState> {
+  const auth = await inspectCodexAuth(path);
+  if (auth.state === "custom-provider" && auth.userProvider?.provider?.env_key)
+    onEnvKey?.(auth.userProvider.provider.env_key);
+  return auth.state;
 }
 
 /**
@@ -419,8 +429,7 @@ export async function codexStillSignedIn(
 }
 
 /**
- * Whether Codex can run a check here: `--version` at least LOWEST_CODEX and `codex login status`
- * exiting 0, nothing else of what they print read. Anything else is "unsupported", for the link.
+ * Whether Codex can run a check here, including a custom provider's readiness.
  */
 export async function codexStatus(
   path: string,
@@ -436,17 +445,16 @@ export async function codexStatus(
     );
     return { kind: "unsupported" };
   }
-  const auth = await codexAuthState(path, onEnvKey);
-  if (auth === "account" || auth === "custom-provider") {
-    onAuthMode?.(auth);
+  const auth = await inspectCodexAuth(path);
+  if (auth.state === "account" || auth.state === "custom-provider") {
+    if (auth.state === "custom-provider" && auth.userProvider?.provider?.env_key)
+      onEnvKey?.(auth.userProvider.provider.env_key);
+    onAuthMode?.(auth.state);
     return { kind: "ready" };
   }
-  if (auth === "signed-out") {
-    const [userProvider, environment] = await Promise.all([
-      readCodexUserProvider(path),
-      processes.environment(),
-    ]);
-    if (userProvider === null) return { kind: "settings-unreadable" };
+  if (auth.state === "signed-out") {
+    const { userProvider, environment = {} } = auth;
+    if (userProvider == null) return { kind: "settings-unreadable" };
     const provider = userProvider.provider;
     if (userProvider.providerInvalid) {
       console.info("Codex custom provider definition is invalid; the check did not start.");
