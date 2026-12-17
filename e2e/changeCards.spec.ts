@@ -696,6 +696,20 @@ test("narrow review bar stepper owns Accept/Reject after typing & hover, restore
     await expect(position).toHaveText("2/5");
     await expect(paragraphs.nth(1).locator(".proposal-current")).not.toHaveCount(0);
 
+    // While the bar is up, the narrow card is only ever the bar's change: hovering another one
+    // leaves the card, the bar's number and the marked sentence on the same change (#4200).
+    const narrowCard = window.locator(".change-card-narrow");
+    await pointAndClick(window, paragraphs.nth(1).locator("ins.proposal-insert").first());
+    await expect(narrowCard).toContainText("Neap tides arrive");
+    await paragraphs.nth(3).locator("ins.proposal-insert").first().hover();
+    await settle(window);
+    await expect(position).toHaveText("2/5");
+    await expect(narrowCard).toHaveCount(1);
+    await expect(narrowCard).toContainText("Neap tides arrive");
+    await expect(narrowCard).not.toContainText("At low water");
+    await expect(paragraphs.nth(1).locator(".proposal-current")).not.toHaveCount(0);
+    await expect(paragraphs.nth(3).locator(".proposal-current")).toHaveCount(0);
+
     await pointAndClick(window, paragraphs.nth(1));
     await window.keyboard.press("End");
     await window.keyboard.type(" TYPED");
