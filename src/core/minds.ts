@@ -8,6 +8,7 @@ import {
 } from "./api";
 import { InvalidInputError, isRecord, NotFoundError } from "./errors";
 import { parseKind } from "./mindAccess";
+import { parseSearchScope } from "./scope";
 import { isChatModelChoice } from "./settings";
 import type { Database } from "./storage";
 
@@ -74,6 +75,13 @@ export function parseMindModel(model: unknown): ChatModelChoice | null {
   if (!isChatModelChoice(model)) throw new InvalidInputError({ key: "error.question.model" });
   return model;
 }
+
+/** What `createMind` makes a Note with besides its row: its heading, model and Search scope. */
+export const madeMindOptions = (input: unknown) => ({
+  headed: isRecord(input) && input.headed === true,
+  model: isRecord(input) ? parseMindModel(input.model) : null,
+  scope: isRecord(input) && input.scope != null ? parseSearchScope(input.scope) : null,
+});
 
 /** A list of ids, each once, in order. */
 export function parseIds(ids: unknown, what: string): string[] {

@@ -448,12 +448,12 @@ import { createMindSnapshots } from "./mindSnapshots";
 import { createMindSources } from "./mindSources";
 import {
   createMinds,
+  madeMindOptions,
   type NewMind,
   parseCreateMindInput,
   parseFolderChoice,
   parseIds,
   parseMindId,
-  parseMindModel,
 } from "./minds";
 import {
   contentWithoutChecks,
@@ -8797,11 +8797,7 @@ export function createCore(adapters: CoreAdapters): Core {
   api = {
     createMind: async (input) =>
       leftEmptyNotes.made(input, () =>
-        makeMind(parseCreateMindInput(input), {
-          headed: isRecord(input) && input.headed === true,
-          model: isRecord(input) ? parseMindModel(input.model) : null,
-          scope: isRecord(input) && input.scope != null ? parseSearchScope(input.scope) : null,
-        }),
+        makeMind(parseCreateMindInput(input), madeMindOptions(input)),
       ),
     duplicateMind: async (mindId) => {
       const source = minds.get(mindId);
