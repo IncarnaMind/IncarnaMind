@@ -26,7 +26,9 @@ function firstInView(ranges: readonly Range[], scroller: HTMLElement | null): nu
   let high = ranges.length;
   while (low < high) {
     const middle = (low + high) >> 1;
-    if ((ranges[middle]?.getBoundingClientRect().bottom ?? 0) < top) low = middle + 1;
+    const rect = ranges[middle]?.getBoundingClientRect();
+    // A match not laid out, as in a slide's folded notes, is where its fold opens: not above.
+    if (rect && rect.height > 0 && rect.bottom < top) low = middle + 1;
     else high = middle;
   }
   return low < ranges.length ? low : 0;
