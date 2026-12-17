@@ -5,8 +5,10 @@ import {
   unitSlicesForRange,
 } from "./reportFileQuoteMatch";
 
-// A page's line in a Document's file ("[Page 2]", "[Page 2 (ii)]") or a page mark ("[p. 2]").
-const PAGE_MARK = /\[(?:Page\s+|p\.\s*)(\d+)(?:\s*\([^)\]\n]*\))?\]/gi;
+// A page's line in a Document's file ("[Page 2]", "[Page 2 (ii)]"), which starts a line there,
+// or a page mark ("[p. 2]"). "[Page 9]" inside a sentence is the Document's own words.
+const PAGE_MARK =
+  /^[ \t]*\[Page\s+(\d+)(?:\s*\([^)\]\n]*\))?\]|\[p\.\s*(\d+)(?:\s*\([^)\]\n]*\))?\]/gim;
 
 /**
  * A file quote without the page lines or marks the AI copied with it, and the one page they name:
@@ -15,7 +17,7 @@ const PAGE_MARK = /\[(?:Page\s+|p\.\s*)(\d+)(?:\s*\([^)\]\n]*\))?\]/gi;
 export function quotedPage(quote: string): { quote: string; page: number | null } {
   const marks = [...quote.matchAll(PAGE_MARK)];
   if (marks.length === 0) return { quote, page: null };
-  const pages = new Set(marks.map((mark) => Number(mark[1])));
+  const pages = new Set(marks.map((mark) => Number(mark[1] ?? mark[2])));
   const page = pages.size === 1 ? ([...pages][0] ?? null) : null;
   return { quote: quote.replace(PAGE_MARK, "\n").trim(), page };
 }

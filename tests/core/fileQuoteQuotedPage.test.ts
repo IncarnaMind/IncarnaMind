@@ -91,4 +91,13 @@ describe("a phrase on two pages of one Passage (#4392)", () => {
     const [first, second] = [`Setup. ${literal}`, "Then: Enter as the exact identifier."];
     expect(resolve(literal, [first, second])).toEqual({ pages: [1, 2], units: [] });
   });
+
+  // protects=a page line copied before a sentence names the page, and a page line inside the sentence stays its words; fails_when=the words inside are taken out too, so the sentence is not found, or a page holding the sentence without them is cited
+  it.each([
+    ["holds the sentence", "Setup. Enter [Page 9] as the exact identifier.", [2, 2]],
+    ["holds it without the bracketed words", "Setup. Enter as the exact identifier.", null],
+  ])("reads only the line-start page line when the named page %s", (_, second, pages) => {
+    const quote = "[Page 2]\nEnter [Page 9] as the exact identifier.";
+    expect(resolve(quote, ["Unrelated text.", second]).pages).toEqual(pages);
+  });
 });
