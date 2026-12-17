@@ -47,6 +47,7 @@ import {
 import { nameOlderCitations } from "../../../shared/signOffs";
 import { spanOf } from "../../../shared/tableRows";
 import { iconMarkup } from "../components/icons";
+import { changeWordsOf, typedIn } from "./aiWords";
 import { hasCardMarksPlugin } from "./changeStepperState";
 import { outOfDateWithFollowed } from "./followedOutOfDate";
 
@@ -332,8 +333,9 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
       const text = node.isInline
         ? NODE_CHARACTER
         : node.textBetween(0, node.content.size, "\n", NODE_CHARACTER);
-      if (attribute.kind === "insert") proposal.added += text;
-      else {
+      if (attribute.kind === "insert") {
+        proposal.added += node.isInline ? text : changeWordsOf(node, attribute, NODE_CHARACTER);
+      } else {
         proposal.removed += text;
         removes(
           attribute.id,
@@ -773,12 +775,16 @@ function decorationsFor(
       // A node a Proposal adds or removes is drawn like its words (node views draw no marks).
       if (range.node) {
         const theirs = proposal.theirs ? " proposal-theirs" : "";
+        const node = doc.nodeAt(range.from);
+        const added = node ? readProposalAttribute(node.attrs[PROPOSAL_ATTRIBUTE]) : null;
+        const typed =
+          node && added?.kind === "insert" && typedIn(node, added) ? " proposal-typed" : "";
         // A picture or chart taken out says so on its frame, not by a line across it (#3429).
-        const visual = VISUAL_NODES.has(doc.nodeAt(range.from)?.type.name ?? "");
+        const visual = VISUAL_NODES.has(node?.type.name ?? "");
         const mark = proposal.id === active ? " proposal-current" : "";
         decorations.push(
           Decoration.node(range.from, range.to, {
-            class: `proposal-node proposal-node--${range.node}${theirs}${stale}${mark}`,
+            class: `proposal-node proposal-node--${range.node}${theirs}${typed}${stale}${mark}`,
             "data-proposal-id": proposal.id,
             ...(range.node === "delete" &&
               visual && { "data-removed": t("proposal.removedBlock") }),
