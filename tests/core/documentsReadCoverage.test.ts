@@ -7,11 +7,12 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import type { Core, Logger } from "../../src/core";
+import { type Core, DATABASE_FILE, type Logger } from "../../src/core";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
 import * as readCoverage from "../../src/core/agents/readCoverage";
 import * as resultBound from "../../src/core/agents/resultBound";
 import { createFakeAnalysisRuntime, type FakeAnswer } from "../../src/core/analysis/fake";
+import { openDatabase } from "../../src/core/storage";
 import {
   type AgentLaunch,
   ALL_SHARED_ID,
@@ -283,8 +284,92 @@ describe("Document reading coverage and persisted turn steps (#3977)", () => {
       expect(ended?.reading?.documents.find((d) => d.name === "alpha")?.state).toBe("untouched");
       expect(ended?.reading?.documents.find((d) => d.name === "beta")?.state).toBe("earlier");
       expect(ended?.reading?.documents.find((d) => d.name === "gamma")?.state).toBe("read");
+      await ctx.core.close();
+      const reopened = startCore(ctx.dataDir, {
+        ownAi: makeRunner(async (agent) => {
+          await readWholeDocument(agent, ctx.docIds[2] ?? "");
+          return { kind: "finished", reply: "Read after reopening." };
+        }).adapter,
+        agents: await agentsAdapter(ctx.dataDir),
+        conversationFiles: false,
+      });
+      const events: NoteTurnEvent[] = [];
+      reopened.on("agents.noteTurn", (event) => events.push(event));
+      try {
+        const next = await reopened.askInNote({
+          mindId: ctx.mind.id,
+          conversationId: first.conversationId,
+          pairingId: ctx.pairing.id,
+          words: "after reopening",
+        });
+        const after = await waitTurnEnded(reopened, next, events);
+        expect(after.reading?.documents.find((d) => d.name === "alpha")?.state).toBe("untouched");
+        expect(after.reading?.documents.find((d) => d.name === "beta")?.state).toBe("earlier");
+        expect(after.reading?.documents.find((d) => d.name === "gamma")?.state).toBe("read");
+      } finally {
+        await reopened.close();
+      }
     } finally {
       await ctx.core.close();
+    }
+  }, 60_000);
+
+  it("keeps earlier reading from a conversation saved before start times were recorded", async () => {
+    const ctx = await setupFolder(
+      async (agent) => {
+        await readWholeDocument(agent, ctx.docIds[0] ?? "");
+        return { kind: "finished", reply: "Read the first document." };
+      },
+      {
+        docs: [
+          { name: "alpha.md", content: "Alpha states the first fact." },
+          { name: "beta.md", content: "Beta states the second fact." },
+        ],
+      },
+    );
+    const first = await ctx.core.askInNote({
+      mindId: ctx.mind.id,
+      pairingId: ctx.pairing.id,
+      words: "read alpha",
+    });
+    await waitTurnEnded(ctx.core, first, ctx.events);
+    if (first.kind !== "started") throw new Error("First request did not start");
+    await ctx.core.close();
+    const db = openDatabase(join(ctx.dataDir, DATABASE_FILE));
+    try {
+      db.run("UPDATE own_ai_turns SET started_at = NULL WHERE id = ?", [first.turnId]);
+    } finally {
+      db.close();
+    }
+    const reopened = startCore(ctx.dataDir, {
+      ownAi: makeRunner(async (agent) => {
+        await readWholeDocument(agent, ctx.docIds[1] ?? "");
+        return { kind: "finished", reply: "Read the second document." };
+      }).adapter,
+      agents: await agentsAdapter(ctx.dataDir),
+      conversationFiles: false,
+    });
+    const events: NoteTurnEvent[] = [];
+    reopened.on("agents.noteTurn", (event) => events.push(event));
+    try {
+      const second = await reopened.askInNote({
+        mindId: ctx.mind.id,
+        conversationId: first.conversationId,
+        pairingId: ctx.pairing.id,
+        words: "read beta",
+      });
+      const ended = await waitTurnEnded(reopened, second, events);
+      expect(ended.reading?.documents.find((d) => d.name === "alpha")?.state).toBe("earlier");
+      expect(ended.reading?.documents.find((d) => d.name === "beta")?.state).toBe("read");
+      const rows = queryDatabase<{ started_at: string | null }>(
+        ctx.dataDir,
+        "SELECT started_at FROM own_ai_turns WHERE conversation_id = ? ORDER BY created_at, rowid",
+        [first.conversationId],
+      );
+      expect(rows[0]?.started_at).toBeNull();
+      expect(rows[1]?.started_at).toMatch(/^\d{4}-\d\d-\d\dT.*Z$/);
+    } finally {
+      await reopened.close();
     }
   }, 60_000);
 

@@ -12,6 +12,31 @@ const userVersion = (db: ReturnType<typeof openDatabase>) =>
   db.get<{ user_version: number }>("PRAGMA user_version")?.user_version;
 
 describe("Migrations", () => {
+  test("keeps old conversation turns without inventing a start time", async () => {
+    const db = openDatabase(join(await createTempDataFolder(), "old-turns.db"));
+    try {
+      migrate(
+        db,
+        migrations.filter((migration) => migration.version < 194),
+      );
+      db.exec(`
+        INSERT INTO own_ai_conversations (id, mind_id, pairing_id, created_at, updated_at)
+          VALUES ('conversation', 'note', 'pairing', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+        INSERT INTO own_ai_turns (id, conversation_id, request, outcome, created_at, updated_at)
+          VALUES ('turn', 'conversation', 'Read the Document', 'landed', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:01.000Z');
+      `);
+      migrate(db);
+      expect(
+        db.get("SELECT request, created_at, started_at FROM own_ai_turns WHERE id = 'turn'"),
+      ).toEqual({
+        request: "Read the Document",
+        created_at: "2026-01-01T00:00:00.000Z",
+        started_at: null,
+      });
+    } finally {
+      db.close();
+    }
+  });
   // protects=a database from before the AI kept its own abilities in a Note's conversation (#3653) gains what it asks and its mode: every live conversation begins anew once, a deleted one is left as it was, and the requests are kept; fails_when=an existing conversation resumes the prompt that said it had no tools, or a database at 163 doesn't open
   test("a conversation kept before 164 begins anew once, with its requests kept", async () => {
     const db = openDatabase(join(await createTempDataFolder(), "conversations.db"));
