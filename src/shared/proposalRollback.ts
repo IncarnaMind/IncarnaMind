@@ -20,7 +20,7 @@ import {
   resolveProposalText,
   type StagedClockRanges,
 } from "./proposalRollbackText";
-import { dropRows } from "./tableRows";
+import { columnsOf, dropRows } from "./tableRows";
 
 export { diffStateVectors, isStagedItem, resolveProposalText, type StagedClockRanges };
 
@@ -138,11 +138,11 @@ function keepCell(cell: Y.XmlElement): void {
 
 /**
  * Before a writing that added columns or rows to the User's table is rejected or rolled back: when
- * the User typed in any cell it added, every column it added there stays, empty but for their words,
- * so no row that stays loses a cell and the table keeps its shape however its cells are merged;
- * otherwise all it added goes, as it does on a Reject that can't tell their words (`keepsTyped`). The
- * cells that stay go in `kept`; returns what the rest of the decision takes out of the table, which
- * those columns are not.
+ * the User typed in a cell it added that can keep their words (`keepsTyped`, decided for each column
+ * or row as a whole), each such column stays, every cell of it, empty but for their words, so no row
+ * that stays loses a cell and the table keeps its shape however its cells are merged; otherwise all
+ * it added goes. The cells that stay go in `kept`; returns what the rest of the decision takes out
+ * of the table, which those columns are not.
  */
 export function keepTypedColumns(
   table: Y.XmlElement,
@@ -158,37 +158,40 @@ export function keepTypedColumns(
     const ref = readAttribute(part.getAttribute(PROPOSAL_ATTRIBUTE));
     return ref?.kind === "insert" && wanted(ref) ? ref : null;
   };
-  interface Writing {
+  interface Part {
     refs: ProposalRef[];
     parts: Y.XmlElement[];
-    columns: Y.XmlElement[];
-    typed: boolean;
+    cells: Y.XmlElement[];
   }
-  const writings = new Map<string, Writing>();
-  for (const row of table.toArray()) {
+  const writings = new Map<string, Map<string, Part>>();
+  const columnOf = columnsOf(table);
+  for (const [at, row] of table.toArray().entries()) {
     if (!(row instanceof Y.XmlElement)) continue;
     const newRow = added(row);
     for (const cell of row.toArray()) {
       if (!(cell instanceof Y.XmlElement)) continue;
       const ref = newRow ?? added(cell);
       if (!ref) continue;
-      const writing = writings.get(ref.request) ?? {
-        refs: [],
-        parts: [],
-        columns: [],
-        typed: false,
-      };
-      writing.refs.push(ref);
-      writing.parts.push(newRow ? row : cell);
-      if (!newRow) writing.columns.push(cell);
-      writing.typed ||= hasUserContent(cell, ranges ?? REJECTED);
-      writings.set(ref.request, writing);
+      const parts = writings.get(ref.request) ?? new Map<string, Part>();
+      const key = newRow ? `row ${at}` : `column ${columnOf.get(cell)}`;
+      const part = parts.get(key) ?? { refs: [], parts: [], cells: [] };
+      part.refs.push(ref);
+      part.parts.push(newRow ? row : cell);
+      part.cells.push(cell);
+      parts.set(key, part);
+      writings.set(ref.request, parts);
     }
   }
   const staying = new Set<string>();
-  for (const [request, { refs, parts, columns, typed }] of writings) {
-    // One writing's columns stay or go whole, so no row is left a cell short.
-    if (!typed || !(ranges || refs.every((ref) => keepsTyped(ref, addOnly, parts)))) continue;
+  for (const [request, parts] of writings) {
+    let typed = false;
+    const columns: Y.XmlElement[] = [];
+    for (const [key, part] of parts) {
+      if (!(ranges || part.refs.every((ref) => keepsTyped(ref, addOnly, part.parts)))) continue;
+      typed ||= part.cells.some((cell) => hasUserContent(cell, ranges ?? REJECTED));
+      if (key.startsWith("column")) columns.push(...part.cells);
+    }
+    if (!typed) continue;
     staying.add(request);
     for (const cell of columns) kept.add(cell);
   }

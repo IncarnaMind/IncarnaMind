@@ -37,6 +37,7 @@ import {
   targetText,
 } from "../../src/shared/proposals";
 import { optionsWith, QUOTES } from "../helpers/agentChanges";
+import { typeText } from "../helpers/editor";
 
 const page = new DOMParser().parseFromString(
   "<!doctype html><html><head></head><body></body></html>",
@@ -873,5 +874,38 @@ describe("a chart drawn from a table's change a row the User typed into puts out
     expect(redraw()?.outOfDate).toBe(true);
     const line = editor.view.dom.querySelector('[data-testid="change-out-of-date"]');
     expect(line?.closest("td")?.textContent).toContain("18400");
+  });
+});
+
+describe("a column put in and another moved by one change, the User typing in the new column (#4392)", () => {
+  // protects=a Reject keeps the column put in where the User typed, every cell of it and empty but for their words, though the same change moved another column, which goes back; every other value stays under its heading; fails_when=the moved column makes the new one go cell by cell, so the typed cell alone stays and the values after it slide a column
+  it.each(["all", "each"] as const)("Reject %s keeps the values under their headings", (which) => {
+    const sent = pipe(
+      ["Item", "Year", "Source", "Figure"],
+      ["Licence", "2024", "Finance", LICENCE[1] ?? ""],
+      ["Payback", "2025", "Board", PAYBACK[1] ?? ""],
+    );
+    const editor = editorOf(noteWith(sent));
+    let at = -1;
+    editor.state.doc.descendants((node, pos) => {
+      if (at < 0 && node.isText && node.text === "2024") at = pos + node.nodeSize;
+      return at < 0;
+    });
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, at)));
+    typeText(editor, " My year");
+    const ids = new Set(pendingIn(editor.state).map((each) => each.id));
+    resolveInEditor(editor, which === "all" ? "all" : ids, "reject");
+    const rows = rowsIn(editor.state.doc);
+    for (const row of rows) expect(row, JSON.stringify(rows)).toHaveLength(rows[0]?.length ?? 0);
+    expect(underHeadings(rows)).toEqual([
+      "Item=Licence",
+      "Figure=1,150 ‹cite›",
+      "=My year",
+      "Source=Finance",
+      "Item=Payback",
+      "Figure=14 months ‹cite›",
+      "=",
+      "Source=Board",
+    ]);
   });
 });

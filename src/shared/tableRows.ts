@@ -35,6 +35,12 @@ function placesOf(rows: readonly Y.XmlElement[]): Placed[] {
   return places;
 }
 
+/** The column each cell of `table` starts at, past the cells merged down into its row. */
+export function columnsOf(table: Y.XmlElement): Map<Y.XmlElement, number> {
+  const rows = table.toArray().filter((row): row is Y.XmlElement => row instanceof Y.XmlElement);
+  return new Map(placesOf(rows).map((place) => [place.cell, place.column]));
+}
+
 /**
  * Takes the rows at `dropped` out of `table`, the rest keeping their columns: a merged cell covers
  * only the rows that stay, and one that starts in a row that goes is left, empty, at the start of
