@@ -13,11 +13,11 @@ import type {
 import { isStrongMatch, queryOf } from "../../src/core/suggestions";
 import {
   continuationOf,
-  numbersBacked,
   readReply,
   suggestionPrompt,
   unfinishedSentence,
 } from "../../src/core/suggestions/prompt";
+import { numbersBacked } from "../../src/shared/numbersBacked";
 import { setUpWithDocuments } from "../helpers/citations";
 import {
   createTempDataFolder,
