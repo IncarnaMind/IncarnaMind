@@ -201,11 +201,12 @@ for (const language of ["en", "zh-CN"] as const) {
       await picture(app, window, `first-recording-bar-downloading-${language}`);
 
       // Paused while the model downloads, the line says paused, not recording (#4158).
-      await pointAndClick(window, window.getByTestId("meeting-pause"));
+      const meetingId = (await meetings(window))[0]?.id ?? "";
+      await (await bridge(window)).evaluate((each, id) => each.pauseMeeting(id), meetingId);
       await expect(window.getByTestId("meeting-foot")).toHaveAttribute("data-status", "paused");
       await expect(line).toHaveText(say(language, "meetings.transcript.downloadingPaused", PART));
       await picture(app, window, `first-recording-bar-paused-downloading-${language}`);
-      await pointAndClick(window, window.getByTestId("meeting-resume"));
+      await (await bridge(window)).evaluate((each, id) => each.resumeMeeting(id), meetingId);
       await expect(window.getByTestId("meeting-foot")).toHaveAttribute("data-status", "recording");
       await expect(line).toHaveText(say(language, "meetings.transcript.downloading", PART));
 
