@@ -7,35 +7,47 @@
 
 import type * as Y from "yjs";
 import { resultFromParts } from "../../../shared/claimParts";
-import type { ClaimCheckPart, ClaimCheckResult } from "../../api";
+import type {
+  CheckedVersion,
+  ClaimCheckAttributes,
+  ClaimCheckPart,
+  ClaimCheckResult,
+  LeftOutDocument,
+} from "../../api";
 import { checkedSentences } from "./sentences";
 
-interface ReadingDocuments {
-  /** The Documents usable while their scanned pages are still read. */
-  stillReading(): readonly string[];
-  live(documentIds: readonly string[]): readonly { name: string }[];
-}
+type Verdict = { verdict: string; versions: CheckedVersion[]; excluded: LeftOutDocument[] };
 
 /**
- * `result`, its unsupported parts Not checked yet while the sentence marked `checkId` rests on a
- * Document whose pages are still read: one it cites, or with no Citation, one of `scope` (null:
- * every Document), asked only then.
+ * `result`, its unsupported parts Not checked yet while the sentence marked `check` rests on a
+ * Document `reading` gives (those still read, or read since its search ran): one it cites, or with
+ * no Citation, one of its scope (null: every Document), asked only then.
  */
 export function heldWhileRead(
   result: ClaimCheckResult,
-  documents: ReadingDocuments,
-  sentence: { blocks: Y.XmlFragment; checkId: string },
-  scope: () => readonly string[] | null,
+  documents: { live(documentIds: readonly string[]): readonly { name: string }[] },
+  sentence: {
+    blocks: Y.XmlFragment;
+    check: Pick<ClaimCheckAttributes, "id" | "scope">;
+    mindId: string;
+    reading: () => readonly string[];
+  },
+  scopeOf: (
+    mindId: string,
+    widened: boolean,
+  ) => { check: { scope: { documentIds: readonly string[] | null } } },
 ): ClaimCheckResult {
   const unsupported = result.parts
     ? result.parts.some((part) => part.verdict === "unsupported")
     : result.verdict === "unsupported";
-  const reading = unsupported ? documents.stillReading() : [];
+  const reading = unsupported ? [...new Set(sentence.reading())] : [];
   if (reading.length === 0) return result;
   const cited = checkedSentences(sentence.blocks)
-    .find((each) => each.check.id === sentence.checkId)
+    .find((each) => each.check.id === sentence.check.id)
     ?.citations.flatMap((each) => (each.documentId ? [each.documentId] : []));
-  const within = cited?.length ? cited : scope();
+  const within = cited?.length
+    ? cited
+    : scopeOf(sentence.mindId, sentence.check.scope.widened).check.scope.documentIds;
   const names = documents
     .live(within === null ? reading : reading.filter((id) => within.includes(id)))
     .map((each) => each.name);
@@ -44,21 +56,57 @@ export function heldWhileRead(
     names.length === 1
       ? { reason: "pages-reading" as const, detail: names[0] ?? "" }
       : { reason: "pages-reading-many" as const, detail: String(names.length) };
+  const notChecked = (judgment: Verdict) => ({
+    verdict: "not-checked" as const,
+    ...held,
+    versions: judgment.versions,
+    excluded: judgment.excluded,
+  });
+  const waiting = <J extends Verdict>(judgment: J) =>
+    judgment.verdict === "unsupported" ? notChecked(judgment) : judgment;
   if (!result.parts) {
     return {
-      verdict: "not-checked",
-      ...held,
-      versions: result.versions,
-      excluded: result.excluded,
+      ...notChecked(result),
       ...(result.readDocuments && { readDocuments: result.readDocuments }),
     };
   }
+  // A part's verdict is made again from its figures' (`resultFromParts`): they are held too.
   return resultFromParts(
     result.parts.map(
       (part): ClaimCheckPart =>
         part.verdict === "unsupported"
-          ? { ...part, verdict: "not-checked", ...held, unsupported: null }
+          ? {
+              ...part,
+              verdict: "not-checked",
+              ...held,
+              unsupported: null,
+              ...(part.figures && {
+                figures: part.figures.map((figure) => ({
+                  ...figure,
+                  result: waiting(figure.result),
+                })),
+              }),
+              ...(part.remainder && { remainder: waiting(part.remainder) }),
+            }
           : part,
     ),
   );
+}
+
+/**
+ * When each Document's scanned pages landed, as its status changes tell: a search made before
+ * then missed them (#3289).
+ */
+export function scannedPagesLanded(now: () => Date) {
+  const reading = new Set<string>();
+  const landedAt = new Map<string, string>();
+  return {
+    changed(document: { id: string; stillReading?: unknown }) {
+      if (document.stillReading) reading.add(document.id);
+      else if (reading.delete(document.id)) landedAt.set(document.id, now().toISOString());
+    },
+    /** The Documents whose scanned pages landed at `since` (an ISO 8601 time) or after. */
+    since: (since: string) =>
+      [...landedAt].flatMap(([documentId, at]) => (at >= since ? [documentId] : [])),
+  };
 }

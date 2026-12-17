@@ -2,13 +2,15 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
-import { describe, expect, onTestFinished, test } from "vitest";
+import type { MockLanguageModelV4 } from "ai/test";
+import { beforeAll, describe, expect, onTestFinished, test } from "vitest";
 import type { Core, Document, RecognizedLine, TextRecognizer } from "../../src/core";
 import { createFakeTextRecognizer } from "../../src/core/documents/scan/fake";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { reasonText } from "../../src/shared/claimReason";
 import { translate } from "../../src/shared/i18n";
 import type { Translate } from "../../src/shared/locations";
+import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel, type Plan, sentenceOf } from "../helpers/checks";
 import { createTempDataFolder, NO_MODEL_FILES, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -79,14 +81,43 @@ function waitFor(core: Core, check: (documents: Document[]) => boolean): Promise
   });
 }
 
-async function setUp(alsoReading: string[] = []) {
+/** The model, its answer on `sentence` once it has searched waiting for `until`, `asked` called first. */
+function pausedAfterSearch(
+  model: MockLanguageModelV4,
+  sentence: string,
+  asked: () => void,
+  until: Promise<void>,
+) {
+  const searched = (options: { prompt: readonly { role: string }[] }) =>
+    options.prompt.some((message) => message.role === "tool") &&
+    JSON.stringify(options.prompt).includes(sentence);
+  const wait = async <T>(answer: () => PromiseLike<T>) => {
+    asked();
+    await until;
+    return answer();
+  };
+  const waiting: MockLanguageModelV4 = Object.create(model);
+  waiting.doStream = (options) =>
+    searched(options) ? wait(() => model.doStream(options)) : model.doStream(options);
+  waiting.doGenerate = (options) =>
+    searched(options) ? wait(() => model.doGenerate(options)) : model.doGenerate(options);
+  return waiting;
+}
+
+async function setUp(
+  alsoReading: string[] = [],
+  pause?: { asked: () => void; until: Promise<void> },
+) {
   const dataDir = await createTempDataFolder();
   const calls: ModelCall[] = [];
   const held = heldRecognizer();
+  const model = checkingModel(plans, calls);
   const core = startCore(dataDir, {
     textRecognizer: held.recognizer,
     textRecognitionModelSource: NO_MODEL_FILES,
-    createChatModel: scriptedModels(checkingModel(plans, calls)).createChatModel,
+    createChatModel: scriptedModels(
+      pause ? pausedAfterSearch(model, NOWHERE, pause.asked, pause.until) : model,
+    ).createChatModel,
   });
   onTestFinished(() => core.close());
   await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
@@ -199,6 +230,99 @@ describe("a Check while a Document's scanned pages are still read (#3289)", () =
       detail: "2",
     });
     expect(held.get(CITED)?.state).toBe("unsupported");
+  });
+
+  // protects=a sentence whose search ran before the scanned pages landed is held even when its verdict comes after; fails_when=the hold looks only at the Documents still read when the verdict is written; no_claim=none beyond protects.
+  test("holds a verdict from a search made before the pages landed", async () => {
+    let asked = () => {};
+    const askedOnce = new Promise<void>((resolve) => {
+      asked = resolve;
+    });
+    let release = () => {};
+    const until = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { core, held, harbour, check, marks } = await setUp([], { asked, until });
+
+    const checked = check();
+    await askedOnce;
+    held.open();
+    await waitFor(core, (documents) =>
+      documents.some((each) => each.id === harbour.id && each.stillReading === undefined),
+    );
+    release();
+    expect(await checked).toMatchObject({ kind: "checked" });
+    expect((await marks()).get(NOWHERE)).toEqual({
+      state: "not-checked",
+      reason: "pages-reading",
+      detail: "Harbour plan",
+    });
+  });
+});
+
+describe("the own AI's Check while a Document's scanned pages are still read (#3289)", () => {
+  beforeAll(async () => {
+    await buildAgentShim();
+  }, 60_000);
+
+  // protects=a sentence the own AI took while the pages were read, and reports not found once they land, is held; fails_when=the hold looks only at the Documents still read when its report comes; no_claim=the built-in check, tested above.
+  test("holds what it reports not found from a search made before the pages landed", async () => {
+    const held = heldRecognizer();
+    const { core } = await startAgentsCore(checkingModel({}), {
+      textRecognizer: held.recognizer,
+      textRecognitionModelSource: NO_MODEL_FILES,
+    });
+    onTestFinished(() => core.close());
+    const sources = await createSourceFolder();
+    const {
+      documents: [harbour],
+    } = await core.addDocuments([
+      await writeSourceFile(sources, "Harbour plan.pdf", buildPdf(HARBOUR)),
+    ]);
+    if (!harbour) throw new Error("Not added.");
+    await waitFor(core, (documents) =>
+      documents.some((each) => each.id === harbour.id && each.stillReading !== undefined),
+    );
+    const coast = await core.createLibraryGroup({ name: "Coast", description: "" });
+    await core.assignDocumentGroup(harbour.id, coast.id);
+    await core.setAgentsEnabled(true);
+    const { launch } = await core.connectAgent({
+      name: "Claude Code",
+      folderIds: [coast.id],
+      propose: true,
+    });
+    const agent = await connectLegacyAgent(launch);
+    const tool = async <T>(name: string, args: Record<string, unknown>) => {
+      const result = (await agent.callTool({ name, arguments: args })) as {
+        isError?: boolean;
+        structuredContent?: unknown;
+      };
+      expect(result.isError ?? false).toBe(false);
+      return result.structuredContent as T;
+    };
+    const { mindId } = await tool<{ mindId: string }>("create_mind", {
+      title: "Harbour",
+      markdown: NOWHERE,
+    });
+    const given = await tool<{ task: string }>("check_mind_yourself", { mindId });
+
+    held.open();
+    await waitFor(core, (documents) =>
+      documents.some((each) => each.id === harbour.id && each.stillReading === undefined),
+    );
+    await tool("report_check", {
+      mindId,
+      task: given.task,
+      results: [{ n: 1, verdict: "not found", cites: [] }],
+    });
+    const client = await connectToMind(core, mindId);
+    await client.settled();
+    const [span] = claimSpans(readMind(client), null);
+    expect(span?.check).toMatchObject({
+      state: "not-checked",
+      reason: "pages-reading",
+      detail: "Harbour plan",
+    });
   });
 });
 

@@ -504,6 +504,7 @@ export interface JudgedOutsideOptions {
     blocks: Y.XmlFragment,
     mindId: string,
     sourceText?: string,
+    searchedFrom?: string,
   ): ClaimCheckAttributes;
   /**
    * Persists `versions` for `mindId` before any mark referencing them is written (#3961).
@@ -760,6 +761,8 @@ interface GivenTask {
   explainAsked: Set<string>;
   /** Hand-out table & skip snapshot for per-cell workbooks, locking every reported item's basis (#3920). */
   workbook?: HandoutWorkbook;
+  /** When it was given: what it was checked with was searched after (#3289). */
+  givenAt: string;
 }
 
 interface LineContext extends SentenceContext {
@@ -1264,6 +1267,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
       landedNs: new Set(),
       explainAsked: new Set(),
       ...(workbook && { workbook }),
+      givenAt: options.now().toISOString(),
     });
     for (const [oldestKey, oldestTask] of given) {
       if (given.size <= TASKS_KEPT) break;
@@ -1790,7 +1794,15 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               },
             }),
           });
-          const markedMark = options.withResult(mark, result, at, blocks, mindId, sentence.said);
+          const markedMark = options.withResult(
+            mark,
+            result,
+            at,
+            blocks,
+            mindId,
+            sentence.said,
+            kept?.givenAt,
+          );
           markSentence(sentence.element, sentence.from, sentence.to, markedMark);
           if (share) {
             const id = lineId(sentence);
@@ -2342,7 +2354,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             const change =
               givenChangeVal && "change" in givenChangeVal ? givenChangeVal.change : null;
             const fullMark = attachOutsideMarkExtras(
-              options.withResult(mark, result, at, blocks, mindId, sentence.said),
+              options.withResult(mark, result, at, blocks, mindId, sentence.said, kept?.givenAt),
               result,
               change,
               confirmedOtherwise,
