@@ -69,6 +69,8 @@ const NAMES = [
   "Minutes",
   "季度报告",
   "Index",
+  "Straße",
+  "STRASSE",
   `Long ${"Harbour quarterly review ".repeat(15)}`,
 ];
 /** Enough Documents at once for the index to be split by Folder (CONVERSATION_INDEX_SPLIT_BYTES). */
