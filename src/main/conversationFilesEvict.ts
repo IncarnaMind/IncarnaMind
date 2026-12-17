@@ -92,9 +92,10 @@ export async function clearOneConversationFolder(
     }
     if (options?.shouldAbort?.()) return "skipped";
     if (stateError !== null) {
-      if (!ownFolder) throw stateError;
+      // Unread state may record copies in another folder, so only a removal here can be quiet.
+      if (!ownFolder || outcome !== "removed") throw stateError;
       await failedClear(stateError, [ownFolder], deps.log);
-      return outcome === "removed" ? "removed" : "already-absent";
+      return "removed";
     }
     await deps.state.pruneInvalid?.();
     deps.knownKeys.delete(key);
@@ -125,7 +126,7 @@ export async function clearOneConversationFolder(
       anyRemoved: ownRemoved,
       unsafeTarget: { readManifest: readManifestStatus },
     }).catch(async (error: unknown) => {
-      await failedClear(error, [recorded.folder], deps.log);
+      await failedClear(error, [recorded.folder, ownRemoved ? null : ownFolder], deps.log);
       return "already-absent" as const;
     });
     if (settled === "skipped" && !options?.shouldAbort?.()) {

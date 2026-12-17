@@ -53,6 +53,47 @@ describe("the order copies taken away leave in (#4392)", () => {
     }
   });
 
+  it("clears a running conversation first when the program loses its consent", async () => {
+    await buildAgentShim();
+    const world = await startWorld();
+    try {
+      const { core } = world;
+      const alpha = await core.createLibraryGroup({ name: "Alpha", description: "" });
+      const src = await createSourceFolder();
+      const [harbour] = await addAndProcess(core, [
+        await writeSourceFile(src, "Harbour.md", "# Harbour\n\nThe fact qd0v1q holds.\n"),
+      ]);
+      if (!harbour) throw new Error("Could not add the Document");
+      await core.assignDocumentGroup(harbour.id, alpha.id);
+      const pairingId = await connectProgram(world, "claude-code", [alpha.id]);
+      const ask = async (title: string) => {
+        const mind = await core.createMind({ title, folderId: alpha.id });
+        const start = await core.askInNote({ mindId: mind.id, pairingId, words: "Sum up." });
+        if (start.kind !== "started") throw new Error(`Not started: ${start.kind}`);
+        return start;
+      };
+
+      const gate = world.gateNext();
+      const running = await ask("Running");
+      await gate.entered;
+      const ids: string[] = [];
+      for (const title of ["Older", "Newer"]) {
+        const start = await ask(title);
+        await turnEnd(world, start);
+        ids.push(start.conversationId);
+      }
+      const [older, newer] = ids;
+
+      await core.revokeConsent("hosted-agents", `agent:${pairingId}`);
+      await expect.poll(() => world.cleared.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(3);
+      expect(world.cleared.slice(0, 3)).toEqual([running.conversationId, newer, older]);
+      gate.release();
+      await turnEnd(world, running);
+    } finally {
+      await world.close();
+    }
+  });
+
   it("takes both of two changes from a running conversation within 2 s while a slow pass over 19 others runs", async () => {
     await buildAgentShim();
     const world = await startWorld();

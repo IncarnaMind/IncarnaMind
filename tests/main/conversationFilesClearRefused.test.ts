@@ -4,7 +4,7 @@
  * failure so the User is told where they stay. A failure that leaves nothing behind is only logged.
  */
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -108,5 +108,41 @@ describe("a clear the disk refuses to record (#4392)", () => {
     expect(await clear(folder, { ...state, get: () => Promise.reject(full) })).toBe("removed");
     expect(existsSync(copy)).toBe(false);
     expect(warned).toEqual(["agents.conversationFiles.clearFailedNothingLeft"]);
+  });
+
+  it("rethrows a state it can't read when its own folder is empty and the copies are elsewhere", async () => {
+    const { root, state, clear, warned, copy } = await laidOut();
+    const own = join(root, "other");
+    await mkdir(own);
+
+    await expect(clear(own, { ...state, get: () => Promise.reject(full) })).rejects.toBe(full);
+    expect(existsSync(copy)).toBe(true);
+    expect(warned).not.toContain("agents.conversationFiles.clearFailedNothingLeft");
+  });
+
+  it("names its own folder when it skipped it and the record outside can't be written", async () => {
+    const { folder, state, clear, warned } = await laidOut();
+    const outside = await mkdtemp(join(tmpdir(), "incarnamind-refused-outside-"));
+    made.push(outside);
+    const recordedEmpty = join(outside, "empty");
+    await mkdir(recordedEmpty);
+    // The own folder is a link out of the conversations folder, so the clear skips it.
+    const target = join(outside, "target");
+    await rename(folder, target);
+    await symlink(target, folder, "junction");
+    const recorded = await state.get("c1");
+    if (!recorded) throw new Error("Expected a record");
+    await state.set("c1", { ...recorded, folder: recordedEmpty });
+
+    const refused = await clear(folder, {
+      ...state,
+      set: () => Promise.reject(full),
+      delete: () => Promise.reject(full),
+    }).catch((error: unknown) => error);
+
+    expect(refused).toBeInstanceOf(UnverifiedConversationFolderError);
+    expect((refused as UnverifiedConversationFolderError).cause).toBe(full);
+    expect(existsSync(join(target, "library", "Alpha", "Harbour.txt"))).toBe(true);
+    expect(warned).not.toContain("agents.conversationFiles.clearFailedNothingLeft");
   });
 });

@@ -46,6 +46,8 @@ export interface World {
   readonly logged: { level: "warn" | "error"; event: string }[];
   /** Conversations whose copies a removal took away, in the order the removals began. */
   readonly removed: string[];
+  /** Conversations whose copies were cleared whole, in the order the clears began. */
+  readonly cleared: string[];
   /** The next run waits here instead of finishing at once. */
   gateNext(): RunGate;
   /** Picks which mirrored file a run reports reading, from the files it found. */
@@ -135,6 +137,7 @@ export async function startWorld(
     declined,
     logged,
     removed: [],
+    cleared: [],
     pickRead: (files) => files[0] ?? null,
     gateNext() {
       let entered: (seen: RunSeen) => void = () => undefined;
@@ -246,10 +249,12 @@ export async function startWorld(
         }
         return tracked(real.sync(...args));
       },
-      clear: (key) =>
-        world.faults.holdClears
+      clear: (key) => {
+        world.cleared.push(key);
+        return world.faults.holdClears
           ? new Promise<void>((_, reject) => held.push(reject))
-          : tracked(real.clear(key)),
+          : tracked(real.clear(key));
+      },
       ...(real.markPendingClear && {
         markPendingClear: (key: string) =>
           world.faults.dropMarks

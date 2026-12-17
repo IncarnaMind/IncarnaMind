@@ -50,6 +50,22 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
 
   const readDocumentText = (documentId: string): string => documentTextOf(deps, documentId);
 
+  const inUse = (id: string): boolean =>
+    inFlight.has(id) || deps.activeConversationIds?.().has(id) === true;
+
+  /**
+   * The conversations in use first, then the most recently used, so their copies go soonest
+   * (#4392). `wereInUse` holds those in use when the change began, as a revoke stops them first.
+   */
+  const byUse = (ids: readonly string[], wereInUse?: ReadonlySet<string>): string[] => {
+    const first = (id: string) => inUse(id) || wereInUse?.has(id) === true;
+    return [...ids].sort(
+      (a, b) =>
+        Number(first(b)) - Number(first(a)) ||
+        (plans.get(b)?.usedAt ?? 0) - (plans.get(a)?.usedAt ?? 0),
+    );
+  };
+
   const dropState = (conversationId: string): void => {
     plans.delete(conversationId);
     kept.forget(conversationId);
@@ -280,15 +296,16 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     inFlightIds(): ReadonlySet<string> {
       return new Set(inFlight.keys());
     },
+    inUse,
+    byUse,
     clear(conversationId: string): Promise<void> {
       bump(conversationId);
       dropState(conversationId);
       return deps.store.clear(conversationId);
     },
-    /** Clears the most recently used first, so the conversation in use is cleared soonest (#4392). */
-    clearMany(conversationIds: readonly string[]): Promise<void> {
-      const usedAt = (id: string) => plans.get(id)?.usedAt ?? 0;
-      const ordered = [...conversationIds].sort((a, b) => usedAt(b) - usedAt(a));
+    /** Clears the conversations in use first, then the most recently used (#4392). */
+    clearMany(conversationIds: readonly string[], wereInUse?: ReadonlySet<string>): Promise<void> {
+      const ordered = byUse(conversationIds, wereInUse);
       for (const id of ordered) {
         bump(id);
         dropState(id);

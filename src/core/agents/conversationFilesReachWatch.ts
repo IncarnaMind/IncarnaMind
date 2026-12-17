@@ -49,8 +49,6 @@ export function createConversationFilesReachWatch(deps: {
     ): ConversationReachSnapshot;
   };
   readonly resolveScope?: (scope: SearchScope, mindId: string) => readonly string[] | null;
-  /** Conversations with a request running now: their copies are taken away first. */
-  readonly activeConversationIds?: () => ReadonlySet<string>;
   /** Whether a program may hold copies now: consent given and Local mode off. */
   readonly mayHoldFiles?: (pairingId: string) => boolean;
   /**
@@ -164,13 +162,14 @@ export function createConversationFilesReachWatch(deps: {
       return;
     }
     failing.delete(conversationId);
-    const pairingId = sync.saved(conversationId)?.pairingId;
+    const before = sync.saved(conversationId)?.pairingId;
     try {
       await narrow(conversationId);
     } catch (error) {
       log?.warn("agents.conversationFiles.narrowFailed", { error: nameOf(error) });
-      // Copies we could not narrow are removed whole; the next request lays them out again.
-      await clearOrKeep(conversationId, pairingId);
+      // Copies we could not narrow are removed whole; the next request lays them out again. A
+      // first layout has its pairing only once it is done.
+      await clearOrKeep(conversationId, sync.saved(conversationId)?.pairingId ?? before);
     }
   };
 
@@ -194,13 +193,11 @@ export function createConversationFilesReachWatch(deps: {
    * used first (#4392). A conversation being laid out has its pass after its layout.
    */
   const passInOrder = (ids: readonly string[]) => {
-    const active = deps.activeConversationIds?.() ?? new Set<string>();
-    const inFlight = sync.inFlightIds();
-    const inUse = (id: string) => active.has(id) || inFlight.has(id);
-    for (const id of ids) if (inUse(id)) void schedule(id);
-    const rest = ids
-      .filter((id) => !inUse(id))
-      .sort((a, b) => (sync.saved(b)?.usedAt ?? 0) - (sync.saved(a)?.usedAt ?? 0));
+    const rest: string[] = [];
+    for (const id of sync.byUse(ids)) {
+      if (sync.inUse(id)) void schedule(id);
+      else rest.push(id);
+    }
     lane = lane
       .then(async () => {
         for (const id of rest) {

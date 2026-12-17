@@ -533,10 +533,15 @@ async function expectedFor(state: State, conv: ConvM): Promise<Expected> {
   // Other Notes follow the same effective scope as Documents: Folder scopes include Notes in
   // those Folders and sub-Folders; Document-only scopes include no other Notes; All includes all.
   const noteFolders = effectiveScope === null ? null : new Set(effectiveScope.folderIds);
+  // Behind a wall, the program reaches only what is inside it, whatever else it shares.
+  const insideWall = (folderId: string | null) =>
+    walledFolderId === null ||
+    (folderId !== null && insideAny(folderId, new Set([walledFolderId])));
   const reachedNotes = new Set(
     minds
       .filter((m) => m.id !== own.id)
       .filter((m) => (m.folderId === null ? all : reaches(m.folderId)))
+      .filter((m) => insideWall(m.folderId))
       .map((m) => m.id),
   );
   const otherIds =
@@ -557,7 +562,11 @@ async function expectedFor(state: State, conv: ConvM): Promise<Expected> {
     allowed: true,
     docs,
     notes,
-    reached: new Set(readable.map((d) => d.id)),
+    reached: new Set(
+      readable
+        .filter((d) => d.meetingMindId === own.id || insideWall(folderOf.get(d.id) ?? null))
+        .map((d) => d.id),
+    ),
     reachedNotes,
     why: "",
   };
