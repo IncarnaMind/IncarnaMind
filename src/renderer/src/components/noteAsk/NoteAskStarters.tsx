@@ -1,6 +1,6 @@
 import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SearchScope } from "../../../../core/api";
 import { useT } from "../../i18n";
 import { isLive, useMeetingOf } from "../../meetings";
@@ -20,6 +20,7 @@ import { useMeetingFootShown } from "../meetings/MeetingFoot";
 /**
  * Two things to ask, over an empty Note just above its box (#3894). They go at the first character
  * typed in the box or the Note, or once the Note has a conversation, and stay gone for that Note.
+ * None while a request goes, when `onAsk` is not given.
  */
 export function NoteAskStarters({
   mindId,
@@ -30,7 +31,7 @@ export function NoteAskStarters({
   mindId: string;
   editor: Editor;
   scope: SearchScope | null;
-  onAsk: (words: string) => void;
+  onAsk: ((now: boolean, words: string) => Promise<boolean>) | undefined;
 }) {
   const t = useT();
   const empty = useEditorState({
@@ -66,7 +67,18 @@ export function NoteAskStarters({
               }
             : { kind: "documents", count },
         );
-  const showing = !gone && !used && !conversed && !example && !isLive(meeting) && keys.length > 0;
+  // Gone at the press, before its request is in the list: a second press would send it again.
+  const [pressed, setPressed] = useState<string | null>(null);
+  const pressing = useRef(false);
+  const showing =
+    pressed !== mindId &&
+    onAsk !== undefined &&
+    !gone &&
+    !used &&
+    !conversed &&
+    !example &&
+    !isLive(meeting) &&
+    keys.length > 0;
   // Only a Note that showed them is remembered: the saved list doesn't grow by every Note opened.
   const shownFor = useRef<string | null>(null);
   useEffect(() => {
@@ -76,6 +88,16 @@ export function NoteAskStarters({
     if (used && shownFor.current === mindId) rememberStartersGone(mindId);
   }, [used, mindId]);
   if (!showing) return null;
+  const press = (words: string) => {
+    if (pressing.current) return;
+    pressing.current = true;
+    setPressed(mindId);
+    void onAsk(false, words).then((left) => {
+      pressing.current = false;
+      if (left) rememberStartersGone(mindId);
+      else setPressed(null);
+    });
+  };
   return (
     <div className="note-ask-starters" data-testid="note-ask-starters">
       {keys.map((key) => (
@@ -84,7 +106,7 @@ export function NoteAskStarters({
           type="button"
           className="note-ask-starter"
           data-testid="note-ask-starter"
-          onClick={() => onAsk(t(key))}
+          onClick={() => press(t(key))}
         >
           <CornerDownRightLineIcon />
           <span>{t(key)}</span>

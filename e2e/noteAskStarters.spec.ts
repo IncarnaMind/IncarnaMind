@@ -312,3 +312,55 @@ test("Suggestions go at the first character in the Note or the box, nothing move
     await app.close();
   }
 });
+
+test("A suggestion pressed twice, or both pressed at once, sends one request", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launch();
+  try {
+    const ids = await seedDocuments(window, 3);
+    const offered = ["Summarize these Documents", "What do these Documents disagree on?"];
+    const sentOffered = async () =>
+      (await requestsSent()).filter((each) => offered.some((words) => each.includes(words))).length;
+    const starters = inFront(window, "note-ask-starter");
+
+    await openNote(window, await createNote(window, scopeOf(ids)));
+    await expect(starters).toHaveCount(2);
+    await starters.first().dblclick();
+    await expect(starters).toHaveCount(0);
+    await expect.poll(sentOffered, { timeout: 20_000 }).toBe(1);
+
+    await openNote(window, await createNote(window, scopeOf(ids)));
+    await expect(starters).toHaveCount(2);
+    await starters.first().evaluate((first) => {
+      const rows = first.parentElement?.querySelectorAll("button") ?? [];
+      for (const row of rows) row.click();
+    });
+    await expect(starters).toHaveCount(0);
+    await expect.poll(sentOffered, { timeout: 20_000 }).toBe(2);
+    await window.waitForTimeout(1_000);
+    expect(await sentOffered()).toBe(2);
+  } finally {
+    await app.close();
+  }
+});
+
+test("While a request is under way in another Note, an empty Note offers nothing", async () => {
+  test.setTimeout(120_000);
+  const { app, window } = await launch();
+  try {
+    const ids = await seedDocuments(window, 3);
+    const noteA = await createNote(window, scopeOf(ids));
+    const noteB = await createNote(window, scopeOf(ids));
+    await writeFile(MODE_FILE(), "wait");
+    await openNote(window, noteA);
+    await inFront(window, "note-ask-input").fill("Count the ship calls");
+    await window.keyboard.press("Enter");
+    await expect(inFront(window, "note-ask-stop")).toBeVisible({ timeout: 20_000 });
+    await openNote(window, noteB);
+    await expect(inFront(window, "note-ask-input")).toBeVisible();
+    await expect(inFront(window, "note-ask-stop")).toBeVisible();
+    await expect(inFront(window, "note-ask-starter")).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});
