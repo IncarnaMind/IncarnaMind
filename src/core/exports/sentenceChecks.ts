@@ -13,6 +13,7 @@ export type ParsedExportOptions = Required<
   Omit<ExportMindOptions, "includeMyComments" | "checkComments">
 > & { includeMyComments?: boolean };
 
+import { withPageConfirmed } from "../../shared/scanConfirmed";
 import {
   canShowPassage,
   evaluateSentenceMarkWall,
@@ -102,7 +103,8 @@ export function failedSentences(
   // A verified document's table row is one claim, marked on its first cell's words (#1368).
   const rowClaims = fragment.doc !== null && verificationOf(fragment.doc) !== null;
   for (const marked of checkedSentences(fragment)) {
-    const { check, cited } = marked;
+    const { cited } = marked;
+    const check = withPageConfirmed(marked.check);
     const { id } = check;
     const shown = reading.ofMarked(marked, check);
     if (shown.state === "contradicted") {

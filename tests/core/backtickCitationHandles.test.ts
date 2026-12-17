@@ -1,8 +1,8 @@
 /**
  * Citation handles wrapped in Markdown inline code spans (#4380, #4383):
  * - A code span counts as a Citation tag only when its entire CommonMark content is a sentence
- *   handle, handle list/range, or passage quote tag whose handles/Passage this conversation was
- *   given (in Note writes, deck changes, and Note replies; check_citations stays literal).
+ *   handle, handle list/range with a given handle, or given passage quote tag (in Note writes,
+ *   deck changes, and Note replies; check_citations stays literal).
  * - Everything else (never-given wrapped handles, revoked/not-cited handles, code spans with any
  *   other text or interior backticks, touching pairs, fenced code blocks) stays literal.
  * - Streaming replies hold back an unclosed wrapped-tag prefix until it closes or non-tag text
@@ -269,6 +269,10 @@ describe("Citation handles in inline code spans (#4380)", () => {
       await core.setNotCited(notCitedDoc.id, true);
 
       const unknown = `[:999.1${nonMatchingCheckLetters([...enHandles, ...zhHandles, revokeHandle, notCitedHandle], [1])}]`;
+      const wrongLetters = hEn1.replace(
+        /[a-z]{2}\]$/,
+        `${nonMatchingCheckLetters(enHandles, [1])}]`,
+      );
       const buildMarkdown = (wrap: boolean) => {
         const w = (h: string) => (wrap ? `\`${h}\`` : h);
         return [
@@ -329,9 +333,9 @@ describe("Citation handles in inline code spans (#4380)", () => {
       const literalMd = [
         `Valid wrapped handle \`${hEn1}\`.`,
         "",
-        `Code lookalikes \`a[:1]\`, \`${hEn1} + x\`, \`\` \`${hEn1}\` \`\`, and touching \`${hEn1}\`\`${hEn2}\`.`,
+        `Code lookalikes \`a[:1]\`, \`[:1.2]\`, \`[:P.Sxx]\`, \`${unknown} + x\`, \`${hEn1} + x\`, \`\` \`${hEn1}\` \`\`, and touching \`${hEn1}\`\`${hEn2}\`.`,
         "",
-        `Never given \`${unknown}\`, revoked \`${revokeHandle}\`, not-cited \`${notCitedHandle}\`.`,
+        `Never given \`${unknown}\` or \`${wrongLetters}\`, revoked \`${revokeHandle}\`, not-cited \`${notCitedHandle}\`.`,
         "",
         "```md",
         `${hEn1}`,
@@ -345,7 +349,21 @@ describe("Citation handles in inline code spans (#4380)", () => {
         }),
       );
       expect(created.found).toBe(1);
-      expect(created.citations).toEqual([]);
+      const bareUnknown = structured<{ citations: unknown[] }>(
+        await agent.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Bare unknown",
+            folderId: shared.id,
+            markdown: `Never given ${unknown} or ${wrongLetters}.`,
+          },
+        }),
+      );
+      expect(bareUnknown.citations).toEqual([
+        expect.objectContaining({ cite: unknown, check: "unknown" }),
+        expect.objectContaining({ cite: wrongLetters, check: "unknown" }),
+      ]);
+      expect(created.citations).toEqual(bareUnknown.citations);
       const litInspected = await inspectNoteCitations(core, created.mindId);
       expect(litInspected.cites).toHaveLength(1);
       expect(litInspected.text).toContain("a[:1]");
@@ -353,6 +371,7 @@ describe("Citation handles in inline code spans (#4380)", () => {
       expect(litInspected.text).toContain(`\`${hEn1}\``);
       expect(litInspected.text).toContain(`${hEn1}\`\`${hEn2}`);
       expect(litInspected.text).toContain(unknown);
+      expect(litInspected.text).toContain(wrongLetters);
       expect(litInspected.text).toContain(revokeHandle);
       expect(litInspected.text).toContain(notCitedHandle);
     } finally {
@@ -704,7 +723,11 @@ describe("Citation handles in inline code spans (#4380)", () => {
         title: "Lists and quotes",
         folderId: shared.id,
       });
-      const res3 = structured<{ found: number; uncited: unknown[]; citations: unknown[] }>(
+      const res3 = structured<{
+        found: number;
+        uncited: unknown[];
+        citations: { cite: string; check: string }[];
+      }>(
         await agent.callTool({
           name: "propose_changes",
           arguments: {
@@ -721,7 +744,8 @@ describe("Citation handles in inline code spans (#4380)", () => {
                   "",
                   `中文引文\`[cite:${zhPassageId}：青湾保税冷库累计发生27次温控偏差。]\`。`,
                   "",
-                  `Never-given list \`[:${h1Inner}, 999.99zz]\` and unknown quote \`[cite:no-such-passage: text]\` stay literal.`,
+                  `Mixed list \`[:${h1Inner}, 999.99zz]\` and unknown quote \`[cite:no-such-passage: text]\`.`,
+                  `Wrong first \`[:999.99zz, ${h1Inner}]\`.`,
                   "",
                   `Handles look like \`[:P.Sxx]\`; for example \`${exampleHandle}\` or \`[:12.3]\`.`,
                   "",
@@ -733,10 +757,13 @@ describe("Citation handles in inline code spans (#4380)", () => {
         }),
       );
       expect(res3.found).toBeGreaterThanOrEqual(3);
-      expect(res3.citations).toEqual([]);
+      expect(res3.citations).toContainEqual(
+        expect.objectContaining({ cite: "[:999.99zz]", check: "unknown" }),
+      );
       const inspected3 = await inspectNoteCitations(core, listAndQuoteNote.id);
-      expect(inspected3.cites).toHaveLength(6);
-      expect(inspected3.text).toContain(`[:${h1Inner}, 999.99zz]`);
+      expect(inspected3.cites).toHaveLength(8);
+      expect(inspected3.text).not.toContain(`[:${h1Inner}, 999.99zz]`);
+      expect(inspected3.text).not.toContain(`[:999.99zz, ${h1Inner}]`);
       expect(inspected3.text).toContain("[cite:no-such-passage: text]");
       expect(inspected3.text).toContain(
         `Handles look like [:P.Sxx]; for example ${exampleHandle} or [:12.3].`,
@@ -883,6 +910,7 @@ describe("Citation handles in inline code spans (#4380)", () => {
                 paragraphs: [
                   `North quay holds 42 boats \`${h1}\` and literal \`[:999.99zz]\`.`,
                   `Doc example \`${deckExample1}\` and \`${deckExample2}\`.`,
+                  `Mixed citations \`[:999.99zz, ${h1.slice(2, -1)}]\`.`,
                 ],
               },
             ],
@@ -890,7 +918,7 @@ describe("Citation handles in inline code spans (#4380)", () => {
         }),
       );
       expect(deckProp.status).toBe("waiting");
-      expect(deckProp.unfoundCitations ?? []).toEqual([]);
+      expect(deckProp.unfoundCitations ?? []).toEqual(["999.99zz"]);
       await core.acceptDeckProposal(deckProp.proposalId);
       const readAfter = structured<{
         slides: {
@@ -901,6 +929,7 @@ describe("Citation handles in inline code spans (#4380)", () => {
       expect(shape?.paragraphs).toEqual([
         "North quay holds 42 boats and literal `[:999.99zz]`.",
         `Doc example \`${deckExample1}\` and \`${deckExample2}\`.`,
+        "Mixed citations.",
       ]);
       expect(shape?.citations).toHaveLength(1);
     } finally {
@@ -943,6 +972,8 @@ describe("Citation handles in inline code spans (#4380)", () => {
             reply = "Python slices like `[:3";
           } else {
             reply = `Handles look like \`[:P.Sxx]\`; for example \`[:${pNum}.2${bad}]\` or \`[:12.3]\`. Wrong \`[:${pNum}.1${bad}]\` and other \`${otherPairingHandle}\`.`;
+            request.progress?.({ kind: "said", text: `Example \`[:${pNum}.2${bad}]\`` });
+            await new Promise<void>((resolve) => setTimeout(resolve, 150));
           }
           request.progress?.({ kind: "said", text: reply });
           return { kind: "finished", reply };
@@ -1046,6 +1077,9 @@ describe("Citation handles in inline code spans (#4380)", () => {
 
       const wrong = await runTurn("wrong-letters");
       const pNum = issuedHandle.slice(2, -1).split(".")[0] ?? "1";
+      expect(
+        wrong.streaming.some((event) => event.reply === `Example \`[:${pNum}.2${issuedBad}]\``),
+      ).toBe(true);
       const expectedLiteral = `Handles look like \`[:P.Sxx]\`; for example \`[:${pNum}.2${issuedBad}]\` or \`[:12.3]\`. Wrong \`[:${pNum}.1${issuedBad}]\` and other \`${otherPairingHandle}\`.`;
       const streamedWithText = wrong.streaming.find((ev) =>
         (ev.reply ?? "").includes("Handles look like"),

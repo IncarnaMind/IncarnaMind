@@ -137,6 +137,14 @@ function openEditor(doc: Y.Doc, { wide = false }: { wide?: boolean } = {}): Edit
     frame.className = "mind-editor-frame";
     frame.getBoundingClientRect = () =>
       ({ left: 300, right: 1000, top: 0, bottom: 860, width: 700, height: 860 }) as DOMRect;
+    for (const [box, left, width] of [
+      [column, 0, 1440],
+      [frame, 300, 700],
+    ] as const) {
+      Object.defineProperty(box, "offsetLeft", { value: left });
+      Object.defineProperty(box, "offsetWidth", { value: width });
+      Object.defineProperty(box, "offsetParent", { value: null });
+    }
     frame.appendChild(element);
     column.appendChild(frame);
   }

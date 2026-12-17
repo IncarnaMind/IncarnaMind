@@ -1,12 +1,11 @@
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  type ConversationFilePathBinding,
-  type ConversationFileSyncItem,
-  type ConversationFilesAdapter,
-  type ConversationFilesEvictOptions,
-  type ConversationFilesTarget,
-  UnverifiedConversationFolderError,
+import type {
+  ConversationFilePathBinding,
+  ConversationFileSyncItem,
+  ConversationFilesAdapter,
+  ConversationFilesEvictOptions,
+  ConversationFilesTarget,
 } from "../core/agents/conversationFilesAdapter";
 import { createFilesWork, EVERY_CONVERSATION } from "../core/agents/conversationFilesWork";
 import {
@@ -22,6 +21,7 @@ import {
   prepareSyncLibraryDir,
 } from "./conversationFilesEvict";
 import { ensureOwnerDir, MANIFEST_FILE, pruneUnexpected } from "./conversationFilesIo";
+import { throwIfSkipped, throwWithLeftBehind } from "./conversationFilesLeft";
 import { syncListings } from "./conversationFilesListings";
 import { createCopiesRemover } from "./conversationFilesNarrow";
 import { recordedMethods } from "./conversationFilesRecorded";
@@ -218,6 +218,7 @@ export function createConversationFilesStore(
             conversationKey,
             {
               folder,
+              realFolder,
               libraryDir,
               ...finalized.sizes,
               lastUsedAt: usedAt,
@@ -249,16 +250,15 @@ export function createConversationFilesStore(
       bump(conversationKey);
       const cleared = enqueue(conversationKey, async () => {
         let skippedFolder: string | undefined;
+        const left = new Set<string>();
         const outcome = await clearOneConversationFolder(clearDeps, conversationKey, {
           onSkippedFolder: (folderPath) => {
             skippedFolder = folderPath;
           },
+          onLeft: (folder) => left.add(folder),
         });
-        if (outcome === "skipped") {
-          throw skippedFolder
-            ? new UnverifiedConversationFolderError(skippedFolder)
-            : new Error("Mirrored Library folder could not be verified or cleared.");
-        }
+        throwIfSkipped(outcome, skippedFolder);
+        await throwWithLeftBehind([], left);
       });
       return work.track(cleared, conversationKey);
     },

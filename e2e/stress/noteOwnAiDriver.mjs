@@ -232,6 +232,13 @@ async function runTurn(message) {
     return;
   }
 
+  // Held before it starts until the gate reaches `holdBeforeStart`, so a spec sees the Note while
+  // the request is going and before anything it writes lands (#4291).
+  if (scenario.holdBeforeStart) {
+    markStage(key, "held");
+    await waitGate(key, Number(scenario.holdBeforeStart));
+  }
+
   // Fault modes that fail before or without MCP
   if (scenario.mode === "signed-out") {
     say({

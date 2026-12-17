@@ -109,6 +109,7 @@ export async function removeMirroredFolder(
     readonly loggedUnverifiedFolders?: Set<string>;
     readonly logAmbiguousOrphans?: boolean;
     readonly log?: Logger;
+    readonly onLeft?: (folder: string) => void;
   },
 ): Promise<MirrorRemovalResult> {
   const outcome = await removeMirroredFolderSafe(

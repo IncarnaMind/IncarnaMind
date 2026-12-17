@@ -4,10 +4,16 @@
 import { boundedQuote, partWithResult, resultFromParts } from "../../../shared/claimParts";
 import { emptyFigureFinding } from "../../../shared/figureChecks";
 import type { CheckedVersion, Citation, ClaimCheckFailure, ClaimCheckResult } from "../../api";
-import { type EvidenceFallback, evidenceFallbackFor, notCheckedFallback } from "./evidenceFallback";
+import {
+  type EvidenceFallback,
+  evidenceFallbackFor,
+  inScopeCiteOf,
+  notCheckedFallback,
+} from "./evidenceFallback";
 import type { FigureOccurrence } from "./figureOccurrences";
 import type { JudgedSentence, Worked } from "./judgedOutside";
 import { separateReplacedFromEvidence } from "./outsideReplaced";
+import { withScanQuotes } from "./scanQuotes";
 
 export type { EvidenceFallback };
 export { evidenceFallbackFor };
@@ -51,6 +57,8 @@ export interface OutsideSentenceResultInput {
   readonly citesItself: ReadonlySet<string | undefined>;
   readonly citedOutside: (documentId: string) => boolean;
   readonly length: number;
+  /** The sentence as checked. */
+  readonly sentence: string;
   readonly values: readonly FigureOccurrence[] | null;
   readonly libraryVersions: readonly CheckedVersion[];
 }
@@ -88,7 +96,7 @@ export function resolveOutsideSentenceResult(input: OutsideSentenceResultInput):
     citesItself,
     citedOutside,
   );
-  const result = input.worked
+  const judged = input.worked
     ? workedResult(
         confirmedItem,
         input.worked,
@@ -106,6 +114,19 @@ export function resolveOutsideSentenceResult(input: OutsideSentenceResultInput):
         input.libraryVersions,
         fallback,
       );
+  const unsure = (confirmedItem.cantCheckCites?.unsureQuotes ?? []).filter(
+    inScopeCiteOf(scopeDocumentIds, input.scopeAllDocumentIds, citesItself, citedOutside),
+  );
+  const backing = input.worked?.ok ? input.worked.backing : null;
+  const found = backing ? backing.evidence : evidence;
+  const result = withScanQuotes(judged, {
+    sentence: input.sentence,
+    asGiven: resultOf(confirmedItem, [...found, ...unsure], input.libraryVersions),
+    change: confirmedItem.change ?? null,
+    found,
+    unsure,
+    ...(backing?.workedOut && { workedOut: backing.workedOut }),
+  });
   return { confirmedItem, confirmedOtherwise, evidence, candidateReplaced, result };
 }
 

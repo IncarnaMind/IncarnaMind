@@ -95,13 +95,19 @@ describe("PR #4399 Major review threads (#4392)", { timeout: 30_000 }, () => {
     );
     await rm(join(recordedOnlyConv, MANIFEST_FILE));
 
-    // Direct clear() on both unrecorded/unmanifested variants must also keep them intact.
-    await store.clear("conv-listed-user");
-    await store.clear("conv-slash-user");
+    // Direct clear() on both unrecorded/unmanifested variants keeps them intact and says so.
+    await expect(store.clear("conv-listed-user")).rejects.toMatchObject({ folderPath: listedConv });
+    await expect(store.clear("conv-slash-user")).rejects.toMatchObject({ folderPath: slashConv });
     expect(await readFile(join(listedLib, "mine.txt"), "utf8")).toBe("User listed file.");
     expect(await readFile(join(slashLib, "mine.txt"), "utf8")).toBe("User trailing-slash file.");
 
-    await store.clearAll();
+    await expect(store.clearAll()).rejects.toMatchObject({
+      errors: expect.arrayContaining([
+        expect.objectContaining({ folderPath: listedConv }),
+        expect.objectContaining({ folderPath: slashConv }),
+        expect.objectContaining({ folderPath: orphanConv }),
+      ]),
+    });
 
     // All three unrecorded/unmanifested folders stay intact; ambiguousOrphan is logged without names.
     expect(await readFile(join(listedLib, "mine.txt"), "utf8")).toBe("User listed file.");

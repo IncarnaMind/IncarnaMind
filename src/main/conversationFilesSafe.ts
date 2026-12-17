@@ -9,6 +9,7 @@ import {
   isStrictlyInside,
   MANIFEST_FILE,
 } from "./conversationFilesIo";
+import { holdsOurFiles } from "./conversationFilesLeft";
 import type { RecordedConversationDir } from "./conversationFilesState";
 import {
   hasOurIndexHeader,
@@ -152,6 +153,8 @@ export async function removeMirroredFolder(
     readonly loggedUnverifiedFolders?: Set<string>;
     readonly logAmbiguousOrphans?: boolean;
     readonly log?: Logger;
+    /** Told when a library folder shown to be ours still holds a file, and the folder wasn't skipped (#4392). */
+    readonly onLeft?: (folder: string) => void;
   },
 ): Promise<MirrorRemovalResult> {
   if (options?.shouldAbort?.()) return "skipped";
@@ -241,7 +244,9 @@ export async function removeMirroredFolder(
     }
   }
   let sawUnverified = false;
-  if (!options?.manifestOnly && options?.logAmbiguousOrphans !== false) {
+  let left = verifiedRemoveSkipped;
+  const logs = options?.logAmbiguousOrphans !== false;
+  if (!options?.manifestOnly && (logs || options?.onLeft)) {
     if (
       verifiedRemoveSkipped ||
       (!anyRemoved &&
@@ -253,18 +258,38 @@ export async function removeMirroredFolder(
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
       if (visited.has(entry.name) || !isCandidateMirroredDir(entry.name)) continue;
-      const hasIndex = await lstat(join(folder, entry.name, CONVERSATION_INDEX_FILE))
+      const library = join(folder, entry.name);
+      const hasIndex = await lstat(join(library, CONVERSATION_INDEX_FILE))
         .then(() => true)
         .catch(() => false);
       if (hasIndex || (manifest.kind === "invalid" && !anyRemoved)) {
         sawUnverified = true;
       }
+      if (!left && options?.onLeft) {
+        const byManifest = manifest.kind === "ok" && manifest.libraryDir === entry.name;
+        left = await holdsOurFiles(library, byManifest, checked.realFolder);
+      }
     }
   }
-  if (!manifestRemovedByVerified && !anySkipped && (anyRemoved || manifestOwned !== null)) {
+  // The manifest is what shows a library it names is ours: it stays while that library does, so
+  // the next clear still says where it is, and goes once the library has (#4392).
+  const named =
+    manifest.kind === "ok" &&
+    (await lstat(join(folder, manifest.libraryDir)).then(
+      () => true,
+      () => false,
+    ));
+  const namesKept = named && manifest.kind === "ok" && !visited.has(manifest.libraryDir);
+  const namesGone = manifest.kind === "ok" && !named;
+  if (
+    !manifestRemovedByVerified &&
+    !anySkipped &&
+    !namesKept &&
+    (anyRemoved || manifestOwned !== null || namesGone)
+  ) {
     await removeManifestFile(folder);
   }
-  if (sawUnverified) {
+  if (sawUnverified && logs) {
     if (!options?.loggedUnverifiedFolders?.has(checked.realFolder)) {
       options?.loggedUnverifiedFolders?.add(checked.realFolder);
       options?.log?.warn("agents.conversationFiles.ambiguousOrphan", {
@@ -274,6 +299,7 @@ export async function removeMirroredFolder(
   }
   if (anySkipped) return "skipped";
   if (recorded && !recordedOwned && !recordedAbsent && !anyRemoved) return "skipped";
-  if (anyRemoved) return "removed";
-  return "already-absent";
+  // A skipped folder is already told by its caller; this one is not, yet still holds files of ours.
+  if (left) options?.onLeft?.(folder);
+  return anyRemoved ? "removed" : "already-absent";
 }

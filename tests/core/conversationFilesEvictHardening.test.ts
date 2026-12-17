@@ -14,7 +14,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import type { Logger } from "../../src/core/adapters";
-import { UnverifiedConversationFolderError } from "../../src/core/agents/conversationFilesAdapter";
+import {
+  UnverifiedConversationFolderError,
+  unverifiedFolderPathsOf,
+} from "../../src/core/agents/conversationFilesAdapter";
 import {
   clearPairingAfterStop,
   createCoreConversationFilesLifecycle,
@@ -74,6 +77,190 @@ afterEach(async () => {
 });
 
 describe("conversationFiles eviction hardening (#4392)", () => {
+  async function clearLinksAmongCopies(kind: "symlinks" | "junction") {
+    const base = await makeTempDir("im-4392-nested-link-");
+    const root = join(base, "conversations");
+    const outside = join(base, "outside-folder");
+    const outsideFile = join(base, "outside-file");
+    const fileBytes = Buffer.from([0, 255, 17, 128, 2]);
+    const nestedBytes = Buffer.from([31, 0, 9, 254]);
+    await mkdir(root, { recursive: true });
+    await mkdir(join(outside, "nested"), { recursive: true });
+    await writeFile(outsideFile, fileBytes);
+    await writeFile(join(outside, "nested", "keep.bin"), nestedBytes);
+    const store = createConversationFilesStore({
+      folderOf: (key) => join(root, key),
+      conversationsRoot: () => root,
+      stateFile: join(base, "state.json"),
+    });
+    await store.sync("first", [sampleItem()], `${CONVERSATION_INDEX_HEADER}\n`);
+    const library = join(root, "first", CONVERSATION_LIBRARY_DIR);
+    const folderLink = join(library, "Docs", "outside-folder");
+    const fileLink = join(library, "Docs", "outside-file");
+    await symlink(outside, folderLink, kind === "junction" ? "junction" : "dir");
+    if (kind === "symlinks") await symlink(outsideFile, fileLink, "file");
+    await expect(store.clear("first")).resolves.toBeUndefined();
+    expect(existsSync(library)).toBe(false);
+    expect(existsSync(folderLink)).toBe(false);
+    expect(existsSync(fileLink)).toBe(false);
+    expect(await readFile(outsideFile)).toEqual(fileBytes);
+    expect(await readFile(join(outside, "nested", "keep.bin"))).toEqual(nestedBytes);
+  }
+  // Windows symlinks need extra privileges; the next test uses a junction instead.
+  test.skipIf(process.platform === "win32")(
+    "clears file and folder links without changing their targets",
+    () => clearLinksAmongCopies("symlinks"),
+  );
+  test.skipIf(process.platform !== "win32")("clears a junction without changing its target", () =>
+    clearLinksAmongCopies("junction"),
+  );
+  test.skipIf(process.platform === "win32")(
+    "does not clean an old root reached through a new parent link",
+    async () => {
+      const base = await realpath(await makeTempDir("im-4392-parent-link-"));
+      const oldParent = join(base, "old-parent");
+      const oldRoot = join(oldParent, "conversations");
+      const newRoot = join(base, "new");
+      const stateFile = join(base, "state.json");
+      await mkdir(oldRoot, { recursive: true });
+      await mkdir(newRoot, { recursive: true });
+      const oldStore = createConversationFilesStore({
+        folderOf: (key) => join(oldRoot, key),
+        conversationsRoot: () => oldRoot,
+        stateFile,
+      });
+      await oldStore.sync("first", [sampleItem()], `${CONVERSATION_INDEX_HEADER}\n`);
+      const moved = join(base, "moved-parent");
+      await rename(oldParent, moved);
+      await symlink(moved, oldParent);
+      const store = createConversationFilesStore({
+        folderOf: (key) => join(newRoot, key),
+        conversationsRoot: () => newRoot,
+        stateFile,
+      });
+      for (let i = 0; i <= MAX_UNSAFE_RECORD_SKIPS; i++) {
+        await store.clear("first").catch(() => undefined);
+      }
+      expect(
+        await readFile(
+          join(moved, "conversations", "first", CONVERSATION_LIBRARY_DIR, "Docs/Note.txt"),
+          "utf8",
+        ),
+      ).toBe("Sample content\n");
+    },
+  );
+  test.skipIf(process.platform === "win32")(
+    "cleans an old root whose parent link was present when recorded",
+    async () => {
+      const base = await realpath(await makeTempDir("im-4392-existing-parent-"));
+      const actual = join(base, "actual");
+      const alias = join(base, "alias");
+      const oldRoot = join(alias, "conversations");
+      const newRoot = join(base, "new");
+      const stateFile = join(base, "state.json");
+      await mkdir(join(actual, "conversations"), { recursive: true });
+      await mkdir(newRoot, { recursive: true });
+      await symlink(actual, alias);
+      const oldStore = createConversationFilesStore({
+        folderOf: (key) => join(oldRoot, key),
+        conversationsRoot: () => oldRoot,
+        stateFile,
+      });
+      await oldStore.sync("first", [sampleItem()], `${CONVERSATION_INDEX_HEADER}\n`);
+      const store = createConversationFilesStore({
+        folderOf: (key) => join(newRoot, key),
+        conversationsRoot: () => newRoot,
+        stateFile,
+      });
+      for (let i = 0; i < MAX_UNSAFE_RECORD_SKIPS; i++) {
+        await store.clear("first").catch(() => undefined);
+      }
+      expect(existsSync(join(actual, "conversations", "first", CONVERSATION_LIBRARY_DIR))).toBe(
+        false,
+      );
+    },
+  );
+  test("refuses and logs a recorded folder containing a parent traversal", async () => {
+    const base = await makeTempDir("im-4392-traversal-");
+    const oldRoot = join(base, "old");
+    const newRoot = join(base, "new");
+    const stateFile = join(base, "state.json");
+    await mkdir(oldRoot, { recursive: true });
+    await mkdir(newRoot, { recursive: true });
+    const oldStore = createConversationFilesStore({
+      folderOf: (key) => join(oldRoot, key),
+      conversationsRoot: () => oldRoot,
+      stateFile,
+    });
+    await oldStore.sync("first", [sampleItem()], `${CONVERSATION_INDEX_HEADER}\n`);
+    const state = JSON.parse(await readFile(stateFile, "utf8"));
+    state.conversations.first.folder = `${oldRoot}/../old/first`;
+    await writeFile(stateFile, JSON.stringify(state));
+    const { log, warnings } = captureWarnings();
+    const store = createConversationFilesStore({
+      folderOf: (key) => join(newRoot, key),
+      conversationsRoot: () => newRoot,
+      stateFile,
+      log,
+    });
+    for (let i = 0; i <= MAX_UNSAFE_RECORD_SKIPS; i++) {
+      await store.clear("first").catch(() => undefined);
+    }
+    expect(
+      await readFile(join(oldRoot, "first", CONVERSATION_LIBRARY_DIR, "Docs/Note.txt"), "utf8"),
+    ).toBe("Sample content\n");
+    expect(warnings).toContainEqual(
+      expect.objectContaining({
+        event: "agents.conversationFiles.droppedUnsafeRecord",
+        fields: { reason: "invalid-record" },
+      }),
+    );
+  });
+  test.skipIf(process.platform === "win32")(
+    "clear all leaves an outside link and clears the other conversation",
+    async () => {
+      const base = await makeTempDir("im-4392-clear-links-");
+      const root = join(base, "conversations");
+      const stateFile = join(base, "state.json");
+      await mkdir(root, { recursive: true });
+      const store = createConversationFilesStore({
+        folderOf: (key) => join(root, key),
+        conversationsRoot: () => root,
+        stateFile,
+      });
+      await store.sync("first", [sampleItem()], `${CONVERSATION_INDEX_HEADER}\n`);
+      await store.sync("second", [sampleItem()], `${CONVERSATION_INDEX_HEADER}\n`);
+      const link = join(root, "first");
+      const outside = join(base, "outside");
+      await rename(link, outside);
+      await symlink(outside, link);
+      const untracked = join(root, "untracked");
+      await symlink(outside, untracked);
+      await expect(store.clear("first")).rejects.toMatchObject({ folderPath: link });
+      for (let attempt = 0; attempt <= MAX_UNSAFE_RECORD_SKIPS; attempt++) {
+        let error: unknown;
+        try {
+          await store.clearAll();
+        } catch (caught) {
+          error = caught;
+        }
+        expect(unverifiedFolderPathsOf(error)).toContain(link);
+        expect(unverifiedFolderPathsOf(error)).toContain(untracked);
+        expect(existsSync(link)).toBe(true);
+        expect(existsSync(join(root, "second", CONVERSATION_LIBRARY_DIR))).toBe(false);
+        expect(
+          await readFile(join(outside, CONVERSATION_LIBRARY_DIR, "Docs/Note.txt"), "utf8"),
+        ).toBe("Sample content\n");
+      }
+      await rm(link);
+      await rm(untracked);
+      await expect(store.clear("first")).resolves.toBeUndefined();
+      await expect(store.clearAll()).resolves.toBeUndefined();
+      expect(await readFile(join(outside, CONVERSATION_LIBRARY_DIR, "Docs/Note.txt"), "utf8")).toBe(
+        "Sample content\n",
+      );
+    },
+  );
   test("box 1: unrecorded clean-up rejects bare manifests, non-candidate dirs, regular files, and unlisted files; removes only verified mirrored dirs and unlinks only symlinks", async () => {
     const base = await makeTempDir("im-4392-box1-");
     const root = join(base, "conversations");
@@ -516,7 +703,7 @@ describe("conversationFiles eviction hardening (#4392)", () => {
     expect(movedLog.warnings.length).toBe(warnsAfterMovedDrop);
 
     // (b) Folder moved outside root and replaced by a symbolic link: NOTHING outside our root is
-    // ever removed from (even when intact). Keeps record, keeps failing, reports target folder.
+    // ever removed from (even when intact). Keeps record, keeps failing, reports the link.
     await newStore.sync(
       "conv-symlink-outside",
       [sampleItem("Docs/LinkOut.txt", "Outside link content\n")],
@@ -529,7 +716,6 @@ describe("conversationFiles eviction hardening (#4392)", () => {
     await rename(outsideLinkDir, movedOutsideTarget);
     await writeFile(join(movedOutsideTarget, "user-sibling.txt"), "Keep user file\n", "utf8");
     await symlink(movedOutsideTarget, outsideLinkDir);
-    const realMovedOutside = await realpath(movedOutsideTarget);
 
     for (let i = 1; i <= MAX_UNSAFE_RECORD_SKIPS + 1; i += 1) {
       let caught: unknown;
@@ -539,7 +725,7 @@ describe("conversationFiles eviction hardening (#4392)", () => {
         caught = error;
       }
       expect(caught).toBeInstanceOf(UnverifiedConversationFolderError);
-      expect((caught as UnverifiedConversationFolderError).folderPath).toBe(realMovedOutside);
+      expect((caught as UnverifiedConversationFolderError).folderPath).toBe(outsideLinkDir);
     }
     expect(
       await readFile(

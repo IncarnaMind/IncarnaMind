@@ -75,6 +75,7 @@ import {
 import { readableQuoteText } from "../shared/readableQuote";
 import { isPaperOrBook, referenceFieldOrder } from "../shared/references";
 import { RESEARCH_TASK } from "../shared/research";
+import { withPageConfirmed } from "../shared/scanConfirmed";
 import { folderScope, hasSearchScope, NO_SCOPE, type ScopeKind } from "../shared/searchScope";
 import { SPEAKER_ME, SPEAKER_THEM } from "../shared/speakers";
 import { cueTarget } from "../shared/units";
@@ -7418,7 +7419,8 @@ export function createCore(adapters: CoreAdapters): Core {
       const stale: string[] = [];
       const needLook: (FoundClaim & { checkId: string })[] = [];
       for (const marked of checkedSentences(fragment)) {
-        const { element, check, sentence } = marked;
+        const { element, sentence } = marked;
+        const check = withPageConfirmed(marked.check);
         const shown = reading.ofMarked(marked, check);
         if (shown.state === "checking") {
           checking++;

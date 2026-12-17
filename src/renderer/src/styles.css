@@ -10309,7 +10309,9 @@
     -webkit-box-decoration-break: clone;
   }
   /* A word read from a scan that may be misread (#397): a spellchecker's wavy line, in amber. */
+  /* Positioned, so its wavy line paints over the next line's wash in a quote that wraps. */
   .citation-card-unsure {
+    position: relative;
     text-decoration: underline wavy var(--color-attention);
     text-decoration-thickness: 1px;
     text-underline-offset: 3px;
@@ -10329,11 +10331,15 @@
     max-width: none;
     height: auto;
   }
+  /* The page picture is paper in both themes: its marks take the light colours, multiplied, so the
+     wash tints the paper and leaves the print it covers as it was scanned. */
   .citation-scan-marks {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
+    color-scheme: only light;
+    mix-blend-mode: multiply;
   }
   .citation-scan-quote {
     fill: var(--check-wash);
