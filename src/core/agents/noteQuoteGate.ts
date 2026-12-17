@@ -3,13 +3,8 @@ import { isLibraryDocumentId } from "../../shared/libraryFacts";
 import type { SourceDocument } from "../../shared/sources";
 import { checkedSentences } from "../answers/checks/sentences";
 import type { AskedSentence } from "../api";
-import {
-  candidatesOfPart,
-  canShowPassage,
-  createWallGate,
-  evaluateSentenceMarkWall,
-  soleCandidates,
-} from "../checkRecord/wallGate";
+import { candidatesOfPart, soleCandidates } from "../checkRecord/wallCandidates";
+import { canShowPassage, createWallGate, evaluateSentenceMarkWall } from "../checkRecord/wallGate";
 
 /**
  * Creates live Document-sharing and wall-gating checks for Fix and update-citation quotes (#4059, #822).

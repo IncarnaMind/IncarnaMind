@@ -8,10 +8,9 @@
 import type * as Y from "yjs";
 import { checkReadOf } from "../../shared/checkRead";
 import { liveDocumentOf } from "../../shared/citations";
-import { partCitations, restsOnPassage } from "../../shared/claimParts";
-import { partQuotes } from "../../shared/claimReason";
 import { isLibraryDocumentId } from "../../shared/libraryFacts";
 import type { Translate } from "../../shared/locations";
+import { keptQuotes } from "../../shared/scanConfirmed";
 import type { SourceDocument } from "../../shared/sources";
 import type {
   CheckedVersion,
@@ -22,6 +21,7 @@ import type {
   FigureScheduleRow,
   RecordCiteResult,
 } from "../api";
+import { candidatesOfPart, soleCandidates } from "./wallCandidates";
 
 /**
  * Fixed `not-checked` reasons that involve no Document or Passage reading and carry no detail
@@ -58,11 +58,6 @@ export interface WallCheckOutcome {
 
 export const isWallBlocked = (outcome: WallCheckOutcome): boolean =>
   outcome.walledFolder !== null || outcome.outsideReach || outcome.goneUnderWall;
-
-export interface PassageCandidate {
-  citation: Partial<CitationAttributes>;
-  wholePassage: boolean;
-}
 
 export interface GatedCitation {
   own: WallCheckOutcome & { hasIdentity: boolean };
@@ -256,6 +251,7 @@ export function checkLevelReadRefs(check: ClaimCheckAttributes): ExtraReadRef[] 
     }
   };
   addBasis(check);
+  for (const cite of keptQuotes(check)) addRef(refs, cite.documentId, cite.contentHash);
   for (const figure of check.figures ?? []) addBasis(figure);
   if (check.remainder) addBasis(check.remainder);
   return [...refs.values()];
@@ -325,45 +321,6 @@ export function gateCitation(citation: Partial<CitationAttributes>, gate: WallGa
     return { own, ownBlocked: false, verdict: blocked ? null : verdict };
   }
   return { own, ownBlocked: false, verdict: gate.seesAllDocuments ? verdict : null };
-}
-
-export function candidatesOfPart(part: ClaimCheckPart): PassageCandidate[] {
-  const wholePassage = part.restsOnPassage === true;
-  const candidates: PassageCandidate[] = [];
-  for (const citation of partQuotes(part)) candidates.push({ citation, wholePassage });
-  if (part.unsupported?.quoted) {
-    candidates.push({ citation: part.unsupported.quoted, wholePassage });
-  }
-  for (const citation of partCitations(part)) {
-    candidates.push({ citation, wholePassage: false });
-  }
-  for (const choice of part.correction?.choices ?? []) {
-    candidates.push({ citation: choice.evidence, wholePassage: false });
-  }
-  return candidates;
-}
-
-export function soleCandidates(
-  check: ClaimCheckAttributes,
-  solePart: ClaimCheckPart | null,
-): PassageCandidate[] {
-  const wholePassage = restsOnPassage(check) || solePart?.restsOnPassage === true;
-  const candidates: PassageCandidate[] = [];
-  if (check.evidence) candidates.push({ citation: check.evidence, wholePassage });
-  if (check.unsupported?.quoted) {
-    candidates.push({ citation: check.unsupported.quoted, wholePassage });
-  }
-  if (solePart) candidates.push(...candidatesOfPart(solePart));
-  for (const choice of check.correction?.choices ?? []) {
-    candidates.push({ citation: choice.evidence, wholePassage: false });
-  }
-  for (const input of check.calculation?.figure.inputs ?? []) {
-    candidates.push({ citation: input.citation, wholePassage: false });
-    if (input.unitStatement) {
-      candidates.push({ citation: input.unitStatement.citation, wholePassage: false });
-    }
-  }
-  return candidates;
 }
 
 export function evaluateSentenceMarkWall(

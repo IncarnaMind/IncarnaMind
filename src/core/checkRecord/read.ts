@@ -101,8 +101,8 @@ import { layout } from "../proposals/write";
 import { skippedIn } from "../referenceChecks/list";
 import { documentOf, recordCiteDocumentOf } from "./recordDocuments";
 import { gateReplacedQuotes } from "./replacedWall";
+import { candidatesOfPart, type PassageCandidate, soleCandidates } from "./wallCandidates";
 import {
-  candidatesOfPart,
   canShowPassage,
   createWallGate,
   type ExtraReadRef,
@@ -113,8 +113,6 @@ import {
   gateRecordCite,
   markReadSet,
   NO_READING_REASONS,
-  type PassageCandidate,
-  soleCandidates,
   visibleQuoteFallback,
   type WallGate,
   withheldDocumentLabel,

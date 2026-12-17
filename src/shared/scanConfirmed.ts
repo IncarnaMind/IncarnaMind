@@ -162,3 +162,14 @@ export function withPageConfirmed<Check extends ClaimCheckBasis>(check: Check): 
     }),
   } as Check;
 }
+
+/**
+ * The quotes a mark keeps beside its verdict for a scan's unsure words (#4346): those
+ * quotes, the found quotes of the verdict it kept and its figure's inputs. What a wall weighs with
+ * its other quotes, since the card shows them.
+ */
+export const keptQuotes = (kept: ScanFields): CitationAttributes[] => [
+  ...(kept.scanQuotes ?? []),
+  ...(kept.given?.found ?? []),
+  ...(kept.given?.calculation?.figure.inputs.map((input) => input.citation) ?? []),
+];
