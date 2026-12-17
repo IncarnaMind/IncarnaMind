@@ -43,12 +43,12 @@ for (const [language, said, worked] of [
   [
     "en",
     "No saved value",
-    "IncarnaMind worked out 4 formula results the file didn’t save (1 from the hidden sheet “Rates”). 1 couldn’t be worked out: open the file in Excel and save it.",
+    "Worked out 4 formula results the file didn’t save (1 from the hidden sheet “Rates”). 1 couldn’t be worked out: open and save the file in Excel.",
   ],
   [
     "zh-CN",
     "无保存的值",
-    "IncarnaMind 算出了文件未保存的 4 个公式结果（其中 1 个用到隐藏工作表“Rates”）。另有 1 个无法算出：请在 Excel 中打开文件并保存。",
+    "已算出文件未保存的 4 个公式结果（其中 1 个用到隐藏工作表“Rates”）。另有 1 个无法算出：请在 Excel 中打开文件并保存。",
   ],
 ] as const) {
   test(`a formula with no saved result shows what it works out to, not 0 (${language})`, async () => {

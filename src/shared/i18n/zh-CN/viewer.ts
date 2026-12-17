@@ -175,20 +175,17 @@ export const messages = {
   "viewer.sheet.picture": "图片",
   "viewer.sheet.tabs": "工作表",
   "viewer.sheet.truncated": "只读取、搜索并显示前 {rows} 行。",
-  "viewer.sheet.worked.one": "IncarnaMind 算出了文件未保存的 1 个公式结果。",
-  "viewer.sheet.worked.other": "IncarnaMind 算出了文件未保存的 {count} 个公式结果。",
-  "viewer.sheet.worked.sheet.one":
-    "IncarnaMind 算出了文件未保存的 1 个公式结果（用到隐藏工作表“{name}”）。",
+  "viewer.sheet.worked.one": "已算出文件未保存的 1 个公式结果。",
+  "viewer.sheet.worked.other": "已算出文件未保存的 {count} 个公式结果。",
+  "viewer.sheet.worked.sheet.one": "已算出文件未保存的 1 个公式结果（用到隐藏工作表“{name}”）。",
   "viewer.sheet.worked.sheet.other":
-    "IncarnaMind 算出了文件未保存的 {count} 个公式结果（用到隐藏工作表“{name}”）。",
+    "已算出文件未保存的 {count} 个公式结果（用到隐藏工作表“{name}”）。",
   "viewer.sheet.worked.sheet.some":
-    "IncarnaMind 算出了文件未保存的 {count} 个公式结果（其中 {used} 个用到隐藏工作表“{name}”）。",
-  "viewer.sheet.worked.sheets.one":
-    "IncarnaMind 算出了文件未保存的 1 个公式结果（用到隐藏工作表）。",
-  "viewer.sheet.worked.sheets.other":
-    "IncarnaMind 算出了文件未保存的 {count} 个公式结果（用到隐藏工作表）。",
+    "已算出文件未保存的 {count} 个公式结果（其中 {used} 个用到隐藏工作表“{name}”）。",
+  "viewer.sheet.worked.sheets.one": "已算出文件未保存的 1 个公式结果（用到隐藏工作表）。",
+  "viewer.sheet.worked.sheets.other": "已算出文件未保存的 {count} 个公式结果（用到隐藏工作表）。",
   "viewer.sheet.worked.sheets.some":
-    "IncarnaMind 算出了文件未保存的 {count} 个公式结果（其中 {used} 个用到隐藏工作表）。",
+    "已算出文件未保存的 {count} 个公式结果（其中 {used} 个用到隐藏工作表）。",
   "viewer.sheet.notWorked.one": "1 个公式没有保存结果，也无法算出：请在 Excel 中打开文件并保存。",
   "viewer.sheet.notWorked.other":
     "{count} 个公式没有保存结果，也无法算出：请在 Excel 中打开文件并保存。",

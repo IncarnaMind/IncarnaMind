@@ -185,27 +185,25 @@ export const messages = {
   "viewer.sheet.picture": "Picture",
   "viewer.sheet.tabs": "Sheets",
   "viewer.sheet.truncated": "Only the first {rows} rows are read, searched and shown.",
-  "viewer.sheet.worked.one": "IncarnaMind worked out 1 formula result the file didn’t save.",
-  "viewer.sheet.worked.other":
-    "IncarnaMind worked out {count} formula results the file didn’t save.",
+  "viewer.sheet.worked.one": "Worked out 1 formula result the file didn’t save.",
+  "viewer.sheet.worked.other": "Worked out {count} formula results the file didn’t save.",
   "viewer.sheet.worked.sheet.one":
-    "IncarnaMind worked out 1 formula result the file didn’t save (from the hidden sheet “{name}”).",
+    "Worked out 1 formula result the file didn’t save (from the hidden sheet “{name}”).",
   "viewer.sheet.worked.sheet.other":
-    "IncarnaMind worked out {count} formula results the file didn’t save (from the hidden sheet “{name}”).",
+    "Worked out {count} formula results the file didn’t save (from the hidden sheet “{name}”).",
   "viewer.sheet.worked.sheet.some":
-    "IncarnaMind worked out {count} formula results the file didn’t save ({used} from the hidden sheet “{name}”).",
+    "Worked out {count} formula results the file didn’t save ({used} from the hidden sheet “{name}”).",
   "viewer.sheet.worked.sheets.one":
-    "IncarnaMind worked out 1 formula result the file didn’t save (from hidden sheets).",
+    "Worked out 1 formula result the file didn’t save (from hidden sheets).",
   "viewer.sheet.worked.sheets.other":
-    "IncarnaMind worked out {count} formula results the file didn’t save (from hidden sheets).",
+    "Worked out {count} formula results the file didn’t save (from hidden sheets).",
   "viewer.sheet.worked.sheets.some":
-    "IncarnaMind worked out {count} formula results the file didn’t save ({used} from hidden sheets).",
+    "Worked out {count} formula results the file didn’t save ({used} from hidden sheets).",
   "viewer.sheet.notWorked.one":
-    "1 formula has no saved result and couldn’t be worked out: open the file in Excel and save it.",
+    "1 formula has no saved result and couldn’t be worked out: open and save the file in Excel.",
   "viewer.sheet.notWorked.other":
-    "{count} formulas have no saved result and couldn’t be worked out: open the file in Excel and save it.",
-  "viewer.sheet.notWorked.also":
-    "{count} couldn’t be worked out: open the file in Excel and save it.",
+    "{count} formulas have no saved result and couldn’t be worked out: open and save the file in Excel.",
+  "viewer.sheet.notWorked.also": "{count} couldn’t be worked out: open and save the file in Excel.",
   "viewer.slide.ask": "Ask about this slide",
   "viewer.slide.chart": "Chart",
   "viewer.slide.hidden": "hidden",
