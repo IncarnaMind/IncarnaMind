@@ -224,11 +224,6 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(card.getByTestId("citation-scan-page")).toBeVisible();
     await expect(card.getByTestId("citation-scan-unsure").first()).toBeAttached();
     await expect(card.getByTestId("citation-matches-page")).toHaveCount(0);
-    await bandStills(
-      window,
-      card.getByTestId("citation-scan-picture"),
-      `citation-band-${language}`,
-    );
     await window.keyboard.press("Escape");
     await expect(card).toHaveCount(0);
 
@@ -250,12 +245,6 @@ for (const language of ["en", "zh-CN"] as const) {
     }
     // It lies over the line read, as the model placed it on the picture.
     expect((await highlights.allTextContents()).join("")).toContain(chosen.washed);
-    for (const theme of ["dark", "light"] as const) {
-      await setAppearance(window, theme);
-      await page.screenshot({
-        path: test.info().outputPath(`viewer-band-${language}-${theme}.png`),
-      });
-    }
     // The margin mark asks for the page too, in the same quiet grey.
     const margin = viewer.getByTestId("viewer-quote-mark");
     await expect(margin).toHaveAttribute("data-check", "cant-check");
@@ -264,6 +253,12 @@ for (const language of ["en", "zh-CN"] as const) {
     const selected = await window.evaluate(() => globalThis.getSelection()?.toString() ?? "");
     expect(selected.trim().length).toBeGreaterThan(0);
     expect(chosen.washed).toContain(selected.trim());
+    for (const theme of ["dark", "light"] as const) {
+      await setAppearance(window, theme);
+      await page.screenshot({
+        path: test.info().outputPath(`viewer-band-${language}-${theme}.png`),
+      });
+    }
 
     // The card's own Open brings the page back with the quote washed, as the chip does.
     await window.getByTestId("document-tab").locator("..").getByTestId("tab-close").first().click();
