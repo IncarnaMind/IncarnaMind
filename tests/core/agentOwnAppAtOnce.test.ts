@@ -893,14 +893,20 @@ describe("outside-app changes to any Note apply at once (#3839)", () => {
       p1.setAttribute(BLOCK_ID_ATTRIBUTE, "b-staged");
       const t1 = new Y.XmlText();
       t1.insert(0, "old", { [PROPOSAL_DELETE_MARK]: { id: "prop-s", request: "req-s" } });
-      t1.insert(3, "new", { [PROPOSAL_INSERT_MARK]: { id: "prop-s", request: "req-s" } });
+      t1.insert(3, "new", {
+        [PROPOSAL_INSERT_MARK]: { id: "prop-s", request: "req-s" },
+        [GENERATED_MARK]: {},
+      });
       p1.insert(0, [t1]);
 
       const p2 = new Y.XmlElement("paragraph");
       p2.setAttribute(BLOCK_ID_ATTRIBUTE, "b-held");
       const t2 = new Y.XmlText();
       t2.insert(0, "kept", { [PROPOSAL_DELETE_MARK]: { id: "prop-h", request: "req-h" } });
-      t2.insert(4, "rewritten", { [PROPOSAL_INSERT_MARK]: { id: "prop-h", request: "req-h" } });
+      t2.insert(4, "rewritten", {
+        [PROPOSAL_INSERT_MARK]: { id: "prop-h", request: "req-h" },
+        [GENERATED_MARK]: {},
+      });
       p2.insert(0, [t2]);
 
       blocks.insert(0, [p1, p2]);

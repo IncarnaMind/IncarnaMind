@@ -237,3 +237,190 @@ test("what an input method writes inside AI text, or over a selection of it, is 
     await app.close();
   }
 });
+
+/** How `words` is marked in `line`: its ink, whether it is AI text, and whether it carries a Proposal mark. */
+function proposalInkOf(
+  line: Locator,
+  words: string,
+): Promise<{ color: string; ai: boolean; proposal: boolean }> {
+  return line.evaluate((element, wanted) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement;
+      if (!parent || !node.textContent?.includes(wanted)) continue;
+      return {
+        color: getComputedStyle(parent).color,
+        ai: parent.closest(".generated-text") !== null,
+        proposal: parent.closest("ins.proposal-insert, del.proposal-delete") !== null,
+      };
+    }
+    throw new Error(`"${wanted}" isn't in the line.`);
+  }, words);
+}
+
+/**
+ * Whether the page's caret, where the input method draws its candidates, sits right after
+ * `composing` on the same line.
+ */
+function caretAfterComposition(line: Locator, composing: string): Promise<boolean> {
+  return line.evaluate((element, wanted) => {
+    const selection = getSelection();
+    const node = selection?.focusNode;
+    if (!selection || !node || !element.contains(node)) return false;
+    const before = (node.textContent ?? "").slice(0, selection.focusOffset);
+    if (!before.endsWith(wanted)) return false;
+    const last = document.createRange();
+    last.setStart(node, selection.focusOffset - 1);
+    last.setEnd(node, selection.focusOffset);
+    const caret = selection.getRangeAt(0).getBoundingClientRect();
+    const letter = last.getBoundingClientRect();
+    return Math.abs(caret.left - letter.right) < 2 && Math.abs(caret.top - letter.top) < 4;
+  }, composing);
+}
+
+// protects=real multi-step Chinese IME composition ("ni hao" -> "你好") at the end, start, and middle of a pending insert and right after a pending delete is never cut off, carries no Proposal or AI mark from its first letter, keeps the caret right after it, appears once, and stays when the change is rejected; fails_when=stripping marks mid-composition breaks IME or composed characters inherit Proposal marks and vanish on Reject
+test("multi-step Chinese IME composition at every pending Proposal edge stays once with no Proposal mark and survives Reject", async () => {
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await acceptPlainTextKeys(window);
+    await dismissChatSetup(window);
+    await assertNoBuiltInChatModel(window);
+    const launch = await connectMcp(window);
+    await newMind(window);
+    const editor = frontMind(window).getByTestId("mind-editor");
+    await editor.click();
+
+    const anchorOriginal =
+      "The harbour office publishes the full weekly tide timetable every Monday morning and posts updated coastal weather bulletins along the quay for visiting vessels and local fishing crews.";
+    const anchorRewrite =
+      "Port officials issue revised marine schedules on Tuesday afternoons and broadcast storm advisories across every berth for arriving tankers and regional survey boats.";
+
+    const initialLines = [
+      "Tides rise twice a day.",
+      "Tides rise twice a day.",
+      "Tides rise twice a day.",
+      "Ships wait, very early, near the pier each dawn along the outer harbour wall.",
+      anchorOriginal,
+    ];
+    for (let i = 0; i < initialLines.length; i++) {
+      await window.keyboard.type(initialLines[i] ?? "");
+      if (i < initialLines.length - 1) await window.keyboard.press("Enter");
+    }
+    await expect(editor.locator(":scope > p")).toHaveText(initialLines);
+    const mindId = (await frontMind(window).getAttribute("data-mind-id")) ?? "";
+
+    const agent = new Client({ name: "ai-text-ime-proposal", version: "1.0.0" });
+    await agent.connect(new StdioClientTransport({ ...launch, stderr: "pipe" }));
+    const session = await window.context().newCDPSession(window);
+    try {
+      const proposeWaiting = async (changes: { paragraph: string; text: string }[]) => {
+        const read = (
+          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } })
+        ).structuredContent as { version: string };
+        const res = (
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: {
+              mindId,
+              version: read.version,
+              changes: [...changes, { paragraph: "¶5", text: anchorRewrite }],
+            },
+          })
+        ).structuredContent as { status: string };
+        expect(res.status).toBe("waiting");
+      };
+
+      const composeNiHao = async (line: Locator) => {
+        for (const step of ["n", "ni", "ni ", "ni h", "ni hao"]) {
+          await session.send("Input.imeSetComposition", {
+            text: step,
+            selectionStart: step.length,
+            selectionEnd: step.length,
+          });
+        }
+        await expect(line).toContainText("ni hao");
+        const midText = (await line.textContent()) ?? "";
+        expect((midText.match(/ni/g) ?? []).length).toBe(1);
+        expect(await proposalInkOf(line, "ni hao")).toMatchObject({ ai: false, proposal: false });
+        expect(await caretAfterComposition(line, "ni hao")).toBe(true);
+        await session.send("Input.insertText", { text: "你好" });
+        await expect(line).toContainText("你好");
+        await expect(line).not.toContainText("ni hao");
+        const afterText = (await line.textContent()) ?? "";
+        expect((afterText.match(/你好/g) ?? []).length).toBe(1);
+        await expect
+          .poll(() => proposalInkOf(line, "你好"))
+          .toEqual({ color: INK, ai: false, proposal: false });
+      };
+
+      const rejectAll = async () => {
+        const pending = editor.locator("ins.proposal-insert, del.proposal-delete, [data-proposal]");
+        for (let tries = 0; tries < 4; tries++) {
+          if ((await pending.count()) === 0) break;
+          const reject = window.getByTestId("change-reject").first();
+          if (!(await reject.isVisible())) await pointAndClick(window, pending.first());
+          await expect(reject).toBeVisible();
+          await pointAndClick(window, reject);
+        }
+        await expect(pending).toHaveCount(0);
+      };
+
+      // 1. End of a pending insert.
+      await proposeWaiting([{ paragraph: "¶1", text: "Tides rise and fall two times a day." }]);
+      const p1 = editor.locator(":scope > p").nth(0);
+      const ins1 = p1.locator("ins.proposal-insert");
+      await expect(ins1).toHaveText("and fall two times");
+      await slideSelect(window, ins1, "two times");
+      await window.keyboard.press("ArrowRight");
+      await composeNiHao(p1);
+      await rejectAll();
+      await expect(p1).toHaveText("Tides rise twice你好 a day.");
+
+      // 2. Start of a pending insert.
+      await proposeWaiting([{ paragraph: "¶2", text: "Tides rise and fall two times a day." }]);
+      const p2 = editor.locator(":scope > p").nth(1);
+      const ins2 = p2.locator("ins.proposal-insert");
+      await expect(ins2).toHaveText("and fall two times");
+      await slideSelect(window, ins2, "and fall");
+      await window.keyboard.press("ArrowLeft");
+      await composeNiHao(p2);
+      await rejectAll();
+      await expect(p2).toHaveText("Tides rise twice你好 a day.");
+
+      // 3. Middle of a pending insert.
+      await proposeWaiting([{ paragraph: "¶3", text: "Tides rise and fall two times a day." }]);
+      const p3 = editor.locator(":scope > p").nth(2);
+      const ins3 = p3.locator("ins.proposal-insert");
+      await expect(ins3).toHaveText("and fall two times");
+      await slideSelect(window, ins3, "two times");
+      await window.keyboard.press("ArrowLeft");
+      await composeNiHao(p3);
+      await rejectAll();
+      await expect(p3).toHaveText("Tides rise twice你好 a day.");
+
+      // 4. Right after a pending delete.
+      await proposeWaiting([
+        {
+          paragraph: "¶4",
+          text: "Ships wait near the pier each dawn along the outer harbour wall.",
+        },
+      ]);
+      const p4 = editor.locator(":scope > p").nth(3);
+      const del4 = p4.locator("del.proposal-delete");
+      await expect(del4).toHaveText(", very early,");
+      await expect(p4.locator("ins.proposal-insert")).toHaveCount(0);
+      await slideSelect(window, del4, ", very early,");
+      await window.keyboard.press("ArrowRight");
+      await composeNiHao(p4);
+      await rejectAll();
+      await expect(p4).toHaveText(
+        "Ships wait, very early,你好 near the pier each dawn along the outer harbour wall.",
+      );
+    } finally {
+      await session.detach();
+      await agent.close();
+    }
+  } finally {
+    await app.close();
+  }
+});
