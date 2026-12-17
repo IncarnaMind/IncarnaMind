@@ -609,6 +609,7 @@ describe("Note composer model and mode sync with core decisions", () => {
         selection: { empty: true, from: 1, to: 1, $from: { depth: 0 } },
         doc: {
           textBetween: () => "",
+          forEach: () => undefined,
           nodeSize: 2,
           resolve: () => ({ parent: { textContent: "" }, parentOffset: 0 }),
         },
