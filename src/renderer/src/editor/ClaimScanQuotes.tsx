@@ -10,31 +10,43 @@ import { writeSentenceCheck } from "./figurePlaces";
 import { confirmPage } from "./pageCheck";
 import { QuoteSource } from "./QuoteSource";
 
+const placeKey = (citation: CitationAttributes) =>
+  JSON.stringify([citation.documentId, citation.passageId, citation.quote, citation.pageFrom]);
+
 /**
- * The scanned quote a Not checked mark's kept verdict still waits on the User's word for (#4346):
- * none for a mark from before it kept one, which is offered a new Check instead.
+ * The scanned quotes a Not checked mark's kept verdict still waits on the User's word for (#4346),
+ * in the card's order: none for a mark from before it kept one, which is offered a new Check.
  */
-export function quoteToConfirm(claim: ShownClaim): CitationAttributes | null {
+function quotesWaiting(claim: ShownClaim): CitationAttributes[] {
   const { shown, reads } = claim;
-  if (shown.state !== "not-checked" || shown.reason !== "unsure-word" || !reads.given) return null;
-  return unsureQuotesOf(reads).find((quote) => !pageConfirmed(quote)) ?? null;
+  if (shown.state !== "not-checked" || shown.reason !== "unsure-word" || !reads.given) return [];
+  return unsureQuotesOf(reads).filter((quote) => !pageConfirmed(quote));
 }
 
-/** Keeps the User's word that `quote` matches its page on the sentence's mark, as one step. */
-export function confirmScanQuote(editor: Editor, claim: ShownClaim, quote: CitationAttributes) {
+/** The next scanned quote a Not checked mark's kept verdict waits on the User's word for (#4346). */
+export const quoteToConfirm = (claim: ShownClaim): CitationAttributes | null =>
+  quotesWaiting(claim)[0] ?? null;
+
+/**
+ * Keeps the User's word that `quote` matches its page on the sentence's mark as it is `now`, as
+ * one step: nothing when the mark is gone or no longer waits on that quote, as after a newer Check.
+ */
+export function confirmScanQuote(
+  editor: Editor,
+  now: ShownClaim | undefined,
+  quote: CitationAttributes,
+): void {
+  if (!now || !quotesWaiting(now).some((each) => placeKey(each) === placeKey(quote))) return;
   confirmPage(editor, () => {
     const tr = editor.state.tr;
     writeSentenceCheck(
       tr,
-      { ...claim, ...(claim.kind === "chart" && { node: true as const }) },
-      withPageChecked(claim.check, quote),
+      { ...now, ...(now.kind === "chart" && { node: true as const }) },
+      withPageChecked(now.check, quote),
     );
     editor.view.dispatch(tr);
   });
 }
-
-const placeKey = (citation: CitationAttributes) =>
-  JSON.stringify([citation.documentId, citation.passageId, citation.quote, citation.pageFrom]);
 
 const PageChecked = () => {
   const t = useT();

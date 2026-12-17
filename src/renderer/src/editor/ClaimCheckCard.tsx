@@ -193,6 +193,7 @@ import { useReadableQuote } from "./citationScan";
 import { badgeCorner, claimCardPlace } from "./claimCardPlace";
 import { claimCardProblem } from "./claimCardProblem";
 import {
+  claimByKey,
   claimNow,
   claimPartRows,
   firstReadingShown,
@@ -809,6 +810,9 @@ export const OpenClaimPopover = memo(function OpenClaimPopover({
               removeClaimMark(editor, currentClaim());
               done();
             }}
+            onMatchesPage={(quote) =>
+              confirmScanQuote(editor, claimByKey(editor.state, markKey), quote)
+            }
             onCut={() => {
               void cutUnsupported(editor, mindId, doc, currentClaim());
               done();
@@ -1561,6 +1565,7 @@ export function ClaimCard({
   onSearchWeb,
   onTurnOnWebSearch,
   onRemove,
+  onMatchesPage,
   onCut,
   onCutSentence,
   onKeep,
@@ -1610,6 +1615,8 @@ export function ClaimCard({
   onSearchWeb(): void;
   onTurnOnWebSearch(): void;
   onRemove(): void;
+  /** Matches the page on `quote`, a scan's quote the mark's kept verdict waits on (#4346). */
+  onMatchesPage(quote: CitationAttributes): void;
   onCut(): void;
   onCutSentence(): void;
   onKeep(): void;
@@ -2175,7 +2182,7 @@ export function ClaimCard({
           icon: CheckLineIcon,
           label: t("citation.pageChecked"),
           primary: true,
-          onClick: () => confirmScanQuote(editor, claim, toConfirm),
+          onClick: () => onMatchesPage(toConfirm),
         },
       // Checked again, a ✓ waiting on its found Passage gets the same answer: adding it is the way (#3019).
       canEdit &&
