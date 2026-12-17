@@ -153,14 +153,7 @@ function PreviewFacts({ preview }: { preview: LinkedFolderPreview }) {
   const { onlineOnly, estimatedSeconds } = preview;
   return (
     <div className="flex flex-col border-y border-rule [&>*+*]:border-t [&>*+*]:border-rule">
-      <p
-        data-testid="link-folder-files"
-        className={
-          preview.files > 0 && estimatedSeconds !== null
-            ? "py-2 whitespace-nowrap text-small leading-5 tracking-tight text-ink-secondary"
-            : `py-2 ${factClass}`
-        }
-      >
+      <p data-testid="link-folder-files" className={`py-2 ${factClass}`}>
         {preview.files === 0
           ? t("linkedFolders.preview.noFiles")
           : t(

@@ -330,11 +330,8 @@ test("Add folder… shows what linking would take, then the folder's line in All
   const more = join(sources, "More");
   await writeTree(more, ["Gopher.txt", "Llama.txt"], LONG_TEXT);
   const next = await previewLink(app, window, more);
-  await expect(next.getByTestId("link-folder-time")).toHaveText(
-    "Reading takes under a minute, newest first.",
-  );
-  await expect(next.getByTestId("link-folder-files")).toContainText(
-    "Reading takes under a minute, newest first.",
+  await expect(next.getByTestId("link-folder-files")).toHaveText(
+    /^2 supported files, .+ · under a minute to read$/,
   );
   expect(
     await next.getByTestId("link-folder-files").evaluate((line) => ({

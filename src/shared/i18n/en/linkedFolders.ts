@@ -29,7 +29,7 @@ export const messages = {
   "linkedFolders.preview.noFiles": "No supported files yet. Files added later are read.",
   "linkedFolders.preview.onlineOnly.one": "1 online-only file is skipped for now.",
   "linkedFolders.preview.onlineOnly.other": "{count} online-only files are skipped for now.",
-  "linkedFolders.preview.time": "Reading takes {time}, newest first.",
+  "linkedFolders.preview.time": "{time} to read",
   "linkedFolders.preview.title": "Link this folder?",
   "linkedFolders.preview.titleLinked": "Already in IncarnaMind",
   "linkedFolders.resume": "Resume reading",
