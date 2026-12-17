@@ -18,6 +18,7 @@ export function TabContent({ tab, groupId }: { tab: LayoutTab; groupId: string }
         key={contentKey(tab)}
         name="tab"
         tabId={tab.id}
+        shows={JSON.stringify(tab.item)}
         onReloaded={() => focusTabContent(tab.id)}
       >
         {tab.item.kind === "mind" ? (

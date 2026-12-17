@@ -62,4 +62,24 @@ describe("the window's memory through a reload", () => {
     );
     expect(logged.join("\n")).not.toContain("tide");
   });
+
+  test("a store that stays full logs once, not at every keystroke, and again after it has kept one", () => {
+    installWindowMemory();
+    logged.length = 0;
+    const type = (text: string) =>
+      useComposer.setState({ drafts: { mind: { text, scope: null, skill: null, pastes: [] } } });
+
+    type("");
+    full = true;
+    for (const text of ["W", "Wh", "Whi", "Whic"]) type(text);
+    expect(logged).toEqual([
+      "Couldn't keep incarnamind.window.drafts for a reload: QuotaExceededError",
+    ]);
+
+    full = false;
+    type("Which");
+    full = true;
+    type("Which ");
+    expect(logged).toHaveLength(2);
+  });
 });

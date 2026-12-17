@@ -90,6 +90,18 @@ function PanelFailed({
   return <div className={`flex items-center justify-center ${fills}`}>{line}</div>;
 }
 
+interface PanelBoundaryProps {
+  name: PanelName;
+  children?: ReactNode;
+  frame?: PanelFrame;
+  /** The tab whose content this is: a test can fail it alone. */
+  tabId?: string;
+  /** What the panel shows: when it shows something else, a failed panel draws again (#1732). */
+  shows?: string;
+  /** After Reload has drawn the panel again: where the focus goes back to (#1732). */
+  onReloaded?: () => void;
+}
+
 /**
  * One part of the window, the sidebar, the card, the assistant, the overlays or the whole
  * window, that fails while it draws and leaves the rest as it was (#1500). In its place stands
@@ -97,19 +109,9 @@ function PanelFailed({
  * what the stores hold (a draft, the conversation) is kept; for the window itself it loads the
  * page again. The error goes to the log, with its stack, as one nothing caught does.
  */
-export class PanelBoundary extends Component<
-  {
-    name: PanelName;
-    children: ReactNode;
-    frame?: PanelFrame;
-    /** The tab whose content this is: a test can fail it alone. */
-    tabId?: string;
-    /** After Reload has drawn the panel again: where the focus goes back to (#1732). */
-    onReloaded?: () => void;
-  },
-  { failed: boolean }
-> {
+export class PanelBoundary extends Component<PanelBoundaryProps, { failed: boolean }> {
   override state = { failed: false };
+  private reloading = false;
 
   static getDerivedStateFromError(): { failed: true } {
     return { failed: true };
@@ -119,10 +121,24 @@ export class PanelBoundary extends Component<
     logPanelFailure(this.props.name, error, info.componentStack ?? "");
   }
 
+  override componentDidUpdate(previous: PanelBoundaryProps): void {
+    if (this.state.failed && previous.shows !== this.props.shows) {
+      this.reloading = false;
+      this.setState({ failed: false });
+    } else if (this.reloading && !this.state.failed) {
+      // Only once the panel has drawn: a Reload that fails again leaves the focus on Reload.
+      this.reloading = false;
+      this.props.onReloaded?.();
+    }
+  }
+
   private reload = (): void => {
     usePanelFault.setState(NO_FAULT);
     if (this.props.name === "window") window.location.reload();
-    else this.setState({ failed: false }, this.props.onReloaded);
+    else {
+      this.reloading = true;
+      this.setState({ failed: false });
+    }
   };
 
   override render(): ReactNode {

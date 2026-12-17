@@ -34,13 +34,18 @@ function read(key: string): unknown {
   }
 }
 
+/** The keys whose last write failed: a store that stays full is logged once, not at each keystroke. */
+const unkept = new Set<string>();
+
 function write(key: string, value: unknown): void {
   try {
     if (value === null) sessionStorage.removeItem(key);
     else sessionStorage.setItem(key, JSON.stringify(value));
+    unkept.delete(key);
   } catch (error) {
     // Not kept, then: a reload starts without it.
-    logUnkept("keep", key, error);
+    if (!unkept.has(key)) logUnkept("keep", key, error);
+    unkept.add(key);
   }
 }
 
