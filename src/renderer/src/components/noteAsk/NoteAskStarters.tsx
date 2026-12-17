@@ -1,42 +1,20 @@
 import type { Editor } from "@tiptap/core";
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { useEditorState } from "@tiptap/react";
 import { useEffect } from "react";
 import type { SearchScope } from "../../../../core/api";
-import type { MessageKey } from "../../../../shared/i18n";
 import { useT } from "../../i18n";
 import { isLive, useMeetingOf } from "../../meetings";
-import { rememberStartersGone, useStartersGone } from "../../noteStartersGone";
+import {
+  nothingWritten,
+  rememberStartersGone,
+  startersFor,
+  useStartersGone,
+} from "../../noteStarters";
 import { useNoteColumns, useNoteConversations } from "../../ownAiInNote";
 import { useScopeDocumentCount } from "../../scopeDocuments";
 import { useAppStore } from "../../store";
 import { useIsExample } from "../GettingStarted";
 import { useMeetingFootShown } from "../meetings/MeetingFoot";
-
-/** What the box can read next, as the suggestions word it. */
-export type StartersRead =
-  | { kind: "documents"; count: number }
-  | { kind: "transcript"; writeNotesShown: boolean };
-
-/** Nothing written below its title, if it has one: a Note made with its name is still empty. */
-export function nothingWritten(doc: ProseMirrorNode): boolean {
-  let written = false;
-  doc.forEach((node, _offset, index) => {
-    const title = index === 0 && node.type.name === "heading" && node.attrs.level === 1;
-    if (!title && !(node.type.name === "paragraph" && node.content.size === 0)) written = true;
-  });
-  return written === false;
-}
-
-/** The requests an empty Note offers for what its box can read: fixed words, never a model's. */
-export function startersFor(read: StartersRead): readonly MessageKey[] {
-  if (read.kind === "transcript") return read.writeNotesShown ? [] : ["noteAsk.starter.meeting"];
-  if (read.count === 1)
-    return ["noteAsk.starter.document.summary", "noteAsk.starter.document.points"];
-  if (read.count > 1)
-    return ["noteAsk.starter.documents.summary", "noteAsk.starter.documents.disagree"];
-  return [];
-}
 
 /**
  * Two things to ask, over an empty Note just above its box (#3894). They go at the first character
