@@ -550,7 +550,7 @@ describe("whether Codex can run a check", () => {
     await mode("signed-out");
     const own = createOwnAi({ command: null, codexCommand: "codex" });
     // Missing DEEPSEEK_API_KEY -> not ready.
-    await expect(own.status("codex")).resolves.toEqual({ kind: "unsupported" });
+    await expect(own.status("codex")).resolves.toEqual({ kind: "settings-invalid" });
     // Present DEEPSEEK_API_KEY -> ready even when `codex login status` exits 1.
     shell.DEEPSEEK_API_KEY = "test-deepseek-key";
     await expect(own.status("codex")).resolves.toEqual({ kind: "ready" });

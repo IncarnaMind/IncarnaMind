@@ -170,7 +170,11 @@ if (args[0] === "debug" && args[1] === "agents") {
     );
     process.exit(2);
   }
-  if (mode === "debug-fail") {
+  const firstTransient =
+    (mode === "debug-fail-once" || mode === "debug-missing-once") &&
+    !existsSync(beside(`${mode}.seen`));
+  if (firstTransient) writeBeside(`${mode}.seen`, true);
+  if (mode === "debug-fail" || (mode === "debug-fail-once" && firstTransient)) {
     console.error("Failed to load agents");
     process.exit(1);
   }
@@ -187,7 +191,7 @@ if (args[0] === "debug" && args[1] === "agents") {
     console.log(JSON.stringify([{ id: "build", mode: "primary", permissions: "invalid" }]));
     process.exit(0);
   }
-  if (mode === "debug-missing-agent") {
+  if (mode === "debug-missing-agent" || (mode === "debug-missing-once" && firstTransient)) {
     console.log(
       JSON.stringify([
         {

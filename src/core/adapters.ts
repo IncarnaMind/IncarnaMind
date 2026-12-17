@@ -1814,6 +1814,8 @@ export type OwnAiStatus =
   | { kind: "restricted-mode" }
   | { kind: "too-old"; found: string; lowest: string }
   | { kind: "unknown" }
+  | { kind: "settings-invalid" }
+  | { kind: "settings-unreadable" }
   | { kind: "unsupported" };
 
 /** Why a run of the User's own AI ended before it finished. */
@@ -1847,6 +1849,8 @@ export type OwnAiFailure =
    * Check, so this program runs Note conversations only here (#4049, ADR-0037).
    */
   | "managed-settings"
+  | "settings-unreadable"
+  | "settings-invalid"
   /**
    * A workspace settings folder or file inside the conversation folder is a symlink or could not
    * be replaced safely, so the turn did not start (#4049).

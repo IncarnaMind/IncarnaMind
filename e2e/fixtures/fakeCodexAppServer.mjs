@@ -726,6 +726,10 @@ lines.on("line", async (line) => {
     answer({ userAgent: "fake/0.170.0", codexHome: process.env.CODEX_HOME ?? "" });
   else if (message.method === "initialized") return;
   else if (message.method === "config/read") {
+    if (mode === "config-read-fail") {
+      fail("Could not read settings");
+      return;
+    }
     let config = { model: null, model_provider: null, model_providers: {} };
     try {
       config = JSON.parse(readFileSync(beside("user-config.json"), "utf8"));
