@@ -466,6 +466,7 @@ import { createModelSpend } from "./modelSpend";
 import { newestReads, readNewest } from "./newest";
 import { createNoteAdding, insertBlocks } from "./noteAdding";
 import { createNoteConversations } from "./noteConversations";
+import { touchedBy } from "./noteTouches";
 import {
   createOrganizeReview,
   type OrganizeReviewRun,
@@ -8938,22 +8939,26 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     applyMindUpdate: async (mindId, update) => {
       const id = writableMind(mindId).id;
-      if (!usageData.isSending()) {
-        content.apply(id, update);
-        ownAiConversations.noteChanged(id);
-        return;
-      }
+      const apply = () => content.apply(id, update);
+      const applied = () =>
+        ownAiConversations.noteChanged(
+          id,
+          touchedBy(
+            content.read(id, (b) => b.doc),
+            apply,
+          ),
+        );
+      if (!usageData.isSending()) return applied();
       const before = content.read(id, (blocks) =>
         blocks.doc ? acceptedFixAskRequests(blocks.doc) : new Set<string>(),
       );
-      content.apply(id, update);
+      applied();
       const after = content.read(id, (blocks) =>
         blocks.doc ? acceptedFixAskRequests(blocks.doc) : new Set<string>(),
       );
       for (const requestId of after) {
         if (!before.has(requestId)) recordFixAskLanded(requestId);
       }
-      ownAiConversations.noteChanged(id);
     },
     unsavedChanges: async () => unsaved.summary(),
     saveChangesAgain: async () => {

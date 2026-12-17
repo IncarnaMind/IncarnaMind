@@ -43,6 +43,9 @@ export interface ActiveDraft {
   lastAnchor: NoteDraftAnchor | null;
   resolver: DraftTargetResolver;
   resolveTarget: StreamedDraftDeltaInput["resolveTarget"];
+  /** Blocks the User changed or removed since `resolver` read the Note (#4392). */
+  changedBlocks: Set<string>;
+  removedBlocks: Set<string>;
 }
 
 export interface StreamedDraftDeltaInput {

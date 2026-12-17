@@ -5,6 +5,7 @@
  */
 
 import type { NoteDraftAnchor, NoteDraftEvent, NoteDraftPart, NoteDraftSnapshot } from "../api";
+import type { NoteTouch } from "../noteTouches";
 import { canDrawWithoutVersion, redrawnOn, replayDrawnParts } from "./draftAnchor";
 import type {
   ActiveDraft,
@@ -16,6 +17,12 @@ import type {
 export type { DraftTargetResolver, StreamedDraftDeltaInput } from "./streamedDraftTypes";
 
 const BARE_ADD = /^¶\+$/;
+
+/** Whether `anchor` is drawn over or beside a Block the User changed after the draft read it. */
+const overUserEdit = (draft: ActiveDraft, anchor: NoteDraftAnchor): boolean =>
+  "blockId" in anchor &&
+  (draft.removedBlocks.has(anchor.blockId) ||
+    (anchor.kind === "replace" && draft.changedBlocks.has(anchor.blockId)));
 
 /**
  * Coordinates live Note drafts across all running own-AI conversations:
@@ -108,6 +115,8 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
           lastAnchor: null,
           resolver: target,
           resolveTarget: input.resolveTarget,
+          changedBlocks: new Set(),
+          removedBlocks: new Set(),
         };
         active.set(draftId, draft);
       }
@@ -150,6 +159,8 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
         draft.lastAnchor = anchorCursor;
         draft.version = cleanVersion;
         draft.resolver = nextResolver;
+        draft.changedBlocks.clear();
+        draft.removedBlocks.clear();
         const heldOrdered = [...draft.held.values()].sort((a, b) => a.index - b.index);
         draft.held.clear();
         const resolved: { held: HeldPart; anchor: NoteDraftAnchor }[] = [];
@@ -223,7 +234,7 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
             draft.lastAnchor,
             change.remove === true,
           );
-          if (!anchor) {
+          if (!anchor || overUserEdit(draft, anchor)) {
             clearDraft(draft);
             return false;
           }
@@ -302,13 +313,25 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
       for (const draft of activeFor(conversationId, mindId)) clearDraft(draft);
     },
 
-    /** Clears the drafts on `mindId` that a change to the Note leaves unable to land as drawn (#4392). */
-    noteChanged(mindId: string): void {
+    /**
+     * Clears the drafts on `mindId` that the User's change to the Note leaves unable to land as
+     * drawn. It runs on every keystroke, so it looks only at the Blocks the change touched (#4392).
+     */
+    noteChanged(mindId: string, touch: NoteTouch): void {
       for (const draft of [...active.values()]) {
         if (draft.mindId !== mindId) continue;
-        const kept = redrawnOn(draft, draft.resolveTarget(mindId, draft.version));
-        if (kept) Object.assign(draft, kept);
-        else clearDraft(draft);
+        // Drawn without a version only because the Note was empty, which an edit may end.
+        if (draft.version === undefined && draft.parts.size > 0) {
+          const kept = redrawnOn(draft, draft.resolveTarget(mindId, draft.version));
+          if (kept) Object.assign(draft, kept);
+          else clearDraft(draft);
+          continue;
+        }
+        for (const id of touch.changed) draft.changedBlocks.add(id);
+        for (const id of touch.removed) draft.removedBlocks.add(id);
+        if ([...draft.parts.values()].some((part) => overUserEdit(draft, part.anchor))) {
+          clearDraft(draft);
+        }
       }
     },
 
