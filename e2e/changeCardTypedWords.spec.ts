@@ -39,11 +39,16 @@ test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION
 const WORDS = {
   en: {
     note: ["Tides rise twice a day.", "The harbour office posts the times each week."],
+    rewrites: [
+      "Tides rise and fall two times a day.",
+      "Each Monday, port staff publish the weekly tide times.",
+    ],
     added: "Neap tides come at the first and third quarters of the moon.",
     typed: "My own note.",
   },
   "zh-CN": {
     note: ["潮水一天涨两次。", "港务处每周公布潮汐时间。"],
+    rewrites: ["潮水每天涨落两回。", "每逢周一，港口工作人员发布本周的潮汐时间表。"],
     added: "小潮出现在上弦月和下弦月的时候，潮差最小。",
     typed: "我自己的笔记。",
   },
@@ -74,7 +79,6 @@ for (const language of ["en", "zh-CN"] as const) {
     const { app, window } = await launchApp(dataDir, { home });
     try {
       await dismissChatSetup(window);
-      await setLanguage(window, language);
       await setWindowSize(app, window, 1440, 900);
       const tides = join(sources, "Tides.md");
       await writeFile(tides, "# Tides\n\nSpring tides happen twice a month.\n");
@@ -124,6 +128,7 @@ for (const language of ["en", "zh-CN"] as const) {
       };
       const server = settings.mcpServers.incarnamind;
       await closeSettings(window);
+      await setLanguage(window, language);
 
       const agent = new Client({ name: "test-agent", version: "1.0.0" });
       await agent.connect(new StdioClientTransport({ ...server, stderr: "pipe" }));
@@ -135,7 +140,16 @@ for (const language of ["en", "zh-CN"] as const) {
         const { version } = read.structuredContent as { version: string };
         const proposed = await agent.callTool({
           name: "propose_changes",
-          arguments: { mindId, version, changes: [{ paragraph: "¶1+", text: words.added }] },
+          arguments: {
+            mindId,
+            version,
+            // A rewrite of most of the User's text waits, the added paragraph with it.
+            changes: [
+              { paragraph: "¶1", text: words.rewrites[0] },
+              { paragraph: "¶1+", text: words.added },
+              { paragraph: "¶2", text: words.rewrites[1] },
+            ],
+          },
         });
         expect(proposed.structuredContent).toMatchObject({ status: "waiting" });
       } finally {
