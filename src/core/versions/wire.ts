@@ -21,6 +21,21 @@ import {
 import { createVersions, type VersionsDeps } from "./index";
 import type { VersionTarget } from "./types";
 
+export function refreshNoteOutput(
+  db: Database,
+  mindId: string,
+  turnId: string,
+  snapshot: Uint8Array,
+  at: string,
+  notify: () => void,
+): void {
+  db.run(
+    "UPDATE ai_outputs SET snapshot = ?, updated_at = ? WHERE kind = 'note' AND target_id = ? AND turn_id = ? AND deleted_at IS NULL",
+    [snapshot, at, mindId, turnId],
+  );
+  notify();
+}
+
 /** Wraps `aiOutputs` so Note turns also record an attributed checkpoint for the version list. */
 export function withNoteCheckpoints<
   T extends {
@@ -31,6 +46,8 @@ export function withNoteCheckpoints<
       conversationId: string;
       turnId: string;
       waitingCount?: number;
+      snapshot?: Uint8Array | null;
+      requests?: readonly string[];
     }): void;
   },
 >(
@@ -44,6 +61,8 @@ export function withNoteCheckpoints<
       conversationId: string;
       turnId: string;
     },
+    snapshot: Uint8Array | null,
+    requests: readonly string[],
   ) => void,
 ): T {
   return {
@@ -52,13 +71,18 @@ export function withNoteCheckpoints<
       outputs.recordNoteOutput(input);
       // Staged edits keep their accepted snapshot in ai_outputs; do not hide it behind a pending live checkpoint.
       if (input.waitingCount && input.waitingCount > 0) return;
-      saveAiCheckpoint(input.mindId, {
-        actorKind: "ai",
-        agent: input.agent,
-        pairingId: input.pairingId,
-        conversationId: input.conversationId,
-        turnId: input.turnId,
-      });
+      saveAiCheckpoint(
+        input.mindId,
+        {
+          actorKind: "ai",
+          agent: input.agent,
+          pairingId: input.pairingId,
+          conversationId: input.conversationId,
+          turnId: input.turnId,
+        },
+        input.snapshot ?? null,
+        input.requests ?? [],
+      );
     },
   };
 }
