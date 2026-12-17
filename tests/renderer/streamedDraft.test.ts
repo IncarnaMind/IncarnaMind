@@ -928,6 +928,178 @@ describe("Streamed Note draft renderer (#4046)", () => {
     expect(paneA.stateRef.showGoToWriting).toBe(false);
   });
 
+  // protects=pausing scroll-follow coalesces tail-in-view checks to rAF and stops reading layout once Go to writing is shown (#1741); fails_when=growth deltas synchronously force layout via getBoundingClientRect while paused
+  it("skips synchronous layout reads on draft growth once scroll-follow is paused (#1741)", () => {
+    const doc = makeDoc([
+      { type: "paragraph", attrs: { id: "p1" }, content: [{ type: "text", text: "Top." }] },
+    ]);
+
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    const queued = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+    globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      queued.set(id, cb);
+      return id;
+    };
+    globalThis.cancelAnimationFrame = (id: number) => {
+      queued.delete(id);
+    };
+    const flushRaf = () => {
+      const batch = [...queued.values()];
+      queued.clear();
+      for (const cb of batch) cb(performance.now());
+    };
+    onTestFinished(() => {
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCancelRaf;
+    });
+
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const scroller = document.createElement("div");
+    Object.defineProperty(scroller, "clientHeight", { value: 400, configurable: true });
+    Object.defineProperty(scroller, "scrollHeight", { value: 1200, configurable: true });
+    scroller.scrollTop = 800;
+    let scrollerRectReads = 0;
+    scroller.getBoundingClientRect = () => {
+      scrollerRectReads += 1;
+      return {
+        top: 0,
+        bottom: 400,
+        left: 0,
+        right: 600,
+        width: 600,
+        height: 400,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      } as DOMRect;
+    };
+    container.appendChild(scroller);
+
+    const editorHost = document.createElement("div");
+    scroller.appendChild(editorHost);
+    const editor = new Editor({
+      element: editorHost,
+      extensions: [
+        ...noteExtensions(),
+        Collaboration.configure({ document: doc, field: MIND_CONTENT_FIELD }),
+        StreamedDraft.configure({ mindId: "mind-paused", doc }),
+      ],
+    });
+    editor.view.updateState(editor.state.reconfigure({ plugins: editor.extensionManager.plugins }));
+
+    let showGoTo = false;
+    const hookHost = document.createElement("div");
+    container.appendChild(hookHost);
+    const root = createRoot(hookHost);
+    function Probe() {
+      const result = useDraftScrollFollow(scroller, "mind-paused");
+      useEffect(() => {
+        showGoTo = result.showGoToWriting;
+      });
+      return createElement("div", { "data-show": String(result.showGoToWriting) });
+    }
+    act(() => {
+      root.render(createElement(Probe));
+    });
+    onTestFinished(() => {
+      act(() => root.unmount());
+      editor.destroy();
+      container.remove();
+    });
+
+    act(() => {
+      emit({
+        kind: "delta",
+        draftId: "c1:paused",
+        conversationId: "c1",
+        mindId: "mind-paused",
+        mode: "apply",
+        parts: [{ index: 0, anchor: { kind: "end" }, remove: false, textDelta: "Line 1\n" }],
+      });
+      flushRaf();
+      flushRaf();
+    });
+
+    const widget = editorHost.querySelector<HTMLElement>('[data-testid="streamed-draft"]');
+    expect(widget).not.toBeNull();
+    let tailBottom = 350;
+    let widgetRectReads = 0;
+    if (widget) {
+      widget.getBoundingClientRect = () => {
+        widgetRectReads += 1;
+        return {
+          top: tailBottom - 40,
+          bottom: tailBottom,
+          left: 0,
+          right: 500,
+          width: 500,
+          height: 40,
+          x: 0,
+          y: tailBottom - 40,
+          toJSON: () => ({}),
+        } as DOMRect;
+      };
+    }
+
+    // Scroll slightly off the foot while the draft tail is still visible: follow pauses, button stays hidden.
+    act(() => {
+      scroller.scrollTop = 700;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    expect(showGoTo).toBe(false);
+
+    // Ten deltas while the tail moves below the viewport must not read layout synchronously,
+    // and must coalesce into a single rAF check that reveals "Go to writing".
+    scrollerRectReads = 0;
+    widgetRectReads = 0;
+    tailBottom = 600;
+    act(() => {
+      for (let i = 0; i < 10; i += 1) {
+        emit({
+          kind: "delta",
+          draftId: "c1:paused",
+          conversationId: "c1",
+          mindId: "mind-paused",
+          mode: "apply",
+          parts: [{ index: 0, anchor: { kind: "end" }, remove: false, textDelta: `Chunk ${i}\n` }],
+        });
+      }
+    });
+    expect(scrollerRectReads).toBe(0);
+    expect(widgetRectReads).toBe(0);
+
+    act(() => {
+      flushRaf();
+    });
+    expect(showGoTo).toBe(true);
+    expect(scrollerRectReads).toBe(1);
+    expect(widgetRectReads).toBe(1);
+
+    // Once "Go to writing" is already shown, further deltas must read layout zero times.
+    scrollerRectReads = 0;
+    widgetRectReads = 0;
+    act(() => {
+      for (let i = 0; i < 20; i += 1) {
+        emit({
+          kind: "delta",
+          draftId: "c1:paused",
+          conversationId: "c1",
+          mindId: "mind-paused",
+          mode: "apply",
+          parts: [{ index: 0, anchor: { kind: "end" }, remove: false, textDelta: `More ${i}\n` }],
+        });
+      }
+      flushRaf();
+    });
+    expect(showGoTo).toBe(true);
+    expect(scrollerRectReads).toBe(0);
+    expect(widgetRectReads).toBe(0);
+  });
+
   // protects=reconciling snapshots and live events never resurrects a cleared draft in a second window and never loses the prefix when a live suffix arrives before its snapshot (#4046); fails_when=a stale snapshot restores a stopped draft or drops the prefix before a live suffix
   it("never lets an older snapshot resurrect a cleared draft or lose a prefix when a live suffix arrives first", async () => {
     const bridge = (

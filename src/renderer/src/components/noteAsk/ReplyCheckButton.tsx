@@ -25,6 +25,7 @@ export function ReplyCheckButton({
   reply,
   citations,
   checkDoc,
+  filesPath,
   place,
   onOpenReply,
 }: {
@@ -34,12 +35,13 @@ export function ReplyCheckButton({
   reply: string;
   citations: readonly NoteCitation[];
   checkDoc: Uint8Array | null;
+  filesPath?: true;
   place: "line" | "reply";
   onOpenReply?: () => void;
 }) {
   const t = useT();
   const cardPlace = useCardPlace(mindId);
-  const state = useReplyCheckView({ turnId, mindId, reply, citations, checkDoc });
+  const state = useReplyCheckView({ turnId, mindId, reply, citations, checkDoc, filesPath });
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLElement | null>(null);
 
