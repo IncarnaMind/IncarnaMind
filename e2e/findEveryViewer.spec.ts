@@ -51,7 +51,7 @@ const reportFile = docxOf([
   { text: "Harbour report", heading: 1 },
   { text: "The tide tables are published each spring." },
   { text: "潮汐表每年春天发布。" },
-  ...filler(60),
+  ...filler(240),
   { text: "A late ＴＩＤＥ reading came in after dark." },
   { text: "晚间的潮汐读数也到了。" },
 ]);
@@ -168,6 +168,16 @@ async function still(app: ElectronApplication, window: Page, name: string): Prom
   await motionSettled(window);
 }
 
+/** Whether the current match is inside the view of `scroller`. */
+const currentInView = (scroller: Locator) =>
+  scroller.evaluate((element) => {
+    const [range] = CSS.highlights.get("viewer-find-current")?.values() ?? [];
+    if (!(range instanceof Range)) return false;
+    const match = range.getBoundingClientRect();
+    const view = element.getBoundingClientRect();
+    return match.height > 0 && match.top >= view.top && match.bottom <= view.bottom;
+  });
+
 /** The viewer of the Document's own tab. */
 const viewerOf = (window: Page, name: string) =>
   window.getByRole("tabpanel", { name }).getByTestId("viewer");
@@ -267,6 +277,7 @@ for (const [language, width] of [
     await expect
       .poll(() => wordScroller.evaluate((element) => element.scrollTop))
       .toBeGreaterThan(0);
+    await expect.poll(() => currentInView(wordScroller)).toBe(true);
     await closeWithEsc(window, word);
 
     // The PDF's bar, for the stills beside the others.
@@ -373,6 +384,7 @@ for (const [language, width] of [
     await expect(quoted.getByTestId("quote-steps-count")).not.toHaveText(stepsBefore ?? "");
     await expect(quoted.locator("[data-quote-highlight]")).toHaveCount(marks);
     await expect(quoted.getByTestId("viewer-find-count")).toHaveText(COUNT[language](1, 1));
+    await quoted.getByTestId("viewer-find-field").click();
     await closeWithEsc(window, quoted);
 
     // An older version opened from a Citation: its own words are found, not the new ones.
