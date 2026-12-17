@@ -13,7 +13,10 @@
  * results or showing them with other content; Qwen's search isn't in its AI SDK
  * provider; Ollama's is a separate API on an Ollama account; DeepSeek and SiliconFlow have none.
  */
+
 import { jsonSchema, streamText, tool } from "ai";
+import { messageOf } from "../../shared/errorMessage";
+import { isRecord } from "../../shared/record";
 import { normaliseAddress } from "../../shared/webAddresses";
 import type { ChatProviderKind, Money } from "../api";
 import type { ChatLanguageModel } from "./models";
@@ -65,9 +68,6 @@ export const searchFeeOf = (kind: ChatProviderKind): Money | undefined =>
 export const searchFee = (toolId: string): Money | undefined =>
   Object.values(SEARCH_TOOLS).find((each) => each.id === toolId)?.fee;
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 const text = (value: unknown): string | null =>
   typeof value === "string" && value.trim() !== "" ? value.trim() : null;
 
@@ -89,8 +89,6 @@ function resultPages(output: unknown): WebResult[] {
 
 const ageOf = (metadata: unknown): string | null =>
   isRecord(metadata) && isRecord(metadata.anthropic) ? text(metadata.anthropic.pageAge) : null;
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * Searches the web with `model`'s provider, whose `kind` says which tool to

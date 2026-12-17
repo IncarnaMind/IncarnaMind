@@ -40,6 +40,7 @@
  *
  * Everything here depends on the `AnswerEngine` port, not on the AI SDK.
  */
+
 import { randomUUID } from "node:crypto";
 import type * as Y from "yjs";
 import { asGenerated } from "../../shared/aiText";
@@ -65,6 +66,7 @@ import { placeCitationsInBlocks } from "../../shared/citationStop";
 import { type LiveDocument, shownDocumentName } from "../../shared/citations";
 import { type CitedSentence, citedSentences } from "../../shared/citedSentences";
 import { sameWords, yoursLine } from "../../shared/commands";
+import { messageOf } from "../../shared/errorMessage";
 import { FIGURE_MARKER, withFigures, withFigureText } from "../../shared/figureMarkers";
 import { figureRunsOfAnswer, installFigureRuns } from "../../shared/figureRuns";
 import { readFigures } from "../../shared/figures";
@@ -989,8 +991,6 @@ const CARD_SOURCES: Record<ToolProviderKind, AnswerToolCall["source"]> = {
   commands: "commands",
   asks: "asks",
 };
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
  * What the core gives Answers from Documents: `AnswerDocuments`, counting,

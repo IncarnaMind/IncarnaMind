@@ -9,9 +9,11 @@
  * keeps those Notes from it. A Word file verified (#110) is a Mind imported
  * from it, whose Blocks know their place in the file instead of a page.
  */
+
 import type * as Y from "yjs";
 import { type ClaimPartPlan, MIND_SETTINGS_FIELD } from "../core/api";
 import { readPartPlans } from "./claimParts";
+import { isRecord } from "./record";
 import { wordSourceOf } from "./wordFiles";
 
 const KEY = "verification";
@@ -93,9 +95,6 @@ export interface Verification {
    */
   canvas?: { charts: number };
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 function claimsOf(value: unknown): VerifiedClaim[] | null {
   if (!Array.isArray(value)) return null;
