@@ -455,11 +455,29 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
     });
   }
 
+  // protects=with the conversation-files switch off, no default scope chip shows, saved outside scopes are not clamped, × on meeting/example Notes preserves null, and live agents.changed toggles the guard (#4392); fails_when=any files-path guard in useNoteScopeControl or useConversationFilesEnabled is removed
   it("keeps the Note box unchanged (no default chip) when the conversation-files switch is off", async () => {
     await setConversationFiles(false);
     seedStore({ language: "en", withWall: true });
+    const exampleDoc = makeDoc("doc-example", "ExampleGuide.txt", {
+      linkedFolderId: "linked-examples",
+    });
+    useAppStore.setState((prev) => ({
+      documents: [...prev.documents, exampleDoc],
+      minds: [...prev.minds, makeMind("mind-example", "Example Note", null)],
+      examples: {
+        group: "credit",
+        available: true,
+        mindId: "mind-example",
+        linkedFolderId: "linked-examples",
+        answerId: null,
+        more: [],
+      },
+    }));
 
     const chip = () => host?.querySelector('[data-testid="note-ask-scope-chip"]');
+    const removeBtn = () =>
+      host?.querySelector('[data-testid="note-ask-scope-remove"]') as HTMLButtonElement | null;
 
     // Default Folder Note shows no chip when switch is off
     await mountBox("mind-a", new Y.Doc(), "folder-a");
@@ -473,11 +491,40 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
     await mountBox("mind-wall", new Y.Doc(), "folder-wall");
     expect(chip()).toBeNull();
 
+    // Unfiled meeting Note and lent example Note show no chip when switch is off
+    await mountBox("mind-meeting", new Y.Doc(), null);
+    expect(chip()).toBeNull();
+    await mountBox("mind-example", new Y.Doc(), null);
+    expect(chip()).toBeNull();
+
+    // Walled Note with saved outside Folder shows saved scope (unclamped) when switch is off
+    const docWallOutside = new Y.Doc();
+    setMindScope(docWallOutside, { folderIds: ["folder-b"], tagIds: [], documentIds: [] });
+    await mountBox("mind-wall", docWallOutside, "folder-wall");
+    expect(chip()?.textContent).toBe("Project B");
+
+    // Clicking × on a lent example Note with saved scope saves null (not NO_SCOPE) when switch is off
+    const docExampleSaved = new Y.Doc();
+    setMindScope(docExampleSaved, { folderIds: ["folder-b"], tagIds: [], documentIds: [] });
+    await mountBox("mind-example", docExampleSaved, null);
+    await act(async () => {
+      removeBtn()?.click();
+    });
+    expect(mindScopeOf(docExampleSaved)).toBeNull();
+
     // Saved scope still shows its chip when switch is off (existing main behaviour)
     const docSaved = new Y.Doc();
     setMindScope(docSaved, { folderIds: ["folder-b"], tagIds: [], documentIds: [] });
     await mountBox("mind-saved", docSaved, "folder-a");
     expect(chip()?.textContent).toBe("Project B");
+
+    // Live agents.changed toggles the scope chip on and back off while mounted
+    await mountBox("mind-a", new Y.Doc(), "folder-a");
+    expect(chip()).toBeNull();
+    await setConversationFiles(true);
+    expect(chip()?.textContent).toBe("Project A");
+    await setConversationFiles(false);
+    expect(chip()).toBeNull();
   });
 
   // protects=saved scopes crossing a work wall clamp in both directions without rewriting Y.Doc, and a walled child Folder's Documents do not count as held by its unwalled parent (#4392); fails_when=walled Folder name leaks outside the wall, outside scope shows behind a wall, or Y.Doc is mutated on render
@@ -1089,6 +1136,209 @@ describe("NoteAskInput scope chip matches effective scope (#4392)", () => {
     );
     expect(tightRow2Only.rows).toBe(2);
     expect(tightRow2Only.r2).toBe("cut-model");
+
+    // Exhaustive width sweep from 320 px to 900 px in steps of 1 px across EN and zh-CN with
+    // realistic fractional pixel widths (subpixel text, chrome, noun, and mode widths): gives
+    // exactly one answer per width (zero flips on re-measure and identical going down 900->320 vs
+    // up 320->900 on a persistent row), nothing overflows, and at most 2 rows (#4392).
+    const fractionalCases = [
+      {
+        name: "en-long-doc-fractional",
+        noteText: "Harbour quarterly summary",
+        noteChrome: 36.4,
+        noteNameWidth: 168.3,
+        scopeText: "Annual Maritime Operations and Port Expansion Re",
+        scopeTail: "port 2026.pdf",
+        scopeChrome: 129.6,
+        scopeNameWidth: 240.3,
+        scopeFixed: false,
+        agentName: 82.4,
+        modelText: "gemini-4-neon",
+        modelNameWidth: 104.3,
+        mode: 132.4,
+      },
+      {
+        name: "en-two-left-out-fractional",
+        noteText: "Top level note",
+        noteChrome: 36.4,
+        noteNameWidth: 95.8,
+        scopeText: "All Documents",
+        scopeNoun: "Folders ",
+        scopeNounWidth: 53.3,
+        scopeWidth: 259.6,
+        scopeFixed: true,
+        agentName: 82.4,
+        modelText: "Sonnet 5.5",
+        modelNameWidth: 74.3,
+        mode: 132.4,
+      },
+      {
+        name: "zh-two-left-out-fractional",
+        noteText: "顶层工作笔记标题",
+        noteChrome: 36.4,
+        noteNameWidth: 115.7,
+        scopeText: "全部文档",
+        scopeNoun: "文件夹",
+        scopeNounWidth: 41.3,
+        scopeWidth: 233.6,
+        scopeFixed: true,
+        agentName: 82.4,
+        modelText: "Sonnet 5.5",
+        modelNameWidth: 74.3,
+        mode: 113.6,
+      },
+      {
+        name: "zh-long-doc-fractional",
+        noteText: "港口季度运营会议纪要与排班汇总",
+        noteChrome: 36.4,
+        noteNameWidth: 203.3,
+        scopeText: "2026年第一季度港口与航运运营综合评估",
+        scopeTail: "报告终稿.pdf",
+        scopeChrome: 129.4,
+        scopeNameWidth: 210.3,
+        scopeFixed: false,
+        agentName: 82.4,
+        modelText: "gemini-4-neon",
+        modelNameWidth: 104.3,
+        mode: 113.6,
+      },
+    ];
+
+    const setElRect = (el: HTMLElement, width: number, scrollWidth = Math.round(width)) => {
+      Object.defineProperty(el, "getBoundingClientRect", {
+        configurable: true,
+        value: () => ({ width, height: 24, top: 0, bottom: 24, left: 0, right: width }),
+      });
+      Object.defineProperty(el, "clientWidth", { configurable: true, value: Math.round(width) });
+      Object.defineProperty(el, "scrollWidth", { configurable: true, value: scrollWidth });
+    };
+
+    for (const fc of fractionalCases) {
+      for (const agentButton of [false, true]) {
+        const noteFull = fc.noteChrome + fc.noteNameWidth;
+        const scopeFull = fc.scopeWidth ?? (fc.scopeChrome ?? 0) + (fc.scopeNameWidth ?? 0);
+        const row = mockRow({
+          avail: 900 - 50.4,
+          noteText: fc.noteText,
+          noteWidth: noteFull,
+          scopeText: fc.scopeText,
+          scopeTail: fc.scopeTail,
+          scopeNoun: fc.scopeNoun,
+          scopeNounWidth: fc.scopeNounWidth,
+          scopeWidth: scopeFull,
+          scopeNameWidth: fc.scopeNameWidth,
+          scopeFixed: fc.scopeFixed,
+          agentName: fc.agentName,
+          agentButton,
+          modelText: fc.modelText,
+          modelNameWidth: fc.modelNameWidth,
+          modelButton: true,
+          mode: fc.mode,
+        });
+        const noteEl = row.querySelector<HTMLElement>('[data-testid="note-ask-note-chip"]');
+        const noteTextEl = noteEl?.querySelector<HTMLElement>(".truncate") ?? null;
+        const scopeEl = row.querySelector<HTMLElement>('[data-testid="note-ask-scope-chip"]');
+        const scopeNameEl = scopeEl?.querySelector<HTMLElement>(".note-ask-scope-name") ?? null;
+        const nounEl = scopeEl?.querySelector<HTMLElement>(".note-ask-scope-noun") ?? null;
+
+        const applySimulatedLayout = (
+          res: ReturnType<typeof computeNoteAskUnderFit>,
+          availFloat: number,
+        ) => {
+          if (res.rows === 2) row.dataset.rows = "2";
+          else delete row.dataset.rows;
+          if (res.fit) row.dataset.fit = res.fit;
+          else delete row.dataset.fit;
+          if (res.trim) row.dataset.fitTrim = res.trim;
+          else delete row.dataset.fitTrim;
+          if (res.r1) row.dataset.fitR1 = res.r1;
+          else delete row.dataset.fitR1;
+          if (res.r1Trim) row.dataset.fitR1Trim = res.r1Trim;
+          else delete row.dataset.fitR1Trim;
+          if (res.r2) row.dataset.fitR2 = res.r2;
+          else delete row.dataset.fitR2;
+          setElRect(row, availFloat);
+
+          const inIcon =
+            res.fit === "note-icon" ||
+            res.fit === "model-arrow" ||
+            res.r1 === "note-icon" ||
+            res.r1 === "scope-short";
+          const noteShrunk = res.fit === "cut-note" || res.r1 === "cut-note";
+          if (noteEl && noteTextEl) {
+            if (inIcon) {
+              setElRect(noteEl, 24);
+              setElRect(noteTextEl, 0, Math.ceil(fc.noteNameWidth));
+            } else if (noteShrunk) {
+              const shrunkName = Math.max(40, fc.noteNameWidth - 39.6);
+              setElRect(noteEl, fc.noteChrome + shrunkName);
+              setElRect(noteTextEl, shrunkName, Math.ceil(fc.noteNameWidth));
+            } else {
+              setElRect(noteEl, noteFull);
+              setElRect(noteTextEl, fc.noteNameWidth, Math.round(fc.noteNameWidth));
+            }
+          }
+
+          if (scopeEl) {
+            if (fc.scopeFixed && nounEl && fc.scopeNounWidth !== undefined) {
+              if (res.r1 === "scope-short") {
+                setElRect(nounEl, 0, 0);
+                setElRect(scopeEl, scopeFull - fc.scopeNounWidth);
+              } else {
+                setElRect(nounEl, fc.scopeNounWidth);
+                setElRect(scopeEl, scopeFull);
+              }
+            } else if (
+              scopeNameEl &&
+              fc.scopeNameWidth !== undefined &&
+              fc.scopeChrome !== undefined
+            ) {
+              const scopeShrunk =
+                res.fit === "cut-scope" ||
+                res.fit === "cut-model" ||
+                (res.fit === "note-icon" && (res.trim === "scope" || res.trim === "model")) ||
+                res.r1 === "cut-scope" ||
+                (res.r1 === "note-icon" && res.r1Trim === "scope");
+              if (scopeShrunk) {
+                const shrunkName = Math.max(40, fc.scopeNameWidth - 49.5);
+                setElRect(scopeEl, fc.scopeChrome + shrunkName);
+                setElRect(scopeNameEl, shrunkName, Math.ceil(fc.scopeNameWidth));
+              } else {
+                setElRect(scopeEl, scopeFull);
+                setElRect(scopeNameEl, fc.scopeNameWidth, Math.round(fc.scopeNameWidth));
+              }
+            }
+          }
+        };
+
+        const downByWidth = new Map<number, ReturnType<typeof computeNoteAskUnderFit>>();
+        for (let colWidth = 900; colWidth >= 320; colWidth -= 1) {
+          const availFloat = colWidth - 50.4;
+          setElRect(row, availFloat);
+          const first = computeNoteAskUnderFit(row);
+          applySimulatedLayout(first, availFloat);
+          const second = computeNoteAskUnderFit(row);
+          expect(second, `${fc.name} prog=${agentButton ? 2 : 1} down col=${colWidth}`).toEqual(
+            first,
+          );
+          downByWidth.set(colWidth, first);
+        }
+        for (let colWidth = 320; colWidth <= 900; colWidth += 1) {
+          const availFloat = colWidth - 50.4;
+          setElRect(row, availFloat);
+          const up = computeNoteAskUnderFit(row);
+          applySimulatedLayout(up, availFloat);
+          const upAgain = computeNoteAskUnderFit(row);
+          expect(
+            upAgain,
+            `${fc.name} prog=${agentButton ? 2 : 1} up-settle col=${colWidth}`,
+          ).toEqual(up);
+          expect(up, `${fc.name} prog=${agentButton ? 2 : 1} up==down col=${colWidth}`).toEqual(
+            downByWidth.get(colWidth),
+          );
+        }
+      }
+    }
 
     // Exhaustive width sweep from 328 px to 760 px in steps of 8 px across EN and zh-CN,
     // no scope / All Documents / 2 Folders left out / long Document / meeting Note,

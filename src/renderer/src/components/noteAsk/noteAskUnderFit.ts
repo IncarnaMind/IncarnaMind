@@ -1,8 +1,10 @@
 import { type RefObject, useLayoutEffect } from "react";
 import {
+  bumpNoteAskUnderMeasureGeneration,
   computedStyleOf,
   isHidden,
   measureAgent,
+  measureMode,
   measureModel,
   measureNote,
   measureScope,
@@ -87,10 +89,13 @@ function fitRow1(
  */
 export function computeNoteAskUnderFit(row: HTMLElement): NoteAskUnderFitResult {
   const cs = computedStyleOf(row);
-  const avail =
-    row.clientWidth -
-    (Number.parseFloat(cs?.paddingLeft ?? "") || 0) -
-    (Number.parseFloat(cs?.paddingRight ?? "") || 0);
+  const rowRectW = row.getBoundingClientRect().width;
+  const rowW = rowRectW > 0 ? rowRectW : row.clientWidth;
+  const avail = Math.floor(
+    rowW -
+      (Number.parseFloat(cs?.paddingLeft ?? "") || 0) -
+      (Number.parseFloat(cs?.paddingRight ?? "") || 0),
+  );
   const empty: NoteAskUnderFitResult = {
     rows: 1,
     fit: null,
@@ -118,7 +123,7 @@ export function computeNoteAskUnderFit(row: HTMLElement): NoteAskUnderFitResult 
   const outerGap = Number.parseFloat(cs?.columnGap ?? "") || Number.parseFloat(cs?.gap ?? "") || 4;
   const agent = measureAgent(agentEl);
   const model = measureModel(modelEl);
-  const wMode = isHidden(modeEl) ? 0 : Math.ceil(modeEl?.getBoundingClientRect().width ?? 0);
+  const wMode = measureMode(modeEl);
   const visibleR2 = [agentEl, modelEl, modeEl].filter((el) => !isHidden(el)).length;
   const r2Gaps = Math.max(0, visibleR2 - 1) * outerGap;
 
@@ -297,14 +302,18 @@ export function useNoteAskUnderFit(rowRef: RefObject<HTMLDivElement | null>): vo
       attributeFilter: ["data-theme", "lang", "style", "class"],
     });
     const fonts = row.ownerDocument?.fonts;
-    fonts?.ready?.then(apply).catch(() => undefined);
-    fonts?.addEventListener?.("loadingdone", apply);
+    const onFonts = () => {
+      bumpNoteAskUnderMeasureGeneration();
+      apply();
+    };
+    fonts?.ready?.then(onFonts).catch(() => undefined);
+    fonts?.addEventListener?.("loadingdone", onFonts);
     return () => {
       active = false;
       ro?.disconnect();
       mo?.disconnect();
       rootMo?.disconnect();
-      fonts?.removeEventListener?.("loadingdone", apply);
+      fonts?.removeEventListener?.("loadingdone", onFonts);
     };
   }, [rowRef]);
 }
