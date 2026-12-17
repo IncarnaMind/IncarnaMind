@@ -1,5 +1,7 @@
 import { rm } from "node:fs/promises";
 import type { ConversationFileSyncItem } from "../core/agents/conversationFilesAdapter";
+import { type ManifestEntry, writeOwnerFile } from "./conversationFilesIo";
+import { WriteStopped } from "./conversationFilesWritePieces";
 
 /**
  * The text a file is to be written with, a Document's copy larger than one part read a part at a
@@ -83,4 +85,24 @@ export async function batchToWrite(
     });
   }
   return stillReadable(prepared, overTurns, write.readable);
+}
+
+/**
+ * Writes a copy, a large one a piece at a time; null when the write was stopped between two pieces
+ * (#4392). The part written then is removed: no copy is left cut short.
+ */
+export async function writeCopy(
+  entry: { readonly absPath: string; readonly text: string; readonly contentKey: string },
+  write: { readonly maybeYield: () => Promise<void>; readonly isStale: () => boolean },
+): Promise<ManifestEntry | null> {
+  try {
+    return await writeOwnerFile(entry.absPath, entry.text, entry.contentKey, {
+      between: write.maybeYield,
+      stopped: write.isStale,
+    });
+  } catch (error) {
+    if (!(error instanceof WriteStopped)) throw error;
+    await rm(entry.absPath, { force: true });
+    return null;
+  }
 }

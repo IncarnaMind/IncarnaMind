@@ -45,10 +45,13 @@ async function writeStretches(text: string) {
     let longest = 0;
     let last = performance.now();
     const started = last;
-    const entry = await writeOwnerFile(join(dir, "copy.txt"), text, "k", async () => {
-      longest = Math.max(longest, performance.now() - last);
-      await nextTurn();
-      last = performance.now();
+    const entry = await writeOwnerFile(join(dir, "copy.txt"), text, "k", {
+      between: async () => {
+        longest = Math.max(longest, performance.now() - last);
+        await nextTurn();
+        last = performance.now();
+      },
+      stopped: () => false,
     });
     const totalMs = performance.now() - started;
     return { longest: Math.max(longest, performance.now() - last), totalMs, sha256: entry.sha256 };

@@ -4,15 +4,30 @@ import type { FileHandle } from "node:fs/promises";
 /** About 1 MB of text: encoded and hashed in a few ms on each system CI runs. */
 export const WRITE_PIECE_CHARS = 1 << 20;
 
+/** A write stopped between two pieces, by a Stop, a removal or the store closing. */
+export class WriteStopped extends Error {
+  constructor() {
+    super("The write was stopped between two pieces.");
+    this.name = "WriteStopped";
+  }
+}
+
+/** A turn after each piece, and whether the write is to stop there. */
+export interface WritePace {
+  readonly between: () => Promise<void>;
+  readonly stopped: () => boolean;
+}
+
 /**
- * Writes `text` a piece at a time, with `between` after each, so encoding and hashing a large copy
- * never holds the main process at once (#4392). A piece never ends inside a surrogate pair.
+ * Writes `text` a piece at a time, with a turn after each, so encoding and hashing a large copy
+ * never holds the main process at once (#4392). A piece never ends inside a surrogate pair. Stopped
+ * between two pieces, it throws `WriteStopped`, the file partly written.
  */
 export async function writeInPieces(
   handle: FileHandle,
   text: string,
   hash: Hash,
-  between: () => Promise<void>,
+  pace: WritePace,
   pieceChars = WRITE_PIECE_CHARS,
 ): Promise<void> {
   for (let at = 0; at < text.length; ) {
@@ -23,19 +38,20 @@ export async function writeInPieces(
     hash.update(bytes);
     await handle.writeFile(bytes);
     at = end;
-    await between();
+    await pace.between();
+    if (at < text.length && pace.stopped()) throw new WriteStopped();
   }
 }
 
-/** Writes `text` at the handle and gives its SHA-256; a large one a piece at a time, given `between`. */
+/** Writes `text` at the handle and gives its SHA-256; a large one a piece at a time, given `pace`. */
 export async function writeText(
   handle: FileHandle,
   text: string,
-  between?: () => Promise<void>,
+  pace?: WritePace,
 ): Promise<string> {
   const hash = createHash("sha256");
-  if (between && text.length > WRITE_PIECE_CHARS) {
-    await writeInPieces(handle, text, hash, between);
+  if (pace && text.length > WRITE_PIECE_CHARS) {
+    await writeInPieces(handle, text, hash, pace);
   } else {
     const bytes = Buffer.from(text, "utf8");
     hash.update(bytes);

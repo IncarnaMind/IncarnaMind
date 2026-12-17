@@ -3,10 +3,12 @@
  * byte those of one write, whatever piece a surrogate pair falls across.
  */
 import { createHash } from "node:crypto";
-import { mkdtemp, open, readFile, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, open, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { writeCopy } from "../../src/main/conversationFilesCopyText";
 import { writeOwnerFile } from "../../src/main/conversationFilesIo";
 import { WRITE_PIECE_CHARS, writeInPieces } from "../../src/main/conversationFilesWritePieces";
 
@@ -37,7 +39,7 @@ describe("a large copy written a piece at a time (#4392)", () => {
       const between = async () => {
         turns += 1;
       };
-      await writeInPieces(handle, text, hash, between, pieceChars);
+      await writeInPieces(handle, text, hash, { between, stopped: () => false }, pieceChars);
     } finally {
       await handle.close();
     }
@@ -51,13 +53,39 @@ describe("a large copy written a piece at a time (#4392)", () => {
     const dir = await folder();
     const text = `${"x".repeat(WRITE_PIECE_CHARS - 1)}😀${"报告".repeat(WRITE_PIECE_CHARS)}`;
     let turns = 0;
-    const entry = await writeOwnerFile(join(dir, "big.txt"), text, "k", async () => {
-      turns += 1;
+    const entry = await writeOwnerFile(join(dir, "big.txt"), text, "k", {
+      between: async () => {
+        turns += 1;
+      },
+      stopped: () => false,
     });
     const written = await readFile(join(dir, "big.txt"));
     expect(written.toString("utf8")).toBe(text);
     expect(entry.size).toBe(Buffer.byteLength(text, "utf8"));
     expect(entry.sha256).toBe(sha(written));
     expect(turns).toBe(4);
+  });
+
+  // protects=a write of a large copy stopped between two pieces, by a Stop, a removal or the store closing, writes no further piece and leaves no copy cut short (#4392); fails_when=the copy goes on growing after the stop, or a part of it stays on disk
+  it("stops between two pieces and removes the part written", async () => {
+    const dir = await folder();
+    const absPath = join(dir, "big.txt");
+    const text = "报告".repeat(2 * WRITE_PIECE_CHARS);
+    let turns = 0;
+    let sizeAtStop = -1;
+    const written = await writeCopy(
+      { absPath, text, contentKey: "k" },
+      {
+        maybeYield: async () => {
+          turns += 1;
+          if (turns === 1) sizeAtStop = (await stat(absPath)).size;
+        },
+        isStale: () => turns >= 1,
+      },
+    );
+    expect(written).toBeNull();
+    expect(turns).toBe(1);
+    expect(sizeAtStop).toBe(Buffer.byteLength("报告".repeat(WRITE_PIECE_CHARS / 2), "utf8"));
+    expect(existsSync(absPath)).toBe(false);
   });
 });

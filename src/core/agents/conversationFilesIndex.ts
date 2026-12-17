@@ -117,8 +117,10 @@ export function planConversationIndex(input: {
 } {
   const sizedTranscript = (sizes?: ReadonlyMap<string, number>) => {
     const t = input.ownTranscript;
-    if (!t?.ready) return t ?? null;
-    return { ...t, size: sizes?.get(t.relPath) ?? t.size };
+    if (!t?.ready || !sizes) return t ?? null;
+    const size = sizes.get(t.relPath);
+    // Its copy withheld, as one taken away while it was read, it is not named (#4392).
+    return size === undefined ? null : { ...t, size };
   };
   const flat = (sizes?: ReadonlyMap<string, number>) =>
     formatConversationIndex({

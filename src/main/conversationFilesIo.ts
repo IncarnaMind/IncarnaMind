@@ -11,7 +11,7 @@ import {
   splitManifestBindings,
 } from "../core/agents/conversationFilesPaths";
 import { UNSAFE_OBJECT_KEYS, unknownFieldsOf } from "./conversationFilesStateFormat";
-import { writeText } from "./conversationFilesWritePieces";
+import { type WritePace, writeText } from "./conversationFilesWritePieces";
 
 export {
   chooseLibraryDir,
@@ -270,12 +270,12 @@ export async function readOwnerFile(absPath: string, maxBytes: number): Promise<
   return res.kind === "ok" ? res.text : null;
 }
 
-/** Writes a copy we own; given `between`, a large one is written a piece at a time (#4392). */
+/** Writes a copy we own; given `pace`, a large one is written a piece at a time (#4392). */
 export async function writeOwnerFile(
   absPath: string,
   text: string,
   contentKey: string,
-  between?: () => Promise<void>,
+  pace?: WritePace,
 ): Promise<ManifestEntry> {
   try {
     const existing = await lstat(absPath);
@@ -287,7 +287,7 @@ export async function writeOwnerFile(
   }
   const handle = await open(absPath, OPEN_FLAGS, 0o600);
   try {
-    const sha256 = await writeText(handle, text, between);
+    const sha256 = await writeText(handle, text, pace);
     if (process.platform !== "win32") {
       await handle.chmod(0o600).catch(() => undefined);
     }

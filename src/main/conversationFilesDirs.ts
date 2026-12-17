@@ -7,7 +7,7 @@ import {
   CONVERSATION_LIBRARY_DIR,
   CONVERSATION_LIBRARY_FALLBACK_DIR,
 } from "../core/agents/conversationFilesFormat";
-import { batchToWrite } from "./conversationFilesCopyText";
+import { batchToWrite, writeCopy } from "./conversationFilesCopyText";
 import {
   ensureOwnerDir,
   errorCode,
@@ -21,7 +21,6 @@ import {
   readOwnerFileStatus,
   SYNC_CONCURRENCY,
   toSafeSegments,
-  writeOwnerFile,
 } from "./conversationFilesIo";
 
 export { targetBindingsOf } from "../core/agents/conversationFilesPaths";
@@ -216,12 +215,8 @@ export async function syncFilesSliced(params: {
       writing.map(async (entry) => {
         if (params.isStale()) return;
         await ensureOwnerDir(dirname(entry.absPath), params.ensured);
-        nextFiles[entry.normRel] = await writeOwnerFile(
-          entry.absPath,
-          entry.text,
-          entry.contentKey,
-          params.maybeYield,
-        );
+        const written = await writeCopy(entry, params);
+        if (written) nextFiles[entry.normRel] = written;
       }),
     );
     const failed = settled.find((each) => each.status === "rejected");

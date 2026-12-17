@@ -414,4 +414,40 @@ describe("the conversation's index by Folder (#4392)", () => {
       );
     }
   });
+
+  // protects=the meeting's own Transcript whose copy was withheld, as one taken away while it was read, is not named in the index, one list or split (#4392); fails_when=the index lists the Transcript as one of 0 B
+  it("does not name the meeting's own Transcript when its copy was withheld", () => {
+    for (const count of [20, 400]) {
+      const documents = docs(count, (i) => (i % 2 === 0 ? "f-a" : "f-b"));
+      documents.push({
+        id: "doc-own-transcript",
+        name: "Transcript · Harbour sync",
+        kind: "transcript",
+        folderId: "f-a",
+        contentHash: "ht",
+        contentKey: "kt",
+        size: 0,
+      });
+      const plan = planConversationFiles({
+        folders,
+        documents,
+        unreadyDocuments: [],
+        notes: [note],
+        notSharedCount: 0,
+        nothingShared: false,
+        ownTranscriptId: "doc-own-transcript",
+      });
+      const written = new Map(
+        plan.entries
+          .filter((entry) => entry.kind !== "document" || entry.documentId !== "doc-own-transcript")
+          .map((entry) => [entry.relPath, 1_000] as const),
+      );
+      const texts = [
+        plan.renderIndex(written),
+        ...plan.listings.map((listing) => listing.render(written)),
+      ].join("\n");
+      expect(texts).not.toContain("Harbour sync");
+      expect(plan.renderIndex()).toContain("Harbour sync");
+    }
+  });
 });
