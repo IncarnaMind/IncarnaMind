@@ -109,6 +109,43 @@ test.afterEach(async () => {
   await removeDataFolder(scenarioDir);
 });
 
+/** Sets the app's appearance and waits until the window takes it. */
+async function setAppearance(window: Page, theme: "light" | "dark"): Promise<void> {
+  await window.evaluate(async (chosenTheme) => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    await bridge.updateSettings({ device: { appearance: chosenTheme } });
+  }, theme);
+  await expect(window.locator("html")).toHaveAttribute("data-theme", theme);
+}
+
+/** The washes a check's state gives a scanned quote's band, by the state. */
+const WASHES = {
+  found: "var(--color-success-wash)",
+  "not-found": "var(--color-warning-wash)",
+  "cant-check": "var(--color-chip)",
+  contradicted: "var(--color-danger-wash)",
+} as const;
+
+/**
+ * Stills of a card's page picture with its band in each state's wash, in light and dark: the
+ * picture is paper in both themes, so the print under the band must read the same in both.
+ */
+async function bandStills(window: Page, picture: Locator, name: string): Promise<void> {
+  for (const theme of ["light", "dark"] as const) {
+    await setAppearance(window, theme);
+    for (const [state, wash] of Object.entries(WASHES)) {
+      await picture.evaluate((element, chosen) => {
+        (element as HTMLElement).style.setProperty("--check-wash", chosen);
+      }, wash);
+      await picture.screenshot({ path: test.info().outputPath(`${name}-${state}-${theme}.png`) });
+    }
+    await picture.evaluate((element) =>
+      (element as HTMLElement).style.removeProperty("--check-wash"),
+    );
+  }
+  await setAppearance(window, "light");
+}
+
 /** Opens a scanned Citation's card, from its chip in `where`. */
 async function cardOf(window: Page, chip: Locator): Promise<Locator> {
   await chip.hover();
@@ -187,6 +224,11 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(card.getByTestId("citation-scan-page")).toBeVisible();
     await expect(card.getByTestId("citation-scan-unsure").first()).toBeAttached();
     await expect(card.getByTestId("citation-matches-page")).toHaveCount(0);
+    await bandStills(
+      window,
+      card.getByTestId("citation-scan-picture"),
+      `citation-band-${language}`,
+    );
     await window.keyboard.press("Escape");
     await expect(card).toHaveCount(0);
 
@@ -208,6 +250,12 @@ for (const language of ["en", "zh-CN"] as const) {
     }
     // It lies over the line read, as the model placed it on the picture.
     expect((await highlights.allTextContents()).join("")).toContain(chosen.washed);
+    for (const theme of ["dark", "light"] as const) {
+      await setAppearance(window, theme);
+      await page.screenshot({
+        path: test.info().outputPath(`viewer-band-${language}-${theme}.png`),
+      });
+    }
     // The margin mark asks for the page too, in the same quiet grey.
     const margin = viewer.getByTestId("viewer-quote-mark");
     await expect(margin).toHaveAttribute("data-check", "cant-check");
@@ -418,13 +466,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await motionSettled(window);
       await window.screenshot({ path: test.info().outputPath(`${name}-${language}.png`) });
     };
-    const appearance = async (theme: "light" | "dark") => {
-      await window.evaluate(async (chosenTheme) => {
-        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        await bridge.updateSettings({ device: { appearance: chosenTheme } });
-      }, theme);
-      await expect(window.locator("html")).toHaveAttribute("data-theme", theme);
-    };
+    const appearance = (theme: "light" | "dark") => setAppearance(window, theme);
     await dismissChatSetup(window);
     await window.evaluate(async (chosenLanguage) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -457,6 +499,11 @@ for (const language of ["en", "zh-CN"] as const) {
     await setWindowSize(app, window, 900, 560);
     await still("scan-check-held-narrow");
     await setWindowSize(app, window, 1440, 900);
+    await bandStills(
+      window,
+      card.getByTestId("citation-scan-picture"),
+      `scan-check-band-${language}`,
+    );
 
     // Matches the page shows the verdict at once, with no new Check.
     await pointAndClick(window, press);
