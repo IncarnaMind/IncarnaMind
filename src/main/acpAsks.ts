@@ -34,6 +34,7 @@ import {
 } from "./acpToolNames";
 import { object } from "./agentCommand";
 import { type agentSteering, type Places, placeOf } from "./ownPlaces";
+import { searchActionOf as placeSearchActionOf } from "./ownSearch";
 
 const KNOWN_AGENT_TOOLS = new Set<string>(AGENT_TOOLS);
 
@@ -177,18 +178,9 @@ const searchActionOf = (
   input: Record<string, unknown>,
   title: string,
   places: Places,
-): NoteAction | null => {
-  const pattern = text(input.pattern) || text(input.query);
-  const where = path === "" ? { value: "", inFolder: true } : placeOf(path, places);
-  const value = [where.value, pattern]
-    .filter((part) => part !== "")
-    .join(where.value === "" ? "" : " ");
-  return value === ""
-    ? title === ""
-      ? null
-      : { kind: "read", value: title, inFolder: true }
-    : { kind: "read", value, inFolder: where.inFolder };
-};
+): NoteAction | null =>
+  placeSearchActionOf(path, text(input.pattern) || text(input.query), places) ??
+  (title === "" ? null : { kind: "read", value: title, inFolder: true });
 
 const mcpCardOf = (
   mcp: { server: string; tool: string },

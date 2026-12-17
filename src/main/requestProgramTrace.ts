@@ -5,6 +5,9 @@ import {
   type RequestTrace,
   type RequestTraceChannel,
 } from "../core/agents/requestTrace";
+import { AGENT_TOOLS } from "../core/api";
+import { NOTE_SESSION_SERVER } from "../shared/agentSocket";
+import { geminiCliMcpMetaOf } from "./acpToolNames";
 import { object } from "./agentCommand";
 import { recordStderr } from "./requestTraceStderr";
 
@@ -45,6 +48,58 @@ const CODEX_ITEM_KIND: Readonly<Record<string, string>> = {
 
 const acpKind = (raw: string): string => (LOG_PROGRAM_KINDS.has(raw) ? raw : "other");
 
+const OUR_ACP_SERVERS = [NOTE_SESSION_SERVER, "incarnamind-note", "incarnamind"] as const;
+const OUR_ACP_SERVER_SET: ReadonlySet<string> = new Set(OUR_ACP_SERVERS);
+const KNOWN_AGENT_TOOLS: ReadonlySet<string> = new Set<string>(AGENT_TOOLS);
+const GEMINI_CALL_ID_SUFFIX = /^([a-z][a-z0-9_]*)__mcp_(.+)_\d+_\d+$/;
+
+function isOurStructuredToolName(name: string): boolean {
+  if (name === "") return false;
+  for (const server of OUR_ACP_SERVERS) {
+    for (const prefix of [
+      `mcp__${server}__`,
+      `mcp_${server}_`,
+      `${server}__`,
+      `${server}_`,
+      `${server}.`,
+      `${server}:`,
+    ]) {
+      if (name.startsWith(prefix) && KNOWN_AGENT_TOOLS.has(name.slice(prefix.length))) return true;
+    }
+  }
+  return false;
+}
+
+/** Identifies our own MCP server on ACP updates from server/tool/callId fields, never `title` (#4213). */
+function isOurAcpToolCall(update: Message): boolean {
+  const meta = object(update._meta);
+  if (OUR_ACP_SERVER_SET.has(text(meta.mcpServer))) return true;
+  const gooseMeta = object(object(meta.goose).toolCall);
+  if (OUR_ACP_SERVER_SET.has(text(gooseMeta.extensionName))) return true;
+  const geminiMcp = geminiCliMcpMetaOf(update);
+  if (geminiMcp && OUR_ACP_SERVER_SET.has(geminiMcp.server)) return true;
+
+  const structuredName =
+    text(update.name) ||
+    text(meta.toolName) ||
+    text(meta.tool) ||
+    text(gooseMeta.toolName) ||
+    text(object(update.rawInput).tool);
+  if (isOurStructuredToolName(structuredName)) return true;
+
+  const callId = text(update.toolCallId);
+  for (const server of OUR_ACP_SERVERS) {
+    if (callId.startsWith(`mcp__${server}__`)) return true;
+    const geminiPrefix = `mcp_${server}_`;
+    if (callId.startsWith(geminiPrefix)) {
+      const match = GEMINI_CALL_ID_SUFFIX.exec(callId.slice(geminiPrefix.length));
+      const tool = match?.[1];
+      if (tool && match[2] === `${server}_${tool}` && KNOWN_AGENT_TOOLS.has(tool)) return true;
+    }
+  }
+  return false;
+}
+
 type Message = Record<string, unknown>;
 type Protocol = "claude" | "codex" | "codex-exec" | "acp";
 
@@ -53,6 +108,7 @@ export function traceProgram(protocol: Protocol, channel: RequestTraceChannel | 
   const pending = new Map<string, ReturnType<RequestTrace["step"]>>();
   const responses = new Set<string>();
   const steps = new Set<string>();
+  const ourCalls = new Set<string>();
   const usageByScope = new Map<string, string>();
   const reportedClaudeModel = new WeakSet<RequestTrace>();
   const prompted = new WeakSet<RequestTrace>();
@@ -190,34 +246,22 @@ export function traceProgram(protocol: Protocol, channel: RequestTraceChannel | 
     if (!child && kind === "agent_message_chunk" && text(object(update.content).text).trim())
       trace.firstText();
     if (kind !== "tool_call" && kind !== "tool_call_update") return;
-    const meta = object(update._meta);
-    const gooseMeta = object(object(meta.goose).toolCall);
-    const raw = object(update.rawInput);
-    const rawName =
-      text(update.name) ||
-      text(meta.toolName) ||
-      text(gooseMeta.toolName) ||
-      text(raw.tool) ||
-      text(update.title);
     const callId = text(update.toolCallId);
-    const isOurServer =
-      rawName.startsWith("incarnamind_") ||
-      rawName.startsWith("mcp__incarnamind__") ||
-      rawName.startsWith("mcp__incarnamind_note__") ||
-      rawName.startsWith("mcp_incarnamind_note_") ||
-      rawName.startsWith("Run mcp_incarnamind_note_") ||
-      text(meta.mcpServer) === "incarnamind_note" ||
-      text(gooseMeta.extensionName) === "incarnamind_note" ||
-      callId.startsWith("mcp__incarnamind_note__");
-    if (isOurServer) {
+    const id = callId ? `${session}:${callId}` : "";
+    const status = text(update.status);
+    const terminal = status === "completed" || status === "failed" || status === "cancelled";
+    if ((id !== "" && ourCalls.has(id)) || isOurAcpToolCall(update)) {
+      if (id !== "") {
+        if (terminal) ourCalls.delete(id);
+        else ourCalls.add(id);
+      }
       trace.firstTool();
       return;
     }
     if (!callId) return;
-    const id = `${session}:${callId}`;
     step(trace, id, acpKind(text(update.kind)), update.rawInput);
-    if (["completed", "failed", "cancelled"].includes(text(update.status))) {
-      done(id, update.status === "completed", update.rawOutput ?? update.content);
+    if (terminal) {
+      done(id, status === "completed", update.rawOutput ?? update.content);
     }
   };
 

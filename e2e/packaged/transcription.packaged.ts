@@ -35,6 +35,9 @@ const shortFirstWords = join(root, "tests/fixtures/speech/short-first-words-zh.w
 const closeVoices = join(root, "tests/fixtures/speech/close-voices.wav");
 /** Each of the handoff test's two waits before Stop: for the Transcript's first line, then the shared one. */
 const HANDOFF_WAIT_MS = 2 * 60_000;
+// macOS runners sometimes stall microphone capture for 1.2–1.4 s at recording start (#1741);
+// 2.2 s of extra silence on top of the fixture's 0.8 s keeps the stall out of Speaker 1's words.
+const LEAD_SILENCE_MS = 2200;
 
 /**
  * The two close voices, the second starting as the first stops or, with `overlap`, 400 ms before,
@@ -44,9 +47,7 @@ const HANDOFF_WAIT_MS = 2 * 60_000;
  */
 async function oneHandoff(home: string, overlap: boolean): Promise<string> {
   const samplesPerMs = MEETING_SAMPLE_RATE / 1000;
-  // macOS runners sometimes stall microphone capture for 1.2–1.4 s at recording start (#1741);
-  // 2.2 s of extra silence on top of the fixture's 0.8 s keeps the stall out of Speaker 1's words.
-  const leadSilence = 2200 * samplesPerMs;
+  const leadSilence = LEAD_SILENCE_MS * samplesPerMs;
   const handoff = 7170 * samplesPerMs;
   const shift = overlap ? 400 * samplesPerMs : 0;
   const samples = monoSamples(await readFile(closeVoices), closeVoices);
@@ -323,6 +324,14 @@ for (const { kind, overlap } of [
     await expect(turnOf(second).getByTestId("transcript-speaker")).toHaveText("Speaker 2");
     await expect(shared).toHaveCount(0);
     expect([await first.innerText(), await second.innerText()].join(" ")).toBe(wordsBefore);
+    // Catch a capture startup slower than the extra silence prepended above (#1741).
+    const lostEvents = await window.evaluate(async () => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const [meeting] = await core.listMeetings();
+      return (meeting?.health.events ?? []).filter((event) => event.kind === "audioLost");
+    });
+    const audioLostMs = lostEvents.reduce((total, event) => total + event.durationMs, 0);
+    expect(audioLostMs, JSON.stringify(lostEvents)).toBeLessThan(LEAD_SILENCE_MS);
     await copyModelsOut(dataDir);
   });
 }

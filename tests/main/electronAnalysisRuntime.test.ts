@@ -89,6 +89,8 @@ const mockElectron = vi.hoisted(() => {
   const windows: FakeWindow[] = [];
   let nextWinId = 1;
   let lastViewContents: FakeWebContents | null = null;
+  let appMetrics: Array<{ pid: number; memory: { workingSetSize: number } }> = [];
+  const clearStorageData = vi.fn(async (): Promise<void> => undefined);
 
   class MockBrowserWindow {
     id = nextWinId++;
@@ -136,12 +138,19 @@ const mockElectron = vi.hoisted(() => {
   return {
     ipcEmitter,
     windows,
+    clearStorageData,
+    setAppMetrics(next: Array<{ pid: number; memory: { workingSetSize: number } }>) {
+      appMetrics = next;
+    },
     getLastContents: () => lastViewContents,
     reset() {
       ipcEmitter.clear();
       windows.length = 0;
       nextWinId = 1;
       lastViewContents = null;
+      appMetrics = [];
+      clearStorageData.mockReset();
+      clearStorageData.mockResolvedValue(undefined);
     },
     emitReady(contents: FakeWebContents, state: unknown) {
       ipcEmitter.emit(ANALYSIS_CHANNELS.ready, { sender: contents }, state);
@@ -157,7 +166,7 @@ const mockElectron = vi.hoisted(() => {
         isPackaged: false,
         getVersion: () => "0.1.0-test",
         commandLine: { hasSwitch: () => false },
-        getAppMetrics: () => [],
+        getAppMetrics: () => appMetrics,
       },
       BrowserWindow: MockBrowserWindow,
       ipcMain: {
@@ -176,7 +185,7 @@ const mockElectron = vi.hoisted(() => {
           setPermissionRequestHandler: vi.fn(),
           setPermissionCheckHandler: vi.fn(),
           on: vi.fn(),
-          clearStorageData: vi.fn(async () => undefined),
+          clearStorageData,
         }),
       },
     },
@@ -470,6 +479,479 @@ describe("createElectronAnalysisRuntime bounded wait on slow job start (#4213)",
     await vi.advanceTimersByTimeAsync(100);
     mockElectron.emitDone(contents2, { id: req3.id, result: DONE_JSON });
     expect((await run3).end).toEqual({ kind: "done" });
+    runtime.close();
+  });
+
+  // protects=a Stop pressed after the 45 s "still starting" answer reaches the queued job and clears/replaces the window immediately at 50 s so the next analysis finishes at ~52 s instead of waiting behind the cancelled job until 91 s (#4213); fails_when=the queued job stays alive after Stop and blocks the next analysis until 91 s
+  it("cancels a queued job when the caller Stops after receiving still-starting (52 s instead of 91 s)", async () => {
+    const { log } = makeLogger();
+    const runtime = createElectronAnalysisRuntime({ log, rendererUrl: undefined, folder });
+    const jobA = { language: "python" as const, code: 'result("a", 1)', inputs: [] };
+    const jobB = { language: "python" as const, code: 'result("b", 2)', inputs: [] };
+
+    const stopA = new AbortController();
+    const callA = runtime.run(jobA, stopA.signal);
+
+    // Window 1 is ready at 1 s and queues jobA (which would not start until 60 s and run 30 s).
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { win: win1, contents: contents1 } = windowContents(0);
+    mockElectron.emitReady(contents1, { ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(contents1.sent).toHaveLength(1);
+
+    // At 45 s: callA gets "still starting" while jobA stays queued.
+    await vi.advanceTimersByTimeAsync(ANALYSIS_START_WAIT_MS - 1_000);
+    expect((await callA).end).toMatchObject({ kind: "unavailable", reason: "starting" });
+    expect(win1.destroyed).toBe(false);
+
+    // At 50 s: User presses Stop on request A. The queued job must be cancelled immediately.
+    await vi.advanceTimersByTimeAsync(5_000);
+    stopA.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(win1.destroyed).toBe(true);
+    expect(mockElectron.windows).toHaveLength(2);
+
+    // At 51 s: replacement window 2 is ready and jobB runs (1 s) finishing at 52 s, not 91 s.
+    const startedB = performance.now();
+    const callB = runtime.run(jobB, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { contents: contents2 } = windowContents(1);
+    mockElectron.emitReady(contents2, { ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    const reqB = contents2.sent[0]?.payload as AnalysisRequest;
+    expect(reqB).toBeDefined();
+    mockElectron.emitStarted(contents2, reqB.id);
+    await vi.advanceTimersByTimeAsync(1_000);
+    mockElectron.emitDone(contents2, { id: reqB.id, result: DONE_JSON });
+
+    const resB = await callB;
+    expect(resB.end).toEqual({ kind: "done" });
+    expect(Math.round(performance.now() - startedB)).toBe(2_000);
+    runtime.close();
+  });
+
+  // protects=a second call waiting behind an already-started running analysis waits while the job in front runs (never falsely told "Python is still starting" at 45 s) and runs once the window frees, while a waiter's Stop returns immediately without cancelling the running job (#4213); fails_when=a waiter behind a running job receives "still starting" at 45 s or its Stop kills the running job
+  it("waits behind a running different job past 45 s without false still-starting and isolates waiter Stops", async () => {
+    const { log } = makeLogger();
+    const runtime = createElectronAnalysisRuntime({ log, rendererUrl: undefined, folder });
+    const jobA = {
+      language: "python" as const,
+      code: 'result("a", 1)',
+      inputs: [],
+      timeLimitMs: 120_000,
+    };
+    const jobB = { language: "python" as const, code: 'result("b", 2)', inputs: [] };
+    const jobC = { language: "python" as const, code: 'result("c", 3)', inputs: [] };
+
+    const callA = runtime.run(jobA, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { win: win1, contents: contents1 } = windowContents(0);
+    mockElectron.emitReady(contents1, { ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    const reqA = contents1.sent[0]?.payload as AnalysisRequest;
+    mockElectron.emitStarted(contents1, reqA.id);
+
+    // At 2 s, jobA is running; caller B and caller C arrive with different jobs.
+    await vi.advanceTimersByTimeAsync(1_000);
+    const phasesB: string[] = [];
+    let resolvedB = false;
+    const callB = runtime.run(jobB, new AbortController().signal, (p) => phasesB.push(p));
+    void callB.then(() => {
+      resolvedB = true;
+    });
+    const stopC = new AbortController();
+    const callC = runtime.run(jobC, stopC.signal);
+
+    // Caller C stops at 5 s: returns stopped immediately without affecting jobA.
+    await vi.advanceTimersByTimeAsync(3_000);
+    stopC.abort();
+    expect((await callC).end).toEqual({ kind: "stopped" });
+    expect(win1.destroyed).toBe(false);
+
+    // At 47 s (45 s after B started waiting), jobA is running (not starting): B keeps waiting.
+    await vi.advanceTimersByTimeAsync(ANALYSIS_START_WAIT_MS - 3_000);
+    expect(resolvedB).toBe(false);
+    expect(phasesB).toEqual([]);
+    expect(win1.destroyed).toBe(false);
+
+    // jobA finishes cleanly at 81 s -> B launches jobB automatically on the warm window and finishes at 82 s.
+    await vi.advanceTimersByTimeAsync(34_000);
+    mockElectron.emitDone(contents1, { id: reqA.id, result: DONE_JSON });
+    expect((await callA).end).toEqual({ kind: "done" });
+    await vi.advanceTimersByTimeAsync(0);
+    const reqB = contents1.sent[1]?.payload as AnalysisRequest;
+    expect(reqB).toBeDefined();
+    mockElectron.emitStarted(contents1, reqB.id);
+    await vi.advanceTimersByTimeAsync(500);
+    mockElectron.emitDone(contents1, { id: reqB.id, result: DONE_JSON });
+    expect((await callB).end).toEqual({ kind: "done" });
+    expect(phasesB).toEqual(["running"]);
+    runtime.close();
+  });
+
+  // protects=when two callers share the same-code job, one caller's Stop drops only its own interest while the job keeps running for the other caller; only once every interested caller stops does the job abort (#4213); fails_when=one caller's Stop destroys the window and aborts the shared job for the other caller
+  it("keeps a shared same-code job running when only one caller Stops and cancels only when all Stop", async () => {
+    const { log } = makeLogger();
+    const runtime = createElectronAnalysisRuntime({ log, rendererUrl: undefined, folder });
+    const sharedJob = { language: "python" as const, code: 'result("total", 42)', inputs: [] };
+
+    // Case A: concurrent callers share the same job; caller 1 stops at 10 s, caller 2 finishes.
+    const stop1 = new AbortController();
+    const stop2 = new AbortController();
+    const call1 = runtime.run(sharedJob, stop1.signal);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { win: win1, contents: contents1 } = windowContents(0);
+    mockElectron.emitReady(contents1, { ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    const req1 = contents1.sent[0]?.payload as AnalysisRequest;
+
+    const call2 = runtime.run(sharedJob, stop2.signal);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(contents1.sent).toHaveLength(1);
+
+    stop1.abort();
+    expect((await call1).end).toEqual({ kind: "stopped" });
+    expect(win1.destroyed).toBe(false);
+
+    mockElectron.emitStarted(contents1, req1.id);
+    await vi.advanceTimersByTimeAsync(1_000);
+    mockElectron.emitDone(contents1, { id: req1.id, result: DONE_JSON });
+    expect((await call2).end).toEqual({ kind: "done" });
+    expect(mockElectron.windows).toHaveLength(1);
+
+    // Case B: caller 3 gets still-starting at 45 s, caller 4 joins at 46 s; caller 4 stops at 50 s
+    // (job survives for caller 3), then caller 3 stops at 55 s (now all stopped -> window replaced).
+    const stop3 = new AbortController();
+    const stop4 = new AbortController();
+    const call3 = runtime.run(sharedJob, stop3.signal);
+    await vi.advanceTimersByTimeAsync(ANALYSIS_START_WAIT_MS);
+    expect((await call3).end).toMatchObject({ kind: "unavailable", reason: "starting" });
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    const call4 = runtime.run(sharedJob, stop4.signal);
+    await vi.advanceTimersByTimeAsync(4_000);
+    stop4.abort();
+    expect((await call4).end).toEqual({ kind: "stopped" });
+    expect(win1.destroyed).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    stop3.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(win1.destroyed).toBe(true);
+    expect(mockElectron.windows).toHaveLength(2);
+    runtime.close();
+  });
+
+  // protects=engineCheck (default runAnalysisUntilStarted) and stuck-start cleanup share one constant ANALYSIS_STUCK_START_MS (300 s): a job taken at 299 s succeeds and a hung start fails & cleans up at 300 s rather than giving up at 270 s or waiting until 301 s (#4213); fails_when=default runAnalysisUntilStarted stops at 270 s or cleanup waits past 300 s
+  it("unifies default runAnalysisUntilStarted and stuck-start cleanup at ANALYSIS_STUCK_START_MS (300 s)", async () => {
+    const { log, entries } = makeLogger();
+    const job = { language: "python" as const, code: "1 + 1", inputs: [] };
+
+    // Subcase 1: window ready at 1 s, job taken at 299 s, finishes at 300 s -> default succeeds.
+    const runtimeOk = createElectronAnalysisRuntime({ log, rendererUrl: undefined, folder });
+    const runOk = runAnalysisUntilStarted(runtimeOk, job, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { contents: c1 } = windowContents(0);
+    mockElectron.emitReady(c1, { ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    const req1 = c1.sent[0]?.payload as AnalysisRequest;
+
+    await vi.advanceTimersByTimeAsync(298_000);
+    mockElectron.emitStarted(c1, req1.id);
+    await vi.advanceTimersByTimeAsync(1_000);
+    mockElectron.emitDone(c1, { id: req1.id, result: DONE_JSON });
+    expect((await runOk).end).toEqual({ kind: "done" });
+    runtimeOk.close();
+
+    // Subcase 2: window ready at 1 s, job never taken -> cleans up and fails at exact 300 s (not 270 s or 301 s).
+    const runtimeHung = createElectronAnalysisRuntime({ log, rendererUrl: undefined, folder });
+    const startAt = performance.now();
+    const runHung = runAnalysisUntilStarted(runtimeHung, job, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { win: win2, contents: c2 } = windowContents(1);
+    mockElectron.emitReady(c2, { ok: true });
+
+    await vi.advanceTimersByTimeAsync(ANALYSIS_STUCK_START_MS - 2_000);
+    expect(win2.destroyed).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    const hungRes = await runHung;
+    expect(hungRes.end).toMatchObject({ kind: "unavailable", reason: "start" });
+    expect(win2.destroyed).toBe(true);
+    expect(Math.round(performance.now() - startAt)).toBe(ANALYSIS_STUCK_START_MS);
+    expect(entries.some((e) => e.event === "analysis.noStart")).toBe(true);
+    runtimeHung.close();
+
+    // Subcase 3: a replacement window that sat idle 4 min 50 s after a 1 s boot still gets its
+    // full ANALYSIS_STUCK_START_MS - bootMs budget (299 s, not 10 s) when the next job arrives.
+    const runtimeIdle = createElectronAnalysisRuntime({ log, rendererUrl: undefined, folder });
+    const stopFirst = new AbortController();
+    const firstCall = runtimeIdle.run(job, stopFirst.signal);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { contents: c3 } = windowContents(2);
+    mockElectron.emitReady(c3, { ok: true });
+    await vi.advanceTimersByTimeAsync(500);
+    stopFirst.abort();
+    expect((await firstCall).end).toEqual({ kind: "stopped" });
+    // Replacement window boots in 1 s, then sits idle 4 min 50 s (below 5 min IDLE_MS).
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { win: winIdle, contents: cIdle } = windowContents(3);
+    mockElectron.emitReady(cIdle, { ok: true });
+    await vi.advanceTimersByTimeAsync(290_000);
+    expect(winIdle.destroyed).toBe(false);
+
+    // Next job loads extra packages for 20 s before started: must succeed, not no-start at 10 s.
+    const slowJobCall = runtimeIdle.run(job, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(0);
+    const reqIdle = cIdle.sent[0]?.payload as AnalysisRequest;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(winIdle.destroyed).toBe(false);
+    mockElectron.emitStarted(cIdle, reqIdle.id);
+    await vi.advanceTimersByTimeAsync(500);
+    mockElectron.emitDone(cIdle, { id: reqIdle.id, result: DONE_JSON });
+    expect((await slowJobCall).end).toEqual({ kind: "done" });
+    runtimeIdle.close();
+  });
+
+  // protects=abandoning a finished background result wipes the reused window before sending the next job, and restarts the window when memory exceeded RESTART_ABOVE_KB or the worker returned out-of-memory (#4213); fails_when=the next job runs before storage is wiped or a high-memory abandoned result skips the memory restart check
+  it("wipes before reusing a window after an abandoned finished result and enforces the memory restart check", async () => {
+    const { log } = makeLogger();
+    const runtime = createElectronAnalysisRuntime({ log, rendererUrl: undefined, folder });
+    const jobA = { language: "python" as const, code: 'result("a", 1)', inputs: [] };
+    const jobB = { language: "python" as const, code: 'result("b", 2)', inputs: [] };
+
+    // Subcase 1: low memory -> window is reused, but storage wipe must finish before jobB is sent.
+    const stopA = new AbortController();
+    const callA = runtime.run(jobA, stopA.signal);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { win: win1, contents: contents1 } = windowContents(0);
+    mockElectron.emitReady(contents1, { ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    const reqA = contents1.sent[0]?.payload as AnalysisRequest;
+
+    // At 45 s callA returns "still starting"; at 50 s jobA finishes in the background.
+    await vi.advanceTimersByTimeAsync(ANALYSIS_START_WAIT_MS - 1_000);
+    expect((await callA).end).toMatchObject({ kind: "unavailable", reason: "starting" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    mockElectron.emitStarted(contents1, reqA.id);
+    mockElectron.emitDone(contents1, { id: reqA.id, result: DONE_JSON });
+
+    // Hold the post-abandon wipe; at 52 s caller A Stops (abandoning the finished result).
+    const wipe = Promise.withResolvers<void>();
+    mockElectron.clearStorageData.mockImplementationOnce(() => wipe.promise);
+    await vi.advanceTimersByTimeAsync(2_000);
+    stopA.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(win1.destroyed).toBe(false);
+    expect(mockElectron.clearStorageData).toHaveBeenCalledTimes(1);
+
+    // Caller B arrives while the wipe is still running: must NOT send jobB until wipe resolves.
+    const callB = runtime.run(jobB, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(contents1.sent).toHaveLength(1);
+
+    wipe.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(contents1.sent).toHaveLength(2);
+    const reqB = contents1.sent[1]?.payload as AnalysisRequest;
+    mockElectron.emitStarted(contents1, reqB.id);
+    mockElectron.emitDone(contents1, { id: reqB.id, result: DONE_JSON });
+    expect((await callB).end).toEqual({ kind: "done" });
+
+    // Subcase 2: high memory (> RESTART_ABOVE_KB = 1 GB) on abandoned finished result -> replaces window.
+    const stopHigh = new AbortController();
+    const callHigh = runtime.run(jobA, stopHigh.signal);
+    await vi.advanceTimersByTimeAsync(ANALYSIS_START_WAIT_MS);
+    expect((await callHigh).end).toMatchObject({ kind: "unavailable", reason: "starting" });
+    const reqHigh = contents1.sent[2]?.payload as AnalysisRequest;
+    mockElectron.setAppMetrics([
+      { pid: contents1.getOSProcessId(), memory: { workingSetSize: 1_200_000 } },
+    ]);
+    mockElectron.emitStarted(contents1, reqHigh.id);
+    mockElectron.emitDone(contents1, { id: reqHigh.id, result: DONE_JSON });
+
+    stopHigh.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(win1.destroyed).toBe(true);
+    expect(mockElectron.windows).toHaveLength(2);
+
+    // Subcase 3: abandoned finished result whose worker reported out-of-memory -> replaces window.
+    mockElectron.setAppMetrics([]);
+    const stopOom = new AbortController();
+    const callOom = runtime.run(jobA, stopOom.signal);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { win: win2, contents: contents2 } = windowContents(1);
+    mockElectron.emitReady(contents2, { ok: true });
+    await vi.advanceTimersByTimeAsync(ANALYSIS_START_WAIT_MS - 1_000);
+    expect((await callOom).end).toMatchObject({ kind: "unavailable", reason: "starting" });
+    const reqOom = contents2.sent[0]?.payload as AnalysisRequest;
+    mockElectron.emitStarted(contents2, reqOom.id);
+    mockElectron.emitDone(contents2, {
+      id: reqOom.id,
+      result: JSON.stringify({
+        end: { kind: "out-of-memory" },
+        output: { values: [], printed: "" },
+      }),
+    });
+    stopOom.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(win2.destroyed).toBe(true);
+    expect(mockElectron.windows).toHaveLength(3);
+    runtime.close();
+  });
+
+  // protects=a second call waiting behind a job that is starting still receives "still starting" at 45 s if the start has not finished, stops the 45 s timer once the front job emits started, waits for finished-not-collected jobs, and is bounded overall by 300 s (#4213); fails_when=a starting front job is not bounded by 45 s, a running transition still fires still-starting, or a waiter behind a 400 s job waits past 300 s
+  it("keeps still-starting for an unstarted front job, drops the 45 s timer once running, and bounds waits at 300 s", async () => {
+    const { log } = makeLogger();
+    const jobA = {
+      language: "python" as const,
+      code: 'result("a", 1)',
+      inputs: [],
+      timeLimitMs: 400_000,
+    };
+    const jobB = { language: "python" as const, code: 'result("b", 2)', inputs: [] };
+
+    // Subcase 1: front job stays unstarted -> waiter B gets "still starting" at 45 s from its own call.
+    const rt1 = createElectronAnalysisRuntime({ log, rendererUrl: undefined, folder });
+    const callA1 = rt1.run(jobA, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { win: win1, contents: c1 } = windowContents(0);
+    mockElectron.emitReady(c1, { ok: true });
+    await vi.advanceTimersByTimeAsync(10_000);
+    const callB1 = rt1.run(jobB, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(ANALYSIS_START_WAIT_MS - 11_000);
+    expect((await callA1).end).toMatchObject({ kind: "unavailable", reason: "starting" });
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect((await callB1).end).toMatchObject({ kind: "unavailable", reason: "starting" });
+    expect(win1.destroyed).toBe(false);
+    rt1.close();
+
+    // Subcase 2: front job is starting when B arrives, emits started at 20 s, finishes at 80 s -> B runs at 80 s (never told still-starting).
+    const rt2 = createElectronAnalysisRuntime({ log, rendererUrl: undefined, folder });
+    const callA2 = rt2.run(jobA, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { contents: c2 } = windowContents(1);
+    mockElectron.emitReady(c2, { ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    const reqA2 = c2.sent[0]?.payload as AnalysisRequest;
+    await vi.advanceTimersByTimeAsync(4_000);
+    let resolvedB2 = false;
+    const callB2 = rt2.run(jobB, new AbortController().signal);
+    void callB2.then(() => {
+      resolvedB2 = true;
+    });
+    await vi.advanceTimersByTimeAsync(15_000);
+    mockElectron.emitStarted(c2, reqA2.id);
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(resolvedB2).toBe(false);
+    await vi.advanceTimersByTimeAsync(20_000);
+    mockElectron.emitDone(c2, { id: reqA2.id, result: DONE_JSON });
+    expect((await callA2).end).toEqual({ kind: "done" });
+    await vi.advanceTimersByTimeAsync(0);
+    const reqB2 = c2.sent[1]?.payload as AnalysisRequest;
+    expect(reqB2).toBeDefined();
+    mockElectron.emitStarted(c2, reqB2.id);
+    mockElectron.emitDone(c2, { id: reqB2.id, result: DONE_JSON });
+    expect((await callB2).end).toEqual({ kind: "done" });
+    rt2.close();
+
+    // Subcase 3: front job runs past 300 s -> waiter B hits the 300 s overall limit without killing jobA.
+    const rt3 = createElectronAnalysisRuntime({ log, rendererUrl: undefined, folder });
+    const callA3 = rt3.run(jobA, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { win: win3, contents: c3 } = windowContents(2);
+    mockElectron.emitReady(c3, { ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    const reqA3 = c3.sent[0]?.payload as AnalysisRequest;
+    mockElectron.emitStarted(c3, reqA3.id);
+    const callB3 = rt3.run(jobB, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(ANALYSIS_STUCK_START_MS);
+    expect((await callB3).end).toEqual({ kind: "timed-out", limitMs: ANALYSIS_STUCK_START_MS });
+    expect(win3.destroyed).toBe(false);
+    mockElectron.emitDone(c3, { id: reqA3.id, result: DONE_JSON });
+    expect((await callA3).end).toEqual({ kind: "done" });
+    rt3.close();
+  });
+
+  // protects=a Stop pressed while waiting for a slow storage wipe returns stopped at once while the wipe finishes behind it and the next job still starts on a wiped window (#4213); fails_when=Stop waits 30 s for the wipe to finish or the next job sends before the wipe ends
+  it("honours Stop immediately during a slow wipe while finishing the wipe before the next job", async () => {
+    const { log } = makeLogger();
+    const runtime = createElectronAnalysisRuntime({ log, rendererUrl: undefined, folder });
+    const jobA = { language: "python" as const, code: 'result("a", 1)', inputs: [] };
+    const jobB = { language: "python" as const, code: 'result("b", 2)', inputs: [] };
+    const jobC = { language: "python" as const, code: 'result("c", 3)', inputs: [] };
+
+    // Job A runs and finishes, triggering a 30 s post-job wipe.
+    const slowWipe = Promise.withResolvers<void>();
+    mockElectron.clearStorageData.mockImplementationOnce(() => slowWipe.promise);
+    const stopA = new AbortController();
+    const callA = runtime.run(jobA, stopA.signal);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { win: win1, contents: contents1 } = windowContents(0);
+    mockElectron.emitReady(contents1, { ok: true });
+    await vi.advanceTimersByTimeAsync(0);
+    const reqA = contents1.sent[0]?.payload as AnalysisRequest;
+    mockElectron.emitStarted(contents1, reqA.id);
+    mockElectron.emitDone(contents1, { id: reqA.id, result: DONE_JSON });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mockElectron.clearStorageData).toHaveBeenCalledTimes(1);
+
+    // Caller B arrives while the 30 s wipe is running, and both A and B press Stop at +1 s.
+    const stopB = new AbortController();
+    const callB = runtime.run(jobB, stopB.signal);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const stopAt = performance.now();
+    stopB.abort();
+    stopA.abort();
+    const [resA, resB] = await Promise.all([callA, callB]);
+    expect(resA.end).toEqual({ kind: "stopped" });
+    expect(resB.end).toEqual({ kind: "stopped" });
+    expect(Math.round(performance.now() - stopAt)).toBe(0);
+    expect(win1.destroyed).toBe(false);
+
+    // Caller C arrives at +2 s while the wipe is STILL running: must wait until wipe finishes at +30 s.
+    const callC = runtime.run(jobC, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(28_000);
+    expect(contents1.sent).toHaveLength(1);
+
+    slowWipe.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(contents1.sent).toHaveLength(2);
+    const reqC = contents1.sent[1]?.payload as AnalysisRequest;
+    mockElectron.emitStarted(contents1, reqC.id);
+    mockElectron.emitDone(contents1, { id: reqC.id, result: DONE_JSON });
+    expect((await callC).end).toEqual({ kind: "done" });
+
+    // Subcase 2: finished-not-collected job in front triggers a slow wipe when caller B arrives;
+    // B's Stop returns immediately while the wipe finishes before caller C's job is sent.
+    const stopPrev = new AbortController();
+    const callPrev = runtime.run(jobA, stopPrev.signal);
+    await vi.advanceTimersByTimeAsync(ANALYSIS_START_WAIT_MS);
+    expect((await callPrev).end).toMatchObject({ kind: "unavailable", reason: "starting" });
+    const reqPrev = contents1.sent[2]?.payload as AnalysisRequest;
+    mockElectron.emitStarted(contents1, reqPrev.id);
+    mockElectron.emitDone(contents1, { id: reqPrev.id, result: DONE_JSON });
+
+    const slowWipe2 = Promise.withResolvers<void>();
+    mockElectron.clearStorageData.mockImplementationOnce(() => slowWipe2.promise);
+    const stopB2 = new AbortController();
+    const callB2 = runtime.run(jobB, stopB2.signal);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const stopAt2 = performance.now();
+    stopB2.abort();
+    expect((await callB2).end).toEqual({ kind: "stopped" });
+    expect(Math.round(performance.now() - stopAt2)).toBe(0);
+
+    const callC2 = runtime.run(jobC, new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(contents1.sent).toHaveLength(3);
+    slowWipe2.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(contents1.sent).toHaveLength(4);
+    const reqC2 = contents1.sent[3]?.payload as AnalysisRequest;
+    mockElectron.emitStarted(contents1, reqC2.id);
+    mockElectron.emitDone(contents1, { id: reqC2.id, result: DONE_JSON });
+    expect((await callC2).end).toEqual({ kind: "done" });
     runtime.close();
   });
 });

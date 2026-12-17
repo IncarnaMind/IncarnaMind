@@ -485,9 +485,10 @@ test.describe("UI/UX Full-Window Capture Suite for Check (#4226)", () => {
           height: 1000,
         });
         // Close the side-by-side Document tab so subsequent Note Check captures target the Note cleanly.
-        const docClose = window.getByTestId("document-tab").getByTestId("tab-close").first();
-        if (await docClose.isVisible().catch(() => false)) {
-          await pointAndClick(window, docClose);
+        const docTab = window.getByTestId("document-tab").first();
+        if (await docTab.isVisible().catch(() => false)) {
+          await pointAndClick(window, docTab.locator("..").getByTestId("tab-close"));
+          await expect(window.getByTestId("document-tab")).toHaveCount(0);
         }
 
         // 5. Export options dialog, Export result line & Share dialog

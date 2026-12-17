@@ -32,6 +32,7 @@ const USE_LABELS: Readonly<Record<Use, MessageKey>> = {
   "comparison-table-accepted": "aiStatement.use.comparison-table-accepted",
   "suggestion-accepted": "aiStatement.use.suggestion-accepted",
   "search-documents": "aiStatement.use.search-documents",
+  "documents-readable": "aiStatement.use.documents-readable",
   "search-sources": "aiStatement.use.search-sources",
   "search-web": "aiStatement.use.search-web",
   "sentence-checked": "aiStatement.use.sentence-checked",

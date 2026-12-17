@@ -9,6 +9,8 @@ export const messages = {
   "viewer.area.select": "选择区域",
   "viewer.area.selectTip": "选择区域（或拖动时按住 {key}）",
   "viewer.area.selected": "取消选择区域",
+  "viewer.area.timedOut": "截取图片超时，请重试。",
+  "viewer.area.windowHidden": "窗口已隐藏或最小化，无法截取图片，请恢复窗口后再试。",
   "viewer.cited.asCited": "引用时，{date}",
   "viewer.cited.openCurrent": "打开当前版本",
   "viewer.cited.picture": "引用处当时的样子：{name}",
