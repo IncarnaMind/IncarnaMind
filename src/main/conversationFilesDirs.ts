@@ -73,14 +73,14 @@ export type ManifestRead =
   | { readonly kind: "invalid" }
   | { readonly kind: "error"; readonly error: Error };
 
+/** Reads the file list with the limit its record sizes: entries, and bytes as last written. */
 export async function readManifestStatus(
   folder: string,
-  fileCount = 0,
-  writtenBytes = 0,
+  recorded?: { readonly fileCount: number; readonly manifestBytes?: number } | null,
 ): Promise<ManifestRead> {
   const read = await readOwnerFileStatus(
     join(folder, MANIFEST_FILE),
-    manifestReadLimit(fileCount, writtenBytes),
+    manifestReadLimit(recorded?.fileCount ?? 0, recorded?.manifestBytes),
   );
   if (read.kind !== "ok") return read;
   const manifest = parseManifest(read.text);
@@ -114,7 +114,7 @@ export function removeMirroredFolder(
     folder,
     recorded,
     async (dir): Promise<ManifestLookupResult> => {
-      const read = await readManifestStatus(dir, recorded?.fileCount ?? 0, recorded?.manifestBytes);
+      const read = await readManifestStatus(dir, recorded);
       if (read.kind === "ok") {
         if (
           options?.expectedFolder &&

@@ -94,11 +94,7 @@ export function createConversationFilesStore(
       const verified = await verifySyncConversationDir(folder, root);
       const recorded = await state.get(conversationKey);
       const recordedMatches = recorded !== null && recorded.folder === folder;
-      const read = await readManifestStatus(
-        folder,
-        recorded?.fileCount ?? 0,
-        recorded?.manifestBytes,
-      );
+      const read = await readManifestStatus(folder, recorded);
       if (!recordedMatches && read.kind === "error") throw read.error;
       const libraryDir =
         read.kind === "ok"
@@ -234,11 +230,7 @@ export function createConversationFilesStore(
             {
               folder,
               libraryDir,
-              fileCount: finalized.fileCount,
-              totalBytes: finalized.totalBytes,
-              ...(finalized.manifestBytes !== undefined && {
-                manifestBytes: finalized.manifestBytes,
-              }),
+              ...finalized.sizes,
               lastUsedAt: usedAt,
             },
             { shouldSkip: isStale },

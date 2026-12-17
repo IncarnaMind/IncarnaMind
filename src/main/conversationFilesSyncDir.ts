@@ -21,7 +21,7 @@ import {
   type ManifestEntry,
   writeOwnerFile,
 } from "./conversationFilesIo";
-import type { ConversationFilesState } from "./conversationFilesState";
+import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
 
 const sha256 = (value: string): string => createHash("sha256").update(value, "utf8").digest("hex");
 
@@ -54,7 +54,10 @@ export async function prepareSyncLibraryDir(params: {
   if (params.isStale?.()) return { kind: "aborted" };
   const recordedMatches = recorded !== null && recorded.folder === params.folder;
   const readBudget = Math.max(params.itemCount, recorded?.fileCount ?? 0);
-  const read = await readManifestStatus(params.folder, readBudget, recorded?.manifestBytes);
+  const read = await readManifestStatus(params.folder, {
+    fileCount: readBudget,
+    ...(recorded?.manifestBytes !== undefined && { manifestBytes: recorded.manifestBytes }),
+  });
   if (params.isStale?.()) return { kind: "aborted" };
   if (!recordedMatches && read.kind === "error") throw read.error;
   const prevManifest = read.kind === "ok" ? read.manifest : null;
@@ -154,9 +157,8 @@ export async function finalizeSyncManifest(params: {
   | { readonly kind: "aborted" }
   | {
       readonly kind: "ok";
-      readonly totalBytes: number;
-      readonly fileCount: number;
-      readonly manifestBytes?: number;
+      /** What the record keeps of the sizes just written. */
+      readonly sizes: Pick<RecordedConversationDir, "fileCount" | "totalBytes" | "manifestBytes">;
     }
 > {
   const sizes = new Map<string, number>();
@@ -209,8 +211,6 @@ export async function finalizeSyncManifest(params: {
   );
   return {
     kind: "ok",
-    totalBytes,
-    fileCount,
-    ...(manifestBytes !== undefined && { manifestBytes }),
+    sizes: { fileCount, totalBytes, ...(manifestBytes !== undefined && { manifestBytes }) },
   };
 }
