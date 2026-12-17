@@ -97,7 +97,7 @@ describe.each(["embedding", "reranking", "scan"] as const)("%s channel lifecycle
   const closedMessage = `The ${name} model was stopped.`;
   test("a crash during load rejects it", async () => {
     const model = setup(kind);
-    const rejected = expect(model.load()).rejects.toThrow(crashMessage);
+    const rejected = expect(model.load()).rejects.toMatchObject({ message: crashMessage });
     model.processes[0]?.exit(137);
     await rejected;
   });
@@ -107,15 +107,15 @@ describe.each(["embedding", "reranking", "scan"] as const)("%s channel lifecycle
     const loading = model.load();
     model.loaded();
     await loading;
-    const first = expect(model.act()).rejects.toThrow(crashMessage);
-    const second = expect(model.act()).rejects.toThrow(crashMessage);
+    const first = expect(model.act()).rejects.toMatchObject({ message: crashMessage });
+    const second = expect(model.act()).rejects.toMatchObject({ message: crashMessage });
     model.processes[0]?.exit(137);
     await Promise.all([first, second]);
   });
 
   test("closing a load rejects it, and a later load starts a new process", async () => {
     const model = setup(kind);
-    const first = expect(model.load()).rejects.toThrow(closedMessage);
+    const first = expect(model.load()).rejects.toMatchObject({ message: closedMessage });
     model.close();
     expect(model.processes[0]?.stopped).toBe(kind === "scan");
     const second = model.load();
@@ -129,7 +129,7 @@ describe.each(["embedding", "reranking", "scan"] as const)("%s channel lifecycle
 
   test("an old exit and late answer do not settle a new process's request", async () => {
     const model = setup(kind);
-    const first = expect(model.load()).rejects.toThrow(closedMessage);
+    const first = expect(model.load()).rejects.toMatchObject({ message: closedMessage });
     model.close();
     const next = model.load();
     model.loaded(0);
@@ -191,7 +191,7 @@ describe.each(["embedding", "reranking", "scan"] as const)("%s channel lifecycle
     const loading = model.load();
     model.loaded();
     await loading;
-    const first = expect(model.act()).rejects.toThrow(closedMessage);
+    const first = expect(model.act()).rejects.toMatchObject({ message: closedMessage });
     model.close();
     model.result(0, 1);
     await first;
