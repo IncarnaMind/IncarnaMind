@@ -143,6 +143,13 @@ describe("A Note New note made is kept when", () => {
     ],
     ["its box holds words", (core, mindId) => core.setNotesInUse("main", [mindId])],
     [
+      "its tab was pinned",
+      async (core, mindId) => {
+        const tabId = tabOf(await core.getLayout("main"), mindId).id;
+        await core.changeLayout("main", { type: "pin", tabId, pinned: true });
+      },
+    ],
+    [
       "another window still shows it",
       async (core, mindId) => {
         await core.changeLayout("second", {
