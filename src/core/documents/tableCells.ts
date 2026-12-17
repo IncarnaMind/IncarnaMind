@@ -127,7 +127,10 @@ const blankUnderHeading = (
  * name, when each column under one is mostly words (#3318): a table of labels and values has no
  * heading row. A year over a column of figures names it, whatever stray word the column holds.
  */
-function firstRowHoldsValues(rows: readonly (readonly string[])[], headingCount: number): boolean {
+export function firstRowHoldsValues(
+  rows: readonly (readonly string[])[],
+  headingCount: number,
+): boolean {
   const dated = (rows[0] ?? []).flatMap((text, column) =>
     isYear(text) || isDate(text) ? [column] : [],
   );

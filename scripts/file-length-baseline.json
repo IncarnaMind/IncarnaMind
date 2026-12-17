@@ -111,7 +111,7 @@
   "src/core/documents/processing.ts": 608,
   "src/core/documents/processor.ts": 364,
   "src/core/documents/search.ts": 671,
-  "src/core/documents/tables.ts": 492,
+  "src/core/documents/tables.ts": 463,
   "src/core/documents/web/index.ts": 464,
   "src/core/documents/web/pictures.ts": 307,
   "src/core/documents/web/snapshot.ts": 480,
