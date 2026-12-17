@@ -38,7 +38,11 @@ export function ownAiRefusalOf(
 ): Exclude<FileCheckResult, { kind: "cancelled" }> | OwnAiRefusal | null {
   if (start.kind !== "problem" || !REFUSALS.has(start.problem)) return null;
   if (start.problem === "no-documents") {
-    return { kind: "no-documents", folderId: start.folderId ?? null };
+    return {
+      kind: "no-documents",
+      folderId: start.folderId ?? null,
+      ...(start.unsearchable && { unsearchable: start.unsearchable }),
+    };
   }
   if (start.problem === "reading") {
     return { kind: "no-documents", folderId: null, unsearchable: "reading" };

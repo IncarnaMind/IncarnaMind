@@ -28,6 +28,8 @@ export type OwnAiCheckStart =
       versions?: { found: string; lowest: string };
       /** For "no-documents": the Folder found empty, where Documents to check against go; absent when every Document was searched. */
       folderId?: string;
+      /** For "no-documents": its Documents couldn't be read, so adding more isn't what helps. */
+      unsearchable?: "unreadable";
     };
 
 /**
@@ -59,4 +61,5 @@ export const emptyScopeRefusal = (
         pairing,
         problem: "no-documents",
         ...(empty.folderId !== null && { folderId: empty.folderId }),
+        ...(empty.unsearchable === "unreadable" && { unsearchable: "unreadable" }),
       };

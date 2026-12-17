@@ -27,6 +27,7 @@ import {
   useItemTarget,
 } from "../fileCheckStore";
 import { useLanguage, useT } from "../i18n";
+import { cardAfterPress, cardShown, useCardWanted } from "../itemCard";
 import {
   dismissItemOutcome,
   itemKey,
@@ -173,10 +174,9 @@ export function ItemCheckButton({
         return;
       }
       const started = await pressCheck(item, undefined, page);
-      const nextOutcome = useItemChecks.getState().outcomes[key];
-      if (nextOutcome) {
+      if (useItemChecks.getState().outcomes[key]) {
         autoOpenOnEnd.current = false;
-        if (nextOutcome.kind !== "nothing" && anchor.current) setOpen(true);
+        if (cardAfterPress(item) && anchor.current) setOpen(true);
       } else if (!started) {
         autoOpenOnEnd.current = false;
       }
@@ -184,9 +184,17 @@ export function ItemCheckButton({
   };
   const onPress = (from: HTMLElement) => {
     anchor.current = from;
-    if (view.kind === "check" && !problem) runCheck();
+    if (view.kind === "check") runCheck();
     else setOpen((was) => !was);
   };
+  const pill = useRef<HTMLButtonElement>(null);
+  const cardWanted = useCardWanted(key);
+  useEffect(() => {
+    if (!cardWanted || !pill.current) return;
+    cardShown(key);
+    anchor.current = pill.current;
+    setOpen(true);
+  }, [cardWanted, key]);
   const shownAt = (page: number | null, quote: string) => {
     setOpen(false);
     goTo(page, quote);
@@ -272,6 +280,7 @@ export function ItemCheckButton({
         view={view}
         open={open}
         place="strip"
+        pill={pill}
         onPress={onPress}
         onStop={running && !retryingRead ? () => void stopItemCheck(item) : null}
       />

@@ -299,7 +299,7 @@ describe("a file's Check the User's own AI refuses before it runs (#4244)", () =
   };
   const item: CheckItem = { kind: "file", documentId: "doc-report", contentHash: "hash-report" };
   /** The window's press, the core answering that Claude Code refused with `problem`. */
-  const refusedWith = (problem: OwnAiCheckProblem) => {
+  const refusedWith = (problem: OwnAiCheckProblem, more: { unsearchable?: "unreadable" } = {}) => {
     const start: CheckItemStart = {
       kind: "own-ai",
       targetId: "file:check-report",
@@ -308,6 +308,7 @@ describe("a file's Check the User's own AI refuses before it runs (#4244)", () =
         pairing: claude,
         problem,
         ...(problem === "too-old" && { versions: { found: "1.0.0", lowest: "2.1.0" } }),
+        ...more,
       },
     };
     current = { checkItem: async () => start, readCheckDoc: async () => null } as unknown as Core;
@@ -365,6 +366,19 @@ describe("a file's Check the User's own AI refuses before it runs (#4244)", () =
       if (words) expect(card?.words, language).toBe(words);
       expect(card?.words, language).not.toMatch(/\bnotes?\b|笔记|\{/i);
     }
+  });
+
+  // protects=Documents the User's own AI found but couldn't read are named so, with Try again, in the built-in check's words, not "add Documents"; fails_when=the card tells the User to add Documents they already have
+  test("Documents that couldn't be read say so, with Try again", async () => {
+    const shown = await refusedWith("no-documents", { unsearchable: "unreadable" });
+    expect(shown("en")).toEqual({
+      card: { words: "Nothing to check against: the Documents couldn’t be read.", next: "again" },
+      button: "check",
+    });
+    expect(shown("zh-CN")).toEqual({
+      card: { words: "没有可核对的文档：无法读取这些文档。", next: "again" },
+      button: "check",
+    });
   });
 
   // protects=a run that started and broke still shows Check failed, not a card of its own; fails_when=a breakdown is shown as a refusal with the Check pill

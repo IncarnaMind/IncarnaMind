@@ -22,13 +22,21 @@ beforeAll(async () => {
 const STUDY =
   "The ferry carried 41,200 passengers in 2025.\n\nCrossings fell by a tenth in the winter storms.\n";
 const LOG = "The harbour log notes 41,200 ferry passengers in 2025.\n";
+const NOT_A_PDF = "This is not a PDF at all.";
 
 /**
  * Checks "Ferry study.md" in a Folder that also holds `copies` copies of it, and the Harbour log
  * when `other` (outside that Folder when `outside`), on the User's own Claude Code with no model
- * set up; the Folder keeps its Documents inside when `walled`.
+ * set up; the Folder keeps its Documents inside when `walled`, and holds a PDF that can't be read
+ * when `broken`.
  */
-async function checkStudy({ copies = 0, other = false, outside = false, walled = false }) {
+async function checkStudy({
+  copies = 0,
+  other = false,
+  outside = false,
+  walled = false,
+  broken = false,
+}) {
   const own = runner(async () => ({ kind: "finished", reply: "" }));
   const { core } = await startAgentsCore(
     checkingModel({}, []),
@@ -44,6 +52,7 @@ async function checkStudy({ copies = 0, other = false, outside = false, walled =
           writeSourceFile(sources, `Ferry study (${at + 2}).md`, STUDY),
         ),
       )),
+      ...(broken ? [await writeSourceFile(sources, "Survey.pdf", NOT_A_PDF)] : []),
       ...(other ? [await writeSourceFile(sources, "Harbour log.md", LOG)] : []),
     ];
     const added = await addAndProcess(core, files);
@@ -109,6 +118,16 @@ describe("a file with nothing to check it against (#4244)", () => {
     expect(start).toMatchObject({
       kind: "own-ai",
       start: { kind: "problem", problem: "no-documents", folderId },
+    });
+    expect(runs()).toBe(0);
+  });
+
+  // protects=a file whose Folder's other Document couldn't be read is told that, not to add Documents, so its card says so with Try again; fails_when=the refusal drops the reason and the card tells the User to add Documents they already added
+  test("with only a Document that couldn't be read beside it, says it couldn't be read", async () => {
+    const { start, runs, folderId } = await checkStudy({ broken: true });
+    expect(start).toMatchObject({
+      kind: "own-ai",
+      start: { kind: "problem", problem: "no-documents", folderId, unsearchable: "unreadable" },
     });
     expect(runs()).toBe(0);
   });
