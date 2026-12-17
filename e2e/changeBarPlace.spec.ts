@@ -24,7 +24,6 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  slideSelect,
 } from "./app";
 import { connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
@@ -119,28 +118,11 @@ test("a waiting change's card stays clear of its words and the Note's input", as
     const agent = new Client({ name: "change-bar-place", version: "1.0.0" });
     await agent.connect(new StdioClientTransport({ ...launch, stderr: "pipe" }));
     try {
-      // With words selected in the Note in front, a change outside them waits for the User.
-      const propose = async (paragraph: string, text: string) => {
-        await slideSelect(window, editor.locator("p", { hasText: "Paragraph 1." }), "Paragraph 1");
-        const read = (
-          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } })
-        ).structuredContent as { version: string };
-        const res = (
-          await agent.callTool({
-            name: "propose_changes",
-            arguments: { mindId, version: read.version, changes: [{ paragraph, text }] },
-          })
-        ).structuredContent as { status: string };
-        expect(res.status).toBe("waiting");
-      };
-
-      for (const each of WINDOWS) {
-        await setWindowSize(app, window, each.width, 900);
-        await setLanguage(window, each.language);
-        const input = window
-          .locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask-input"]')
-          .first();
-        // The input grown to its tallest: lines go in until it stops growing.
+      const input = window
+        .locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask-input"]')
+        .first();
+      /** The Note's input grown to its tallest: lines go in until it stops growing. */
+      const growInput = async () => {
         await pointAndClick(window, input);
         await input.fill("");
         let tall = 0;
@@ -151,6 +133,29 @@ test("a waiting change's card stays clear of its words and the Note's input", as
           if (line > 3 && now === tall) break;
           tall = now;
         }
+      };
+      // An agent's change to a Note not in front waits for the User; the Note is opened after.
+      const propose = async (paragraph: string, text: string) => {
+        await pointAndClick(window, window.getByRole("tab").first());
+        await expect(editor).toHaveCount(0);
+        const read = (
+          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } })
+        ).structuredContent as { version: string };
+        const res = (
+          await agent.callTool({
+            name: "propose_changes",
+            arguments: { mindId, version: read.version, changes: [{ paragraph, text }] },
+          })
+        ).structuredContent as { status: string };
+        expect(res.status).toBe("waiting");
+        await pointAndClick(window, window.getByRole("tab", { name: /Harbour log/ }).first());
+        await expect(editor).toContainText("Paragraph 1.");
+        await growInput();
+      };
+
+      for (const each of WINDOWS) {
+        await setWindowSize(app, window, each.width, 900);
+        await setLanguage(window, each.language);
         const askBox = window
           .locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask-box"]')
           .first();
