@@ -70,6 +70,7 @@ export function createCatalogue(packPath: string | undefined) {
         if (common.packId === null) return { id, ...NUMBERED_STYLE };
         return {
           id,
+          format: common.format,
           form: common.form,
           language: common.language,
           heading: common.heading,
@@ -87,6 +88,7 @@ export function createCatalogue(packPath: string | undefined) {
       const note = own.note === true || style.note === true;
       return {
         id,
+        format: own.format,
         form: note ? "note" : "in-text",
         language: chinese ? "zh-CN" : "en",
         heading: chinese ? "参考文献" : note ? "Bibliography" : "References",

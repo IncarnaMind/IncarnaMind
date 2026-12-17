@@ -18,6 +18,7 @@ const itemOf = (
   folderId: null,
   linkedFolderId: null,
   placeId: null,
+  tagIds: [],
   madeBy: null,
   added: over.ref.kind === "document",
   contentHash: over.ref.kind === "document" ? `hash-${over.ref.id}` : null,

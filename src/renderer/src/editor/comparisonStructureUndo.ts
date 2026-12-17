@@ -12,6 +12,7 @@ import { useComparisonColumns } from "../comparisonColumnState";
 import { core } from "../core";
 import { flushMindUpdates } from "../mindCopies";
 import { type Undoable, UndoRefused, useUndo } from "../undo";
+import { compositionEnds } from "./compositionSteps";
 import {
   historyOwnerOf,
   keepInSight,
@@ -101,9 +102,11 @@ function historyOf(editor: Editor): History | null {
     history.redo = [];
     useUndo.setState({ undone: [] });
   };
-  const cleared = () => {
-    history.undo = stack.undoStack.map((step, seq) => ({ seq, kind: "text", step }));
+  // A new edit clears only Redo (Yjs says so whenever Redo held something): the order stays.
+  const cleared = ({ undoStackCleared }: { undoStackCleared: boolean }) => {
     history.redo = [];
+    if (!undoStackCleared) return;
+    history.undo = stack.undoStack.map((step, seq) => ({ seq, kind: "text", step }));
     history.next = stack.undoStack.length;
   };
   stack.on("stack-item-added", added);
@@ -182,6 +185,7 @@ export function offerStructureUndo(editor: Editor, change: StructureChange, seq:
  * false when it has none.
  */
 export function undoNoteHistory(editor: Editor): boolean {
+  compositionEnds.get(editor)?.();
   const history = histories.get(historyOwnerOf(editor));
   const stack = undoStackOf(editor);
   if (!history || !stack) return false;
@@ -229,6 +233,7 @@ export function undoNoteHistory(editor: Editor): boolean {
  * it did one, or while a column change is being written; false when it has none.
  */
 export function redoNoteHistory(editor: Editor): boolean {
+  compositionEnds.get(editor)?.();
   const history = histories.get(historyOwnerOf(editor));
   if (!history) return false;
   if (history.pending > 0) return true;

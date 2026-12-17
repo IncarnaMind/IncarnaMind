@@ -81,6 +81,9 @@ export const errorTextClass = "text-ui leading-5 break-words text-ink";
 /** Something that worked, e.g. a connection test: in ink, as green is for Citation checks. */
 export const successTextClass = "text-ui leading-5 text-ink-secondary";
 
+/** The sidebar's box: the sidebar, the shell drawn before it, and its stand-in when it fails (#1732). */
+export const sidebarFrameClass = "flex min-w-[165px] shrink flex-col bg-frame";
+
 // Dialogs ------------------------------------------------------------------
 
 /** A native modal <dialog>'s look: a 12px sheet with dialog depth over the scrim. */

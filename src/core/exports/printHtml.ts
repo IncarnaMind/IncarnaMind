@@ -18,7 +18,7 @@ import { FootnoteNumbering, sharedMarkOf } from "../../shared/footnoteNumbers";
 import { cssString } from "../../shared/mindStyle";
 import { paragraphFormatDeclarations } from "../../shared/paragraphFormat";
 import { noteLabel } from "../../shared/wordNotes";
-import type { ParagraphFormat, StyledRun, WordNoteNumbering } from "../api";
+import type { ParagraphFormat, WordNoteNumbering } from "../api";
 import {
   type Block,
   type Footnote,
@@ -35,7 +35,17 @@ import { escapeHtml } from "./escapeHtml";
 import type { ExportLabels } from "./labels";
 import { latexToMathMl } from "./math";
 import { noteChecks } from "./noteChecks";
+import {
+  chartSourcesLine,
+  checkedHtml,
+  type LinkTest,
+  runsHtml,
+  safeLink,
+  sourceHtml,
+  unverifiedHtml,
+} from "./printSources";
 
+export { checkedHtml, sourceHtml, webLink } from "./printSources";
 export { escapeHtml };
 
 export type PrintLabels = ExportLabels;
@@ -50,16 +60,9 @@ export interface PrintHtml {
 export interface CitationWriter {
   note(footnote: Footnote): string;
   marker(footnote: Footnote, number: number): string;
+  /** A Chart's source, `name` as its caption writes it, which takes no number (#2412). */
+  named?(footnote: Footnote, name: string): string;
 }
-
-type LinkTest = (href: string | null | undefined) => href is string;
-
-/** Only links a PDF reader can follow without running anything. */
-export const safeLink: LinkTest = (href): href is string =>
-  typeof href === "string" && /^(https?:|mailto:)/i.test(href);
-
-export const webLink: LinkTest = (href): href is string =>
-  typeof href === "string" && /^https?:/i.test(href);
 
 /** Where a page break was: the print page starts a new page there, and so does a browser printing it. */
 const PAGE_BREAK = '<div class="page-break"></div>';
@@ -98,48 +101,6 @@ function tocHtml(entries: readonly HeadingEntry[], labels: PrintLabels): string 
     )
     .join("");
   return `<nav class="toc"><p class="toc-title">${escapeHtml(labels.contents)}</p><ul>${items}</ul></nav>`;
-}
-
-/** A style's formatted runs: italics, bold, small capitals, underlining, raised text and links. */
-function runsHtml(runs: readonly StyledRun[], isLink: LinkTest): string {
-  return runs
-    .map((run) => {
-      if (run.text === "") return "";
-      let html = escapeHtml(run.text);
-      if (run.script) html = `<${run.script}>${html}</${run.script}>`;
-      if (run.smallCaps) html = `<span class="small-caps">${html}</span>`;
-      if (run.underline) html = `<u>${html}</u>`;
-      if (run.bold) html = `<b>${html}</b>`;
-      if (run.italic) html = `<i>${html}</i>`;
-      if (isLink(run.link)) html = `<a href="${escapeHtml(run.link)}">${html}</a>`;
-      return html;
-    })
-    .join("");
-}
-
-/** The words of an unverified Citation's marker, after its source. */
-const unverifiedHtml = (labels: PrintLabels) =>
-  ` <span class="unverified">${escapeHtml(labels.unverified)}</span>`;
-
-export const checkedHtml = (lines: readonly string[] | undefined): string =>
-  (lines ?? []).map((line) => `<br><span class="checked-by">${escapeHtml(line)}</span>`).join("");
-
-/** A Citation's source, as its footnote says it; a web page's address is a link. */
-export function sourceHtml(
-  footnote: Footnote,
-  labels: PrintLabels,
-  isLink: LinkTest = safeLink,
-): string {
-  const link = footnote.link;
-  let html = escapeHtml(footnote.source);
-  if (isLink(link) && footnote.source.includes(link)) {
-    const at = footnote.source.lastIndexOf(link);
-    html =
-      escapeHtml(footnote.source.slice(0, at)) +
-      `<a href="${escapeHtml(link)}">${escapeHtml(link)}</a>` +
-      escapeHtml(footnote.source.slice(at + link.length));
-  }
-  return footnote.unverified ? html + unverifiedHtml(labels) : html;
 }
 
 function mathHtml(latex: string, display: boolean): string {
@@ -400,8 +361,8 @@ class PrintWriter {
 
   /**
    * A chart as Word has it (#436): its picture, or with none (a host that can't draw one) the
-   * table of its values; its caption; and its sources, each a numbered footnote in the Mind's
-   * citation style. The picture and the caption keep with what follows them across a page break.
+   * table of its values; its caption; and its sources, named in a caption that takes no number
+   * (#2412). The picture and the caption keep with what follows them across a page break.
    */
   private chart(block: Extract<Block, { kind: "chart" }>): string {
     const { labels } = this;
@@ -409,18 +370,12 @@ class PrintWriter {
     const shown = picture
       ? `<p class="image chart-picture keep-next">${picture}</p>`
       : this.table(block.table);
-    const sources: string[] = [];
-    const cited = this.inline(block.sources);
-    if (cited) sources.push(escapeHtml(labels.chartSources) + cited);
-    if (block.calculated > 0) sources.push(escapeHtml(labels.chartCalculated(block.calculated)));
-    if (block.uncited > 0) sources.push(escapeHtml(labels.chartUncited(block.uncited)));
-    const { rows, cutFrom } = block.chart.data;
-    if (cutFrom !== null) sources.push(escapeHtml(labels.chartCut(rows.length, cutFrom)));
-    const keep = sources.length > 0 ? " keep-next" : "";
+    const sources = chartSourcesLine(block, labels, this.isLink, (footnote, name) =>
+      this.citations?.named ? this.citations.named(footnote, name) : name,
+    );
+    const keep = sources ? " keep-next" : "";
     const caption = `<p class="caption${keep}">${escapeHtml(labels.chart(block.chart.title))}</p>`;
-    const line =
-      sources.length > 0 ? `<p class="caption chart-sources">${sources.join(" ")}</p>` : "";
-    return shown + caption + line;
+    return shown + caption + (sources ? `<p class="caption chart-sources">${sources}</p>` : "");
   }
 
   /** A table as laid out for Word and Markdown, its cells spanning as in the Mind. */

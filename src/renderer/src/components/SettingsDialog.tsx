@@ -16,6 +16,7 @@ import { CloseLineIcon } from "./icons";
 import { MeetingsSettings } from "./MeetingsSettings";
 import { MotionRow } from "./MotionSettings";
 import { OutputLocationSettings } from "./OutputLocationSettings";
+import { PanelBoundary } from "./PanelBoundary";
 import { PrivacySettings } from "./PrivacySettings";
 import { SavedWebPagesSettings } from "./SavedWebPagesSettings";
 import { SkillScriptsSettings, SkillsSettings } from "./SkillsSettings";
@@ -136,7 +137,10 @@ export function SettingsDialog() {
                   hidden={each !== page}
                   className="absolute inset-0 overflow-y-auto px-8 pt-1 pb-8"
                 >
-                  <PageContent page={each} />
+                  {/* A page that fails says so under its title and close button; the rest of the window keeps working (#1732). */}
+                  <PanelBoundary name="settings">
+                    <PageContent page={each} />
+                  </PanelBoundary>
                 </div>
               ))}
           </div>

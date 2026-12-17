@@ -25,7 +25,7 @@ import {
 } from "../../src/shared/appliedChangeRecord";
 import { originOf, setOrigins, setOriginsOf } from "../../src/shared/blockOrigins";
 import { markKeyOf } from "../../src/shared/markKeys";
-import { recordProposalRequest } from "../../src/shared/proposals";
+import { decideProposals, recordProposalRequest } from "../../src/shared/proposals";
 
 function domDocument() {
   const page = new DOMParser().parseFromString(
@@ -131,17 +131,23 @@ function paragraphTexts(editor: Editor): string[] {
   return out;
 }
 
-function addProposalOnFirstBlock(doc: Y.Doc, requestId: string, oldText: string, newText: string) {
+function addProposalOnFirstBlock(
+  doc: Y.Doc,
+  requestId: string,
+  oldText: string,
+  newText: string,
+  at = { index: 0, id: "prop-1" },
+) {
   const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
-  const first = blocks.get(0);
-  if (!(first instanceof Y.XmlElement)) throw new Error("missing first block");
+  const first = blocks.get(at.index);
+  if (!(first instanceof Y.XmlElement)) throw new Error("missing block");
   const text = first.get(0);
-  if (!(text instanceof Y.XmlText)) throw new Error("missing first text");
+  if (!(text instanceof Y.XmlText)) throw new Error("missing block text");
   doc.transact(() => {
     text.delete(0, text.length);
-    text.insert(0, oldText, { [PROPOSAL_DELETE_MARK]: { id: "prop-1", request: requestId } });
+    text.insert(0, oldText, { [PROPOSAL_DELETE_MARK]: { id: at.id, request: requestId } });
     text.insert(text.length, newText, {
-      [PROPOSAL_INSERT_MARK]: { id: "prop-1", request: requestId },
+      [PROPOSAL_INSERT_MARK]: { id: at.id, request: requestId },
       [GENERATED_MARK]: {},
     });
     recordProposalRequest(doc, requestId, {
@@ -869,6 +875,54 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
         async () => "unavailable",
       );
       expect(reverted).toBe(true);
+      expect(cameFrom(doc)).toBe("conv-earlier");
+    });
+
+    /** Two requests that gave the same Block its origin, the earlier one also waiting in the Block before or after it. */
+    function twoRequestsOverOneBlock(earlierIn: "blk-0" | "blk-2") {
+      const made = createEditor([
+        { id: "blk-0", text: "Ferries leave at nine." },
+        { id: "blk-1", text: "Tides rise twice a day." },
+        { id: "blk-2", text: "Harbour staff post the schedule." },
+      ]);
+      const { doc } = made;
+      setOrigins(doc, ["blk-1"], answer);
+      const [index, text] =
+        earlierIn === "blk-0" ? [0, "Ferries leave"] : [2, "Harbour staff post the schedule."];
+      addProposalOnFirstBlock(doc, "req-earlier", text, `${text} Daily.`, { index, id: "prop-2" });
+      setOriginsOf(doc, "req-earlier", ["blk-1", earlierIn], editing);
+      addProposalOnFirstBlock(doc, "req-later", "Tides rise twice a day.", "Tides rise TWICE.", {
+        index: 1,
+        id: "prop-1",
+      });
+      setOriginsOf(doc, "req-later", ["blk-1"], {
+        from: messageReference("conv-later", "answer-3"),
+        question: "Shorter.",
+      });
+      expect(cameFrom(doc)).toBe("conv-later");
+      return made;
+    }
+
+    test("two requests applied together, the later standing first: Undo puts back the origin from before both", async () => {
+      const { editor, doc } = twoRequestsOverOneBlock("blk-2");
+      acceptCoreProposals(
+        doc.getXmlFragment(MIND_CONTENT_FIELD),
+        () => true,
+        "undo-both",
+        "Claude Code",
+        "2026-12-17T10:00:00.000Z",
+        { changed: 2, added: 0, tables: 0, firstBlockId: "blk-1" },
+      );
+      expect(appliedChangeRecordOf(doc)?.requests).toEqual(["req-later", "req-earlier"]);
+
+      expect(await undoAppliedChange(editor, "mind-1", doc)).toBe(true);
+      expect(paragraphTexts(editor)[1]).toBe("Tides rise twice a day.");
+      expect(cameFrom(doc)).toBe("conv-earlier");
+    });
+
+    test("two requests rejected together, the earlier standing first: the Block gets the origin from before both", () => {
+      const { doc } = twoRequestsOverOneBlock("blk-0");
+      decideProposals(doc.getXmlFragment(MIND_CONTENT_FIELD), () => true, "reject");
       expect(cameFrom(doc)).toBe("conv-earlier");
     });
 

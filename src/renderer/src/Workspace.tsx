@@ -50,6 +50,7 @@ import { tabTitle } from "./tabs";
 import { useSidebarSlide } from "./useSidebarSlide";
 import { useGroupsMerged, useWindowWidth } from "./useWindowWidth";
 import "./viewer/viewer.css";
+import { sidebarFrameClass } from "./components/ui";
 import { useWebPages } from "./webPages";
 
 /** The card's distance from the sidebar, and from the window's top, right and bottom edges. */
@@ -314,7 +315,7 @@ export function Workspace() {
             name="sidebar"
             frame={{
               tag: "aside",
-              className: "flex min-w-[165px] shrink flex-col bg-frame",
+              className: sidebarFrameClass,
               style: { flexBasis: sidebarWidth },
               attributes: { id: "sidebar", "data-testid": "sidebar" },
             }}
