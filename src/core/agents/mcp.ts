@@ -829,6 +829,7 @@ export function createAgentServer(
         left,
         version: z.string().optional(),
         next: z.string().nullable(),
+        kept: z.string().optional(),
       }),
       annotations: READ_ONLY,
     },
@@ -905,6 +906,7 @@ export function createAgentServer(
         unreadDocuments: z.string().optional(),
         done: z.string().optional(),
         elsewhere: z.string().optional(),
+        kept: z.string().optional(),
       }),
       // Changes apply at once (with Undo and a Checkpoint), or wait for the User when held (>50% of
       // their text) or targeting another User Note from a Note's conversation.

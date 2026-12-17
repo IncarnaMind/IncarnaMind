@@ -68,6 +68,8 @@ export const messages = {
     "Another AI changed other parts of this note after you read it; read them again if you need them.",
   "agents.propose.elsewhere.user":
     "The User changed other parts of this note after you read it; read them again if you need them.",
+  "agents.propose.keptTyping":
+    "A paragraph your last change took out of this note is back: the User was typing in it. Don’t tell them it was removed.",
   "agents.propose.emptyTab":
     "In {name}, a tab holds nothing: write what it holds after its ```tab block, so the User sees it to decide on.",
   "agents.propose.figureHandle":

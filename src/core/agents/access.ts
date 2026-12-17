@@ -891,6 +891,8 @@ export interface AgentMindText {
   version?: string;
   /** In a Note this agent wrote: how many of its sentences hold no check result yet (#3432). */
   next?: string | null;
+  /** Once, when a Block this agent's last write removed came back for the User's typing (#4632). */
+  kept?: string;
 }
 
 /** One change an agent proposes, for the paragraph `read_mind` named. */
@@ -965,6 +967,8 @@ export interface AgentProposed extends AgentToldCitations {
   done?: string;
   /** Who changed other parts of the Note since the version the call named, when someone did (#4392). */
   elsewhere?: string;
+  /** Once, when a Block this agent's last write removed came back for the User's typing (#4632). */
+  kept?: string;
 }
 
 export interface AgentCreateInput {
@@ -1950,6 +1954,8 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.
     mindId: string,
     change: (blocks: Y.XmlFragment) => T,
   ): { value: T; step: string | null };
+  /** Whether a Block an agent's last write removed came back for the User's typing; true once (#4632). */
+  typedInRemoved?(mindId: string): boolean;
   /** Saves a Checkpoint of a Mind as it is, just before an agent's change applies there. */
   checkpoint(mindId: string): void;
   /** Records AI use entries for outside-agent changes accepted on the core path (#3839). */
@@ -9652,6 +9658,9 @@ export function createAgentAccess(
     return plain.result;
   };
 
+  const keptLine = (mindId: string): { kept?: string } =>
+    deps.typedInRemoved?.(mindId) ? { kept: t("agents.propose.keptTyping") } : {};
+
   const namedPagingHost = {
     pageChars: MIND_PAGE_CHARS,
     pipeTableAt,
@@ -13088,23 +13097,26 @@ export function createAgentAccess(
           const from = resolveReadBoundary(note, input.from, "from", t);
           const to = resolveReadBoundary(note, input.to, "to", t);
           const folder = deps.folders().find((each) => each.id === mind.folderId);
-          const result = fittedNamedPage(
-            namedPagingHost,
-            {
-              mindId: mind.id,
-              title: clipLabel(mind.title || mind.autoTitle || t("mind.untitled")),
-              folder: clipLabel(folder?.name ?? ""),
-              version: note.version,
-              next,
-            },
-            note,
-            {
-              offset,
-              hasOffset: input?.offset !== undefined,
-              from,
-              to,
-            },
-          );
+          const result = {
+            ...fittedNamedPage(
+              namedPagingHost,
+              {
+                mindId: mind.id,
+                title: clipLabel(mind.title || mind.autoTitle || t("mind.untitled")),
+                folder: clipLabel(folder?.name ?? ""),
+                version: note.version,
+                next,
+              },
+              note,
+              {
+                offset,
+                hasOffset: input?.offset !== undefined,
+                from,
+                to,
+              },
+            ),
+            ...keptLine(mind.id),
+          };
           const wholeRead =
             from === undefined && to === undefined && offset === 0 && result.nextOffset === null;
           told(versionKey(pairing, mind.id), note, settled, {
@@ -13146,8 +13158,9 @@ export function createAgentAccess(
             unverified: false,
           };
         });
+        const kept = keptLine(mind.id);
         return {
-          result: fittedPage(mind, markdown, offset, (part) => ({ ...part, next })),
+          result: fittedPage(mind, markdown, offset, (part) => ({ ...part, next, ...kept })),
           count: 1,
           documentIds: cited,
         };
@@ -13920,34 +13933,37 @@ export function createAgentAccess(
         const { documentIds, disclosedDocumentIds } = collectProposeDocIds(tokens.values(), inline);
         const unreadDocuments = unreadNoteWarning(hears);
         const nextToCheck = leftToCheck(unchecked, false);
-        const result = buildProposeResultBody({
-          mindId: mind.id,
-          applied,
-          held,
-          hasFront: front !== null,
-          askedHere,
-          isConversation: grant?.kind === "conversation",
-          removed: takenOutLine(written.takenOut, !applied, t),
-          wroteText: wroteStretch?.text,
-          outline,
-          outlineLeft,
-          nextToCheck,
-          unreadDocuments,
-          hasNeedsLookCitation: citations.some(needsLook),
-          omitUncited: conversationFiles,
-          written,
-          maxUncited: MAX_UNCITED,
-          clipFn: clip,
-          t,
-          tell: (build, uncitedLeft) =>
-            tellCitations(
-              { kind: "note", id: mind.id },
-              citations,
-              leftOut(written.refused),
-              build,
-              uncitedLeft,
-            ),
-        });
+        const result = {
+          ...buildProposeResultBody({
+            mindId: mind.id,
+            applied,
+            held,
+            hasFront: front !== null,
+            askedHere,
+            isConversation: grant?.kind === "conversation",
+            removed: takenOutLine(written.takenOut, !applied, t),
+            wroteText: wroteStretch?.text,
+            outline,
+            outlineLeft,
+            nextToCheck,
+            unreadDocuments,
+            hasNeedsLookCitation: citations.some(needsLook),
+            omitUncited: conversationFiles,
+            written,
+            maxUncited: MAX_UNCITED,
+            clipFn: clip,
+            t,
+            tell: (build, uncitedLeft) =>
+              tellCitations(
+                { kind: "note", id: mind.id },
+                citations,
+                leftOut(written.refused),
+                build,
+                uncitedLeft,
+              ),
+          }),
+          ...keptLine(mind.id),
+        };
         return buildProposeDone({
           result,
           applied,

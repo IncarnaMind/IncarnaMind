@@ -1507,7 +1507,7 @@ describe("typing in a Block a program's write removed before it saw the typing (
     const release = holdSends();
     const at = linesOf(shown.editor)[0]?.length ?? 0;
     shown.editor.view.dispatch(
-      shown.editor.state.tr.addMark(at + 3, at + 9, shown.editor.schema.marks.bold.create()),
+      shown.editor.state.tr.addMark(at + 3, at + 9, shown.editor.schema.mark("bold")),
     );
     fromCore((note) => note.delete(1, 1), ownStep("step-bold"));
     await release();
