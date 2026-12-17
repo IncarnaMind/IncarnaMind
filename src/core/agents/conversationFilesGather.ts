@@ -81,6 +81,8 @@ export interface ConversationFilesSyncDeps {
   readNoteText(mindId: string, inScopeDocumentIds: ReadonlySet<string>): string;
   nowMs?(): number;
   afterLayout?(conversationId: string): Promise<void>;
+  /** Aborted once the files start closing: a layout under way stops at its next step (#1741). */
+  closing?: AbortSignal;
   /** Conversations with a request running now. */
   activeConversationIds?(): ReadonlySet<string>;
   log?: Logger;

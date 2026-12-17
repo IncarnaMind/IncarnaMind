@@ -1,6 +1,6 @@
 import { constants as fsConstants } from "node:fs";
-import { lstat, open, rename, rm } from "node:fs/promises";
-import { dirname } from "node:path";
+import { lstat, open, readdir, rename, rm, unlink } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import type { Logger } from "../core/adapters";
 import {
   ensureOwnerDir,
@@ -72,6 +72,33 @@ export async function writeOwnerFileAtomic(absPath: string, text: string): Promi
   }
 }
 
+const LEFTOVER_TEMP = /^\.(\d+)\.\d+\.tmp$/;
+
+/**
+ * Removes the temp files `writeOwnerFileAtomic` left beside `absPath` when an earlier run stopped
+ * in the middle of a write, by quitting past the close limit or crashing (#1741). This run's own are
+ * left, as one may be being written.
+ */
+export async function removeLeftoverTemps(absPath: string, log?: Logger): Promise<void> {
+  const dir = dirname(absPath);
+  const prefix = basename(absPath);
+  try {
+    for (const name of await readdir(dir)) {
+      const rest = name.startsWith(prefix) ? name.slice(prefix.length) : "";
+      const pid = LEFTOVER_TEMP.exec(rest)?.[1];
+      if (!pid || Number(pid) === process.pid) continue;
+      await unlink(join(dir, name)).catch((error: unknown) => {
+        if (errorCode(error) !== "ENOENT") throw error;
+      });
+    }
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return;
+    log?.warn("agents.conversationFiles.leftoverTempsFailed", {
+      error: error instanceof Error ? error.name : "unknown",
+    });
+  }
+}
+
 /**
  * Persists each conversation's owned mirrored subfolder name, size, last-used time, and pending
  * clear flag in the app's own data folder, outside every conversation folder (#4392). Lets
@@ -101,6 +128,7 @@ export function createConversationFilesState(stateFile?: string, log?: Logger) {
       loaded = new Map();
       return loaded;
     }
+    await removeLeftoverTemps(stateFile, log);
     const read = await readOwnerFileStatus(stateFile, MAX_MANIFEST_BYTES);
     if (read.kind === "missing") {
       loaded = new Map();
