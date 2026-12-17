@@ -11,6 +11,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { type AgentLaunch, ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
 import { openFromAll } from "./all";
 import {
+  acceptPlainTextKeys,
   type Box,
   boxBottom,
   boxOf,
@@ -18,13 +19,13 @@ import {
   createDataFolder,
   dismissChatSetup,
   frontMind,
-  launchApp,
   mindWrittenBefore,
   pointAndClick,
   removeDataFolder,
   setLanguage,
   setWindowSize,
 } from "./app";
+import { connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 let dataDir: string;
 test.beforeEach(async () => {
@@ -98,9 +99,11 @@ const changeLines = (window: Page) =>
 
 test("a waiting change's card stays clear of its words and the Note's input", async () => {
   test.setTimeout(400_000);
-  const { app, window } = await launchApp(dataDir);
+  const { app, window } = await launchWithOwnAi(dataDir);
   try {
+    await acceptPlainTextKeys(window);
     await dismissChatSetup(window);
+    await connectOwnAiStandIn(window);
     const launch = await connectAgent(window);
     await mindWrittenBefore(window, "Harbour log", [
       { heading: "Harbour log" },
