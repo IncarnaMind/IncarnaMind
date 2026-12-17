@@ -1,3 +1,4 @@
+import type { Editor } from "@tiptap/core";
 import * as Y from "yjs";
 import type { UndoStack, UndoStep } from "./editorUndo";
 import { takeOutOfHistory } from "./takenOut";
@@ -11,6 +12,9 @@ interface Open {
 }
 
 const open = new WeakMap<UndoStack, Open>();
+
+/** A composition's end not read yet, which ⌘Z or ⇧⌘Z pressed at once reads first. */
+export const compositionEnds = new WeakMap<Editor, () => void>();
 
 /**
  * Runs `then` now, or, while a composition is open on `stack`, once it ends kept: a step it makes
@@ -54,7 +58,10 @@ export function compositionEnded(
   stack.redoStack = keptForRedo(entry.doc, entry.redo) ? entry.redo : [];
 }
 
-/** Undoes `step` alone: one Yjs can no longer put back is dropped, never the step below it. */
+/**
+ * Undoes `step` alone: one Yjs can no longer put back is dropped, never the step below it. Either
+ * way it leaves the history, and what orders the Note's steps hears so.
+ */
 function undoOnly(stack: UndoStack, step: UndoStep, undo: () => void): void {
   const below = stack.undoStack.slice(0, -1);
   stack.undoStack = [step];
@@ -63,6 +70,7 @@ function undoOnly(stack: UndoStack, step: UndoStep, undo: () => void): void {
   } finally {
     stack.undoStack = below;
   }
+  takeOutOfHistory(stack, new Set([step]));
 }
 
 /** An emptied paragraph keeps the text it was given, empty: that is nothing left. */

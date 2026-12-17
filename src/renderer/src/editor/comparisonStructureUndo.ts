@@ -12,6 +12,7 @@ import { useComparisonColumns } from "../comparisonColumnState";
 import { core } from "../core";
 import { flushMindUpdates } from "../mindCopies";
 import { type Undoable, UndoRefused, useUndo } from "../undo";
+import { compositionEnds } from "./compositionSteps";
 import {
   historyOwnerOf,
   keepInSight,
@@ -184,6 +185,7 @@ export function offerStructureUndo(editor: Editor, change: StructureChange, seq:
  * false when it has none.
  */
 export function undoNoteHistory(editor: Editor): boolean {
+  compositionEnds.get(editor)?.();
   const history = histories.get(historyOwnerOf(editor));
   const stack = undoStackOf(editor);
   if (!history || !stack) return false;
@@ -231,6 +233,7 @@ export function undoNoteHistory(editor: Editor): boolean {
  * it did one, or while a column change is being written; false when it has none.
  */
 export function redoNoteHistory(editor: Editor): boolean {
+  compositionEnds.get(editor)?.();
   const history = histories.get(historyOwnerOf(editor));
   if (!history) return false;
   if (history.pending > 0) return true;
