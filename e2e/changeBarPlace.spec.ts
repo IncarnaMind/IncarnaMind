@@ -131,11 +131,16 @@ test("a waiting change's card stays clear of its words and the Note's input", as
         mode: "propose-existing",
         changes: [{ paragraph, text }],
       });
+      await editor.evaluate((board) => board.closest(".mind-tab-page")?.scrollTo({ top: 0 }));
+      await pointAndClick(window, editor.getByText("Paragraph 3.", { exact: false }));
+      await window.waitForTimeout(600);
       await slideSelect(window, editor.locator("p", { hasText: "Paragraph 1." }), "Paragraph 1");
+      await window.waitForTimeout(400);
       await askNoteOwnAi(window, "Change the log");
       await expect(editor.locator("[data-proposal-id]").first()).toBeAttached({
         timeout: 20_000,
       });
+      await expect(window.getByTestId("note-ask-stop")).toHaveCount(0, { timeout: 15_000 });
       await growInput();
     };
 
@@ -158,6 +163,7 @@ test("a waiting change's card stays clear of its words and the Note's input", as
           if (scroll === "bottom" && page) page.scrollTop = page.scrollHeight;
           else block?.scrollIntoView({ block: scroll === "top" ? "start" : "center" });
         }, change.scroll);
+        await window.waitForTimeout(600);
         const bar = window.getByTestId("change-bar");
         if (!(await bar.isVisible())) {
           const lines = await changeLines(window);
@@ -176,9 +182,17 @@ test("a waiting change's card stays clear of its words and the Note's input", as
         const overInput = overlap(card, input);
         const wordsReachInput = lines.some((line) => boxBottom(line) > input.y - card.height);
         const beside = card.x >= boxRight(text);
+        const wordsTop = Math.min(...lines.map((line) => line.y));
+        const wordsBottom = Math.max(...lines.map((line) => boxBottom(line)));
         console.log(
-          `change-bar ${where}: card ${Math.round(card.x)},${Math.round(card.y)} ${Math.round(card.width)}x${Math.round(card.height)}; over words ${Math.round(overWords)}; over input ${Math.round(overInput)}; ${beside ? `beside, room ${Math.round(boxRight(page) - card.x)}` : "in the column"}`,
+          `change-bar ${where}: card ${Math.round(card.x)},${Math.round(card.y)} ${Math.round(card.width)}x${Math.round(card.height)}; words ${Math.round(wordsTop)} to ${Math.round(wordsBottom)}; input from ${Math.round(input.y)}; over words ${Math.round(overWords)}; over input ${Math.round(overInput)}; ${beside ? `beside, room ${Math.round(boxRight(page) - card.x)}` : "in the column"}`,
         );
+        expect
+          .soft(
+            boxBottom(card) > page.y && card.y < boxBottom(page),
+            `${where}: card on the page with its change`,
+          )
+          .toBe(true);
         await window.screenshot({
           path: test.info().outputPath(`4111-${each.language}-${each.width}-${change.name}.png`),
         });
