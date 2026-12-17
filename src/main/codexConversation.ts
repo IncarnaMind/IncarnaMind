@@ -882,6 +882,8 @@ export async function runCodexConversation(
         });
       };
       if (warm?.initialized) {
+        // Its server answered its start already: from here the stall limit waits on it (#4213).
+        progress?.({ kind: "heard" });
         afterInit();
       } else {
         writer.request("initialize", initializeParams("incarnamind"), (message) => {

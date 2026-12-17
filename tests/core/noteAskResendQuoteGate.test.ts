@@ -966,11 +966,7 @@ describe("Point 1: Re-gating Document quotes on every resend (#822)", () => {
               )?.outcome,
             { timeout: 5000 },
           )
-          .not.toBe("waiting");
-        const result = (await core.noteConversation(first.conversationId)).find(
-          (row) => row.id === held.turnId,
-        );
-        expect(result?.outcome).toBe("landed");
+          .toBe("landed");
         const sent = prompts.at(-1) ?? "";
         for (const sentence of texts) expect(sent).toContain(sentence);
         expect(sent).toContain(quotes[0]);
