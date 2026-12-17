@@ -138,6 +138,9 @@ export async function startWorld(
   };
   const gates: { entered: (seen: RunSeen) => void; released: Promise<void> }[] = [];
   const held: ((error: Error) => void)[] = [];
+  const quit = () => new Error("The app quit before the clear ran.");
+  // A clear queued behind a failed one starts while the app quits; it fails as the held ones did.
+  let quitting = false;
   let heldSync: (() => void) | null = null;
   const heldRemoves: (() => void)[] = [];
   const folderOf = async (key: string) => {
@@ -196,10 +199,12 @@ export async function startWorld(
       for (const release of heldRemoves.splice(0)) release();
     },
     async restart(between) {
-      for (const fail of held.splice(0)) fail(new Error("The app quit before the clear ran."));
+      quitting = true;
+      for (const fail of held.splice(0)) fail(quit());
       await world.core.closingFiles();
       world.core.close();
       await settled();
+      quitting = false;
       await between?.();
       world.core = await launch();
     },
@@ -287,7 +292,9 @@ export async function startWorld(
       clear: (key) => {
         world.cleared.push(key);
         return world.faults.holdClears
-          ? new Promise<void>((_, reject) => held.push(reject))
+          ? quitting
+            ? Promise.reject(quit())
+            : new Promise<void>((_, reject) => held.push(reject))
           : tracked(real.clear(key));
       },
       ...(real.markPendingClear && {
