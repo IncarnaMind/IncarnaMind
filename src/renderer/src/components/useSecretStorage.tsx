@@ -18,8 +18,9 @@ export function useSecretStorage(resetKey = "", enabled = true) {
       (value) => {
         if (current === generation.current) setStorage(value);
       },
-      () => {
+      (error: unknown) => {
         if (current !== generation.current) return;
+        console.error(error);
         setStorage(null);
         setProblem({ kind: "load" });
       },
@@ -48,12 +49,19 @@ export function useSecretStorage(resetKey = "", enabled = true) {
   return { storage, problem, retry, accept, canKeepKey: storage?.canSave !== false };
 }
 
-export function SecretStorageProblem({ state }: { state: ReturnType<typeof useSecretStorage> }) {
+export function SecretStorageProblem({
+  state,
+  className = "",
+}: {
+  state: ReturnType<typeof useSecretStorage>;
+  className?: string;
+}) {
   const t = useT();
   if (!state.problem) return null;
   return (
     <ProblemLine
       testId="secret-storage-problem"
+      className={className}
       action={
         state.problem.kind === "load"
           ? { label: t("remoteConnectors.storage.tryAgain"), onClick: state.retry }

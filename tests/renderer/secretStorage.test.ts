@@ -2,7 +2,7 @@ import { DOMParser } from "linkedom";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
-import type { SecretStorageStatus } from "../../src/core/api";
+import type { ConnectorImportEntry, SecretStorageStatus } from "../../src/core/api";
 import { serviceAt } from "../../src/core/providers/service";
 import { translate } from "../../src/shared/i18n";
 
@@ -14,6 +14,7 @@ const plain: SecretStorageStatus = {
 };
 let load = vi.fn<() => Promise<SecretStorageStatus>>();
 let accept = vi.fn<() => Promise<SecretStorageStatus>>();
+let importEntries: ConnectorImportEntry[] = [];
 let root: ReturnType<typeof createRoot> | undefined;
 let container: HTMLElement;
 
@@ -27,6 +28,7 @@ beforeAll(() => {
       on: () => () => undefined,
       getSettings: async () => ({ device: {} }),
       getAgents: async () => ({ pairings: [], disconnectedNames: [] }),
+      previewConnectorImport: async () => importEntries,
     },
     {
       get: (target, name) =>
@@ -54,6 +56,8 @@ afterEach(async () => {
   container?.remove();
   load = vi.fn();
   accept = vi.fn();
+  importEntries = [];
+  vi.restoreAllMocks();
   const { useAppStore } = await import("../../src/renderer/src/store");
   useAppStore.setState({ settings: { language: "en" } } as never);
 });
@@ -82,16 +86,68 @@ async function render() {
   return container;
 }
 
-test("a Connector form says when storage could not be checked", async () => {
-  load.mockRejectedValue(new Error("read failed"));
-  const path = "../../src/renderer/src/components/connectors/ConnectorForm.tsx";
-  const { ConnectorForm } = await import(path);
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-  await act(async () => root?.render(createElement(ConnectorForm, { onDone: () => undefined })));
-  expect(container.textContent).toContain("Couldn’t check key storage");
-  expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false);
+test.each([
+  ["without environment variables", [], false],
+  ["with an environment variable", ["EXAMPLE"], true],
+] as const)(
+  "a command Connector %s shows a storage problem only when needed",
+  async (_, env, shown) => {
+    load.mockRejectedValue(new Error("read failed"));
+    const path = "../../src/renderer/src/components/connectors/ConnectorForm.tsx";
+    const { ConnectorForm } = await import(path);
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    const prefill = { name: "Example", command: "example", args: [], env: [...env] };
+    await act(async () =>
+      root?.render(createElement(ConnectorForm, { onDone: () => undefined, prefill })),
+    );
+    expect(Boolean(container.querySelector('[data-testid="secret-storage-problem"]'))).toBe(shown);
+    expect(container.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(
+      false,
+    );
+  },
+);
+
+test.each([
+  ["without environment variables", [], false],
+  ["with an environment variable", ["EXAMPLE"], true],
+] as const)(
+  "an imported Connector %s shows a storage problem only when needed",
+  async (_, env, shown) => {
+    load.mockRejectedValue(new Error("read failed"));
+    importEntries = [
+      { name: "Example", command: "example", args: [], env: [...env], action: "add" },
+    ];
+    const path = "../../src/renderer/src/components/connectors/ConnectorImport.tsx";
+    const { ConnectorImport } = await import(path);
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () =>
+      root?.render(createElement(ConnectorImport, { onDone: () => undefined })),
+    );
+    const input = container.querySelector<HTMLInputElement>(
+      '[data-testid="connector-import-file"]',
+    );
+    if (!input) throw new Error("Missing file input");
+    Object.defineProperty(input, "files", {
+      configurable: true,
+      value: [{ text: async () => "{}" }],
+    });
+    await act(async () => input.dispatchEvent(new window.Event("change", { bubbles: true })));
+    expect(container.querySelector('[data-testid="connector-import-preview"]')).not.toBeNull();
+    expect(Boolean(container.querySelector('[data-testid="secret-storage-problem"]'))).toBe(shown);
+  },
+);
+
+test("a failed storage read logs its reason once", async () => {
+  const failure = new Error("read failed");
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  load.mockRejectedValue(failure);
+  await render();
+  expect(log).toHaveBeenCalledOnce();
+  expect(log).toHaveBeenCalledWith(failure);
 });
 
 test.each(["en", "zh-CN"] as const)(

@@ -262,7 +262,7 @@ export function ConnectorForm({
         </>
       )}
 
-      <SecretStorageProblem state={secretState} />
+      {hasSecrets && <SecretStorageProblem state={secretState} />}
       {hasSecrets && secretStorage && !secretStorage.canSave && (
         <SecretStorageNotice status={secretStorage} onAccept={() => void acceptPlainText()} />
       )}

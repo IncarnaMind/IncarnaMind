@@ -61,7 +61,7 @@ export function CalendarSettings() {
           />
         ))}
       </SettingsGroup>
-      {signInsWaiting && <SecretStorageProblem state={secretState} />}
+      {signInsWaiting && <SecretStorageProblem state={secretState} className="mt-2 px-4" />}
       {storage && storageRefused && signInsWaiting && (
         <div className="mt-2">
           <SecretStorageNotice status={storage} onAccept={secretState.accept} />

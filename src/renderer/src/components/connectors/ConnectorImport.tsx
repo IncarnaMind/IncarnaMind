@@ -176,7 +176,7 @@ export function ConnectorImport({ onDone }: { onDone(): void }) {
               />
             ))}
           </SettingsGroup>
-          <SecretStorageProblem state={secretState} />
+          {needsKeychain && <SecretStorageProblem state={secretState} />}
           {needsKeychain && secretStorage && !secretStorage.canSave && (
             <SecretStorageNotice status={secretStorage} onAccept={() => void acceptPlainText()} />
           )}

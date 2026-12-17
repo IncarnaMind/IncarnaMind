@@ -106,7 +106,7 @@ export function RemoteSignIn({ connector }: { connector: RemoteConnector }) {
             />
           )}
         </SettingsGroup>
-        <SecretStorageProblem state={secretState} />
+        <SecretStorageProblem state={secretState} className="px-4" />
         {!storageProblem && errorKind && (errorKind !== "secret-storage" || storage === null) && (
           <p
             role="alert"
