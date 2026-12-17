@@ -166,6 +166,12 @@ for (const language of ["en", "zh-CN"] as const) {
       const bar = window.getByTestId("change-bar");
       await expect(bar.getByTestId("change-reject")).toBeVisible();
       await still(window, `card-typed-words-${language}`);
+      // The bar of changes stands above the line saying where the agent is asked, not over it.
+      const elsewhere = await window.getByTestId("note-foot-elsewhere").boundingBox();
+      const footBar = await window.getByTestId("changes-foot-bar").boundingBox();
+      expect(elsewhere && footBar && footBar.y + footBar.height).toBeLessThanOrEqual(
+        elsewhere?.y ?? 0,
+      );
 
       const summary = bar.getByTestId("change-card-summary");
       await expect(summary).toContainText(words.added.slice(0, 12));
