@@ -1,3 +1,4 @@
+import { pendingProposals } from "../../shared/proposals";
 import type { AgentFiles } from "../agentFiles/index";
 import type {
   CheckItem,
@@ -21,6 +22,7 @@ import type { Database } from "../storage";
 import { createCanvasVersions } from "./canvasVersions";
 import { createDocumentVersions } from "./documentVersions";
 import { createHandedVersions } from "./handedVersions";
+import { writtenFingerprint } from "./mindQueries";
 import { createMindVersions } from "./mindVersions";
 import {
   type CheckpointProvenance,
@@ -168,9 +170,20 @@ export function createVersions(deps: VersionsDeps) {
       .map((ver) => ({ ...ver, current: false, canPutBack: false }));
     if (extras.length === 0) return deckList;
     const [currentRow, ...keptRows] = deckList.versions;
-    const historical = [...keptRows, ...extras].sort((a, b) =>
-      b.createdAt.localeCompare(a.createdAt),
-    );
+    const historical: typeof keptRows = [];
+    let keptIndex = 0;
+    let handedIndex = 0;
+    while (keptIndex < keptRows.length || handedIndex < extras.length) {
+      const keptRow = keptRows[keptIndex];
+      const handedRow = extras[handedIndex];
+      if (keptRow && (!handedRow || keptRow.createdAt >= handedRow.createdAt)) {
+        historical.push(keptRow);
+        keptIndex++;
+      } else if (handedRow) {
+        historical.push(handedRow);
+        handedIndex++;
+      }
+    }
     const head =
       currentRow && kept.length === 0 && currentRow.actor.kind === "original"
         ? { ...currentRow, actor: { kind: "user" as const } }
@@ -267,8 +280,25 @@ export function createVersions(deps: VersionsDeps) {
     api,
 
     /** Saves a Note checkpoint after an AI/assistant change and stamps its provenance. */
-    saveAiCheckpoint(mindId: string, provenance: CheckpointProvenance): void {
+    saveAiCheckpoint(
+      mindId: string,
+      provenance: CheckpointProvenance,
+      snapshot: Uint8Array | null,
+      requests: readonly string[],
+    ): void {
       try {
+        if (deps.checkpoints.list(mindId).current !== null) return;
+        if (
+          deps.content.peek(mindId, (blocks) =>
+            pendingProposals(blocks).some((ref) => requests.includes(ref.request)),
+          )
+        )
+          return;
+        if (
+          snapshot &&
+          writtenFingerprint(snapshot) !== writtenFingerprint(deps.content.storedState(mindId))
+        )
+          return;
         const saved = deps.checkpoints.save(mindId, "accept");
         stampCheckpoint(deps.db, saved.id, provenance, deps.now());
         deps.changed({ kind: "mind", id: mindId });

@@ -578,7 +578,7 @@ import { createUnsavedChanges, unsavedReason } from "./unsavedChanges";
 import { createUsageData } from "./usageData";
 import { aiProgramOf } from "./usageEvents";
 import { addedCounts, trackUsage } from "./usageTracking";
-import { wireCoreVersions, withNoteCheckpoints } from "./versions/wire";
+import { refreshNoteOutput, wireCoreVersions, withNoteCheckpoints } from "./versions/wire";
 import { createWindowCommands } from "./windowCommands";
 import { createWindowPresence, type HostWindow } from "./windowPresence";
 import { createWordImports, wordErrorFields } from "./wordImports";
@@ -2549,7 +2549,9 @@ export function createCore(adapters: CoreAdapters): Core {
     now,
     requireMind: (mindId) => writableMind(mindId).id,
     recordAiUse: (inputs) => recordAllAiUse(inputs),
-    checkpoint: (mindId) => checkpoints.save(mindId, "accept"),
+    checkpoint: (mindId, requests) => checkpoints.saveBeforeAccept(mindId, requests),
+    afterApply: (mindId, turnId) =>
+      refreshNoteOutput(db, mindId, turnId, content.storedState(mindId), now(), aiOutputs.notify),
     reportError: (mindId, error) =>
       console.error(`AI use recording failed for Mind ${mindId}:`, error),
   });

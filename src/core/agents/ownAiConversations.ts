@@ -4944,6 +4944,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           ...(call.readCursor?.restart !== undefined && {
             continuation: call.readCursor.restart,
           }),
+          ...(call.readCursor?.replay && { replay: call.readCursor.replay }),
         });
       } else if (call.tool === "start_writing" && call.outcome === "done") {
         if (started) {
@@ -4987,6 +4988,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             ...(call.readCursor?.restart !== undefined && {
               continuation: call.readCursor.restart,
             }),
+            ...(call.readCursor?.replay && { replay: call.readCursor.replay }),
           });
         }
       }
@@ -5415,6 +5417,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
                               Math.min(99, Math.round((entry.priorRead / entry.total) * 100)),
                             )
                           : 1;
+                  if (entry.replay) {
+                    entry.step.replay = entry.replay;
+                    delete entry.step.next;
+                    continue;
+                  }
                   const next =
                     entry.continuation ??
                     entry.step.next ??

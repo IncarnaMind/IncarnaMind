@@ -14,6 +14,19 @@ export type NoteActionLibrary =
   | { kind: "folder"; name: string }
   | { kind: "library" };
 
+/**
+ * A part of a plan, which `read_passages` reads again whole by its plan and part number, with the
+ * call's own Documents and `cited` so a narrowed read stays narrowed.
+ */
+export interface NotePartRead {
+  plan: string;
+  part: number;
+  folderId?: string;
+  documentIds?: string[];
+  documentId?: string;
+  cited?: boolean;
+}
+
 /** One step of a request at a Note's foot, kept in order for its conversation (#3677). */
 export type NoteStep =
   | { kind: "said"; text: string }
@@ -58,6 +71,8 @@ export type NoteStep =
       part?: number;
       /** Continuation cursor (`read_passages` `from`) when a read stopped early or its output was cut (#3948). */
       next?: string;
+      /** The part a cut part read gives again whole: a cursor would skip what was cut (#4132). */
+      replay?: NotePartRead;
       /** The Note it wrote or changed, other than the one in front. */
       mindId?: string;
       /** How many changes it left waiting there. */

@@ -89,6 +89,7 @@ describe("Settings", () => {
         noteColumnWidth: 360,
         sidebarHidden: false,
         sandboxNoticeDismissed: false,
+        updateDismissed: null,
         openedBefore: false,
         gettingStarted: {
           started: false,
@@ -237,6 +238,7 @@ describe("Settings", () => {
       noteColumnWidth: 360,
       sidebarHidden: false,
       sandboxNoticeDismissed: false,
+      updateDismissed: null,
       openedBefore: false,
       gettingStarted: {
         started: false,
@@ -564,6 +566,7 @@ describe("Settings", () => {
       noteColumnWidth: 480,
       sidebarHidden: true,
       sandboxNoticeDismissed: true,
+      updateDismissed: "1.2.0",
       openedBefore: true,
       gettingStarted: {
         started: true,
