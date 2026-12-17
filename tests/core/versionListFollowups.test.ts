@@ -110,6 +110,11 @@ describe("version-list follow-ups", () => {
         );
       }
       db.run(
+        `INSERT INTO deck_version_actors (id, document_id, content_hash, actor_kind, restored_from_id, created_at, updated_at)
+         VALUES ('restored', ?, ?, 'restore', 'k2', '2026-12-01T10:00:03.000Z', '2026-12-01T10:00:03.000Z')`,
+        [doc.id, hashBytes(new Uint8Array([3]))],
+      );
+      db.run(
         `INSERT INTO agent_files (id, pairing_id, agent, title, path, kind, document_id, created_at, updated_at)
               VALUES ('handed', ?, 'Example AI', 'Deck', ?, 'pptx', ?, '2026-12-01T10:00:00.000Z', '2026-12-01T10:00:00.000Z')`,
         [pairing.id, doc.path, doc.id],
@@ -144,6 +149,10 @@ describe("version-list follow-ups", () => {
       "kept:k1",
     ]);
     expect(list.versions.map((v) => v.number)).toEqual([6, 5, 4, 3, 2, 1]);
+    expect(list.versions.find((v) => v.id === "kept:k3")?.actor).toMatchObject({
+      kind: "restore",
+      fromNumber: 3,
+    });
   });
 
   test("a kept deck remains a user version after put-back, undo and another put-back", async () => {
