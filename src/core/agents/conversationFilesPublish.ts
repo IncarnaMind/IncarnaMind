@@ -13,6 +13,7 @@ import {
   gatherConversationFiles,
 } from "./conversationFilesGather";
 import { createCoreSliceYielder } from "./conversationFilesLayout";
+import { copyTextInPages } from "./conversationFilesPagedText";
 import { bindingsToRecord, type ConversationBindingsMap } from "./conversationFilesPaths";
 import {
   CONVERSATION_LIBRARY_DIR,
@@ -215,11 +216,17 @@ export function createConversationLayOut(
         await maybeYield();
         if (abandoned() || refused()) return ended();
         const nextBindings = bindings.next(plan.entries);
-        const items = syncItemsOf(plan, (entry) =>
-          entry.kind === "document"
-            ? (liveTexts.get(entry.documentId) ??
-              documentTextOf(deps, entry.documentId, entry.notRead))
-            : (noteTexts.get(entry.mindId) ?? ""),
+        const items = syncItemsOf(
+          plan,
+          (entry) =>
+            entry.kind === "document"
+              ? (liveTexts.get(entry.documentId) ??
+                documentTextOf(deps, entry.documentId, entry.notRead))
+              : (noteTexts.get(entry.mindId) ?? ""),
+          (entry, pace) =>
+            liveTexts.has(entry.documentId)
+              ? Promise.resolve(undefined)
+              : copyTextInPages(deps, entry, pace),
         );
         // Taken away while this was planned: never written, laid out again with the reach now.
         if (leftReach(plan.entries, reach, reachNow())) {
