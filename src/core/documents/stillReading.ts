@@ -24,6 +24,8 @@ export interface StillReading {
   ): void;
   /** Whether that version of it was stored with pages still to read, and its last store is to come. */
   has(documentId: string, contentHash: string | null): boolean;
+  /** Whether a Document was stored while its scanned pages are read, its last store to come (#3289). */
+  early(row: { id: string; status: string; content_hash: string | null }): boolean;
   /** The pending pages of that version, in order; empty for any other version. */
   pagesOf(documentId: string, contentHash: string | null): number[];
   /** The Documents with pending pages, with the version they are of. */
@@ -63,6 +65,8 @@ export function createStillReading(db: Database): StillReading {
       else byDocument.set(documentId, { contentHash, pages: new Set(pages) });
     },
     has: (documentId, contentHash) => byDocument.get(documentId)?.contentHash === contentHash,
+    early: (row) =>
+      USABLE_STATUSES.has(row.status) && byDocument.get(row.id)?.contentHash === row.content_hash,
     pagesOf(documentId, contentHash) {
       const entry = byDocument.get(documentId);
       return entry && entry.contentHash === contentHash
