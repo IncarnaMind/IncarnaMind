@@ -17,7 +17,7 @@ const BUILDS = ["dist/index.js", "dist/index.cjs"];
 
 export const LIBRARY_INIT = "\t\t\teditor.createNodeViews();\n";
 export const PATCHED_INIT = [
-  "\t\t\tif (Object.keys(editor.view.props.nodeViews ?? {}).length === 0) editor.createNodeViews();",
+  "\t\t\tif (globalThis.mainArm || Object.keys(editor.view.props.nodeViews ?? {}).length === 0) editor.createNodeViews();",
   "\t\t\telse for (const renderer of editor.reactRenderers ?? []) if (renderer.reactElement) editor.contentComponent.setRenderer(renderer.id, renderer);",
   "",
 ].join("\n");
@@ -30,7 +30,7 @@ export const LIBRARY_DESTROY = "\t\tthis.destroyed = true;\n\t\tconst editor = t
 export const PATCHED_DESTROY = `${LIBRARY_DESTROY}\t\teditor?.reactRenderers?.delete(this);\n`;
 
 export const LIBRARY_PLACEHOLDER = "\t\tif (!props.editor.contentComponent) return {\n";
-export const PATCHED_PLACEHOLDER = "\t\tif (false) return {\n";
+export const PATCHED_PLACEHOLDER = "\t\tif (!props.editor.contentComponent && globalThis.mainArm) return {\n";
 
 const REPLACEMENTS = [
   [LIBRARY_PLACEHOLDER, PATCHED_PLACEHOLDER],
