@@ -112,7 +112,7 @@ import {
   textBlocks,
   textBlocksOf,
 } from "../proposals/write";
-import { addedColumnLook, withNeighbourColwidth } from "../tableDimensions";
+import { addedColumnLook, movedTableRow, withNeighbourColwidth } from "../tableDimensions";
 import { CITATION_TOKEN } from "./citations";
 import { blockUsersFor, classifyMeetingBlock, whoseRun } from "./meetingNotesGuard";
 import { HOLDING_PICTURES, holdPictures } from "./pictures";
@@ -4072,8 +4072,9 @@ function writeTableRows(
       return [madeCell(pair.next, place, false, likeRow(at))];
     });
     const id = idOf(rowIds.added, pair.next);
-    previous = insertAfter(table, previous, { type: "tableRow", content }, id, allOf(id));
-    rowsAdded.set(previous, from === undefined ? null : (rowElements[from] ?? null));
+    const source = rowElements[from ?? -1] ?? null;
+    previous = insertAfter(table, previous, movedTableRow(content, source), id, allOf(id));
+    rowsAdded.set(previous, source);
   }
   if (work.takeover && together) {
     const all = allOf(together);
