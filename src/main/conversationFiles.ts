@@ -258,7 +258,7 @@ export function createConversationFilesStore(
           onLeft: (folder) => left.add(folder),
         });
         throwIfSkipped(outcome, skippedFolder);
-        await throwWithLeftBehind([], left);
+        throwWithLeftBehind([], left);
       });
       return work.track(cleared, conversationKey);
     },
