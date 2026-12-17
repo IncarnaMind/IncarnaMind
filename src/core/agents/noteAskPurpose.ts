@@ -154,10 +154,13 @@ export interface MeetingNotesTurnEndInfo {
   addedIds: readonly string[];
   rewrittenBefore: Readonly<Record<string, string>>;
   requests: readonly string[];
+  /** The Blocks the latest `propose_changes` call wrote, told as it writes them (#4319). */
+  proposed?: readonly string[];
 }
 
 export interface MeetingWriteAccumulator {
   addedIds: string[];
+  latest?: string[];
   rewrittenBefore: Record<string, string>;
   requests: string[];
   appliedRequests?: string[];
@@ -174,6 +177,7 @@ export function appendMeetingWrite(
   },
 ): void {
   acc.addedIds.push(...info.addedBlockIds);
+  acc.latest = [...info.addedBlockIds, ...Object.keys(info.rewrittenBefore ?? {})];
   if (info.request) {
     if (!acc.requests.includes(info.request)) acc.requests.push(info.request);
     acc.appliedRequests ??= [];
@@ -226,6 +230,7 @@ export function notifyMeetingNotesHeld(
     addedIds: meetingWrite.addedIds,
     rewrittenBefore: meetingWrite.rewrittenBefore,
     requests: meetingWrite.requests,
+    proposed: meetingWrite.latest ?? [],
   });
 }
 

@@ -1,7 +1,15 @@
 import * as Y from "yjs";
-import { pendingProposals, readProposalAttribute } from "../../shared/proposals";
+import { decisionsOn, pendingProposals, readProposalAttribute } from "../../shared/proposals";
 import { BLOCK_ID_ATTRIBUTE, type Meeting, PROPOSAL_ATTRIBUTE } from "../api";
 import type { MindContent } from "../mindContent";
+import {
+  type EarlierNotes,
+  earlierNotes,
+  idsOf,
+  type RewriteWords,
+  rewriteLanded,
+  writtenRecord,
+} from "./earlierNotes";
 import { type FillVersion, fillFingerprint, type Refill } from "./refill";
 
 /**
@@ -14,11 +22,15 @@ export interface OwnAiTemplateEntry {
   templateId: string | null;
   /** Newly added Block IDs from this turn. */
   addedIds: string[];
-  /** Before-write fingerprints of Blocks rewritten in place (used when `addedIds` is empty). */
+  /** Before-write fingerprints of Blocks rewritten in place. */
   rewrittenBefore?: Record<string, string>;
   /** Request IDs created by this turn (used to see whether a held change is still pending). */
   requests: string[];
   state: "pending-apply" | "held" | "applied" | "undone";
+  /** What it wrote as it landed, by Block id (`writtenRecord`); absent before #4319. */
+  written?: Record<string, string>;
+  /** The AI's words in the Blocks it rewrote, before and after (`writtenRecord`). */
+  words?: Record<string, RewriteWords>;
 }
 
 export type StoredMeetingFill = FillVersion & {
@@ -37,11 +49,25 @@ function findBlockById(parent: Y.XmlFragment | Y.XmlElement, id: string): Y.XmlE
   return null;
 }
 
-const isPendingInsert = (element: Y.XmlElement): boolean =>
-  readProposalAttribute(element.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "insert";
+/** Whether `element` waits in the Note as part of an inserted Block, a list item's paragraph included. */
+const isPendingInsert = (element: Y.XmlElement): boolean => {
+  for (let node: unknown = element; node instanceof Y.XmlElement; node = node.parent) {
+    if (readProposalAttribute(node.getAttribute(PROPOSAL_ATTRIBUTE))?.kind === "insert")
+      return true;
+  }
+  return false;
+};
 
-/** Whether this turn's written Blocks are currently accepted and present in `blocks`. */
-function isEntryAcceptedInBlocks(entry: OwnAiTemplateEntry, blocks: Y.XmlFragment): boolean {
+/**
+ * Whether this turn's written Blocks are currently accepted and present in `blocks`. A rewrite
+ * `landing` holds what the AI wrote: one rejected and then typed in is no longer as it was, and
+ * still never applied (#4319).
+ */
+function isEntryAcceptedInBlocks(
+  entry: OwnAiTemplateEntry,
+  blocks: Y.XmlFragment,
+  landing = false,
+): boolean {
   if (entry.addedIds.length > 0) {
     return entry.addedIds.some((id) => {
       const element = findBlockById(blocks, id);
@@ -53,7 +79,12 @@ function isEntryAcceptedInBlocks(entry: OwnAiTemplateEntry, blocks: Y.XmlFragmen
   return Object.entries(rewritten).some(([id, before]) => {
     const element = findBlockById(blocks, id);
     if (!element || isPendingInsert(element)) return false;
-    return fillFingerprint(element) !== before;
+    const wrote = landing ? entry.written?.[id] : undefined;
+    const accepted = () =>
+      entry.requests.some((request) => blocks.doc && decisionsOn(blocks.doc, request).accepted > 0);
+    return wrote !== undefined
+      ? rewriteLanded(element, wrote, entry.words?.[id], accepted)
+      : fillFingerprint(element) !== before;
   });
 }
 
@@ -63,16 +94,16 @@ function hasPendingRequests(entry: OwnAiTemplateEntry, blocks: Y.XmlFragment): b
   return pendingProposals(blocks).some((ref) => want.has(ref.request));
 }
 
+/** The template of the notes the Note shows: changes still waiting in it don't count (#4319). */
 function activeTemplateOf(
   entries: readonly OwnAiTemplateEntry[],
   fallback: string | null,
 ): string | null {
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const entry = entries[i];
-    if (!entry) continue;
-    if (entry.state === "applied" || entry.state === "pending-apply") return entry.templateId;
+    if (entry?.state === "applied") return entry.templateId;
   }
-  const first = entries.find((each) => each.state !== "held");
+  const first = entries.find((each) => each.state === "undone");
   return first ? first.previousTemplateId : fallback;
 }
 
@@ -92,6 +123,7 @@ export function recordOwnAiTemplateTurn(
     addedIds: readonly string[];
     rewrittenBefore?: Readonly<Record<string, string>>;
     requests: readonly string[];
+    proposed?: readonly string[];
   },
 ): { fill: StoredMeetingFill; templateId?: string | null } | null {
   if (turn.changedCount <= 0 && turn.waitingCount <= 0) return null;
@@ -123,7 +155,7 @@ export function recordOwnAiTemplateTurn(
     activeHistory = existing.slice(0, lastActive + 1);
   }
   const rewritten =
-    addedIds.length === 0 && turn.rewrittenBefore && Object.keys(turn.rewrittenBefore).length > 0
+    turn.rewrittenBefore && Object.keys(turn.rewrittenBefore).length > 0
       ? { ...turn.rewrittenBefore }
       : undefined;
   const draft: OwnAiTemplateEntry = {
@@ -135,21 +167,31 @@ export function recordOwnAiTemplateTurn(
     requests: [...new Set(requests)],
     state: "pending-apply",
   };
-  const acceptedNow = isEntryAcceptedInBlocks(draft, blocks);
+  // Taken as each proposal is written, so nothing the User does while the AI still runs counts.
+  const proposed = new Set(turn.proposed ?? []);
+  const kept = <T>(record: Record<string, T> | undefined) =>
+    Object.entries(record ?? {}).filter(([id]) => !proposed.has(id));
+  const known = kept(same?.written);
+  const fresh = idsOf(draft).filter((id) => !known.some(([was]) => was === id));
+  const record = writtenRecord(fresh, Object.keys(rewritten ?? {}), draft.requests, blocks);
+  draft.written = { ...Object.fromEntries(known), ...record.written };
+  const words = { ...Object.fromEntries(kept(same?.words)), ...record.words };
+  if (Object.keys(words).length > 0) draft.words = words;
+  const acceptedNow = isEntryAcceptedInBlocks(draft, blocks, true);
   const state: OwnAiTemplateEntry["state"] =
     turn.changedCount > 0 ? (acceptedNow ? "applied" : "pending-apply") : "held";
   const entry: OwnAiTemplateEntry = { ...draft, state };
   const ownAiTemplates = [...activeHistory, entry];
   const fill: StoredMeetingFill = { ...base, ownAiTemplates };
-  if (turn.changedCount > 0) {
-    return { fill, templateId: turn.templateId };
-  }
-  return { fill };
+  const desired = activeTemplateOf(ownAiTemplates, currentTemplateId);
+  return desired !== currentTemplateId ? { fill, templateId: desired } : { fill };
 }
 
 /**
  * Reconciles `ownAiTemplates` against the Note's current Yjs `blocks` after any edit, Undo, Redo,
- * Apply, or Discard. Returns updated fill/templateId only when state or templateId changed.
+ * Apply, or Discard. Returns updated fill/templateId only when state or templateId changed. A press
+ * whose changes are gone is kept as undone, never dropped: the window's Accept sets the changes
+ * aside before it writes them accepted, and they come back (#4319).
  */
 export function syncOwnAiTemplateWithBlocks(
   stored: StoredMeetingFill | null,
@@ -161,26 +203,21 @@ export function syncOwnAiTemplateWithBlocks(
   let dirty = false;
   const next: OwnAiTemplateEntry[] = [];
   for (const entry of entries) {
-    const accepted = isEntryAcceptedInBlocks(entry, blocks);
+    const accepted = isEntryAcceptedInBlocks(entry, blocks, entry.state !== "applied");
     if (entry.state === "held") {
       if (hasPendingRequests(entry, blocks)) {
         next.push(entry);
-      } else if (accepted) {
-        next.push({ ...entry, state: "applied" });
-        dirty = true;
       } else {
-        // Discarded without ever applying: drop silently.
+        next.push({ ...entry, state: accepted ? "applied" : "undone" });
         dirty = true;
       }
       continue;
     }
     if (entry.state === "pending-apply") {
-      if (accepted) {
-        next.push({ ...entry, state: "applied" });
-        dirty = true;
-      } else if (entry.requests.length === 0 || hasPendingRequests(entry, blocks)) {
+      if (!accepted && (entry.requests.length === 0 || hasPendingRequests(entry, blocks))) {
         next.push(entry);
       } else {
+        next.push({ ...entry, state: accepted ? "applied" : "undone" });
         dirty = true;
       }
       continue;
@@ -229,6 +266,7 @@ export function createOwnAiTemplateTracker(
       addedIds: readonly string[];
       rewrittenBefore?: Readonly<Record<string, string>>;
       requests: readonly string[];
+      proposed?: readonly string[];
     }): void {
       const meeting = stoppedMeetingOf(turn.mindId);
       if (!meeting) return;
@@ -239,6 +277,15 @@ export function createOwnAiTemplateTracker(
       if (!next) return;
       if (next.templateId !== undefined) meetings.setFill(meeting.id, next.fill, next.templateId);
       else meetings.setFill(meeting.id, next.fill);
+    },
+
+    /** What writing this meeting's notes again may replace (#4319); null for a Note of no stopped meeting. */
+    earlierNotes(
+      mindId: string,
+      wholeAiText: (element: Y.XmlElement) => boolean,
+    ): EarlierNotes | null {
+      const meeting = stoppedMeetingOf(mindId);
+      return meeting ? earlierNotes(meetings.storedFill(meeting.id), wholeAiText) : null;
     },
 
     syncOwnAiTemplate(mindId: string): void {

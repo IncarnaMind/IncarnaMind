@@ -114,6 +114,7 @@ import { createFilesClosing } from "./agents/conversationFilesWork";
 import { createOwnProgramHandlers, readCustomAcpCommand } from "./agents/customAcpCore";
 import type { FoundClaim } from "./agents/handedFiles";
 import { createClaudeCodeInstallController } from "./agents/installClaudeCode";
+import { classifyMeetingBlock } from "./agents/meetingNotesGuard";
 import { createMeetingNotesContext } from "./agents/meetingNotesTemplate";
 import { isValidNoteAnswerInput } from "./agents/noteAskOptions";
 import { createNoteCheckShares } from "./agents/noteCheckShares";
@@ -6622,6 +6623,13 @@ export function createCore(adapters: CoreAdapters): Core {
     }
     return cues;
   }
+  /** A saved Transcript's Passages once its newest lines are read, or after a short wait. */
+  const savedTranscript = async (documentId: string) => {
+    const meeting = meetings.list().find((each) => each.transcript?.documentId === documentId);
+    const version = meeting ? await transcripts?.refresh(meeting.id) : null;
+    await extracted(documentId, LIVE_TRANSCRIPT_WAIT_MS, version ?? undefined);
+    return documents.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER);
+  };
   const meetingNotesContext = createMeetingNotesContext({
     listMeetings: () => meetings.list(),
     isLive: (meeting) => isLive(meeting),
@@ -6631,7 +6639,7 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     listSkills: () => skills.list(),
     skillDraft: (skillId) => skills.draftOf(skillId),
-    passagesOf: (documentId) => documents.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER),
+    passagesOf: savedTranscript,
     language: () => settings.get().language,
   });
   const meetingWriteupTemplate = meetingNotesContext.writeupTemplate;
@@ -6646,10 +6654,7 @@ export function createCore(adapters: CoreAdapters): Core {
     userName: () => settings.get().user.authorName,
     writeupTemplate: meetingWriteupTemplate,
     transcript: async (documentId) => {
-      const meeting = meetings.list().find((each) => each.transcript?.documentId === documentId);
-      const version = meeting ? await transcripts?.refresh(meeting.id) : null;
-      await extracted(documentId, LIVE_TRANSCRIPT_WAIT_MS, version ?? undefined);
-      const passages = await documents.passagesBetween(documentId, 0, Number.MAX_SAFE_INTEGER);
+      const passages = await savedTranscript(documentId);
       // Passages overlap for search: sent whole, the model read two lines in five twice (#3151).
       return adapters.notesLinesRepeated?.() ? passages : withoutOverlap(passages);
     },
@@ -7577,6 +7582,8 @@ export function createCore(adapters: CoreAdapters): Core {
         allOpenSearchableCount: () => documents.allOpenSearchableCount(),
       }),
       noteTranscripts: () => noteTranscripts(db),
+      earlierMeetingNotes: (mindId) =>
+        meetingFill.earlierNotes(mindId, (element) => classifyMeetingBlock(element) === null),
       transcriptKeyNow: (documentId) =>
         transcriptTextKey(
           documentTextOf(
