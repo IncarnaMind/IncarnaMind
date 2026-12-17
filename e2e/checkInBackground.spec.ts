@@ -69,7 +69,15 @@ test.afterEach(async () => {
 
 /** What the stand-in does at its next start. */
 const nextRun = (
-  mode: "check" | "wait" | "signed-out" | "limit" | "outside" | "extra-tool" | "old",
+  mode:
+    | "check"
+    | "wait"
+    | "signed-out"
+    | "limit"
+    | "outside"
+    | "extra-tool"
+    | "old"
+    | "config-read-fail",
 ) => writeFile(join(bin, "mode"), mode);
 
 /** Saves a screenshot when INCARNAMIND_SCREENSHOTS names a folder for them. */
@@ -387,8 +395,17 @@ test("with no model, a press checks the Note on the User's own Codex in the back
       { folderId },
     );
     await open(window, second);
-    await nextRun("limit");
+    await nextRun("config-read-fail");
     await checkNote(window);
+    await expect(asked).toHaveText(
+      "Codex’s settings couldn’t be read, so the check didn’t start. Try again.",
+    );
+    await expect(window.getByTestId("checks-asked-line-ask")).toHaveText("Try again");
+    await both(app, window, "codex-settings-unreadable", async () => {
+      await expect(asked).toHaveText("无法读取 Codex 的设置，核对没有开始。再试一次。");
+    });
+    await nextRun("limit");
+    await pointAndClick(window, window.getByTestId("checks-asked-line-ask"));
     await expect(asked).toHaveText(
       "Codex stopped before finishing. Check your sign-in and usage in Codex.",
     );
