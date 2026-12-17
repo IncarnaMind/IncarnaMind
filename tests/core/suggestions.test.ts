@@ -11,13 +11,13 @@ import type {
   SuggestionRequest,
 } from "../../src/core";
 import { isStrongMatch, queryOf } from "../../src/core/suggestions";
-import { numbersBacked } from "../../src/shared/numbersBacked";
 import {
   continuationOf,
   readReply,
   suggestionPrompt,
   unfinishedSentence,
 } from "../../src/core/suggestions/prompt";
+import { numbersBacked } from "../../src/shared/numbersBacked";
 import { setUpWithDocuments } from "../helpers/citations";
 import {
   createTempDataFolder,
