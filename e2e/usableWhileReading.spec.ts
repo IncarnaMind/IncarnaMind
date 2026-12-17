@@ -126,6 +126,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const cut = await listed.evaluate((item) =>
         [...item.querySelectorAll<HTMLElement>("*")]
           .filter((each) => each.childElementCount === 0 && each.textContent?.trim())
+          .filter((each) => !each.classList.contains("sr-only"))
           .filter((each) => each.scrollWidth > each.clientWidth + 1)
           .map((each) => each.textContent),
       );
