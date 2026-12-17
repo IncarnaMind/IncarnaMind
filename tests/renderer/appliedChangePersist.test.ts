@@ -895,4 +895,73 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
       expect(cameFrom(doc)).toBe("conv-earlier");
     });
   });
+
+  test("the card's Undo takes the live step while it is on top, so Shift+Cmd+Z brings the change and its card back (#4200)", async () => {
+    const { editor, doc } = createEditor([{ id: "blk-1", text: "Tides rise twice a day." }]);
+    addProposalOnFirstBlock(doc, "req-live", "Tides rise twice a day.", "Tides rise TWICE a day.");
+    expect(
+      applyArrived(
+        editor,
+        "mind-1",
+        new Set(["req-live"]),
+        { created: false, changed: 1, wrote: 0, tables: 0 },
+        { holds: false },
+      ),
+    ).toBe("applied");
+    await Promise.resolve();
+    const savedId = appliedChangeRecordOf(doc)?.id;
+    expect(hasLiveUndoForRecord(editor, savedId ?? "")).toBe(true);
+
+    expect(await undoAppliedChange(editor, "mind-1", doc)).toBe(true);
+    expect(paragraphTexts(editor)).toEqual(["Tides rise twice a day."]);
+    expect(appliedChangeRecordOf(doc)).toBeNull();
+
+    undoStackOf(editor)?.redo();
+    expect(paragraphTexts(editor)).toEqual(["Tides rise TWICE a day."]);
+    expect(appliedChangeRecordOf(doc)?.id).toBe(savedId);
+  });
+
+  test("Undo in one window reaches the other: its card goes and its Undo does nothing (#4200)", async () => {
+    const one = createEditor([
+      { id: "blk-1", text: "Tides rise twice a day." },
+      { id: "blk-2", text: "Harbour staff post the schedule." },
+    ]);
+    addProposalOnFirstBlock(
+      one.doc,
+      "req-two",
+      "Tides rise twice a day.",
+      "Tides rise TWICE a day.",
+    );
+    expect(
+      applyArrived(
+        one.editor,
+        "mind-1",
+        new Set(["req-two"]),
+        { created: false, changed: 1, wrote: 0, tables: 0 },
+        { holds: false },
+      ),
+    ).toBe("applied");
+    await Promise.resolve();
+    const otherDoc = new Y.Doc();
+    Y.applyUpdate(otherDoc, Y.encodeStateAsUpdate(one.doc));
+    const other = new Editor({
+      extensions: [
+        ...noteExtensions(),
+        Collaboration.configure({ document: otherDoc, field: MIND_CONTENT_FIELD }),
+        ProposalReview,
+        AppliedEditLine,
+      ],
+    });
+    openEditors.push(other);
+    expect(appliedChangeRecordOf(otherDoc)).not.toBeNull();
+
+    expect(await undoAppliedChange(one.editor, "mind-1", one.doc)).toBe(true);
+    Y.applyUpdate(otherDoc, Y.encodeStateAsUpdate(one.doc));
+    expect(appliedChangeRecordOf(otherDoc)).toBeNull();
+    expect(await undoAppliedChange(other, "mind-1", otherDoc)).toBe(false);
+    expect(paragraphTexts(other)).toEqual([
+      "Tides rise twice a day.",
+      "Harbour staff post the schedule.",
+    ]);
+  });
 });
