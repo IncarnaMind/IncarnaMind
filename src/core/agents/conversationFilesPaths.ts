@@ -200,6 +200,26 @@ export function updateDocumentBindings(
 }
 
 /**
+ * `next`, with each copy in `kept` bound as `before` bound it: its earlier version stayed on disk
+ * because a program held it open (#4392), and it is that version's till written.
+ */
+export function bindingsWithEarlier(
+  next: ConversationBindingsMap,
+  before: ConversationBindingsMap,
+  kept: readonly string[] | undefined,
+): ConversationBindingsMap {
+  if (!kept?.length) return next;
+  const out: ConversationBindingsMap = new Map(next);
+  for (const relPath of kept) {
+    const key = foldFileKey(relPath);
+    const earlier = before.get(key);
+    if (earlier) out.set(key, earlier);
+    else out.delete(key);
+  }
+  return out;
+}
+
+/**
  * Resolves a previously bound mirrored path (now absent from the live plan because its Document was
  * deleted, moved, renamed, or unshared) back to its original Document identity & version (#4392).
  */

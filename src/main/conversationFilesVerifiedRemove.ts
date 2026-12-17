@@ -17,6 +17,7 @@ import {
   toSafeSegments,
 } from "./conversationFilesIo";
 import type { MirrorRemovalResult } from "./conversationFilesSafe";
+import { isCopyTemp } from "./conversationFilesWritePieces";
 
 const INDEX_HEADER_BYTES = Buffer.from(CONVERSATION_INDEX_HEADER, "utf8");
 const HASH_READ_FLAGS =
@@ -32,10 +33,11 @@ export interface VerifiedMirroredFolder {
   readonly manifestDev: bigint;
   readonly manifestIno: bigint;
   readonly target: string;
+  /** Without `entry`, a copy being written or left part written (see `isCopyTemp`). */
   readonly files: ReadonlyArray<{
     readonly rel: string;
     readonly absPath: string;
-    readonly entry: ManifestEntry;
+    readonly entry?: ManifestEntry;
   }>;
   readonly dirs: readonly string[];
 }
@@ -168,7 +170,7 @@ export async function verifyManifestOwnsDirWithIds(
   const files: Array<{
     readonly rel: string;
     readonly absPath: string;
-    readonly entry: ManifestEntry;
+    readonly entry?: ManifestEntry;
   }> = [];
   const dirs: string[] = [];
 
@@ -191,8 +193,8 @@ export async function verifyManifestOwnsDirWithIds(
         continue;
       }
       if (!entry.isFile()) return false;
-      if (rel === CONVERSATION_INDEX_FILE) {
-        files.push({ rel, absPath: abs, entry: verifiedIndex });
+      if (rel === CONVERSATION_INDEX_FILE || isCopyTemp(name)) {
+        files.push({ rel, absPath: abs, ...(!isCopyTemp(name) && { entry: verifiedIndex }) });
         continue;
       }
       const expected = normalizedFiles.get(rel);
@@ -264,7 +266,8 @@ export async function removeVerifiedSubfolder(
     ) {
       return "skipped";
     }
-    if (!(await fileMatchesManifest(file.absPath, file.entry.contentKey, file.entry))) {
+    const { entry } = file;
+    if (entry && !(await fileMatchesManifest(file.absPath, entry.contentKey, entry))) {
       const absent = await lstat(file.absPath)
         .then(() => false)
         .catch((error: unknown) => errorCode(error) === "ENOENT");
