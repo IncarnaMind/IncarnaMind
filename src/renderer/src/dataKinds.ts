@@ -8,7 +8,6 @@ const FLOW_WORDS: Readonly<Record<string, Partial<Record<DataKind, MessageKey>>>
   chat: { passages: "consent.data.chat.passages" },
   "hosted-agents": {
     "scoped-passages": "consent.data.hosted.scoped-passages",
-    "scoped-minds": "consent.data.hosted.scoped-minds",
   },
 };
 

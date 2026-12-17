@@ -3,6 +3,7 @@
  * classification helper (#3653, ADR-0022).
  */
 import { describe, expect, test } from "vitest";
+import { CHECK_RUN_TOOLS, CONVERSATION_TOOLS } from "../../src/core/agents/askedChecks";
 import type { Language } from "../../src/core/language";
 import { sendsAgain } from "../../src/renderer/src/components/noteAsk/sendsAgain";
 import { dataKindKey } from "../../src/renderer/src/dataKinds";
@@ -34,27 +35,33 @@ describe("OpenCode connect/consent disclosure and NoteModelChoice copy", () => {
     {
       language: "en" as const,
       passages:
-        "Passages or the full text read in parts from Documents in shared Folders, with each Document’s name and internal id, each Passage’s location and internal id, nearby Passage ids, search result pages and whether more follow; and the numbers, tables and printed text code works out on this computer from a sheet or CSV file in those Folders",
-      minds:
-        "The note’s title and internal id, its sentences and their context, and the Document names, locations and quotes already in its Citations; and the numbers code works out on this computer from shared Documents, Folders and notes, never the lists themselves",
+        "The names, kinds and opening text of waiting Documents, their version and the names and ids of available Folders and Tags. Passages from Documents in the chosen Folders, each with its Document’s name and internal id, its location and its own internal id; when it reads around a passage, the internal ids of the passages next to it; for a search, which page of results it is and whether more follow; and what IncarnaMind works out for it on this computer from numbers it quotes, or with code over a sheet or CSV file in those Folders (the figures, tables and printed text the code gives)",
     },
     {
       language: "zh-CN" as const,
       passages:
-        "共享文件夹中文档的段落或分段读取的全文，每段连同文档名称、内部 ID、位置和段落内部 ID；相邻段落的内部 ID，搜索结果的页码和是否还有更多；代码在这台电脑上处理这些文件夹中的表格或 CSV 文件后给出的数字、表格和打印文字",
-      minds:
-        "笔记的标题、内部 ID、句子及其上下文，以及已有引用中的文档名称、位置和引文；代码在这台电脑上根据共享文档、文件夹和笔记算出的数字，不含列表本身",
+        "待处理文档的名称、类型、开头的文字和版本，以及可选文件夹和标签的名称和内部 ID。所选文件夹中文档的段落，每段连同文档名称和内部 ID、位置及该段的内部 ID；读取某段前后内容时，还会发送相邻段落的内部 ID；搜索时还会发送结果的页码和是否还有更多；以及 IncarnaMind 在这台电脑上为它推算的结果：根据它引用的数字推算，或用代码处理这些文件夹中的表格或 CSV 文件（代码给出的数字、表格和打印的文字）",
     },
   ])(
-    "uses Check disclosure only in the hosted dialog ($language)",
-    ({ language, passages, minds }) => {
+    "discloses both Check and conversation data in the hosted dialog ($language)",
+    ({ language, passages }) => {
+      expect(CHECK_RUN_TOOLS).toEqual([
+        "check_mind_yourself",
+        "search",
+        "read_passages",
+        "cite",
+        "run_analysis",
+        "report_check",
+      ]);
+      expect(CONVERSATION_TOOLS).toContain("list_sorting");
+      expect(CHECK_RUN_TOOLS).not.toContain("list_sorting");
       expect(translate(language, dataKindKey("hosted-agents", "scoped-passages"))).toBe(passages);
-      expect(translate(language, dataKindKey("hosted-agents", "scoped-minds"))).toBe(minds);
       for (const kind of ["scoped-passages", "scoped-minds"] as const) {
         const unchanged = translate(language, `consent.data.${kind}`);
         expect(translate(language, dataKindKey("agents", kind))).toBe(unchanged);
         expect(translate(language, dataKindKey(null, kind))).toBe(unchanged);
       }
+      expect(dataKindKey("hosted-agents", "scoped-minds")).toBe("consent.data.scoped-minds");
     },
   );
   // protects=a tools/list timeout offers Try again while a path OpenCode can't take does not, since sending again can't mend it (#3966); fails_when=unusable-path shows a dead Try again or tools-unavailable loses it

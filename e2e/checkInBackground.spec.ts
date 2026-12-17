@@ -292,7 +292,10 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
       "To start your own AI on this computer when you press Check, ask in a note, or ask call help",
     );
     await expect(dialog).toContainText(
-      "Passages or the full text read in parts from Documents in shared Folders",
+      "The names, kinds and opening text of waiting Documents, their version and the names and ids of available Folders and Tags",
+    );
+    await expect(dialog).toContainText(
+      "The shared Folders’ names, internal ids and Document counts",
     );
     await expect(dialog).not.toContainText("For sorting");
     await test.info().attach("background-consent-en", {
@@ -303,7 +306,8 @@ test("with no model, one press checks a Note the User wrote on their own Claude 
       await expect(dialog).toContainText(
         "在你点“核对”、在笔记底部提问或在通话中使用通话助手时，在这台电脑上启动你自己的 AI",
       );
-      await expect(dialog).toContainText("共享文件夹中文档的段落或分段读取的全文");
+      await expect(dialog).toContainText("待处理文档的名称、类型、开头的文字和版本");
+      await expect(dialog).toContainText("共享文件夹的名称、内部 ID 和文档数");
       await expect(dialog).not.toContainText("整理时会读取");
       await test.info().attach("background-consent-zh-CN", {
         body: await dialog.screenshot(),
