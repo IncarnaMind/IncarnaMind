@@ -109,7 +109,10 @@ for (const language of ["en", "zh-CN"] as const) {
       await openAll(window);
       const row = documentsInAll(window).filter({ hasText: "Harbour plan" });
       await expect(row).toHaveAttribute("data-status", "ready", { timeout: 30_000 });
-      await expect(row.getByTestId("document-status")).toHaveText(words.row);
+      // The short words the row shows; its full words are for a screen reader.
+      await expect(row.getByTestId("document-status").locator('[aria-hidden="true"]')).toHaveText(
+        words.row,
+      );
       await still(window, `row-${language}`);
 
       await row.locator("[data-row-main]").focus();
