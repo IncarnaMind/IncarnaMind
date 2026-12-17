@@ -245,7 +245,8 @@ export const shape: LiveShape = {
       let tablePara: string | null = null;
       let picturePara: string | null = null;
       let codePara: string | null = null;
-      const userMarker = /\((?:the User (?:wrote|changed) this|用户(?:写的|改过))\)/u;
+      const userMarker =
+        /\((?:the User (?:wrote|changed) this|another request wrote this|用户(?:写的|改过)|其他请求写的)\)/u;
       if (hasExisting) {
         for (const rawLine of markdown.split(/\r?\n/)) {
           const match = /^¶(\d+)(?:[✓✗])?\s+(.*)$/u.exec(rawLine.trim());

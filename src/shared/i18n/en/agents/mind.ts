@@ -58,6 +58,9 @@ export const messages = {
   "agents.mind.outsideCitation": "a Document in a Folder not shared with this agent",
   "agents.mind.paragraphName":
     "{field} must be a paragraph name such as ¶12 or the exact text of a unique Markdown heading in this note.",
+  // Before a Block of a meeting's Note that another request wrote, which writing the meeting notes
+  // again keeps (#4319).
+  "agents.mind.othersWrote": "(another request wrote this)",
   "agents.mind.rangeNeedsNamed": "from and to name paragraphs, so pass named: true with them.",
   "agents.mind.rangeOrder":
     "from ({from}) comes after to ({to}): pass the earlier paragraph in from and the later one in to.",
