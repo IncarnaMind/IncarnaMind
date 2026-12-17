@@ -101,27 +101,26 @@ describe("Clear truth: each clear says what is left and where (#4392)", () => {
   });
 
   for (const column of COLUMNS) {
-    it(`restored with a User file added: ${column} leaves it, and each press says where`, async () => {
+    it(`restored with a User file added: ${column} leaves it, removes our copies, and has nothing to say`, async () => {
       const { root, stateFile, open } = await place("im-truth-restored-");
       await layOut(open());
       // Restored from a backup into a new data folder: the copies are on disk, unrecorded.
       await rm(stateFile, { force: true });
       const store = open();
       const folder = join(root, KEY);
-      const userFile = join(folder, CONVERSATION_LIBRARY_DIR, "my-notes.txt");
+      const library = join(folder, CONVERSATION_LIBRARY_DIR);
+      const userFile = join(library, "my-notes.txt");
       await writeFile(userFile, USER_TEXT, "utf8");
 
       for (let press = 1; press <= 3; press += 1) {
-        const told = await run(column, open, store);
-        if (asked(column)) {
-          expect(told, `press ${press}`).toBeInstanceOf(UnverifiedConversationFolderError);
-          expect(told).toMatchObject({ folderPath: folder });
-        } else {
-          expect(told).toBeNull();
-        }
+        expect(await run(column, open, store), `press ${press}`).toBeNull();
       }
       expect(await readFile(userFile, "utf8")).toBe(USER_TEXT);
-      expect(existsSync(join(folder, MANIFEST_FILE))).toBe(true);
+      // At start only recorded conversations are cleared, so an unrecorded copy waits for the others.
+      const cleared = column !== "removal at start";
+      expect(existsSync(join(library, "Docs/Report.txt"))).toBe(!cleared);
+      expect(existsSync(join(library, CONVERSATION_INDEX_FILE))).toBe(!cleared);
+      expect(existsSync(join(folder, MANIFEST_FILE))).toBe(!cleared);
     });
 
     it(`not shown to be ours: ${column} touches nothing, and each press says where`, async () => {

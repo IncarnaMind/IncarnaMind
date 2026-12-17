@@ -48,7 +48,7 @@ export interface VerifiedMirroredFolder {
  * changed (e.g. backup restore, new Mac migration, `chmod`, or sync tools) while returning the
  * live stat identity for TOCTOU-safe removal (#4392).
  */
-async function verifyFileForOwnership(
+export async function verifyFileForOwnership(
   absPath: string,
   entry: ManifestEntry,
   requireIndexHeader: boolean,

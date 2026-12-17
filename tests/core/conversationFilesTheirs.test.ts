@@ -1,0 +1,167 @@
+/**
+ * A file the person put in a conversation's folder is never removed, and a copy of ours never stays
+ * after it should be gone (#4392): through a layout over a restored library (#4553), an eviction a
+ * quit stops, and the record a quit writes for the next start (#4510).
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import type { ConversationFilesAdapter } from "../../src/core/agents/conversationFilesAdapter";
+import {
+  CONVERSATION_INDEX_FILE,
+  CONVERSATION_INDEX_HEADER,
+  CONVERSATION_LIBRARY_DIR,
+  CONVERSATION_LIBRARY_FALLBACK_DIR,
+} from "../../src/core/agents/conversationFilesFormat";
+import { createFilesClosing } from "../../src/core/agents/conversationFilesWork";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
+import { MAX_UNSAFE_RECORD_SKIPS } from "../../src/main/conversationFilesUnsafeSkip";
+
+const KEY = "conv-theirs";
+const REPORT = "Report body\n";
+const THEIRS = "The person's own notes\n";
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+  for (const dir of tempDirs.splice(0)) await rm(dir, { recursive: true, force: true });
+});
+
+async function place() {
+  const base = await mkdtemp(join(tmpdir(), "im-theirs-"));
+  tempDirs.push(base);
+  const root = join(base, "conversations");
+  const stateFile = join(base, "state.json");
+  const open = (): ConversationFilesAdapter =>
+    createConversationFilesStore({
+      folderOf: (key) => join(root, key),
+      conversationsRoot: () => root,
+      stateFile,
+    });
+  return { root, stateFile, open, folder: join(root, KEY) };
+}
+
+async function layOut(store: ConversationFilesAdapter, requestedDir?: string, at = 1_000) {
+  await store.sync(
+    KEY,
+    [{ relPath: "Docs/Report.txt", contentKey: "report", readContent: () => REPORT }],
+    `${CONVERSATION_INDEX_HEADER}\n- Docs/Report.txt\n`,
+    requestedDir,
+    at,
+  );
+}
+
+describe("the person's files in a conversation's folder (#4392)", () => {
+  for (const indexKept of [true, false]) {
+    it(`a layout over a restored library keeps the file the person added to it${indexKept ? "" : ", its index gone"}`, async () => {
+      const { stateFile, open, folder } = await place();
+      await layOut(open());
+      // Restored into a new data folder: no record, only the manifest names the library.
+      await rm(stateFile);
+      const library = join(folder, CONVERSATION_LIBRARY_DIR);
+      if (!indexKept) await rm(join(library, CONVERSATION_INDEX_FILE));
+      await writeFile(join(library, "my-notes.txt"), THEIRS, "utf8");
+
+      const store = open();
+      const target = await store.resolveTarget?.(KEY);
+      expect(target?.libraryDir).toBe(CONVERSATION_LIBRARY_FALLBACK_DIR);
+      await layOut(store, target?.libraryDir, 2_000);
+
+      expect(await readFile(join(library, "my-notes.txt"), "utf8")).toBe(THEIRS);
+      const laidOut = join(folder, CONVERSATION_LIBRARY_FALLBACK_DIR, "Docs/Report.txt");
+      expect(await readFile(laidOut, "utf8")).toBe(REPORT);
+      // A copy whose library's index still shows it is ours goes; without the index it can't.
+      expect(existsSync(join(library, "Docs/Report.txt"))).toBe(!indexKept);
+    });
+  }
+
+  it("a Clear of a restored library leaves a link named like a copy, and a folder that became a link", async () => {
+    const { root, stateFile, open, folder } = await place();
+    const store = open();
+    await store.sync(
+      KEY,
+      [
+        { relPath: "Docs/Report.txt", contentKey: "report", readContent: () => REPORT },
+        { relPath: "Notes/Plan.txt", contentKey: "plan", readContent: () => REPORT },
+      ],
+      `${CONVERSATION_INDEX_HEADER}\n- Docs/Report.txt\n- Notes/Plan.txt\n`,
+    );
+    await rm(stateFile);
+    const library = join(folder, CONVERSATION_LIBRARY_DIR);
+    const outside = join(root, "..", "outside");
+    await mkdir(join(outside, "Notes"), { recursive: true });
+    await writeFile(join(outside, "Report.txt"), REPORT, "utf8");
+    await writeFile(join(outside, "Notes", "Plan.txt"), REPORT, "utf8");
+    await rm(join(library, "Docs/Report.txt"));
+    await symlink(join(outside, "Report.txt"), join(library, "Docs/Report.txt"));
+    await rm(join(library, "Notes"), { recursive: true });
+    await symlink(join(outside, "Notes"), join(library, "Notes"));
+    await writeFile(join(library, "my-notes.txt"), THEIRS, "utf8");
+
+    await open().clear(KEY);
+    expect(await readFile(join(outside, "Report.txt"), "utf8")).toBe(REPORT);
+    expect(await readFile(join(outside, "Notes", "Plan.txt"), "utf8")).toBe(REPORT);
+    expect(await readFile(join(library, "Docs/Report.txt"), "utf8")).toBe(REPORT);
+    expect(await readFile(join(library, "my-notes.txt"), "utf8")).toBe(THEIRS);
+  });
+
+  it("a Clear of a restored library takes our copies and leaves the person's own folders as they are", async () => {
+    const { stateFile, open, folder } = await place();
+    await layOut(open());
+    await rm(stateFile);
+    const library = join(folder, CONVERSATION_LIBRARY_DIR);
+    await mkdir(join(library, "Empty"));
+    await mkdir(join(library, "Mine"));
+    const namedLikeOurs = join(library, "Mine", ".plan.txt.1.2.incarnamind-part");
+    await writeFile(namedLikeOurs, THEIRS, "utf8");
+
+    await open().clear(KEY);
+    expect(existsSync(join(library, "Docs"))).toBe(false);
+    expect(existsSync(join(library, CONVERSATION_INDEX_FILE))).toBe(false);
+    expect(existsSync(join(library, "Empty"))).toBe(true);
+    expect(await readFile(namedLikeOurs, "utf8")).toBe(THEIRS);
+  });
+
+  it("an eviction a quit stops after its record was deleted keeps the record, so the copies go later", async () => {
+    const { stateFile, open, folder } = await place();
+    await layOut(open());
+    // The last try the record allows, and nothing but the record shows the copies are ours.
+    const saved = JSON.parse(await readFile(stateFile, "utf8")) as {
+      conversations: Record<string, Record<string, unknown>>;
+    };
+    const entry = saved.conversations[KEY];
+    if (!entry) throw new Error("No record was written");
+    entry.unsafeSkipCount = MAX_UNSAFE_RECORD_SKIPS - 1;
+    await writeFile(stateFile, JSON.stringify(saved), "utf8");
+    const library = join(folder, CONVERSATION_LIBRARY_DIR);
+    await rm(join(library, CONVERSATION_INDEX_FILE));
+
+    const recordGone = () => !readFileSync(stateFile, "utf8").includes(`"${KEY}"`);
+    await open().evict?.({ nowMs: 10_000_000, idleMs: 1, isProtected: recordGone });
+    expect(existsSync(join(library, "Docs/Report.txt"))).toBe(true);
+
+    await open().evict?.({ nowMs: 10_000_000, idleMs: 1 });
+    expect(existsSync(library)).toBe(false);
+  });
+
+  it("the record a quit writes for a conversation with none never takes the person's file", async () => {
+    const { stateFile, open, folder } = await place();
+    await layOut(open());
+    await rm(stateFile);
+    const library = join(folder, CONVERSATION_LIBRARY_DIR);
+    await writeFile(join(library, "my-notes.txt"), THEIRS, "utf8");
+
+    // Known to the store, its layout still running when the quit's limit ends.
+    const store = open();
+    await store.resolveTarget?.(KEY);
+    const closing = createFilesClosing(store);
+    void closing.flows.track(new Promise(() => undefined), KEY);
+    closing.closingFiles();
+    await closing.markUnfinished();
+
+    await open().evict?.({ nowMs: 10_000_000, idleMs: 1 });
+    expect(await readFile(join(library, "my-notes.txt"), "utf8")).toBe(THEIRS);
+    expect(existsSync(join(library, "Docs/Report.txt"))).toBe(false);
+  });
+});
