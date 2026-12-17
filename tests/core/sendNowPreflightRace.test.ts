@@ -6,8 +6,8 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import type { OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
 import { DATABASE_FILE } from "../../src/core";
+import type { OwnAiRunner, OwnAiStatus } from "../../src/core/adapters";
 import { stopPairingWork } from "../../src/core/agents/heldEdit";
 import {
   ALL_SHARED_ID,
@@ -765,6 +765,67 @@ describe("Note conversation preflight concurrency (#4113)", () => {
       db.run("DROP TRIGGER refuse_unsent");
     } finally {
       db.close();
+      await env.shutdown();
+    }
+  });
+
+  // protects=a Discard from a second window on a request the first window just sent with Send now is taken until the AI takes the request, and then refused, so the request is sent once or never and never lost (#4113); fails_when=a discarded request still reaches the AI, a taken one is discarded, or either is sent twice
+  it("takes a second window's Discard of a request sent with Send now until its AI takes it, then refuses it", async () => {
+    const runGates = [gate(), gate()];
+    const took = gate();
+    const afterTake = gate();
+    const offered: string[][] = [];
+    const env = await setup({
+      status: async () => ({ kind: "ready" }),
+      run: async (request) => {
+        const runGate = runGates[offered.length];
+        offered.push([]);
+        runGate?.reached();
+        await runGate?.shut;
+        const sent = meanwhileOf(request);
+        offered[offered.length - 1] = sent.map((each) => each.id);
+        const [next] = sent;
+        if (next) {
+          request.progress?.({ kind: "taken", id: next.id });
+          took.reached();
+          await afterTake.shut;
+        }
+        return { kind: "finished", reply: `Reply: ${askedIn(request)}` };
+      },
+    });
+    try {
+      const first = env.core.askInNote({ mindId: env.mindId, words: "first request" });
+      await runGates[0]?.at;
+      const discarded = await env.core.askInNote({ mindId: env.mindId, words: "second thought" });
+      const convId = convOf(discarded);
+      await env.core.sendNowInNote(convId, idOf(discarded));
+      expect(await env.core.discardInNote(convId, idOf(discarded))).toBe(true);
+      runGates[0]?.open();
+      await first;
+      await expect
+        .poll(async () => (await env.core.noteConversation(convId)).map(recordOf))
+        .toEqual([["first request", "Reply: first request", "landed"]]);
+      expect(offered[0]).toEqual([]);
+
+      const later = env.core.askInNote({ mindId: env.mindId, words: "third request" });
+      await runGates[1]?.at;
+      const kept = await env.core.askInNote({ mindId: env.mindId, words: "late thought" });
+      await env.core.sendNowInNote(convOf(kept), idOf(kept));
+      runGates[1]?.open();
+      await took.at;
+      expect(await env.core.discardInNote(convOf(kept), idOf(kept))).toBe(false);
+      afterTake.open();
+      await later;
+      await expect
+        .poll(async () => (await env.core.noteConversation(convOf(kept))).map(recordOf).slice(-2))
+        .toEqual([
+          ["third request", "", "landed"],
+          ["late thought", "Reply: third request", "landed"],
+        ]);
+      expect(offered).toEqual([[], [idOf(kept)]]);
+      expect(env.runs.map(askedIn)).toEqual(["first request", "third request"]);
+      expect(env.maxConcurrent()).toBe(1);
+    } finally {
       await env.shutdown();
     }
   });
