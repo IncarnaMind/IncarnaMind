@@ -92,10 +92,11 @@ export interface WallGate {
   readonly hasWall: boolean;
   readonly seesAllDocuments: boolean;
   /**
-   * A reason judged from an unknown set of Documents is withheld: the reader doesn't see every
-   * Document, or is limited to some, so one deleted since may have been out of its reach (#4080).
+   * Whether a reason judged at `checkedAt` from an unknown set of Documents is withheld: the reader
+   * doesn't see every Document, or is limited to some and one was deleted since, which may have
+   * been out of its reach (#4080).
    */
-  readonly hidesUnknownReads: boolean;
+  hidesUnknownReads(checkedAt: string | undefined): boolean;
   keptInside(id: string): string | null;
   checkId(id: string, contentHash?: string): WallCheckOutcome;
   checkCitation(citation: Partial<CitationAttributes>): WallCheckOutcome & { hasIdentity: boolean };
@@ -106,6 +107,8 @@ export interface WallGateSources {
   reach?: ReadonlySet<string> | null;
   keptInside?: ((documentId: string) => string | null) | null;
   hasWall?: boolean;
+  /** When a Document was last deleted; null for never. Not given: one may have been at any time. */
+  lastDeletedAt?: string | null;
 }
 
 export function createWallGate(sources: WallGateSources): WallGate {
@@ -186,7 +189,12 @@ export function createWallGate(sources: WallGateSources): WallGate {
     };
   };
 
-  const hidesUnknownReads = !seesAllDocuments || sources.reach != null;
+  const deleted = sources.lastDeletedAt;
+  const hidesUnknownReads = (checkedAt: string | undefined) =>
+    !seesAllDocuments ||
+    (sources.reach != null &&
+      deleted !== null &&
+      (deleted === undefined || checkedAt === undefined || deleted >= checkedAt));
   return { hasWall, seesAllDocuments, hidesUnknownReads, keptInside, checkId, checkCitation };
 }
 
@@ -384,10 +392,9 @@ export function evaluateSentenceMarkWall(
     reportedOutside && !fixedNoReading ? checkReadOf(doc, check.request) : null;
   const outsideReadRefs: ExtraReadRef[] =
     reportedReadIds !== null ? reportedReadIds.map((id) => ({ id })) : [];
-  const outsideUnproven =
-    reportedOutside && !fixedNoReading && reportedReadIds === null && gate.hidesUnknownReads;
-  const fromAnswerUnproven =
-    gate.hidesUnknownReads && check.fromAnswer !== undefined && !check.readBeyondEvidence;
+  const hidden = gate.hidesUnknownReads(check.checkedAt);
+  const outsideUnproven = reportedOutside && !fixedNoReading && reportedReadIds === null && hidden;
+  const fromAnswerUnproven = hidden && check.fromAnswer !== undefined && !check.readBeyondEvidence;
   const unproven = outsideUnproven || fromAnswerUnproven;
   const checkLevelExtraRefs: ExtraReadRef[] = [...checkLevelReadRefs(check), ...outsideReadRefs];
   const markExtraRefs: ExtraReadRef[] = [
@@ -468,45 +475,6 @@ export function gateOutsideScopeDetail(
       : detail;
   }
   return gate.hasWall ? null : detail;
-}
-
-/**
- * Every non-Library Document id read when `check` was produced, and whether the mark's own read
- * set is unknown (an older outside-AI mark without recorded reads or an older `fromAnswer` mark
- * without `readBeyondEvidence`), for second-order session tracking (#4050).
- */
-export function markReadSet(
-  doc: Y.Doc | null | undefined,
-  check: ClaimCheckAttributes,
-  documents: readonly SourceDocument[],
-  fixedNoReading = false,
-): { documentIds: string[]; unknown: boolean } {
-  const reportedOutside = isReportedOutside(check);
-  const outsideIds = reportedOutside && !fixedNoReading ? checkReadOf(doc, check.request) : null;
-  const outsideUnknown = reportedOutside && !fixedNoReading && outsideIds === null;
-  const fromAnswerUnknown = check.fromAnswer !== undefined && !check.readBeyondEvidence;
-  const ids = new Set<string>();
-  let unresolved = false;
-  const recordId = (rawId: string | null | undefined, contentHash?: string | null) => {
-    const id = typeof rawId === "string" ? rawId : "";
-    const hash = typeof contentHash === "string" && contentHash !== "" ? contentHash : undefined;
-    if (isLibraryDocumentId(id) || (id === "" && !hash)) return;
-    const live = liveDocumentOf(
-      { documentId: id, ...(hash ? { contentHash: hash } : {}) },
-      documents,
-    );
-    // Named by its bytes alone, and no Document has them: which one it was is not known (#4080).
-    if (live || id !== "") ids.add(live?.id ?? id);
-    else unresolved = true;
-  };
-  if (check.evidence) recordId(check.evidence.documentId, check.evidence.contentHash);
-  for (const ref of checkLevelReadRefs(check)) recordId(ref.id, ref.contentHash);
-  for (const part of check.parts ?? []) {
-    for (const cite of part.evidence ?? []) recordId(cite.documentId, cite.contentHash);
-    for (const ref of extraReadRefs(part)) recordId(ref.id, ref.contentHash);
-  }
-  for (const id of outsideIds ?? []) recordId(id);
-  return { documentIds: [...ids], unknown: outsideUnknown || fromAnswerUnknown || unresolved };
 }
 
 /** Shared wording for a walled source Document when the reader has no `reach` restriction (#4050). */

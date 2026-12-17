@@ -279,12 +279,8 @@ import { createCanvases } from "./canvases";
 import { formatScheduleModel } from "./chatModelNames";
 import { createCheckpoints } from "./checkpoints";
 import { createCheckRecord } from "./checkRecord";
-import {
-  createWallGate,
-  markReadSet,
-  NO_READING_REASONS,
-  withheldDocumentLabel,
-} from "./checkRecord/wallGate";
+import { markReadSet } from "./checkRecord/markReadSet";
+import { createWallGate, NO_READING_REASONS, withheldDocumentLabel } from "./checkRecord/wallGate";
 import { createCitationStyles } from "./citationStyles";
 import { type CitedPages, type CitedPlace, createCitedPages } from "./citedPages";
 import { COMPARISON_TASK, createComparisons } from "./comparisons";
@@ -3927,7 +3923,10 @@ export function createCore(adapters: CoreAdapters): Core {
   const exportDependencies = exportDependenciesOf(checkTargets.exportNotes(storedNotes));
   const mindExports = createExports(exportDependencies);
   const comparisonExport = createComparisonExport(exportDependencies);
+  const lastDocumentDeletedAt = () =>
+    db.get<{ at: string | null }>("SELECT max(deleted_at) AS at FROM documents")?.at ?? null;
   const checkRecord = createCheckRecord({
+    lastDeletedAt: lastDocumentDeletedAt,
     mind: (mindId) =>
       (typeof mindId === "string" && checkTargets.mind(mindId)) || minds.get(mindId),
     read: (mindId, look) => checkTargets.peek(mindId, look),
@@ -8304,6 +8303,7 @@ export function createCore(adapters: CoreAdapters): Core {
     mayRecheckIn,
     walledFolderName,
     hasWallOutside,
+    lastDeletedAt: lastDocumentDeletedAt,
     peekMind: checkTargets.peek,
   });
   const resolveAskScope = createResolveAskScope({
