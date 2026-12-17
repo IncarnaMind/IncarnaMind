@@ -24,6 +24,7 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
+  slideSelect,
 } from "./app";
 import { connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
@@ -118,7 +119,9 @@ test("a waiting change's card stays clear of its words and the Note's input", as
     const agent = new Client({ name: "change-bar-place", version: "1.0.0" });
     await agent.connect(new StdioClientTransport({ ...launch, stderr: "pipe" }));
     try {
+      // With words selected in the Note in front, a change outside them waits for the User.
       const propose = async (paragraph: string, text: string) => {
+        await slideSelect(window, editor.locator("p", { hasText: "Paragraph 1." }), "Paragraph 1");
         const read = (
           await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } })
         ).structuredContent as { version: string };
