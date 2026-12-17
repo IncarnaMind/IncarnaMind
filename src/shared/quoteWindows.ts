@@ -19,6 +19,7 @@ import {
   type MatchOptions,
   needleOf,
   type TextRange,
+  UNITS_A_READING,
   withoutLigatures,
 } from "./quoteMatch";
 import {
@@ -38,6 +39,12 @@ export { QUOTE_WINDOW, WINDOW_READS_PAST } from "./quoteWindowScan";
 
 /** A text no longer than this is searched whole, as `findQuote` searches it. */
 export const WHOLE_TEXT = 2 * QUOTE_WINDOW;
+
+/**
+ * Whether `quoteInText` searches a text whole, as `findQuote` does: when `textUnits` keeps its
+ * reading for the next quote. Its windows, with the text each reads on either side, would not fit.
+ */
+export const searchedWhole = (text: string) => text.length + UNITS_A_READING <= KEPT_UNITS;
 
 /**
  * `findQuote(text, quote, options)`, a window at a time: the generator yields between windows and
@@ -83,9 +90,9 @@ export function* findQuoteInWindows(
 }
 
 /**
- * `findQuote(text, quote, options)` a window at a time for a long text, never all of it at once
- * (#4595); first `near`, for a caller to whom any place of the quote is as good as its first.
- * Null for no quote, or a blank text.
+ * `findQuote(text, quote, options)`, a window at a time for a text too long to be `searchedWhole`,
+ * never all of it at once (#4595); first `near`, for a caller to whom any place of the quote is as
+ * good as its first. Null for no quote, or a blank text.
  */
 export function quoteInText(
   text: string,
@@ -93,8 +100,8 @@ export function quoteInText(
   { near, ...options }: MatchOptions & { near?: TextRange },
 ): TextRange[] | null {
   if (!quote || text.trim() === "") return null;
-  const found =
-    near && text.length > WHOLE_TEXT && runSteps(findQuoteInWindows(text, quote, options, near));
+  if (searchedWhole(text)) return findQuote(text, quote, options);
+  const found = near && runSteps(findQuoteInWindows(text, quote, options, near));
   return found || runSteps(findQuoteInWindows(text, quote, options));
 }
 
