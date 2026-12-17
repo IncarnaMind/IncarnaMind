@@ -12,6 +12,7 @@ import {
   dismissChatSetup,
   documentIdOf,
   launchApp,
+  markShownFor,
   motionSettled,
   newMind,
   pointAndClick,
@@ -457,6 +458,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await pointAndClick(window, press);
     await expect(mark).toHaveAttribute("data-check", "supported");
     await window.keyboard.press("Escape");
+    await markShownFor(window, mark);
     await pointAndClick(window, mark);
     await expect(card.getByTestId("claim-page-checked")).toHaveText(words.checked);
     await expect(card.getByTestId("claim-matches-page")).toHaveCount(0);
