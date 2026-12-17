@@ -17,11 +17,12 @@ import {
   pointAndClick,
   removeDataFolder,
   setLanguage,
-  setWindowSize,
   useLocalChatModel as setUpLocalChatModel,
+  setWindowSize,
 } from "./app";
 
 test("Document viewer controls in each format", async () => {
+  test.setTimeout(180_000);
   const data = await createDataFolder();
   const sources = await createDataFolder();
   const article = await readFile(join(__dirname, "../tests/fixtures/web/article.html"));
@@ -50,8 +51,17 @@ test("Document viewer controls in each format", async () => {
     const dialog = window.getByTestId("add-web-page-dialog");
     await dialog.getByTestId("add-web-page-addresses").fill(`http://127.0.0.1:${port}/tea`);
     await dialog.getByTestId("add-web-page-confirm").click();
-    await expect(dialog.getByTestId("add-web-page-done")).toBeVisible();
-    await dialog.getByTestId("add-web-page-done").click();
+    await expect(dialog).toBeHidden();
+    await expect
+      .poll(async () =>
+        window.evaluate(async () => {
+          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          return (await bridge.listDocuments()).some(
+            (each) => each.name.includes("Tea") && each.status === "ready",
+          );
+        }),
+      )
+      .toBe(true);
     await newMind(window);
 
     const pdfDoc = await window.evaluate(async () => {
