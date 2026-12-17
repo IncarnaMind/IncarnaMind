@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { CITATION_NODE, DATABASE_FILE } from "../../src/core";
 import { isEditDistanceOne } from "../../src/core/agents/citations";
+import { createGivenHandles, givenNear } from "../../src/core/agents/handleRepair";
 import {
   findInlineQuoteTags,
   parseSentenceHandle,
@@ -765,20 +766,13 @@ describe("short Citation handles (#4065)", () => {
         }),
       );
       expect(created.found).toBe(1);
-      expect(created.citations).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            cite: wrongCheckTag,
-            check: "unknown",
-            text: translate("en", "agents.propose.citationUnknownHandle"),
-          }),
-          expect.objectContaining({
-            cite: truncatedTag,
-            check: "unknown",
-            text: translate("en", "agents.propose.citationMalformed"),
-          }),
-        ]),
-      );
+      // Two edits from the handle given for that sentence: not read, but named (#4131).
+      for (const slip of [wrongCheckTag, truncatedTag]) {
+        const report = created.citations.find((each) => each.cite === slip);
+        expect(report?.check, slip).toBe("unknown");
+        expect(report?.text, slip).toContain("Closest given:");
+        expect(report?.text, slip).toContain(goodTag);
+      }
       const inspected = await inspectCitations(core, created.mindId);
       const visible = withoutInertBrackets(inspected.text);
       expect(inspected.citations).toHaveLength(1);
@@ -1836,7 +1830,10 @@ describe("short Citation handles (#4065)", () => {
         for (const tag of [secretTag1, secretS2Valid, secretTypo]) {
           const hit = checkedRevoked.citations.find((c) => c.cite === tag);
           expect(hit?.check, tag).toBe("unknown");
-          expect(hit?.text, tag).toBe(generic);
+          // A typo may sit two edits from Brief's handle, which is still in reach, and name it (#4131).
+          if (tag !== secretTypo || hit?.text === generic) expect(hit?.text, tag).toBe(generic);
+          else expect(hit?.text, tag).toContain(`Closest given: ${briefTag1}`);
+          expect(hit?.text, tag).not.toContain(secretTag1);
           expect(hit?.text, tag).not.toContain("Secret");
           expect(hit?.text, tag).not.toContain("Private one-sentence");
         }
@@ -1948,6 +1945,8 @@ describe("short Citation handles (#4065)", () => {
       // Read the 1-sentence live Transcript.
       const read1 = await access.readPassages({ documentId: docId, cited: true });
       const textRead = read1.passages.map((p) => p.text).join("\n");
+      // As the Tool server does with every result it sends (#4131).
+      access.shown?.(textRead);
       const match1 = textRead.match(/(\[:1\.1([a-z]{2})\]) Opening line\./);
       const tag1 = match1?.[1] ?? "";
       const check1 = match1?.[2] ?? "";
@@ -2125,10 +2124,14 @@ describe("short Citation handles (#4065)", () => {
       expect(
         registry.resolveShort(pairingId, pNum, sNum, naiveBad, () => ({ text, contentHash })),
       ).toEqual({ status: "unknown" });
-      const naiveNear = registry
-        .nearShortSentenceRefs(pairingId, `${pNum}.${sNum}${naiveBad}`)
-        .filter((r) => r.index >= 1 && r.index <= spans.length)
-        .map((r) => shortSentenceTag(r.passageNumber, r.index, r.check));
+      const given = createGivenHandles();
+      given.add(entry);
+      given.show(issuedInners.map((inner) => `[:${inner}]`).join(" "));
+      const oneEditFrom = (typed: string) =>
+        givenNear(typed, given, 1)
+          .filter((near) => near.distance === 1)
+          .map((near) => near.cite);
+      const naiveNear = oneEditFrom(shortSentenceTag(pNum, sNum, naiveBad));
       if (naiveNear.length > 0) {
         siblingNearHits.push({
           goodCheck,
@@ -2148,11 +2151,7 @@ describe("short Citation handles (#4065)", () => {
       expect(
         registry.resolveShort(pairingId, pNum, sNum, farBad, () => ({ text, contentHash })),
       ).toEqual({ status: "unknown" });
-      expect(
-        registry
-          .nearShortSentenceRefs(pairingId, `${pNum}.${sNum}${farBad}`)
-          .filter((r) => r.index >= 1 && r.index <= spans.length),
-      ).toEqual([]);
+      expect(oneEditFrom(shortSentenceTag(pNum, sNum, farBad))).toEqual([]);
     }
 
     expect(seenGoodChecks.size).toBe(SHORT_CITE_BIGRAMS.length);

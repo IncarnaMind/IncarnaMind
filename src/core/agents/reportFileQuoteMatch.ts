@@ -1,11 +1,7 @@
 import { joinUnits, numbersIn } from "../../shared/locations";
 import { cleanQuote } from "../../shared/quotedSpans";
-import {
-  findQuote,
-  lostLigatures,
-  type MatchOptions,
-  type TextRange,
-} from "../../shared/quoteMatch";
+import { lostLigatures, type MatchOptions, type TextRange } from "../../shared/quoteMatch";
+import { findQuoteInWindows, runSteps } from "../../shared/quoteWindows";
 import { sameRun } from "../../shared/units";
 import { MAX_CITED_PAGES } from "../api";
 import type { PageText } from "../documents/passages";
@@ -87,47 +83,65 @@ export function loadDocumentText(
   const cacheKey = `${documentId}\n${contentHash}`;
   const cached = deps.docCache?.get(cacheKey);
   if (cached) return cached;
-  const units = deps.pageTexts(documentId, contentHash, null, null);
-  let entry: CachedDocumentText;
-  if (units.length > 0) {
-    const joined = joinUnits(units);
-    entry = {
-      units,
-      joinedText: joined.text,
-      starts: joined.starts,
-      matchOptions: {
-        lostLigatures: lostLigatures(joined.text),
-        numbers: numbersIn(units),
-      },
-    };
-  } else {
-    const passages = deps.passagesOf(documentId);
-    let joinedText = "";
-    const passageStarts: number[] = [];
-    for (const passage of passages) {
-      if (joinedText.length > 0) joinedText += "\n\n";
-      passageStarts.push(joinedText.length);
-      joinedText += passage.text;
-    }
-    entry = {
-      units: [],
-      joinedText,
-      starts: passageStarts,
-      matchOptions: { lostLigatures: lostLigatures(joinedText), numbers: false },
-      passages,
-      passageStarts,
-    };
-  }
+  const text = joinedTextOf(deps.pageTexts(documentId, contentHash, null, null), () =>
+    deps.passagesOf(documentId),
+  );
+  const entry = judged(text, lostLigatures(text.joinedText));
   deps.docCache?.set(cacheKey, entry);
   return entry;
 }
+
+/** A Document's text as quotes are looked for in it, before whether it lost its f-ligatures is known. */
+export type JoinedText = Omit<CachedDocumentText, "matchOptions"> & {
+  readonly numbers: MatchOptions["numbers"];
+};
+
+/** Its Units' text joined, or, with no Units, its Passages' (#4392). */
+export function joinedTextOf(
+  units: readonly PageText[],
+  passagesOf: () => readonly ReportFilePassage[],
+): JoinedText {
+  if (units.length > 0) {
+    const joined = joinUnits(units);
+    return { units, joinedText: joined.text, starts: joined.starts, numbers: numbersIn(units) };
+  }
+  const passages = passagesOf();
+  let joinedText = "";
+  const passageStarts: number[] = [];
+  for (const passage of passages) {
+    if (joinedText.length > 0) joinedText += "\n\n";
+    passageStarts.push(joinedText.length);
+    joinedText += passage.text;
+  }
+  return { units: [], joinedText, starts: passageStarts, numbers: false, passages, passageStarts };
+}
+
+export const judged = (
+  { numbers, ...text }: JoinedText,
+  lostLigatures: boolean,
+): CachedDocumentText => ({ ...text, matchOptions: { lostLigatures, numbers } });
 
 export function findQuoteOnce(
   text: string,
   rawQuote: string,
   options: Pick<MatchOptions, "lostLigatures" | "numbers">,
   rejectedStarts: readonly number[],
-): { quote: string; ranges: TextRange[] } | null {
+): QuoteFound | null {
+  return runSteps(findQuoteOnceInWindows(text, rawQuote, options, rejectedStarts));
+}
+
+export interface QuoteFound {
+  quote: string;
+  ranges: TextRange[];
+}
+
+/** `findQuoteOnce` a window of the text at a time, yielding between windows (#4392). */
+export function* findQuoteOnceInWindows(
+  text: string,
+  rawQuote: string,
+  options: Pick<MatchOptions, "lostLigatures" | "numbers">,
+  rejectedStarts: readonly number[],
+): Generator<void, QuoteFound | null, void> {
   const cleaned = cleanQuote(rawQuote);
   if (!cleaned) return null;
   const acceptMatch =
@@ -135,11 +149,11 @@ export function findQuoteOnce(
       ? (ranges: readonly TextRange[]) => !rejectedStarts.includes(ranges[0]?.start ?? -1)
       : undefined;
   const matchOpts: MatchOptions = { ...options, ...(acceptMatch && { acceptMatch }) };
-  const direct = findQuote(text, cleaned, matchOpts);
+  const direct = yield* findQuoteInWindows(text, cleaned, matchOpts);
   if (direct) return { quote: cleaned, ranges: direct };
   const unescaped = fromData(cleaned);
   if (unescaped !== cleaned) {
-    const fallback = findQuote(text, unescaped, matchOpts);
+    const fallback = yield* findQuoteInWindows(text, unescaped, matchOpts);
     if (fallback) return { quote: unescaped, ranges: fallback };
   }
   return null;

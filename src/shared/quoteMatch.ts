@@ -141,7 +141,7 @@ const SOFT_HYPHEN_AT_LINE_END =
   /\u00ad(?=[^\S\n\r\v\f\u0085\u2028\u2029]*[\n\r\v\f\u0085\u2028\u2029])/gu;
 
 /** An ellipsis in a normalised quote (NFKC has turned "…" into "..."), with the space around it. */
-const ELLIPSIS = / ?\.{3,} ?/;
+export const ELLIPSIS = / ?\.{3,} ?/;
 
 const DIGIT = /^[0-9]$/;
 const LETTER_OR_DIGIT = /[\p{L}\p{N}]/gu;
@@ -190,35 +190,13 @@ export interface MatchOptions {
   lostLigatures?: boolean;
 }
 
-/** At least this many "f"s before a letter, for a text's lost ligatures to show. */
-const MIN_F_BEFORE_LETTER = 200;
-
-/**
- * Below this share of them followed by "f", "i" or "l", a text lost its
- * f-ligatures. In the evaluation's Documents that keep them, with enough
- * "f"s to tell, it is 24 to 39%; JP Morgan's ESG report, whose text lost
- * them, has 1.3% (#67).
- */
-const MAX_LIGATURE_SHARE = 0.05;
-
-/**
- * Whether a Document's text shows that it lost its f-ligatures: it has many
- * "f"s before a letter, and hardly any are followed by "f", "i" or "l", as
- * in English text a fifth or more are. Read the whole Document's text: a
- * page alone can have too few, or a table of names with none.
- */
-export function lostLigatures(text: string): boolean {
-  const before = text.match(/f(?=[a-z])/g)?.length ?? 0;
-  if (before < MIN_F_BEFORE_LETTER) return false;
-  const ligatures = text.match(/f(?=[fil])/g)?.length ?? 0;
-  return ligatures / before < MAX_LIGATURE_SHARE;
-}
+export { lostLigatures } from "./lostLigatures";
 
 /** An f-ligature's letters, in a normalised, lower-case needle. */
 const LIGATURE_LETTERS = /f(?:f[il]?|[il])/g;
 
 /** A needle with each f-ligature's letters read as one "f", until none is left ("fifty" reads "fty"). */
-function withoutLigatures(needle: string): string {
+export function withoutLigatures(needle: string): string {
   let folded = needle;
   for (let before = ""; before !== folded; ) {
     before = folded;
@@ -235,7 +213,7 @@ export type Units = readonly Readonly<NormalisedUnit>[];
  * letters after each ligature's "f" marked `removed`, so offsets still point
  * into the text.
  */
-function unitsWithoutLigatures(read: Units): NormalisedUnit[] {
+export function unitsWithoutLigatures(read: Units): NormalisedUnit[] {
   const units = read.map((unit) => ({ ...unit }));
   for (let changed = true; changed; ) {
     changed = false;
@@ -280,7 +258,7 @@ function normaliseNumbers(units: NormalisedUnit[], text: string, spaces: GroupSp
  * with the caret of each "[^N]" marked `removed`, and with `numbers`, number
  * formatting too.
  */
-function matchUnits(text: string, numbers?: GroupSpaces): NormalisedUnit[] {
+export function matchUnits(text: string, numbers?: GroupSpaces): NormalisedUnit[] {
   // Same length, so the offsets of the units still point into `text`.
   const original = text.replace(SOFT_HYPHEN_AT_LINE_END, "-");
   const { units } = normaliseWithOffsets(cellBreaksAsSpaces(original));
@@ -356,30 +334,36 @@ export const needleOf = (quote: string, numbers?: GroupSpaces) =>
     .join("");
 
 /** Accepts or refuses a match of `needle` at units `first` to `last`. */
-type Accept = (needle: string, first: number, last: number) => boolean;
+export type Accept = (needle: string, first: number, last: number) => boolean;
+/** Told each unit index a match reads: -1 before the first unit, `units.length` past the last. */
+export type Inspect = (index: number) => void;
 
 /**
  * Numbers are matched whole: a match that starts with a digit mustn't follow
  * a digit, a decimal point or a minus sign, and one that ends with a digit
  * mustn't be followed by a digit or decimals.
  */
-function wholeNumbers(units: Units): Accept {
+export function wholeNumbers(units: Units, inspect?: Inspect): Accept {
   const liveBefore = (at: number, steps: number) => {
     let found = 0;
     for (let index = at - 1; index >= 0; index--) {
+      inspect?.(index);
       const unit = units[index] as Readonly<NormalisedUnit>;
       if (unit.removed) continue;
       if (++found === steps) return unit;
     }
+    inspect?.(-1);
     return undefined;
   };
   const liveAfter = (at: number, steps: number) => {
     let found = 0;
     for (let index = at + 1; index < units.length; index++) {
+      inspect?.(index);
       const unit = units[index] as Readonly<NormalisedUnit>;
       if (unit.removed) continue;
       if (++found === steps) return unit;
     }
+    inspect?.(units.length);
     return undefined;
   };
   const digit = (unit: Readonly<NormalisedUnit> | undefined) =>
@@ -407,14 +391,18 @@ function wholeNumbers(units: Units): Accept {
  * quote is a digit where the drawn page keeps it one, as a Word page draws a
  * superscript ("1,240.50¹" in "1,240.501"), so its highlight is found (#2474).
  */
-const matches = (unit: string, wanted: string): boolean =>
+export const matches = (unit: string, wanted: string): boolean =>
   unit === wanted || (wanted === FOOTNOTE_MARK_CHAR && DIGIT.test(unit));
 
-/** The index of the last unit of a match of `needle` starting at `first`, or -1. */
-export function matchAt(units: Units, needle: string, first: number): number {
+/**
+ * The index of the last unit of a match of `needle` starting at `first`, or -1. `inspect` is told
+ * each unit index read, and `units.length` when the units end first.
+ */
+export function matchAt(units: Units, needle: string, first: number, inspect?: Inspect): number {
   let at = first;
   let last = -1;
   for (let index = 0; index < needle.length; ) {
+    inspect?.(at);
     const unit = units[at];
     if (!unit) return -1;
     at++;
@@ -448,7 +436,7 @@ function findFrom(
 const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
 
 /** Whether a part of a quote with an ellipsis is long enough to count. */
-function longEnough(part: string): boolean {
+export function longEnough(part: string): boolean {
   if ((part.match(LETTER_OR_DIGIT)?.length ?? 0) < MIN_PART_CHARACTERS) return false;
   let words = 0;
   for (const segment of wordSegmenter.segment(part)) if (segment.isWordLike) words++;
