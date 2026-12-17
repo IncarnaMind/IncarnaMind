@@ -990,6 +990,12 @@ rl.on("line", (line) => {
         ).toHaveLength(2);
       });
       expect(waits).toEqual([true, true]);
+      await expect(
+        Promise.race([
+          second.then(() => "ended"),
+          new Promise<string>((resolve) => setTimeout(() => resolve("waiting"), 500)),
+        ]),
+      ).resolves.toBe("waiting");
       expect(
         (await readEvents()).filter(
           (event) => event.program === "opencode" && event.method === "session/prompt",
