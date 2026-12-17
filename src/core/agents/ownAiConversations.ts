@@ -3959,7 +3959,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           error: error instanceof Error ? error.name : "unknown",
         });
       }
-      tell(event(current, { state: "working" }));
+      if (!signal.aborted) tell(event(current, { state: "working" }));
     };
     /** What was sent meanwhile and never taken: the run is over, so it didn't reach its AI. */
     const unsent = (): boolean => {

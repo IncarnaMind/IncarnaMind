@@ -53,10 +53,12 @@ async function setup(scripts: Script[]) {
   await core.allowDataFlow("agents", `agent:${pairing.id}`);
   await core.allowDataFlow("hosted-agents", `agent:${pairing.id}`);
   const ends = new Map<string, NoteTurnEvent>();
+  const told: NoteTurnEvent[] = [];
   core.on("agents.noteTurn", (event) => {
+    told.push(event);
     if (event.state !== "working") ends.set(event.turnId, event);
   });
-  return { core, mindId: mind.id, runs, ends };
+  return { core, mindId: mind.id, runs, ends, told, folderId: folder.id };
 }
 
 async function started(core: Core, input: Parameters<Core["askInNote"]>[0]) {
@@ -104,7 +106,7 @@ describe("how a run is stopped (#4144)", () => {
 });
 
 describe("a message sent into a run that is stopped (#4144)", () => {
-  // protects=a message Codex took while a Stop let its turn end is sent once: it isn't handed on to the next run; fails_when=the taken message goes to the program a second time in the next turn
+  // protects=a message Codex took while a Stop let its turn end is sent once, and the window, showing Stopping, isn't told it is working; fails_when=the taken message goes to the program a second time in the next turn, or the window shows the stopped conversation working again
   it("sends a message the program took during Stop once", async () => {
     const delivered = Promise.withResolvers<string>();
     const env = await setup([
@@ -126,7 +128,12 @@ describe("a message sent into a run that is stopped (#4144)", () => {
       await env.core.sendNowInNote(first.conversationId, later.turnId);
       await delivered.promise;
       await env.core.stopInNote(first.conversationId);
+      const atStop = env.told.length;
       await expect.poll(() => env.ends.get(later.turnId)?.state).toBe("stopped");
+      expect(
+        env.told.slice(atStop).filter((each) => each.state === "working"),
+        "told working after Stop",
+      ).toEqual([]);
       await new Promise((resolve) => setTimeout(resolve, 200));
       expect(env.runs).toHaveLength(1);
       const turns = await env.core.noteConversation(first.conversationId);
@@ -134,6 +141,91 @@ describe("a message sent into a run that is stopped (#4144)", () => {
         ["the ferry plan", "stopped"],
         ["And the costs?", "stopped"],
       ]);
+    } finally {
+      env.core.close();
+    }
+  });
+});
+
+const heldKinds = [
+  [
+    "a Fix",
+    {
+      words: "",
+      fixAsk: true,
+      fix: {
+        sentences: [
+          {
+            sentence: "The ferry carried 4,200 passengers in March.",
+            verdict: "contradicted",
+            checkId: "check-ferry",
+            quote: "In March the ferry carried 2,400 passengers.",
+          },
+        ],
+        language: "en",
+      },
+    },
+  ],
+  [
+    "a composed request",
+    {
+      words: "",
+      fixAsk: true,
+      composed: {
+        kind: "web-search",
+        sentence: "The ferry carried 4,200 passengers in March.",
+        language: "en",
+      },
+    },
+  ],
+] as const satisfies readonly (readonly [
+  string,
+  Omit<Parameters<Core["askInNote"]>[0], "mindId" | "conversationId">,
+])[];
+
+describe("a message held when its Note leaves the program's reach (#4144, #822)", () => {
+  // protects=a Fix or composed request held behind a run whose Note leaves the program's reach is kept as Not sent with its own data, so Send sends the same request again once the Note is back in reach; fails_when=the held request is sent anyway, lost, or kept as typed words without its Fix or composed data
+  it.each(heldKinds)("keeps %s as Not sent with its own data", async (_, held) => {
+    const env = await setup([
+      async (request) => {
+        await untilStopped(request);
+        return { kind: "failed", reason: "other" };
+      },
+    ]);
+    try {
+      const first = await started(env.core, { mindId: env.mindId, words: "Sum up the ferry plan" });
+      await expect.poll(() => env.runs.length).toBe(1);
+      const kept = await env.core.askInNote({
+        mindId: env.mindId,
+        conversationId: first.conversationId,
+        ...held,
+      });
+      if (kept.kind !== "sent") throw new Error(kept.kind);
+      const elsewhere = await env.core.createLibraryGroup({ name: "Kept", description: "" });
+      await env.core.moveToFolder({ mindIds: [env.mindId], folderId: elsewhere.id });
+      await expect.poll(() => env.ends.get(first.turnId)?.state).toBe("failed");
+      const turn = async () =>
+        (await env.core.noteConversation(first.conversationId)).find(
+          (each) => each.id === kept.turnId,
+        );
+      await expect.poll(async () => (await turn())?.outcome).toBe("unsent");
+      const stored = await turn();
+      expect(stored?.fix).toEqual("fix" in held ? held.fix : undefined);
+      expect(stored?.composed).toEqual("composed" in held ? held.composed : undefined);
+      expect(env.runs).toHaveLength(1);
+
+      await env.core.moveToFolder({ mindIds: [env.mindId], folderId: env.folderId });
+      const again = await started(env.core, {
+        mindId: env.mindId,
+        conversationId: first.conversationId,
+        words: stored?.request ?? "",
+        fixAsk: true,
+        ...(stored?.fix && { fix: stored.fix }),
+        ...(stored?.composed && { composed: stored.composed }),
+      });
+      await expect.poll(() => env.ends.get(again.turnId)?.state).toBe("landed");
+      expect(env.runs).toHaveLength(2);
+      expect(env.runs[1]?.prompt).toContain("4,200 passengers");
     } finally {
       env.core.close();
     }
