@@ -26,11 +26,9 @@ import {
   CONVERSATION_LIBRARY_DIR,
 } from "../../src/core/agents/conversationFilesFormat";
 import type { Database } from "../../src/core/storage";
-import {
-  createConversationFilesStore,
-  createHostConversationFilesAdapters,
-} from "../../src/main/conversationFiles";
+import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { MAX_UNSAFE_RECORD_SKIPS } from "../../src/main/conversationFilesEvict";
+import { createHostConversationFilesAdapters } from "../../src/main/conversationFilesHost";
 import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
 import { startCore } from "../helpers/core";
 
