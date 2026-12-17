@@ -1420,6 +1420,81 @@ describe("a change made while the request runs (#3885)", () => {
     }
   });
 
+  // protects=an earlier blank Send whose conversation was already adopted never clears a later blank Send's waiting entry when its askInNote resolves (#4392, #4504 follow-up); fails_when=the second putPending(pendingKey, null) in askInNote clears another request's waiting entry without checking ownership
+  test("an adopted blank Send resolving later does not clear a newer stopped blank Send's waiting entry (#4392)", async () => {
+    const originalAsk = bridge.askInNote;
+    const { putNoteAgents, useAskable } = await import("../../src/renderer/src/askYourAiStore");
+    const { stopInNote } = await import("../../src/renderer/src/ownAiInNote");
+    const askable = useAskable.getState();
+    try {
+      putNoteAgents("mind-A", [claude]);
+      putNoteAgents("mind-B", [claude]);
+      const returns: ((value: NoteRequestStart) => void)[] = [];
+      bridge.askInNote = () =>
+        new Promise<NoteRequestStart>((resolve) => {
+          returns.push(resolve);
+        });
+
+      const first = askInNote(
+        "mind-A",
+        { words: "First", quote: "", selection: null },
+        { conversationId: null, pairingId: claude.id },
+      );
+      // First request's conversation is adopted before its askInNote resolves, clearing pendingByPairing[p1].
+      tell(
+        event({
+          mindId: "mind-A",
+          pairingId: claude.id,
+          conversationId: "conv-1",
+          turnId: "t-1",
+          state: "working",
+        }),
+      );
+      expect(useNoteAsks.getState().pendingByPairing[claude.id]).toBeUndefined();
+
+      // Second request (Note B) takes the waiting slot and is stopped before returning.
+      const second = askInNote(
+        "mind-B",
+        { words: "Second", quote: "", selection: null },
+        { conversationId: null, pairingId: claude.id },
+      );
+      await stopInNote("mind-B");
+      expect(useNoteAsks.getState().pendingByPairing[claude.id]?.mindId).toBe("mind-B");
+      expect(useNoteAsks.getState().pendingByPairing[claude.id]?.stopping).toBe(true);
+
+      // Now the first request's askInNote resolves: it must NOT clear Note B's waiting entry.
+      returns[0]?.({
+        kind: "started",
+        pairing: claude,
+        conversationId: "conv-1",
+        turnId: "t-1",
+      });
+      await first;
+      expect(useNoteAsks.getState().pendingByPairing[claude.id]?.mindId).toBe("mind-B");
+      expect(useNoteAsks.getState().pendingByPairing[claude.id]?.stopping).toBe(true);
+
+      tell(
+        event({
+          mindId: "mind-B",
+          pairingId: claude.id,
+          conversationId: "conv-2",
+          turnId: "t-2",
+          state: "working",
+        }),
+      );
+      returns[1]?.({
+        kind: "started",
+        pairing: claude,
+        conversationId: "conv-2",
+        turnId: "t-2",
+      });
+      await second;
+    } finally {
+      bridge.askInNote = originalAsk;
+      useAskable.setState(askable, true);
+    }
+  });
+
   describe("a Stop pressed before the request has its conversation (#4392)", () => {
     const originalAsk = bridge.askInNote;
     const askable = useAskable.getState();

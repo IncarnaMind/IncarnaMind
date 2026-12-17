@@ -20,7 +20,7 @@ export type CheckedItem = Extract<CheckItem, { kind: "file" | "canvas" }>;
 /** How long a burst of changes to a check document waits before it is read again. */
 export const READ_AGAIN_MS = 150;
 
-/** Maximum wait for a check document's final read before showing the last state read (#4374). */
+/** Maximum wait for a check document's final read (#4374). */
 export const FINAL_READ_TIMEOUT_MS = 10_000;
 
 /** Bound on remembered version-to-target mappings kept across unmount/remount. */
@@ -39,7 +39,8 @@ interface Entry {
 const useCheckDocStore = create<{
   docs: Readonly<Record<string, CheckDoc | null>>;
   targets: Readonly<Record<string, string>>;
-}>(() => ({ docs: {}, targets: {} }));
+  unreadable: Readonly<Record<string, boolean>>;
+}>(() => ({ docs: {}, targets: {}, unreadable: {} }));
 
 const entries = new Map<string, Entry>();
 const settledListeners = new Set<(end: OwnAiCheckEnd) => void>();
@@ -89,7 +90,24 @@ function putDoc(key: string, doc: CheckDoc | null): void {
   useCheckDocStore.setState((state) => {
     const docs = { ...state.docs, [key]: doc };
     const targets = doc ? withTargets(state.targets, [[key, doc.targetId]]) : state.targets;
-    return { docs, targets };
+    const unreadable = { ...state.unreadable };
+    delete unreadable[key];
+    return { docs, targets, unreadable };
+  });
+}
+
+function markUnreadable(pending: readonly Entry[]): void {
+  useCheckDocStore.setState((state) => {
+    const unreadable = { ...state.unreadable };
+    for (const entry of pending) {
+      if (entries.get(entry.key) !== entry || !entry.inFlight) continue;
+      delete unreadable[entry.key];
+      unreadable[entry.key] = true;
+    }
+    for (const key of Object.keys(unreadable).slice(0, -MAX_TARGETS)) {
+      if (!entries.has(key)) delete unreadable[key];
+    }
+    return { unreadable };
   });
 }
 
@@ -103,7 +121,7 @@ function putTarget(keys: readonly string[], targetId: string): void {
   });
 }
 
-function readEntry(entry: Entry): Promise<CheckDoc | null> {
+function readEntry(entry: Entry, final = false, isCurrent = () => true): Promise<CheckDoc | null> {
   clearTimeout(entry.timer);
   entry.timer = undefined;
   const seq = ++entry.seq;
@@ -117,8 +135,10 @@ function readEntry(entry: Entry): Promise<CheckDoc | null> {
       return found;
     })
     .catch((error: unknown) => {
-      if (entries.get(entry.key) === entry && entry.seq === seq)
+      if (entries.get(entry.key) === entry && entry.seq === seq) {
+        if (final && isCurrent()) markUnreadable([entry]);
         useAppStore.getState().reportError(error);
+      }
       return null;
     })
     .finally(() => {
@@ -185,6 +205,11 @@ export function useCheckDoc(item: CheckedItem): CheckDoc | null {
   return useCheckDocStore((state) => state.docs[key] ?? null);
 }
 
+export function useCheckDocUnreadable(item: CheckedItem): boolean {
+  const key = checkedItemKey(item);
+  return useCheckDocStore((state) => state.unreadable[key] === true);
+}
+
 /** Known check target id for a mounted item before its first CheckDoc read resolves (#4374). */
 export function useItemTarget(item: CheckedItem): string | null {
   const key = checkedItemKey(item);
@@ -213,12 +238,13 @@ export async function readCheckDocNow(item: CheckedItem, targetId?: string): Pro
   if (targetId) noteItemTarget(item, targetId);
   const reads: Promise<CheckDoc | null>[] = [];
   for (const entry of entries.values()) {
-    if (matchesItem(item, entry.item)) reads.push(readEntry(entry));
+    if (matchesItem(item, entry.item)) reads.push(readEntry(entry, true));
   }
   if (reads.length === 0) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<void>((resolve) => {
     timer = setTimeout(() => {
+      markUnreadable([...entries.values()].filter((entry) => matchesItem(item, entry.item)));
       console.error(
         `Final check document read timed out after ${FINAL_READ_TIMEOUT_MS}ms for ${itemIdOf(item)}${targetId ? ` (${targetId})` : ""}.`,
       );
@@ -248,7 +274,11 @@ function entriesForTarget(targetId: string): Entry[] {
  * Runs `finish` immediately for Notes, or after forcing the final check-doc read for any mounted
  * file/Canvas view targeting `targetId`, so nothing shows "done" on stale mid-run counts (#4374).
  */
-export function afterCheckDocRefresh(targetId: string, finish: () => void): void {
+export function afterCheckDocRefresh(
+  targetId: string,
+  finish: () => void,
+  isCurrent = () => true,
+): void {
   const initial = entriesForTarget(targetId);
   if (initial.length === 0) {
     finish();
@@ -264,13 +294,14 @@ export function afterCheckDocRefresh(targetId: string, finish: () => void): void
   const fileIds = [...new Set(initial.map((entry) => itemIdOf(entry.item)))];
   const timer = setTimeout(() => {
     if (settled) return;
+    if (isCurrent()) markUnreadable(entriesForTarget(targetId));
     console.error(
       `Final check document read timed out after ${FINAL_READ_TIMEOUT_MS}ms for ${fileIds.join(", ")} (${targetId}).`,
     );
     settle();
   }, FINAL_READ_TIMEOUT_MS);
   void (async () => {
-    let reads = initial.map((entry) => readEntry(entry));
+    let reads = initial.map((entry) => readEntry(entry, true, isCurrent));
     while (reads.length > 0 && !settled) {
       await Promise.all(reads);
       if (settled) return;
