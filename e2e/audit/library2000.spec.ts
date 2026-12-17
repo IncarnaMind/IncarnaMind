@@ -483,6 +483,43 @@ test.beforeEach(() => {
   test.setTimeout(40 * 60_000);
 });
 
+/** Fills the Library: 2,000 Documents of mixed kinds and sizes, 300 Notes, six Folders and a Tag. */
+async function fillLibrary(window: Page, root: string) {
+  const fixtures = writeFixtures(root, 2000);
+  const paths = [...(await filesUnder(fixtures.formats)), ...(await filesUnder(fixtures.scale))];
+  for (let index = 0; index < NOTES; index++) {
+    await mindWrittenBefore(window, `Field note ${index + 1}`, [
+      { heading: "Observations" },
+      { note: `Visit ${index + 1}: the estuary was calm, and the tide gauge read ${index}.` },
+    ]);
+  }
+  const started = Date.now();
+  await (await bridge(window)).evaluate((core, files) => core.addDocuments(files), paths);
+  await readAll(window, paths.length - 5, 25 * 60_000);
+  const readingMs = Date.now() - started;
+  const folders = ["Coastal", "Policy", "Tea", "Models", "Contracts", "Archive"];
+  const tagName = "Field season";
+  await (await coreOf(window)).evaluate(
+    async (core, { folders, tagName }) => {
+      const made = [];
+      for (const name of folders)
+        made.push(await core.createLibraryGroup({ name, description: "" }));
+      const tag = await core.createTag({ name: tagName });
+      const documents = await core.listDocuments();
+      for (const [index, group] of made.entries()) {
+        const ids = documents.filter((_, at) => at % folders.length === index).map((d) => d.id);
+        await core.moveToFolder({ documentIds: ids.slice(0, 150), folderId: group.id });
+      }
+      await core.addTagToDocuments(
+        documents.filter((_, at) => at % 5 === 0).map((each) => each.id),
+        tag.id,
+      );
+    },
+    { folders, tagName },
+  );
+  return { paths, readingMs, folders, tagName };
+}
+
 test("the Library at 2,000 Documents and 300 Notes", async () => {
   const dataDir = await createDataFolder();
   const root = await createDataFolder();
@@ -490,38 +527,7 @@ test("the Library at 2,000 Documents and 300 Notes", async () => {
   try {
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
-    const fixtures = writeFixtures(root, 2000);
-    const paths = [...(await filesUnder(fixtures.formats)), ...(await filesUnder(fixtures.scale))];
-    for (let index = 0; index < NOTES; index++) {
-      await mindWrittenBefore(window, `Field note ${index + 1}`, [
-        { heading: "Observations" },
-        { note: `Visit ${index + 1}: the estuary was calm, and the tide gauge read ${index}.` },
-      ]);
-    }
-    const started = Date.now();
-    await (await bridge(window)).evaluate((core, files) => core.addDocuments(files), paths);
-    await readAll(window, paths.length - 5, 25 * 60_000);
-    const readingMs = Date.now() - started;
-    const folders = ["Coastal", "Policy", "Tea", "Models", "Contracts", "Archive"];
-    const tagName = "Field season";
-    await (await coreOf(window)).evaluate(
-      async (core, { folders, tagName }) => {
-        const made = [];
-        for (const name of folders)
-          made.push(await core.createLibraryGroup({ name, description: "" }));
-        const tag = await core.createTag({ name: tagName });
-        const documents = await core.listDocuments();
-        for (const [index, group] of made.entries()) {
-          const ids = documents.filter((_, at) => at % folders.length === index).map((d) => d.id);
-          await core.moveToFolder({ documentIds: ids.slice(0, 150), folderId: group.id });
-        }
-        await core.addTagToDocuments(
-          documents.filter((_, at) => at % 5 === 0).map((each) => each.id),
-          tag.id,
-        );
-      },
-      { folders, tagName },
-    );
+    const { paths, readingMs, folders, tagName } = await fillLibrary(window, root);
     await record(window);
     await openAll(window);
     await showAllAs(window, "list");
@@ -622,6 +628,76 @@ test("the Library at 2,000 Documents and 300 Notes", async () => {
       console.log(
         `long ${frame.duration.toFixed(0)} ms (blocking ${frame.blocking.toFixed(0)}) in ${frame.phase}: ${frame.scripts.map((s) => `${s.fn || s.invoker}@${s.src} ${s.ms}`).join(", ")}`,
       );
+    }
+  } finally {
+    await app.close();
+    await removeDataFolder(dataDir);
+    await removeDataFolder(root);
+  }
+});
+
+test("Undo of deleting fifty, traced", async () => {
+  const dataDir = await createDataFolder();
+  const root = await createDataFolder();
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await dismissChatSetup(window);
+    await fillLibrary(window, root);
+    await record(window);
+    await openAll(window);
+    await showAllAs(window, "list");
+    await expect(documentsInAll(window).first()).toBeVisible();
+    for (let turn = 0; turn < 3; turn++) {
+      const gone = await selectFifty(window, turn * 3);
+      await window.getByTestId("all-selection-delete").click();
+      await expect(byKey(window, gone)).toHaveCount(0);
+      // The last turn waits for the delete to settle, the others press ⌘Z at once, as the run does.
+      if (turn === 2) await window.waitForTimeout(1000);
+      await window.evaluate((gone) => {
+        const page = document.querySelector('[data-testid="all-page"]');
+        const trace: string[] = [];
+        const started = performance.now();
+        (globalThis as unknown as { trace2000: string[] }).trace2000 = trace;
+        const scrolled = () =>
+          [page, ...(page?.querySelectorAll("*") ?? [])]
+            .filter((each): each is Element => each instanceof Element && each.scrollTop > 0)
+            .map((each) => `${each.getAttribute("data-testid") ?? each.tagName}:${each.scrollTop}`)
+            .join(",");
+        const note = (why: string) =>
+          trace.push(
+            `${(performance.now() - started).toFixed(0)} ms ${why}: rows ${
+              document.querySelectorAll('[data-testid="all-row"][data-item^="document:"]').length
+            }, gone ${document.querySelector(`[data-item="${gone}"]`) ? "shown" : "absent"}, line ${
+              document.querySelector('[data-testid="undo-line"]')?.textContent?.slice(0, 40) ?? ""
+            }, scrolled ${scrolled()}`,
+          );
+        globalThis.addEventListener("keydown", () => note("keydown"), {
+          capture: true,
+          once: true,
+        });
+        const holder = globalThis as unknown as { observer2000?: MutationObserver };
+        holder.observer2000?.disconnect();
+        holder.observer2000 = new MutationObserver(() => note("mutation"));
+        holder.observer2000.observe(document.body, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+        });
+        const frame = () => {
+          if (performance.now() - started > 3000) return;
+          requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+      }, gone);
+      await window.keyboard.press("ControlOrMeta+z");
+      await expect(byKey(window, gone)).toHaveCount(1, { timeout: 30_000 });
+      await window.waitForTimeout(300);
+      const trace = await window.evaluate(
+        () => (globalThis as unknown as { trace2000: string[] }).trace2000,
+      );
+      console.log(`fifty undo ${turn + 1}, ${process.platform}:\n${trace.slice(0, 40).join("\n")}`);
+      await window.keyboard.press("Escape");
     }
   } finally {
     await app.close();
