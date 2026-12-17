@@ -46,6 +46,15 @@ export const RECORD = /^([A-Za-z0-9-]{1,64})(?: \(moved(?: \d+)?\))?\.json$/;
 /** A conversation's folder, by its key: its own, or one a move kept beside it. */
 const CONVERSATION = /^([A-Za-z0-9-]{1,64})(?: \(moved(?: \d+)?\))?$/;
 
+/**
+ * Whose folder `name` in the conversations' folder is: a conversation's own, one a move kept
+ * beside it (`moved`), or none, such as IncarnaMind's records or a copy being made.
+ */
+export function conversationOfFolder(name: string): { key: string; moved: boolean } | null {
+  const key = CONVERSATION.exec(name)?.[1];
+  return key ? { key, moved: key !== name } : null;
+}
+
 /** Where a copy across disks is made before it is put in place, in the conversations' folder. */
 const MOVING = ".moving";
 

@@ -2,11 +2,13 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { DATABASE_FILE } from "../../src/core";
 import type { Logger } from "../../src/core/adapters";
 import type {
   ConversationFileSyncItem,
   ConversationFilesAdapter,
 } from "../../src/core/agents/conversationFilesAdapter";
+import { openDatabase } from "../../src/core/storage";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
 import { createConversationFilesState } from "../../src/main/conversationFilesState";
@@ -108,6 +110,27 @@ async function idleConversation(files: Awaited<ReturnType<typeof conversationsRo
   );
 }
 
+/**
+ * A data folder whose database has a Note's conversation of this id, as a Send leaves it: files
+ * with no conversation are typing's, and the next start removes them (#4392).
+ */
+async function dataWithConversation(conversationId: string): Promise<string> {
+  const dataDir = await createTempDataFolder();
+  startCore(dataDir).close();
+  const db = openDatabase(join(dataDir, DATABASE_FILE));
+  const at = new Date().toISOString();
+  try {
+    db.run(
+      `INSERT INTO own_ai_conversations (id, mind_id, pairing_id, session_id, created_at, updated_at)
+       VALUES (?, 'mind-1', 'pairing-1', 'session-1', ?, ?)`,
+      [conversationId, at, at],
+    );
+  } finally {
+    db.close();
+  }
+  return dataDir;
+}
+
 describe("closing the app with conversation files being written (#1741)", () => {
   it("waits for the sweep already running, which takes nothing away once close has begun", async () => {
     const files = await conversationsRoot();
@@ -116,7 +139,7 @@ describe("closing the app with conversation files being written (#1741)", () => 
     const held = makeGate();
     const entered = makeGate();
     const { store, sweep } = heldStore(files, held, entered);
-    const core = startCore(await createTempDataFolder(), {
+    const core = startCore(await dataWithConversation("conversation-1"), {
       conversationFiles: true,
       conversationFilesStore: store,
     });
