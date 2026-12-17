@@ -3943,6 +3943,8 @@ export interface DeviceSettings {
   sidebarHidden: boolean;
   /** The User dismissed the sidebar's line saying the app runs without its sandbox (#1179). */
   sandboxNoticeDismissed: boolean;
+  /** The version whose update card the User closed with ✕ (#1042): a newer one shows again. */
+  updateDismissed: string | null;
   /** The app has opened on this device before. */
   openedBefore: boolean;
   /** The "Get started" checklist's progress on this device (see `GettingStarted`). */

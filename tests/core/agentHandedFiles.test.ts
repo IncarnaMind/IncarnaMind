@@ -404,6 +404,83 @@ describe("files an outside agent hands over", () => {
     ]);
   });
 
+  // protects=a verdict the agent reported itself on a file it handed over, whose reads aren't known, tells no reason when the same file is handed over again after a Document out of its reach was deleted (#4080); fails_when=the unchanged file's stored reason comes back once every live Document is in the agent's reach
+  it("withholds its own unknown-read reason on a file handed over again after a Document out of its reach is deleted", async () => {
+    const { core, coast, writer, files } = await started([], { asItLands: false });
+    const [ledger] = await addAndProcess(core, [
+      await writeSourceFile(
+        await createSourceFolder(),
+        "Mooring ledger.md",
+        "# Mooring ledger\n\nMoorings for 2026 cost 9910.\n",
+      ),
+    ]);
+    const other = await core.createLibraryGroup({ name: "Other", description: "" });
+    if (!ledger) throw new Error("The ledger wasn't added.");
+    await core.assignDocumentGroup(ledger.id, other.id);
+    const agent = await connectLegacyAgent(writer.launch);
+    const book = new WorkbookBuilder();
+    book
+      .sheet("Inputs")
+      .text("A1", "Item")
+      .text("B1", "2026")
+      .text("A2", "Rent")
+      .number("B2", 14000)
+      .text("A3", "Moorings")
+      .number("B3", 2500);
+    const path = join(files, "Harbour budget.xlsx");
+    await writeFile(path, book.xlsx());
+    const first = structured<Handed>(await handOver(agent, { path, folderId: coast.id }));
+    const given = structured<{ task: string }>(
+      await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: first.mindId } }),
+    );
+    const { passages } = structured<{ passages: { passageId: string; document: string }[] }>(
+      await agent.callTool({ name: "search", arguments: { query: "rent moorings 2026" } }),
+    );
+    const notes = passages.filter((each) => each.document === "Harbour budget notes");
+    const { citations } = structured<{ citations: { cite: string | null }[] }>(
+      await agent.callTool({
+        name: "cite",
+        arguments: {
+          citations: notes.map(({ passageId }) => ({
+            passageId,
+            quote: "Moorings for 2026 cost 2200.",
+          })),
+        },
+      }),
+    );
+    const reason = "LEDGER-9910: the mooring ledger gives 9910.";
+    const reported = await agent.callTool({
+      name: "report_check",
+      arguments: {
+        mindId: first.mindId,
+        task: given.task,
+        results: [
+          { n: 1, verdict: "nothing to check" },
+          { n: 2, verdict: "nothing to check" },
+          {
+            n: 3,
+            verdict: "contradicted",
+            cites: [citations.find((each) => each.cite !== null)?.cite],
+            explanation: reason,
+          },
+        ],
+      },
+    });
+    const saysOf = (handed: Handed) =>
+      handed.claims.find((each) => each.result === "contradicted")?.says;
+    expect(reported).toMatchObject({ structuredContent: { marked: 1 } });
+    expect(saysOf(structured<Handed>(await handOver(agent, { path })))).toBeNull();
+
+    // The User deletes the ledger and lets the handed file itself be cited: every live Document is
+    // then in the agent's reach.
+    const own = (await core.listDocuments()).find((each) => each.name === "Harbour budget");
+    await core.deleteDocument(ledger.id);
+    if (own) await core.setNotCited(own.id, false);
+    const again = structured<Handed>(await handOver(agent, { path }));
+    expect(again.claims.map((each) => each.result)).toEqual(["contradicted"]);
+    expect(saysOf(again)).toBeNull();
+  });
+
   // protects=a row the agent judges on several quotes counts as its verdict in what the file's check is said to have found, as one on a single quote does, and Check again gives it no more (#3587); fails_when=a Supported row kept with two quotes counts as not checked or as needing a look, or a Contradicted one as anything else
   it("counts a row judged on several quotes as its verdict", async () => {
     const { core, coast, writer, files } = await started();

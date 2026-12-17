@@ -7,40 +7,10 @@ import { autoUpdate } from "@floating-ui/dom";
 import type { Editor } from "@tiptap/core";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { drawnNoteAskBox, watchDrawnNoteAskBox } from "../components/noteAsk/noteAskBox";
-import { type ChangeBarBox, footBarPlace, narrowCardPlace } from "./changeBarPlace";
+import { type ChangeBarBox, footBarPlace, GAP_PX, narrowCardPlace } from "./changeBarPlace";
 import type { ChangeCardGroup } from "./changeCards";
-
-const toBox = (rect: DOMRect): ChangeBarBox => ({
-  left: rect.left,
-  top: rect.top,
-  right: rect.right,
-  bottom: rect.bottom,
-});
-
-const unionBox = (a: ChangeBarBox, b: ChangeBarBox): ChangeBarBox => ({
-  left: Math.min(a.left, b.left),
-  top: Math.min(a.top, b.top),
-  right: Math.max(a.right, b.right),
-  bottom: Math.max(a.bottom, b.bottom),
-});
-
-function rangeBox(editor: Editor, from: number, to: number): ChangeBarBox | null {
-  try {
-    const start = editor.view.domAtPos(from);
-    const end = editor.view.domAtPos(to);
-    const range = document.createRange();
-    range.setStart(start.node, start.offset);
-    range.setEnd(end.node, end.offset);
-    let box: ChangeBarBox | null = null;
-    for (const rect of range.getClientRects()) {
-      if (rect.width < 1 || rect.height < 1) continue;
-      box = box ? unionBox(box, toBox(rect)) : toBox(rect);
-    }
-    return box;
-  } catch {
-    return null;
-  }
-}
+import { holdEndRoom, releaseEndRoom } from "./endRoom";
+import { rangeBox, toBox, unionBox } from "./rangeBox";
 
 function paragraphBoxOf(editor: Editor, from: number, to: number): ChangeBarBox | null {
   try {
@@ -172,14 +142,22 @@ export function NarrowAnchoredCard({
         top: `${final.y}px`,
         visibility: "visible",
       });
+      // Docked over the change's last lines: room at the Note's end for those lines to scroll up
+      // and the card to take its place under the last one.
+      if (final.kind === "under" && final.docked && scroller) {
+        const floor = input ? input.top : scroller.getBoundingClientRect().bottom;
+        holdEndRoom(scroller, floor - final.y + GAP_PX + 1);
+      }
     };
     const page = editor.view.dom.closest(".mind-tab-page");
+    const scroller = editor.view.dom.closest<HTMLElement>(".mind-scroller");
     const stopFollowing = autoUpdate(editor.view.dom, element, place);
     const stopWatching = page ? watchDrawnNoteAskBox(page, place) : undefined;
     editor.on("update", place);
     return () => {
       stopFollowing();
       stopWatching?.();
+      if (scroller) releaseEndRoom(scroller);
       if (!editor.isDestroyed) editor.off("update", place);
     };
   }, [editor, card.from, card.end]);

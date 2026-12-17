@@ -14,7 +14,7 @@ const WIDEST_PX = 520;
 
 export type ChangeBarPlace =
   | { kind: "beside"; x: number; y: number; maxWidth: number }
-  | { kind: "under"; x: number; y: number; maxWidth: number }
+  | { kind: "under"; x: number; y: number; maxWidth: number; docked?: boolean }
   | { kind: "above"; x: number; y: number; maxWidth: number };
 
 export interface ChangeBarLimits {
@@ -233,10 +233,8 @@ export function narrowCardPlace(options: NarrowCardOptions): ChangeBarPlace {
   }
   if (best) return { kind: best.kind, x: best.x, y: best.y, maxWidth };
 
-  const roomAbove = anchorTop - UNDER_GAP_PX - minTop;
-  const roomBelow = maxBottom - (anchorBottom + UNDER_GAP_PX);
-  if (roomAbove > roomBelow) {
-    return { kind: "above", x: centerX, y: Math.max(minTop, aboveY), maxWidth };
-  }
-  return { kind: "under", x: centerX, y: Math.max(minTop, footY), maxWidth };
+  // Nowhere clear of the change: dock just above the input, or the bulk bar over it, covering the
+  // change's last lines that show; text can be scrolled clear, the input and its buttons can't (#4111).
+  const dockY = Math.round(effectiveBottom - UNDER_GAP_PX - card.height);
+  return { kind: "under", x: centerX, y: Math.max(minTop, dockY), maxWidth, docked: true };
 }

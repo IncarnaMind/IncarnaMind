@@ -481,10 +481,13 @@ function extractTemplateSections(prompt) {
   return null;
 }
 
-/** Finds non-title AI-written paragraph names (`¶1`, `¶2`…) from a named `read_mind` output, skipping User-written lines. */
+/** What read_mind marks as the User's or another request's (#4319): kept when the notes are written again. */
+const userMarker =
+  /\((?:the User (?:wrote|changed) this|another request wrote this|用户(?:写的|改过)|其他请求写的)\)/u;
+
+/** Finds the earlier notes' paragraph names (`¶1`, `¶2`…) from a named `read_mind` output, skipping marked lines. */
 function earlierAiParagraphs(markdown) {
   const ai = [];
-  const userMarker = /\((?:the User (?:wrote|changed) this|用户(?:写的|改过))\)/u;
   for (const rawLine of String(markdown ?? "").split(/\r?\n/)) {
     const match = /^¶(\d+)(?:[✓✗])?\s+(.*)$/u.exec(rawLine.trim());
     if (!match) continue;
@@ -673,7 +676,6 @@ export async function runMeetingFill({
   const markdown = String(read?.markdown ?? "");
   const hasExisting = /¶1\b/.test(markdown);
   const fault = scenario?.fault ?? process.env.EVAL_MEETING_TEMPLATES_FAULT ?? "";
-  const userMarker = /\((?:the User (?:wrote|changed) this|用户(?:写的|改过))\)/u;
   const allParas = [];
   const userParas = [];
   let tablePara = null;

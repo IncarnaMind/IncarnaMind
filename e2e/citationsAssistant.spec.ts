@@ -81,7 +81,9 @@ test("regenerating from a not-found Citation card in an assistant Answer writes 
   const citation = answer.getByTestId("citation");
   await expect(citation).toHaveAttribute("data-check", "not-found");
   await citation.getByTestId("citation-chip").click();
-  await window.getByTestId("citation-card").getByTestId("citation-regenerate").click();
+  const card = window.getByTestId("citation-card");
+  await card.getByTestId("citation-menu").click();
+  await card.getByTestId("citation-actions").getByTestId("answer.regenerate").click();
   await expect(answer).toHaveAttribute("data-status", "streaming");
   await expect(answer).toHaveAttribute("data-status", "done", { timeout: 15_000 });
   await expect(assistantAnswers(window)).toHaveCount(1);

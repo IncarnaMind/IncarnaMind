@@ -66,6 +66,7 @@ export const messages = {
   "agents.mind.rows.one": "1 行",
   "agents.mind.rows.other": "{rows} 行",
   "agents.mind.table": "(表格，{rows})",
+  "agents.mind.othersWrote": "(其他请求写的)",
   "agents.mind.usersChanged": "(用户改过)",
   "agents.mind.usersWrote": "(用户写的)",
   "agents.mind.waiting": "(修订待处理)",

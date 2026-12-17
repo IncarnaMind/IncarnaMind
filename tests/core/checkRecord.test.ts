@@ -1867,15 +1867,16 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     }>("check_mind", { mindId: created.mindId });
     const claimFor = (sentence: string) =>
       mindChecked.claims.find((each) => each.sentence === sentence);
+    // A standing connection's reads are never known, so no agent sees its reasons (#4080).
     expect(claimFor(outOverstated)).toMatchObject({
       result: "overstated",
-      says: "TidesA gives 2.4 metres and TidesB gives 0.9 metres, neither above 3 metres.",
+      says: null,
       document: "TidesA",
       quote: TIDE_A,
     });
     expect(claimFor(outPartly)).toMatchObject({
       result: "partly-supported",
-      says: "TidesB states quarter moon neap tides, but says nothing about night crossings.",
+      says: null,
       document: "TidesB",
       quote: TIDE_B,
     });
@@ -6833,14 +6834,15 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
           };
         };
 
-        // 1. Before any wall or narrowing: User and Wide Agent see everything (including 991, older mark, too-long).
+        // 1. Before any wall or narrowing: the User sees everything (including 991, older mark, too-long);
+        //    Wide Agent sees 991 but not the older mark's reason, whose reads aren't known (#4080).
         const beforeWall = await readAll();
         expect(beforeWall.csvText).toContain(openOnlyReason);
         expect(beforeWall.csvText).toContain("991");
         expect(beforeWall.csvText).toContain(oldOutsideExplanation);
         expect(beforeWall.csvText).toContain("Too long to check in one piece.");
         expect(beforeWall.cmJson).toContain("991");
-        expect(beforeWall.cmJson).toContain(oldOutsideExplanation);
+        expect(beforeWall.cmJson).not.toContain(oldOutsideExplanation);
 
         // 2. Narrow agent to Folder A only: check_mind KEEPS sOpenOnly's reason (never read Ledger B!)
         //    while withholding sContra/sOver's 991 and the older outside explanation; too-long stays shown.

@@ -1,4 +1,5 @@
 import type { GettingStarted } from "../../core/api";
+import type { UpdateOffer } from "../../shared/bridge";
 import type { AppState } from "./store";
 
 export const stepsShownOf = (progress: GettingStarted | undefined): boolean =>
@@ -15,7 +16,7 @@ export const citationStepOpen = (progress: GettingStarted | undefined): boolean 
   (progress.askedOwn || progress.askedReady) &&
   !progress.citationChecked;
 
-export type NudgeId = "usage-data";
+export type NudgeId = "usage-data" | "update";
 
 type NudgeState = Pick<
   AppState,
@@ -34,9 +35,20 @@ export function usageDataShown(state: NudgeState): boolean {
   return state.askedOwnAtLaunch || (state.ownAnswerArrived && stepsOver);
 }
 
-const ORDER: readonly { id: NudgeId; shown(state: NudgeState): boolean }[] = [
+/** A new version (#1042), unless the User closed its card, after the first open's steps. */
+export const updateShown = (state: NudgeState, update: UpdateOffer | null): boolean =>
+  update !== null &&
+  state.settings !== null &&
+  state.settings.device.updateDismissed !== update.version &&
+  !firstOpenOf(state.settings.device.gettingStarted);
+
+const ORDER: readonly {
+  id: NudgeId;
+  shown(state: NudgeState, update: UpdateOffer | null): boolean;
+}[] = [
   { id: "usage-data", shown: usageDataShown },
+  { id: "update", shown: updateShown },
 ];
 
-export const chooseNudge = (state: NudgeState): NudgeId | null =>
-  ORDER.find((nudge) => nudge.shown(state))?.id ?? null;
+export const chooseNudge = (state: NudgeState, update: UpdateOffer | null = null): NudgeId | null =>
+  ORDER.find((nudge) => nudge.shown(state, update))?.id ?? null;
