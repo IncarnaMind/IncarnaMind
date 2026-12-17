@@ -1,71 +1,33 @@
-import type { UnitText } from "../../shared/units";
-import type { Logger } from "../adapters";
-import type { DocumentFileStatus, DocumentKind, DocumentStatus, Mind, SearchScope } from "../api";
-import type { ConversationFilesAdapter } from "./conversationFilesAdapter";
+import type { SearchScope } from "../api";
 import { syncItemsOf } from "./conversationFilesAssemble";
 import { createKeptBindings } from "./conversationFilesBindingsKept";
 import { clearManySettled } from "./conversationFilesClearMany";
 import { relPathBudgetFor } from "./conversationFilesFormat";
-import { documentTextOf, gatherConversationFiles } from "./conversationFilesGather";
-import { createCoreSliceYielder } from "./conversationFilesLayout";
 import {
-  bindingsToRecord,
-  type ConversationBindingsMap,
-  lookupHistoricalBinding,
-} from "./conversationFilesPaths";
+  type ConversationFileSourceDoc,
+  type ConversationFilesSyncDeps,
+  type ConversationReachSnapshot,
+  documentTextOf,
+  gatherConversationFiles,
+  type SavedConversationPlan,
+} from "./conversationFilesGather";
+import { createCoreSliceYielder } from "./conversationFilesLayout";
+import { bindingsToRecord, lookupHistoricalBinding } from "./conversationFilesPaths";
 import {
   CONVERSATION_LIBRARY_DIR,
-  type ConversationFileFolderMeta,
   type ConversationFileLookup,
   type ConversationFilePlan,
   lookupConversationFile,
   planConversationFiles,
 } from "./conversationFilesPlan";
+import { savedFileOf } from "./conversationFilesSaved";
 
-export interface ConversationReachSnapshot {
-  readonly nothingShared: boolean;
-  readonly documentIds: ReadonlySet<string>;
-  readonly mindIds: ReadonlySet<string>;
-  readonly notSharedCount: number;
-}
-
-export interface SavedConversationPlan {
-  readonly plan: ConversationFilePlan;
-  readonly libraryDir: string;
-  readonly roots: readonly string[];
-  readonly pairingId: string;
-  readonly mindId: string;
-  readonly scope: SearchScope | undefined;
-  readonly usedAt: number | undefined;
-  readonly bindings: ConversationBindingsMap;
-}
-
-export interface ConversationFileSourceDoc {
-  readonly id: string;
-  readonly name: string;
-  readonly kind: DocumentKind;
-  readonly folderId: string | null;
-  readonly contentHash: string;
-  readonly updatedAt: string;
-  readonly status: DocumentStatus;
-  readonly fileStatus: DocumentFileStatus;
-  readonly failureReason: string | null;
-}
-
-export interface ConversationFilesSyncDeps {
-  readonly store: ConversationFilesAdapter;
-  reach(pairingId: string, mindId: string, scope?: SearchScope): ConversationReachSnapshot;
-  folders(): readonly ConversationFileFolderMeta[];
-  folderByDocument?(): ReadonlyMap<string, string>;
-  documents(): readonly ConversationFileSourceDoc[];
-  minds(): readonly Mind[];
-  readUnits(documentId: string): readonly UnitText[];
-  readFallbackPassages?(documentId: string): readonly { page?: number | null; text: string }[];
-  readNoteText(mindId: string, inScopeDocumentIds: ReadonlySet<string>): string;
-  nowMs?(): number;
-  afterLayout?(conversationId: string): Promise<void>;
-  log?: Logger;
-}
+export type {
+  ConversationFileSourceDoc,
+  ConversationFilesSyncDeps,
+  ConversationReachSnapshot,
+  SavedConversationPlan,
+};
 
 type LaidOut = { readonly libraryDir: string; readonly documentCount: number };
 
@@ -87,7 +49,23 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     generations.set(id, (generations.get(id) ?? 0) + 1);
   };
 
-  const readDocumentText = (documentId: string): string => documentTextOf(deps, documentId);
+  const readDocumentText = (id: string, notRead?: string) => documentTextOf(deps, id, notRead);
+
+  const inUse = (id: string): boolean =>
+    inFlight.has(id) || deps.activeConversationIds?.().has(id) === true;
+
+  /**
+   * The conversations in use first, then the most recently used, so their copies go soonest
+   * (#4392). `wereInUse` holds those in use when the change began, as a revoke stops them first.
+   */
+  const byUse = (ids: readonly string[], wereInUse?: ReadonlySet<string>): string[] => {
+    const first = (id: string) => inUse(id) || wereInUse?.has(id) === true;
+    return [...ids].sort(
+      (a, b) =>
+        Number(first(b)) - Number(first(a)) ||
+        (plans.get(b)?.usedAt ?? 0) - (plans.get(a)?.usedAt ?? 0),
+    );
+  };
 
   const dropState = (conversationId: string): void => {
     plans.delete(conversationId);
@@ -110,13 +88,24 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     mindId: string,
     scope?: SearchScope,
     stillAllowed?: () => boolean,
-    usedAt = deps.nowMs?.(),
+    options?: { readonly allDocuments?: boolean; readonly usedAt?: number },
   ): Promise<LaidOut | null> => {
+    const usedAt = options?.usedAt ?? deps.nowMs?.();
+    const allDocuments = options?.allDocuments;
     const runs = running.get(conversationId) ?? new Set<Promise<unknown>>();
     running.set(conversationId, runs);
     let run: Promise<LaidOut | null> | undefined;
     const overtaken = () => newest.get(conversationId) !== run;
-    run = layOut(conversationId, pairingId, mindId, scope, stillAllowed, usedAt, overtaken);
+    run = layOut(
+      conversationId,
+      pairingId,
+      mindId,
+      scope,
+      stillAllowed,
+      usedAt,
+      allDocuments,
+      overtaken,
+    );
     newest.set(conversationId, run);
     runs.add(run);
     const forget = () => {
@@ -134,6 +123,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     scope: SearchScope | undefined,
     stillAllowed: (() => boolean) | undefined,
     usedAt: number | undefined,
+    allDocuments: boolean | undefined,
     overtaken: () => boolean,
   ): Promise<LaidOut | null> => {
     const genAtStart = generations.get(conversationId) ?? 0;
@@ -149,7 +139,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
         : [];
       const maybeYield = createCoreSliceYielder();
 
-      const reach = deps.reach(pairingId, mindId, scope);
+      const reach = deps.reach(pairingId, mindId, scope, allDocuments);
       await maybeYield();
       if (abandoned()) return null;
       const folders = deps.folders();
@@ -194,6 +184,8 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
           notes,
           notSharedCount: reach.notSharedCount,
           nothingShared: reach.nothingShared,
+          scopeNotice: reach.scopeNotice,
+          ownTranscriptId: reach.ownTranscriptId,
           previousBindings: bindingsToRecord(bindings.merged),
           ...(bindings.reservedPaths && { reservedPaths: bindings.reservedPaths }),
         });
@@ -202,7 +194,7 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
         const nextBindingsMap = bindings.next(plan.entries);
         const items = syncItemsOf(plan, (entry) =>
           entry.kind === "document"
-            ? readDocumentText(entry.documentId)
+            ? readDocumentText(entry.documentId, entry.notRead)
             : (noteTexts.get(entry.mindId) ?? ""),
         );
         // An overtaken layout writes nothing: its reach may be older than a removal made since
@@ -283,8 +275,10 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
       });
     },
 
-    forgetPlan: dropState,
+    fileOf: (conversationId: string, documentId: string): string | null =>
+      savedFileOf(plans.get(conversationId), documentId),
 
+    forgetPlan: dropState,
     saved: (conversationId: string): SavedConversationPlan | undefined => plans.get(conversationId),
 
     plannedIds: (): string[] => [...plans.keys()],
@@ -303,25 +297,25 @@ export function createConversationFilesSync(deps: ConversationFilesSyncDeps) {
     },
 
     readDocumentText,
-
     inFlightIds(): ReadonlySet<string> {
       return new Set(inFlight.keys());
     },
-
+    inUse,
+    byUse,
     clear(conversationId: string): Promise<void> {
       bump(conversationId);
       dropState(conversationId);
       return deps.store.clear(conversationId);
     },
-
-    clearMany(conversationIds: readonly string[]): Promise<void> {
-      for (const id of conversationIds) {
+    /** Clears the conversations in use first, then the most recently used (#4392). */
+    clearMany(conversationIds: readonly string[], wereInUse?: ReadonlySet<string>): Promise<void> {
+      const ordered = byUse(conversationIds, wereInUse);
+      for (const id of ordered) {
         bump(id);
         dropState(id);
       }
-      return clearManySettled(conversationIds, (id) => deps.store.clear(id));
+      return clearManySettled(ordered, (id) => deps.store.clear(id));
     },
-
     clearAll(): Promise<void> {
       for (const id of [...plans.keys(), ...generations.keys()]) bump(id);
       plans.clear();

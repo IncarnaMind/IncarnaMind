@@ -4,6 +4,7 @@ import {
   type CheckShare,
   newCheckShare,
 } from "../answers/checks/judgedOutside";
+import { MindReadOnlyError } from "../errors";
 import type { AgentCheckTask } from "./access";
 import { type AgentAccess, AgentRefusedError } from "./access";
 import type { CallHears, ConversationHears } from "./askedChecks";
@@ -254,7 +255,7 @@ export async function prepareCheckTaskOn(
     if (!access.preloadCheckTask) return null;
     return await access.preloadCheckTask(mindId, again);
   } catch (error) {
-    if (!(error instanceof AgentRefusedError)) {
+    if (!(error instanceof AgentRefusedError) && !(error instanceof MindReadOnlyError)) {
       log.warn("agents.prepareCheckTask.failed", {
         error: error instanceof Error ? error.name : "unknown",
       });

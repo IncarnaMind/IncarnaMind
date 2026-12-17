@@ -86,7 +86,7 @@ export function createAcpNarrowChecks(options: AcpNarrowChecksOptions) {
   });
 
   const resolveInheritedMode = (mindId: string, pairingId: string): NoteMode | undefined => {
-    const pending = conversations.modeFor("", pairingId);
+    const pending = conversations.modeFor("", pairingId, mindId);
     if (pending && (NOTE_MODES as readonly string[]).includes(pending)) return pending as NoteMode;
     const rows = options.db.all<{ conversation_id: string }>(
       `SELECT t.conversation_id FROM own_ai_turns t
@@ -117,10 +117,11 @@ export function createAcpNarrowChecks(options: AcpNarrowChecksOptions) {
       pairingId: string | undefined,
       again: boolean,
       before: OwnAiCheckStart,
+      allDocuments = false,
     ): Promise<OwnAiCheckStart | null> {
       const missingBefore = before.kind === "problem" && before.problem === "missing";
       if (before.kind !== "link" && !missingBefore) return null;
-      const started = await whole.check(mindId, pairingId, again);
+      const started = await whole.check(mindId, pairingId, again, allDocuments);
       if (started !== null || missingBefore) return started;
       const missing = conversationCandidates(mindId).find(
         (each) => pairingId === undefined || each.pairing.id === pairingId,

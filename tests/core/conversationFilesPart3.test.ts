@@ -172,7 +172,7 @@ async function setupEnv(
     checkingModel({}),
     {
       ownAi: adapter,
-      ...(enabled && { conversationFiles: true }),
+      conversationFiles: enabled,
       conversationFilesStore: store,
     },
     { modelSetUp: false },
@@ -473,7 +473,7 @@ describe("conversationFiles Part 3 (#4392)", () => {
     }
   });
 
-  it("matches main's list_minds reach for mirrored other Notes under every scope kind (C2)", async () => {
+  it("keeps main's list_minds reach unchanged with switch off, and scopes mirrored other Notes to the effective scope with switch on (C2)", async () => {
     const parseOtherMindIds = (indexText: string): string[] =>
       [...indexText.matchAll(/\| mindId: ([^\s|]+)/g)].map((m) => m[1] ?? "").sort();
 
@@ -630,14 +630,28 @@ describe("conversationFiles Part 3 (#4392)", () => {
     const mainReach = await runSweep(false);
     const filesReach = await runSweep(true);
 
+    // Switch off: Tool path (`list_minds`) is unchanged from main across all 7 scope kinds.
     for (const [caseName, mainTitles] of mainReach) {
-      expect(filesReach.get(caseName), `Mismatch on scope kind ${caseName}`).toEqual(mainTitles);
-      expect(filesReach.get(caseName)).not.toContain("NoteWalled");
-      expect(filesReach.get(caseName)).toContain("NoteB");
-      expect(filesReach.get(caseName)).toContain("NoteEmpty");
-      // Explicit folderIds pairing excludes unfiled Notes on both main and conversationFiles.
-      expect(filesReach.get(caseName)).not.toContain("NoteUnfiled");
+      expect(mainTitles, `main reach ${caseName}`).not.toContain("NoteWalled");
+      expect(mainTitles, `main reach ${caseName}`).not.toContain("NoteUnfiled");
+      expect(mainTitles, `main reach ${caseName}`).toContain("NoteB");
+      expect(mainTitles, `main reach ${caseName}`).toContain("NoteEmpty");
     }
+
+    // Switch on: mirrored other Notes follow the effective scope (#4392):
+    // Folder scopes take Notes in that Folder; Documents/Tag scopes take none; All Documents takes all shared.
+    expect(filesReach.get("default-nonempty-folder")).toEqual(["NoteA"]);
+    expect(filesReach.get("default-empty-folder")).toEqual([
+      "CurrentA",
+      "NoteA",
+      "NoteB",
+      "NoteEmpty",
+    ]);
+    expect(filesReach.get("saved-folder")).toEqual(["NoteA"]);
+    expect(filesReach.get("saved-doc-only")).toEqual([]);
+    expect(filesReach.get("saved-tag")).toEqual([]);
+    expect(filesReach.get("saved-all")).toEqual(["CurrentEmpty", "NoteA", "NoteB", "NoteEmpty"]);
+    expect(filesReach.get("explicit-turn-scope")).toEqual(["NoteB"]);
   });
 
   it("clears Note files in parallel with bounded concurrency on deleteAgain, purges all Notes, and reports failures (C3)", async () => {

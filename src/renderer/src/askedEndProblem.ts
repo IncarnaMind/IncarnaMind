@@ -16,6 +16,13 @@ export function ownCheckEndProblem(end: OwnAiCheckEnd): CheckEndProblem | null {
       ...(end.marked && { marked: true as const }),
     };
   }
+  if (end.outcome === "stopped" && end.problem !== null) {
+    return {
+      problem: end.problem,
+      ...(end.unkept !== undefined && end.unkept > 0 && { count: end.unkept }),
+      ...(end.marked && { marked: true as const }),
+    };
+  }
   if (end.outcome === "landed" && end.unkept !== undefined && end.unkept > 0) {
     return { problem: "evidence-unkept", count: end.unkept };
   }

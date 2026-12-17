@@ -79,6 +79,17 @@ function installDom(core: ReturnType<typeof startCore>) {
     CustomEvent: view.CustomEvent,
     Node: view.Node,
     MutationObserver: view.MutationObserver,
+    getComputedStyle: () => ({
+      paddingTop: "0px",
+      paddingBottom: "0px",
+      paddingLeft: "0px",
+      paddingRight: "0px",
+      gap: "0px",
+      columnGap: "0px",
+      rowGap: "0px",
+      maxHeight: "none",
+      display: "",
+    }),
     navigator: { languages: ["en-US"], language: "en-US", userAgent: "mac" },
     localStorage: {
       getItem: () => null,
@@ -1059,5 +1070,204 @@ describe("Note composer model and mode sync with core decisions", () => {
     const qwenYours = container.querySelector('[data-testid="note-ask-mode-yours"]');
     expect(qwenYours?.getAttribute("aria-checked")).toBe("true");
     expect(qwenYours?.textContent).toContain("yolo");
+  });
+
+  // protects=with two Notes on screen at once, a blank-Note mode pick stays on its own Note, and changing the program's default model, default mode, or chosen model in one updates the other's rendered pickers to match its next request (#4442); fails_when=a blank-Note mode pick leaks onto the other Note's picker or the second conversation's picker keeps showing the old default or chosen label
+  it("keeps blank-Note mode picks isolated and refreshes both pickers when default model, default mode, or chosen model changes", async () => {
+    const { core, note, run, waitForTurns, Harness, preloadAgentsToAsk } = await setupComposer();
+    const noteB = await core.createMind({ title: "Second composer note" });
+    let defaultMode = "default";
+    let defaultModel = "claude-sonnet-5-5";
+    const models = [
+      {
+        value: "sonnet",
+        resolvedModel: "claude-sonnet-5-5",
+        displayName: "Sonnet 5.5",
+        description: "Balanced",
+      },
+      {
+        value: "haiku",
+        resolvedModel: "claude-haiku-5-5",
+        displayName: "Haiku 5.5",
+        description: "Fast",
+      },
+      {
+        value: "opus",
+        resolvedModel: "claude-opus-5-5",
+        displayName: "Opus 5.5",
+        description: "Deep",
+      },
+    ];
+    run.setOnRun(async (request) => {
+      if (request.listModels) request.progress?.({ kind: "models", models });
+      request.progress?.({ kind: "mode", mode: request.modes?.start ?? defaultMode });
+      request.progress?.({
+        kind: "model",
+        model:
+          request.model === "haiku"
+            ? "claude-haiku-5-5"
+            : request.model === "opus"
+              ? "claude-opus-5-5"
+              : defaultModel,
+      });
+      return { kind: "finished", reply: "OK." };
+    });
+
+    await core.setOwnAiProgram("claude-code", true);
+    const warmNote = await core.createMind({ title: "Warmup" });
+    await core.askInNote({ mindId: warmNote.id, words: "Warmup" });
+    await waitForTurns(1);
+
+    await preloadAgentsToAsk(note.id);
+    await preloadAgentsToAsk(noteB.id);
+    if (!container) throw new Error("Missing container");
+    root = createRoot(container);
+
+    // Part 1: Two blank Notes on screen at once — picking "On its own" in Note A leaves Note B on "Asks first".
+    await act(async () => {
+      root?.render(
+        createElement(
+          "div",
+          null,
+          createElement(
+            "div",
+            { "data-testid": "pane-a" },
+            createElement(Harness, { mindId: note.id, forcedConversationId: null }),
+          ),
+          createElement(
+            "div",
+            { "data-testid": "pane-b" },
+            createElement(Harness, { mindId: noteB.id, forcedConversationId: null }),
+          ),
+        ),
+      );
+    });
+    await flush(6);
+
+    const paneA = () => container?.querySelector('[data-testid="pane-a"]') as HTMLElement;
+    const paneB = () => container?.querySelector('[data-testid="pane-b"]') as HTMLElement;
+    const modeBtnA = paneA().querySelector('[data-testid="note-ask-mode-choice"]') as HTMLElement;
+    const modeBtnB = paneB().querySelector('[data-testid="note-ask-mode-choice"]') as HTMLElement;
+    expect(modeBtnA.getAttribute("data-mode")).toBe("default");
+    expect(modeBtnB.getAttribute("data-mode")).toBe("default");
+
+    await act(async () => {
+      (
+        paneA().querySelector('[data-testid="note-ask-modes"]') as HTMLElement & {
+          showPopover(): void;
+        }
+      ).showPopover();
+    });
+    await flush(2);
+    const autoOptA = paneA().querySelector('[data-testid="note-ask-mode-auto"]') as HTMLElement;
+    expect(autoOptA).not.toBeNull();
+    await act(async () => {
+      autoOptA.click();
+    });
+    await flush(4);
+    expect(
+      paneA().querySelector('[data-testid="note-ask-mode-choice"]')?.getAttribute("data-mode"),
+    ).toBe("auto");
+    expect(
+      paneB().querySelector('[data-testid="note-ask-mode-choice"]')?.getAttribute("data-mode"),
+    ).toBe("default");
+
+    // Part 2: Two existing conversations of the same program on screen at once.
+    const startA = await core.askInNote({ mindId: note.id, conversationId: null, words: "Init A" });
+    const convA = startA.kind === "started" ? startA.conversationId : "";
+    await waitForTurns(2);
+    // Clear A's chosen mode so both A and B follow the program's own defaults.
+    await core.chooseNoteMode(note.id, convA, null);
+
+    const startB = await core.askInNote({
+      mindId: noteB.id,
+      conversationId: null,
+      words: "Init B",
+    });
+    const convB = startB.kind === "started" ? startB.conversationId : "";
+    await waitForTurns(3);
+
+    await act(async () => {
+      root?.render(
+        createElement(
+          "div",
+          null,
+          createElement(
+            "div",
+            { "data-testid": "pane-a" },
+            createElement(Harness, { mindId: note.id, forcedConversationId: convA }),
+          ),
+          createElement(
+            "div",
+            { "data-testid": "pane-b" },
+            createElement(Harness, { mindId: noteB.id, forcedConversationId: convB }),
+          ),
+        ),
+      );
+    });
+    await flush(6);
+    expect(paneB().querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
+      "Sonnet 5.5",
+    );
+    expect(
+      paneB().querySelector('[data-testid="note-ask-mode-choice"]')?.getAttribute("data-mode"),
+    ).toBe("default");
+
+    // Program's own default model and mode change during a request in A -> B's pickers update live.
+    defaultMode = "acceptEdits";
+    defaultModel = "claude-opus-5-5";
+    await core.askInNote({ mindId: note.id, conversationId: convA, words: "New defaults" });
+    await waitForTurns(4);
+    await flush(6);
+    expect(paneB().querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
+      "Opus 5.5",
+    );
+    expect(
+      paneB().querySelector('[data-testid="note-ask-mode-choice"]')?.getAttribute("data-mode"),
+    ).toBe("acceptEdits");
+
+    // Choosing Haiku in A updates B's picker (B has no own choice), then choosing Opus in B
+    // keeps A's own Haiku intact.
+    const openModelsIn = async (pane: HTMLElement) => {
+      await act(async () => {
+        (
+          pane.querySelector('[data-testid="note-ask-models"]') as HTMLElement & {
+            showPopover(): void;
+          }
+        ).showPopover();
+      });
+      await flush(2);
+    };
+    await openModelsIn(paneA());
+    const haikuA = [...paneA().querySelectorAll('[role="menuitemradio"]')].find((el) =>
+      el.textContent?.includes("Haiku 5.5"),
+    ) as HTMLElement;
+    expect(haikuA).toBeDefined();
+    await act(async () => {
+      haikuA.click();
+    });
+    await flush(6);
+    expect(paneA().querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
+      "Haiku 5.5",
+    );
+    expect(paneB().querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
+      "Haiku 5.5",
+    );
+
+    await openModelsIn(paneB());
+    const opusB = [...paneB().querySelectorAll('[role="menuitemradio"]')].find((el) =>
+      el.textContent?.includes("Opus 5.5"),
+    ) as HTMLElement;
+    expect(opusB).toBeDefined();
+    await act(async () => {
+      opusB.click();
+    });
+    await flush(6);
+    expect(paneB().querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
+      "Opus 5.5",
+    );
+    expect(paneA().querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
+      "Haiku 5.5",
+    );
   });
 });

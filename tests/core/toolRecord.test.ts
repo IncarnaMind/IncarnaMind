@@ -531,6 +531,16 @@ describe("What became of a change, in its record", () => {
         reason: "starting",
       },
     });
+    const busyWait = call({
+      tool: "run_analysis",
+      source: "analysis",
+      analysis: {
+        title: "Revenue",
+        documents: ["sales.csv"],
+        end: "unavailable",
+        reason: "busy",
+      },
+    });
     const legacyZeroWait = call({
       tool: "run_analysis",
       source: "analysis",
@@ -564,9 +574,9 @@ describe("What became of a change, in its record", () => {
       },
     });
 
-    expect(toolRecord([startingWait, legacyZeroWait], names)).toBe("");
+    expect(toolRecord([startingWait, busyWait, legacyZeroWait], names)).toBe("");
     expect(
-      toolRecordLines([startingWait, legacyZeroWait, realUnavailable, realDone], names),
+      toolRecordLines([startingWait, busyWait, legacyZeroWait, realUnavailable, realDone], names),
     ).toEqual([
       "- run_analysis “Revenue” (Analysis 1, over “sales.csv”): unavailable",
       "- run_analysis “Revenue” (Analysis 2, over “sales.csv”): done",

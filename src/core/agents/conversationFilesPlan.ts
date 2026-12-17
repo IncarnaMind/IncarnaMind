@@ -10,6 +10,7 @@ import {
   CONVERSATION_INDEX_FILE,
   CONVERSATION_LIBRARY_DIR,
   type ConversationFileLookup,
+  type ConversationScopeNotice,
   DEFAULT_MAX_DIR_CHARS,
   DEFAULT_MAX_REL_PATH_CHARS,
   foldFileKey,
@@ -47,6 +48,8 @@ export interface ConversationFileDocMeta {
   readonly contentHash: string;
   readonly contentKey: string;
   readonly size: number;
+  readonly notRead?: string;
+  readonly incomplete?: boolean;
 }
 
 export interface ConversationFileUnreadyMeta {
@@ -77,6 +80,8 @@ export type ConversationFileEntry =
       readonly size: number;
       readonly relPath: string;
       readonly fullRelPath: string;
+      readonly notRead?: string;
+      readonly incomplete?: boolean;
     }
   | {
       readonly kind: "note";
@@ -119,6 +124,8 @@ export function planConversationFiles(input: {
   readonly notes: readonly ConversationFileNoteMeta[];
   readonly notSharedCount: number;
   readonly nothingShared: boolean;
+  readonly scopeNotice?: ConversationScopeNotice | null;
+  readonly ownTranscriptId?: string | null;
   /** Earlier relPath -> Document bindings for this conversation so no other Document steals a path (#4392). */
   readonly previousBindings?: Readonly<Record<string, ConversationFilePathBinding>>;
   /** Extra paths reserved by unrecognized manifest bindings so no new Document takes them (#4392). */
@@ -216,6 +223,7 @@ export function planConversationFiles(input: {
       ) ?? claimUniqueName(takenIn(dir), baseName, ".txt", maxFileChars, nextIn(dir));
     const relPath = `${dir}/${fileName}`;
     const fullRelPath = `${libraryDir}/${relPath}`;
+    const incomplete = doc.incomplete === true || Boolean(doc.notRead);
     const entry: DocEntry = {
       kind: "document",
       documentId: doc.id,
@@ -227,6 +235,8 @@ export function planConversationFiles(input: {
       size: doc.size,
       relPath,
       fullRelPath,
+      ...(doc.notRead !== undefined && { notRead: doc.notRead }),
+      ...(incomplete && { incomplete: true }),
       dir,
     };
     docEntries.push(entry);
@@ -275,6 +285,8 @@ export function planConversationFiles(input: {
     unready,
     notSharedCount: input.notSharedCount,
     nothingShared: input.nothingShared,
+    scopeNotice: input.scopeNotice,
+    ownTranscriptId: input.ownTranscriptId,
     lookups: lookupsOf(libraryDir, docEntries, noteEntries),
   });
 }

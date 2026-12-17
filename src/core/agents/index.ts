@@ -555,6 +555,7 @@ export function createAgents(options: AgentsOptions) {
       ...(listenProblem !== null && { listenerUnavailable: true as const }),
       ...(disconnectedNames && { disconnectedNames }),
       customAcpCommand,
+      ...(options.conversationFiles && { conversationFiles: true as const }),
     };
   };
 
@@ -2007,7 +2008,7 @@ export function createAgents(options: AgentsOptions) {
     draftTarget(
       pairingId: string,
       mindId: string,
-      front: Pick<ConversationRun["front"], "mindId" | "selection">,
+      front: Pick<ConversationRun["front"], "mindId" | "selection" | "reviseProposal">,
       version?: string,
     ) {
       try {
