@@ -86,7 +86,7 @@ export function createAcpNarrowChecks(options: AcpNarrowChecksOptions) {
   });
 
   const resolveInheritedMode = (mindId: string, pairingId: string): NoteMode | undefined => {
-    const pending = conversations.modeFor("", pairingId);
+    const pending = conversations.modeFor("", pairingId, mindId);
     if (pending && (NOTE_MODES as readonly string[]).includes(pending)) return pending as NoteMode;
     const rows = options.db.all<{ conversation_id: string }>(
       `SELECT t.conversation_id FROM own_ai_turns t
