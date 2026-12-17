@@ -149,6 +149,10 @@ export const messages = {
   "agents.check.notYourTask":
     "Nothing of this report was kept: task {task} isn’t one this check gave you. Report each sentence with the task that gave it ({tasks}).",
   // An outside agent has a note it wrote checked (#3317).
+  "agents.check.heldElsewhere":
+    "Sentences {sentences} are being checked by another run, which marks them: nothing needs reporting for them.",
+  "agents.check.heldElsewhere.one":
+    "Sentence {sentences} is being checked by another run, which marks it: nothing needs reporting for it.",
   "agents.check.notYours":
     "Only a note this agent wrote with create_mind can be checked. It didn’t write this one.",
   "agents.check.nothingLeft":

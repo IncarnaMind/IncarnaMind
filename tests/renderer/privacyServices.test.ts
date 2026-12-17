@@ -82,6 +82,14 @@ describe("decisionOf", () => {
     });
   });
 
+  test("a service whose agreement the User took back is not allowed, never not asked (#4292)", () => {
+    const takenBack: DataFlowStatus = {
+      ...status("hosted-agents", OPENAI, { consent: "not-asked", decidedAt: null, chosen: false }),
+      takenBack: true,
+    };
+    expect(decisionOf(uses(takenBack))).toEqual({ kind: "declined", at: null });
+  });
+
   test("a service allowed for some uses says so", () => {
     expect(
       decisionOf(

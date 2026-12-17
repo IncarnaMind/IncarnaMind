@@ -52,6 +52,8 @@ export interface Cell {
 
 export interface Sheet {
   name: string;
+  /** Hidden or very hidden in the workbook, read because the User asked (#2338). */
+  hidden?: true;
   cells: Cell[];
   /** Merged ranges, e.g. "A1:F1". */
   merges: string[];

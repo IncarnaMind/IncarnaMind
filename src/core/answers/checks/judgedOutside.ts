@@ -420,6 +420,8 @@ export interface LandedCheck {
   changedCites?: number[];
   /** Sentence numbers reported that are not in this check (#3961). */
   unknown: number[];
+  /** Sentences reported that another run of a shared check holds, which that run marks (#4249). */
+  heldElsewhere?: number[];
   /** Each change given that wasn't kept, why, and the sentence text IncarnaMind holds for `n` (#3973). */
   changesNotKept: { n: number; why: ChangeNotKept; text?: string }[];
   /** What of `rows` couldn't be read, as the agent wrote it (`workbookRowsApplying`, #3986). */
@@ -505,6 +507,8 @@ export interface JudgedOutsideOptions {
     mindId: string,
     sourceText?: string,
     searchedFrom?: string,
+    /** The Documents the AI that judged it may search; none: every Document (#4292). */
+    reach?: ReadonlySet<string>,
   ): ClaimCheckAttributes;
   /**
    * Persists `versions` for `mindId` before any mark referencing them is written (#3961).
@@ -1340,14 +1344,16 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
     agentLibraryVersion?: string | null,
     allDocuments = false,
   ) => {
-    const { empty, check, folderId } = options.scopeOf(mindId, allDocuments);
+    const { empty, check } = options.scopeOf(mindId, allDocuments);
     if (empty?.unsearchable === "reading") return { ok: false, reason: "reading" } as const;
     if (empty) return { ok: false, reason: "no-documents" } as const;
     const admitted = admitReachDocuments(check, reach, options.searched, allDocuments);
     if (!admitted.ok) return admitted;
     const reader: Reader = {
       versions: versionsWithLibrary(options.documentVersions(), agentLibraryVersion),
-      folderId,
+      // The Note's own Folder, not the one its chosen scope searches: a scope of one Folder would
+      // read as none, and every mark just made as stale (#4292).
+      folderId: check.marked.folderId,
       scope: content.readSettings(mindId, mindScopeIn),
       reach,
       title: options.titleOf?.(mindId) ?? "",
@@ -1946,6 +1952,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const contextOf = contextReader(verification, tableCache, title);
           const framing = framingReader(title);
           const kept = given.get(task);
+          const givenAt = kept?.givenAt;
           const taskLines = sentencesOf(
             task,
             mindId,
@@ -2083,6 +2090,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
           const unknownCitesSet = new Set<number>();
           const changedCitesSet = new Set<number>();
           const unknownSet = new Set<number>();
+          const heldElsewhere = new Set<number>();
           const explainAgain: number[] = [];
           const explainAgainTexts: { n: number; text: string }[] = [];
           const changesNotKept: LandedCheck["changesNotKept"] = [];
@@ -2245,9 +2253,12 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               continue;
             }
             if (reported.has(each.n)) continue;
-            // In a shared check a sentence lands from the one task that holds it (#3946).
-            if (share && share.held.get(lineId(sentence)) !== task) continue;
             const id = lineId(sentence);
+            // In a shared check a sentence lands from the one task that holds it (#3946).
+            if (share && share.held.get(id) !== task) {
+              if (share.held.has(id)) heldElsewhere.add(each.n);
+              continue;
+            }
             if (framingChanged.has(each.n)) {
               reported.add(each.n);
               changed.push(each.n);
@@ -2355,7 +2366,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
             const change =
               givenChangeVal && "change" in givenChangeVal ? givenChangeVal.change : null;
             const fullMark = attachOutsideMarkExtras(
-              options.withResult(mark, result, at, blocks, mindId, sentence.said, kept?.givenAt),
+              options.withResult(mark, result, at, blocks, mindId, sentence.said, givenAt, reach),
               result,
               change,
               confirmedOtherwise,
@@ -2651,6 +2662,7 @@ export function createJudgedOutside(options: JudgedOutsideOptions) {
               ...(unknownCites.length > 0 && { unknownCites }),
               ...(changedCites.length > 0 && { changedCites }),
               unknown,
+              ...(heldElsewhere.size > 0 && { heldElsewhere: [...heldElsewhere] }),
               changesNotKept,
               rowsNotGiven: [...rowsNotGiven],
               rowsNotListed: [...rowsNotListed],

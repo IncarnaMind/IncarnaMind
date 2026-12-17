@@ -2,6 +2,8 @@ export const messages = {
   "home.active": "Active {time}",
   "home.ask.cantRead": "Your AI can’t read new notes",
   "home.ask.cantRead.one": "{agent} can’t read new notes",
+  "home.ask.cantRead.document": "Your AI can read this Document, not new notes",
+  "home.ask.cantRead.document.one": "{agent} can read this Document, not new notes",
   "home.ask.placeholder": "Ask {agent} about your files…",
   "home.comingUp": "Coming up",
   "home.greeting.afternoon": "Good afternoon",

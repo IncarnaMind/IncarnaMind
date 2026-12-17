@@ -436,6 +436,8 @@ function Sheets({
               data-testid="viewer-sheet-tab"
               onClick={() => setActive(index)}
               className="viewer-sheet-tab"
+              data-hidden={each.hidden}
+              title={each.hidden ? t("viewer.sheet.hidden") : undefined}
               style={
                 each.layout?.tabColor
                   ? ({ "--sheet-tab-color": each.layout.tabColor } as CSSProperties)

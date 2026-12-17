@@ -352,7 +352,7 @@ describe("The computer's sound", () => {
       }
     };
     nothing(14 * SECOND);
-    expect((await meetingOf(core, id)).sources.microphone).toBe("recording");
+    expect((await meetingOf(core, id)).sources.microphone).toBe("late");
     const silent = nextEvent(core, "meetings.changed");
     nothing(SECOND);
     expect((await silent).find((each) => each.id === id)?.sources.microphone).toBe("silent");
@@ -371,6 +371,99 @@ describe("The computer's sound", () => {
     ]);
     await core.stopMeeting(id);
   });
+
+  /** Seconds pass with nothing from the microphone, the computer's sound coming meanwhile when asked for. */
+  const withoutMicrophone =
+    (
+      clock: ReturnType<typeof manualClock>,
+      capture: { push: (source: "system", ms: number) => void },
+    ) =>
+    (ms: number, system = false) => {
+      for (let at = 0; at < ms; at += SECOND) {
+        clock.advance(SECOND);
+        if (system) capture.push("system", SECOND);
+        vi.advanceTimersByTime(SECOND);
+      }
+    };
+
+  // protects=a microphone that gives nothing after Record is waited for from two seconds, the call's sound not hiding it, until its first sound; fails_when=the wait shows before two seconds, the computer's sound ends it, or sound doesn't; no_claim=the words on screen, which the smoke test covers.
+  test("a microphone that gives nothing for two seconds after Record is waited for, while the computer's sound comes, until its sound comes", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const dataDir = await createTempDataFolder();
+    const { core, capture, clock, record } = await meetingCore(dataDir);
+    const { id } = await core.createMeeting();
+    await core.startMeeting({ meetingId: id });
+    const wait = withoutMicrophone(clock, capture);
+    wait(SECOND, true);
+    expect((await meetingOf(core, id)).sources.microphone).toBe("recording");
+    wait(SECOND, true);
+    expect((await meetingOf(core, id)).sources).toEqual({
+      microphone: "late",
+      system: "recording",
+    });
+    wait(3 * SECOND, true);
+    expect((await meetingOf(core, id)).sources.microphone).toBe("late");
+
+    record(SECOND);
+    expect((await meetingOf(core, id)).sources.microphone).toBe("recording");
+    await core.stopMeeting(id);
+  });
+
+  // protects=a device that gives only silence is waited for too, then said not to be heard at fifteen seconds; fails_when=all-silent frames end the wait, or fifteen seconds of them aren't silent
+  test("a microphone that gives only silence from the start is waited for, then isn't heard at fifteen seconds", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const dataDir = await createTempDataFolder();
+    const { core, record } = await meetingCore(dataDir, manualClock(), {
+      systemAudio: false,
+      microphone: "silent",
+    });
+    const { id } = await core.createMeeting();
+    await core.startMeeting({ meetingId: id, systemAudio: false });
+    record(1500, ["microphone"]);
+    expect((await meetingOf(core, id)).sources.microphone).toBe("recording");
+    record(SECOND, ["microphone"]);
+    expect((await meetingOf(core, id)).sources.microphone).toBe("late");
+    record(12 * SECOND, ["microphone"]);
+    expect((await meetingOf(core, id)).sources.microphone).toBe("late");
+    record(SECOND, ["microphone"]);
+    expect((await meetingOf(core, id)).sources.microphone).toBe("silent");
+    await core.stopMeeting(id);
+  });
+
+  // protects=each way the microphone opens again (Resume after Pause, unmuting it, a new device) waits for it anew, and a pause ends the wait; fails_when=a reopened microphone is never waited for, or a paused one is
+  test.each(["Pause and Resume", "unmuting it", "a new device"] as const)(
+    "the microphone is waited for again from %s on",
+    async (reopening) => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      const dataDir = await createTempDataFolder();
+      const { core, capture, clock, record } = await meetingCore(dataDir, manualClock(), {
+        systemAudio: false,
+      });
+      const { id } = await core.createMeeting();
+      await core.startMeeting({ meetingId: id, systemAudio: false });
+      record(3 * SECOND, ["microphone"]);
+      const wait = withoutMicrophone(clock, capture);
+      if (reopening === "Pause and Resume") {
+        await core.pauseMeeting(id);
+        wait(10 * SECOND);
+        await core.resumeMeeting(id);
+      } else if (reopening === "unmuting it") {
+        await core.setMeetingMicrophone({ meetingId: id, paused: true });
+        wait(10 * SECOND);
+        expect((await meetingOf(core, id)).sources.microphone).toBe("recording");
+        await core.setMeetingMicrophone({ meetingId: id, paused: false });
+      } else {
+        capture.report("microphone", "recording");
+      }
+      wait(SECOND);
+      expect((await meetingOf(core, id)).sources.microphone).toBe("recording");
+      wait(SECOND);
+      expect((await meetingOf(core, id)).sources.microphone).toBe("late");
+      record(SECOND, ["microphone"]);
+      expect((await meetingOf(core, id)).sources.microphone).toBe("recording");
+      await core.stopMeeting(id);
+    },
+  );
 
   test("a recording that never got any audio says so when it stops (#3248)", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });

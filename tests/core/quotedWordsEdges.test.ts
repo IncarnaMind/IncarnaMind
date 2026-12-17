@@ -4,7 +4,8 @@
  * a page that can't be checked, and two Citations in one sentence.
  */
 import { describe, expect, test } from "vitest";
-import { type RecheckDocuments, recheckKept } from "../../src/core/answers/citations";
+import { recheckKept } from "../../src/core/answers/citations";
+import type { RecheckDocuments } from "../../src/core/answers/recheckDocuments";
 import { parseQuotedWords } from "../../src/shared/citations";
 import {
   askAndFinish,

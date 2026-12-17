@@ -81,6 +81,8 @@ export interface PdfPage {
   landscape?: boolean;
   /** The page's /Rotate value in degrees, as a PDF viewer applies it. */
   rotation?: number;
+  /** The page's MediaBox width and height in points, if not US Letter's (612 × 792): A3 is 842 × 1191. */
+  size?: readonly [number, number];
 }
 
 /** A JPEG's width, height and number of colour components, from its frame header. */
@@ -581,7 +583,13 @@ export function buildPdf(pages: readonly PdfPage[], options: PdfOptions = {}): U
         `/Filter /DCTDecode /Length ${data.length} >>\nstream\n${data}\nendstream`;
       scan = ` /XObject << /Scan ${id} 0 R >>`;
     }
-    const size = page.scan ? (page.landscape ? "842 595" : "595 842") : "612 792";
+    const size = page.size
+      ? page.size.join(" ")
+      : page.scan
+        ? page.landscape
+          ? "842 595"
+          : "595 842"
+        : "612 792";
     const annotations = [
       ...(page.fields ?? []).map((field) => {
         const id = nextId++;
