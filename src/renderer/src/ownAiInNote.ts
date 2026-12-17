@@ -747,6 +747,7 @@ function heard(event: NoteTurnEvent): void {
   putConversation(event.conversationId, nextAsk);
   if (adopted) {
     selectConversation(event.pairingId, event.conversationId);
+    if (nextAsk.stopping) void core.stopInNote(event.conversationId);
     if (useNoteAsks.getState().pendingByPairing[event.pairingId]?.turnId === null) {
       putPending(event.pairingId, null);
     }

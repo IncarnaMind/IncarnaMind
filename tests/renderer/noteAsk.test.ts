@@ -62,6 +62,10 @@ const bridge = {
   runningTurns: [] as NoteTurnEvent[],
   noteRunningTurns: async () => bridge.runningTurns,
   discardInNote: async () => true,
+  stops: [] as string[],
+  stopInNote: async (key: string) => {
+    bridge.stops.push(key);
+  },
   conversations: [] as NoteConversationSummary[],
   noteConversations: async () => bridge.conversations,
   latestByMind: {} as Record<string, string | null>,
@@ -129,6 +133,7 @@ const {
   sendUnsent,
   setNoteDraft,
   startNewConversation,
+  stopInNote,
   turnApplied,
   useEditedRequests,
   useNoteAsks,
@@ -139,6 +144,7 @@ const {
   withoutCitations,
   writingAsAsked,
 } = await import("../../src/renderer/src/ownAiInNote");
+const { putNoteAgents, useAskable } = await import("../../src/renderer/src/askYourAiStore");
 const { useNotices } = await import("../../src/renderer/src/notices");
 const { useUndo } = await import("../../src/renderer/src/undo");
 const { waitForNoteTurn } = await import("../../src/renderer/src/citationUpdateState");
@@ -189,6 +195,7 @@ beforeEach(() => {
   bridge.updated = [];
   bridge.handed = [];
   bridge.deleted = [];
+  bridge.stops = [];
   bridge.runningTurns = [];
   bridge.conversations = [];
   bridge.latestByMind = {};
@@ -1402,6 +1409,56 @@ describe("a change made while the request runs (#3885)", () => {
       bridge.askInNote = originalAsk;
       bridge.runningTurns = originalRunning;
       bridge.now = null;
+    }
+  });
+
+  // protects=Stop pressed before a blank Send has its conversation reaches that conversation even when its first working event comes before the Send returns, and no other conversation says Stopping (#4392); fails_when=heard() adopts the conversation without passing the Stop on to the core
+  test("Stop pressed on a blank Send stops its conversation when the first event comes before the Send returns (#4392)", async () => {
+    const originalAsk = bridge.askInNote;
+    const askable = useAskable.getState();
+    try {
+      putNoteAgents("mind-B", [claude]);
+      let resolveBlank!: (value: NoteRequestStart) => void;
+      bridge.askInNote = () =>
+        new Promise<NoteRequestStart>((resolve) => {
+          resolveBlank = resolve;
+        });
+      const sending = askInNote(
+        "mind-B",
+        { words: "Sum up", quote: "", selection: null },
+        { conversationId: null, pairingId: claude.id },
+      );
+      await stopInNote("mind-B", {
+        conversationId: null,
+        pairingId: claude.id,
+        mindId: "mind-B",
+        startedAt: null,
+      });
+      expect(bridge.stops).toEqual(["mind-B"]);
+
+      const working = { mindId: "mind-B", pairingId: claude.id, state: "working" } as const;
+      tell(
+        event({ ...working, conversationId: "conv-other", turnId: "t-other", askedIn: "window-2" }),
+      );
+      expect(ask("conv-other")?.stopping).toBeUndefined();
+      expect(bridge.stops).toEqual(["mind-B"]);
+
+      tell(event({ ...working, conversationId: "conv-new", turnId: "t-new" }));
+      expect(ask("conv-new")?.stopping).toBe(true);
+      expect(bridge.stops).toEqual(["mind-B", "conv-new"]);
+
+      resolveBlank({
+        kind: "started",
+        pairing: claude,
+        conversationId: "conv-new",
+        turnId: "t-new",
+      });
+      await sending;
+      expect(ask("conv-new")?.stopping).toBe(true);
+      expect(bridge.stops).toEqual(["mind-B", "conv-new"]);
+    } finally {
+      bridge.askInNote = originalAsk;
+      useAskable.setState(askable, true);
     }
   });
 
