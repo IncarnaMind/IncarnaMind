@@ -197,7 +197,9 @@ it("reads a 30 MB Document in short stretches, holding at most twice its text", 
   }
 });
 
-it("reads an ordinary Library of 2,000 Documents no slower", { timeout: 600_000 }, async () => {
+it("reads an ordinary Library of 2,000 Documents at most 0.1 ms a Document slower", {
+  timeout: 600_000,
+}, async () => {
   const library = await libraryOf(async (core, sourceDir, dataDir) => {
     const built = await buildSyntheticLibrary(core, dataDir, sourceDir, 2000);
     return [...built.documentIds];
@@ -239,16 +241,21 @@ it("reads an ordinary Library of 2,000 Documents no slower", { timeout: 600_000 
         expect(result.bytes).toBeGreaterThan(100 * 1024 * 1024);
       }
     }
+    // The fastest run of each: a run slowed by other work on a shared runner is never the fastest.
+    const fastestWhole = Math.min(...whole);
+    const fastestPaged = Math.min(...paged);
+    const perDocumentMs = (fastestPaged - fastestWhole) / library.ids.length;
     console.log(
       `[document-text-in-pages-library] ${JSON.stringify({
         platform: process.platform,
         documents: library.ids.length,
         wholeMs: whole.map(ms),
         pagedMs: paged.map(ms),
+        perDocumentMs: Math.round(perDocumentMs * 1000) / 1000,
       })}`,
     );
-    // The fastest run of each: a run slowed by other work on a shared runner is never the fastest.
-    expect(Math.min(...paged)).toBeLessThanOrEqual(Math.min(...whole) * 1.1);
+    expect(perDocumentMs).toBeLessThanOrEqual(0.1);
+    expect(fastestPaged).toBeLessThanOrEqual(fastestWhole * 1.1);
   } finally {
     library.close();
   }

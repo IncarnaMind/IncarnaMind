@@ -12,7 +12,11 @@ import {
   ANOTHER_VERSION,
   documentTextInPages,
 } from "../../src/core/agents/conversationFilesPagedText";
-import { UNITS_READ_BYTES, UNITS_READ_ROWS } from "../../src/core/documents/unitsInPages";
+import {
+  readUnitsInPages,
+  UNITS_READ_BYTES,
+  UNITS_READ_ROWS,
+} from "../../src/core/documents/unitsInPages";
 import type { Database } from "../../src/core/storage";
 import { buildSyntheticLibrary } from "../helpers/conversationFilesScale";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
@@ -295,6 +299,46 @@ describe("a Document's copy read a part at a time (#4392)", () => {
       const read = await library.documents.readUnitsInPages(id, pace);
       expect(read).toEqual({ kind: "read", ...library.documents.readUnits(id) });
       expect(pace.yields).toBeGreaterThanOrEqual(count / UNITS_READ_ROWS);
+    } finally {
+      library.close();
+    }
+  });
+  // protects=a streamed read ends at the row its reader turns down, and the same read can run again at once (#4392); fails_when=the rows after it are still read, or the next read of the statement fails
+  it("ends a streamed read where its reader stops it", async () => {
+    const library = await libraryOf(async () => []);
+    try {
+      const sql =
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50) SELECT i FROM n";
+      for (const stopAt of [3, 50]) {
+        const seen: number[] = [];
+        library.db.eachRow?.(sql, [], (row) => {
+          seen.push(Number(row[0]));
+          if (seen.length === stopAt) return false;
+        });
+        expect(seen).toEqual(Array.from({ length: stopAt }, (_, index) => index + 1));
+      }
+    } finally {
+      library.close();
+    }
+  });
+  // protects=a database whose driver cannot stream rows still reads a Document's Units, in parts, as one read gives them (#4392); fails_when=the read throws without the streamed read, or its Units differ
+  it("reads in parts where the database cannot stream rows", async () => {
+    const library = await libraryOf(async (core, sourceDir, dataDir) => [
+      ...(await buildSyntheticLibrary(core, dataDir, sourceDir, 1, 1, [2_000])).documentIds,
+    ]);
+    try {
+      const id = library.ids[0] ?? "";
+      const { eachRow: _streams, ...rest } = library.db;
+      const unstreamed: Database = rest;
+      const toUnit = (row: { page: number | null; text: string }) => ({
+        page: row.page,
+        text: row.text,
+      });
+      const pace = paceOf(undefined);
+      const read = await readUnitsInPages(unstreamed, id, toUnit, pace);
+      expect(read).toEqual(await readUnitsInPages(library.db, id, toUnit, paceOf(undefined)));
+      expect(read.kind === "read" && read.units.length).toBeGreaterThan(0);
+      expect(pace.yields).toBeGreaterThan(0);
     } finally {
       library.close();
     }

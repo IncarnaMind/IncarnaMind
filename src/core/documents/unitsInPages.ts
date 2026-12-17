@@ -37,23 +37,22 @@ export type UnitsInPages =
 
 const SIZES = `SELECT id, octet_length(text) AS bytes FROM document_pages
   WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`;
-/** A version's Units, as `readUnits` reads them. */
-const ALL = `SELECT page, text, kind, label, anchors FROM document_pages
+/**
+ * A version's Units as `readUnits` reads them, each with its size; a Unit longer than the most
+ * one read takes comes without its text, so it is never held whole.
+ */
+const ALL = `SELECT page, CASE WHEN octet_length(text) <= ? THEN text END, kind, label, anchors,
+  octet_length(text) FROM document_pages
   WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`;
-/** The version kept, and the size of its text in bytes and in Units. */
-const HEAD = `SELECT d.content_hash AS contentHash,
-  coalesce(sum(octet_length(p.text)), 0) AS bytes, count(p.id) AS rows
-  FROM documents d LEFT JOIN document_pages p
-  ON p.document_id = d.id AND p.content_hash = d.content_hash AND p.deleted_at IS NULL
-  WHERE d.id = ? AND d.deleted_at IS NULL GROUP BY d.id`;
 
 /**
  * A Document's current Units as `readUnits` gives them, read a part at a time with a yield
  * between parts, so a large Document never holds the main process for one long query (#4392).
- * A Document whose Units fit one part is read at once. Else the Units read are those of the
- * version kept when the reading began: its rows are listed then, each part first finds that
- * version still the Document's and reads only those rows, and the list is read again at the end;
- * any difference, or the Document gone, is `changed`, never Units of two versions.
+ * A Document whose Units fit one part is read at once, by the same two statements as
+ * `readUnits`. Else the Units read are those of the version kept when the reading began: its
+ * rows are listed then, each part first finds that version still the Document's and reads only
+ * those rows, and the list is read again at the end; any difference, or the Document gone, is
+ * `changed`, never Units of two versions.
  */
 export async function readUnitsInPages(
   db: Database,
@@ -67,15 +66,13 @@ export async function readUnitsInPages(
     throw new RangeError(`A part of a Document's text takes at least one byte, not ${most}.`);
   }
   if (pace.stopped?.()) return { kind: "stopped" };
-  const head = db.get<{ contentHash: string; bytes: number; rows: number }>(HEAD, [documentId]);
-  if (!head) throw new NotFoundError({ key: "error.document.notFound" });
-  const { contentHash } = head;
-  if (head.bytes <= most && head.rows <= UNITS_READ_ROWS) {
-    // Read by its version, so the Units are those of the version given with them.
-    const rows = db.all<Omit<StoredUnit, "id">>(ALL, [documentId, contentHash]);
-    if (rows.length !== head.rows) return { kind: "changed" };
-    return { kind: "read", contentHash, units: rows.map(toUnit) };
-  }
+  const contentHash = db.get<{ content_hash: string }>(
+    "SELECT content_hash FROM documents WHERE id = ? AND deleted_at IS NULL",
+    [documentId],
+  )?.content_hash;
+  if (contentHash === undefined) throw new NotFoundError({ key: "error.document.notFound" });
+  const whole = readWhole(db, documentId, contentHash, most);
+  if (whole) return { kind: "read", contentHash, units: whole.map(toUnit) };
   const current = () =>
     db.get<{ content_hash: string }>(
       "SELECT content_hash FROM documents WHERE id = ? AND deleted_at IS NULL",
@@ -101,6 +98,35 @@ export async function readUnitsInPages(
     now.length === sizes.length &&
     now.every((each, index) => each.id === sizes[index]?.id);
   return same ? { kind: "read", contentHash, units } : { kind: "changed" };
+}
+
+/**
+ * The version's Units in one read when they fit one part: null as soon as they are found more
+ * than `most` bytes or `UNITS_READ_ROWS` rows, having held no more than about one part of them.
+ */
+function readWhole(
+  db: Database,
+  documentId: string,
+  contentHash: string,
+  most: number,
+): Omit<StoredUnit, "id">[] | null {
+  if (!db.eachRow) return null;
+  const rows: Omit<StoredUnit, "id">[] = [];
+  let bytes = 0;
+  let fits = true;
+  db.eachRow(ALL, [most, documentId, contentHash], (row) => {
+    bytes += Number(row[5]);
+    fits = bytes <= most && rows.length < UNITS_READ_ROWS;
+    if (!fits) return false;
+    rows.push({
+      page: row[0] === null ? null : Number(row[0]),
+      text: String(row[1]),
+      kind: String(row[2]),
+      label: row[3] === null ? null : String(row[3]),
+      anchors: row[4] === null ? null : String(row[4]),
+    });
+  });
+  return fits ? rows : null;
 }
 
 /**
