@@ -1295,6 +1295,74 @@ describe("Codex commandActions file reads, searches, listings, and safety on the
     }
   });
 
+  it("reads a copy through a grouped or semicolon-ended command and keeps other shapes raw", async () => {
+    const env = await startCodexCore(true);
+    try {
+      const readOf = (id: string, inner: string) => ({
+        id,
+        command: `/bin/zsh -lc '${inner}'`,
+        commandActions: [
+          {
+            type: "read",
+            command: inner,
+            name: "Alpha.txt",
+            path: "library/Harbour/Alpha.txt",
+          },
+        ],
+      });
+      const alpha = "library/Harbour/Alpha.txt";
+      const reads = [
+        readOf("exec-semi", `cat ${alpha};`),
+        readOf("exec-subshell", `(cat ${alpha})`),
+        readOf("exec-brace", `{ cat ${alpha}; }`),
+        readOf("exec-nested", `( { head -n 5 ${alpha}; } ; tail -n 5 ${alpha};)`),
+      ];
+      await env.setPlan(reads);
+      const s1 = await env.core.askInNote({
+        mindId: env.mind.id,
+        pairingId: env.pairing.id,
+        words: "Grouped reads",
+      });
+      const e1 = await waitTurnEnded(env.core, s1, env.events);
+      expect(e1.state).toBe("landed");
+      expect(workSteps(e1)).toHaveLength(reads.length);
+      expect(
+        workSteps(e1).every(
+          (s) => s.kind === "call" && s.tool === "read_passages" && s.documentId === env.alpha.id,
+        ),
+      ).toBe(true);
+
+      const raw = [
+        readOf("exec-command-cat", `command cat ${alpha}`),
+        readOf("exec-env-cat", `env cat ${alpha}`),
+        readOf("exec-after-group", `(cat ${alpha}) cat ${alpha}`),
+        readOf("exec-double-semi", `cat ${alpha};;`),
+        readOf("exec-brace-word", `{cat ${alpha}}`),
+        readOf("exec-brace-no-semi", `{ cat ${alpha} }`),
+        readOf("exec-open-group", `(cat ${alpha}`),
+        readOf("exec-close-group", `cat ${alpha})`),
+        readOf("exec-empty-group", `cat ${alpha}; ( )`),
+        readOf("exec-and-end", `cat ${alpha} &&`),
+      ];
+      await env.setPlan(raw);
+      const s2 = await env.core.askInNote({
+        mindId: env.mind.id,
+        pairingId: env.pairing.id,
+        conversationId: null,
+        words: "Other shapes",
+      });
+      const e2 = await waitTurnEnded(env.core, s2, env.events);
+      expect(e2.state).toBe("landed");
+      expect(workSteps(e2)).toHaveLength(raw.length);
+      expect(workSteps(e2).every((s) => s.kind === "own" && s.action.kind === "command")).toBe(
+        true,
+      );
+      expect(e2.reading?.kind).toBe("unknown");
+    } finally {
+      await env.core.close();
+    }
+  });
+
   it("trusts Codex read actions only for read-only commands and keeps rm, cp, touch, sed -i, and compound writes raw", async () => {
     const env = await startCodexCore(true);
     try {
