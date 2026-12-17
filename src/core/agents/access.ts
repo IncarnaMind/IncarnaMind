@@ -190,7 +190,6 @@ import {
   type RulesDeliveryOutcome,
   type RulesWay,
 } from "./checkRulesPaging";
-import { sessionReadsOf } from "./checkRunReads";
 import {
   extractNearMalformedInner,
   formatNearCitationAdvice,
@@ -432,6 +431,7 @@ import {
 import * as revise from "./reviseProposal";
 import { scopeLanguageHint } from "./searchLanguages";
 import { createSearchResultBuilder, prioritizePartials, searchPageMore } from "./searchNotes";
+import { sessionReadsOf } from "./sessionReads";
 import {
   addCoveredRange,
   buildSheetFramingPlan,
