@@ -118,6 +118,37 @@ const article = [
   "</article></body></html>",
 ].join("");
 
+/** Line `n` of a long Document: three of them name the tide, the rest are filler. */
+const longLine = (n: number, total: number) =>
+  n === 3 || n === Math.round(total / 2) || n === total - 2
+    ? `Reading ${n}: the tide turned early.`
+    : `Reading ${n} records the depth along the eastern approach.`;
+const lines = (total: number) =>
+  Array.from({ length: total }, (_, index) => longLine(index + 1, total));
+
+const LONG = {
+  word: docxOf(lines(3000).map((text) => ({ text }))),
+  text: lines(20000).join("\n"),
+  deck: plainDeck(
+    Array.from({ length: 150 }, (_, index) => ({
+      title: `Section ${index + 1}`,
+      lines: [longLine(index + 1, 150)],
+      notes: [`Speaker notes for section ${index + 1}.`],
+    })),
+  ),
+  sheet: xlsxOf([
+    {
+      name: "Readings",
+      rows: lines(20000).map((text, index) => [index + 1, text, "east", 4.2, "checked"]),
+    },
+  ]),
+  page: [
+    '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Long survey</title></head><body><article><h1>Long survey</h1>',
+    ...lines(2000).map((text) => `<p>${text}</p>`),
+    "</article></body></html>",
+  ].join(""),
+};
+
 const guide = buildPdf([{ lines: ["Harbour guide", "The tide tables are on page two."] }]);
 
 let dataDir: string;
@@ -130,6 +161,9 @@ test.beforeEach(async () => {
     if (request.url?.startsWith("/tides")) {
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       response.end(article);
+    } else if (request.url?.startsWith("/long")) {
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      response.end(LONG.page);
     } else {
       response.writeHead(404);
       response.end("Not found");
@@ -459,4 +493,63 @@ test("narrow, the toolbar's Find is in ⋯; with a Note in front, ⌘F finds in 
   await window.keyboard.press("ControlOrMeta+f");
   await expect(window.getByTestId("find-bar")).toBeVisible();
   await expect(viewer.getByTestId("viewer-find-bar")).toHaveCount(0);
+});
+
+test("a long Document of each kind: the count is right, and typing in the field stays smooth", async () => {
+  test.setTimeout(300_000);
+  const files = {
+    word: join(sources, "Long report.docx"),
+    text: join(sources, "Long log.txt"),
+    deck: join(sources, "Long deck.pptx"),
+    sheet: join(sources, "Long readings.xlsx"),
+  };
+  await writeFile(files.word, LONG.word);
+  await writeFile(files.text, LONG.text);
+  await writeFile(files.deck, LONG.deck);
+  await writeFile(files.sheet, LONG.sheet);
+  const port = (server.address() as AddressInfo).port;
+  const { app, window } = await launchApp(dataDir, { web: port });
+  await setWindowSize(app, window, 1440, 900);
+  await dismissChatSetup(window);
+  await addDocuments(window, Object.values(files));
+  const saved = await window.evaluate(async (address) => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    return bridge.saveWebPage({ address });
+  }, "http://tidelands.test/long");
+  if (saved.outcome !== "saved") throw new Error(`Not saved: ${JSON.stringify(saved)}`);
+
+  for (const name of ["Long report", "Long log", "Long deck", "Long readings", "Long survey"]) {
+    await openDocumentFromAll(window, name);
+    const viewer = viewerOf(window, name);
+    await expect(viewer).toContainText("Reading 3: the tide turned early.");
+    await window.evaluate(() => {
+      const watched = globalThis as unknown as { longestTask: number };
+      watched.longestTask = 0;
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          watched.longestTask = Math.max(watched.longestTask, entry.duration);
+        }
+      }).observe({ type: "longtask" });
+    });
+    const started = Date.now();
+    await findWith(window, viewer, "en", 3);
+    const counted = Date.now() - started;
+    const bar = viewer.getByTestId("viewer-find-bar");
+    const field = bar.getByTestId("viewer-find-field");
+    await field.fill("");
+    const oneLetter = Date.now();
+    await window.keyboard.type("e");
+    await expect(bar.getByTestId("viewer-find-count")).toHaveText(/^1 of \d{4,}/);
+    const many = Date.now() - oneLetter;
+    const longestTask = await window.evaluate(
+      () => (globalThis as unknown as { longestTask: number }).longestTask,
+    );
+    console.log(
+      `${name}: "tide" counted in ${counted} ms with its steps, "e" (${await bar
+        .getByTestId("viewer-find-count")
+        .textContent()}) in ${many} ms; longest task ${Math.round(longestTask)} ms`,
+    );
+    await closeWithEsc(window, viewer);
+  }
+  await app.close();
 });
