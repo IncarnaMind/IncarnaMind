@@ -13870,10 +13870,10 @@ export type NoteTurnProblem =
       | "evidence-unkept"
       | "check-unsupported"
       | "managed-settings"
-      | "settings-unreadable"
-      | "settings-invalid"
     >
   | "read-only"
+  /** The User said no to sending it to their own AI, and no AI could take it by its link (#4319). */
+  | "declined"
   /** The User's own AI must be updated before a Note's conversation can run on it (#3653). */
   | "update"
   /** It ended with no words and nothing changed (#3897). */

@@ -7,8 +7,9 @@ import {
   relativePositionToAbsolutePosition,
   ySyncPluginKey,
 } from "@tiptap/y-tiptap";
-import { takeOutOfHistory, type UndoStep, undoStackOf } from "./editorUndo";
+import { type UndoStep, undoStackOf } from "./editorUndo";
 import { MATH_TYPES } from "./noteSchema";
+import { takeOutOfHistory } from "./takenOut";
 
 export function mathAt(doc: ProseMirrorNode, pos: number): ProseMirrorNode | null {
   const node = pos >= 0 && pos < doc.content.size ? doc.nodeAt(pos) : null;

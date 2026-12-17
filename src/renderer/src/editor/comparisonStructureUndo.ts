@@ -15,12 +15,12 @@ import { type Undoable, UndoRefused, useUndo } from "../undo";
 import {
   historyOwnerOf,
   keepInSight,
-  onTakenOut,
   type UndoStack,
   type UndoStep,
   undoStackOf,
 } from "./editorUndo";
 import { historyEditor, keptHistory, onHistoryEnd, onHistoryShown } from "./keptHistories";
+import { onTakenOut } from "./takenOut";
 
 /** A column change the core made, and the column a line names. */
 export interface StructureChange {
