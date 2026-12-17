@@ -798,13 +798,15 @@ describe("Live Note writing from the reply stream (#4392)", () => {
       );
       request.progress?.({ kind: "said", text: "First writing lands before user edits." });
       // Land Writing 1 first via read_mind, then pause for the User edit.
-      structured(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
+      const reread = structured<{ version: string }>(
+        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+      );
       editBetween.reached();
       await resumeSecond.shut;
       structured(
         await agent.callTool({
           name: "start_writing",
-          arguments: { mindId, paragraph: "¶end+", version: read.version },
+          arguments: { mindId, paragraph: "¶end+", version: reread.version },
         }),
       );
       request.progress?.({ kind: "said", text: "Second writing lands after the User's words." });

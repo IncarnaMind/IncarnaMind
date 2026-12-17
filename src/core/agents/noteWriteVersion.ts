@@ -7,7 +7,7 @@ import {
   type ToldVersionEntry,
   type ToldVersionsState,
 } from "./namedNotePlaces";
-import { type ChangedCause, changedCause } from "./noteWriteCause";
+import { type ChangedCause, changedCause, wroteSince } from "./noteWriteCause";
 import {
   type AskedChange,
   isFirstWriteAddOnly,
@@ -90,9 +90,7 @@ export function inspectNoteVersion(input: {
   if (!then) return { ok: false, reason: "conflict", kept, then, settled };
   const moved = note.version !== version && then.settled !== settled.version;
   // Built before its own later write, a call may be a retry that already landed: it stays refused.
-  const since = kept?.told.slice(kept.told.indexOf(then) + 1) ?? [];
-  const wroteSince = since.some((each) => each.act !== "read" || each.settled === kept?.wrote);
-  if (moved && then.settled !== kept?.wrote && wroteSince) {
+  if (moved && wroteSince(kept, then)) {
     return { ok: false, reason: "conflict", kept, then, settled };
   }
   // A write lands beside the User's edits: what it names is checked Block by Block (#4392).

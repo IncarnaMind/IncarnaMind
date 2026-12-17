@@ -14,6 +14,13 @@ export type ChangedCause =
   | "versionOutOfDate"
   | "wrongNoteVersion";
 
+/** Whether the pairing wrote to the Note after it was told `then`; a read after the write replaces its entry. */
+export function wroteSince(kept: ToldVersionsState | undefined, then: ToldVersionEntry): boolean {
+  if (!kept || then.settled === kept.wrote) return false;
+  const since = kept.told.slice(kept.told.indexOf(then) + 1);
+  return since.some((each) => each.act !== "read" || each.settled === kept.wrote);
+}
+
 /** Who changed a Note since the version a write names: its own last write, another AI or the User. */
 export function changedCause(input: {
   blocks: Y.XmlFragment;
