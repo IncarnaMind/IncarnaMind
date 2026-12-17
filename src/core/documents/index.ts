@@ -111,7 +111,12 @@ import { keywordText } from "./keywords";
 import { createLanguageScanner } from "./languageScan";
 import { createLibrary, type LibraryHooks } from "./library";
 import { joinCjkLineWraps, onlyCjkLineWrapChange } from "./lineWrap";
-import { notReadLineOfPages, notReadLineOfParts, withNoText } from "./notRead";
+import {
+  notReadLineOfPages,
+  notReadLineOfParts,
+  stillReadingLineOfPages,
+  withNoText,
+} from "./notRead";
 import { createPassageIndex } from "./passageIndex";
 import { laidOut, type PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
@@ -167,6 +172,8 @@ import { createHybridToolSearch, type SearchToolOptions, searchDocumentsTool } f
 import { type CheckRecordDocument, listCheckRecordDocuments } from "./sideTables";
 import { createObservedVersionTracker, refreshDocumentSnapshot } from "./snapshotRefresh";
 import { isSource, nonSourceIds as nonSourceIdsOf } from "./sources";
+import { createStillReading, USABLE_STATUSES } from "./stillReading";
+import { storeChanges } from "./storeChanges";
 import { createTextCopies, type FillTurn } from "./textCopies";
 import type { TextLanguage } from "./textLanguage";
 import { readUnitsInPages, type UnitsInPages, type UnitsReadPace } from "./unitsInPages";
@@ -695,6 +702,7 @@ export function createDocuments(options: DocumentsOptions) {
    * from the pages it kept.
    */
   const heads = new Map<string, DocumentHead>();
+  const stillReading = createStillReading(db);
   const headOf = (row: Pick<DocumentRow, "id" | "content_hash">): DocumentHead | null => {
     const head = heads.get(row.id);
     return head && head.contentHash === row.content_hash ? head : null;
@@ -800,6 +808,12 @@ export function createDocuments(options: DocumentsOptions) {
     statusOf,
     progressOf,
     scanProgressOf: (documentId) => scanProgress.get(documentId) ?? null,
+    stillReadingOf: (row) => {
+      const pages = earlyStore(row) ? stillReading.pagesOf(row.id, row.content_hash) : [];
+      if (pages.length === 0) return null;
+      const reading = processor.stateOf(row.id) === "running" && scanProgress.has(row.id);
+      return { pages, waiting: !reading || textRecognition?.status().state !== "ready" };
+    },
     failureOfStored,
     unreadPages,
     ownFileOf,
@@ -936,10 +950,11 @@ export function createDocuments(options: DocumentsOptions) {
     for (const unit of stored) {
       const page = unit.page ?? 0;
       if (unit.label?.scan?.reader === reader || cited.has(page)) {
+        const { pending: _, ...label } = unit.label ?? {};
         keep.set(page, {
           page,
           kind: unit.kind ?? "page",
-          label: unit.label ?? null,
+          label: unit.label ? label : null,
           text: unit.text,
           anchors: unit.anchors ?? null,
         });
@@ -996,14 +1011,14 @@ export function createDocuments(options: DocumentsOptions) {
          WHERE document_id = ? AND content_hash = ? AND page = ? AND deleted_at IS NULL`,
         [at, at, documentId, contentHash, BigInt(unit.page)],
       );
-      insertPages(documentId, contentHash, [unit], versionMomentOf(row, at));
+      // Its Passage comes with the last store: until then a restart must still know it (#3289).
+      const pending = stillReading.has(documentId, contentHash);
+      const stored = pending ? { ...unit, label: { ...unit.label, pending: true as const } } : unit;
+      insertPages(documentId, contentHash, [stored], versionMomentOf(row, at));
     });
   }
 
-  const jobFor = (
-    row: Pick<DocumentRow, "id" | "kind" | "path" | "content_hash" | "read_hidden_sheets">,
-    priority = false,
-  ): ProcessingJob => ({
+  const jobFor = (row: DocumentRow, priority = false): ProcessingJob => ({
     task: "process",
     documentId: row.id,
     kind: row.kind as DocumentKind,
@@ -1018,6 +1033,9 @@ export function createDocuments(options: DocumentsOptions) {
             reader: textRecognition.reader,
             keep: keptScans(row),
             head: { pages: ROUTING_PAGES, passages: ORGANIZE_PASSAGES },
+            ...(earlyStore(row) && {
+              earlyStored: row.content_hash ?? undefined,
+            }),
           }
         : textRecognition && (row.kind === "web" || row.kind === "image")
           ? { reader: textRecognition.reader, keep: null }
@@ -1269,6 +1287,34 @@ export function createDocuments(options: DocumentsOptions) {
   interface Recorded {
     status: DocumentStatus;
     replaced: boolean;
+    /** Some of its Passages were replaced, the rest kept (`storeTheRest`). */
+    changed?: boolean;
+  }
+
+  /** Whether a Document was stored while its scanned pages are read, its last store to come (#3289). */
+  const earlyStore = (row: DocumentRow): boolean =>
+    USABLE_STATUSES.has(row.status) && stillReading.has(row.id, row.content_hash);
+
+  /** The last store of a version stored early (#3289). Run in a transaction. */
+  function storeTheRest(
+    row: DocumentRow,
+    result: Extract<ProcessingResult, { outcome: "ready" }>,
+    at: string,
+  ): Recorded {
+    const { contentHash } = result;
+    const changed = storeChanges({
+      db,
+      at,
+      documentId: row.id,
+      result,
+      insertPages: (pages) => insertPages(row.id, contentHash, pages, versionMomentOf(row, at)),
+      insertPassages: (passages) => insertPassages(row.id, contentHash, passages),
+      index,
+      textCopies,
+      stillReading,
+      status: () => indexedStatus(row) ?? "ready",
+    });
+    return { status: changed.status, replaced: false, changed: changed.passages };
   }
 
   /**
@@ -1287,7 +1333,8 @@ export function createDocuments(options: DocumentsOptions) {
     if (result.outcome === "stopped") return undefined;
     const recorded = db.transaction((): Recorded | undefined => {
       const row = find(job.documentId);
-      if (row?.status !== "extracting") return undefined;
+      const early = row !== undefined && earlyStore(row);
+      if (!row || (row.status !== "extracting" && !early)) return undefined;
       indexName(row.id, row.name);
       // The same bytes read again into other text whose encoding couldn't be told for sure
       // (#4032): the text an earlier version read stays, as a User may have cited it; only a
@@ -1315,6 +1362,9 @@ export function createDocuments(options: DocumentsOptions) {
         ]);
       }
       const at = now();
+      if (early && result.outcome === "ready" && result.contentHash === row.content_hash) {
+        return storeTheRest(row, result, at);
+      }
       if (keptReading !== null && result.outcome === "ready") {
         const keptParts = result.parts
           ? {
@@ -1475,6 +1525,7 @@ export function createDocuments(options: DocumentsOptions) {
         }
         insertPages(job.documentId, result.contentHash, result.pages, versionMomentOf(row, at));
         textCopies.record(version, result.pages);
+        stillReading.stored(job.documentId, result.contentHash, result.pages);
         // Searchable now, by its words: while embeddings are off, that is all there is to do.
         status = unchanged
           ? (indexedStatus(row) ?? "ready")
@@ -1782,6 +1833,10 @@ export function createDocuments(options: DocumentsOptions) {
       reading.started(job.documentId, warm);
       const row = find(job.documentId);
       observedVersions.noteStart(job.documentId, row?.content_hash);
+      // Stored already while its scanned pages are read, it stays as it is meanwhile (#3289).
+      if (row && job.scan && earlyStore(row)) {
+        return { ...job, scan: { ...job.scan, keep: keptScans(row) } };
+      }
       if (row?.status !== "queued") return undefined;
       setStatus(job.documentId, "extracting");
       announce(job.documentId);
@@ -1869,56 +1924,10 @@ export function createDocuments(options: DocumentsOptions) {
         keywordUpgradeNext?.();
       }
     },
-    onResult(job, result) {
-      const scanned = scanProgress.delete(job.documentId);
-      heads.delete(job.documentId);
-      const recorded = record(job, result);
-      if (recorded === undefined) return; // deleted, or queued again, while processing
-      const { status, replaced } = recorded;
-      // Any vectors from an earlier processing went with the old Passages.
-      if (replaced) vectors.removeDocument(job.documentId);
-      const rereadPriority = observedVersions.rereadPriority(
-        job,
-        result,
-        options.readsTimedByWriter(job.file),
-      );
-      if (rereadPriority !== null) {
-        process(job.documentId, rereadPriority, true);
-        return;
-      }
-      if (result.outcome === "ready" && !scanned) {
-        reading.processed(job.documentId, job.kind, result.size, status === "ready");
-      }
-      if (result.outcome === "file-unreadable") {
-        if (find(job.documentId)?.path !== job.file) {
-          // The file moved while it was being read: read it where it is now.
-          announce(job.documentId);
-          process(job.documentId);
-          return;
-        }
-        checkFile(job.file);
-      }
-      if (status === "ready") {
-        // The version indexed before, ready again: tagged, if it still needs to be.
-        try {
-          options.onReady?.(job.documentId);
-        } catch (error) {
-          reportError(error);
-        }
-      }
-      // Its turn to be embedded may come at once: then the queue has announced it.
-      if (!(status === "embedding" && embedding.enqueue(job.documentId))) {
-        announce(job.documentId);
-      }
-      if (status === "waiting-for-model") model.ensure();
-      if (status === "embedding" || status === "waiting-for-model") {
-        try {
-          options.onText?.(job.documentId);
-        } catch (error) {
-          reportError(error);
-        }
-      }
+    onEarly(job, result) {
+      if (find(job.documentId)?.status === "extracting") settle(job, result, true);
     },
+    onResult: (job, result) => settle(job, result, false),
     onMetadata(job, result) {
       metadataQueued = false;
       if (result.outcome === "read") {
@@ -1955,6 +1964,60 @@ export function createDocuments(options: DocumentsOptions) {
       readNextMetadata();
     },
   });
+
+  /**
+   * Writes a job's result, `early` when it is the version as it can be used while its scanned pages
+   * are still read (#3289), and does what the version stored asks: embedding, tagging, a read again.
+   */
+  function settle(job: ProcessingJob, result: ProcessingResult, early: boolean): void {
+    const scanned = early ? scanProgress.has(job.documentId) : scanProgress.delete(job.documentId);
+    if (!early) heads.delete(job.documentId);
+    const recorded = record(job, result);
+    if (recorded === undefined) return; // deleted, or queued again, while processing
+    const { status, replaced } = recorded;
+    // Any vectors from an earlier processing went with the old Passages.
+    if (replaced) vectors.removeDocument(job.documentId);
+    else if (recorded.changed) vectors.restoreDocument(job.documentId);
+    const rereadPriority = early
+      ? null
+      : observedVersions.rereadPriority(job, result, options.readsTimedByWriter(job.file));
+    if (rereadPriority !== null) {
+      process(job.documentId, rereadPriority, true);
+      return;
+    }
+    if (result.outcome === "ready" && !scanned) {
+      reading.processed(job.documentId, job.kind, result.size, status === "ready");
+    }
+    if (result.outcome === "file-unreadable") {
+      if (find(job.documentId)?.path !== job.file) {
+        // The file moved while it was being read: read it where it is now.
+        announce(job.documentId);
+        process(job.documentId);
+        return;
+      }
+      checkFile(job.file);
+    }
+    if (status === "ready") {
+      // The version indexed before, ready again: tagged, if it still needs to be.
+      try {
+        options.onReady?.(job.documentId);
+      } catch (error) {
+        reportError(error);
+      }
+    }
+    // Its turn to be embedded may come at once: then the queue has announced it.
+    if (!(status === "embedding" && embedding.enqueue(job.documentId))) {
+      announce(job.documentId);
+    }
+    if (status === "waiting-for-model") model.ensure();
+    if (status === "embedding" || status === "waiting-for-model") {
+      try {
+        options.onText?.(job.documentId);
+      } catch (error) {
+        reportError(error);
+      }
+    }
+  }
 
   const observedVersions = createObservedVersionTracker({
     stateOf: (id) => processor.stateOf(id),
@@ -2029,6 +2092,7 @@ export function createDocuments(options: DocumentsOptions) {
     if (!row) return;
     if (!keepObserved) observedVersions.forget(id);
     processor.cancel(id);
+    stillReading.forget(id);
     if (row.status !== "queued" || row.failure_reason !== null) {
       db.run(
         `UPDATE documents SET status = 'queued', failure_reason = NULL, failure_message = NULL,
@@ -2309,20 +2373,21 @@ export function createDocuments(options: DocumentsOptions) {
         const rows = db.all<DocumentRow>(
           `SELECT ${COLUMNS} FROM documents
            WHERE linked_folder_id = ? AND deleted_at IS NULL
-             AND status IN ('queued', 'extracting', 'embedding')
+             AND (status IN ('queued', 'extracting', 'embedding')
+                  OR id IN (SELECT value FROM json_each(?)))
            ORDER BY created_at, rowid`,
-          [linkedFolderId],
+          [linkedFolderId, JSON.stringify(stillReading.all().map((each) => each.documentId))],
         );
         for (const row of rows) {
+          const early = earlyStore(row);
           if (paused) {
             processor.cancel(row.id);
-            if (row.status === "extracting") {
-              setStatus(row.id, "queued"); // its result is dropped
-              announce(row.id);
-            }
-          } else if (row.status === "embedding") {
+            if (row.status === "extracting") setStatus(row.id, "queued"); // its result is dropped
+            if (row.status === "extracting" || early) announce(row.id);
+          } else if (row.status === "embedding" && !early) {
             embedding.enqueue(row.id);
           } else {
+            if (row.status === "embedding") embedding.enqueue(row.id);
             processor.enqueue(jobFor(row));
           }
         }
@@ -2498,6 +2563,12 @@ export function createDocuments(options: DocumentsOptions) {
       ]);
     }
     if (!isPaused(row.id)) processor.enqueue(jobFor(row));
+  }
+  // A Document stored while its scanned pages were read reads on from its first unread one (#3289).
+  for (const { documentId } of stillReading.all()) {
+    const row = find(documentId);
+    if (!row || !earlyStore(row) || row.failure_reason !== null || isPaused(row.id)) continue;
+    if (!processor.has(row.id)) processor.enqueue(jobFor(row));
   }
   citedAtStart = null;
 
@@ -3783,6 +3854,15 @@ export function createDocuments(options: DocumentsOptions) {
         }
         if (line) byId.set(row.id, { id: row.id, name: row.name, notRead: line });
       }
+      for (const { documentId } of stillReading.all()) {
+        const row = documentIds && !documentIds.includes(documentId) ? undefined : find(documentId);
+        if (!row || !earlyStore(row) || row.file_status === "missing") continue;
+        const pages = stillReading.pagesOf(row.id, row.content_hash);
+        if (pages.length === 0) continue;
+        const said = byId.get(row.id)?.notRead;
+        const line = stillReadingLineOfPages(pages);
+        byId.set(row.id, { id: row.id, name: row.name, notRead: said ? `${said} ${line}` : line });
+      }
       if (!documentIds) return [...byId.values()];
       return documentIds.flatMap((id) => {
         const hit = byId.get(id);
@@ -3838,6 +3918,11 @@ export function createDocuments(options: DocumentsOptions) {
     head(id: string): DocumentHead | null {
       const row = find(id);
       return row ? headOf(row) : null;
+    },
+    /** Whether its text is stored while its scanned pages are still read (#3289). */
+    stillReading(id: string): boolean {
+      const row = find(id);
+      return row !== undefined && earlyStore(row);
     },
     /** The ids of the Documents whose first pages are read while the rest is. */
     headIds(): string[] {

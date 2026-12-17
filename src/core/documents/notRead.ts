@@ -54,6 +54,13 @@ export function notReadLineOfPages(pages: readonly number[], forms = false): str
   return `${clause} not read: ${singular ? "scanned page" : "scanned pages"} the text reader couldn't read.`;
 }
 
+/** One short line saying which of a PDF's scanned pages are still being read (#3289). */
+export function stillReadingLineOfPages(pages: readonly number[]): string {
+  const clause = pageRangeClause(pages) ?? "Some pages";
+  const one = clause.startsWith("Page ");
+  return `${clause} not read yet: ${one ? "its picture is" : "their pictures are"} still being read.`;
+}
+
 /**
  * One short line saying what parts of a Document were not read (#3962); null when everything was
  * read (or, unless `includeHidden` is set, when only hidden sheets were left out). Stays bounded

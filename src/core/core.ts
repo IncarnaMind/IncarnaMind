@@ -4529,6 +4529,7 @@ export function createCore(adapters: CoreAdapters): Core {
     rateLimit,
     timers: paceTimers,
     head: (id) => documents.head(id),
+    stillReading: (id) => documents.stillReading(id),
     headIds: () => documents.headIds(),
   });
   /** The classifier Organize uses with these settings, through the consent its service needs. */
@@ -4612,6 +4613,7 @@ export function createCore(adapters: CoreAdapters): Core {
     background,
     isExampleDocument: (documentId) => isExampleDocument(documentId),
     head: (id) => documents.head(id),
+    stillReading: (id) => documents.stillReading(id),
     localOnly: () => embedding.localOnly(),
     reviewCount: () => organizeReviewCount(db),
     review: {

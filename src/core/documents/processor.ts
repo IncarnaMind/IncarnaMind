@@ -61,6 +61,8 @@ export interface ProcessorHandlers {
   onWaiting(job: ProcessingJob): void;
   /** A job read the first pages of the version it reads (`ScanJob.head`). */
   onHead(job: ProcessingJob, head: DocumentHead): void;
+  /** A job's version as it can be used while its scanned pages are read (#3289). */
+  onEarly(job: ProcessingJob, result: ProcessingResult): void;
   onResult(job: ProcessingJob, result: ProcessingResult): void;
   onMetadata(job: MetadataJob, result: MetadataResult): void;
   /** A keyword job finished, or its worker crashed: the core writes what it got, if anything. */
@@ -305,6 +307,7 @@ export function createProcessor(
         call(() => handlers.onLog(job, response.log));
         return;
       }
+      if ("early" in response) return call(() => handlers.onEarly(job, response.early));
       if ("head" in response) {
         run.headRead = true;
         call(() => handlers.onHead(job, response.head));
