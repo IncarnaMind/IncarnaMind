@@ -928,6 +928,13 @@ export const MIND_REVISIONS_FIELD = "revisions";
 export const MIND_REPLACED_ORIGINS_FIELD = "replacedOrigins";
 
 /**
+ * The name of the Y.Map, beside a Mind's Blocks, that keeps by request the origin its change gave
+ * Blocks (`setOriginsOf`), so an Undo of several requests at once walks a Block back to the origin
+ * it had before all of them, whatever order they stand in (#4612).
+ */
+export const MIND_GIVEN_ORIGINS_FIELD = "givenOrigins";
+
+/**
  * What a change the assistant made in a Mind was (#880, #1559): text changed
  * ("make it longer") or written ("write a summary page"); such a change applies
  * at once, with Undo. Absent: one that waits for the User, such as a revision
@@ -3158,7 +3165,14 @@ export type CitationLocation =
       lines?: { from: number; to: number };
     } & MaybeArea)
   | ({ kind: "slide"; from: number; to: number } & MaybeArea)
-  | ({ kind: "rows"; sheet: string | null; from: number; to: number } & MaybeArea)
+  | ({
+      kind: "rows";
+      sheet: string | null;
+      from: number;
+      to: number;
+      /** Every row quoted is one the workbook hides by hand (#3963). */
+      hidden?: true;
+    } & MaybeArea)
   | ({ kind: "lines"; from: number; to: number } & MaybeArea)
   | ({ kind: "time"; from: number; to: number; speaker?: string } & MaybeArea)
   | ({
@@ -5047,6 +5061,12 @@ export interface Document {
    * other Documents (#1502): how many there are. Null otherwise.
    */
   scan: DocumentScanProgress | null;
+  /**
+   * While it can be used and its scanned pages are still read (#3289): the pages left, and
+   * `waiting` when none is being read now (the reader isn't ready, its Linked folder is paused, or
+   * other scans are read first). Absent otherwise; `scan` says how far the reading is.
+   */
+  stillReading?: { pages: number[]; waiting: boolean };
   /** Set when `status` is "failed": why the latest version read failed. */
   failure: DocumentFailure | null;
   /**
@@ -6307,6 +6327,8 @@ export interface UnreadParts {
   rowsCut: { sheet: string; from: number }[];
   /** Sheets after the limit was reached, from which nothing was read. */
   sheetsNotRead: string[];
+  /** Sheets whose part is missing or broken, so the file may be damaged (#3963). */
+  damagedSheets?: string[];
   /** Some bytes could not be decoded and became the replacement character (#4032). */
   characters?: true;
   /** The encoding label used when a text file's encoding couldn't be told for sure (#4032). */
@@ -13982,6 +14004,13 @@ export interface NoteConversationSummary {
   updatedAt: string;
   /** Whether a request of this conversation is running now. */
   running: boolean;
+  /**
+   * How its newest request the User hasn't seen ended, when it finished or failed while its Note
+   * wasn't in front; absent once the Note is opened, and for one the User stopped (#4603).
+   */
+  ended?: "landed" | "failed";
+  /** The Note that request was asked in: opening it marks the request seen. */
+  endedIn?: string;
 }
 
 /** A change in the Note asked from that applied at once: its request, and what it changed (#3627). */

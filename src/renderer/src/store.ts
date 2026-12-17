@@ -224,8 +224,6 @@ export interface AppState extends LayoutSlice {
   linkQueue: LinkingFolder[];
   /** Every Tag, in name order. */
   tags: Tag[];
-  /** The Tags whose Documents the sidebar and the Library show: those with any of them. Empty: all. */
-  tagFilter: readonly string[];
   tagsDialogOpen: boolean;
   library: LibrarySnapshot | null;
   /**
@@ -515,10 +513,6 @@ export interface AppState extends LayoutSlice {
   locateLinkedFolder(linkedFolderId: string): Promise<void>;
   /** Unlinks a folder: its Documents leave the index; nothing on disk changes. */
   removeLinkedFolder(linkedFolderId: string): Promise<void>;
-  /** Adds a Tag to the filter, or takes it out if it is in it. */
-  toggleTagFilter(tagId: string): void;
-  /** Shows the Documents with any of these Tags; none shows them whatever their Tags. */
-  setTagFilter(tagIds: readonly string[]): void;
   addDocumentTag(documentId: string, tagId: string): Promise<void>;
   removeDocumentTag(documentId: string, tagId: string): Promise<void>;
   /** Puts a Tag on several Documents at once, resolving to the change it put on the undo stack. */
@@ -1129,7 +1123,6 @@ export const useAppStore = create<AppState>()((set, get) => {
     linking: null,
     linkQueue: [],
     tags: [],
-    tagFilter: [],
     tagsDialogOpen: false,
     library: null,
     reviewedAttention: new Set(),
@@ -2304,19 +2297,6 @@ export const useAppStore = create<AppState>()((set, get) => {
         withdrawLinkSteps(linkedFolderId);
       }),
 
-    toggleTagFilter(tagId) {
-      const current = get().tagFilter;
-      set({
-        tagFilter: current.includes(tagId)
-          ? current.filter((each) => each !== tagId)
-          : [...current, tagId],
-      });
-    },
-
-    setTagFilter(tagIds) {
-      set({ tagFilter: [...new Set(tagIds)] });
-    },
-
     // The Documents follow the core's "documents.tagged" event, which arrives before these calls return.
     addDocumentTag: (documentId, tagId) => attempt(() => retag(true, [documentId], tagId)),
 
@@ -2635,12 +2615,13 @@ core.on("documents.renamed", (renamed) => documentUpdates.upsert(renamed));
 // Who's who in a Transcript changed, here, in another window or by Undo (#138).
 core.on("documents.speakersChanged", (changed) => documentUpdates.upsert(changed));
 
-// Tags change through this window or another: follow the list, and drop a deleted Tag from the filter.
+// Tags change through this window or another: follow the list, and drop a deleted Tag from All's filter.
 core.on("tags.changed", (tags) => {
   pushed("tags");
-  const { tagFilter } = useAppStore.getState();
-  const kept = tagFilter.filter((value) => tags.some((tag) => tag.id === value));
-  useAppStore.setState({ tags, ...(kept.length !== tagFilter.length && { tagFilter: kept }) });
+  useAppStore.setState({ tags });
+  const { tagIds, setTags } = useAllView.getState();
+  const kept = [...tagIds].filter((value) => tags.some((tag) => tag.id === value));
+  if (kept.length !== tagIds.size) setTags(kept);
 });
 
 // Skills are imported, turned on or off, or removed, through this window or another.

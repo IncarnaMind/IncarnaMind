@@ -1,7 +1,8 @@
 /**
  * The page's policy refuses every request, so opening it loads nothing, and allows its one script
  * by its hash. Without the script, and in print, each marker is a link to its note, which repeats
- * the Citation's Document, Location and quote.
+ * the Citation's Document, Location and quote; a Chart's caption names its sources in full, so
+ * their markers show only with the script.
  */
 import { createHash } from "node:crypto";
 import { formatDate } from "../../shared/dates";
@@ -9,7 +10,7 @@ import { translate } from "../../shared/i18n";
 import type { Translate } from "../../shared/locations";
 import type { Language } from "../language";
 import type { Block, Footnote } from "../mindText";
-import type { CardContent, CardRun, CitationCard } from "./citationCards";
+import type { CitationCard } from "./citationCards";
 import {
   bodyFontStyle,
   bodyLineStyle,
@@ -20,6 +21,7 @@ import {
 } from "./html";
 import type { ExportLabels } from "./labels";
 import { checkedHtml, escapeHtml, renderPrintHtml, sourceHtml, webLink } from "./printHtml";
+import { cardHtml, MARKS, withDate } from "./shareCards";
 
 const HOW_CHECKS_WORK: Readonly<Record<Language, string>> = {
   en: "https://github.com/IncarnaMind/IncarnaMind#what-you-can-do",
@@ -76,7 +78,7 @@ mark.quote{background:var(--success-wash);color:var(--ink)}
 .card-small,.card-swipe{margin:9px 0 0;font-size:11.5px;line-height:16px;color:var(--ink-meta)}
 @media (max-width:639.98px){.card{position:fixed;inset:auto 0 0;width:auto;max-height:75vh;overflow-y:auto;padding:10px 18px calc(16px + env(safe-area-inset-bottom));border-radius:16px 16px 0 0;box-shadow:0 -10px 30px rgba(23,25,28,.16)}.card-top{touch-action:none}.card-grab{display:block;width:36px;height:4px;margin:0 auto 12px;border-radius:2px;background:var(--rule-strong)}.card-swipe{display:block}}
 @media (prefers-color-scheme:dark){:root{--sheet:#23262b;--chip:#2e3238;--rule:#3b4048;--ink-secondary:#c3c7ce;--accent:#8ab4f8;--success:#7fd4a0;--success-wash:#1f3b2a;--warning-wash:#3d2c12;--error:#f08a80}.card-body{background:#1c1f23}}
-@media print{.card,.scrim{display:none!important}a.cite{border:0;background:none;color:inherit;padding:0;font-size:.7em;vertical-align:super}}
+@media print{.card,.scrim,a.cite.named{display:none!important}a.cite{border:0;background:none;color:inherit;padding:0;font-size:.7em;vertical-align:super}}
 `.replace(/\n/g, "");
 
 /** Plain JavaScript with no framework: the file must work on its own in any browser. */
@@ -133,6 +135,7 @@ const SCRIPT = `(() => {
     show(next);
   }
   markers.forEach((marker) => {
+    marker.hidden = false;
     marker.setAttribute("role", "button");
     marker.setAttribute("aria-haspopup", "dialog");
     marker.setAttribute("aria-expanded", "false");
@@ -212,16 +215,6 @@ const policyFor = (styles: string) =>
     "form-action 'none'",
   ].join("; ");
 
-const MARKS: Readonly<Record<CitationCard["check"], string>> = {
-  found: "✓",
-  "not-found": "!",
-  unsupported: "!",
-  contradicted: "≠",
-  "cant-check": "–",
-  "not-checked": "–",
-  checking: "–",
-};
-
 export interface SharePage {
   blocks: readonly Block[];
   labels: ExportLabels;
@@ -250,7 +243,7 @@ export function renderSharePage(page: SharePage): string {
   const { labels, language, cards } = page;
   const t: Translate = (key, params) => translate(language, key, params);
   const date = formatDate(page.at, language);
-  const written: { number: number; card: CitationCard }[] = [];
+  const written: { id: string; label: string; card: CitationCard }[] = [];
   const printed = renderPrintHtml(page.blocks, labels, {
     linkNotes: true,
     isLink: webLink,
@@ -266,9 +259,17 @@ export function renderSharePage(page: SharePage): string {
       marker: (footnote, number) => {
         const card = cards.get(footnote);
         if (!card) return `<a class="cite" id="ref-${number}" href="#note-${number}">${number}</a>`;
-        written.push({ number, card });
         const label = t("share.card.label", { number, source: card.spoken });
+        written.push({ id: `${number}`, label, card });
         return `<a class="cite" id="ref-${number}" href="#note-${number}" data-card="${number}" data-check="${card.check}" aria-label="${escapeHtml(label)}">${number}</a>`;
+      },
+      named: (footnote, name) => {
+        const card = cards.get(footnote);
+        if (!card) return name;
+        const id = `chart-${written.length + 1}`;
+        const label = t("share.card.chart", { source: card.spoken });
+        written.push({ id, label, card });
+        return `${name}<a class="cite named" href="#card-${id}" hidden data-card="${id}" data-check="${card.check}" aria-label="${escapeHtml(label)}">${MARKS[card.check]}</a>`;
       },
     },
   });
@@ -293,7 +294,7 @@ export function renderSharePage(page: SharePage): string {
     `<footer class="shared-foot">${foot}</footer>`,
     '<div class="scrim" hidden></div>',
     picturesHtml(page.pictures),
-    ...written.map(({ number, card }) => cardHtml(number, card, date, t)),
+    ...written.map(({ id, label, card }) => cardHtml(id, label, card, date, t)),
     `<script>${SCRIPT}</script>`,
   ].join("\n");
   const styles = STYLES + bodyFontStyle(page.font) + bodyLineStyle(page.lineSpacing);
@@ -320,86 +321,4 @@ function picturesHtml(pictures: readonly SharePicture[]): string {
       `<image id="picture-${index}" width="${width}" height="${height}" href="data:image/webp;base64,${Buffer.from(data).toString("base64")}"></image>`,
   );
   return `<svg class="pictures" aria-hidden="true" focusable="false"><defs>${images.join("")}</defs></svg>`;
-}
-
-/** A date never breaks across lines, in Chinese least of all, where any character can end one. */
-const withDate = (text: string, date: string) =>
-  escapeHtml(text).replace(escapeHtml(date), `<span class="date">${escapeHtml(date)}</span>`);
-
-function cardHtml(number: number, card: CitationCard, date: string, t: Translate): string {
-  const label = t("share.card.label", { number, source: card.spoken });
-  const checked = card.dated ? ` · ${withDate(t("share.card.checked", { date }), date)}` : "";
-  const close = t("share.card.close");
-  const { check } = card;
-  return [
-    `<section class="card check-${check}" id="card-${number}" role="dialog" aria-label="${escapeHtml(label)}" tabindex="-1" hidden>`,
-    '<div class="card-top"><div class="card-grab"></div>',
-    '<div class="card-head">',
-    `<span class="mark" aria-hidden="true">${MARKS[check]}</span>`,
-    `<span class="card-heading">${escapeHtml(card.heading)}</span>`,
-    `<button type="button" class="card-close" aria-label="${escapeHtml(close)}" title="${escapeHtml(close)}">×</button>`,
-    "</div>",
-    `<p class="card-source">${escapeHtml(card.source)}${checked}</p>`,
-    card.verdict ? `<p class="card-verdict">${escapeHtml(card.verdict)}</p>` : "",
-    card.changedAfterCited
-      ? `<p class="card-verdict">${escapeHtml(t("citation.changedAfterCited"))}</p>`
-      : "",
-    "</div>",
-    contentHtml(card.content, card.spoken, t),
-    `<p class="card-swipe">${escapeHtml(t("share.card.swipe"))}</p>`,
-    "</section>",
-  ].join("");
-}
-
-const runsHtml = (runs: readonly CardRun[]) =>
-  runs
-    .map((run) =>
-      run.quote ? `<mark class="quote">${escapeHtml(run.text)}</mark>` : escapeHtml(run.text),
-    )
-    .join("");
-
-const small = (text: string) => `<p class="card-small">${escapeHtml(text)}</p>`;
-
-function contentHtml(content: CardContent, spoken: string, t: Translate): string {
-  const part = small(t("share.card.part"));
-  switch (content.kind) {
-    case "passage": {
-      const { address } = content;
-      const shown = address
-        ? `<p class="card-address">${webLink(address) ? `<a href="${escapeHtml(address)}" rel="noreferrer">${escapeHtml(address)}</a>` : escapeHtml(address)}</p>`
-        : "";
-      return `<div class="card-body"><p class="card-passage">${runsHtml(content.runs)}</p></div>${shown}${part}`;
-    }
-    case "cells": {
-      const head = content.columns.map((column) => `<th scope="col">${escapeHtml(column)}</th>`);
-      const rows = content.rows.map(
-        (row) =>
-          `<tr><th scope="row">${escapeHtml(row.label)}</th>${row.cells
-            .map((cell) =>
-              cell.quote
-                ? `<td class="quote">${escapeHtml(cell.text)}</td>`
-                : `<td>${escapeHtml(cell.text)}</td>`,
-            )
-            .join("")}</tr>`,
-      );
-      return `<div class="card-body"><table class="card-cells"><thead><tr><td></td>${head.join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>${part}`;
-    }
-    case "lines": {
-      const lines = content.lines.map(
-        (line) =>
-          `<li><span class="card-time">${escapeHtml(line.time)}</span>${line.speaker ? `<span class="card-speaker">${escapeHtml(line.speaker)}</span>` : ""}${runsHtml(line.runs)}</li>`,
-      );
-      return `<div class="card-body"><ul class="card-lines">${lines.join("")}</ul></div>${part}`;
-    }
-    case "quote":
-      if (!content.text) return "";
-      return `<div class="card-body"><p class="card-passage">“${escapeHtml(content.text)}”</p></div>${content.from === "scan" ? small(t("citation.scan")) : content.from === "picture" ? small(t("citation.picture")) : ""}`;
-    case "picture": {
-      const alt = t("share.card.pictureAlt", { source: spoken });
-      const note = t(content.slide ? "share.card.slidePicture" : "share.card.pagePicture");
-      return `<div class="card-picture"><svg viewBox="0 0 ${content.width} ${content.height}" role="img" aria-label="${escapeHtml(alt)}"><use href="#picture-${content.picture}"></use></svg></div>${small(note)}${content.scan ? small(t("citation.scan")) : ""}`;
-    }
-    case "missing":
-      return `${content.quote ? `<div class="card-body"><p class="card-passage">“${escapeHtml(content.quote)}”</p></div>` : ""}${small(t("share.card.missing"))}`;
-  }
 }

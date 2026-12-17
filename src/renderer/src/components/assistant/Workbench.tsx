@@ -31,12 +31,13 @@ import { useAssistantYields } from "../../assistantYields";
 import { useCanTagRead } from "../../canTag";
 import { ComposerDockContext } from "../../editor/mindContext";
 import { useT } from "../../i18n";
-import { firstGroupLead, useCardWidth } from "../../layoutSlice";
+import { currentTabOf, firstGroupLead, useCardWidth } from "../../layoutSlice";
 import { isLive, useMeetings } from "../../meetings";
 import { legacyAssistantPanelAllowed, useFoldForOwnAi } from "../../ownAiPanel";
 import { useQuestionRoom } from "../../questionRoom";
 import { useAskPillShown, useQuietAssistant } from "../../quietAssistant";
 import { useAppStore } from "../../store";
+import { focusTabContent } from "../../tabFocus";
 import { useWindowSize } from "../../useWindowWidth";
 import { PanelBoundary } from "../PanelBoundary";
 import { ResizeRod } from "../ResizeRod";
@@ -48,6 +49,12 @@ import { FloatResize } from "./FloatResize";
 import { useReadMindId } from "./readMind";
 import { SnapZones } from "./SnapZones";
 import { useAssistantDrag } from "./useAssistantDrag";
+
+/** After the card's Reload, the focus goes back into the tab in front, its Note at its place. */
+function focusShownTab(): void {
+  const tab = currentTabOf(useAppStore.getState().layout);
+  if (tab) focusTabContent(tab.id);
+}
 
 /**
  * Everything right of the sidebar: the card with the tab groups, and the
@@ -195,7 +202,9 @@ export function Workbench({
         className="app-card"
       >
         <ComposerDockContext.Provider value={panelAllowed ? slot : null}>
-          <PanelBoundary name="card">{groups}</PanelBoundary>
+          <PanelBoundary name="card" onReloaded={focusShownTab}>
+            {groups}
+          </PanelBoundary>
         </ComposerDockContext.Provider>
         {cardOverlay}
         <UndoPill />

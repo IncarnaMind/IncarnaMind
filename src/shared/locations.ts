@@ -25,15 +25,9 @@ import { formatTime } from "./dates";
 import { type MessageKey, type MessageParams, translate } from "./i18n";
 import { parseLibraryFact, parseLibrarySource } from "./libraryFacts";
 import { findQuote, type MatchOptions, type TextRange } from "./quoteMatch";
+import { rowsCited } from "./rowsCited";
 import { partStartOf, shownSpeaker } from "./speakers";
-import {
-  anchorsOf,
-  isPrintedName,
-  lineAt,
-  parseCellRef,
-  parseCueTarget,
-  type UnitText,
-} from "./units";
+import { anchorsOf, isPrintedName, lineAt, parseCueTarget, type UnitText } from "./units";
 
 /** "12" or "12–14". */
 const span = (from: number | string, to: number | string) =>
@@ -129,6 +123,7 @@ export function parseLocation(value: unknown): CitationLocation | null {
         sheet: typeof location.sheet === "string" ? location.sheet : null,
         from,
         to,
+        ...(location.hidden === true && { hidden: true as const }),
       });
     case "section": {
       const comment = location.comment;
@@ -266,8 +261,9 @@ export function formatLocation(
     case "rows": {
       const range = span(location.from, location.to);
       const plural = location.to !== location.from;
+      const hidden = location.hidden ? ".hidden" : "";
       return location.sheet
-        ? t(plural ? "location.sheetRows.other" : "location.sheetRows.one", {
+        ? t(`location.sheetRows${hidden}.${plural ? "other" : "one"}`, {
             sheet: location.sheet,
             range,
           })
@@ -634,22 +630,15 @@ export function locationOf(
     }
     case "rows": {
       const whole = { from: first.label?.from ?? 1, to: last.label?.to ?? first.label?.to ?? 1 };
-      let rows: number[] = [];
-      const headerRows: number[] = [];
-      for (const part of parts) {
-        const unit = units[part.unit] as UnitText;
-        const headerRow = unit.label?.header ? unit.label.rows?.[0] : undefined;
-        for (const anchor of anchorsOf(unit)) {
-          if (anchor.start >= part.end || anchor.end <= part.start) continue;
-          const row = parseCellRef(anchor.target)?.row;
-          if (row === undefined) continue;
-          (row === headerRow ? headerRows : rows).push(row);
-        }
-      }
-      if (rows.length === 0) rows = headerRows;
+      const { rows, hidden } = rowsCited(units, parts);
       const range =
         rows.length > 0 ? { from: Math.min(...rows), to: Math.max(...rows) } : clamp(whole);
-      return { kind: "rows", sheet: first.label?.sheet ?? null, ...range };
+      return {
+        kind: "rows",
+        sheet: first.label?.sheet ?? null,
+        ...range,
+        ...(hidden && { hidden }),
+      };
     }
     case "cues": {
       const times: { startMs: number; endMs: number }[] = [];

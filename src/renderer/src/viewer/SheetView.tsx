@@ -30,7 +30,7 @@ import {
   type TextRun,
   type WorkbookLayout,
 } from "../../../core/documents/formats/sheetLayout";
-import { readWorkbook } from "../../../core/documents/formats/xlsx";
+import { noSheetRead, readWorkbook } from "../../../core/documents/formats/xlsx";
 import type { CellStyle, FontStyle } from "../../../core/documents/formats/xlsxStyles";
 import type { PageArea } from "../../../shared/citedPage";
 import { anchorsCovered, quoteInUnits } from "../../../shared/locations";
@@ -44,6 +44,7 @@ import { useNoAiConnected } from "../ownAiPanel";
 import { useAppStore, type ViewerTarget } from "../store";
 import { CitedAreaContext, useCitedArea } from "./citedArea";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
+import { DamagedSheetsNotice } from "./DamagedSheetsNotice";
 import { FileStates } from "./FileStates";
 import { CitationMark, MARK_HEIGHT, quoteMarkOf, quoteTone, useMarkMeasure } from "./quoteMark";
 import {
@@ -105,6 +106,8 @@ const readXlsx = async (bytes: Uint8Array, readHiddenSheets: boolean): Promise<L
   if (workbook.unreadable.length > 0) {
     console.warn("viewer.xlsx.partsNotRead", workbook.unreadable.join(", "));
   }
+  // As the Library reads it: no sheet read whole is a damaged file, not an empty one (#3963).
+  if (noSheetRead(workbook)) throw new Error("No sheet of the workbook could be read whole.");
   // The workbook's fonts, loaded before text is measured to fit rows and spill over cells.
   const fonts = new Set(
     (workbook.layout?.styles ?? [])
@@ -417,6 +420,7 @@ function Sheets({
             {t("viewer.sheet.truncated", { rows: MAX_ROWS.toLocaleString() })}
           </p>
         )}
+        <DamagedSheetsNotice names={workbook.damagedSheets ?? []} />
         <div
           role="tablist"
           aria-label={t("viewer.sheet.tabs")}

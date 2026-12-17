@@ -164,6 +164,99 @@ describe("A text file is never held behind a scan (#1502)", { timeout: 180_000 }
     },
   );
 
+  // protects=the sidebar's "Reading n scans" never counts more scans than the lane holds: a scan found while the lane is full is waiting from the event that first says it is a scan (#2080); fails_when=a scan stopping to wait is announced as extracting with its scan progress until its worker has stopped; no_claim=the sidebar's wording, unchanged.
+  test.each([1, 2])(
+    "with room for %i scan(s), no status event shows more scans being read than that",
+    async (room) => {
+      const dataDir = await createTempDataFolder();
+      const slow = slowRecognizer();
+      const core = startCore(dataDir, {
+        textRecognizer: slow.recognizer,
+        textRecognitionModelSource: NO_MODEL_FILES,
+        scansAtOnce: room,
+      });
+      const latest = new Map<string, Document>();
+      const reading: number[] = [];
+      core.on("document.status", (document) => {
+        latest.set(document.id, document);
+        reading.push(
+          [...latest.values()].filter(
+            (each) => each.status === "extracting" && each.scan?.of === "scanned-pages",
+          ).length,
+        );
+      });
+      try {
+        const added = await addFiles(core, [
+          ["Scan A.pdf", scanPdf()],
+          ["Scan B.pdf", scanPdf()],
+          ["Scan C.pdf", scanPdf()],
+          ["Scan D.pdf", scanPdf()],
+          ["Board minutes.pdf", textPdf(3)],
+        ]);
+        await waitForDocuments(
+          core,
+          (each) => {
+            const waiting = each.filter((one) => one.status === "queued" && one.scan !== null);
+            expect(waiting).toHaveLength(4 - room);
+          },
+          WAIT_MS,
+        );
+        slow.release();
+        const done = await waitForProcessing(
+          core,
+          added.map((document) => document.id),
+          WAIT_MS,
+        );
+        expect(done.map((document) => document.status)).toEqual(Array(5).fill("ready"));
+        expect(Math.max(...reading)).toBe(room);
+      } finally {
+        core.close();
+      }
+    },
+  );
+
+  // protects=a PDF usable while its scanned pages are read (#3289), found while the lane is full, says its pages wait from the event that first shows it usable, and they are read in its turn (#2080); fails_when=it says they are being read until its worker has stopped; no_claim=the line the sidebar draws from it (tests/renderer/scanLaneLine.test.ts).
+  test("a usable PDF that waits its turn says its pages wait", async () => {
+    const dataDir = await createTempDataFolder();
+    const slow = slowRecognizer();
+    const core = startCore(dataDir, {
+      textRecognizer: slow.recognizer,
+      textRecognitionModelSource: NO_MODEL_FILES,
+      scansAtOnce: 1,
+    });
+    const seen: Document[] = [];
+    core.on("document.status", (document) => {
+      if (document.name === "Berths") seen.push(document);
+    });
+    try {
+      const added = await addFiles(core, [
+        ["Scan A.pdf", scanPdf()],
+        [
+          "Berths.pdf",
+          buildPdf([{ lines: ["The berths are listed by number."] }, { scan: picture }]),
+        ],
+      ]);
+      await waitForDocuments(
+        core,
+        (each) => {
+          expect(byName(each, "Berths.pdf").stillReading).toEqual({ pages: [2], waiting: true });
+        },
+        WAIT_MS,
+      );
+      const beforeItsTurn = seen.filter((document) => document.stillReading);
+      slow.release();
+      const done = await waitForProcessing(
+        core,
+        added.map((document) => document.id),
+        WAIT_MS,
+      );
+      expect(beforeItsTurn.map((document) => document.stillReading?.waiting)).not.toContain(false);
+      expect(done.map((document) => document.status)).toEqual(["ready", "ready"]);
+    } finally {
+      core.close();
+    }
+  });
+
   // protects=a scan waiting its turn keeps its place when its unchanged file is looked at again (opening it does, as does each retry once a folder's watcher has failed), so scans are still read in the order they were added (#1664); fails_when=the look sends it back through the queue, behind a scan added after it; no_claim=a new version of the file, which goes to the back of the queue as new work.
   test("a scan waiting its turn keeps its place when the User opens it", async () => {
     const dataDir = await createTempDataFolder();

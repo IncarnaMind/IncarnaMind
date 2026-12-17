@@ -13,6 +13,9 @@ export const messages = {
   "unread.parts.charactersCount.one": "1 file has characters that couldn’t be read",
   "unread.parts.charactersCount.other": "{count} files have characters that couldn’t be read",
   "unread.parts.charactersLinked": "some characters couldn’t be read: save it as UTF-8",
+  "unread.parts.damaged": "“{names}”: couldn’t be read whole, the file may be damaged",
+  "unread.parts.damagedCount.one": "1 sheet couldn’t be read whole",
+  "unread.parts.damagedCount.other": "{count} sheets couldn’t be read whole",
   "unread.parts.embedded.one": "the embedded file {names} wasn’t read",
   "unread.parts.embedded.other": "the embedded files {names} weren’t read",
   "unread.parts.encoding":

@@ -3,6 +3,8 @@ export const messages = {
   "sidebar.conversations": "Conversations",
   "sidebar.conversation.more": "More for {name}",
   "sidebar.conversation.renameLabel": "New name for {name}",
+  "sidebar.conversation.ended.landed": "Finished",
+  "sidebar.conversation.ended.failed": "Didn’t finish",
   "sidebar.conversations.empty": "No conversations yet.",
   "sidebar.folders": "Folders",
   "sidebar.hidden.announce": "Sidebar hidden",

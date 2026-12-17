@@ -5,6 +5,7 @@
  */
 import type { Tag, UpdateTagInput } from "../../core/api";
 import { sameName } from "../../shared/names";
+import { useAllView } from "./allView";
 import { deleted } from "./changes";
 import { core } from "./core";
 import { useAppStore } from "./store";
@@ -90,13 +91,11 @@ export async function deleteTag(tagId: string): Promise<void> {
 export async function mergeTags(tagId: string, intoTagId: string, renamed = false): Promise<void> {
   const name = tagOf(tagId)?.name ?? "";
   const into = tagOf(intoTagId)?.name ?? "";
-  const filter = useAppStore.getState().tagFilter;
+  const filter = [...useAllView.getState().tagIds];
   const moved = filter.includes(tagId);
   let merge = await core.mergeTags(tagId, intoTagId);
-  // The Library filtered by the merged Tag now filters by the one that stays.
-  if (moved) {
-    useAppStore.getState().setTagFilter(filter.map((id) => (id === tagId ? intoTagId : id)));
-  }
+  // All filtered by the merged Tag now filters by the one that stays.
+  if (moved) useAllView.getState().setTags(filter.map((id) => (id === tagId ? intoTagId : id)));
   push({
     said: (t) =>
       renamed ? t("undo.mergedInto", { name: into }) : t("undo.tagsMerged", { name, into }),
@@ -116,18 +115,16 @@ export async function mergeTags(tagId: string, intoTagId: string, renamed = fals
         ],
       });
       // Only the filter the merge moved comes back; one already on the Tag kept stays.
-      const held = useAppStore.getState().tagFilter;
+      const held = [...useAllView.getState().tagIds];
       if (moved && held.includes(intoTagId)) {
-        useAppStore.getState().setTagFilter(held.map((id) => (id === intoTagId ? tagId : id)));
+        useAllView.getState().setTags(held.map((id) => (id === intoTagId ? tagId : id)));
       }
     },
     redo: async () => {
-      const held = useAppStore.getState().tagFilter;
+      const held = [...useAllView.getState().tagIds];
       const kept = held.includes(tagId);
       merge = await core.mergeTags(tagId, intoTagId);
-      if (kept) {
-        useAppStore.getState().setTagFilter(held.map((id) => (id === tagId ? intoTagId : id)));
-      }
+      if (kept) useAllView.getState().setTags(held.map((id) => (id === tagId ? intoTagId : id)));
     },
   });
 }

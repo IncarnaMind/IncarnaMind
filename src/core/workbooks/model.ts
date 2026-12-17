@@ -6,6 +6,7 @@
  * cited to the very text it was read from.
  */
 import { cellNumber, columnName, type UnitText, type WorkbookFacts } from "../../shared/units";
+import { rowRuns, rowsText } from "../analysis/figureRows";
 import { cellName, ERROR_CODES, type FormulaNode, parseFormula } from "./parse";
 import { error, type Scalar } from "./values";
 
@@ -40,6 +41,11 @@ export interface WorkbookSheet {
   lastColumn: number;
   /** The first row the reading limit left out; null when every row was read. */
   cutFrom: number | null;
+  /** Rows the file strikes through or hides by hand, and how: "struck through", "hidden" (#1979). */
+  setAside: Map<number, string[]>;
+  /** Current rows the file keeps out of view, under a filter or in a collapsed group (#3963). */
+  filtered: number[];
+  collapsed: number[];
 }
 
 export interface DefinedName {
@@ -97,7 +103,27 @@ function emptySheet(name: string, index: number): WorkbookSheet {
     lastRow: 0,
     lastColumn: -1,
     cutFrom: null,
+    setAside: new Map(),
+    filtered: [],
+    collapsed: [],
   };
+}
+
+/** "Row 4", or "Row 4 (hidden)" for a row the file sets aside, as a check's model reads a sheet. */
+export const rowSaid = (sheet: WorkbookSheet, row: number): string => {
+  const ways = sheet.setAside.get(row);
+  return ways ? `Row ${row} (${ways.join(", ")})` : `Row ${row}`;
+};
+
+/** The line saying which of a sheet's current rows the file keeps out of view; none when none. */
+export function outOfViewSaid(sheet: WorkbookSheet): string[] {
+  const said = [
+    ...(sheet.filtered.length > 0 ? [`${rowsText(rowRuns(sheet.filtered))} filtered out`] : []),
+    ...(sheet.collapsed.length > 0
+      ? [`${rowsText(rowRuns(sheet.collapsed))} in a collapsed group`]
+      : []),
+  ];
+  return said.length > 0 ? [`Out of view in the file but current: ${said.join("; ")}.`] : [];
 }
 
 /** Whether a version's Units are a workbook's rows that keep their formulas (processing version 19 on). */
@@ -133,6 +159,12 @@ export function workbookModel(
   for (const unit of rowsUnits) {
     const sheet = sheetOf(unit.label?.sheet ?? "");
     const rows = unit.label?.rows ?? [];
+    const setAside = (row: number, way: string) =>
+      sheet.setAside.set(row, [...(sheet.setAside.get(row) ?? []), way]);
+    for (const row of unit.label?.struckRows ?? []) setAside(row, "struck through");
+    for (const row of unit.label?.hiddenRows ?? []) setAside(row, "hidden");
+    sheet.filtered.push(...(unit.label?.filteredRows ?? []));
+    sheet.collapsed.push(...(unit.label?.collapsedRows ?? []));
     const first = unit.label?.column ?? 0;
     const lines = unit.text.split("\n");
     lines.forEach((line, index) => {

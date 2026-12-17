@@ -81,6 +81,12 @@ export interface UnitLabel {
   header?: boolean;
   /** page: a scanned page, whose text was read from its picture (#397), not taken from the PDF. */
   scan?: UnitScan;
+  /**
+   * page: a scanned page whose text its Document's Passages don't hold yet (#3289): it has none
+   * while its picture is read, as reading replaces a page's own few characters with what its
+   * picture says, then what the picture says until the Document's last store.
+   */
+  pending?: true;
   /** page: its own name, from the PDF's page labels ("xii", "A-3") or the number its header or footer prints (#901). */
   printed?: string;
   /** section: a web page's pictures in it whose text was read on this computer. */
@@ -122,6 +128,12 @@ export interface UnitLabel {
    */
   struckRows?: number[];
   hiddenRows?: number[];
+  /**
+   * rows of a workbook (#3963): rows a filter hides and rows a collapsed group hides. They are
+   * current rows out of view, unlike `hiddenRows`, and the text alone doesn't show it either.
+   */
+  filteredRows?: number[];
+  collapsedRows?: number[];
 }
 
 /** A table on a Unit, as its rows and columns were read: each cell's text, "" for an empty one. */

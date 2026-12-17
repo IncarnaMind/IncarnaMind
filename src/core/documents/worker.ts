@@ -64,6 +64,7 @@ port.on("message", (message: WorkerRequest) => {
       progress: (contentHash, read, of, unit) =>
         send({ id, progress: { contentHash, read, of, unit } }),
       head: (head) => send({ id, head }),
+      early: (early) => send({ id, early }),
       log: (event, fields) => send({ id, log: { event, fields } }),
       read: (page, picture) =>
         new Promise((resolve, reject) => {

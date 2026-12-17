@@ -1,5 +1,6 @@
 import { clockTime } from "../../shared/clock";
 import type { UnitText } from "../../shared/units";
+import { sheetOutOfViewAt } from "../answers/sheetRows";
 import type { TranscriptSpeakers } from "../api";
 import {
   formatIndexReadyDocLine,
@@ -323,6 +324,9 @@ export function formatDocumentUnitsText(
 ): string {
   if (units.length === 0) return "";
   return units
-    .map((unit, index) => `${labelForUnit(unit, index)}\n${formatUnitBodyText(unit, speakers)}`)
+    .map(
+      (unit, index) =>
+        `${labelForUnit(unit, index)}\n${sheetOutOfViewAt(units, index)}${formatUnitBodyText(unit, speakers)}`,
+    )
     .join("\n\n");
 }

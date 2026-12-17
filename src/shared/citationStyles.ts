@@ -332,6 +332,7 @@ export interface StyleCatalogue {
  */
 export interface ResolvedCitationStyle {
   id: CitationStyleId;
+  format: CitationFormat;
   form: CitationForm;
   language: Language;
   heading: string | null;
@@ -342,6 +343,7 @@ export interface ResolvedCitationStyle {
 
 /** Numbered, as a style resolves when it is Numbered or this version doesn't have it. */
 export const NUMBERED_STYLE: Omit<ResolvedCitationStyle, "id"> = {
+  format: "numeric",
   form: "numbered",
   language: "en",
   heading: null,

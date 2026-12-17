@@ -28,7 +28,7 @@ import { noteOf } from "../meetingTranscript";
 import { type Box, enterFrom, useExitToward } from "../motion";
 import { useNotices } from "../notices";
 import { reviewProblemKind, reviewReason } from "../reviewProblems";
-import { scanningStatus } from "../scanStatus";
+import { scanWords } from "../scanStatus";
 import { useAppStore } from "../store";
 import { chipsOf } from "../tagEditing";
 import { DocumentStatusLines } from "./DocumentStatusLines";
@@ -319,10 +319,7 @@ function DocumentInfo({ document }: { document: Document }) {
   const missing = useMissingFonts(importedAs?.id);
   const chips = chipsOf(document.tags, tags);
   const file = userFile(document);
-  const scanning =
-    document.status === "extracting" && document.scan
-      ? scanningStatus(document.scan, t).full
-      : null;
+  const scanning = scanWords(document, t)?.full ?? null;
   const status = documentStatusText(document, t, language, scanning);
 
   const summary = documentSummary(document, units, t, language);

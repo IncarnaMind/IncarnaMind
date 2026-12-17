@@ -38,11 +38,11 @@ export const PASSAGE_PARAMETERS: PassageParameters = {
 export type PageText = UnitText;
 
 /**
- * Passages don't run from one sheet into the next: a Citation names Units
- * of one sheet. Everything else runs on.
+ * Passages don't run from one sheet into the next (a Citation names Units of one sheet), nor
+ * between a PDF's own text and its scanned pages, so reading those later keeps the rest (#3289).
  */
-export const groupOf = (unit: PageText): string =>
-  unit.kind === "rows" ? `sheet:${unit.label?.sheet ?? ""}` : "";
+export const groupOf = ({ kind, label }: PageText): string =>
+  kind === "rows" ? `sheet:${label?.sheet ?? ""}` : label?.scan || label?.pending ? "scan" : "";
 
 export interface BuiltPassage {
   /** From 0, in reading order. */
