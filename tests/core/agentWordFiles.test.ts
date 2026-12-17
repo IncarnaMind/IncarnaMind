@@ -1468,6 +1468,46 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
     expect(handedCopies(dataDir)).toEqual([]);
   });
 
+  // protects=a file Citation whose quote isn't found in its Document no longer names that Document once the User stopped sharing it while the file's check ran (#4080); fails_when=save_as_word reports the unshared Document's name for the Citation it couldn't place
+  it("withholds the Document a failed file Citation names once it left the agent's reach during the check", async () => {
+    const held = gate();
+    let first = true;
+    const plans: Record<string, Plan> = {
+      ...PLANS,
+      [OFFICE]: {
+        ...PLANS[OFFICE],
+        reply: (call: ModelCall) => {
+          const reply = checkReply(call, PLANS);
+          if (!first) return reply;
+          first = false;
+          return { ...reply, pause: { after: 0, until: held.shut, reached: held.reached } };
+        },
+      },
+    };
+    const { core, coast, writer, more } = await started([], { plans, folders: ["Moorings"] });
+    const moorings = more[0];
+    const source = await createSourceFolder();
+    const ledgerPath = await writeSourceFile(
+      source,
+      "Mooring ledger.md",
+      "# Mooring ledger\n\nThe ledger shows 9,931 crowns.\n",
+    );
+    const [ledger] = await addAndProcess(core, [ledgerPath]);
+    if (!ledger || !moorings) throw new Error("The ledger wasn't added.");
+    await core.assignDocumentGroup(ledger.id, moorings.id);
+    const agent = await connectLegacyAgent(writer.launch);
+
+    const markdown = `${OFFICE}\n\nThe ledger shows 4 crowns [cite:${ledgerPath}: The ledger shows 4 crowns.].`;
+    const asked = save(agent, { title: "Office ledger", markdown, folderId: coast.id });
+    await held.at;
+    await core.updateAgent(writer.pairing.id, { folderIds: [coast.id] });
+    held.open();
+    const saved = structured<Saved>(await asked);
+    expect(saved.citations).toEqual([
+      expect.objectContaining({ check: "not-found", document: null, quote: null }),
+    ]);
+  });
+
   // protects=two saves of the same words at once, of a new text or a changed one, are one version with one file in the Output location, both answers naming it (#3751); fails_when=the second save makes a version of its own or a second copy of the same words
   it("saves the same words asked for twice at once as one version and one file", async () => {
     const { core, coast, writer } = await started([], { asItLands: false });
