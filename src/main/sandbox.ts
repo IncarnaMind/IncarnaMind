@@ -31,6 +31,7 @@
  * (../core/execution), at every level. No Electron imports: tests run this
  * in Node.
  */
+
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
@@ -55,6 +56,7 @@ import type { ExecRequest, Executor, Logger, ProcessLauncher } from "../core";
 import type { SandboxProblem } from "../core/api";
 import { engineModule } from "../core/engineModules";
 import { type Confinement, createLocalExecutor, folderPath } from "../core/execution";
+import { messageOf } from "../shared/errorMessage";
 import { createMeters, type Meters } from "./programMeter";
 import {
   createRunSweeper,
@@ -317,8 +319,6 @@ const NO_NETWORK = { allowedDomains: [], deniedDomains: [] };
 
 /** No folders of its own to deny or allow: sandbox-runtime's defaults (reads open, writes closed). */
 const NO_FILE_RULES = { denyRead: [], allowWrite: [], denyWrite: [] };
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const startFailed = (error: unknown) =>
   new Error(`The OS sandbox couldn't start, so the program didn't run: ${messageOf(error)}`, {

@@ -39,10 +39,12 @@
  * and in "<meeting>.json" its Document, how far live text got and what is
  * left to transcribe.
  */
+
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { messageOf } from "../../shared/errorMessage";
 import {
   isTheirs,
   numberedVoice,
@@ -343,8 +345,6 @@ export interface TranscriptsOptions {
   changed(): void;
   log: Logger;
 }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 const NO_WORDS: MeetingWords = { sent: [], here: [], parts: [] };
 

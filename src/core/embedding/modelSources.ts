@@ -10,6 +10,7 @@
  * Network traffic that carries no User content: the probe is a HEAD request to each host's
  * front page.
  */
+import { messageOf } from "../../shared/errorMessage";
 import type { Logger, ModelFile } from "../adapters";
 import type { ModelSourceChoice, ModelSourceId } from "../api";
 import type { Language } from "../language";
@@ -63,7 +64,7 @@ const OWN_HOSTS: Partial<Record<ModelSourceId, readonly string[]>> = {
   huggingface: HUGGING_FACE_HOSTS,
   "hf-mirror": HF_MIRROR_HOSTS,
 };
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 const within = (host: string, hosts: readonly string[]) =>
   hosts.some((each) => host === each || host.endsWith(`.${each}`));
 

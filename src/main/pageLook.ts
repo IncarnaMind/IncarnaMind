@@ -8,10 +8,12 @@
  * the page has loaded, or the wait for it is over, it is printed as the
  * screen shows it, and the page is destroyed: all within the time limit.
  */
+
 import { once } from "node:events";
 import { type Session, session, type WebContents } from "electron";
 import type { Logger, PageLook, WebPageLookFailure } from "../core";
 import type { Resolve } from "../core/tools/web/addresses";
+import { messageOf } from "../shared/errorMessage";
 import { onHiddenPage } from "./hiddenPage";
 import { LOOK_PROXY_USER, startLookProxy } from "./lookProxy";
 
@@ -42,8 +44,6 @@ const aborted = (error: Error) => "errno" in error && error.errno === -3;
 type Made = Awaited<ReturnType<PageLook["render"]>>;
 
 const failed = (failure: WebPageLookFailure, message: string): Made => ({ failure, message });
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function prepare(): Session {
   const lookSession = session.fromPartition(PARTITION, { cache: false });

@@ -1,12 +1,11 @@
 import { kindName, TAG_KINDS } from "../../core/tags/kinds";
+import { escapeRegExp } from "../../shared/escaping";
 import { checksChangeClaims, fakeChangeClaims, fakeRemovalAsked, fakeRequestDone } from "./claims";
 import { type GenerateOptions, SLOWLY } from "./prompt";
 import { fakeSuggestion } from "./suggestion";
 
 /** How long tagging a Document whose text says "slowly" takes: long enough for a test to Stop it. */
 export const SLOW_TAGGING_MS = 1500;
-
-const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** A tagging request (../../core/tags/classify): the kind, Tags and topic of each Document. */
 const tags = (options: GenerateOptions): boolean => {

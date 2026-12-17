@@ -20,6 +20,7 @@ import type {
 } from "../../api";
 import type { MindContent } from "../../mindContent";
 import { failureForOwnAiProblem } from "./checkAnywayPolicy";
+import { checkingMark } from "./checkingMark";
 import { markedSentences, markSentence, type SelectedSentence } from "./sentences";
 
 export {
@@ -208,30 +209,19 @@ export async function runNarrowCheckOnOwnAi(
           continue;
         }
         const pendingId = part?.id ?? randomUUID();
-        const check: ClaimCheckAttributes = {
+        const check: ClaimCheckAttributes = checkingMark({
           id: pendingId,
           request: requestId,
           action,
-          state: "checking",
-          reason: null,
-          detail: null,
           providerId: null,
           modelId: null,
           agent: agentName,
           text: sentence.text,
-          evidence: null,
-          says: null,
-          unsupported: null,
-          calculation: null,
-          citedCaseUnchecked: false,
-          citedCaseFound: false,
           scope: owner?.check?.scope ?? deps.scope,
-          versions: [],
-          excluded: [],
           checkedAt: startedAt,
           outside: true,
           judgedWith: { framing: deps.framingOf(sentence.element) },
-        };
+        });
         markSentence(sentence.element, sentence.from, sentence.to, check);
         if (part) deps.removeOpinion(blocks, part.id);
         written.push({

@@ -9,6 +9,7 @@ import {
   TypeValidationError,
   UnsupportedFunctionalityError,
 } from "ai";
+import { messageOf } from "../../shared/errorMessage";
 import type { Money, ProviderError, ProviderErrorKind, SignInRouteProblem } from "../api";
 import {
   ConsentDeclinedError,
@@ -24,8 +25,6 @@ import { ChatGptPlanError, ChatGptSignInRequiredError } from "./chatgpt/errors";
 import { OUT_OF_CREDIT } from "./creditWords";
 import { JevRequestError } from "./jev";
 import { CutShortError } from "./outputLimits";
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 function keyCharacterOf(message: string): KeyCharacterError | null {
   const code =

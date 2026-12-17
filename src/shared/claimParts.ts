@@ -39,6 +39,7 @@ import { graphemeBoundary } from "./graphemes";
 import { type InlineTextProjection, inlineRange, inlineSpan } from "./inlineText";
 import { isLibraryDocumentId, parseLibrarySource } from "./libraryFacts";
 import { parseLocation } from "./locations";
+import { isRecord } from "./record";
 import { hasSearchScope, storedSearchScope } from "./searchScope";
 
 export { CLAIM_CHECK_FAILURES };
@@ -82,8 +83,6 @@ const CITATION_REASONS: readonly CitationCheckReason[] = [
   "document-removed",
 ];
 const VERDICTS: readonly ClaimVerdict[] = ["supported", "unsupported", "contradicted"];
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
 
 export function readClaimScope(value: unknown): ClaimCheckScope {

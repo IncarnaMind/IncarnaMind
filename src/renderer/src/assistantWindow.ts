@@ -6,9 +6,11 @@
  * what the assistant found, and says how it went; what it changed goes with the Answer's other
  * changes, as one Undo.
  */
+
 import type { WindowCommandEnd, WindowCommandRequest } from "../../core/api";
 import { TranslatableError } from "../../core/errors";
 import { COMMAND_TARGETS, type CommandTarget, type OfferedCommand } from "../../shared/commands";
+import { messageOf } from "../../shared/errorMessage";
 import { type MessageKey, translate } from "../../shared/i18n";
 import { mindName } from "../../shared/naming";
 import {
@@ -108,8 +110,6 @@ export interface AssistantRunEnd {
   result: WindowCommandEnd;
   change: Undoable | undefined;
 }
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Why ⌘K offers a command but not now, as the assistant's card says it with the Note's name. */
 const NAMED_REASONS: Partial<Record<MessageKey, MessageKey>> = {

@@ -4,17 +4,16 @@
  * under its title can say when it was and how many sentences it checked,
  * wherever the Mind is open. Not content: an older version leaves it as it is.
  */
+
 import type * as Y from "yjs";
 import { MIND_SETTINGS_FIELD, type MindCheckRun } from "../core/api";
 import { stopOf } from "./contradictionWatch";
+import { isRecord } from "./record";
 import { comparableSentence } from "./sentences";
 
 /** Where a Note's settings keep its check record. */
 export const MIND_CHECK_KEY = "mindCheck";
 const KEY = MIND_CHECK_KEY;
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
  * A sentence's key, from its words as checks compare them: the same in the

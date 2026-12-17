@@ -1,17 +1,16 @@
-/** The references a check looks up in a Mind's Blocks, as ../../shared/referenceList reads them. */
+/** The references a check looks up in a Mind's Blocks, as ../../shared/referenceEntries sends them. */
 import type * as Y from "yjs";
 import { perNote } from "../../shared/memo";
 import { mindCheckOf, skippedNow } from "../../shared/mindCheck";
 import {
   blockTextKeysOf,
+  readReferenceAnswers,
+  referenceCandidatesOf,
   referenceProposalOf,
+  referencesToSend,
   standingBlocks,
 } from "../../shared/referenceEntries";
-import {
-  checkableReferences,
-  type ListBlock,
-  type ListedReference,
-} from "../../shared/referenceList";
+import type { ListBlock, ListedReference } from "../../shared/referenceList";
 import { INLINE_NODE } from "../../shared/sentences";
 import { textOf } from "../answers/checks/sentences";
 import { BLOCK_ID_ATTRIBUTE } from "../api";
@@ -32,8 +31,10 @@ export const listBlocksOf = (blocks: Y.XmlFragment): ListBlock[] =>
       : [];
   });
 
+/** The entries a Mind's model named, or its shape confirms where the model wasn't asked (#4382). */
 export const referenceList = (blocks: Y.XmlFragment): ListedReference[] =>
-  checkableReferences(listBlocksOf(blocks));
+  referencesToSend(referenceCandidatesOf(listBlocksOf(blocks)), readReferenceAnswers(blocks.doc))
+    .references;
 
 /** The Blocks of a Mind's reference list code reads as entries now (#4244). */
 export const proposalIn = perNote((blocks) => referenceProposalOf(listBlocksOf(blocks)));
