@@ -1022,10 +1022,20 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
       const text = lines.join("\n");
       expect(citeSpansOf(text, "text").map((span) => span.text)).toEqual(lines);
     }
-    const credit = "The report was written by Helen A.\nParker.";
-    expect(citeSpansOf(credit, "pdf").map((span) => span.text)).toEqual([credit]);
     const turns = ["A discussion about a change in the rate by", "25 basis points."];
     expect(citeSpansOf(turns.join("\n"), "transcript").map((span) => span.text)).toEqual(turns);
+  });
+
+  // protects=an initial at either end of a printed line stays with its name; fails_when=a name splits or a reference to an appendix absorbs the next sentence
+  it("keeps a wrapped middle initial with its name but ends a sentence at an appendix", () => {
+    for (const credit of [
+      "The report was written by Helen A.\nParker.",
+      "The report was written by Helen\nA. Parker.",
+    ]) {
+      expect(citeSpansOf(credit, "pdf").map((span) => span.text)).toEqual([credit]);
+    }
+    const lines = ["Details are in Appendix B.", "Finally, see the notes."];
+    expect(citeSpansOf(lines.join("\n"), "pdf").map((span) => span.text)).toEqual(lines);
   });
 
   // protects=the length limit applies per sentence, even when a paragraph exceeds it; fails_when=every printed line gets its own handle in a long paragraph

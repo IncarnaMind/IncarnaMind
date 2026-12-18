@@ -47,7 +47,8 @@ function encodePassageCode(value: number): string {
   return code;
 }
 
-const MIDDLE_INITIAL = /(\p{Lu}\p{Ll}+ +\p{Lu})\.(?=(?: +| *\r?\n *)\p{Lu}\p{Ll}+[.,;])/gu;
+const MIDDLE_INITIAL =
+  /(?!(?:Appendix|Section|Part|Chapter|Table|Figure|Exhibit)\b)(\p{Lu}\p{Ll}+(?: +| *\r?\n *)\p{Lu})\.(?=(?: +| *\r?\n *)\p{Lu}\p{Ll}+[.,;])/gu;
 const HAS_WORD_CHAR = /\p{L}|\p{N}/u;
 const sentenceSegmenter = new Intl.Segmenter(undefined, { granularity: "sentence" });
 
