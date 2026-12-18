@@ -47,7 +47,7 @@ function encodePassageCode(value: number): string {
   return code;
 }
 
-const MIDDLE_INITIAL = /(\p{Lu}\p{Ll}+ +\p{Lu})\.(?= +\p{Lu}\p{Ll}+[.,;])/gu;
+const MIDDLE_INITIAL = /(\p{Lu}\p{Ll}+ +\p{Lu})\.(?=(?: +| *\r?\n *)\p{Lu}\p{Ll}+[.,;])/gu;
 const HAS_WORD_CHAR = /\p{L}|\p{N}/u;
 const sentenceSegmenter = new Intl.Segmenter(undefined, { granularity: "sentence" });
 
@@ -150,7 +150,7 @@ export function sentenceSpansOf(
   const spans: PassageSentenceSpan[] = [];
   const kind = options?.documentKind;
   const printed = kind === "pdf" || kind === "text";
-  const flow = printed ? printedWrapsAsSpaces(fullText).replace(MIDDLE_INITIAL, "$1 ") : fullText;
+  const flow = printed ? printedWrapsAsSpaces(fullText.replace(MIDDLE_INITIAL, "$1 ")) : fullText;
   const add = (part: string, at: number) => {
     const text = part.trim();
     if (!text || text.length > maxChars || (requireWord && !HAS_WORD_CHAR.test(text))) return;

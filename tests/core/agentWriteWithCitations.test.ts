@@ -1022,6 +1022,8 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
       const text = lines.join("\n");
       expect(citeSpansOf(text, "text").map((span) => span.text)).toEqual(lines);
     }
+    const credit = "The report was written by Helen A.\nParker.";
+    expect(citeSpansOf(credit, "pdf").map((span) => span.text)).toEqual([credit]);
     const turns = ["A discussion about a change in the rate by", "25 basis points."];
     expect(citeSpansOf(turns.join("\n"), "transcript").map((span) => span.text)).toEqual(turns);
   });
@@ -1042,6 +1044,7 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
   it("keeps both ends of a printed row separate in PDFs and plain text", () => {
     for (const kind of ["pdf", "text"] as const) {
       for (const rows of [
+        ["North pier 120", "South pier 130", "Updated Monday."],
         ["North pier 120 115", "South pier 130 125", "Updated Monday."],
         ["Occupancy by harbour", "North pier 120 115 110", "South pier 130 125 120"],
       ]) {

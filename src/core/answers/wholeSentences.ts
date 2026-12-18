@@ -33,6 +33,7 @@ const HEADING =
   /^\s*(?:\d+(?:\.\d+)*\.?\s|(?:section|chapter|clause|article|part|table|figure)\s+\d)/iu;
 /** A table's row: three numbers or more on one line. */
 const ROW_OF_FIGURES = /(?:\d[\d,.]*%?\D+){2,}\d/u;
+const FINAL_CELL = /\p{L}\s+(?:\p{Sc} ?)?[+(−-]?\d[\d,.]*[%)]?\s*$/u;
 const FINAL_CELLS =
   /(?:^|\s)(?:\p{Sc} ?)?[+(−-]?\d[\d,.]*[%)]?\s+(?:\p{Sc} ?)?[+(−-]?\d[\d,.]*[%)]?\s*$/u;
 const MONTH = String.raw`(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\p{Ll}*\b`;
@@ -76,6 +77,8 @@ function fullLength(lines: readonly string[]): number {
 export function printedWrapsAsSpaces(text: string): string {
   const lines = text.split("\n");
   const full = fullLength(lines) * FULL_LINE;
+  const labelled = lines.map((line) => FINAL_CELL.test(line));
+  const row = (i: number) => labelled[i] && (labelled[i - 1] || labelled[i + 1]);
   return lines
     .map((line, index) => {
       const next = lines[index + 1];
@@ -90,6 +93,8 @@ export function printedWrapsAsSpaces(text: string): string {
         !NOTE_OR_ITEM.test(next) &&
         !(HEADING.test(line) && CAPITAL.test(after)) &&
         !ROW_OF_FIGURES.test(line) &&
+        !row(index) &&
+        !row(index + 1) &&
         !FINAL_CELLS.test(line) &&
         !FINAL_CELLS.test(next) &&
         (RUNS_ON.test(before) ||
