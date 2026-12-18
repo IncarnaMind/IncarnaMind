@@ -427,9 +427,12 @@ test("with no model, a Document open is what ⌘J asks about, ⌘K offers no Ask
     const request = `My message is about the document I have open in IncarnaMind: “Annual summary 2025” (documentId: ${documentId}).`;
 
     // ⌘J asks Claude Code about the Document, and the User types the question there. ⌘K only
-    // finds: typed words make no Ask row (#3764).
-    await window.keyboard.press("ControlOrMeta+j");
-    await expect.poll(() => urlsOpened(app)).toHaveLength(1);
+    // finds: typed words make no Ask row (#3764). The key waits on the window's read of who may
+    // be asked about the Document, which nothing on a Document's page shows: pressed until it asks.
+    await expect(async () => {
+      await window.keyboard.press("ControlOrMeta+j");
+      await expect.poll(() => urlsOpened(app), { timeout: 2_000 }).toHaveLength(1);
+    }).toPass();
     expect(typedIn((await urlsOpened(app))[0])).toBe(named);
     await window.keyboard.press("ControlOrMeta+k");
     await window.keyboard.type("Summarise this document");
