@@ -4270,7 +4270,7 @@ export function createAgentAccess(
       const indexed =
         measuringStandIn !== undefined
           ? (() => {
-              const spans = citeSpansOf(passage.text);
+              const spans = citeSpansOf(passage.text, passage.documentKind);
               return {
                 handle: HANDLE_STAND_IN,
                 number: spans.length <= MAX_SHORT_HANDLE_SENTENCES ? measuringStandIn : null,
@@ -4284,6 +4284,7 @@ export function createAgentAccess(
               passage.contentHash,
               passage.text,
               placeOf(passage),
+              passage.documentKind,
             );
       textShown = formatCitedWindow(passage.text, window.start, window.end, indexed);
       if (timedShown !== undefined) {
@@ -6128,6 +6129,7 @@ export function createAgentAccess(
               passage.contentHash,
               passage.text,
               placeOf(passage),
+              passage.documentKind,
             )
             .shortTag(index);
     const line = holdsMore(deps, granted) ? t("agents.notShared") : null;
@@ -6148,7 +6150,7 @@ export function createAgentAccess(
     const standIn = (passage: WindowedPassage, index: number) =>
       deps.notCited(passage.passageId)
         ? null
-        : citeSpansOf(passage.text).length <= MAX_SHORT_HANDLE_SENTENCES
+        : citeSpansOf(passage.text, passage.documentKind).length <= MAX_SHORT_HANDLE_SENTENCES
           ? shortSentenceTag(standInNumber, index, SHORT_CHECK_STAND_IN)
           : sentenceTag(HANDLE_STAND_IN, index);
     const none =
@@ -6299,8 +6301,7 @@ export function createAgentAccess(
   const { formatPassageWindow, asResult, batchWindowFor } = createPassageWindowFormatter({
     passageReading,
     notCited: (id) => deps.notCited(id),
-    indexPassage: (id, passageId, contentHash, text, place) =>
-      passageCites.indexPassage(id, passageId, contentHash, text, place),
+    indexPassage: (...args) => passageCites.indexPassage(...args),
     placeOf,
     bestSentence,
     citeSentence,

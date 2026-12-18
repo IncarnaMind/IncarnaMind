@@ -9,6 +9,7 @@ import type { OwnAiRunner } from "../../src/core/adapters";
 import { MAX_CITES, sentencesOf } from "../../src/core/agents/access";
 import { findInlineQuoteTags, rewriteInlineQuoteTags } from "../../src/core/agents/inlineCitations";
 import {
+  citeSpansOf,
   createPassageCiteRegistry,
   formatCitedTimedText,
   formatCitedWindow,
@@ -42,6 +43,7 @@ import { handOver, started as startedHanded } from "../helpers/handedFiles";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 import { replyingModel } from "../helpers/models";
+import { buildPdf } from "../helpers/pdf";
 import { para, pptxOf, sp, txBody, xfrm } from "../helpers/pptx";
 import { until } from "../helpers/transcription";
 
@@ -985,6 +987,173 @@ describe("writing Notes with inline citations in one call (#3753)", () => {
 
     const activity = await core.listAgentActivity(pairing.id);
     expect(activity.filter((each) => each.tool === "cite")).toHaveLength(0);
+    await agent.close();
+  });
+
+  // protects=references to wrapped sentences do not shift after an update; fails_when=an older handle starts citing new words
+  it("refuses old handles when a printed line becomes part of a longer sentence", () => {
+    const registry = createPassageCiteRegistry();
+    const text = "The harbour plans to increase capacity by\n25 berths. Work starts in June.";
+    const old = registry.indexPassage("agent", "passage", "hash", text);
+    const live = () => ({ contentHash: "hash", text, documentKind: "pdf" as const });
+    const fresh = registry.indexPassage("agent", "passage", "hash", text, undefined, "pdf");
+    expect(fresh.number).not.toBe(old.number);
+    expect(registry.resolve("agent", old.handle, 2, live).status).toBe("changed");
+    expect(registry.resolve("agent", fresh.handle, 2, live)).toMatchObject({
+      status: "ok",
+      quote: "Work starts in June.",
+    });
+  });
+
+  // protects=lines with structure and overlong runs keep their individual handles; fails_when=rows, code or separate Chinese lines are joined or long lines vanish
+  it("preserves line boundaries in structured text and across the handle size limit", () => {
+    const records = [
+      "East pier\t125\t320",
+      "West pier\t250\t145",
+      "第一项数据",
+      "第二项数据",
+      "North gate open",
+      "South gate shut",
+      "first = 123",
+      "other = 345",
+    ];
+    const long = ["Long text ".repeat(60).trim(), `${"More text ".repeat(60).trim()}.`];
+    for (const lines of [records, long]) {
+      const text = lines.join("\n");
+      expect(citeSpansOf(text, "text").map((span) => span.text)).toEqual(lines);
+    }
+    const turns = ["A discussion about a change in the rate by", "25 basis points."];
+    expect(citeSpansOf(turns.join("\n"), "transcript").map((span) => span.text)).toEqual(turns);
+  });
+
+  // protects=an initial at either end of a printed line stays with its name; fails_when=a name splits or a reference to an appendix absorbs the next sentence
+  it("keeps a wrapped middle initial with its name but ends a sentence at an appendix", () => {
+    for (const credit of [
+      "The report was written by Helen A.\nParker.",
+      "The report was written by Helen\nA. Parker.",
+    ]) {
+      expect(citeSpansOf(credit, "pdf").map((span) => span.text)).toEqual([credit]);
+    }
+    const lines = ["Details are in Appendix B.", "Finally, see the notes."];
+    expect(citeSpansOf(lines.join("\n"), "pdf").map((span) => span.text)).toEqual(lines);
+  });
+
+  // protects=the length limit applies per sentence, even when a paragraph exceeds it; fails_when=every printed line gets its own handle in a long paragraph
+  it("keeps wrapped sentences whole in a long paragraph", () => {
+    const line = "The licence applies to the materials described in this agreement";
+    const first = Array.from({ length: 9 }, () => line).join("\n");
+    const second = Array.from({ length: 8 }, () => line).join("\n");
+    const text = `${first}. If\n${second}.`;
+    expect(citeSpansOf(text, "text").map((span) => span.text)).toEqual([
+      `${first}.`,
+      `If\n${second}.`,
+    ]);
+  });
+
+  // protects=neither a heading nor a neighbouring row becomes part of a table row's Citation; fails_when=a printed row carries figures for a second label
+  it("keeps both ends of a printed row separate in PDFs and plain text", () => {
+    for (const kind of ["pdf", "text"] as const) {
+      for (const rows of [
+        ["North pier 120", "South pier 130", "Updated Monday."],
+        ["North pier 120 115", "South pier 130 125", "Updated Monday."],
+        ["Occupancy by harbour", "North pier 120 115 110", "South pier 130 125 120"],
+      ]) {
+        expect(citeSpansOf(rows.join("\n"), kind).map((span) => span.text)).toEqual(rows);
+      }
+    }
+  });
+
+  // protects=a printed line wrap cannot leave a Citation ending just before its figure; fails_when=the next line gets its own handle or the saved quote drops its figure
+  it("cites a sentence across a printed PDF line wrap without joining rows", async () => {
+    const { core, coast, agent } = await setup({ language: "zh-CN" });
+    const folder = await createSourceFolder();
+    const lines = [
+      "The chair proposed reducing the rate by",
+      "25 basis points. The motion passed.",
+      "North pier   120   115   110",
+      "South pier   130   125   120",
+      "Voting against: Helen A. Parker.",
+    ];
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(folder, "Minutes.pdf", buildPdf([{ lines }])),
+    ]);
+    if (!doc) throw new Error("Minutes weren't added.");
+    await core.assignDocumentGroup(doc.id, coast.id);
+    const read = structured<{ passages: { text: string }[] }>(
+      await agent.callTool({
+        name: "read_passages",
+        arguments: { documentId: doc.id, cited: true },
+      }),
+    );
+    const text = read.passages.map((each) => each.text).join("\n");
+    expect(text).toMatch(/by\s+25 basis points\. \[:/);
+    expect(text).toMatch(/\[:[\w.]+\] North pier/);
+    expect(text).toMatch(/\[:[\w.]+\] South pier/);
+    expect(text).toContain("Voting against: Helen A. Parker.");
+    const handle = text.match(/(\[:[\w.]+\]) The chair/)?.[1];
+    expect(handle).toBeTruthy();
+    const created = structured<CreatedOut>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "会议纪要", markdown: `主席提议下调 25 个基点${handle}。` },
+      }),
+    );
+    expect(created.found).toBe(1);
+    const { citations } = await inspectMind(core, created.mindId);
+    expect(citations).toHaveLength(1);
+    expect(String(citations[0]?.quote).replace(/\s+/g, " ")).toBe(
+      "The chair proposed reducing the rate by 25 basis points.",
+    );
+    await agent.close();
+  });
+
+  // protects=a line break inside a plain text sentence keeps both lines in its Citation; fails_when=search and reading disagree on the handle or a line number is lost
+  it("keeps a wrapped plain text sentence and its line range through search and writing", async () => {
+    const { core, coast, agent } = await setup();
+    const folder = await createSourceFolder();
+    const lines = [
+      "Recipients must include a readable copy of the notices",
+      "within the distributed materials.",
+      "",
+      "1. Credit the author.",
+      "2. Retain the license.",
+    ];
+    const [doc] = await addAndProcess(core, [
+      await writeSourceFile(folder, "Terms.txt", lines.join("\n")),
+    ]);
+    if (!doc) throw new Error("Terms weren't added.");
+    await core.assignDocumentGroup(doc.id, coast.id);
+    const search = structured<{ passages: { text: string }[] }>(
+      await agent.callTool({
+        name: "search",
+        arguments: { query: "distributed materials", cited: true },
+      }),
+    );
+    const text = search.passages.map((each) => each.text).join("\n");
+    expect(text).toMatch(/notices\s+within the distributed materials\./);
+    const handle = text.match(/(\[:[\w.]+\]) Recipients/)?.[1];
+    expect(handle).toBeTruthy();
+    const phrase = structured<{
+      documents: { sentences?: { cite: string; quote: string }[] }[];
+    }>(
+      await agent.callTool({
+        name: "search",
+        arguments: { phrases: ["notices within"], folderIds: [coast.id] },
+      }),
+    );
+    expect(phrase.documents[0]?.sentences?.[0]?.cite).toBe(handle);
+    const created = structured<CreatedOut>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title: "Terms", markdown: `Include the notices in the materials${handle}.` },
+      }),
+    );
+    const { citations } = await inspectMind(core, created.mindId);
+    expect(citations).toHaveLength(1);
+    expect(citations[0]).toMatchObject({
+      check: "found",
+      location: { kind: "lines", from: 1, to: 2 },
+    });
     await agent.close();
   });
 
