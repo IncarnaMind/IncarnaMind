@@ -1898,8 +1898,7 @@
       outline-offset: -2px;
     }
   }
-  .review-card-initials,
-  .review-card-mark {
+  .review-card-initials {
     display: flex;
     flex: none;
     align-items: center;
@@ -1916,9 +1915,6 @@
     line-height: 18px;
     color: var(--color-ink-secondary);
   }
-  .review-card-mark {
-    color: var(--color-ink-meta);
-  }
   .review-card-body {
     display: flex;
     flex-direction: column;
@@ -1934,8 +1930,7 @@
     font-size: var(--text-small);
     line-height: 16px;
   }
-  .review-card-clause,
-  .review-card-name {
+  .review-card-clause {
     min-width: 0;
     color: var(--color-ink-secondary);
     font-weight: 400;
@@ -5835,24 +5830,6 @@
   .own-ask-card :is(code, pre, .own-ask-value) {
     font-variant-ligatures: none;
   }
-  /* "Show conversation", at the Note's top right beside its menu. */
-  .note-conversation-button {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 6px;
-    color: var(--color-ink-secondary);
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-    &[aria-expanded="true"] {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
   .note-column-accept {
     display: flex;
     flex-wrap: wrap;
@@ -6384,64 +6361,10 @@
     width: 28px;
     height: 28px;
   }
-  /* Notes | Transcript, at the bar's far end; the Transcript carries the level bars (#138). */
-  .meeting-views {
-    margin-left: auto;
-  }
-  .meeting-view {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
   .meeting-button-label {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  /*
-   * The meeting's Transcript in its Note's page, while it records: the bar stands where it stands
-   * over the notes, so switching moves nothing but the page under it.
-   */
-  .meeting-note-transcript-top {
-    flex-shrink: 0;
-    padding-bottom: 0;
-    overflow: hidden;
-    scrollbar-gutter: stable;
-  }
-  @media (max-height: 640px) {
-    .workbench[data-dock="bottom"] .meeting-note-transcript-top {
-      padding-top: 4px;
-    }
-    .workbench[data-dock="bottom"]
-      .meeting-note-transcript-top
-      .meeting-bar:not(:has(.meeting-line-over)) {
-      margin-bottom: 4px;
-    }
-    .workbench[data-dock="bottom"]
-      .meeting-note-transcript:has(.meeting-note-transcript-top)
-      :is(.viewer-text-backdrop, .transcript-page) {
-      padding-block: 4px;
-    }
-  }
-  .meeting-beside {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 4px;
-    height: 24px;
-    margin-left: auto;
-    padding: 0 6px;
-    border-radius: 6px;
-    white-space: nowrap;
-    color: var(--color-ink-secondary);
-
-    &:hover:not(:disabled) {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-    &:disabled {
-      color: var(--color-ink-placeholder);
-    }
   }
   .meeting-more {
     display: none;
@@ -6553,16 +6476,6 @@
       overflow: hidden;
       clip-path: inset(50%);
       white-space: nowrap;
-    }
-  }
-  @container meeting-bar (width < 318px) {
-    :root:not(:lang(zh)) .meeting-views .level-meter {
-      display: none;
-    }
-  }
-  @container meeting-bar (width < 288px) {
-    :root:lang(zh) .meeting-views .level-meter {
-      display: none;
     }
   }
   /* A quiet 22px chip: no fill until pointed at (the model, "All Documents"). */
@@ -8981,20 +8894,6 @@
     color: var(--color-ink-meta);
     white-space: nowrap;
   }
-  .change-bar-row {
-    display: flex;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-  .change-bar-notes {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    padding-inline-start: 6px;
-  }
   .change-bar-note {
     min-width: 0;
     overflow: hidden;
@@ -10676,22 +10575,6 @@
     line-height: 18px;
     color: var(--color-ink-meta);
   }
-  .claim-where-source {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 4px;
-    min-width: 0;
-    max-width: 100%;
-
-    /* The Citation's number right after the place, as the sentence shows it. */
-    .claim-card-cited {
-      display: inline-flex;
-      flex-shrink: 0;
-      width: auto;
-      margin: 0;
-      padding: 0;
-    }
-  }
   .claim-part-source {
     min-width: 0;
     color: var(--color-ink-meta);
@@ -10751,18 +10634,6 @@
   }
   .claim-sign {
     margin-inline-start: auto;
-  }
-  .claim-sign-toggle {
-    height: 24px;
-    padding: 0 8px;
-    border-radius: 6px;
-    box-shadow: inset 0 0 0 1px var(--color-rule);
-    font-size: var(--text-small);
-    color: var(--color-ink-secondary);
-
-    &:hover {
-      background: var(--color-frame);
-    }
   }
   /* About this check, at the foot of the card's ⋯: where it looked, the model and the time. */
   .claim-about {
@@ -12825,11 +12696,6 @@
     padding: 10px var(--edge);
     border-bottom: 1px solid var(--color-rule);
   }
-  .help-strip-label {
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
   .help-buttons {
     display: flex;
     flex-wrap: wrap;
@@ -14464,74 +14330,6 @@
       max-height: none;
     }
   }
-
-  /*
-   * The title and a form's action row stay in view as the short setup card scrolls. Their
-   * margins undo their padding, so nothing moves until the card does, and the padding covers
-   * the card's own, so no content shows past them. A row's side padding holds a focus ring. The
-   * title is above the rows: a row that scrolled up to the top passes under it. A rule shows only
-   * while content is under a part.
-   */
-  .setup-card {
-    --pad: 10px;
-    padding-block: var(--pad);
-    /* A control scrolled to the edge can end a fraction of a pixel past it, as the scroll offset snaps to a device pixel. */
-    scroll-padding-bottom: 2px;
-
-    /* Room for the title and for the tallest action row (it wraps) with its focus ring, so Tab never lands a control under them. */
-    &:has([data-setup-title]) {
-      scroll-padding-top: 3rem;
-    }
-    &:has([data-setup-foot]) {
-      scroll-padding-bottom: 6rem;
-    }
-    [data-setup-title],
-    [data-setup-foot] {
-      position: sticky;
-      z-index: 1;
-      background: var(--color-sheet);
-      container-type: scroll-state;
-
-      &::before {
-        content: "";
-        position: absolute;
-        inset-inline: -16px;
-        height: 1px;
-        background: var(--color-rule);
-        display: none;
-      }
-    }
-    [data-setup-title] {
-      z-index: 2;
-      top: calc(-1 * var(--pad));
-      margin-block: calc(-1 * var(--pad)) -6px;
-      padding-block: var(--pad) 6px;
-
-      &::before {
-        bottom: 0;
-      }
-    }
-    [data-setup-foot] {
-      bottom: calc(-1 * var(--pad));
-      margin: -8px -4px calc(-1 * var(--pad));
-      padding: 8px 4px var(--pad);
-
-      &::before {
-        top: 0;
-        inset-inline: -12px;
-      }
-    }
-    @container scroll-state(stuck: top) {
-      [data-setup-title]::before {
-        display: block;
-      }
-    }
-    @container scroll-state(stuck: bottom) {
-      [data-setup-foot]::before {
-        display: block;
-      }
-    }
-  }
   /*
    * The Task tray (#126, narrowed by #657; DESIGN.md, Task tray): joined to
    * the top of the composer, its width, sharing its edge: the plan card, the
@@ -15396,309 +15194,6 @@
     }
     &::backdrop {
       background: transparent;
-    }
-  }
-  .history-icon {
-    width: 14px;
-    height: 14px;
-    flex-shrink: 0;
-    color: var(--color-ink-meta);
-  }
-  .history-meta {
-    color: var(--color-ink-meta);
-  }
-  .history-bar {
-    position: relative;
-    z-index: 2;
-    display: grid;
-    flex-shrink: 0;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: center;
-    height: 44px;
-    padding: 0 max(8px, var(--window-buttons-right)) 0 8px;
-  }
-  .history-bar-half {
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    gap: 8px;
-    padding-left: max(8px, calc(var(--window-buttons-left) - 8px));
-
-    &[data-side="right"] {
-      padding-left: 56px;
-    }
-  }
-  .history-title {
-    display: flex;
-    flex: 0 1 auto;
-    min-width: 0;
-    align-items: center;
-    gap: 8px;
-    margin: 0 4px 0 0;
-    font-size: var(--text-ui);
-    line-height: 20px;
-    color: var(--color-ink-secondary);
-
-    > .history-icon {
-      width: 16px;
-      height: 16px;
-    }
-  }
-  /* The chosen version's name (#1933), typed where it is shown; quiet until it has one. */
-  .history-name {
-    display: inline-flex;
-    flex: 0 1 auto;
-    min-width: 0;
-    max-width: 360px;
-    height: 28px;
-    align-items: center;
-    padding: 0 6px;
-    border-radius: 6px;
-    font-size: var(--text-ui);
-    color: var(--color-ink-meta);
-    white-space: nowrap;
-
-    &[data-named] {
-      color: var(--color-ink);
-    }
-    &:hover {
-      background: var(--color-hover);
-    }
-  }
-  .history-version-line {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 16px;
-    min-height: 36px;
-    /* Its words start where the notes under it do; the button's own padding is 6px. */
-    margin: 8px 24px 0 50px;
-  }
-  .history-undo {
-    min-width: 0;
-    font-size: var(--text-ui);
-  }
-  .history-name-input {
-    width: 280px;
-    min-width: 0;
-    height: 28px;
-    padding: 0 6px;
-    border: 1px solid var(--color-accent);
-    border-radius: 6px;
-    background: var(--color-sheet);
-    font-size: var(--text-ui);
-    color: var(--color-ink);
-  }
-  .history-picker {
-    display: inline-flex;
-    flex: 0 1 auto;
-    min-width: 0;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    padding: 0 6px 0 8px;
-    border: 1px solid var(--color-rule-strong);
-    border-radius: 6px;
-    background: var(--color-sheet);
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-    white-space: nowrap;
-
-    /* Only the left one waits for versions to choose from. */
-    &[data-side="left"]:enabled:hover {
-      background: var(--color-frame);
-    }
-    &[data-side="left"]:disabled {
-      opacity: 0.5;
-    }
-    /* The Mind now, or another version: quiet, a label until it is pointed at. */
-    &[data-side="right"] {
-      border-color: transparent;
-      background: transparent;
-      color: var(--color-ink-secondary);
-    }
-    &[data-side="right"]:hover {
-      background: var(--color-chip);
-    }
-  }
-  .history-menu {
-    width: 300px;
-    max-width: calc(100vw - 16px);
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-  }
-  .history-time {
-    font-variant-numeric: tabular-nums;
-  }
-  .history-option {
-    color: var(--color-ink-secondary);
-
-    &[aria-checked="true"] {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .history-card {
-    position: relative;
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    min-height: 0;
-    margin: 0 8px 8px;
-    overflow: hidden;
-    border: 1px solid var(--color-rule);
-    border-radius: 10px;
-    background: var(--color-sheet);
-  }
-  .history-note {
-    margin: 16px 56px 0;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-meta);
-  }
-  .history-scroller {
-    position: relative;
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    /* The rule between the columns, the scroller's whole height. */
-    background: linear-gradient(var(--color-rule), var(--color-rule)) no-repeat center / 1px 100%;
-    background-attachment: local;
-  }
-  .history-rows {
-    padding: 40px 0 48px;
-    font-family: var(--writing-font, var(--font-system));
-    font-size: var(--text-body);
-    line-height: var(--text-body--line-height);
-    color: var(--color-ink);
-    overflow-wrap: break-word;
-  }
-  .history-row {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .history-cell {
-    min-width: 0;
-    padding: 0 48px 16px 56px;
-  }
-  .history-block {
-    margin: 0;
-  }
-  .history-heading {
-    margin-top: 16px;
-    font-size: var(--text-heading);
-    font-weight: 600;
-    line-height: var(--text-heading--line-height);
-
-    &[data-level="2"] {
-      font-size: var(--text-heading);
-      line-height: 28px;
-    }
-    &:is([data-level="3"], [data-level="4"], [data-level="5"], [data-level="6"]) {
-      font-size: var(--text-body);
-      line-height: var(--text-body--line-height);
-    }
-  }
-  .history-question {
-    font-family: var(--font-sans);
-    font-size: var(--text-body);
-    line-height: var(--text-body--line-height);
-    color: var(--color-ink-secondary);
-  }
-  /* A list item's bullet or number hangs in the 24px its indent keeps for it. */
-  .history-marker {
-    display: inline-block;
-    width: 24px;
-    margin-left: -24px;
-    font-variant-numeric: tabular-nums;
-  }
-  .history-quote {
-    padding-left: 16px;
-    border-left: 2px solid var(--color-rule-strong);
-    color: var(--color-ink-secondary);
-  }
-  .history-code {
-    font-family: var(--font-mono);
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    white-space: pre-wrap;
-  }
-  .history-lines {
-    font-family: var(--font-sans);
-    font-size: var(--text-ui);
-    line-height: 22px;
-    white-space: pre-line;
-  }
-  .history-label {
-    color: var(--color-ink-meta);
-  }
-  .history-rule {
-    height: 0;
-    margin: 12px 0;
-    border: 0;
-    border-top: 1px solid var(--color-rule-strong);
-  }
-  .history-citation {
-    display: inline-flex;
-    min-width: 18px;
-    height: 18px;
-    align-items: center;
-    justify-content: center;
-    margin: 0 1px 0 4px;
-    padding: 0 4px;
-    border-radius: 4px;
-    background: var(--color-chip);
-    font-family: var(--font-sans);
-    font-size: var(--text-small);
-    line-height: 18px;
-    color: var(--color-ink-secondary);
-    vertical-align: 2px;
-  }
-  .history-rows del {
-    color: var(--color-ink-meta);
-    text-decoration: line-through 1px var(--color-ink-meta);
-  }
-  .history-rows ins {
-    padding: 2px 0;
-    border-radius: 2px;
-    background: var(--color-tab-strip);
-    color: var(--color-ink-answer);
-    text-decoration: underline 1px var(--color-ink-placeholder);
-    text-underline-offset: 4px;
-    box-decoration-break: clone;
-  }
-  @container history (width <= 900px) {
-    .history-bar {
-      grid-template-columns: minmax(0, 1fr);
-      row-gap: 8px;
-      height: auto;
-      padding-top: 8px;
-      padding-bottom: 8px;
-    }
-    .history-bar-half[data-side="right"] {
-      padding-left: 8px;
-    }
-    .history-scroller {
-      background: none;
-    }
-    .history-row {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .history-row:not([data-changed]) > [data-side="left"],
-    .history-cell:empty {
-      display: none;
-    }
-    .history-cell {
-      padding-right: 24px;
-      padding-left: 24px;
-    }
-    .history-note {
-      margin-right: 24px;
-      margin-left: 24px;
-    }
-    .history-version-line {
-      margin-left: 18px;
     }
   }
 
@@ -17511,7 +17006,6 @@ svg.app-icon.answer-steps-chevron {
   height: 12px;
 }
 /* A Document's row in the sidebar ends with a small, faint page, as a chat app marks a chat that holds a file; Send and Stop sit in a 28px disk. */
-svg.app-icon.row-file-mark,
 svg.app-icon.note-column-saved-check-icon,
 .note-ask-round > svg.app-icon {
   width: 14px;
