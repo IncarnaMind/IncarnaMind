@@ -174,7 +174,6 @@
   "src/core/providers/chat.ts": 1297,
   "src/core/providers/chatgpt/planEndpoint.ts": 415,
   "src/core/providers/copilot/account.ts": 372,
-  "src/core/providers/decisionHosts.ts": 314,
   "src/core/providers/models.ts": 359,
   "src/core/providers/providerErrors.ts": 311,
   "src/core/providers/rerank.ts": 327,
