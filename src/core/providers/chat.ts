@@ -1520,9 +1520,19 @@ export function createChat(options: {
           throw error;
         }
       }
-      const apiKey = acceptsApiKey(provider.kind, provider.catalogId)
-        ? await secrets.get(keyName(provider.id))
+      // Read again: the keyring can change while consent is asked for.
+      const key = acceptsApiKey(provider.kind, provider.catalogId)
+        ? await secrets.tryRead(keyName(provider.id))
         : null;
+      if (key?.unreadable) {
+        throw new ChatNotReadyError({
+          ready: false,
+          reason: "api-key-unreadable",
+          provider,
+          modelId,
+        });
+      }
+      const apiKey = key?.secret ?? null;
       // Ollama on this computer (its cloud models too, which it forwards) is asked first, so that
       // it not running is said at once rather than after a request's retries.
       if (
