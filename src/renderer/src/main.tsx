@@ -14,10 +14,8 @@ import { installErrorLog } from "./errorLog";
 import { installMotion } from "./motion";
 import { installNoteDrafts } from "./noteDrafts";
 import { installRateLimitWaits } from "./rateLimitWaits";
-import { retryTaggingWhenOnline } from "./taggingRetry";
 
 installErrorLog();
-retryTaggingWhenOnline();
 installRateLimitWaits();
 installAgentOpened();
 installNoteDrafts();

@@ -21,7 +21,6 @@ import { usePanelFault } from "./components/PanelBoundary";
 import { findable } from "./finding";
 import { currentTabOf } from "./layoutSlice";
 import { leavingCopies, motionRunning, setMotionSpeed } from "./motion";
-import { useOrganizeReview } from "./organizeReview";
 import { interceptSkillPicker } from "./skills";
 import { useAppStore } from "./store";
 import { setViewerOpenLimitMs } from "./viewer/openLimit";
@@ -81,23 +80,6 @@ export function installTestHooks(): void {
     setViewerOpenLimitMs,
     setComingUp: showComingUp,
     holdDeckWrites,
-    showOrganizeEstimate: (documents, dollars) =>
-      useOrganizeReview.setState({
-        estimate: {
-          count: documents,
-          input: {},
-          estimate: {
-            billing: "per-token",
-            providerId: "test",
-            calls: 1,
-            tokens: 1,
-            cost: { currency: "USD", amount: dollars },
-            spentTowardCap: null,
-            setAsideTowardCap: null,
-            cap: null,
-          },
-        },
-      }),
     holdStyleCatalogue,
     askCardAlone,
     motionRunning,

@@ -33,11 +33,6 @@ export const messages = {
   "tags.dialog.new": "New Tag",
   "tags.dialog.noMatch": "No Tags match.",
   "tags.dialog.preset": "Preset",
-  "tags.dialog.retag": "Re-tag all Documents",
-  "tags.dialog.retag.hint":
-    "Suggests Tags for every Document again; you confirm each, and Tags you set stay.",
-  "tags.dialog.retag.none": "Nothing to re-tag: Tagging is off, or stopped where every Document is",
-  "tags.dialog.retag.started": "Re-tagging has started.",
   "tags.dialog.save": "Save",
   "tags.dialog.search": "Find a Tag",
   "tags.dialog.show": "Show the Documents tagged {name}",
@@ -69,7 +64,6 @@ export const messages = {
   "tags.marks": "Tags: {names}",
   "tags.menu.manage": "Manage Tags…",
   "tags.menu.open": "Tags of {name}",
-  "tags.menu.retag": "Re-tag automatically",
   "tags.picker.all": "on all {total}",
   "tags.picker.back": "Back",
   "tags.picker.create": "Create “{name}”",
@@ -85,13 +79,6 @@ export const messages = {
   "tags.picker.placeholder": "Add a Tag…",
   "tags.picker.remove": "Remove {tag}",
   "tags.picker.some": "on {count} of {total}",
-  "tags.state.addTag": "Add a Tag",
-  "tags.state.failed": "Tagging failed. Re-tag to try again.",
-  "tags.state.noFit": "No Tag fits",
-  "tags.state.noTags": "No Tags yet",
-  "tags.state.pending": "Waiting to be tagged",
-  "tags.state.tagging": "Tagging…",
-  "tags.state.waiting": "Suggested Tags to confirm",
 
   "tags.title": "Tags",
 } as const satisfies Record<string, string>;

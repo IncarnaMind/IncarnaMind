@@ -8,7 +8,6 @@ import { errorMessage } from "../errors";
 import { useLanguage, useT } from "../i18n";
 import { formatCount } from "../linkedFolders";
 import { matchName, queryWords } from "../matcher";
-import { tagDocuments } from "../organizeReview";
 import { useListedDocuments } from "../ownDocuments";
 import { useRequests } from "../requests";
 import { useAppStore } from "../store";
@@ -63,13 +62,11 @@ export function TagsDialog() {
   const documents = useListedDocuments();
   const dialog = useModal(open);
   const [error, setError] = useState<string | null>(null);
-  const [retagStarted, setRetagStarted] = useState(false);
   const [search, setSearch] = useState("");
 
   useEffect(() => {
     if (!open) return;
     setError(null);
-    setRetagStarted(false);
     setSearch("");
   }, [open]);
 
@@ -157,28 +154,6 @@ export function TagsDialog() {
                 {error}
               </p>
             )}
-            <section className="flex flex-col items-start gap-1 border-t border-rule pt-4">
-              <button
-                type="button"
-                data-testid="retag-all"
-                onClick={() => {
-                  setRetagStarted(true);
-                  void tagDocuments()
-                    .then((result) => {
-                      // Nothing to re-tag: the notice says why, and nothing started.
-                      if (result?.status === "done" && result.documents === 0)
-                        setRetagStarted(false);
-                    })
-                    .catch((error: unknown) => useAppStore.getState().reportError(error));
-                }}
-                className={buttonClass}
-              >
-                {t("tags.dialog.retag")}
-              </button>
-              <p className={hintClass} role={retagStarted ? "status" : undefined}>
-                {t(retagStarted ? "tags.dialog.retag.started" : "tags.dialog.retag.hint")}
-              </p>
-            </section>
           </>
         )}
         <div className={dialogActionsClass}>

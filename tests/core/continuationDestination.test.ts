@@ -9,8 +9,6 @@ import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test, vi } from "vitest";
 import type { Core, Document, LibraryClassifier, SaveChatProviderInput } from "../../src/core";
 import type { ChatModelSpec } from "../../src/core/providers/models";
-import { problemLine, unsettledProblemsOf } from "../../src/renderer/src/reviewProblems";
-import { translate } from "../../src/shared/i18n";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 
@@ -216,20 +214,6 @@ describe("a billing continuation's destination (#2308)", () => {
     await failedFirst(core, credit.id);
     await failedFirst(core, memo.id);
     const ids = [credit.id, memo.id];
-    const creditLine = async (language: "en" | "zh-CN") => {
-      const documents = await core.listDocuments();
-      const { assignments } = await core.getLibrary();
-      const problem = unsettledProblemsOf(documents, assignments).find(
-        (each) => each.kind === "credit",
-      );
-      return problem
-        ? problemLine(problem.kind, problem.documentIds.length, "Anthropic", (key, params) =>
-            translate(language, key, params),
-          )
-        : null;
-    };
-    expect(await creditLine("en")).toBe("Your Anthropic key is out of credit");
-    expect(await creditLine("zh-CN")).toBe("你的 Anthropic 密钥额度已用完");
     const before = new Map(
       (await core.getLibrary()).assignments.map((each) => [each.documentId, each]),
     );
@@ -250,8 +234,6 @@ describe("a billing continuation's destination (#2308)", () => {
       ids.includes(each.documentId),
     );
     expect(queued.map((each) => each.status)).toEqual(["pending", "pending"]);
-    expect(await creditLine("en")).toBeNull();
-    expect(await creditLine("zh-CN")).toBeNull();
 
     release();
     await vi.waitFor(
@@ -284,7 +266,6 @@ describe("a billing continuation's destination (#2308)", () => {
       ["failed", "out-of-credit"],
       ["failed", "out-of-credit"],
     ]);
-    expect(await creditLine("en")).toBe("Your Anthropic key is out of credit");
   });
 
   test("a queued continuation reads as waiting, and goes back to its failure when Organize moves to B", async () => {

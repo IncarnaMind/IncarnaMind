@@ -413,7 +413,7 @@ test("one an older build deleted, its copy already gone, comes back as a Documen
   );
 });
 
-test("a Document restored from Recently deleted comes back with no Organize mark, in English and Chinese (#1433)", async () => {
+test("a Document restored from Recently deleted comes back filed in no Folder (#1433)", async () => {
   test.setTimeout(120_000);
   const file = join(sources, "Harbour notes.txt");
   await writeFile(file, "Notes about the harbour and its tides.\n");
@@ -430,28 +430,6 @@ test("a Document restored from Recently deleted comes back with no Organize mark
   await openDeleted(window);
   await row(window, "Harbour notes").getByTestId("deleted-restore").click();
   await expect(undoLine(window).getByTestId("undo-message")).toHaveText("Restored “Harbour notes”");
-
-  // The Library read again, as a restart or another change reads it, so the row shows the assignment the core holds.
-  await window.reload();
-  const item = allItem(window, "Harbour notes");
-  const organizeOf = async () => {
-    await openAll(window);
-    await item.getByTestId("all-open").focus();
-    await window.keyboard.press("ControlOrMeta+i");
-    const info = window.getByTestId("info-panel");
-    await expect(info).toBeVisible();
-    return info.getByTestId("info-organize");
-  };
-  const english = await organizeOf();
-  await expect(english).toContainText("Not organized yet");
-  await expect(english).not.toContainText("Needs attention");
-  await window.keyboard.press("Escape");
-
-  await read(window, (core) => core.updateSettings({ user: { language: "zh-CN" } }));
-  const chinese = await organizeOf();
-  await expect(chinese).toContainText("尚未整理");
-  await expect(chinese).not.toContainText("需要处理");
-  await window.keyboard.press("Escape");
 
   expect(await read(window, async (core) => (await core.getLibrary()).assignments)).toEqual([]);
 });

@@ -27,7 +27,6 @@ export const messages = {
   "info.modified": "Modified",
   "info.onComputer": "(on this computer)",
   "info.onComputer.tooltip": "Copying or downloading a file changes this date",
-  "info.organize": "Organize",
   "info.pages.one": "1 page",
   "info.pages.other": "{count} pages",
   "info.sheets.one": "1 sheet",

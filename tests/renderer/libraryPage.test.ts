@@ -1,10 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type {
-  Document,
-  DocumentGroupAssignment,
-  DocumentTextMatch,
-  LibraryGroup,
-} from "../../src/core/api";
+import type { Document, DocumentTextMatch, LibraryGroup } from "../../src/core/api";
 import {
   addedLabel,
   folderCounts,
@@ -13,8 +8,6 @@ import {
   listedDocumentIds,
   NOT_IN_A_FOLDER,
   nameMatchOf,
-  organizeModel,
-  organizeState,
   problemOf,
   problemText,
   RECENTLY_DELETED,
@@ -263,42 +256,6 @@ describe("dates", () => {
     expect(addedLabel("2026-10-09T10:00:00Z", now, "zh-CN")).toBe("10月9日");
     expect(addedLabel("2025-03-04T10:00:00Z", now, "zh-CN")).toBe("2025年3月4日");
     expect(addedLabel("not a date", now, "en")).toBe("");
-  });
-});
-
-describe("what Organize did, as Get info says it", () => {
-  const assignment = (changes: Partial<DocumentGroupAssignment>): DocumentGroupAssignment => ({
-    documentId: "d",
-    groupId: "finance",
-    source: "automatic",
-    status: "classified",
-    error: null,
-    model: null,
-    ...changes,
-  });
-
-  test("its state in a word", () => {
-    const item = doc({ tagging: "tagged" });
-    expect(en(organizeState(undefined, undefined))).toBe("Not organized yet");
-    expect(en(organizeState(item, assignment({ status: "classifying" })))).toBe("Organizing…");
-    expect(en(organizeState(item, assignment({ status: "failed" })))).toBe("Needs attention");
-    expect(en(organizeState(item, assignment({ source: "user", status: "failed" })))).toBe(
-      "Your choice",
-    );
-    expect(en(organizeState(item, assignment({})))).toBe("Organized");
-    expect(en(organizeState(doc({ tagging: "stopped" }), assignment({})))).toBe("Organized");
-  });
-
-  test("the model it used, what it read, and why it took a smaller one", () => {
-    expect(organizeModel({ id: "tev1:4b", images: false, reason: "text" }, en)).toBe(
-      "tev1:4b · Text",
-    );
-    expect(organizeModel({ id: "clef-flash", images: true, reason: "visual" }, en)).toBe(
-      "Clef-Flash · Text + PDF pages",
-    );
-    expect(organizeModel({ id: "tev1:0.8b", images: false, reason: "memory" }, en)).toBe(
-      "tev1:0.8b · Text · Smaller model for memory limits",
-    );
   });
 });
 

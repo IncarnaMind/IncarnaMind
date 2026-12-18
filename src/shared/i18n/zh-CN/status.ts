@@ -10,11 +10,6 @@ export const messages = {
   "status.modelFailed": "搜索模型无法启动",
   "status.more": "+{count}",
   "status.more.label": "还有 {count} 项",
-  "status.planLimit": "{plan} 订阅额度已用完",
-  "status.planLimit.full": "{line}。打标签和整理会等额度恢复后自动继续。",
-  "status.planLimit.unnamed": "订阅额度已用完",
-  "status.planLimit.unnamed.until": "订阅额度已用完，{time} 恢复",
-  "status.planLimit.until": "{plan} 订阅额度已用完，{time} 恢复",
 
   "status.processing.one": "正在处理 1 个文档…",
   "status.processing.other": "正在处理 {count} 个文档…",
@@ -38,27 +33,5 @@ export const messages = {
   "status.scansWaiting.one": "正在识别 1 个扫描件，{waiting} 个排队中",
   "status.scansWaiting.other": "正在识别 {count} 个扫描件，{waiting} 个排队中",
   "status.searchError": "搜索无法使用 {provider}",
-  "status.sends":
-    "文档类别、你自己的标签的名称和描述，以及每个文档的名称、类型和开头部分的文字，都会发送到 {service}；如果模型不是专门用来整理的，还有你的界面语言。",
-  "status.sends.onThisComputer":
-    "文档类别、你自己的标签的名称和描述，以及每个文档的名称、类型和开头部分的文字，都留在这台电脑上；如果模型不是专门用来整理的，还有你的界面语言。",
-  "status.sends.organize":
-    "文件夹和你自己的标签的名称和描述、文档类别，以及每个文档的名称、目录和简短摘录，都会发送到 {service}。",
-  "status.sends.organize.onThisComputer":
-    "文件夹和你自己的标签的名称和描述、文档类别，以及每个文档的名称、目录和简短摘录，都留在这台电脑上。",
-  "status.sends.organize.onThisComputer.scans":
-    "文件夹和你自己的标签的名称和描述、文档类别，以及每个文档的名称、目录和简短摘录，都留在这台电脑上。包括扫描件的页面图片。",
-  "status.sends.organize.scans":
-    "文件夹和你自己的标签的名称和描述、文档类别，以及每个文档的名称、目录和简短摘录，都会发送到 {service}。包括扫描件的页面图片。",
-  "status.sends.organize.text":
-    "对于有文本的文档，文件夹和你自己的标签的名称和描述、文档类别，以及文档的名称、目录和简短摘录，都会发送到 {service}。",
-  "status.sends.organize.text.onThisComputer":
-    "对于有文本的文档，文件夹和你自己的标签的名称和描述、文档类别，以及文档的名称、目录和简短摘录，都留在这台电脑上。",
-  "status.sends.scans":
-    "扫描件的页面图片、文档名称和类型、文档类别，以及文件夹和你自己的标签的名称和描述，都会发送到 {service}。",
-  "status.sends.scans.onThisComputer":
-    "扫描件的页面图片、文档名称和类型、文档类别，以及文件夹和你自己的标签的名称和描述，都留在这台电脑上。",
-  "status.sends.withScans": "{text}{scans}",
-  "status.taggingStopped": "已停止打标签",
   "status.taggingWaiting": "打标签需要 AI 模型",
 } satisfies Record<keyof typeof english, string>;

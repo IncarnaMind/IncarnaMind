@@ -94,7 +94,7 @@ export function DocumentTagChips({
             documentIds={[document.id]}
             label={label}
             onReposition={popover.reposition}
-            footer={<DocumentTagFooter item={document} close={popover.close} />}
+            footer={<DocumentTagFooter close={popover.close} />}
           />
         )}
       </div>

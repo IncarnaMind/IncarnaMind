@@ -1,5 +1,4 @@
 import { type ReactNode, type RefObject, useLayoutEffect, useMemo, useState } from "react";
-import { useCanTagRead } from "../canTag";
 import { currentTabOf, firstGroupLead, useCardWidth } from "../layoutSlice";
 import { useOwnAiRead } from "../ownAiPanel";
 import { useAppStore } from "../store";
@@ -26,7 +25,6 @@ export function Workbench({
   cardOverlay: ReactNode;
 }) {
   useOwnAiRead();
-  useCanTagRead();
   const [card, setCard] = useState<HTMLDivElement | null>(null);
   useMeasuredCard(card, sidebarHidden);
   // The same element every time: the groups draw again only as far as their own measurements change.

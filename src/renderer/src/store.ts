@@ -54,7 +54,6 @@ import { showJustLinked } from "./allLinked";
 import { onlyFolderOf, showAllOf, useAllView } from "./allView";
 import { openNewNoteForScope } from "./askScopeReach";
 import { loadConnectedAgents, refreshRunsHere } from "./askYourAi";
-import { attentionOrder } from "./attention";
 import { canvasOf, loadCanvases } from "./canvases";
 import {
   deleted,
@@ -70,7 +69,7 @@ import { LIBRARY_DELETED } from "./deletedItems";
 import { applyAssignments, applyDocumentChanges, createDocumentUpdates } from "./documentUpdates";
 import { describeError, errorMessage } from "./errors";
 import { folderPathLabel, folderWallOf, isInsideFolder } from "./folders";
-import { languageNow, translateNow } from "./i18n";
+import { languageNow } from "./i18n";
 import {
   activeTabOf,
   createLayoutSlice,
@@ -111,7 +110,6 @@ import {
   type SettingsPage,
   type SettingsTarget,
 } from "./settingsPages";
-import { sortOf, useSort } from "./sortChoices";
 import { focusTabContent, rememberTabReturn, returnFocusAfterTabClose } from "./tabFocus";
 import { tabTitle } from "./tabs";
 import { asOneStep, makeInTurn, sayWhileSlow, type Undoable, UndoRefused, useUndo } from "./undo";
@@ -226,11 +224,6 @@ export interface AppState extends LayoutSlice {
   tags: Tag[];
   tagsDialogOpen: boolean;
   library: LibrarySnapshot | null;
-  /**
-   * The Documents needing attention the User has already been taken to, so the
-   * sidebar's status counts the rest and goes once every one was seen (#2308).
-   */
-  reviewedAttention: ReadonlySet<string>;
   /** The one Folder All is filtered to, for a Question's Folder in front (#2529); null: none. */
   libraryFolderId: string | null;
   refreshLibrary(): Promise<void>;
@@ -240,13 +233,6 @@ export interface AppState extends LayoutSlice {
    * the side, or behind the one shown.
    */
   openLibrary(filter?: string, options?: { side?: boolean; behind?: boolean }): void;
-  /**
-   * Takes the User to the first Document needing attention they haven't been
-   * shown yet, opened where its problem is said with its action (#2308).
-   */
-  reviewAttention(): void;
-  /** Keeps only the reviewed Documents that still need attention, so a new failure shows again. */
-  keepReviewedAttention(live: ReadonlySet<string>): void;
   /**
    * Shows Home (one tab per window): its tab where it is open, else a new one
    * in the focused group; with `first`, as at a launch, just before the tab
@@ -1128,7 +1114,6 @@ export const useAppStore = create<AppState>()((set, get) => {
     tags: [],
     tagsDialogOpen: false,
     library: null,
-    reviewedAttention: new Set(),
     libraryFolderId: null,
     refreshLibrary: async () => {
       const ticket = ++libraryRequest;
@@ -1175,35 +1160,6 @@ export const useAppStore = create<AppState>()((set, get) => {
         where: options?.side ? { in: "side" } : { in: "place" },
         ...(options?.behind && { behind: true }),
       });
-    },
-    reviewAttention: () => {
-      const state = get();
-      const library = state.library;
-      const own = state.documents.filter((document) => isOwnDocument(document, allExamples(state)));
-      const order = attentionOrder(
-        own,
-        library?.assignments ?? [],
-        sortOf("library:all")(useSort.getState()),
-        translateNow,
-        languageNow(),
-      );
-      const next = order.find((id) => !state.reviewedAttention.has(id));
-      if (next === undefined) return;
-      set({ reviewedAttention: new Set([...state.reviewedAttention, next]) });
-      // The Document itself, where its problem is said with what to do about it (#4169).
-      void get()
-        .changeLayout({
-          type: "open",
-          item: { kind: "document", documentId: next },
-          preview: false,
-          where: { in: "place" },
-        })
-        .catch(get().reportError);
-    },
-    keepReviewedAttention: (live) => {
-      const reviewed = get().reviewedAttention;
-      const kept = [...reviewed].filter((id) => live.has(id));
-      if (kept.length < reviewed.size) set({ reviewedAttention: new Set(kept) });
     },
     skills: [],
     examples: null,
