@@ -16,6 +16,7 @@ import {
 } from "../../tests/helpers/agentClients";
 import { processRunning } from "../../tests/helpers/processRunning";
 import { acceptPlainTextKeys, coreOf, dismissChatSetup, setWindowSize, writeNote } from "../app";
+import { checkClaudeDesktopInstall } from "../claudeDesktop";
 import { launchPackaged, packagedExecutable, packagedLogLines } from "./app";
 
 test.use({ trace: "off" });
@@ -206,6 +207,7 @@ for (const [protocol, documents] of [
         connected.pairing.id,
       );
       expect(await realpath(launch.command)).toBe(await realpath(packagedExecutable));
+      expect(launch.args[0]).toMatch(/[\\/]agentShim\.js$/);
       const socket = launch.env.INCARNAMIND_AGENT_SOCKET ?? "";
       if (process.platform === "win32") {
         expect(socket.startsWith("\\\\.\\pipe\\")).toBe(true);
@@ -585,6 +587,19 @@ test("a request in a Note's conversation asks through the packaged app, runs wha
       await expect.poll(() => pids.filter(processRunning), { timeout: 15_000 }).toEqual([]);
       await expect.poll(outcome, { timeout: 30_000 }).toBe("stopped");
     });
+  } finally {
+    await app.close();
+  }
+});
+
+test("Claude Desktop can cite a Document using only the packaged app’s install file", async () => {
+  const home = await mkdtemp(join(tmpdir(), "incarnamind-desktop-home-"));
+  const data = await mkdtemp(join(tmpdir(), "incarnamind-desktop-data-"));
+  folders = [home, data];
+  dataFolder = data;
+  const app = await launchPackaged(home, data, { testHooks: true });
+  try {
+    await checkClaudeDesktopInstall(app, await app.firstWindow(), home, "en");
   } finally {
     await app.close();
   }

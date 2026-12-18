@@ -56,6 +56,7 @@ import { PLOT_FONT } from "../shared/analysisWindow";
 import { processes as agentProcesses } from "./agentCommand";
 import { agentLauncher } from "./agentLauncher";
 import { appFolders } from "./agentPlaces";
+import shimScript from "./agentShim?modulePath";
 import { createAgentSkillFiles } from "./agentSkillFiles";
 import { createElectronAnalysisRuntime } from "./analysis";
 import { buildIdentity } from "./buildIdentity";
@@ -1295,18 +1296,18 @@ export async function createElectronAdapters(
     scriptRuntimes: {
       node: { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: "1" } },
     },
-    // An outside agent starts the shim (#351) the same way: this app's binary, as plain Node,
-    // running the shim built beside this file (inside app.asar, which Node mode reads).
+    // Claude Desktop copies just the script into its extension, so ?modulePath builds it
+    // separately. Sharing a build with the app can leave imports pointing inside app.asar.
     agents: {
       offered: SHOW_AGENT_CONNECTION,
       runtimeDir: process.env.XDG_RUNTIME_DIR,
       launcher: agentLauncher({
         execPath: process.execPath,
-        shim: join(__dirname, "agentShim.js"),
+        shim: shimScript,
         appImage: process.env.APPIMAGE,
         dataFolder: app.getPath("userData"),
       }),
-      shimScript: join(__dirname, "agentShim.js"),
+      shimScript,
       isHostedDescendant: isInHostedProcessTree,
       version: app.getVersion(),
       openLink: openAgentLink,
