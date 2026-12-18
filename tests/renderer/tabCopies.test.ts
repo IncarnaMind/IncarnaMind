@@ -1429,6 +1429,39 @@ function written(
   return block as unknown as Y.XmlElement;
 }
 
+const bullets = (texts: readonly string[]): JSONContent => ({
+  type: "bulletList",
+  content: texts.map((text) => ({ type: "listItem", content: [inParagraph(text)] })),
+});
+
+/** A list item holding `text` as a program writes it. */
+function writtenItem(text: string): Y.XmlElement {
+  const item = new Y.XmlElement("listItem");
+  item.insert(0, [written("paragraph", text)]);
+  return item;
+}
+
+/** Each top-level Block the core holds, as the words of each line in it, without their marks. */
+const serverBlocks = (): string[][] => {
+  const linesIn = (element: Y.XmlElement): string[] => {
+    const texts = element.toArray().filter((child) => child instanceof Y.XmlText);
+    if (texts.length > 0) {
+      return [
+        texts
+          .flatMap((text) => text.toDelta().map((op: { insert: unknown }) => op.insert))
+          .join(""),
+      ];
+    }
+    return element
+      .toArray()
+      .flatMap((child) => (child instanceof Y.XmlElement ? linesIn(child) : []));
+  };
+  return server
+    .getXmlFragment(MIND_CONTENT_FIELD)
+    .toArray()
+    .map((block) => (block instanceof Y.XmlElement ? linesIn(block) : []));
+};
+
 describe("typing in a Block a program's write removed before it saw the typing (#4632)", () => {
   // protects=a program's removal made without the User's last keystrokes keeps the paragraph with them, in the window and the core, and one Undo and Redo of the write keep the typing (#4632); fails_when=the typed words are lost, the paragraph comes back twice, or Undo or Redo drops the typing
   test("a removed paragraph the User was typing in is kept with the typing, through Undo and Redo", async () => {
@@ -1546,6 +1579,58 @@ describe("typing in a Block a program's write removed before it saw the typing (
     fromCore(remove, ownStep("step-nested"));
     await release();
     await settled(shown.editor, ["Mine:", "One", "Two typed"]);
+  });
+
+  // protects=a program's move of a list item, or of a list's only item with its list, is followed: the typing lands where the item now stands, once (#4632); fails_when=the item shows twice or the typing is lost
+  test.each([
+    [
+      "a list item moved to the list's end",
+      [inParagraph("Mine:"), bullets(["One", "Two", "Three"])],
+      (note: Y.XmlFragment) => {
+        const list = note.get(1) as Y.XmlElement;
+        list.delete(1, 1);
+        list.push([writtenItem("Two")]);
+      },
+      [["Mine:"], ["One", "Three", "Two typed"]],
+    ],
+    [
+      "a list's only item moved with its list",
+      [inParagraph("Mine:"), bullets(["One", "Three"]), bullets(["Two"])],
+      (note: Y.XmlFragment) => {
+        const list = new Y.XmlElement("bulletList");
+        list.insert(0, [writtenItem("Two")]);
+        note.delete(2, 1);
+        note.insert(1, [list]);
+      },
+      [["Mine:"], ["Two typed"], ["One", "Three"]],
+    ],
+  ])("%s takes the typing where it now stands", async (_, content, move, blocks) => {
+    serverWith(content);
+    const shown = await showInTab("tab-1", true);
+    const release = holdSends();
+    typeIn(shown.editor, "Two", " typed");
+    fromCore(move, ownStep("step-list-move"));
+    await release();
+    await settled(shown.editor, blocks.flat());
+    expect(serverBlocks()).toEqual(blocks);
+  });
+
+  // protects=a paragraph with a line break isn't followed when moved: it is put back where it was with the typing, and the program's copy stays, so it shows twice but no typed word is lost (#4632); fails_when=the typed words are lost
+  test("a moved paragraph with a line break is put back with the typing", async () => {
+    serverWith([
+      { type: "paragraph", content: [made("First"), { type: "hardBreak" }, made("second")] },
+      inParagraph("Theirs:"),
+    ]);
+    const shown = await showInTab("tab-1", true);
+    const release = holdSends();
+    typeIn(shown.editor, "Firstsecond", " typed");
+    fromCore((note) => {
+      const moved = (note.get(0) as Y.XmlElement).clone();
+      note.delete(0, 1);
+      note.push([moved]);
+    }, ownStep("step-break-move"));
+    await release();
+    await settled(shown.editor, ["Firstsecond typed", "Theirs:", "Firstsecond"]);
   });
 
   // protects=typing in a table cell is kept when the write removes the table (#4632); fails_when=the cell's typing is lost

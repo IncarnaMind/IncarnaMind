@@ -3,8 +3,9 @@
  * that removes the Block in that moment was made without them, and Yjs drops words typed into a
  * Block already removed (#4632). The window that typed still holds the Block with its words: it
  * puts the Block back, in the same transaction as the write, so one Undo of the write takes back
- * both, and a Redo does both again. A write that moves the Block, adding one Block with exactly its
- * words, takes the typing where the Block now stands instead.
+ * both, and a Redo does both again. A write that moves the Block, a list item too, adding one Block
+ * with exactly its words, takes the typing where the Block now stands instead. A paragraph with a
+ * line break or an inline element (a formula, a Citation) isn't followed: it is put back.
  */
 import * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE, MIND_CONTENT_FIELD } from "../../core/api";
@@ -52,9 +53,15 @@ function holdsUnseen(type: Y.XmlElement | Y.XmlText, ds: DeleteSet, client: numb
   return false;
 }
 
+/** The Block that holds the words, through Blocks that hold one Block: a list, its one item. */
+function holderOf(element: Y.XmlElement): Y.XmlElement {
+  const [only, ...rest] = element.toArray();
+  return only instanceof Y.XmlElement && rest.length === 0 ? holderOf(only) : element;
+}
+
 /** A one-line Block's words as the core had them, and what was typed where, else null. */
-function lineOf(element: Y.XmlElement, ds: DeleteSet, client: number): Kept["line"] {
-  const [text, ...rest] = element.toArray();
+function lineOf(block: Y.XmlElement, ds: DeleteSet, client: number): Kept["line"] {
+  const [text, ...rest] = holderOf(block).toArray();
   if (!(text instanceof Y.XmlText) || rest.length > 0) return null;
   let words = "";
   const typed: { at: number; text: string }[] = [];
@@ -100,7 +107,8 @@ const plainWords = (element: Y.XmlElement): string | null => {
 
 /**
  * The one Block this transaction added with exactly the kept Block's words, of any kind: a program
- * that turns a paragraph into a heading also removes it and adds one. Else null.
+ * that turns a paragraph into a heading also removes it and adds one. A write that removes the
+ * paragraph and adds the same words elsewhere for another reason takes the typing too. Else null.
  */
 function movedTo(kept: Kept, transaction: Y.Transaction): Y.XmlText | null {
   const { line } = kept;
