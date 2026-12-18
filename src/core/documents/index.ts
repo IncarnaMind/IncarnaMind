@@ -132,6 +132,7 @@ import {
   type ProcessingJob,
   type ProcessingResult,
   SCAN_CURRENT_SINCE,
+  SCAN_HEAD,
   type ScanJob,
   type TableJob,
   type TextJob,
@@ -1010,6 +1011,7 @@ export function createDocuments(options: DocumentsOptions) {
         ? {
             reader: textRecognition.reader,
             keep: keptScans(row),
+            head: SCAN_HEAD,
             ...(stillReading.early(row) && { earlyStored: row.content_hash ?? undefined }),
           }
         : textRecognition && (row.kind === "web" || row.kind === "image")
@@ -1818,6 +1820,7 @@ export function createDocuments(options: DocumentsOptions) {
       // A job queued again while one before it ran keeps the pages that one read meanwhile.
       return job.scan ? { ...job, scan: { ...job.scan, keep: keptScans(row) } } : undefined;
     },
+    // Nothing reads a scan's first pages by themselves; the processor takes its turns by them.
     onHead() {},
     onWaiting(job) {
       // Queued, a quit doesn't count it as what stopped the app; its scan progress, kept, says
