@@ -20,6 +20,15 @@ describe("Find in Document matches as the User reads (#1464)", () => {
     }
   });
 
+  test("white space in a query matches any run of white space, as the page draws it", () => {
+    expect(findInText("what the\n      tide\tbrings", "the tide brings")).toEqual([
+      { start: 5, end: 26 },
+    ]);
+    expect(findInText("the tide", "the   tide")).toHaveLength(1);
+    expect(findInText("the.tide", "the tide")).toEqual([]);
+    expect(findInText("a (b) c", "(b) c")).toEqual([{ start: 2, end: 7 }]);
+  });
+
   test("matches never overlap", () => {
     expect(findInText("aaaa", "aa")).toEqual([
       { start: 0, end: 2 },
@@ -38,12 +47,20 @@ describe("Find in the words a viewer draws (#1464)", () => {
     document = dom as unknown as Document;
   });
   /** What each place found reads, from the nodes it starts and ends in. */
-  const found = (root: Element, query: string) =>
-    placesOf(drawnText(root), query).map(({ from, to }) =>
-      from.node === to.node
-        ? from.node.data.slice(from.offset, to.offset + 1)
-        : from.node.data.slice(from.offset) + to.node.data.slice(0, to.offset + 1),
-    );
+  const found = (root: Element, query: string) => {
+    const drawn = drawnText(root);
+    return placesOf(drawn, query).map(({ from, to }) => {
+      const first = drawn.nodes.indexOf(from.node);
+      const last = drawn.nodes.indexOf(to.node);
+      if (first === last) return from.node.data.slice(from.offset, to.offset + 1);
+      const between = drawn.nodes.slice(first + 1, last).map((node) => node.data);
+      return [
+        from.node.data.slice(from.offset),
+        ...between,
+        to.node.data.slice(0, to.offset + 1),
+      ].join("");
+    });
+  };
 
   const host = (html: string) => {
     const element = document.createElement("div");
@@ -55,6 +72,17 @@ describe("Find in the words a viewer draws (#1464)", () => {
   test("a match runs across the nodes of one block, never from one block into the next", () => {
     const root = host("<p>The ti<b>de</b> rises</p><p>tide</p><p>ti</p><p>de</p>");
     expect(found(root, "TIDE")).toEqual(["tide", "tide"]);
+  });
+
+  test("a phrase broken across the source's lines is found; one across two blocks isn't", () => {
+    const root = host(
+      "<p>We saw what the\n        tide left.</p><p>Before the</p><p>tide turned.</p>" +
+        "<p>A tide\u00a0gauge stood by the <i>pier</i>\n<b>wall</b>.</p>",
+    );
+    expect(found(root, "what the tide")).toEqual(["what the\n        tide"]);
+    expect(found(root, "the tide")).toEqual(["the\n        tide"]);
+    expect(found(root, "tide gauge")).toEqual(["tide\u00a0gauge"]);
+    expect(found(root, "pier wall")).toEqual(["pier\nwall"]);
   });
 
   test("a line break ends a line: a scanned page's runs don't run into each other", () => {
@@ -114,5 +142,6 @@ describe("Find in a spreadsheet searches its sheets, not the cells drawn (#1464)
       ]),
     ];
     expect(sheetMatches(foldWorkbook(book), "tide")).toEqual([]);
+    expect(sheetMatches(foldWorkbook(book), "ti de")).toEqual([]);
   });
 });

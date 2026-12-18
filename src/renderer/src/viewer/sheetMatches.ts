@@ -1,5 +1,5 @@
 import type { Sheet } from "../../../core/documents/formats/grid";
-import { findNeedle, foldText, spansOf } from "./findText";
+import { BLOCK_BREAK, findNeedle, foldText, spansOf } from "./findText";
 
 /** One place a query is in a cell's shown value: the `nth` in that cell. */
 export interface SheetMatch {
@@ -21,7 +21,7 @@ function foldSheet(sheet: Sheet): FoldedSheet {
   let text = "";
   for (const cell of ordered) {
     if (cell.value === "") continue;
-    if (text !== "") text += "\n";
+    if (text !== "") text += BLOCK_BREAK;
     cells.push({ row: cell.row, column: cell.column, start: text.length });
     text += foldText(cell.value);
   }

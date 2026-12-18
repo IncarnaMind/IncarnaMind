@@ -115,6 +115,8 @@ const article = [
   "<p>Volunteers from the local naturalists' society join the survey on the longer stretches, and the county council publishes the counts beside the water quality results in its annual report.</p>",
   "<p>Water quality is measured at four points above and below the restored reach. The report for the previous year is kept in the county archive, and a copy is filed with the parish council.</p>",
   "<p>Questions about the programme go to the environment team at the county council, whose address is on the report's cover.</p>",
+  "<p>The teams note the high\n        water mark&nbsp;line on each transect.</p>",
+  "<p>Records stop at high</p><p>water in winter.</p>",
   "</article></body></html>",
 ].join("");
 
@@ -405,8 +407,14 @@ for (const [language, width] of [
     await openDocumentFromAll(window, "Estuary survey");
     const web = viewerOf(window, "Estuary survey");
     await expect(web.getByTestId("viewer-web-article")).toContainText("estuary");
-    await findWith(window, web, language, zh ? 1 : 2);
+    const webBar = await findWith(window, web, language, zh ? 1 : 2);
     await still(app, window, `find-web-${language}`);
+    // A phrase the page's source breaks over two lines is found, and one over a no-break space;
+    // one over two paragraphs isn't.
+    for (const phrase of ["high water", "water mark line"]) {
+      await webBar.getByTestId("viewer-find-field").fill(phrase);
+      await expect(webBar.getByTestId("viewer-find-count")).toHaveText(COUNT[language](1, 1));
+    }
     await closeWithEsc(window, web);
 
     // A Citation's highlight and its steps through its quotes still work with the bar open.

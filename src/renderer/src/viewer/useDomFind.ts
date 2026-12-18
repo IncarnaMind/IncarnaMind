@@ -16,6 +16,42 @@ import { bringIntoView } from "./viewScroll";
 const BAR_CLEARANCE = 56;
 /** How long the words drawn must stay still before Find reads them again. */
 const SETTLE_MS = 150;
+/**
+ * Up to this many matches, every one is washed. Beyond it only those near the view are, again as
+ * it scrolls: Chromium takes seconds a frame to paint 100,000 washes as new lines come into view.
+ */
+const WASH_ALL_UP_TO = 2000;
+/** How far above and below the view matches are still washed, in pixels. */
+const WASH_MARGIN = 1000;
+
+/**
+ * The first of `ranges` for which `past` holds, by the box of the first one laid out from there
+ * on (a match in a folded part has none); `ranges.length` when there is none.
+ */
+function firstPast(ranges: readonly Range[], past: (rect: DOMRect) => boolean): number {
+  let low = 0;
+  let high = ranges.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    let probe = middle;
+    let rect = ranges[probe]?.getBoundingClientRect();
+    while (rect && rect.height === 0 && probe + 1 < high) {
+      probe++;
+      rect = ranges[probe]?.getBoundingClientRect();
+    }
+    if (!rect || rect.height === 0 || past(rect)) high = middle;
+    else low = probe + 1;
+  }
+  return low;
+}
+
+/** The matches within `WASH_MARGIN` of the view of `scroller`, in order. */
+function nearView(ranges: readonly Range[], scroller: HTMLElement): readonly Range[] {
+  const view = scroller.getBoundingClientRect();
+  const from = firstPast(ranges, (rect) => rect.bottom >= view.top - WASH_MARGIN);
+  const to = firstPast(ranges, (rect) => rect.top > view.bottom + WASH_MARGIN);
+  return ranges.slice(from, Math.max(from, to));
+}
 
 /** The first range at or below the top of the view, else the first; -1 when there are none. */
 function firstInView(ranges: readonly Range[], scroller: HTMLElement | null): number {
@@ -116,12 +152,30 @@ export function useDomFind(
       return;
     }
     const range = found[bounded] ?? null;
-    showFindHighlights(owner, found, range);
-    if (range && scroller.current && scrolledSeq.current !== navSeq) {
+    const view = scroller.current;
+    if (range && view && scrolledSeq.current !== navSeq) {
       scrolledSeq.current = navSeq;
       openFoldsAround(range);
-      bringIntoView(scroller.current, range, BAR_CLEARANCE);
+      bringIntoView(view, range, BAR_CLEARANCE);
     }
+    if (found.length <= WASH_ALL_UP_TO || !view) {
+      showFindHighlights(owner, found, range);
+      return;
+    }
+    let frame = 0;
+    const wash = () => {
+      frame = 0;
+      showFindHighlights(owner, nearView(found, view), range);
+    };
+    wash();
+    const onScroll = () => {
+      if (frame === 0) frame = requestAnimationFrame(wash);
+    };
+    view.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      view.removeEventListener("scroll", onScroll);
+    };
   }, [owner, open, found, bounded, navSeq, scroller]);
 
   useEffect(() => () => clearFindHighlights(owner), [owner]);

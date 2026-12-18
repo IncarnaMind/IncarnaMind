@@ -27,17 +27,36 @@ export function findNeedle(query: string): string {
   return foldText(query.trim());
 }
 
-/** Every place `needle` (from `findNeedle`) is in the folded `haystack`, none overlapping. */
+/**
+ * Put between two blocks of words, or two cells: white space in a query never matches it, so no
+ * match runs from one block into the next.
+ */
+export const BLOCK_BREAK = "\u0000";
+
+const SPACE = /\s+/;
+
+/**
+ * Every place `needle` (from `findNeedle`) is in the folded `haystack`, none overlapping. White
+ * space in the needle matches any run of white space, as a page draws a line break or several
+ * spaces in its source as one space.
+ */
 export function spansOf(haystack: string, needle: string): TextSpan[] {
   if (needle === "") return [];
   const spans: TextSpan[] = [];
-  let from = 0;
-  for (;;) {
-    const at = haystack.indexOf(needle, from);
-    if (at === -1) return spans;
-    spans.push({ start: at, end: at + needle.length });
-    from = at + needle.length;
+  if (!SPACE.test(needle)) {
+    let from = 0;
+    for (;;) {
+      const at = haystack.indexOf(needle, from);
+      if (at === -1) return spans;
+      spans.push({ start: at, end: at + needle.length });
+      from = at + needle.length;
+    }
   }
+  const words = needle.split(SPACE).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  for (const found of haystack.matchAll(new RegExp(words.join("\\s+"), "g"))) {
+    spans.push({ start: found.index, end: found.index + found[0].length });
+  }
+  return spans;
 }
 
 /** Every place `query` is in `text`, ignoring case and width, none overlapping. */

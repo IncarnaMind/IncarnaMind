@@ -1,4 +1,4 @@
-import { findNeedle, foldText, spansOf } from "./findText";
+import { BLOCK_BREAK, findNeedle, foldText, spansOf } from "./findText";
 
 /** Words that are the viewer's own, not the Document's: a slide's number, a button, a hidden copy. */
 const NOT_THE_DOCUMENT =
@@ -18,7 +18,10 @@ export interface DrawnText {
   starts: number[];
 }
 
-/** Reads the Document's words drawn under `root`, a line break between two blocks or lines. */
+/**
+ * Reads the Document's words drawn under `root`: a `BLOCK_BREAK` between two blocks, a line break
+ * between two lines of one block.
+ */
 export function drawnText(root: Element): DrawnText {
   const drawn: DrawnText = { folded: "", nodes: [], starts: [] };
   let lastBlock: Element | null = null;
@@ -28,7 +31,8 @@ export function drawnText(root: Element): DrawnText {
       if (node.nodeType === TEXT_NODE) {
         const text = node as Text;
         if (text.data === "") continue;
-        if (drawn.nodes.length > 0 && (block !== lastBlock || lineBreak)) drawn.folded += "\n";
+        if (drawn.nodes.length > 0 && block !== lastBlock) drawn.folded += BLOCK_BREAK;
+        else if (drawn.nodes.length > 0 && lineBreak) drawn.folded += "\n";
         lastBlock = block;
         lineBreak = false;
         drawn.nodes.push(text);

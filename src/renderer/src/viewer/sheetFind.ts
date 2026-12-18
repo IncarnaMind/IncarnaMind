@@ -35,6 +35,15 @@ export function useSheetFind({
     () => (folded && searched.trim() !== "" ? sheetMatches(folded, searched) : []),
     [folded, searched],
   );
+  // The cells holding a match on the sheet in front, once for each query: the washes go from the
+  // cells drawn to these, not through every match on each frame the grid scrolls.
+  const matchedCells = useMemo(() => {
+    const cells = new Set<string>();
+    for (const each of matches) {
+      if (each.sheet === active) cells.add(cellRef(each));
+    }
+    return cells;
+  }, [matches, active]);
   const [current, setCurrent] = useState(-1);
   const shownSeq = useRef(-1);
   const bounded = matches.length === 0 ? -1 : Math.min(Math.max(current, 0), matches.length - 1);
@@ -61,10 +70,11 @@ export function useSheetFind({
       return;
     }
     let frame = 0;
+    const current = match?.sheet === active ? match : undefined;
     const wash = () => {
       frame = 0;
-      const { all, current } = drawnMatches(element, matches, active, match, searched);
-      showFindHighlights(owner, all, current);
+      const drawn = drawnMatches(element, matchedCells, current, searched);
+      showFindHighlights(owner, drawn.all, drawn.current);
     };
     wash();
     const observer = new MutationObserver(() => {
@@ -75,7 +85,7 @@ export function useSheetFind({
       cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [owner, open, matches, active, match, searched, box]);
+  }, [owner, open, matches.length, matchedCells, active, match, searched, box]);
 
   useEffect(() => () => clearFindHighlights(owner), [owner]);
 
@@ -116,30 +126,24 @@ function firstFrom(matches: readonly SheetMatch[], sheet: number, row: number): 
   return onSheet >= 0 ? onSheet : 0;
 }
 
+const cellRef = (match: SheetMatch) => `${columnName(match.column)}${match.row}`;
+
 /** The washes of the matches in the cells drawn now, on the sheet in front. */
 function drawnMatches(
   element: HTMLElement,
-  matches: readonly SheetMatch[],
-  sheet: number,
+  matchedCells: ReadonlySet<string>,
   current: SheetMatch | undefined,
   query: string,
 ): { all: Range[]; current: Range | null } {
   const all: Range[] = [];
   let currentRange: Range | null = null;
-  const byCell = new Map<string, Range[]>();
-  for (const match of matches) {
-    if (match.sheet !== sheet) continue;
-    const ref = `${columnName(match.column)}${match.row}`;
-    let ranges = byCell.get(ref);
-    if (!ranges) {
-      const td = element.querySelector(`td[data-ref="${ref}"]`);
-      ranges = td ? rangesOf(drawnText(td), query) : [];
-      byCell.set(ref, ranges);
-    }
-    const range = ranges[match.nth];
-    if (!range) continue;
-    all.push(range);
-    if (match === current) currentRange = range;
+  const currentRef = current ? cellRef(current) : null;
+  for (const cell of element.querySelectorAll<HTMLElement>("td[data-ref]")) {
+    const ref = cell.dataset.ref;
+    if (!ref || !matchedCells.has(ref)) continue;
+    const ranges = rangesOf(drawnText(cell), query);
+    for (const range of ranges) all.push(range);
+    if (current && ref === currentRef) currentRange = ranges[current.nth] ?? currentRange;
   }
   return { all, current: currentRange };
 }

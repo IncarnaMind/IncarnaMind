@@ -301,6 +301,11 @@ ${sourceOf(document)}`
           {document && <YourNoteLabel item={document} />}
           {document && isListedDocument(document) && <DocumentTagChips document={document} />}
         </div>
+        {fetchedAt && (
+          <span data-testid="viewer-web-fetched" className="viewer-meta">
+            {t("webPages.fetched", { date: pageDate(fetchedAt, language) })}
+          </span>
+        )}
         <div className="contents" inert={listInPlace}>
           {children}
           {find && <ViewerFindButton open={find.open} onToggle={find.toggle} />}
@@ -323,11 +328,6 @@ ${sourceOf(document)}`
           >
             <AreaIcon />
           </button>
-        )}
-        {fetchedAt && (
-          <span data-testid="viewer-web-fetched" className="viewer-meta">
-            {t("webPages.fetched", { date: pageDate(fetchedAt, language) })}
-          </span>
         )}
         {document && !viewingOldVersion && (
           <FileCheckButton

@@ -1541,7 +1541,6 @@ function Grid({
   );
 }
 
-/** A cell's text: in runs of their own fonts, around a fill, or turned. */
 /** A picture over the cells, or a placeholder for a chart or a picture that can't be shown. */
 function Drawing({
   drawing,

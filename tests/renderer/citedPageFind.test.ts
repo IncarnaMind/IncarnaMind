@@ -51,5 +51,7 @@ test("a cited page's picture has its words laid over it, line by line, for Find 
   );
   expect(placesOf(drawnText(host), "window closes")).toHaveLength(1);
   expect(placesOf(drawnText(host), "潮汐")).toHaveLength(1);
-  expect(placesOf(drawnText(host), "terms the")).toHaveLength(0);
+  // A phrase over a line's end is found, as on a scanned PDF page; a word split over it isn't.
+  expect(placesOf(drawnText(host), "terms the")).toHaveLength(1);
+  expect(placesOf(drawnText(host), "termsthe")).toHaveLength(0);
 });
