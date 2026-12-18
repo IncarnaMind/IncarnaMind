@@ -2,17 +2,12 @@ import type { messages as english } from "../en/tagging";
 
 export const messages = {
   "tagging.automatic": "自动",
-  "tagging.automatic.local": "在这台电脑上运行。",
   "tagging.automatic.switch": "自动为新文档打标签并整理",
   "tagging.cost.estimate": "每 100 个文档{cost}",
   "tagging.decision.auto": "Tev1 和 Clef-Flash，按文档自动选择",
-  "tagging.intro": "为新文档打标签并建议文件夹。",
-  "tagging.localMode": "已开启“所有内容都留在这台电脑上”：云端模型不能打标签。",
   "tagging.model": "打标签所用的模型",
   "tagging.place.folders": "{names}里",
   "tagging.place.notInFolder": "不在文件夹中",
-  "tagging.plan": "使用你的 ChatGPT 订阅，每次处理一个文档。",
-  "tagging.plan.paused": "订阅用量已达上限：将在 {time} 继续打标签。",
   "tagging.problem.api-key-unreadable": "无法打标签：无法读取已保存的密钥。请重新输入。",
   "tagging.problem.auth": "无法打标签：AI 模型的服务拒绝了这个密钥。请在设置中检查。",
   "tagging.problem.blocked": "无法打标签：AI 模型的服务不允许 IncarnaMind 使用你的订阅。",
@@ -46,7 +41,5 @@ export const messages = {
   "tagging.stop.title": "停止。重新开启前，不再用 AI 给{places}的新文档打标签",
   "tagging.stopped": "已停止给{places}的文档打标签",
   "tagging.stopped.notInFolder": "已停止给{places}的文档打标签",
-  "tagging.stoppedIn": "已停止用 AI 给{places}的文档打标签。",
   "tagging.tagNotInFolder": "用 AI 给不在文件夹中的文档打标签",
-  "tagging.title": "自动打标签",
 } satisfies Record<keyof typeof english, string>;

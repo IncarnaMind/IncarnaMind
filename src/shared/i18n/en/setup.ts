@@ -2,7 +2,6 @@ export const messages = {
   "setup.key.check": "Check the key",
   "setup.key.checking": "Checking your key\u2026",
   "setup.key.placeholder": "Paste an API key",
-  "setup.ready.generic": "Your AI model works",
   "setup.services.failed": "Couldn’t read the transcription services",
   "setup.sorting.chat": "Tags and Folders use {model}",
   "setup.sorting.chat.hints": "For meeting hints, choose a model that supports them.",

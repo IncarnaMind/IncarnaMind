@@ -7,5 +7,4 @@ export const messages = {
   "tag.editDescription": "编辑描述…",
   "tag.merge": "合并到…",
   "tag.rename": "重命名",
-  "tag.renameLabel": "“{name}”的新名称",
 } satisfies Record<keyof typeof english, string>;

@@ -78,7 +78,6 @@ export const messages = {
   "ai.organize.automatic": "Sort and tag new Documents as they arrive",
   "ai.organize.automatic.asks":
     "{service} isn’t allowed yet: IncarnaMind asks you before the first Document goes.",
-  "ai.organize.automatic.line": "What it proposes waits for you to confirm",
   "ai.organize.pageImages": "Read scans as page images",
   "ai.organize.pageImages.line": "Sends a scan’s first pages as pictures to {service}",
   "ai.payer.keys": "Your keys · billed to the key",

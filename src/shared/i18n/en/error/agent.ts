@@ -2,7 +2,6 @@ export const messages = {
   "error.agent.askRequest": "That isn’t a request IncarnaMind can hand to your AI.",
   "error.agent.cantAsk": "That agent can’t read this note now.",
   "error.agent.cantAskNamed": "{agent} can’t read this note now.",
-  "error.agent.cantAskCanvas": "That agent can’t read this Canvas now.",
   "error.agent.cantAskDocument": "That agent can’t read this Document now.",
   "error.agent.cantOrganize":
     "This agent can’t reach these Documents: check its shared Folders in Settings › AI.",

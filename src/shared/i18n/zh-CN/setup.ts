@@ -4,7 +4,6 @@ export const messages = {
   "setup.key.check": "检查密钥",
   "setup.key.checking": "正在检查密钥…",
   "setup.key.placeholder": "粘贴 API 密钥",
-  "setup.ready.generic": "你的 AI 模型可以使用了",
   "setup.services.failed": "无法读取转写服务",
   "setup.sorting.chat": "标签和文件夹使用 {model}",
   "setup.sorting.chat.hints": "如需会议提示，请选择支持这项功能的模型。",
