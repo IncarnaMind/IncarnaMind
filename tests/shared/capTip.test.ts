@@ -9,9 +9,10 @@ import { translate } from "../../src/shared/i18n";
 // protects=the cap's tip names every job the meter counts against the cap, Meeting transcription included, and the ones it doesn't; fails_when=the tip says transcription isn't counted, or leaves a counted job out; no_claim=how the meter prices them.
 test("the cap's tip names what the cap counts, Meeting transcription included", () => {
   const en = translate("en", "cost.cap.tip");
-  for (const job of ["Answers and writing", "quick tasks", "reading images", "Organize and Tags"]) {
+  for (const job of ["Answers and writing", "quick tasks", "reading images"]) {
     expect(en).toContain(job);
   }
+  expect(en).not.toContain("Organize");
   expect(en).toContain(
     "and Meeting transcription. Document search and Best results first aren’t counted.",
   );

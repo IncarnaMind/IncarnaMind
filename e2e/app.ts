@@ -1607,14 +1607,6 @@ export async function openAddSheet(settings: Locator): Promise<Locator> {
   return sheet;
 }
 
-/** Settings › AI's Organize and Tags row (#2835). */
-export function organizeRow(settings: Locator): { picker: Locator } {
-  const jobs = settings.getByTestId("ai-jobs");
-  return {
-    picker: jobs.getByTestId("models-sorting"),
-  };
-}
-
 /** Closes Settings with its close button. */
 export async function closeSettings(window: Page): Promise<void> {
   const settings = window.getByTestId("settings");

@@ -41,5 +41,4 @@ export const messages = {
   "models.removed.answers": "已移除{provider}。回答现在使用 {model}。",
   "models.removed.automatic": "已移除{provider}。原先使用它的默认模型已改回“自动”。",
   "models.removed.noAnswers": "已移除{provider}。请为回答选择一个模型。",
-  "models.sorting.chat": "使用 {model}",
 } satisfies Record<keyof typeof english, string>;

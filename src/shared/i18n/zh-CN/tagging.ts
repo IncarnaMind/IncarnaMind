@@ -4,7 +4,6 @@ export const messages = {
   "tagging.automatic": "自动",
   "tagging.automatic.switch": "自动为新文档打标签并整理",
   "tagging.cost.estimate": "每 100 个文档{cost}",
-  "tagging.decision.auto": "Tev1 和 Clef-Flash，按文档自动选择",
   "tagging.model": "打标签所用的模型",
   "tagging.problem.cut-short": "无法打标签：AI 模型的回复达到长度上限，已截断。",
   "tagging.problem.data-retention":

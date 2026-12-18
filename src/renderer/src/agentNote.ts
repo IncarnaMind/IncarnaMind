@@ -108,10 +108,3 @@ export function useAgentClients(): Read<AgentClient[]> {
   );
   return read.state === "loading" && clientsRead ? { state: "ready", data: clientsRead } : read;
 }
-
-/** The User's own AI is connected, and no model in IncarnaMind works yet. */
-export function useAgentAlone(): boolean {
-  const pairings = useAgentPairings();
-  const modelReady = useAppStore((state) => state.chatReadiness?.ready === true);
-  return (pairings?.length ?? 0) > 0 && !modelReady;
-}

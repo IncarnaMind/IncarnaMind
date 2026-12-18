@@ -192,11 +192,8 @@ test("with Claude Code on this computer, a Note is asked from its own input alon
     await expect(window.locator("[data-ask-pill]")).toHaveCount(0);
     await shot(window, "one-way-document-en");
 
-    // Settings › AI names what Organize uses, their AI, rather than a model it lacks.
+    // Settings › AI doesn't say a model is missing.
     const settings = await openSettings(window, "ai");
-    await expect(settings.getByTestId("models-sorting").locator("option:checked")).toHaveText(
-      "Your AI",
-    );
     await expect(settings).not.toContainText("No model yet");
 
     // Disconnected, the assistant doesn't come back: the Note's foot says what asking needs.

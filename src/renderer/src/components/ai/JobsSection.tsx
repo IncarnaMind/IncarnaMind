@@ -21,7 +21,6 @@ import { TranscriptionRouteSelect } from "../meetings/TranscriptionRouteSelect";
 import { TranscriptionRouteConsent } from "../meetings/TranscriptionSettings";
 import { useTranscriptionSetUp } from "../meetings/TranscriptionSetUp";
 import { ModelHealthLine, useModelHealthFailure } from "../providers/ModelHealthLine";
-import type { useSorting } from "../providers/SortingChoice";
 import { providerLabel } from "../providers/shared";
 import {
   SettingsGroup,
@@ -32,20 +31,18 @@ import {
 import { CheckDecisionRow } from "./CheckDecisionRow";
 import { CheckWritesRow } from "./CheckWritesRow";
 import { DocumentSearchRows } from "./DocumentSearchRows";
-import { OrganizeRows } from "./OrganizeRow";
 import { popUpWidth, type Role, RoleSelect, useModelRoles } from "./RoleSelect";
 
 /**
  * Settings › AI › What each job uses: one row and one picker per job, and no other place chooses
- * it. `services`, `sorting`, `rerank` and `checkDecision`: the page's one read of each. With no
- * model set up (`noModel`), only the jobs that run without one are listed: checking what the
- * User's own AI writes, Organize, meeting transcription and Document search.
+ * it. `services`, `rerank` and `checkDecision`: the page's one read of each. With no model set up
+ * (`noModel`), only the jobs that run without one are listed: checking what the User's own AI
+ * writes, meeting transcription and Document search.
  */
 export function JobsSection({
   groups,
   providers,
   services,
-  sorting,
   rerank,
   onRerank,
   checkDecision,
@@ -54,7 +51,6 @@ export function JobsSection({
   groups: readonly ChatModelGroup[];
   providers: readonly ChatProvider[];
   services: ServicesView;
-  sorting: ReturnType<typeof useSorting>;
   rerank: RerankSettings | null;
   onRerank(rerank: RerankSettings): void;
   checkDecision: CheckDecisionStatus | null;
@@ -126,7 +122,6 @@ export function JobsSection({
             roles={roles}
           />
         )}
-        <OrganizeRows id={`${id}-organize`} sorting={sorting} />
         <TranscriptionRow id={`${id}-meetings`} services={services} />
         <DocumentSearchRows
           id={`${id}-search`}

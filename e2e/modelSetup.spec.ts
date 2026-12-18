@@ -1,8 +1,7 @@
-import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
 import {
-  ANTHROPIC_KEY,
   acceptPlainTextKeys,
   controlReads,
   createDataFolder,
@@ -20,7 +19,7 @@ import {
 /*
  * A model set up in IncarnaMind (#1922): the interface sets none up (#3767), so each spec saves
  * one through the core. Settings › AI says what
- * each choice sends (ADR-0022). Meeting transcription and sorting are chosen where they are used.
+ * each choice sends (ADR-0022). Meeting transcription is chosen where it is used.
  */
 
 let dataDir: string;
@@ -43,10 +42,6 @@ const bridge = (window: Page) => ({
     }),
 });
 
-const failReads = async (app: ElectronApplication, channel: string, failing: boolean) => {
-  await controlReads(app, channel, { failing });
-};
-
 /** Lets the page paint `count` times, so what a settled read changes has been drawn. */
 function paints(window: Page, count = 15): Promise<void> {
   return window.evaluate(
@@ -60,244 +55,12 @@ function paints(window: Page, count = 15): Promise<void> {
   );
 }
 
-// A model on this computer and a cloud model Ollama forwards to ollama.com, on one server.
-const OLLAMA_MODELS = [
-  { modelId: "qwen3.5:4b", shown: "Qwen 3.5 4B", cloud: false },
-  { modelId: "gpt-oss:120b-cloud", shown: "gpt-oss:120b-cloud", cloud: true },
-] as const;
-
-/** Saves `modelId` on the saved Ollama server for sorting, as the Other model form does. */
-async function saveSortingOnOllama(window: Page, modelId: string): Promise<void> {
-  await window.evaluate(async (model) => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    const ollama = (await core.listChatProviders()).find((each) => each.kind === "ollama");
-    if (!ollama) throw new Error("No Ollama server is saved.");
-    await core.saveLibrarySettings({
-      ...(await core.getLibrary()).settings,
-      classifier: { kind: "chat", choice: { providerId: ollama.id, modelId: model } },
-    });
-  }, modelId);
-}
-
-/** Makes `modelId` on the saved Ollama server the chat default. */
-async function saveOllamaDefault(window: Page, modelId: string): Promise<void> {
-  await window.evaluate(async (model) => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    await core.saveChatProvider({ kind: "ollama", modelId: model });
-  }, modelId);
-}
-
-async function removeOllama(window: Page): Promise<void> {
-  await window.evaluate(async () => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    for (const provider of await core.listChatProviders()) {
-      if (provider.kind === "ollama") await core.deleteChatProvider(provider.id);
-    }
-  });
-}
-
-/** Saves Anthropic with `modelId`, which makes that model the chat default. */
-async function saveAnthropicAsDefault(window: Page, modelId: string): Promise<void> {
-  await window.evaluate(
-    async ({ id, key }) => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      await core.saveChatProvider({ kind: "anthropic", apiKey: key, modelId: id });
-    },
-    { id: modelId, key: ANTHROPIC_KEY },
-  );
-}
-
 /** Saves OpenAI, which makes OpenAI the chat default. */
 async function saveOpenAiAsDefault(window: Page): Promise<void> {
   await window.evaluate(async () => {
     const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
     await core.saveChatProvider({ kind: "openai", apiKey: "sk-test-b", modelId: "gpt-6-luna" });
   });
-}
-
-/** Removes Anthropic's provider and its key, so a choice saved on it names a model that is gone. */
-async function removeAnthropic(window: Page): Promise<void> {
-  await window.evaluate(async () => {
-    const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    for (const provider of await core.listChatProviders()) {
-      if (provider.kind === "anthropic") await core.deleteChatProvider(provider.id);
-    }
-  });
-}
-
-// A role model, one that is no role, and one the User added: each saved for sorting.
-const SORTING_MODELS = [
-  { modelId: "claude-haiku-5-5", model: "Claude Haiku 5.5" },
-  { modelId: "claude-sonnet-5-5", model: "Claude Sonnet 5.5" },
-  { modelId: "claude-added-by-the-user", model: "claude-added-by-the-user" },
-] as const;
-
-for (const language of ["en", "zh-CN"] as const) {
-  for (const { modelId, model } of SORTING_MODELS) {
-    test(`Settings › AI says the same of ${model} saved for sorting when it isn't the chat default (${language})`, async () => {
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
-      try {
-        await setWindowSize(app, window, 1280, 800);
-        await acceptPlainTextKeys(window);
-        await saveAnthropicAsDefault(window, modelId);
-        await window.evaluate(async () => {
-          const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-          const chosen = (await core.getSettings()).user.chatModel;
-          const library = (await core.getLibrary()).settings;
-          if (chosen)
-            await core.saveLibrarySettings({
-              ...library,
-              classifier: { kind: "chat", choice: chosen },
-            });
-        });
-        await saveOpenAiAsDefault(window);
-        await dismissChatSetup(window);
-        // The button that opens Settings is named in English until the language is changed inside it.
-        const settings = await openSettings(window, "ai");
-        await setLanguage(window, language);
-        await expect(
-          settings.getByTestId("models-sorting").locator("option", {
-            hasText: translate(language, "models.sorting.chat", { model: "GPT-6 Luna" }),
-          }),
-        ).toHaveCount(1);
-        await expect(settings.getByTestId("models-sorting").locator("option:checked")).toHaveText(
-          model,
-        );
-        await expect(settings.getByTestId("ai-organize-automatic")).toHaveCount(0);
-
-        // Anthropic is removed with Settings open: sorting goes back to Automatic (#2693), and the
-        // picker names Automatic's pick, never the model that is gone.
-        await removeAnthropic(window);
-        await expect(settings.getByTestId("models-sorting").locator("option:checked")).toHaveText(
-          translate(language, "models.sorting.chat", { model: "GPT-6 Luna" }),
-        );
-        const classifier = await window.evaluate(async () => {
-          const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-          return (await core.getLibrary()).settings.classifier;
-        });
-        expect(classifier).toEqual({ kind: "automatic" });
-      } finally {
-        await app.close();
-      }
-    });
-  }
-
-  for (const { modelId, shown, cloud } of OLLAMA_MODELS) {
-    for (const chatDefault of ["the same", "another"] as const) {
-      test(`Settings › AI: a sorting choice on ${modelId}, ${cloud ? "a cloud model" : "a model on this computer"} of one Ollama server, with ${chatDefault} chat default, says what the core says of where it goes (${language})`, async () => {
-        const { app, window } = await launchApp(dataDir, { fakeChat: true });
-        try {
-          await setWindowSize(app, window, 1280, 800);
-          await acceptPlainTextKeys(window);
-          await setLocalChatModel(window);
-          await saveSortingOnOllama(window, modelId);
-          if (chatDefault === "the same") await saveOllamaDefault(window, modelId);
-          else await saveOpenAiAsDefault(window);
-          await dismissChatSetup(window);
-          // The button that opens Settings is named in English until the language is changed inside it.
-          const settings = await openSettings(window, "ai");
-          await setLanguage(window, language);
-          await expect(settings.getByTestId("models-sorting")).toBeEnabled();
-          await expect(settings.getByTestId("ai-organize-automatic")).toHaveCount(0);
-          // The core's own answer: where the saved choice goes, and what it registers for tagging.
-          const told = await window.evaluate(async () => {
-            const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-            const answer = (await core.getTaggingModels()).saved?.destination;
-            const flows = await core.listRegisteredDataFlows();
-            return {
-              answer,
-              registered: flows
-                .find((flow) => flow.id === "tagging")
-                ?.services.map((each) => each.flow.service.id),
-            };
-          });
-          if (cloud) {
-            if (told.answer?.kind !== "service") throw new Error("The core says nothing leaves.");
-            expect(told.registered).toContain(told.answer.service.id);
-          } else {
-            expect(told.answer?.kind).toBe("here");
-            // The same model as Answers reads as "Use {model}"; another, by its name.
-            await expect(
-              settings.getByTestId("models-sorting").locator("option:checked"),
-            ).toContainText(
-              chatDefault === "the same"
-                ? translate(language, "models.sorting.chat", { model: shown })
-                : shown,
-            );
-          }
-
-          // Its provider is removed: sorting goes back to Automatic (#2693), and the picker names
-          // Automatic's pick, never the model that is gone.
-          if (chatDefault === "another") {
-            await removeOllama(window);
-            await expect
-              .poll(async () => (await bridge(window).library()).classifier.kind)
-              .toBe("automatic");
-            await expect(
-              settings.getByTestId("models-sorting").locator("option:checked"),
-            ).toHaveText(translate(language, "models.sorting.chat", { model: "GPT-6 Luna" }));
-          }
-        } finally {
-          await app.close();
-        }
-      });
-    }
-  }
-}
-
-// What Settings › AI reads to say what sorts: the core's models, with its answer for the
-// saved choice. The core is the only thing it asks, so it is the one read that can fail.
-const SORTING_READS = [
-  { channel: "core:getTaggingModels", name: "the models that can sort", atFirst: true },
-] as const;
-
-for (const language of ["en", "zh-CN"] as const) {
-  for (const { channel, name, atFirst } of SORTING_READS) {
-    test(`Settings › AI says in place when ${name} can't be read, ${atFirst ? "at first and " : ""}on a read again (${language})`, async () => {
-      const { app, window } = await launchApp(dataDir, { fakeChat: true });
-      try {
-        await setWindowSize(app, window, 1280, 800);
-        await acceptPlainTextKeys(window);
-        await window.evaluate(async () => {
-          const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-          await core.saveChatProvider({
-            kind: "anthropic",
-            apiKey: "sk-ant-test-a",
-            modelId: "claude-haiku-5-5",
-          });
-        });
-        await dismissChatSetup(window);
-        const problem = window.getByTestId("models-sorting-problem");
-        const words = translate(language, "setup.sorting.failed");
-
-        // At first: Settings opens while the core can't answer.
-        // The button that opens Settings is named in English until the language is changed inside it.
-        if (atFirst) await failReads(app, channel, true);
-        const settings = await openSettings(window, "ai");
-        await setLanguage(window, language);
-        if (atFirst) {
-          await expect(problem).toContainText(words);
-          await expect(settings.getByTestId("models-sorting")).toHaveCount(0);
-          await expect(settings.getByTestId("models-sorting-line")).toHaveCount(0);
-          await failReads(app, channel, false);
-          await pointAndClick(window, settings.getByTestId("models-sorting-problem-retry"));
-        }
-        await expect(settings.getByTestId("models-sorting")).toBeEnabled();
-        await expect(problem).toHaveCount(0);
-
-        // Read again: another model becomes the default while the core can't answer.
-        await failReads(app, channel, true);
-        await saveOpenAiAsDefault(window);
-        await expect(problem).toContainText(words);
-        await expect(settings.getByTestId("models-sorting")).toHaveCount(0);
-        await failReads(app, channel, false);
-        await pointAndClick(window, settings.getByTestId("models-sorting-problem-retry"));
-        await expect(settings.getByTestId("models-sorting")).toBeEnabled();
-      } finally {
-        await app.close();
-      }
-    });
-  }
 }
 
 for (const language of ["en", "zh-CN"] as const) {
@@ -537,46 +300,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(retry).toBeEnabled();
       await expect(retry).toBeFocused();
       await expect(meetings.getByTestId("meetings-route-line")).toHaveCount(0);
-    } finally {
-      await app.close();
-    }
-  });
-
-  test(`a read that fails while the focus is elsewhere leaves it there, and the problem still shows (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
-    try {
-      await setWindowSize(app, window, 1280, 800);
-      await acceptPlainTextKeys(window);
-      await window.evaluate(async () => {
-        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        await core.saveChatProvider({
-          kind: "anthropic",
-          apiKey: "sk-ant-test-a",
-          modelId: "claude-haiku-5-5",
-        });
-      });
-      await dismissChatSetup(window);
-
-      // Settings › AI is open, and the User is on the meeting transcription row.
-      const settings = await openSettings(window, "ai");
-      await setLanguage(window, language);
-      await expect(settings.getByTestId("models-sorting")).toBeEnabled();
-      const elsewhere = settings
-        .getByTestId("model-default-row-transcription")
-        .getByTestId("meetings-route");
-      await elsewhere.focus();
-      await expect(elsewhere).toBeFocused();
-
-      // The sorting read is made again, as another model becomes the default, and fails: the
-      // problem shows, and the focus stays where the User put it.
-      await controlReads(app, "core:getTaggingModels", { failing: true });
-      await saveOpenAiAsDefault(window);
-      await expect(settings.getByTestId("models-sorting-problem")).toContainText(
-        translate(language, "setup.sorting.failed"),
-      );
-      await paints(window);
-      await expect(elsewhere).toBeFocused();
-      await expect(settings.getByTestId("models-sorting-problem-retry")).not.toBeFocused();
     } finally {
       await app.close();
     }
@@ -855,15 +578,6 @@ test("Settings › AI shows the jobs, editable in place, with Quick tasks follow
     await expect
       .poll(async () => (await bridge(window).settings()).device.transcriptionRoute)
       .toBe("local");
-
-    // What sorts, saved where it is shown: the select is the setting, one line tall.
-    const sorting = settings.getByTestId("models-sorting");
-    // The model Answers use, by its name.
-    const own = sorting.locator("option:checked");
-    await expect(own).toHaveText(/^Use /);
-    expect((await sorting.boundingBox())?.height ?? 0).toBeLessThan(48);
-    await sorting.selectOption({ label: (await own.textContent()) ?? "" });
-    await expect.poll(async () => (await bridge(window).library()).classifier.kind).toBe("chat");
   } finally {
     await app.close();
   }
@@ -886,53 +600,7 @@ test("Local mode offers only choices on this computer in Settings › AI, and no
     await expect(settings.getByTestId("meetings-route").locator("option")).toHaveText([
       "On this computer",
     ]);
-    // The picker chooses among what is set up: it offers no model to set up (#3767).
-    await expect(settings.getByTestId("models-sorting").locator("option")).toHaveText([/^Use /]);
   } finally {
     await app.close();
   }
 });
-
-// Choosing the model for Tags turns tagging on only where its line, saying what each new Document
-// sends and to whom, is on screen before the choice (#2308, ADR-0022's amendment).
-for (const language of ["en", "zh-CN"] as const) {
-  test(`Settings › AI' choice for sorting says what goes once tagging is on, and leaves the switch where it was (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true });
-    try {
-      await setWindowSize(app, window, 1280, 800);
-      await acceptPlainTextKeys(window);
-      await saveAnthropicAsDefault(window, "claude-haiku-5-5");
-      await window.evaluate(async () => {
-        const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        const chosen = (await core.getSettings()).user.chatModel;
-        const library = (await core.getLibrary()).settings;
-        if (chosen)
-          await core.saveLibrarySettings({
-            ...library,
-            classifier: { kind: "chat", choice: chosen },
-          });
-      });
-      await saveOpenAiAsDefault(window);
-      await dismissChatSetup(window);
-      const settings = await openSettings(window, "ai");
-      await setLanguage(window, language);
-      const select = settings.getByTestId("models-sorting");
-      await expect(select.locator("option:checked")).toHaveText("Claude Haiku 5.5");
-      await expect(settings.getByTestId("ai-organize-automatic")).toHaveCount(0);
-      expect((await bridge(window).library()).automatic).toBe(false);
-
-      await select.selectOption({
-        label: translate(language, "models.sorting.chat", { model: "GPT-6 Luna" }),
-      });
-      await expect
-        .poll(async () => (await bridge(window).library()).classifier)
-        .toMatchObject({
-          kind: "chat",
-          choice: { modelId: "gpt-6-luna" },
-        });
-      expect((await bridge(window).library()).automatic).toBe(false);
-    } finally {
-      await app.close();
-    }
-  });
-}
