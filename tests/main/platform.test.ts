@@ -116,6 +116,7 @@ vi.mock("electron", () => {
   return { ...module, default: module };
 });
 
+vi.mock("../../src/main/agentShim?modulePath", () => ({ default: "agentShim.js" }));
 vi.mock("../../src/main/embedder", () => ({ createUtilityProcessEmbedder: () => ({}) }));
 vi.mock("../../src/main/reranker", () => ({ createUtilityProcessCrossEncoder: () => ({}) }));
 vi.mock("../../src/main/transcriber", () => ({ createUtilityProcessTranscriber: () => ({}) }));

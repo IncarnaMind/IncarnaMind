@@ -24,7 +24,9 @@ const ORIGINAL = buildPdf([
   { lines: ["Approved forecast", QUOTE] },
   { lines: ["Review complete", "The forecast has three pages."] },
 ]);
-const BROKEN = "%PDF-1.7\nSynthetic interrupted write: no catalog or pages.\n";
+// It ends as a finished PDF does, so it is read at once: a file cut off before its end waits three
+// minutes to be read (#4407).
+const BROKEN = "%PDF-1.7\nSynthetic damaged file: no catalog or pages.\nstartxref\n0\n%%EOF\n";
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 
 let dataDir: string;
