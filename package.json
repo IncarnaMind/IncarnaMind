@@ -20,7 +20,8 @@
     },
     "minimatch@^9.0.3": "^11.0.1",
     "minimatch@^10.2.5": "^11.0.1",
-    "semver@~7.7.3": "$semver"
+    "semver@~7.7.3": "$semver",
+    "tar": "8.1.2"
   },
   "scripts": {
     "postinstall": "node patches/y-tiptap.mjs && node patches/tiptap-react.mjs",
