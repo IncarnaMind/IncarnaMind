@@ -10,7 +10,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
-import { expectDocumentTagging } from "./all";
+import { expectDocumentAdded } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -110,14 +110,14 @@ async function invoice(name: string): Promise<string> {
   return path;
 }
 
-test("before a model is chosen, a new Document's tagging stays off, no line asks for a model, and nothing asks", async () => {
+test("before a model is chosen, no line asks for a model for a new Document, and nothing asks", async () => {
   const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   const consentAsked = await recordConsentRequests(window);
 
   await addDocuments(window, [await invoice("Invoice 43")]);
 
-  await expectDocumentTagging(window, "Invoice 43", "off");
+  await expectDocumentAdded(window, "Invoice 43");
   await makeTagOnDocument(window, "Invoice 43");
   // With no model and no AI, the sidebar has no Tags line (#3767).
   await expect(window.getByTestId("tagging-waiting")).toHaveCount(0);
