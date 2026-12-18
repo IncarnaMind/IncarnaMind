@@ -95,13 +95,6 @@ async function show(language: "en" | "zh-CN") {
       groups: [{ id: JOIN.folderId, name: "Harbour", parentId: null, keepInside: false }],
       deletedGroups: [],
       assignments: [],
-      settings: {
-        classifier: { kind: "automatic" },
-        automatic: false,
-        organizeWith: null,
-        taggingStopped: [],
-      },
-      asksFor: [],
     },
   } as never);
   useJoinedMeetings.setState({ joined: [JOIN], loaded: true });

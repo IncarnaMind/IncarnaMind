@@ -15,7 +15,6 @@ import {
   type ChatProviderKind,
   type ChatReadiness,
   type CitationSupport,
-  type CloudReadPermit,
   type ConnectionTestResult,
   type DataFlowId,
   type DataKind,
@@ -827,10 +826,7 @@ export function createChat(options: {
     return row && isKnownRow(row) ? row : undefined;
   };
 
-  /**
-   * Whether `choice` can take requests on `flow` (Questions use "chat";
-   * automatic tagging uses "tagging", with its own consent).
-   */
+  /** Whether `choice` can take requests on `flow` (Questions use "chat"). */
   const readinessFor = async (
     choice: ChatModelChoice | null,
     flow: DataFlowId,
@@ -1495,7 +1491,7 @@ export function createChat(options: {
     /**
      * For Answers (#29): the default model, or `choice` from a Question's model
      * picker, after checking readiness and getting consent for its service on
-     * `flow` (automatic tagging passes "tagging"). `thinking: "off"` skips
+     * `flow`. `thinking: "off"` skips
      * thinking where the model can, for a short request on the chat flow;
      * the chat flow's other requests ask for a summary of the model's
      * reasoning, at the effort the catalog gives their kind of call (an
@@ -1508,30 +1504,12 @@ export function createChat(options: {
       choice?: ChatModelChoice,
       flow: DataFlowId = "chat",
       thinking?: Exclude<ChatModelSpec["thinking"], undefined>,
-      {
-        permit,
-        sends,
-        background = false,
-      }: { permit?: CloudReadPermit; sends?: readonly DataKind[]; background?: boolean } = {},
+      { sends, background = false }: { sends?: readonly DataKind[]; background?: boolean } = {},
     ): Promise<PreparedChatModel> {
       const readiness = await readinessFor(choice ?? settings.get().user.chatModel, flow);
-      const permitted = (service: ExternalService | null | undefined) =>
-        service !== null &&
-        service !== undefined &&
-        permit?.flow === flow &&
-        permit.serviceId === service.id;
-      let provider: ChatProvider;
-      let modelId: string;
-      if (readiness.ready) {
-        provider = readiness.provider;
-        modelId = readiness.modelId;
-      } else if (readiness.reason === "consent-declined" && permitted(readiness.provider.service)) {
-        provider = readiness.provider;
-        modelId = readiness.modelId;
-      } else {
-        throw new ChatNotReadyError(readiness);
-      }
-      if (provider.service && !permitted(provider.service)) {
+      if (!readiness.ready) throw new ChatNotReadyError(readiness);
+      const { provider, modelId } = readiness;
+      if (provider.service) {
         try {
           await consent.ensure(flow, provider.service, sends, { background });
         } catch (error) {
@@ -1557,8 +1535,8 @@ export function createChat(options: {
       }
       const profile = await profileFor(provider.kind, provider.baseUrl, modelId);
       checkCanChat(profile, modelId);
-      // The calls that don't write the Answer (tagging, classifying, an Answer's search query)
-      // skip thinking where they can.
+      // The calls that don't write the Answer (an Answer's search query, for one) skip thinking
+      // where they can.
       const reasoning = thinking ?? (flow === "chat" ? "summary" : "off");
       const row: ProviderRow = {
         id: provider.id,
@@ -1594,7 +1572,6 @@ export function createChat(options: {
         ),
         flow,
         provider.service,
-        permit,
       );
       const support = startingSupport(capabilities);
       const prepared = {

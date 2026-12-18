@@ -12,13 +12,10 @@ export const messages = {
     "Each sentence of a note you check, with its paragraph, and the passages from your Documents found for it or cited in it, with their Documents’ names and pages",
   "consent.data.connector-search":
     "What you type in the Connectors search, sent on every search; IncarnaMind asks before the first one",
-  "consent.data.document-excerpts":
-    "Each Document’s name and type and an excerpt of its start (about 1,500 tokens), with a deck’s slide titles or a workbook’s sheet names",
   "consent.data.document-names":
     "The names, Folders and Tags of the Documents and notes a Question or a command finds (up to 50 Documents)",
   "consent.data.document-text":
     "The text of every Document, each passage with its Document’s name, again when you change the model",
-  "consent.data.groups": "The names and descriptions of your Folders",
   "consent.data.identifiers": "The Document’s DOI or arXiv ID, and nothing else of it",
   "consent.data.installer-request":
     "Your operating system and architecture, sent to Anthropic to download Claude Code",
@@ -68,7 +65,6 @@ export const messages = {
     "In a note’s conversation, what OpenCode adds by its own settings: your global OpenCode configuration, instructions and skills, and what your own tool servers, commands, files and web pages give it, as its settings allow. Project config in the conversation’s folder is off here",
   "consent.data.own-ai-context.qwen-code":
     "In a note’s conversation, what Qwen Code adds by its own settings: your QWEN.md files, skills, memory, and what your own tool servers, commands, files and web pages give it, as its settings allow",
-  "consent.data.page-images": "Up to 3 page images of a scan with no text",
   "consent.data.passages":
     "passages from your Documents that match the Question, with their Documents’ names and pages",
   "consent.data.pictures":
@@ -87,7 +83,6 @@ export const messages = {
     "The names and descriptions of the Skills that are on, and the instructions and files of the Skills an Answer loads",
   "consent.data.source-quotes":
     "The quotes from your Documents that the selected text’s Citations name, when a change rewrites or removes cited text",
-  "consent.data.tags": "The kinds of Document and the names and descriptions of your own Tags",
   "consent.data.tool-arguments": "What an Answer asks its Tools, such as what to look up",
   "consent.data.tool-results": "Results of Connectors and Skill scripts an Answer uses",
   "consent.data.verified-document": "The sentences of a document you verify, to find claims",
@@ -122,8 +117,6 @@ export const messages = {
   "consent.flow.chat.purpose": "answer your Questions",
   "consent.flow.checks": "Checks",
   "consent.flow.checks.purpose": "check sentences, notes and documents against your Documents",
-  "consent.flow.classification": "Document organization",
-  "consent.flow.classification.purpose": "organize your Documents into Folders and Tags",
   "consent.flow.connector-registry": "Connector search",
   "consent.flow.connector-registry.purpose": "find community connectors in the MCP Registry",
   "consent.flow.connectors": "Connectors",
@@ -159,12 +152,8 @@ export const messages = {
   "consent.flow.reference-lookup.purpose": "fill in a Document’s details for citing it",
   "consent.flow.rerank": "Reranking",
   "consent.flow.rerank.purpose": "put the best search results first",
-  "consent.flow.scan-images": "Page images of scans",
-  "consent.flow.scan-images.purpose": "read a scan that has no text, so it can be sorted",
   "consent.flow.suggestions": "Writing suggestions",
   "consent.flow.suggestions.purpose": "suggest how your writing goes on",
-  "consent.flow.tagging": "Automatic Tags",
-  "consent.flow.tagging.purpose": "tag your Documents automatically",
   "consent.flow.transcription": "Meeting transcription",
   "consent.flow.transcription.purpose": "turn what’s said in your meetings into text",
   "consent.flow.web-search": "Web search",

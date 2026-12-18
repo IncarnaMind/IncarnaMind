@@ -3,15 +3,12 @@ import { describe, expect, test, vi } from "vitest";
 import type { ConversationAnswer, Core } from "../../src/core";
 import { askAssistant } from "../helpers/assistant";
 import { answerEnded } from "../helpers/citations";
-import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
+import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { classifierModel } from "../helpers/library";
 import { connectToMind } from "../helpers/mindClient";
 import { editMind, note, question, writeMind } from "../helpers/minds";
 import type { ModelCall } from "../helpers/models";
 import { scriptedModel, scriptedModels } from "../helpers/models";
-
-enableBackgroundTaggingForTests();
 
 /** The example Documents the app ships. */
 const EXAMPLES = resolve(__dirname, "../../resources/examples");
@@ -93,72 +90,6 @@ describe("the examples' Documents", () => {
     if (!own) throw new Error("No Document added.");
     const after = await core.searchDocumentText("Northwind Retail", { limit: 200 });
     expect(after.map((each) => each.documentId)).toEqual([own.id]);
-  });
-
-  test("an example assignment stored by an earlier version is not worked on again at startup (#1942)", async () => {
-    const dataDir = await createTempDataFolder();
-    const fake = classifierModel();
-    const start = () =>
-      startCore(dataDir, {
-        paths: { dataDir, examples: EXAMPLES },
-        createChatModel: () => fake.model,
-        systemLanguages: () => ["en-US"],
-      });
-    const core = start();
-    const provider = await core.saveChatProvider({ kind: "ollama", modelId: "main-model" });
-    const group = await core.createLibraryGroup({
-      name: "Research",
-      description: "Scientific research papers.",
-    });
-    await core.saveLibrarySettings({
-      classifier: { kind: "chat", choice: { providerId: provider.id, modelId: "small" } },
-      automatic: true,
-    });
-    const examples = await core.createExamples();
-    const inExample = async () =>
-      examples.linkedFolderId === null
-        ? []
-        : await core.listDocuments({ linkedFolderId: examples.linkedFolderId });
-    await vi.waitFor(
-      async () => {
-        expect((await inExample()).length).toBeGreaterThan(0);
-      },
-      { timeout: 30_000 },
-    );
-    const [exampleDocument] = await inExample();
-    if (!exampleDocument) throw new Error("No example Document.");
-    // Organize leaves the example's Documents alone, so it has no assignment to put back.
-    const held = (await core.getLibrary()).assignments.find(
-      (each) => each.documentId === exampleDocument.id,
-    );
-    expect(held).toBeUndefined();
-    // As an earlier version left it: waiting to be filed, which nothing puts back.
-    await core.restoreAssignment(
-      exampleDocument.id,
-      {
-        assignment: {
-          groupId: null,
-          source: "automatic",
-          status: "pending",
-          error: null,
-          model: null,
-        },
-        tagging: null,
-      },
-      { assignment: null, tagging: null },
-    );
-    core.close();
-
-    const again = start();
-    // Given the time a classification takes, it is still waiting: the resume left it alone.
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    const stored = (await again.getLibrary()).assignments.find(
-      (each) => each.documentId === exampleDocument.id,
-    );
-    expect(stored?.status).toBe("pending");
-    expect(stored?.groupId).toBeNull();
-    expect(group.id).toBeDefined();
-    again.close();
   });
 
   test("a move that names the example's Document and the User's own moves the User's alone (#1942)", async () => {

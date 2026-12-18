@@ -5,15 +5,12 @@ import { openDatabase } from "../../src/core/storage";
 import { type Migration, migrations } from "../../src/core/storage/migrations";
 import { citationState } from "../../src/shared/citations";
 import { askAndFinish, citationsIn, citingModel } from "../helpers/citations";
-import { createTempDataFolder, enableBackgroundTaggingForTests } from "../helpers/core";
+import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { classifierModel } from "../helpers/library";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 import { scriptedModels } from "../helpers/models";
 import { recordedMeeting, stoppedMeeting, transcribingCore, until } from "../helpers/transcription";
-
-enableBackgroundTaggingForTests();
 
 /*
  * One meeting is one item (#2528): a Meeting's Transcript belongs to its Note. It has no Folder,
@@ -168,8 +165,7 @@ describe("A meeting's Transcript is never filed alone", { timeout: 60_000 }, () 
   );
 
   test("a move, a drag's filing and Tags leave it with its Note; another Document files as before", async () => {
-    const fake = classifierModel();
-    const { core, dataDir, meeting } = await recordedMeeting("en", {}, () => fake.model);
+    const { core, dataDir, meeting } = await recordedMeeting("en");
     const { document } = await stoppedMeeting(core, dataDir, meeting.id);
     const [own] = await addAndProcess(core, [
       await writeSourceFile(await createTempDataFolder(), "tide-tables.txt", "High water at noon."),

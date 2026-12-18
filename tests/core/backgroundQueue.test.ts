@@ -5,9 +5,6 @@ import {
   createBackgroundQueue,
 } from "../../src/core/backgroundQueue";
 import { type FlowTag, flowNow, inFlow } from "../../src/core/timing/flows";
-import { enableBackgroundTaggingForTests } from "../helpers/core";
-
-enableBackgroundTaggingForTests();
 
 /** Lets every promise chain started so far run to its end. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));

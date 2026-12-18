@@ -85,14 +85,6 @@ describe("A Document a Note's sentence may take now", () => {
         deletedGroups: [],
         assignments: [],
         documentWalls: { transcript: { wallId: "wall", byUser: true } },
-        settings: {
-          classifier: { kind: "automatic" },
-          automatic: false,
-          organizeWith: null,
-          taggingStopped: [],
-        },
-        asksFor: [],
-        reviewCount: 0,
       },
     });
     expect(readableNow("meeting", { kind: "document", id: "transcript" })).toBe(true);

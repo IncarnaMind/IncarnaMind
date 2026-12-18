@@ -85,11 +85,7 @@ export const messages = {
   "providers.local.runningAway": "{address} 上的 {provider} 有响应。",
   "providers.ollama.checkAgain": "重新检查",
 
-  "providers.ollama.checking": "正在查找本机的 Ollama…",
-  "providers.ollama.detected": "Ollama 正在运行。问题和文档不会离开这台电脑。",
   "providers.ollama.get": "下载 Ollama",
-  "providers.ollama.noAnswer": "Ollama 没有回应 · 重新检查",
-  "providers.ollama.notDetected": "要在本机运行模型，请从 ollama.com 安装并启动 Ollama。",
   "providers.ollama.pulling": "正在下载 {model}（3.3 GB）…可能需要一些时间。",
   "providers.ollama.use": "使用本地模型（{model}，3.3 GB）",
   "providers.readiness.api-key-unreadable":

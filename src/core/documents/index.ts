@@ -81,10 +81,8 @@ import { ownFileKinds } from "../api";
 import { EmbeddingUnavailableError, type SearchEmbedder } from "../embedding/active";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import type { Folders } from "../folders";
-import { ORGANIZE_PASSAGES, ROUTING_PAGES } from "../library/excerpt";
 import { referenceOf, writeFileReference } from "../referenceRecords/store";
 import type { Database, SqlValue } from "../storage";
-import { arrivalPlace, markArrived } from "../tags/held";
 import { whileOpen } from "../whileOpen";
 import { searchPageFacts } from "./allTermsCheck";
 import { checkKeywordSearch } from "./checkSearch";
@@ -122,7 +120,6 @@ import { laidOut, type PageText } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
 import {
   CURRENT_SINCE,
-  type DocumentHead,
   HAN_CURRENT_SINCE,
   type KeywordsJob,
   METADATA_VERSION,
@@ -429,18 +426,10 @@ export function parseListOptions(options: unknown): {
 /** Tagging states as stored (`documents.tagging_status`); "skipped" is worked out from the status. */
 type StoredTaggingState = Exclude<TaggingState, "skipped">;
 
-/**
- * Where automatic tagging is, from what is stored and the Document's processing status.
- * `classifiable`: its first pages are read while the rest is (`DocumentHead`).
- */
-function taggingOf(status: string, stored: string, classifiable: boolean): TaggingState {
+/** Where automatic tagging is, from what is stored and the Document's processing status. */
+function taggingOf(status: string, stored: string): TaggingState {
   if (stored === "tagged") return "tagged"; // kept while the Document is processed again
-  if (
-    status === "ready" ||
-    status === "embedding" ||
-    status === "waiting-for-model" ||
-    classifiable
-  )
+  if (status === "ready" || status === "embedding" || status === "waiting-for-model")
     return stored as StoredTaggingState;
   if (status === "failed" || status === "no-text") return "skipped";
   return "pending";
@@ -593,7 +582,7 @@ export interface DocumentsOptions {
   folders: Folders;
   /**
    * Pushes the "document.status" event; `unchanged` when the Document is as it was (back from
-   * Recently deleted, or embedded again), so Organize doesn't file it anew.
+   * Recently deleted, or embedded again), so the Library doesn't take it as changed.
    */
   emitStatus(document: Document, unchanged?: boolean): void;
   /** Pushes the "documents.moved" event. */
@@ -608,11 +597,6 @@ export interface DocumentsOptions {
   linkedFoldersChanged: LibraryHooks["linkedFoldersChanged"];
   /** A Document just became ready, i.e. searchable: called before its status is pushed. */
   onReady?: (documentId: string) => void;
-  /**
-   * A Document's text can be classified: it is read, or its first pages are while the rest is
-   * (`head`). Called after its status is pushed.
-   */
-  onText?: (documentId: string) => void;
   /** A scan found a new Document, announced but not yet queued for processing. */
   onFound?: (documentId: string) => void;
   /** See `LibraryHooks.handedCopyAt`. */
@@ -658,8 +642,6 @@ export interface DocumentsOptions {
   readsTimedByWriter(path: string): boolean;
   reportError?: (error: unknown) => void;
   log?: Logger;
-  /** Local mode: what arrives now never goes to a cloud service by itself (../tags/held). */
-  localOnly?(): boolean;
 }
 
 /** Which Documents `list` returns. Every condition given must match. */
@@ -704,17 +686,7 @@ export function createDocuments(options: DocumentsOptions) {
   const { textRecognition } = options;
   /** Where reading each Document's scanned pages is, while its job reads them (#397). */
   const scanProgress = new Map<string, DocumentScanProgress>();
-  /**
-   * The first pages of the version a job reads, said before its later scanned pages are read,
-   * until its text is stored (#2308). Kept in memory: after a restart the job says them again
-   * from the pages it kept.
-   */
-  const heads = new Map<string, DocumentHead>();
   const stillReading = createStillReading(db);
-  const headOf = (row: Pick<DocumentRow, "id" | "content_hash">): DocumentHead | null => {
-    const head = heads.get(row.id);
-    return head && head.contentHash === row.content_hash ? head : null;
-  };
 
   /** The scanned pages of a Document's current version that couldn't be read (see "pages-unread"). */
   const unreadPages = (row: Pick<DocumentRow, "id" | "content_hash">): number[] =>
@@ -812,7 +784,6 @@ export function createDocuments(options: DocumentsOptions) {
     parseUnreadParts,
     readStoredSpeakers,
     taggingOf,
-    hasHead: (row) => headOf(row) !== null,
     statusOf,
     progressOf,
     scanProgressOf: (documentId) => scanProgress.get(documentId) ?? null,
@@ -867,7 +838,6 @@ export function createDocuments(options: DocumentsOptions) {
           deletedAt,
         ],
       );
-      markArrived(db, id, at, arrivalPlace(db, at, options.localOnly?.() ?? false));
       record();
     });
     library.noteHashed(id, Date.now());
@@ -901,7 +871,7 @@ export function createDocuments(options: DocumentsOptions) {
 
   /**
    * Documents whose embeddings are being made again, their Passages as they
-   * were: reporting them is no change Organize should file (#2023).
+   * were: reporting them is no change of the Document (#2023).
    */
   const reembedding = new Set<string>();
 
@@ -1040,7 +1010,6 @@ export function createDocuments(options: DocumentsOptions) {
         ? {
             reader: textRecognition.reader,
             keep: keptScans(row),
-            head: { pages: ROUTING_PAGES, passages: ORGANIZE_PASSAGES },
             ...(stillReading.early(row) && { earlyStored: row.content_hash ?? undefined }),
           }
         : textRecognition && (row.kind === "web" || row.kind === "image")
@@ -1502,7 +1471,6 @@ export function createDocuments(options: DocumentsOptions) {
         }
       }
       if (!unchanged) {
-        // Its content is new: Organize sees the Document anew (#2023).
         reembedding.delete(job.documentId);
         db.run(
           `UPDATE passages SET deleted_at = ?, updated_at = ?, embedding = NULL
@@ -1850,13 +1818,7 @@ export function createDocuments(options: DocumentsOptions) {
       // A job queued again while one before it ran keeps the pages that one read meanwhile.
       return job.scan ? { ...job, scan: { ...job.scan, keep: keptScans(row) } } : undefined;
     },
-    onHead(job, head) {
-      const row = find(job.documentId);
-      if (!row || row.content_hash !== head.contentHash || head.passages.length === 0) return;
-      heads.set(job.documentId, head);
-      announce(job.documentId);
-      options.onText?.(job.documentId);
-    },
+    onHead() {},
     onWaiting(job) {
       // Queued, a quit doesn't count it as what stopped the app; its scan progress, kept, says
       // it is a scan waiting its turn. Stored already, it stays usable, its pages now waiting.
@@ -1973,11 +1935,10 @@ export function createDocuments(options: DocumentsOptions) {
 
   /**
    * Writes a job's result, `early` when it is the version as it can be used while its scanned pages
-   * are still read (#3289), and does what the version stored asks: embedding, tagging, a read again.
+   * are still read (#3289), and does what the version stored asks: embedding, a read again.
    */
   function settle(job: ProcessingJob, result: ProcessingResult, early: boolean): void {
     const scanned = early ? scanProgress.has(job.documentId) : scanProgress.delete(job.documentId);
-    if (!early) heads.delete(job.documentId);
     const recorded = record(job, result);
     if (recorded === undefined) return; // deleted, or queued again, while processing
     const { status, replaced } = recorded;
@@ -2016,13 +1977,6 @@ export function createDocuments(options: DocumentsOptions) {
       announce(job.documentId);
     }
     if (status === "waiting-for-model") model.ensure();
-    if (status === "embedding" || status === "waiting-for-model") {
-      try {
-        options.onText?.(job.documentId);
-      } catch (error) {
-        reportError(error);
-      }
-    }
   }
 
   const observedVersions = createObservedVersionTracker({
@@ -2299,7 +2253,6 @@ export function createDocuments(options: DocumentsOptions) {
       processor.cancel(id);
       reading.forget(id);
       wholeTables.drop(id);
-      heads.delete(id);
     }
     // Pushed first, so a Citation quoting what is kept never shows "can't check" meanwhile.
     if (keep) options.emitKept?.(keptCitationTexts());
@@ -2343,7 +2296,6 @@ export function createDocuments(options: DocumentsOptions) {
     retryMs: options.linkedFolders.retryMs,
     detectDataless: options.linkedFolders.detectDataless,
     readingSeconds: (files) => reading.seconds(files),
-    localOnly: () => options.localOnly?.() ?? false,
     readsTimedByWriter: options.readsTimedByWriter,
     hooks: {
       process: (id, changed, contentHash) => {
@@ -3923,11 +3875,6 @@ export function createDocuments(options: DocumentsOptions) {
       return findUnreadDocuments(docs, documentIdsWithPassages(pdfIds));
     },
 
-    /** The first pages of a live Document whose version's rest is still being read, if they are read. */
-    head(id: string): DocumentHead | null {
-      const row = find(id);
-      return row ? headOf(row) : null;
-    },
     /** The Documents whose text is stored while their scanned pages are still read (#3289). */
     stillReadingIds(): string[] {
       return stillReading.all().flatMap(({ documentId }) => {
@@ -3939,10 +3886,6 @@ export function createDocuments(options: DocumentsOptions) {
     stillReading(id: string): boolean {
       const row = find(id);
       return row !== undefined && readingOn(row);
-    },
-    /** The ids of the Documents whose first pages are read while the rest is. */
-    headIds(): string[] {
-      return [...heads.keys()];
     },
     /** The live Documents (of these, or all of them) whose text is still being read: queued or extracting, newest first. */
     reading(documentIds?: readonly string[]): Document[] {

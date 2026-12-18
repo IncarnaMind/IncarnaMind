@@ -86,11 +86,7 @@ export const messages = {
   "providers.local.runningAway": "{provider} answers at {address}.",
   "providers.ollama.checkAgain": "Check again",
 
-  "providers.ollama.checking": "Looking for Ollama on this computer…",
-  "providers.ollama.detected": "Ollama is running. Questions and Documents stay on this computer.",
   "providers.ollama.get": "Get Ollama",
-  "providers.ollama.noAnswer": "Ollama didn’t answer · Check again",
-  "providers.ollama.notDetected": "Install and start Ollama from ollama.com to run models here.",
   "providers.ollama.pulling": "Downloading {model} (3.3 GB)… This can take a while.",
   "providers.ollama.use": "Use local models ({model}, 3.3 GB)",
   "providers.readiness.api-key-unreadable":

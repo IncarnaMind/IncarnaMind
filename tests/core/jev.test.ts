@@ -1,65 +1,32 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import {
-  type Core,
-  type CoreAdapters,
-  DATABASE_FILE,
-  InvalidInputError,
-  JEV_DEFAULT_REVIEW_BAND,
-  type SaveChatProviderInput,
-} from "../../src/core";
-import { decisionsFromProbabilities } from "../../src/core/tags/jev";
-import {
-  createMemoryKeychain,
-  createTempDataFolder,
-  enableBackgroundTaggingForTests,
-  nextEvent,
-  startCore,
-} from "../helpers/core";
-import { type FakeJev, JEV_KEY, startFakeJev } from "../helpers/jev";
-import { scriptedModels } from "../helpers/models";
-import { taggingModel } from "../helpers/tags";
+import { DATABASE_FILE, InvalidInputError } from "../../src/core";
+import { createMemoryKeychain, createTempDataFolder, nextEvent, startCore } from "../helpers/core";
 
-enableBackgroundTaggingForTests();
-
-const LOCAL: SaveChatProviderInput = { kind: "ollama", modelId: "local-model" };
+const JEV_KEY = "jev-test-key";
 const TYPESAFE = { id: "https://api.typesafe.ai", name: "TypeSafe Jev" };
+/** A Jev server on this computer, which nothing asks. */
+const LOCAL_JEV = "http://127.0.0.1:8123";
 
-/**
- * A core with a local chat model ready to tag (it would choose `chatChoice`)
- * and a fake Jev server. Requests to TypeSafe's hosted Jev go to the fake.
- */
-async function startWithJev(overrides: Partial<CoreAdapters> = {}, chatChoice = ["Report"]) {
-  const jev = await startFakeJev();
-  const tagging = taggingModel(chatChoice);
+async function startWithJev() {
   const keychain = createMemoryKeychain();
   const dataDir = await createTempDataFolder();
-  const core = startCore(dataDir, {
-    createChatModel: scriptedModels(tagging.model).createChatModel,
-    keychain,
-    jevHostedUrl: jev.url,
-    ...overrides,
-  });
-  await core.saveChatProvider(LOCAL);
-  return { core, jev, tagging, keychain, dataDir };
+  const core = startCore(dataDir, { keychain });
+  return { core, keychain, dataDir };
 }
-
-/** Sets Jev up on the fake as a server on this computer, which needs no consent. */
-const useLocalJev = (core: Core, jev: FakeJev) =>
-  core.saveJevSettings({ apiKey: JEV_KEY, endpoint: jev.url });
 
 describe("Jev settings", { timeout: 30_000 }, () => {
   test("saving a key turns Jev on; the key goes to the keychain, never into SQLite", async () => {
-    const { core, jev, keychain, dataDir } = await startWithJev();
+    const { core, keychain, dataDir } = await startWithJev();
     const changed = nextEvent(core, "jev.changed");
 
-    const saved = await core.saveJevSettings({ apiKey: ` ${JEV_KEY} `, endpoint: jev.url });
+    const saved = await core.saveJevSettings({ apiKey: ` ${JEV_KEY} `, endpoint: LOCAL_JEV });
 
     const expected = {
       enabled: true,
       hasApiKey: true,
-      endpoint: jev.url,
+      endpoint: LOCAL_JEV,
       model: "jev-latest",
       reviewBand: { low: 0.35, high: 0.65 },
       // A server on this computer: nothing leaves it.
@@ -121,36 +88,5 @@ describe("Jev settings", { timeout: 30_000 }, () => {
       endpoint: null,
       service: TYPESAFE,
     });
-  });
-
-  test("probabilities from the review band's low end up become decisions, with their probability", () => {
-    const tags = ["sure", "unsure", "unlikely", "edge-low", "edge-high", "unanswered"].map(
-      (id) => ({ id, name: id, description: "" }),
-    );
-    expect(
-      decisionsFromProbabilities(
-        tags,
-        { sure: 0.9, unsure: 0.5, unlikely: 0.1, "edge-low": 0.35, "edge-high": 0.65 },
-        JEV_DEFAULT_REVIEW_BAND,
-      ),
-    ).toEqual([
-      { tagId: "sure", confidence: 0.9 },
-      { tagId: "unsure", confidence: 0.5 },
-      { tagId: "edge-low", confidence: 0.35 },
-      { tagId: "edge-high", confidence: 0.65 },
-    ]);
-  });
-});
-
-describe("Tagging with Jev", { timeout: 30_000 }, () => {
-  test("removing Jev while sorting names it gives sorting back to Automatic (#1907)", async () => {
-    const { core, jev } = await startWithJev();
-    await useLocalJev(core, jev);
-    const { settings } = await core.getLibrary();
-    await core.saveLibrarySettings({ ...settings, classifier: { kind: "jev" } });
-    expect((await core.getLibrary()).settings.classifier).toEqual({ kind: "jev" });
-
-    await core.removeJevSettings();
-    expect((await core.getLibrary()).settings.classifier).toEqual({ kind: "automatic" });
   });
 });

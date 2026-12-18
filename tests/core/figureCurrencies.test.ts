@@ -7,9 +7,6 @@ import { translate } from "../../src/shared/i18n";
 
 describe("A Chinese amount with its sign", () => {
   test("an amount with its sign takes no space inside, nor one where Chinese meets Chinese", () => {
-    const about = translate("zh-CN", "cost.estimate.price", { cost: "¥0.12" });
-    expect(translate("zh-CN", "tagging.cost.estimate", { cost: about })).toBe(
-      "每 100 个文档约 ¥0.12",
-    );
+    expect(translate("zh-CN", "cost.estimate.price", { cost: "¥0.12" })).toBe("约 ¥0.12");
   });
 });

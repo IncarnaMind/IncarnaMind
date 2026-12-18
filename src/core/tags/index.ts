@@ -22,7 +22,6 @@ import type {
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import { LANGUAGES, type Language } from "../language";
 import type { Database } from "../storage";
-import type { TagDecision } from "./classify";
 import {
   isTagKind,
   KIND_COLOURS,
@@ -264,7 +263,7 @@ export function createTags(db: Database, now: () => string, language: () => Lang
     source: TagSource,
     at: string,
     deletedAt: string | null = null,
-    decision: Pick<TagDecision, "confidence"> & { needsReview?: boolean } = { confidence: null },
+    decision: { confidence: number | null; needsReview?: boolean } = { confidence: null },
   ) =>
     db.run(
       `INSERT INTO document_tags

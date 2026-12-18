@@ -202,7 +202,6 @@ async function filled(language: Language, name: string | null) {
       error: () => undefined,
     },
   });
-  await core.saveLibrarySettings({ ...(await core.getLibrary()).settings, automatic: false });
   await core.updateSettings({ user: { language, authorName: name } });
   await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
   // A Document in the Note's Folder to check the claim against, so the check asks the model.

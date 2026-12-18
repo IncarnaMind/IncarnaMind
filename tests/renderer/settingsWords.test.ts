@@ -134,11 +134,6 @@ const CONSENT_FACTS = [
   // What is sent where a service is chosen, and the GitHub sign-in's notice (#2900).
   "providers.sendsLine",
   "copilot.notice.sends",
-  "setup.sorting.here",
-  "setup.sorting.chatHere",
-  "setup.sorting.sendsWhenOn",
-  // Which service isn't allowed yet, while sorting new Documents asks before the first one goes (#3353).
-  "ai.organize.automatic.asks",
   // What a check sends to the decision model's host, where its switch is turned on or it is on by default (#3118).
   "ai.jobs.checks.sends",
   "ai.jobs.checks.sendsByDefault",

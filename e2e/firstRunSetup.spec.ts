@@ -44,10 +44,6 @@ const bridge = (window: Page) => ({
     window.evaluate(() =>
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.getSettings(),
     ),
-  library: () =>
-    window.evaluate(() =>
-      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.getLibrary(),
-    ),
   setLanguage: (language: "en" | "zh-CN") =>
     window.evaluate(
       (value) =>
@@ -224,7 +220,6 @@ test("Skip on every step: nothing set, the setup gone for good, and ⌘J leads t
   const { device, user } = await bridge(window).settings();
   expect(device).toMatchObject({ work: [], setupFinished: true, transcriptionRoute: null });
   expect(user.chatModel).toBeNull();
-  expect((await bridge(window).library()).settings.classifier).toEqual({ kind: "automatic" });
 
   // ⌘J with no AI app connected focuses Connect your AI, and no assistant opens (#3819, #3767).
   await window.getByTestId("mind-editor").click();

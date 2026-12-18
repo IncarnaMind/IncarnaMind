@@ -3,7 +3,6 @@ import { join, resolve } from "node:path";
 import { describe, expect, test } from "vitest";
 import { RECOMMENDED_OLLAMA_MODEL } from "../../src/core";
 import { type ChatProviderKind, chatProviderKinds } from "../../src/core/api";
-import { automaticTagging } from "../../src/core/library/tagging";
 import {
   calculates,
   checkCalculates,
@@ -54,7 +53,6 @@ import {
   requiresApiKey,
   serviceFor,
 } from "../../src/core/providers/kinds";
-import { OLLAMA_CLOUD } from "../../src/core/providers/ollamaCloud";
 import { en } from "../../src/shared/i18n/en";
 import { zhCN } from "../../src/shared/i18n/zh-CN";
 
@@ -856,26 +854,8 @@ describe("Tagging models", () => {
     expect(catalogRoleModel({ kind: "chatgpt", catalogId: null }, "images")).toBeUndefined();
   });
 
-  test("Ollama's cloud models get no tagging default: Automatic passes them by", () => {
+  test("Ollama's cloud models get no tagging default", () => {
     expect(catalogRoleModel({ kind: "ollama", catalogId: "ollama" }, "tagging")).toBeUndefined();
-    const cloud = {
-      choice: { providerId: "ollama", modelId: "gpt-oss:20b-cloud" },
-      kind: "ollama" as const,
-      catalogId: "ollama",
-      service: OLLAMA_CLOUD,
-      ollamaCloud: true,
-      readsImages: false,
-      name: "gpt-oss:20b-cloud",
-      price: undefined,
-    };
-    const picked = automaticTagging({
-      localOnly: false,
-      jev: { enabled: false, local: false },
-      chat: { model: cloud, tagging: cloud, reason: "answers-model" },
-      decision: null,
-      localChat: null,
-    });
-    expect(picked).toBeNull();
   });
 });
 

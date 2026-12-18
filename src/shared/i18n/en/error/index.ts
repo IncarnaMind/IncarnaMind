@@ -49,7 +49,6 @@ import { messages as mindStyleMessages } from "./mindStyle";
 import { messages as noteAskMessages } from "./noteAsk";
 import { messages as olderKeyMessages } from "./olderKey";
 import { messages as openAtLoginMessages } from "./openAtLogin";
-import { messages as organizeReviewMessages } from "./organizeReview";
 import { messages as pasteMessages } from "./paste";
 import { messages as pathMessages } from "./path";
 import { messages as pdfMessages } from "./pdf";
@@ -130,7 +129,6 @@ export const messages = {
   ...noteAskMessages,
   ...olderKeyMessages,
   ...openAtLoginMessages,
-  ...organizeReviewMessages,
   ...pasteMessages,
   ...pathMessages,
   ...pdfMessages,

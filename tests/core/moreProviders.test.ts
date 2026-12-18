@@ -11,12 +11,9 @@ import { catalogModel } from "../../src/core/providers/catalog";
 import { catalogProvider, endpointOf } from "../../src/core/providers/catalog/providers";
 import { type ChatModelSpec, createAiSdkChatModel } from "../../src/core/providers/models";
 import { askAndFinish, citationsIn, setUpWithDocuments } from "../helpers/citations";
-import { enableBackgroundTaggingForTests } from "../helpers/core";
 import { fakeProvider, type Loose, type RecordedRequest } from "../helpers/fakeProvider";
 import { replyingModel } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
-
-enableBackgroundTaggingForTests();
 
 afterEach(() => vi.unstubAllGlobals());
 

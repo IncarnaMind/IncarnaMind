@@ -88,9 +88,9 @@ const movedDocument = (
   to: string | null,
 ): MovedDocument => {
   const state = (item: DocumentGroupAssignment | null) => {
-    if (!item) return { assignment: null, tagging: null };
-    const { documentId: _id, tagging: _tagging, ...fields } = item;
-    return { assignment: fields, tagging: null };
+    if (!item) return { assignment: null };
+    const { documentId: _id, ...fields } = item;
+    return { assignment: fields };
   };
   return {
     id,
@@ -126,14 +126,6 @@ const snapshot = (assignments: DocumentGroupAssignment[]): LibrarySnapshot => ({
   groups: [researchGroup()],
   deletedGroups: [],
   assignments,
-  settings: {
-    classifier: { kind: "automatic" },
-    automatic: false,
-    organizeWith: null,
-    taggingStopped: [],
-  },
-  asksFor: [],
-  reviewCount: 0,
 });
 
 let useAppStore: typeof import("../../src/renderer/src/store").useAppStore;
@@ -2189,8 +2181,6 @@ describe("a batch of Documents being added (#1329)", () => {
     documentIds: [],
     adding: true,
     read: 0,
-    sorted: 0,
-    suggested: [],
     ...over,
   });
 

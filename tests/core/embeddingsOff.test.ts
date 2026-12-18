@@ -11,12 +11,7 @@ import { describe, expect, test, vi } from "vitest";
 import { type Core, DATABASE_FILE, type Document, InvalidInputError } from "../../src/core";
 import { fuseRankingScores } from "../../src/core/documents/search";
 import { openDatabase } from "../../src/core/storage";
-import {
-  createTempDataFolder,
-  enableBackgroundTaggingForTests,
-  queryDatabase,
-  startCore,
-} from "../helpers/core";
+import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
@@ -30,8 +25,6 @@ import {
   turnOnEmbeddings,
 } from "../helpers/embedding";
 import { mockEmbeddingModels } from "../helpers/embeddingProviders";
-
-enableBackgroundTaggingForTests();
 
 const PLANTS = `Photosynthesis converts light energy into chemical energy stored in glucose.
 

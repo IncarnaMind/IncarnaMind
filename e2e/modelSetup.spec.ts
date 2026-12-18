@@ -35,11 +35,6 @@ const bridge = (window: Page) => ({
     window.evaluate(() =>
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.getSettings(),
     ),
-  library: () =>
-    window.evaluate(async () => {
-      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      return (await core.getLibrary()).settings;
-    }),
 });
 
 /** Lets the page paint `count` times, so what a settled read changes has been drawn. */

@@ -10,7 +10,6 @@ import { createTempDataFolder, startCore } from "./core";
 import { addAndProcess, writeSourceFile } from "./documents";
 import { connectToMind, type MindClient } from "./mindClient";
 import type { OllamaChatReply, OllamaModelStub, OllamaServer } from "./ollama";
-import { waitForTagging } from "./tags";
 
 export const GIB = 1024 ** 3;
 
@@ -69,7 +68,7 @@ export const TIDES = [
 /**
  * A core whose chat model is `model` on the Ollama stub, with `memory` bytes
  * of memory (all of it free) for choosing its window: 32 GB by default.
- * Documents are added, and tagged (the chat model tags them too), before it returns.
+ * Documents are added before it returns.
  */
 export async function setUpLocalModel(
   ollama: { baseUrl: string },
@@ -87,12 +86,7 @@ export async function setUpLocalModel(
     const paths = await Promise.all(
       documents.map((each) => writeSourceFile(sources, each.name, each.contents)),
     );
-    const added = await addAndProcess(core, paths);
-    await waitForTagging(
-      core,
-      added.map((document) => document.id),
-      (document) => document.tagging !== "pending" && document.tagging !== "tagging",
-    );
+    await addAndProcess(core, paths);
   }
   const mind = await core.createMind({ title: "Tides" });
   const client = await connectToMind(core, mind.id);

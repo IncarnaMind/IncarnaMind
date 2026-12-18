@@ -22,11 +22,8 @@ import { ANSWER_PROBLEMS } from "../../src/renderer/src/problems";
 import { type MessageKey, translate } from "../../src/shared/i18n";
 import { checkGenerate, checkReply, type Plan } from "../helpers/checks";
 import { answerEnded, askAndFinish, askNew, setUpWithDocuments } from "../helpers/citations";
-import { enableBackgroundTaggingForTests } from "../helpers/core";
 import { note, question, writeMind } from "../helpers/minds";
 import { type ModelCall, questionOf, type ScriptedReply, scriptedModel } from "../helpers/models";
-
-enableBackgroundTaggingForTests();
 
 const ROOT = join(__dirname, "../..");
 
@@ -46,8 +43,6 @@ const KINDS: readonly [RegExp, readonly ModelCallKind[]][] = [
   [/^You check one sentence/, ["check-step"]],
   [/^You turn a Question from the User's notebook/, ["search-query"]],
   [/^You translate a query/, ["search-query"]],
-  [/^You tag a User's Documents/, ["tags", "tag-batch"]],
-  [/^You propose Folders/, ["folders"]],
 ];
 
 /** What a request of `kind` may be limited to: its own most, or its share for 1 to 10 items. */

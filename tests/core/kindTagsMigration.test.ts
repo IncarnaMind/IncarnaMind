@@ -10,9 +10,7 @@ import { describe, expect, test } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
 import { migrate, openDatabase } from "../../src/core/storage";
 import { migrations } from "../../src/core/storage/migrations";
-import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
-
-enableBackgroundTaggingForTests();
+import { createTempDataFolder, startCore } from "../helpers/core";
 
 const AT = "2026-11-01T09:00:00.000Z";
 

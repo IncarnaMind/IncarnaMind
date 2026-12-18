@@ -66,9 +66,6 @@ export const messages = {
   "ai.limits.read.review": "Review in Privacy ›",
   "ai.limits.title": "Limits",
   "ai.moved": "Moved to Settings › {page}",
-  "ai.organize.automatic": "Sort and tag new Documents as they arrive",
-  "ai.organize.automatic.asks":
-    "{service} isn’t allowed yet: IncarnaMind asks you before the first Document goes.",
   "ai.payer.keys": "Your keys · billed to the key",
   "ai.payer.local": "On this computer · free",
   "ai.payer.plan": "Included in your {plan}",

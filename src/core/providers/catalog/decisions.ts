@@ -297,9 +297,6 @@ export const isDecisionModelChoice = (
   isDecisionHost(value.host) &&
   isDecisionModelId(value.modelId);
 
-export const decisionModelOf = (host: DecisionHost, modelId: string): DecisionModel | undefined =>
-  DECISION_HOST_ENTRIES[host].models.find((model) => model.id === modelId);
-
 /** Where and how to ask a model on a host, at its own origin or another (tests, the evaluation); null while the account is missing. */
 export function decisionEndpoint(
   host: DecisionHost,

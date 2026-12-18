@@ -1405,7 +1405,7 @@ export async function useCloudChatModel(
         modelId,
       });
       if (provider.service) {
-        for (const flow of ["chat", "tagging", "checks"] as const) {
+        for (const flow of ["chat", "checks"] as const) {
           await core.allowDataFlow(flow, provider.service.id);
         }
       }

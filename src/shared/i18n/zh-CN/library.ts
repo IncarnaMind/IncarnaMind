@@ -65,9 +65,6 @@ export const messages = {
   "library.name": "文件夹名称",
   "library.none": "还没有文档",
   "library.open": "打开资料库",
-  "library.organize": "整理不在文件夹中的文档",
-  "library.organize.consent.sends":
-    "允许后，每次整理都会把文档的名称、类型和页数、开头部分的文字及幻灯片标题或工作表名称，连同你的文件夹名称和描述、相符标签的名称和描述以及你的界面语言，发送给 {service}。",
   "library.preset.contracts": "合同与协议",
   "library.preset.contracts.description": "合同、协议和法律条款。",
   "library.preset.finance": "财务",
@@ -95,13 +92,5 @@ export const messages = {
   "library.status.noText": "无文字",
   "library.status.notIndexed": "尚未读取",
   "library.status.unavailable": "无法访问",
-  "library.toSort.sends.one":
-    "1 个文档等待整理：尚未允许 {service} 读取。允许后，会把这个文档的名称、类型和页数、开头部分的文字及幻灯片标题或工作表名称，连同你的文件夹名称和描述、相符标签的名称和描述以及你的界面语言，发送给 {service}，包括这个文档和以后添加的文档。",
-  "library.toSort.sends.other":
-    "{count} 个文档等待整理：尚未允许 {service} 读取。允许后，会把每个文档的名称、类型和页数、开头部分的文字及幻灯片标题或工作表名称，连同你的文件夹名称和描述、相符标签的名称和描述以及你的界面语言，发送给 {service}，包括这些文档和以后添加的文档。",
-  "library.toTag.sends.one":
-    "1 个文档等待打标签：尚未允许 {service} 读取。允许后，会把这个文档的名称、类型和页数及开头部分的文字，连同相符标签的名称和描述以及你的界面语言，发送给 {service}，包括这个文档和以后添加的文档。",
-  "library.toTag.sends.other":
-    "{count} 个文档等待打标签：尚未允许 {service} 读取。允许后，会把每个文档的名称、类型和页数及开头部分的文字，连同相符标签的名称和描述以及你的界面语言，发送给 {service}，包括这些文档和以后添加的文档。",
   "library.unsorted": "不在文件夹中",
 } satisfies Record<keyof typeof english, string>;

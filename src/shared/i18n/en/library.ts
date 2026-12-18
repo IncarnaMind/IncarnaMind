@@ -67,9 +67,6 @@ export const messages = {
   "library.name": "Folder name",
   "library.none": "No Documents yet",
   "library.open": "Open the Library",
-  "library.organize": "Organize Documents not in a Folder",
-  "library.organize.consent.sends":
-    "Allowing it sends each Document’s name, kind and page count, the start of its text and its slide titles or sheet names, with your Folders’ names and descriptions, any matching Tags’ names and descriptions and your interface language, to {service}, each time you organize.",
   "library.preset.contracts": "Contracts & agreements",
   "library.preset.contracts.description": "Contracts, agreements and legal terms.",
   "library.preset.finance": "Finance",
@@ -97,13 +94,5 @@ export const messages = {
   "library.status.noText": "No text",
   "library.status.notIndexed": "Not read yet",
   "library.status.unavailable": "Unavailable",
-  "library.toSort.sends.one":
-    "1 Document waits to be organized: {service} isn’t allowed to read it. Allowing it sends the Document’s name, kind and page count, the start of its text and its slide titles or sheet names, with your Folders’ names and descriptions, any matching Tags’ names and descriptions and your interface language, to {service}, for this one and for Documents you add later.",
-  "library.toSort.sends.other":
-    "{count} Documents wait to be organized: {service} isn’t allowed to read them. Allowing it sends each Document’s name, kind and page count, the start of its text and its slide titles or sheet names, with your Folders’ names and descriptions, any matching Tags’ names and descriptions and your interface language, to {service}, for these and for Documents you add later.",
-  "library.toTag.sends.one":
-    "1 Document waits to be tagged: {service} isn’t allowed to read it. Allowing it sends the Document’s name, kind and page count and the start of its text, with any matching Tags’ names and descriptions and your interface language, to {service}, for this one and for Documents you add later.",
-  "library.toTag.sends.other":
-    "{count} Documents wait to be tagged: {service} isn’t allowed to read them. Allowing it sends each Document’s name, kind and page count and the start of its text, with any matching Tags’ names and descriptions and your interface language, to {service}, for these and for Documents you add later.",
   "library.unsorted": "Not in a Folder",
 } as const satisfies Record<string, string>;
