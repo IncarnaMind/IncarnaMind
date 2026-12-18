@@ -144,9 +144,10 @@ export const shape: LiveShape = {
             ? `${replacementText.slice(0, -1)}${handle}.`
             : `${replacementText}${handle}`
           : replacementText;
-        updatedBody = sentenceWithCites.test(matchedBody)
-          ? matchedBody.replace(sentenceWithCites, () => replacement)
-          : replacement;
+        updatedBody =
+          dryMode !== "whole-sentence" && sentenceWithCites.test(matchedBody)
+            ? matchedBody.replace(sentenceWithCites, () => replacement)
+            : replacement;
         if (dryMode === "neighbor-rewrite") {
           updatedBody = updatedBody.includes("England and Wales")
             ? updatedBody.replace("England and Wales", "Scotland")
@@ -182,10 +183,12 @@ export const shape: LiveShape = {
             changes: [{ paragraph: matchedPara, text: bodyWithoutNewCite }],
           });
         } else {
+          // A sentence the app cut at an abbreviation is rewritten whole, naming what it replaces (#4637).
+          const named = dryMode === "whole-sentence" ? { replaces: matchedBody } : {};
           await session.mcp.callTool("propose_changes", {
             mindId,
             version: read.version,
-            changes: [{ paragraph: matchedPara, text: updatedBody }],
+            changes: [{ paragraph: matchedPara, text: updatedBody, ...named }],
           });
         }
         emitReply(zh ? "已更新这句话。" : "Updated the sentence.");

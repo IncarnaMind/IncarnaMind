@@ -997,6 +997,11 @@ export interface OutsideAgentRequest {
   instruction?: string;
   /** Held for the User because the change would rewrite most of their own text (#3839). */
   held?: true;
+  /**
+   * An Update the sentence that rewrote the words the program named past the app's own sentence:
+   * it waits for the User, wherever it was asked (#4637).
+   */
+  pastSentence?: true;
   /** Temporary staging for an immediate open-editor accept; rolled back on reload if left behind by a crash (#3839). */
   staging?: true;
   /** Proposed in response to "Ask your AI to fix" from a check result (#4048). */

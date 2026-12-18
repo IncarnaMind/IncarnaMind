@@ -107,6 +107,22 @@ export function sentenceForUpdate(
 }
 
 /**
+ * Whether the Citation at `pos` is in a paragraph's text that holds no sentence around it (#4637);
+ * false where there is no paragraph to read, as in a footnote's own editor.
+ */
+export function standsAloneInParagraph(doc: ProseMirrorNode, pos: number): boolean {
+  const $pos = resolveTextblockPos(doc, pos);
+  if (!$pos) return false;
+  const places = paragraphPlaces($pos.parent, $pos.before());
+  const at = places.inline.find((each) => each.pos === pos)?.at;
+  if (at === undefined) return false;
+  const figures = places.inline.flatMap(({ node, at: place }) =>
+    node.type.name === CALCULATED_FIGURE_NODE ? [place] : [],
+  );
+  return updateSpanForCitation(places.text, at, figures) === null;
+}
+
+/**
  * The cited Block id and exact prose before, inside, and after the sentence around `pos` (#4285),
  * matching the Block prose `updateCitationGuard` reads from Yjs.
  */

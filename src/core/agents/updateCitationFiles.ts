@@ -13,11 +13,8 @@ import { refusalOf, type WriteReport } from "../proposals/apply";
 import { setProposal } from "../proposals/write";
 import type { NoteRequestPurpose, UpdateCitationTarget } from "./noteAskPurpose";
 import { type BlockRead, findBlockById, readBlock } from "./updateCitationBlockRead";
-import {
-  citationBelongsToSpan,
-  resolveCurrentAffixes,
-  type UpdateCitationGuard,
-} from "./updateCitationGuard";
+import { type UpdateCitationGuard, updateCitationAffixes } from "./updateCitationGuard";
+import { citationBelongsToSpan } from "./updateCitationSpan";
 
 const ZH_LEAD = translate("zh-CN", "agents.ask.inNote.updateCitation.noQuote", {
   document: "",
@@ -78,7 +75,7 @@ export function withoutStaleCites<T extends { changed: boolean } & WriteReport>(
   const found = findBlockById(copy, target.blockId);
   if (!found) return wrote;
   const { request } = options;
-  const affixes = resolveCurrentAffixes(readBlock(found.element, request, "before"), target);
+  const affixes = updateCitationAffixes(copy, request, target, true);
   if (!affixes) return wrote;
   const next = found.parent.toArray()[found.index + 1];
   const replaced =

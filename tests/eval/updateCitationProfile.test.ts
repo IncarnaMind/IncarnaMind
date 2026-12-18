@@ -1,7 +1,8 @@
 /**
  * Smoke test for `npm run eval:live:profile -- --shapes update-citation --dry-run` (#4285):
  * runs completely offline against the scripted own-AI stand-in (both Claude Code stream-json and
- * ACP dryRunFake) for three stale Citations (changed number, changed date, removed clause), and
+ * ACP dryRunFake) for five stale Citations (changed number, changed date, removed clause, and two
+ * sentences an abbreviation cuts short, #4637), and
  * verifies the verdict gate fails whenever a Citation settles without the sentence changing.
  */
 import { execFile } from "node:child_process";
@@ -162,6 +163,8 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
         "changed-number",
         "changed-date",
         "removed-clause",
+        "abbreviation-inside",
+        "after-abbreviation",
         "recite-only",
         "neighbor-rewrite",
         "delete-sentence",
@@ -172,7 +175,7 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
       for (const row of report.cases) {
         expect(row.errors, `${row.id} errors`).toEqual([]);
         expect(row.citationStateBefore).toBe("needs-recheck");
-        expect(row.citationBeforeStopBefore).toBe(true);
+        expect(row.citationBeforeStopBefore).toBe(row.id !== "after-abbreviation");
         expect(row.citationBeforeStopAfter).toBe(true);
         expect(row.spaceBeforeCitationAfter).toBe(false);
         expect(row.seconds).toBeGreaterThanOrEqual(0);
@@ -192,7 +195,14 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
       expect(report.cases[2]?.requests).toBe(0);
       expect(report.cases[2]?.shownLine).toBe("Its quote is no longer in the new version.");
       expect(report.cases[2]?.needsLook).toBe(true);
-      const guardRows = report.cases.slice(3);
+      expect(report.cases[3]?.sentenceAfter).toBe("The U.K. Treasury sets the base rate at 5%.");
+      expect(report.cases[4]?.sentenceAfter).toBe(
+        "Annual volume is approx. US$55m under this agreement.",
+      );
+      for (const row of report.cases.slice(3, 5)) {
+        expect(row.citationStateAfter).toBe("settled-new-version");
+      }
+      const guardRows = report.cases.slice(5);
       expect(guardRows).toHaveLength(6);
       for (const guardRow of guardRows) {
         expect(guardRow.sentenceAfter).toBe(guardRow.sentenceBefore);
@@ -200,7 +210,7 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
         expect(guardRow.refusalLine).toBeTruthy();
       }
       expect(new Set(guardRows.map((row) => row.refusalLine)).size).toBe(6);
-      expect(report.totalRequests).toBe(8);
+      expect(report.totalRequests).toBe(10);
       expect(markdown).toContain("Changed number");
       expect(markdown).toContain("Changed date");
       expect(markdown).toContain("Removed clause");
@@ -243,6 +253,8 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
         "changed-number": "removed",
         "changed-date": "removed",
         "removed-clause": "stale-old-version",
+        "abbreviation-inside": "removed",
+        "after-abbreviation": "removed",
         "recite-only": "stale-old-version",
         "neighbor-rewrite": "stale-old-version",
         "delete-sentence": "stale-old-version",
@@ -253,7 +265,7 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
       expect(report.cases[0]?.sentenceAfter).toBe(
         "For the Supplier, the notice period is forty-five (45) days.",
       );
-      expect(report.totalRequests).toBe(7);
+      expect(report.totalRequests).toBe(9);
     } finally {
       await rm(temp, { recursive: true, force: true });
     }
@@ -286,8 +298,8 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
 
       const report = JSON.parse(await readFile(outJson, "utf8")) as UpdateCitationReport;
       expect(report.program).toBe("antigravity");
-      expect(report.cases).toHaveLength(9);
-      expect(report.totalRequests).toBe(8);
+      expect(report.cases).toHaveLength(11);
+      expect(report.totalRequests).toBe(10);
       for (const row of report.cases) {
         expect(row.errors, `${row.id} errors`).toEqual([]);
         expect(row.citationBeforeStopAfter).toBe(true);
@@ -303,7 +315,10 @@ describe("eval:live:profile --shapes update-citation (#4285)", () => {
       expect(report.cases[2]?.requests).toBe(0);
       expect(report.cases[2]?.citationStateAfter).toBe("stale-old-version");
       expect(report.cases[2]?.shownLine).toBe("Its quote is no longer in the new version.");
-      const acpGuardRows = report.cases.slice(3);
+      expect(report.cases[4]?.sentenceAfter).toBe(
+        "Annual volume is approx. US$55m under this agreement.",
+      );
+      const acpGuardRows = report.cases.slice(5);
       expect(acpGuardRows).toHaveLength(6);
       for (const guardRow of acpGuardRows) {
         expect(guardRow.sentenceAfter).toBe(guardRow.sentenceBefore);

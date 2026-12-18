@@ -881,6 +881,12 @@ export function createAgentServer(
               paragraph: z.string().describe("¶3, ¶3+, ¶+, ¶0+, ¶end+."),
               text: z.string().optional(),
               remove: z.boolean().optional(),
+              replaces: z
+                .string()
+                .optional()
+                .describe(
+                  "Update the sentence: the whole cited sentence this rewrite replaces, as read_mind shows it.",
+                ),
             }),
           )
           .min(1),
