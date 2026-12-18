@@ -201,7 +201,6 @@ async function capture(
     ...(notifications && { notifications }),
     ...(linesRepeated && { notesLinesRepeated: () => true }),
   });
-  await core.saveLibrarySettings({ ...(await core.getLibrary()).settings, automatic: false });
   await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
   if (name) await core.updateSettings({ user: { authorName: name } });
   if (language) await core.updateSettings({ user: { language } });

@@ -23,7 +23,6 @@ import {
 } from "../helpers/core";
 import { createSourceFolder, linkAndProcess, writeSourceFile } from "../helpers/documents";
 import { createFakeGitHub, createRecordingBrowser } from "../helpers/fakeGitHub";
-import { heldClock } from "../helpers/heldClock";
 import { unusedLocalUrl } from "../helpers/ollama";
 
 const OPENAI_KEY = "sk-test-0123456789-do-not-store-in-sqlite";
@@ -249,116 +248,6 @@ describe("Signed-in states", () => {
     await signingIn;
 
     expect(sent.at(-1)?.account).toEqual({ state: "signed-out" });
-  });
-});
-
-describe("dataFlows.changed", () => {
-  test("a revoke's flows, read while Ollama is slow to answer, aren't sent after the allow that followed", async () => {
-    const lists = holds();
-    const clock = heldClock();
-    const core = startCore(await createTempDataFolder(), {
-      paceTimers: clock.timers,
-      localModels: () => lists.hold<string[]>([]),
-    });
-    const provider = await core.saveChatProvider({
-      kind: "openai",
-      apiKey: OPENAI_KEY,
-      modelId: "gpt-5.4-mini",
-    });
-    const service = provider.service?.id ?? "";
-    const chatTo = (flows: CoreEvents["dataFlows.changed"] | undefined) =>
-      flows
-        ?.find((flow) => flow.id === "chat")
-        ?.services.find((each) => each.flow.service.id === service)?.consent;
-    const sent = collect(core, "dataFlows.changed");
-    // What Ollama said is out of date: the next lookup asks it again.
-    clock.advance(60_000);
-
-    lists.holding = true;
-    const revoking = core.revokeConsent("chat", service);
-    await vi.waitFor(() => expect(lists.waiting.length).toBeGreaterThan(0));
-    lists.holding = false;
-    await core.allowDataFlow("chat", service);
-    await vi.waitFor(() => expect(chatTo(sent.at(-1))).toBe("accepted"));
-    lists.release();
-    await revoking;
-
-    expect(chatTo(sent.at(-1))).toBe("accepted");
-  });
-
-  test.each(["revoke-then-allow", "allow-then-revoke"] as const)(
-    "a newest flows read that fails is made once more, so the window doesn't keep the earlier decision (%s)",
-    async (order) => {
-      const looks = phasedReads<string[]>([]);
-      const clock = heldClock();
-      const core = startCore(await createTempDataFolder(), {
-        paceTimers: clock.timers,
-        localModels: () => looks.read(),
-      });
-      const provider = await core.saveChatProvider({
-        kind: "openai",
-        apiKey: OPENAI_KEY,
-        modelId: "gpt-5.4-mini",
-      });
-      const service = provider.service?.id ?? "";
-      const chatTo = (flows: CoreEvents["dataFlows.changed"] | undefined) =>
-        flows
-          ?.find((flow) => flow.id === "chat")
-          ?.services.find((each) => each.flow.service.id === service)?.consent;
-      const sent = collect(core, "dataFlows.changed");
-      clock.advance(60_000);
-
-      looks.begin();
-      const first =
-        order === "revoke-then-allow"
-          ? core.revokeConsent("chat", service)
-          : core.allowDataFlow("chat", service);
-      await vi.waitFor(() => expect(looks.first.length).toBeGreaterThan(0));
-      looks.newestPhase();
-      const second =
-        order === "revoke-then-allow"
-          ? core.allowDataFlow("chat", service)
-          : core.revokeConsent("chat", service);
-      await vi.waitFor(() => expect(looks.second.length).toBeGreaterThan(0));
-      // The older read finishes first; the newest one then rejects, and only its retry sends.
-      for (const each of looks.first.splice(0)) each.resolve([]);
-      await first;
-      for (const each of looks.second.splice(0)) each.reject(new Error("Ollama is down"));
-      looks.settle([]);
-      await second;
-
-      expect(chatTo(sent.at(-1))).toBe(order === "revoke-then-allow" ? "accepted" : "not-asked");
-    },
-  );
-});
-
-describe("Automatic tagging with no Ollama on this computer", () => {
-  test("a pick made with no list to read follows what changed since an earlier list", async () => {
-    const core = startCore(await createTempDataFolder(), {
-      // Ollama's own address is another computer's, so only a saved local provider is asked.
-      ollamaUrl: "http://192.168.1.20:11434",
-      localModels: async () => ["tev1:4b"],
-      ollamaModels: {
-        describe: async () => null,
-        loaded: async () => null,
-        running: async () => true,
-      },
-    });
-    const local = await core.saveChatProvider({
-      kind: "ollama",
-      baseUrl: await unusedLocalUrl(),
-      modelId: "qwen3:4b",
-    });
-    await core.saveChatProvider({ kind: "openai", apiKey: OPENAI_KEY, modelId: "gpt-5.4-mini" });
-    await core.setLocalOnly(true);
-    const switchOf = async () => (await core.getLibrary()).settings.automatic;
-    // Local mode: the decision model in the local provider's Ollama tags.
-    expect(await switchOf()).toBe(true);
-
-    await core.deleteChatProvider(local.id);
-
-    // Nothing on this computer tags now: the switch follows the cloud model, off.
-    expect(await switchOf()).toBe(false);
   });
 });
 

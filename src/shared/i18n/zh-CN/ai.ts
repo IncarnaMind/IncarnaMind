@@ -66,8 +66,6 @@ export const messages = {
   "ai.limits.read.review": "在“隐私”中查看 ›",
   "ai.limits.title": "限制",
   "ai.moved": "已移到“设置 › {page}”",
-  "ai.organize.automatic": "新文档到达时自动整理和打标签",
-  "ai.organize.automatic.asks": "尚未允许 {service}：第一个文档发送前，IncarnaMind 会先问你。",
   "ai.payer.keys": "你的密钥 · 按密钥计费",
   "ai.payer.local": "在这台电脑上 · 免费",
   "ai.payer.plan": "{plan}已包含",

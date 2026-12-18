@@ -43,7 +43,6 @@
     "demo:record": "playwright test -c e2e/demo/playwright.demo.config.ts readmeDemo",
     "check:everyday": "node scripts/check-everyday.mjs",
     "eval": "vitest run --config eval/vitest.config.ts",
-    "eval:classification": "vitest run --config eval/classification/vitest.config.ts",
     "eval:hard": "vitest run --config eval/hard/vitest.config.ts",
     "eval:word": "vitest run --config eval/word/vitest.config.ts",
     "eval:excel": "vitest run --config eval/excel/vitest.config.ts",

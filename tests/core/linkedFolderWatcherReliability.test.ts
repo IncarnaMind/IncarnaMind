@@ -662,7 +662,6 @@ const core = createCore({
   createChatModel: () => { throw new Error("unused"); },
   localServers: scriptedLocalServers(),
   ollamaModels: { describe: async () => null, loaded: async () => null, running: async () => false },
-  localModels: async () => [],
   embedder: createFakeEmbedder(),
   embeddingModelSource: { baseUrl: "http://127.0.0.1/", files: [] },
   crossEncoder: createFakeCrossEncoder(),

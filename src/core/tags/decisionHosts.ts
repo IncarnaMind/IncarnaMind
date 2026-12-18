@@ -1,24 +1,15 @@
 /**
  * Decision models on hosts other than TypeSafe's Jev (#1907): Decider, d1-ultra, Clef and the
  * rest, through OpenRouter, Perplexity, Liquid AI, Cloudflare Workers AI, OpenAI or Alibaba Cloud
- * (../providers/catalog/decisions.ts). Each tags and organizes Documents as Jev does (./jev.ts),
- * with the probability that each Tag applies.
+ * (../providers/catalog/decisions.ts), each answering with the probability of a yes.
  *
  * A host's own key lives in the keychain, never in SQLite; Cloudflare's account ID and the Model
  * Studio workspace are per device, like the key. A host that uses a chat provider's key reads it
- * from that provider. Its requests are the "tagging" and "classification" data flows, to the
- * host's service: nothing is sent before the User accepts them.
+ * from that provider. Nothing is sent before the User accepts the flow a request is on.
  */
-import type {
-  CloudReadPermit,
-  DataFlowId,
-  DecisionHostStatus,
-  ExternalService,
-  SetDecisionKeyInput,
-} from "../api";
+import type { DataFlowId, DecisionHostStatus, ExternalService, SetDecisionKeyInput } from "../api";
 import type { Consent } from "../consent";
 import { InvalidInputError, isRecord, LocalModeError, TaggingNotReadyError } from "../errors";
-import { decisionGroupClassifier, reviewBandFor } from "../library/classifier";
 import { parseApiKey } from "../providers/apiKey";
 import {
   DECISION_HOST_ENTRIES,
@@ -39,8 +30,6 @@ import { redactMessage } from "../redact";
 import type { Secrets } from "../secrets";
 import { createSendGate, gateStop } from "../sendGate";
 import type { SettingsStore } from "../settings";
-import type { TagClassifier } from "./classify";
-import { decisionsFromProbabilities, jevState, tagQuestions } from "./jev";
 
 /** A per-device value, outside `DeviceSettings`: the accounts the hosts ask for, by host. */
 const ACCOUNTS_KEY = "decisionHosts";
@@ -51,8 +40,6 @@ const MODEL_LIST_TTL_MS = 6 * 60 * 60 * 1000;
 const MODEL_LIST_TIMEOUT_MS = 15_000;
 const LIST_FAILURE_TTL_MS = 5 * 60 * 1000;
 
-const TAGGING_RETRIES = 2;
-const TAGGING_TIMEOUT_MS = 60_000;
 const CHECK_TIMEOUT_MS = 30_000;
 
 interface HostKey {
@@ -381,47 +368,6 @@ export function createDecisionHosts(options: DecisionHostsOptions) {
       return list();
     },
 
-    /** Whether a host can take a tagging request now: ready, its flow allowed. */
-    async canRun(host: DecisionHost): Promise<boolean> {
-      if (!isReady(host, await keyOf(host))) return false;
-      const service = savedService(host);
-      return service !== null && consent.status("tagging", service) === "accepted";
-    },
-
-    /** A quick check, with nothing to wait for: false when the host certainly can't tag. */
-    mightBeReady(host: DecisionHost): boolean {
-      const service = savedService(host);
-      return service !== null && consent.status("tagging", service) === "accepted";
-    },
-
-    /**
-     * A model on a host as the tagger, once the User has accepted the tagging flow to it. Throws
-     * TaggingNotReadyError, ConsentDeclinedError or ConsentNeededError; nothing is sent then.
-     */
-    async prepare(host: DecisionHost, modelId: string): Promise<TagClassifier> {
-      const { apiKey, endpoint, service } = await connection(host, modelId);
-      await consent.ensure("tagging", service);
-      const band = reviewBandFor(modelId);
-      return {
-        local: false,
-        async decide({ tags, excerpt, signal: stop }) {
-          const probabilities = await askJev({
-            beforeSend: () => gate.check("tagging", service),
-            baseUrl: endpoint.url,
-            endpoint,
-            apiKey,
-            model: modelId,
-            state: jevState(excerpt),
-            questions: tagQuestions(tags, endpoint.bothCriteria === true),
-            signal: AbortSignal.any([stop, signal]),
-            retries: TAGGING_RETRIES,
-            timeoutMs: TAGGING_TIMEOUT_MS,
-          });
-          return { decisions: decisionsFromProbabilities(tags, probabilities, band), newTags: [] };
-        },
-      };
-    },
-
     /**
      * A model on a host to ask on `flow`, which the User allows where they choose the model.
      * Throws TaggingNotReadyError while the host can't take a request; a request throws what the
@@ -450,26 +396,6 @@ export function createDecisionHosts(options: DecisionHostsOptions) {
           signal: AbortSignal.any([stop, signal]),
           ...limits,
         });
-    },
-
-    /** A model on a host for Organize, with the Library's own consent or a run's permit. */
-    async prepareGroups(host: DecisionHost, modelId: string, permit?: CloudReadPermit) {
-      const { apiKey, endpoint, service } = await connection(host, modelId);
-      const permitted = permit?.flow === "classification" && permit.serviceId === service.id;
-      if (!permitted) await consent.ensure("classification", service);
-      return decisionGroupClassifier({
-        beforeSend: () => {
-          // A run's permit stands for the consent, never for Local mode turned on meanwhile.
-          if (!permitted) gate.check("classification", service);
-          else if (options.localOnly()) throw new LocalModeError();
-        },
-        baseUrl: endpoint.url,
-        endpoint,
-        apiKey,
-        model: modelId,
-        local: false,
-        usePageImages: false,
-      });
     },
   };
 }

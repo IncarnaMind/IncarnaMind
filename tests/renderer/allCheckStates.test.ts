@@ -203,14 +203,6 @@ async function mountAllItems(grid: boolean, language: "en" | "zh-CN") {
       ],
       assignments: [],
       deletedGroups: [],
-      settings: {
-        classifier: { kind: "automatic" },
-        organizeWith: null,
-        automatic: false,
-        taggingStopped: [],
-      },
-      asksFor: [],
-      reviewCount: 0,
     },
     folders: [],
     documents: [

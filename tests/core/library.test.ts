@@ -1,17 +1,7 @@
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import type { Core } from "../../src/core";
-import type { AssignmentState, DocumentGroupAssignment } from "../../src/core/api";
-import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
+import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { classifierModel } from "../helpers/library";
-
-enableBackgroundTaggingForTests();
-
-/** An assignment as a change carries it: its fields and the Document's tagging row. */
-const stateOf = (item: DocumentGroupAssignment): AssignmentState => {
-  const { documentId: _id, tagging, ...assignment } = item;
-  return { assignment, tagging: tagging ?? null };
-};
 
 async function add(
   core: Core,
@@ -24,33 +14,13 @@ async function add(
   if (!doc) throw new Error("No Document added.");
   return doc;
 }
-async function settled(core: Core, id: string, status = "classified") {
-  return vi.waitFor(async () => {
-    const item = (await core.getLibrary()).assignments.find((entry) => entry.documentId === id);
-    expect(item?.status).toBe(status);
-    return item;
-  });
-}
 async function setup() {
-  const dataDir = await createTempDataFolder();
-  const fake = classifierModel();
-  const specs: string[] = [];
-  const core = startCore(dataDir, {
-    createChatModel: (spec) => {
-      specs.push(spec.modelId);
-      return fake.model;
-    },
-  });
-  const provider = await core.saveChatProvider({ kind: "ollama", modelId: "main-model" });
+  const core = startCore(await createTempDataFolder());
   const group = await core.createLibraryGroup({
     name: "Research",
     description: "Scientific research papers.",
   });
-  await core.saveLibrarySettings({
-    classifier: { kind: "chat", choice: { providerId: provider.id, modelId: "small-classifier" } },
-    automatic: false,
-  });
-  return { core, dataDir, fake, group, specs };
+  return { core, group };
 }
 
 describe("Library groups", () => {
@@ -72,51 +42,6 @@ describe("Library groups", () => {
     expect((await core.getLibrary()).groups).toHaveLength(2);
   });
 
-  // protects=Documents Undo puts back with no assignment (Organize hadn't finished with them) show nothing waiting or failed, and the next start doesn't organize them again; fails_when=a Document is left waiting or is organized again at start; no_claim=the Undo step's wording.
-  test("a Document put back with no assignment isn't waiting, and isn't organized at the next start", async () => {
-    const fake = classifierModel();
-    const dataDir = await createTempDataFolder();
-    const core = startCore(dataDir, { createChatModel: () => fake.model });
-    await core.createLibraryGroup({ name: "Research", description: "Scientific research papers." });
-    const first = await add(core, "one.txt", "A research paper about membranes.");
-    const second = await add(core, "two.txt", "A research paper about water filtration.");
-    const firstWaiting = await settled(core, first.id, "waiting");
-    const secondWaiting = await settled(core, second.id, "waiting");
-    const provider = await core.saveChatProvider({ kind: "ollama", modelId: "main-model" });
-    await core.saveLibrarySettings({
-      classifier: {
-        kind: "chat",
-        choice: { providerId: provider.id, modelId: "small-classifier" },
-      },
-      automatic: false,
-    });
-    await settled(core, first.id);
-    await settled(core, second.id);
-    expect(fake.calls).toHaveLength(2);
-
-    const live = (await core.getLibrary()).assignments;
-    for (const [id, was] of [
-      [first.id, firstWaiting],
-      [second.id, secondWaiting],
-    ] as const) {
-      const now = live.find((each) => each.documentId === id);
-      if (!now) throw new Error("No assignment.");
-      await core.restoreAssignment(
-        id,
-        { assignment: null, tagging: was?.tagging ?? null },
-        stateOf(now),
-      );
-    }
-
-    expect((await core.getLibrary()).assignments).toEqual([]);
-    core.close();
-    const restarted = startCore(dataDir, { createChatModel: () => fake.model });
-    // Nothing is due, so no request comes: a short window for the ones a start would make.
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(fake.calls).toHaveLength(2);
-    expect((await restarted.getLibrary()).assignments).toEqual([]);
-  });
-
   test("deleting a group leaves manually assigned Documents Unsorted and retains files", async () => {
     const { core, group } = await setup();
     const doc = await add(core);
@@ -127,38 +52,6 @@ describe("Library groups", () => {
       source: "user",
     });
     expect(await core.listDocuments()).toHaveLength(1);
-  });
-
-  test("automatic classification works while search embeddings are unavailable", async () => {
-    const fake = classifierModel();
-    // The model's download never completes; extracted text must still be enough to classify.
-    const core = startCore(await createTempDataFolder(), {
-      createChatModel: () => fake.model,
-      embeddingModelSource: {
-        baseUrl: "http://127.0.0.1:1/",
-        files: [{ path: "missing", sha256: "0".repeat(64), size: 1 }],
-      },
-    });
-    const provider = await core.saveChatProvider({ kind: "ollama", modelId: "small" });
-    // Embeddings are off by default: on, the Document waits for the model.
-    await core.saveEmbeddingProvider({ kind: "built-in" });
-    await core.createLibraryGroup({ name: "Research", description: "Scientific papers" });
-    await core.saveLibrarySettings({
-      classifier: { kind: "chat", choice: { providerId: provider.id, modelId: "small" } },
-      automatic: true,
-    });
-    const { documents } = await core.addDocuments([
-      await writeSourceFile(
-        await createTempDataFolder(),
-        "paper.txt",
-        "Scientific research on filtration membranes.",
-      ),
-    ]);
-    const id = documents[0]?.id;
-    if (!id) throw new Error("No Document");
-    await settled(core, id);
-    expect((await core.listDocuments())[0]?.status).toBe("waiting-for-model");
-    expect(fake.calls).toHaveLength(1);
   });
 });
 

@@ -23,8 +23,6 @@ import {
 import type { CallWatchProblem, SandboxProblem } from "../core/api";
 import { DataFromNewerVersionError } from "../core/errors";
 import type { Language } from "../core/language";
-import { defaultOllamaUrl } from "../core/providers/kinds";
-import { installedOllamaModels } from "../core/providers/ollama";
 import { APP_LINK_SCHEME, appLinkIn } from "../shared/appLinks";
 import { EVENT_CHANNEL, FILES_CHANNELS, SERVED_CHANNEL } from "../shared/bridge";
 import { translate } from "../shared/i18n";
@@ -847,12 +845,6 @@ app.whenReady().then(async () => {
       ...(executor && { executor }),
       ...(sandboxProblem && { sandboxProblem }),
       ...(createChatModel && { createChatModel }),
-      // A smoke test never reaches an Ollama that happens to run on the computer: only a
-      // stand-in it starts at another address.
-      ...(testHooks && {
-        localModels: (baseUrl: string) =>
-          baseUrl === defaultOllamaUrl() ? Promise.resolve([]) : installedOllamaModels(baseUrl),
-      }),
       ...(taskKinds.length > 0 && { taskKinds }),
     });
     logger.info("app.startup.coreReady");

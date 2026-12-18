@@ -1,8 +1,0 @@
-export const messages = {
-  "tagging.automatic": "Automatic",
-  "tagging.automatic.switch": "Tag and sort new Documents automatically",
-  "tagging.cost.estimate": "{cost} per 100 Documents",
-  "tagging.model": "Model for tagging",
-  "tagging.problem.data-retention":
-    "Couldn’t tag: your organization turned off the data retention this AI model needs. Choose another in Settings.",
-} as const satisfies Record<string, string>;

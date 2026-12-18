@@ -137,14 +137,6 @@ describe("applying gathered assignments to the Library", () => {
     ],
     deletedGroups: [],
     assignments: [assignment("a"), assignment("b")],
-    settings: {
-      classifier: { kind: "automatic" },
-      automatic: false,
-      organizeWith: null,
-      taggingStopped: [],
-    },
-    asksFor: [],
-    reviewCount: 0,
   };
 
   test("each changes in place, a Document without one yet gets it at the end, the rest stay", () => {
@@ -162,7 +154,6 @@ describe("applying gathered assignments to the Library", () => {
     ]);
     expect(next.assignments[0]).toBe(library.assignments[0]);
     expect(next.groups).toBe(library.groups);
-    expect(next.settings).toBe(library.settings);
     expect(library.assignments[1]?.status).toBe("pending");
   });
 

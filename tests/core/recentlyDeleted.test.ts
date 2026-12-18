@@ -1,19 +1,12 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import type {
-  CitationAttributes,
-  Core,
-  CoreAdapters,
-  Document,
-  DocumentGroupAssignment,
-} from "../../src/core";
+import type { CitationAttributes, Core, CoreAdapters, Document } from "../../src/core";
 import { citationState } from "../../src/shared/citations";
 import { translate } from "../../src/shared/i18n";
 import { answerEnded } from "../helpers/citations";
 import {
   createTempDataFolder,
-  enableBackgroundTaggingForTests,
   manualClock,
   nextEvent,
   queryDatabase,
@@ -33,8 +26,6 @@ import { scriptedModel, scriptedModels } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 import { tagNamed } from "../helpers/tags";
 
-enableBackgroundTaggingForTests();
-
 const DAY = 24 * 60 * 60 * 1000;
 
 const ids = (items: readonly { id: string }[]) => items.map((item) => item.id);
@@ -43,9 +34,6 @@ const byId = <T extends { id: string }>(items: readonly T[]) =>
 /** Restoring is a change, so only `updatedAt` may differ from before the delete. */
 const withoutTimes = <T extends { id: string; updatedAt: string }>(items: readonly T[]) =>
   byId(items).map((item) => ({ ...item, updatedAt: "" }));
-
-/** An assignment without the Document's tagging row it was read with: a restore writes that row anew. */
-const withoutTagging = ({ tagging: _tagging, ...item }: DocumentGroupAssignment) => item;
 
 /** A core on a clock that moves only when the test moves it, so each change has its own time. */
 async function start(overrides: Partial<CoreAdapters> = {}, dataDir?: string) {
@@ -150,11 +138,11 @@ describe("Restoring what was deleted", { timeout: 30_000 }, () => {
     await core.restore([{ kind: "document", id: document.id }]);
 
     expect((await status).id).toBe(document.id);
-    expect((await assigned).map(withoutTagging)).toEqual([withoutTagging(assignment)]);
+    expect(await assigned).toEqual([assignment]);
     expect({ ...(await documentOf(core, document.id)), updatedAt: "" }).toEqual(before);
     const restored = await assignmentOf(core, document.id);
     if (!restored) throw new Error("No assignment.");
-    expect(withoutTagging(restored)).toEqual(withoutTagging(assignment));
+    expect(restored).toEqual(assignment);
     expect(ids(await core.listDocuments({ tagId: paper.id }))).toEqual([document.id]);
     expect((await core.searchPassages("spring tides"))[0]?.documentId).toBe(document.id);
     expect((await core.searchPassages("moon", { mode: "vector" }))[0]?.documentId).toBe(

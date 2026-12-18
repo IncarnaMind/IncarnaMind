@@ -166,14 +166,6 @@ describe("moving Minds and Documents", () => {
     groups: [group("finance", "Finance"), group("research", "Research")],
     deletedGroups: [],
     assignments: [assignment("moon", "research")],
-    settings: {
-      classifier: { kind: "automatic" },
-      automatic: false,
-      organizeWith: null,
-      taggingStopped: [],
-    },
-    asksFor: [],
-    reviewCount: 0,
   };
   const minds = [mind("shortlist", null, "Shortlist"), mind("notes", "research", "Notes")];
 
@@ -211,8 +203,8 @@ describe("moving Minds and Documents", () => {
             from: "research",
             change: {
               documentId: "moon",
-              before: { assignment: null, tagging: null },
-              after: { assignment: null, tagging: null },
+              before: { assignment: null },
+              after: { assignment: null },
             },
           },
         ],

@@ -44,9 +44,9 @@ async function filed(core: Core) {
 
 /** Every Document's assignment, without how far its tagging has got, which moves on by itself. */
 async function placesOf(core: Core) {
-  return (await core.getLibrary()).assignments
-    .map(({ tagging: _tagging, ...place }) => place)
-    .sort((a, b) => a.documentId.localeCompare(b.documentId));
+  return (await core.getLibrary()).assignments.sort((a, b) =>
+    a.documentId.localeCompare(b.documentId),
+  );
 }
 
 /** The Folder linking made; throws when it made none. */
@@ -74,14 +74,13 @@ async function project() {
 }
 
 /**
- * The project folder linked, its filing as one Folder turned off at once, with sorting by itself
- * off: the plan and the tide table with no filing at all, the harbour fees filed in Coast by the
- * User. `before` is every Document's place then.
+ * The project folder linked, its filing as one Folder turned off at once: the plan and the tide
+ * table with no filing at all, the harbour fees filed in Coast by the User. `before` is every
+ * Document's place then.
  */
 async function unsorted() {
   const set = await started();
   const { core, coast, files } = set;
-  await core.saveLibrarySettings({ classifier: null, automatic: false, turnOn: false });
   const linked = await core.addLinkedFolder(files);
   const off = await core.unbindFolder(boundOf(linked).folder.id, boundOf(linked).filed);
   await writeFile(join(files, "Quay plan.md"), PLAN);
@@ -505,13 +504,27 @@ describe("filing as one Folder, turned off and on (#3613)", () => {
 
   // protects=Undo of turning it on gives a Document Organize had a row for that row back as it was: in no Folder, Organize's, with its state, model and time (#3507); fails_when=Undo leaves it filed by the User, or with no row
   it("Undo of on gives a Document Organize had read its row back", async () => {
-    const { core, files } = await started([], { adapters: { backgroundTagging: true } });
+    const { core, files } = await started();
     const linked = await core.addLinkedFolder(files);
     await core.unbindFolder(boundOf(linked).folder.id, boundOf(linked).filed);
     await writeFile(join(files, "Quay plan.md"), PLAN);
     await processed(core);
-    const before = await placesOf(core);
     const plan = (await core.listDocuments()).find((each) => each.name === "Quay plan");
+    // The row as an earlier version's Organize left it: nothing makes one now.
+    await core.restoreAssignment(
+      plan?.id ?? "",
+      {
+        assignment: {
+          groupId: null,
+          source: "automatic",
+          status: "classified",
+          error: null,
+          model: null,
+        },
+      },
+      { assignment: null },
+    );
+    const before = await placesOf(core);
     expect(before.find((each) => each.documentId === plan?.id)).toMatchObject({
       groupId: null,
       source: "automatic",

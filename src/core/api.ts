@@ -35,10 +35,8 @@ import type {
   AssignmentState,
   DocumentBatch,
   DocumentGroupAssignment,
-  LibraryClassifier,
   LibraryGroup,
   LibraryGroupInput,
-  LibrarySettings,
   LibrarySnapshot,
 } from "./library/types";
 import type { TranscriptProblem, TranscriptState } from "./meetings/transcriptState";
@@ -75,25 +73,13 @@ export type {
 export type {
   AssignmentChange,
   AssignmentState,
-  AutomaticTaggingReason,
   ClassificationStatus,
   DocumentBatch,
   DocumentGroupAssignment,
-  DocumentTagging,
   DocumentWall,
-  LibraryClassifier,
   LibraryGroup,
   LibraryGroupInput,
-  LibrarySettings,
   LibrarySnapshot,
-  TaggingClassifier,
-  TaggingCost,
-  TaggingDestination,
-  TaggingFlow,
-  TaggingModelGroup,
-  TaggingModelOption,
-  TaggingModels,
-  TaggingRoute,
 } from "./library/types";
 export type { TranscriptProblem, TranscriptState } from "./meetings/transcriptState";
 export type { DecisionHost } from "./providers/catalog/decisions";
@@ -644,7 +630,7 @@ export interface FolderMove {
   conversations: MovedItem[];
 }
 
-/** A Document a move moved, with its place and tagging before and after, for `restoreAssignment`. */
+/** A Document a move moved, with its place before and after, for `restoreAssignment`. */
 export interface MovedDocument extends MovedItem {
   change: AssignmentChange;
 }
@@ -3781,8 +3767,7 @@ export interface UserSettings extends CitationNumbersSetting {
   chatModel: ChatModelChoice | null;
   /**
    * The model for the calls that don't write the Answer: an Answer's
-   * search query and its translation, and automatic tagging where the
-   * provider names no tagging model. Null: the quick-tasks model of the
+   * search query and its translation. Null: the quick-tasks model of the
    * Answers model's provider, from the catalog, or the Answers model itself.
    */
   quickTasksModel: ChatModelChoice | null;
@@ -4181,7 +4166,7 @@ export interface TranscriptionServices {
   services: TranscriptionServiceStatus[];
 }
 
-/** A host of decision models other than TypeSafe's Jev, as Settings › Models and the sorting picker list it (#1907). */
+/** A host of decision models other than TypeSafe's Jev, as Settings › Models lists it (#1907). */
 export interface DecisionHostStatus {
   host: DecisionHost;
   name: Localized;
@@ -7566,23 +7551,6 @@ export type RunEstimate =
     }
   | { billing: "plan" | "free" };
 
-/** How many new Folders a plan made again aims at, against how many the last plan proposed. */
-export type FolderCountAim = { fewerThan: number } | { moreThan: number };
-
-/**
- * "Organizing 12 of 40…", or "Tagging 4 of 12…" for a run that only tags, or the Documents still
- * being read before it can start.
- */
-export interface OrganizeProgress {
-  runId: string;
-  /** The run only tags: Re-tag (#2339). */
-  tags?: true;
-  /** Documents still being read: the plan waits for them. */
-  waiting: number;
-  done: number;
-  total: number;
-}
-
 export type ConnectionTestResult = { ok: true } | { ok: false; error: ProviderError };
 
 /** A model on a saved chat provider. */
@@ -10469,10 +10437,6 @@ export const dataKinds = [
   "blocks",
   "passages",
   "tool-results",
-  "tags",
-  "groups",
-  "document-excerpts",
-  "page-images",
   "tool-arguments",
   "document-text",
   "queries",
@@ -10515,8 +10479,6 @@ export type DataKind = (typeof dataKinds)[number];
 /**
  * External data flows. The UI names each one (`consent.flow.<id>`). Later tickets add theirs.
  * - "chat": Questions, to the chat provider they are asked with.
- * - "tagging": automatic tagging, to Jev's service when a Jev key is set up,
- *   otherwise to the default chat model's provider.
  * - "connectors": the arguments of the Tool calls an Answer makes, to the
  *   Connector it calls: one service per local Connector (it runs on this
  *   computer but can reach the internet itself), and one per server origin
@@ -10568,12 +10530,6 @@ export type DataKind = (typeof dataKinds)[number];
  *   calendar event and Folder, and Words to know. Choosing it allows both; a
  *   route chosen before the words went sends them only once the User allows
  *   them. None in local mode.
- * - "scan-images": when Organize or the Library's automatic grouping meets a
- *   PDF with no text after reading and OCR (a scan), up to 3 of its page
- *   images, to the service of the model that reads them (the chosen model's,
- *   else the image model's). Not allowed by choosing the provider (#1613):
- *   the User allows it here, in Settings › Privacy, and without it the scan
- *   stays unsorted. A model on this computer needs no consent.
  * - "calendars": the User's sign-in and which of their calendars and days to read, to Google
  *   Calendar or Microsoft 365, every few minutes while the app runs (#190). The events come back
  *   and stay on this computer. Connecting the account allows it; background work, which never
@@ -10587,8 +10543,6 @@ export type DataKind = (typeof dataKinds)[number];
  */
 export const dataFlowIds = [
   "chat",
-  "tagging",
-  "classification",
   "connectors",
   "embeddings",
   "rerank",
@@ -10602,7 +10556,6 @@ export const dataFlowIds = [
   "web-search",
   "connector-registry",
   "transcription",
-  "scan-images",
   "calendars",
   "decision-checks",
   "hosted-agents",
@@ -10612,20 +10565,9 @@ export const dataFlowIds = [
 export type DataFlowId = (typeof dataFlowIds)[number];
 
 /**
- * Consent a command's Allow gives for one run only, to one service and flow; it is never stored
- * (#2252). Nothing else may send: the standing decision and the automatic switch stay as they are.
- */
-export interface CloudReadPermit {
-  flow: DataFlowId;
-  serviceId: string;
-}
-
-/**
  * The flows choosing the chat model's provider allows (ADR-0022): what runs
  * by itself, as the line above "Use this provider" says. That line is made from
- * this list, so a flow added here needs its words (`chosenFlowLines`). Tagging and
- * sorting Documents aren't in it: the User turns them on (Settings › Tagging) or
- * asks for them, and that is their consent (#1617).
+ * this list, so a flow added here needs its words (`chosenFlowLines`).
  */
 export const CHOSEN_PROVIDER_FLOWS = [
   "chat",
@@ -10992,24 +10934,19 @@ export interface JevReviewBand {
 export const JEV_DEFAULT_REVIEW_BAND: Readonly<JevReviewBand> = { low: 0.35, high: 0.65 };
 
 /**
- * TypeSafe Jev on this device: a hosted classifier that decides each Tag with
- * a probability, faster and cheaper than a chat model. Optional: without it,
- * the chat model tags Documents. Its settings and key stay on this device.
+ * TypeSafe Jev as set up on this device by an earlier version, which tagged Documents with it.
+ * Nothing sends to it now: its settings and key stay until the User removes them.
  */
 export interface JevSettings {
-  /** Jev is set up on this device: automatic tagging uses it instead of the chat model. */
   enabled: boolean;
-  /**
-   * Whether its key can be read on this device. Keys live in the keychain,
-   * never in the database. Enabled without a key, Documents wait for one.
-   */
+  /** Whether its key can be read on this device. Keys live in the keychain, never in the database. */
   hasApiKey: boolean;
   /** A Jev-compatible server's base URL, or null for TypeSafe's hosted Jev. */
   endpoint: string | null;
   /** The model each request names, e.g. "jev-latest". */
   model: string;
   reviewBand: JevReviewBand;
-  /** Where tagging requests go, or null when the server runs on this computer. */
+  /** The service its key was saved for, or null when the server runs on this computer. */
   service: ExternalService | null;
 }
 
@@ -14682,35 +14619,14 @@ export interface CoreApi extends VersionsApi {
   deleteLibraryGroup(groupId: string): Promise<FolderDeletion>;
   addLibraryStarterGroups(keys: string[]): Promise<void>;
   /**
-   * Saves the Tagging setting: the model for automatic tagging and Organize,
-   * and whether new and changed Documents are organized automatically. A
-   * classifier of null is Automatic. A model lent to a run (`organizeWith`) is never saved.
-   * `automatic` is the switch as shown, and a save can only turn it off.
-   * `turnOn` is the User's own answer: true turns it on, and records when,
-   * as the consent for the services it sends to now (ADR-0022), only where
-   * the line says what goes, as Settings › AI's Organize and Tags switch and
-   * the sidebar row's Allow do; false, with `automatic` false, is their no,
-   * kept also while it asks before the first Document goes (#3353).
-   * Turned on for one service, it reads off for another until it is turned
-   * on there (#2308).
-   */
-  saveLibrarySettings(
-    settings: Omit<LibrarySettings, "classifier" | "organizeWith" | "taggingStopped"> & {
-      classifier: LibraryClassifier | null;
-      turnOn?: boolean;
-    },
-  ): Promise<void>;
-  /**
-   * A manual choice, including Not in a Folder (null), wins over in-flight classification.
-   * Returns the change it made, its place and tagging before and after, for `restoreAssignment`.
+   * Files a Document in a Folder, or in none (null), as the User's choice.
+   * Returns the change it made, its place before and after, for `restoreAssignment`.
    */
   assignDocumentGroup(documentId: string, groupId: string | null): Promise<AssignmentChange>;
   /**
-   * Puts a Document's place and tagging back as `before` had them, with who chose it, so an
-   * automatic choice stays automatic and Organize may propose for it again. Each row goes back
-   * only while it still equals what the change left there (`after`); a later move, run or re-tag
-   * wins and that row is left alone. Returns the change it made, its real rows before and after,
-   * or null when it moved neither row.
+   * Puts a Document's place back as `before` had it, with who chose it. It goes back only while
+   * it still equals what the change left there (`after`); a later move wins and it is left alone.
+   * Returns the change it made, its real row before and after, or null when it moved nothing.
    */
   restoreAssignment(
     documentId: string,
@@ -14720,7 +14636,7 @@ export interface CoreApi extends VersionsApi {
   /**
    * Moves Minds, Documents and conversations into a Folder, or out of every Folder
    * (null), all or none: an unknown Mind, Document, conversation or Folder changes
-   * nothing and throws. A Document's move is a manual choice, which Organize keeps.
+   * nothing and throws. A Document's move is the User's choice.
    * Returns where each was, for Undo: each Mind and conversation moved back to its
    * `from`, and each Document's `change` put back with `restoreAssignment`.
    * "minds.changed", "library.assignments" and "conversations.changed" follow, once each.
@@ -16295,16 +16211,11 @@ export interface CoreApi extends VersionsApi {
    */
   mergeTags(tagId: string, intoTagId: string): Promise<TagMerge>;
 
-  /** TypeSafe Jev, the optional tagger: whether it is set up on this device, and how. */
+  /** TypeSafe Jev: whether it is set up on this device, and how. */
   getJevSettings(): Promise<JevSettings>;
-  /**
-   * Sets up Jev on this device, or changes its settings. From then on
-   * automatic tagging uses Jev instead of the chat model; Documents already
-   * tagged keep their Tags until re-tagged. The key goes to the keychain,
-   * never the database.
-   */
+  /** Saves Jev's settings on this device. The key goes to the keychain, never the database. */
   saveJevSettings(input: SaveJevSettingsInput): Promise<JevSettings>;
-  /** Removes Jev's key and settings from this device: automatic tagging uses the chat model again. */
+  /** Removes Jev's key and settings from this device. */
   removeJevSettings(): Promise<JevSettings>;
 
   /** The hosts of decision models other than Jev (#1907), and whether each can be used here. */
@@ -17447,21 +17358,17 @@ export interface CoreEvents {
    */
   "library.changed": null;
   /**
-   * Documents' Library assignments changed: Organize queued, started,
-   * finished or failed on them, or the User put one in a Folder. Carries each
+   * Documents' Library assignments changed: the User put one in a Folder or
+   * took it out, or a Folder bound to a folder on disk filed it. Carries each
    * one's assignment whole, as `getLibrary` lists it, so the snapshot needn't
    * be read again.
    */
   "library.assignments": DocumentGroupAssignment[];
   /**
-   * A batch of Documents added together moved on: one joined it, was read
-   * or sorted, or its Suggested Folders changed. Carries the batch whole.
+   * A batch of Documents added together moved on: one joined it or was read. Carries the batch
+   * whole.
    */
   "documents.batch": DocumentBatch;
-  /** The Suggestions changed: how many Documents wait with something to confirm. */
-  "organizeReview.changed": { count: number };
-  /** An Organize run's progress: Documents still being read, then "Organizing 12 of 40…". */
-  "organize.progress": OrganizeProgress;
   /**
    * Documents' Tags changed, or where automatic tagging is for them: the User
    * added or removed a Tag, automatic tagging started, waited, finished or
@@ -17914,7 +17821,6 @@ const methods: Record<CoreApiMethod, true> = {
   moveLibraryGroups: true,
   deleteLibraryGroup: true,
   addLibraryStarterGroups: true,
-  saveLibrarySettings: true,
   assignDocumentGroup: true,
   moveToFolder: true,
   restoreAssignment: true,

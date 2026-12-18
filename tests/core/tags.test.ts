@@ -9,10 +9,8 @@ import {
   NotFoundError,
 } from "../../src/core";
 import { openDatabase } from "../../src/core/storage";
-import { excerptFromPassages } from "../../src/core/tags/classify";
 import {
   createTempDataFolder,
-  enableBackgroundTaggingForTests,
   nextEvent,
   queryDatabase,
   startCore,
@@ -26,8 +24,6 @@ import {
   writeSourceFile,
 } from "../helpers/documents";
 import { tagNamed } from "../helpers/tags";
-
-enableBackgroundTaggingForTests();
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -407,20 +403,6 @@ describe("Tags the User sets", { timeout: 30_000 }, () => {
     await expect(
       core.addDocumentTag(document.id, (await tagNamed(core, "Book")).id),
     ).rejects.toThrow(NotFoundError);
-  });
-});
-
-describe("Automatic tagging", { timeout: 30_000 }, () => {
-  test("an excerpt joins overlapping Passages without repeating them", () => {
-    expect(
-      excerptFromPassages([
-        "Alpha beta gamma delta epsilon zeta",
-        "gamma delta epsilon zeta eta theta",
-        "Iota kappa",
-      ]),
-    ).toBe("Alpha beta gamma delta epsilon zeta eta theta\n\nIota kappa");
-    // Cut at about the token budget: one token per CJK character.
-    expect(excerptFromPassages(["一二三四五", "六七八"], 6)).toBe("一二三四五 …");
   });
 });
 

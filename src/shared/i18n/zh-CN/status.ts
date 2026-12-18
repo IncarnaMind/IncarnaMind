@@ -33,5 +33,4 @@ export const messages = {
   "status.scansWaiting.one": "正在识别 1 个扫描件，{waiting} 个排队中",
   "status.scansWaiting.other": "正在识别 {count} 个扫描件，{waiting} 个排队中",
   "status.searchError": "搜索无法使用 {provider}",
-  "status.taggingWaiting": "打标签需要 AI 模型",
 } satisfies Record<keyof typeof english, string>;

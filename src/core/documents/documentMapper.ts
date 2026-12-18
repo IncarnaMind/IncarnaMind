@@ -77,8 +77,7 @@ export interface DocumentMapperDeps<TRow extends DocumentMapperRow> {
   log: Logger;
   parseUnreadParts(raw: string | null): Document["unreadParts"];
   readStoredSpeakers(raw: string | null): { speakers: TranscriptSpeakers | null; dropped: number };
-  taggingOf(status: string, taggingStatus: string, hasHead: boolean): TaggingState;
-  hasHead(row: TRow): boolean;
+  taggingOf(status: string, taggingStatus: string): TaggingState;
   statusOf(row: TRow): DocumentStatus;
   progressOf(row: TRow): Document["progress"];
   scanProgressOf(documentId: string): Document["scan"];
@@ -126,7 +125,7 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
       loggedSpeakers.add(row.id);
       log.warn("documents.speakersUnreadable", { documentId: row.id, dropped: speakers.dropped });
     }
-    const tagging = deps.taggingOf(row.status, row.tagging_status, deps.hasHead(row));
+    const tagging = deps.taggingOf(row.status, row.tagging_status);
     const status = deps.statusOf(row);
     const failed = status === "failed";
     const stillReading = deps.stillReadingOf(row);

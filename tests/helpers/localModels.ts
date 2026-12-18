@@ -68,7 +68,7 @@ export const TIDES = [
 /**
  * A core whose chat model is `model` on the Ollama stub, with `memory` bytes
  * of memory (all of it free) for choosing its window: 32 GB by default.
- * Documents are added, and tagged (the chat model tags them too), before it returns.
+ * Documents are added before it returns.
  */
 export async function setUpLocalModel(
   ollama: { baseUrl: string },

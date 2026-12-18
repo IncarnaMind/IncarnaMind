@@ -160,12 +160,7 @@ describe("Cost in words", () => {
     },
   );
 
-  test("Settings and the research plan say their estimates through the same words", () => {
-    expect(
-      translate("en", "tagging.cost.estimate", {
-        cost: estimateText({ amount: 0.004, currency: "USD" }, null, t("en"), "en") ?? "",
-      }),
-    ).toBe("Under $0.01 per 100 Documents");
+  test("the research plan says its estimate through the shared words", () => {
     expect(
       translate("en", "research.plan.estimate", {
         cost: estimateText({ amount: 0.004, currency: "USD" }, null, t("en"), "en") ?? "",

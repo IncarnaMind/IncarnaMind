@@ -1,7 +1,7 @@
 /**
  * The one counter every cloud chat model request goes through (#83): Answers
- * and their Runs, the calls that don't write the Answer, tagging,
- * classification, suggestions and Edit with AI. `Chat.prepareModel` wraps
+ * and their Runs, the calls that don't write the Answer, suggestions and
+ * Edit with AI. `Chat.prepareModel` wraps
  * each model it hands out, so nothing above it needs to know.
  *
  * - A request billed per token (catalog/billing) with a known price is first

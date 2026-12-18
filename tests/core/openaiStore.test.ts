@@ -7,9 +7,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { AnswerEngineEvent, AnswerRequest, AnswerTools } from "../../src/core/answers/engine";
 import { createAiSdkAnswerEngine } from "../../src/core/answers/engine";
-import { chatGroupClassifier } from "../../src/core/library/classifier";
 import { createAiSdkChatModel } from "../../src/core/providers/models";
-import { chatClassifier } from "../../src/core/tags/classify";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { type Captured, stubOpenAI } from "../helpers/stubOpenAI";
 
@@ -108,46 +106,6 @@ describe("Requests to OpenAI say not to store", () => {
 
     expect(events.at(-1)).toEqual({ type: "finished" });
     expectNoneStored(requests, 1);
-  });
-
-  test("automatic tagging and Organize", async () => {
-    const requests = stubOpenAI([
-      {
-        text: JSON.stringify({
-          tagged: [
-            {
-              ref: "d1",
-              purpose: "",
-              kind: "none",
-              tagJudgements: [{ id: "t-report", relation: "subject" }],
-              topic: { name: "", description: "" },
-            },
-          ],
-        }),
-      },
-      { text: JSON.stringify({ groupId: "g-reports", tags: ["t-report"] }) },
-    ]);
-    const tags = [{ id: "t-report", name: "Report", description: "A report of findings" }];
-    const excerpt = { name: "QBR", kind: "pdf" as const, pageCount: 2, text: "Quarterly review." };
-    const signal = new AbortController().signal;
-
-    const tagged = await chatClassifier(openai()).decide({ tags, excerpt, signal });
-    const organized = await chatGroupClassifier(openai(), false).organize(
-      [
-        {
-          id: "g-reports",
-          name: "Reports",
-          description: "Reports",
-        },
-      ],
-      tags,
-      excerpt,
-      signal,
-    );
-
-    expect(tagged.decisions.map((tag) => tag.tagId)).toEqual(["t-report"]);
-    expect(organized.groupId).toBe("g-reports");
-    expectNoneStored(requests, 2);
   });
 
   test("the connection test", async () => {

@@ -1,7 +1,7 @@
 /**
- * While Organize is frozen (#4649), a connected AI asked to organize Documents is offered neither
- * sorting Tool and the Skill names neither, so it never tells the User to confirm Suggestions on a
- * screen the app no longer has.
+ * A connected AI asked to organize Documents is offered neither sorting Tool and the Skill names
+ * neither (#4649), so it never tells the User to confirm Suggestions on a screen the app no longer
+ * has.
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -22,20 +22,19 @@ async function listedTools() {
   });
   const agent = await connectLegacyAgent(launch);
   const { tools } = await agent.listTools();
-  return { names: tools.map((tool) => tool.name), library: await core.getLibrary() };
+  return tools.map((tool) => tool.name);
 }
 
-describe("organizing while Organize is frozen (#4649)", () => {
+describe("a connected AI is offered no sorting (#4649)", () => {
   beforeAll(async () => {
     await buildAgentShim();
   }, 60_000);
 
-  // protects=a connected AI asked to organize Documents is offered no sorting Tool while Organize is frozen, and the Library says it is frozen so the window shows no way into Suggestions; fails_when=list_sorting or propose_sorting is listed, or the Library doesn't say so
-  it("offers no sorting Tool while frozen, and the Library says Organize is frozen", async () => {
-    const { names, library } = await listedTools();
+  // protects=a connected AI asked to organize Documents is offered no sorting Tool; fails_when=list_sorting or propose_sorting is listed
+  it("offers no sorting Tool", async () => {
+    const names = await listedTools();
     expect(names).toContain("search");
     for (const tool of SORTING) expect(names).not.toContain(tool);
-    expect(library.organizeFrozen).toBe(true);
   });
 
   // protects=the Skill an agent installs neither names the sorting Tools nor tells it to send the User to Suggestions; fails_when=its text, or the copy shipped in skills/, names list_sorting, propose_sorting, Organize Documents or Suggestions

@@ -3971,7 +3971,6 @@ async function withDocuments(core: Core, call: Call): Promise<string | null> {
         .map((file) => join(library, file))
     : [];
   if (written.length + others.length === 0) return null;
-  await core.saveLibrarySettings({ ...(await core.getLibrary()).settings, automatic: false });
   const added = await addAndProcess(core, [...written, ...others]);
   if (library || written.length === 0) return null;
   const folder = await core.createLibraryGroup({ name: "Call documents", description: "" });
@@ -4013,8 +4012,6 @@ async function run(call: Call, ledger: RequestLedger, observation: Observation |
     }),
   });
   try {
-    if (STRUCTURED)
-      await core.saveLibrarySettings({ ...(await core.getLibrary()).settings, automatic: false });
     const name = call.userName ?? USER_NAME;
     await core.updateSettings({
       user: {

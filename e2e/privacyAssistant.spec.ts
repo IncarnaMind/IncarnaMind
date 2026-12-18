@@ -18,7 +18,7 @@ test.afterEach(async () => {
   await removeDataFolder(dataDir);
 });
 
-test("the Privacy page lists multi-use built-in chat and tagging flows, revokes one use and takes it back", async () => {
+test("the Privacy page lists a service's uses, revokes one use and takes it back", async () => {
   const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await window.evaluate(async () => {
@@ -27,11 +27,6 @@ test("the Privacy page lists multi-use built-in chat and tagging flows, revokes 
       kind: "openai-compatible",
       baseUrl: "https://llm.example.com/v1",
       modelId: "example-model",
-    });
-    await bridge.saveLibrarySettings({
-      ...(await bridge.getLibrary()).settings,
-      automatic: true,
-      turnOn: true,
     });
   });
 
@@ -49,18 +44,18 @@ test("the Privacy page lists multi-use built-in chat and tagging flows, revokes 
     "This note’s text, your text and earlier Questions and Answers, minus excluded text",
   );
   await expect(chat).toContainText("passages from your Documents");
-  await expect(service.locator('[data-flow-id="tagging"]')).toContainText("Automatic Tags");
+  await expect(service.locator('[data-flow-id="checks"]')).toContainText("Checks");
 
   const undoLine = privacy.getByTestId("consent-settings").getByTestId("undo-line-here");
-  const tagging = service.locator('[data-testid="data-flow"][data-flow-id="tagging"]');
-  await tagging.getByTestId("data-flow-revoke").click();
+  const checks = service.locator('[data-testid="data-flow"][data-flow-id="checks"]');
+  await checks.getByTestId("data-flow-revoke").click();
   await expect(service).toHaveAttribute("data-consent", "partly");
   await expect(chat).toHaveAttribute("data-consent", "accepted");
-  await expect(tagging).toHaveAttribute("data-consent", "not-asked");
-  await expect(tagging.getByTestId("data-flow-allow")).toBeFocused();
-  await expect(undoLine).toContainText("Stopped allowing Automatic Tags for llm.example.com");
+  await expect(checks).toHaveAttribute("data-consent", "not-asked");
+  await expect(checks.getByTestId("data-flow-allow")).toBeFocused();
+  await expect(undoLine).toContainText("Stopped allowing Checks for llm.example.com");
   await undoLine.getByTestId("undo-action").click();
-  await expect(tagging).toHaveAttribute("data-consent", "accepted");
+  await expect(checks).toHaveAttribute("data-consent", "accepted");
   await expect(service).toHaveAttribute("data-consent", "accepted");
 
   await setLanguage(window, "zh-CN");

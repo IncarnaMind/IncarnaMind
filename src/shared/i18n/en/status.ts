@@ -31,5 +31,4 @@ export const messages = {
   "status.scansWaiting.one": "Reading 1 scan, {waiting} waiting",
   "status.scansWaiting.other": "Reading {count} scans, {waiting} waiting",
   "status.searchError": "Search can’t use {provider}",
-  "status.taggingWaiting": "Tags need an AI model",
 } as const satisfies Record<string, string>;

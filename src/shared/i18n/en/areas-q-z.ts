@@ -34,7 +34,6 @@ import { messages as suggestionMessages } from "./suggestion";
 import { messages as suggestionsMessages } from "./suggestions";
 import { messages as tabsMessages } from "./tabs";
 import { messages as tagMessages } from "./tag";
-import { messages as taggingMessages } from "./tagging";
 import { messages as tagsMessages } from "./tags";
 import { messages as taskMessages } from "./task";
 import { messages as tasksMessages } from "./tasks";
@@ -97,7 +96,6 @@ export const messages = {
   ...suggestionsMessages,
   ...tabsMessages,
   ...tagMessages,
-  ...taggingMessages,
   ...tagsMessages,
   ...taskMessages,
   ...tasksMessages,
