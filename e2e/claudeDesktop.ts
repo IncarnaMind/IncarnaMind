@@ -46,9 +46,9 @@ export async function checkClaudeDesktopInstall(
   await pointAndClick(window, window.getByTestId("connect-agent-allow"));
   const again = settings.getByTestId("agent-install-again");
   await expect(again).toBeVisible();
-  const opened = await pathsOpened(app);
-  expect(opened).toEqual([expect.stringMatching(/IncarnaMind\.mcpb$/)]);
-  const path = opened[0] ?? "";
+  await expect.poll(() => pathsOpened(app)).toEqual([expect.stringMatching(/IncarnaMind\.mcpb$/)]);
+  const [path] = await pathsOpened(app);
+  if (!path) throw new Error("Claude's install file was not opened.");
   const archive = openPackage(await readFile(path));
   const manifest: { server: { mcp_config: AgentLaunch } } = JSON.parse(
     new TextDecoder().decode(await archive.read("manifest.json")),
