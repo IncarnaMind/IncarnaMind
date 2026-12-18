@@ -856,12 +856,7 @@ const TIDES = buildPdf([
   { lines: ["Spring and neap tides", "Spring tides happen at new moon and at full moon."] },
 ]);
 
-/** Kinds frozen with no row that shows them now, each with why. */
-const FROZEN = {
-  tag: "Tags are frozen, and no row in All shows one (#4169)",
-} as const;
-
-type Staged = Exclude<ObjectKind, keyof typeof NO_MENU_YET | keyof typeof FROZEN>;
+type Staged = Exclude<ObjectKind, keyof typeof NO_MENU_YET>;
 
 const STAGES: Record<Staged, Stage> = {
   mind: {
@@ -1217,7 +1212,7 @@ const STAGES: Record<Staged, Stage> = {
 test.describe.configure({ mode: "parallel" });
 
 for (const kind of OBJECT_KINDS) {
-  if (kind in NO_MENU_YET || kind in FROZEN) continue;
+  if (kind in NO_MENU_YET) continue;
   const stage = STAGES[kind as Staged];
   test(`${kind}: one menu, rename in place, every command and Undo`, async () => {
     test.setTimeout(240_000);

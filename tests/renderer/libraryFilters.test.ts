@@ -2,7 +2,6 @@ import { describe, expect, test } from "vitest";
 import type { Document } from "../../src/core/api";
 import {
   documentFacets,
-  documentsByTag,
   documentYear,
   type FilterSelection,
   filterLibrary,
@@ -10,10 +9,8 @@ import {
   isFiltering,
   type LibraryFacet,
   libraryStatus,
-  matchesTags,
   NO_DATE,
   statusFacet,
-  tagFacet,
   toggleFilterValue,
   yearFacet,
 } from "../../src/renderer/src/libraryFilters";
@@ -157,26 +154,26 @@ describe("filtering the Library", () => {
   });
 
   test("another kind of filter, e.g. one with several values per Document, fits in", () => {
-    type Tagged = Shape & { tags: string[] };
-    const tagFacet: LibraryFacet<Tagged> = {
-      id: "tag",
-      title: "tags.title",
-      values: (item) => item.tags,
+    type Marked = Shape & { marks: string[] };
+    const markFacet: LibraryFacet<Marked> = {
+      id: "mark",
+      title: "scope.picker.folders",
+      values: (item) => item.marks,
       label: (value) => value,
       compare: (a, b) => a.localeCompare(b),
     };
-    const tagged: Tagged[] = [
-      { ...doc(), tags: ["Report", "Finance"] },
-      { ...doc({ kind: "docx" }), tags: ["Report"] },
-      { ...doc(), tags: [] },
+    const marked: Marked[] = [
+      { ...doc(), marks: ["Report", "Finance"] },
+      { ...doc({ kind: "docx" }), marks: ["Report"] },
+      { ...doc(), marks: [] },
     ];
-    const facets = [...(documentFacets as readonly LibraryFacet<Tagged>[]), tagFacet];
-    expect(options(tagged, tagFacet, {}, facets)).toEqual([
+    const facets = [...(documentFacets as readonly LibraryFacet<Marked>[]), markFacet];
+    expect(options(marked, markFacet, {}, facets)).toEqual([
       ["Finance", 1, false],
       ["Report", 2, false],
     ]);
-    const { shown } = filterLibrary(tagged, facets, { tag: ["Report"], format: ["pdf"] });
-    expect(shown).toEqual([tagged[0]]);
+    const { shown } = filterLibrary(marked, facets, { mark: ["Report"], format: ["pdf"] });
+    expect(shown).toEqual([marked[0]]);
   });
 });
 
@@ -266,79 +263,5 @@ describe("a large Library", () => {
     // Linear work reads the same per Document at any size; quadratic work
     // would read four times as much at four times the size.
     expect(perDocument(4_000)).toBeLessThanOrEqual(perDocument(1_000) * 1.25);
-  });
-});
-
-describe("the Tags filter", () => {
-  const tags = [
-    { id: "t-report", name: "Report" },
-    { id: "t-invoice", name: "invoice" },
-  ];
-  const link = (tagId: string) => ({
-    tagId,
-    source: "automatic" as const,
-    confidence: null,
-    needsReview: false,
-  });
-  type Tagged = Shape & Pick<Document, "tags">;
-  const tagged: Tagged[] = [
-    { ...doc(), tags: [link("t-report"), link("t-invoice")] },
-    { ...doc({ kind: "docx" }), tags: [link("t-report")] },
-    { ...doc(), tags: [] },
-  ];
-  const facet = tagFacet(tags);
-  const facets = [...(documentFacets as readonly LibraryFacet<Tagged>[]), facet];
-
-  test("offers each Tag by name, with counts", () => {
-    expect(options(tagged, facet, {}, facets)).toEqual([
-      ["t-invoice", 1, false],
-      ["t-report", 2, false],
-    ]);
-    expect(facet.label("t-invoice", en)).toBe("invoice");
-    expect(facet.label("t-report", zh)).toBe("Report");
-  });
-
-  test("keeps Documents with any Tag chosen, combined with the other filters", () => {
-    expect(filterLibrary(tagged, facets, { tag: ["t-invoice", "t-report"] }).shown).toEqual([
-      tagged[0],
-      tagged[1],
-    ]);
-    expect(filterLibrary(tagged, facets, { tag: ["t-invoice"] }).shown).toEqual([tagged[0]]);
-    expect(filterLibrary(tagged, facets, { tag: ["t-report"], format: ["docx"] }).shown).toEqual([
-      tagged[1],
-    ]);
-    expect(matchesTags({ tags: [] }, [])).toBe(true);
-    expect(matchesTags({ tags: [] }, ["t-report"])).toBe(false);
-  });
-
-  test("lists each Tag's Documents in one pass, in their order", () => {
-    const byTag = documentsByTag(tagged);
-    expect([...byTag.keys()].sort()).toEqual(["t-invoice", "t-report"]);
-    expect(byTag.get("t-report")).toEqual([tagged[0], tagged[1]]);
-    expect(byTag.get("t-invoice")).toEqual([tagged[0]]);
-    // A Tag no Document has isn't there; the sidebar shows it with 0.
-    expect(byTag.has("t-unused")).toBe(false);
-  });
-
-  test("lists 2,000 Documents' Tags in one pass", () => {
-    const many = Array.from({ length: 2_000 }, (_, index) => ({
-      tags: [link(`t-${index % 7}`), link(`t-${(index + 3) % 7}`)],
-    }));
-    const byTag = documentsByTag(many);
-    expect(byTag.get("t-0")).toHaveLength(572);
-  });
-
-  test("reads each Document's Tags as often in a big Library as in a small one", () => {
-    const perDocument = (size: number) =>
-      readsPerDocument(size, (n) => {
-        const many = counted(
-          Array.from({ length: n }, (_, index) => ({
-            tags: [link(`t-${index % 7}`), link(`t-${(index + 3) % 7}`)],
-          })),
-        );
-        documentsByTag(many.items);
-        return many;
-      });
-    expect(perDocument(2_000)).toBeLessThanOrEqual(perDocument(500) * 1.25);
   });
 });

@@ -23,15 +23,14 @@ const doc = (id: string): ObjectRef => ({ kind: "document", id });
 const at = { x: 0, y: 0 };
 const library = (assignments: { documentId: string; groupId: string }[]) =>
   ({ groups: [{ id: "f", name: "Finance" }], assignments }) as never;
-const tagged = (id: string, tagId: string | null) =>
-  ({ id, tags: tagId ? [{ tagId, source: "user", needsReview: false }] : [] }) as never;
+const document = (id: string) => ({ id, tags: [] }) as never;
 
-describe("the Folder and Tag targets", () => {
+describe("the Folder targets", () => {
   test("answer from the Library as it is now, for the same drag, after it changes mid-drag", () => {
     const dragged: Dragged = { kind: "objects", refs: [doc("a"), doc("b")] };
     store.setState({
       minds: [],
-      documents: [tagged("a", null), tagged("b", null)],
+      documents: [document("a"), document("b")],
       library: library([]),
     });
     expect(targets.folderTarget("f").accepts(dragged, at)).not.toBeNull();
@@ -45,19 +44,6 @@ describe("the Folder and Tag targets", () => {
     });
     expect(targets.folderTarget("f").accepts(dragged, at)).toBeNull();
     expect(targets.folderTarget(null).accepts(dragged, at)).not.toBeNull();
-  });
-
-  test("a Tag takes Documents that don't have it yet, and nothing once they all do", () => {
-    const dragged: Dragged = { kind: "objects", refs: [doc("a"), doc("b")] };
-    store.setState({ documents: [tagged("a", "t"), tagged("b", null)] });
-    expect(targets.tagTarget("t").accepts(dragged, at)).not.toBeNull();
-    store.setState({ documents: [tagged("a", "t"), tagged("b", "t")] });
-    expect(targets.tagTarget("t").accepts(dragged, at)).toBeNull();
-    expect(
-      targets
-        .tagTarget("t")
-        .accepts({ kind: "objects", refs: [doc("a"), { kind: "mind", id: "m" }] }, at),
-    ).toBeNull();
   });
 });
 

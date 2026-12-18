@@ -16,7 +16,6 @@ import {
   createDataFolder,
   dismissChatSetup,
   launchApp,
-  makeTagOnDocument,
   openProviderRow,
   removeDataFolder,
   saveProvider,
@@ -118,7 +117,6 @@ test("before a model is chosen, no line asks for a model for a new Document, and
   await addDocuments(window, [await invoice("Invoice 43")]);
 
   await expectDocumentAdded(window, "Invoice 43");
-  await makeTagOnDocument(window, "Invoice 43");
   // With no model and no AI, the sidebar has no Tags line (#3767).
   await expect(window.getByTestId("tagging-waiting")).toHaveCount(0);
   await expect(window.getByTestId("consent-dialog")).toBeHidden();

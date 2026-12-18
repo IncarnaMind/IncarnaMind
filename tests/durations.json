@@ -1204,7 +1204,6 @@
   "tests/renderer/tabStripFit.test.ts": 0.6,
   "tests/renderer/tables.test.ts": 0.1,
   "tests/renderer/tagDots.test.ts": 0,
-  "tests/renderer/tagEditing.test.ts": 0,
   "tests/renderer/taskActions.test.ts": 0.1,
   "tests/renderer/taskFocus.test.ts": 0.1,
   "tests/renderer/taskGroups.test.ts": 0,

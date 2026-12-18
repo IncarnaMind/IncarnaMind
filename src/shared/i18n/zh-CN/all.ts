@@ -22,7 +22,6 @@ export const messages = {
   "all.filterSort.folder": "文件夹",
   "all.filterSort.format": "格式",
   "all.filterSort.sort": "排序方式",
-  "all.filterSort.tag": "标签",
   "all.kind.deck": "演示文稿",
   "all.kind.meeting": "会议",
   "all.kind.note": "笔记",

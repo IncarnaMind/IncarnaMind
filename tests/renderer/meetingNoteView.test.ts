@@ -184,7 +184,6 @@ vi.mock("../../src/renderer/src/components/ObjectMenu", () => ({
 vi.mock("../../src/renderer/src/components/DocumentLabels", () => ({
   YourNoteLabel: () => null,
 }));
-vi.mock("../../src/renderer/src/components/TagChips", () => ({ DocumentTagChips: () => null }));
 vi.mock("../../src/renderer/src/useRename", () => ({
   useRename: () => ({ renaming: false, nameProps: {} }),
 }));

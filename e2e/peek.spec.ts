@@ -489,7 +489,7 @@ test("in All, ↓ passes over a Note between two Documents", async () => {
   }
 });
 
-test("the Folder and the Tags of a peeked Document change in the peek, by keyboard, and Undo puts the Folder back", async () => {
+test("the Folder of a peeked Document changes in the peek, by keyboard, and Undo puts it back", async () => {
   const [path] = await writeTexts(["Tides"]);
   const { app, window } = await start();
   try {
@@ -517,21 +517,8 @@ test("the Folder and the Tags of a peeked Document change in the peek, by keyboa
     await window.keyboard.press("ControlOrMeta+z");
     await expect(folder).toHaveText("Not in a Folder");
 
-    // + Add tags names a Tag in the picker, and it shows among the peek's Tags.
-    const tags = peek.getByTestId("peek-tags");
-    await tags.getByTestId("document-tags-menu").click();
-    await expect(peek.getByTestId("tag-picker-input")).toBeFocused();
-    // The same picker as everywhere: 360px wide.
-    await expect
-      .poll(async () => (await peek.getByTestId("document-tags-popover").boundingBox())?.width)
-      .toBe(360);
-    await window.keyboard.type("Seawater");
-    await window.keyboard.press("Enter");
-    await window.keyboard.press("Escape");
-    await expect(peek).toBeVisible();
-    await expect(tags.getByTestId("tag-chip")).toHaveText("Seawater");
-
     // Esc with the focus in the peek puts it away and gives the row the focus back.
+    await folder.getByRole("button").focus();
     await window.keyboard.press("Escape");
     await expect(peek).toHaveCount(0);
     await expect(main).toBeFocused();

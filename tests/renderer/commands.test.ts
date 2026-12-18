@@ -88,7 +88,6 @@ describe("New Folder with these", () => {
     expect(offered(command(), selecting(["document", "a"]))).toBe(true);
     expect(offered(command(), selecting(["mind", "m"], ["document", "a"]))).toBe(true);
     expect(offered(command(), selecting(["folder", "f"]))).toBe(false);
-    expect(offered(command(), selecting(["document", "a"], ["tag", "t"]))).toBe(false);
   });
 
   test("says how many it takes, in English and in Chinese", () => {

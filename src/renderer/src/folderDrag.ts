@@ -8,10 +8,9 @@ import { useAppStore } from "./store";
 import { linksIn, useWebPages } from "./webPages";
 
 /**
- * The drop targets that file Minds and Documents: a Folder, Not in a Folder
- * (null) and a Tag, in the sidebar and on the Library page. A Folder lights
- * only while the drop would move something there, as Move to… does; a Tag
- * only while every Document dragged is one and one of them would get it. A
+ * The drop targets that file Minds and Documents: a Folder and Not in a Folder
+ * (null), in the sidebar and on the Library page. A Folder lights only while
+ * the drop would move something there, as Move to… does. A
  * link dragged from a browser onto a Folder is saved there as a web page
  * (#261), and files dragged from Finder onto one are added into it (#212).
  *
@@ -35,7 +34,6 @@ interface Index {
   folderOfDocument: Map<string, string | null>;
   documentById: Map<string, Document>;
   moves: Map<string | null, boolean>;
-  tagged: Map<string, string[]>;
 }
 
 let index: Index | null = null;
@@ -56,10 +54,9 @@ function indexFor(refs: readonly ObjectRef[]): Index {
       ),
       documentById: new Map(documents.map((document) => [document.id, document])),
       moves: new Map(),
-      tagged: new Map(),
     };
   } else if (index.refs !== refs) {
-    index = { ...index, refs, moves: new Map(), tagged: new Map() };
+    index = { ...index, refs, moves: new Map() };
   }
   return index;
 }
@@ -262,44 +259,3 @@ export const moveIntoFolder = (items: MoveItems, folderId: string | null): Promi
     ...(items.mindIds ?? []).map((id) => ({ kind: "mind" as const, id })),
     ...(items.documentIds ?? []).map((id) => ({ kind: "document" as const, id })),
   ]);
-
-function taggable(refs: readonly ObjectRef[], tagId: string): string[] {
-  const known = indexFor(refs);
-  const answer = known.tagged.get(tagId);
-  if (answer) return answer;
-  const ids = refs.some((ref) => ref.kind !== "document")
-    ? []
-    : refs.flatMap((ref) => {
-        const link = known.documentById.get(ref.id)?.tags.find((each) => each.tagId === tagId);
-        // An automatic Tag becomes the User's own.
-        return link?.source !== "user" ? [ref.id] : [];
-      });
-  known.tagged.set(tagId, ids);
-  return ids;
-}
-
-export function tagTarget(tagId: string): DropTarget {
-  const tagName = () => useAppStore.getState().tags.find((tag) => tag.id === tagId)?.name ?? "";
-  return {
-    accepts(dragged) {
-      if (dragged.kind !== "objects") return null;
-      const count = taggable(dragged.refs, tagId).length;
-      if (count === 0) return null;
-      return {
-        kind: "add",
-        said: (t) =>
-          count === 1
-            ? t("drop.addTag", { tag: tagName() })
-            : t("drop.addTag.documents", { tag: tagName(), count }),
-      };
-    },
-    drop(dropped) {
-      if (dropped.kind !== "objects") return null;
-      const ids = taggable(dropped.refs, tagId);
-      if (ids.length === 0) return null;
-      const tagged = useAppStore.getState().addTagToDocuments(ids, tagId);
-      doneWithSelection(dropped);
-      return tagged;
-    },
-  };
-}

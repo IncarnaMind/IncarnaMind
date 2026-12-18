@@ -2,11 +2,11 @@
  * The Library's filters (#59): by year, by file format and by status, each
  * with how many Documents each option holds. Options of one filter are
  * either-or; different filters must all match. A filter is one entry in a
- * list (`LibraryFacet`), so another one (Tags, say, with several values per
- * Document) is one more entry. Pure: no store, no bridge, so the tests import it.
+ * list (`LibraryFacet`), so another one is one more entry. Pure: no store, no bridge, so the
+ * tests import it.
  */
 
-import type { Document, DocumentKind, Tag } from "../../core/api";
+import type { Document, DocumentKind } from "../../core/api";
 import { fileYear } from "../../shared/fileProperties";
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 
@@ -19,16 +19,13 @@ export interface LibraryFacet<T> {
   /** Its name, on its button and as its menu's title. */
   title: MessageKey;
   /**
-   * The options an item falls under: one each for year, format and status;
-   * a filter such as Tags may give several, or none.
+   * The options an item falls under: one each for year, format and status.
    */
   values(item: T): readonly string[];
   /** An option in words. */
   label(value: string, t: Translate): string;
   /** The order its options are listed in. */
   compare(a: string, b: string): number;
-  /** An option's colour, shown as a dot before it (the Tags filter's); none by default. */
-  colour?(value: string): string | null;
 }
 
 /** The options chosen, by filter. A filter with none chosen is left out: it keeps everything. */
@@ -256,56 +253,3 @@ export const documentFacets: readonly LibraryFacet<LibraryDocument>[] = [
   formatFacet,
   statusFacet,
 ];
-
-// Tags -------------------------------------------------------------------------
-
-type TaggedDocument = Pick<Document, "tags">;
-
-/** The Tags filter's options for a Document: its Tags. */
-export function tagValues({ tags }: TaggedDocument): string[] {
-  return tags.map((link) => link.tagId);
-}
-
-/**
- * Each Tags filter option's Documents, in their order, by Tag id. An option
- * no Document falls under isn't in it. One pass over the Documents (the
- * sidebar's Tags view).
- */
-export function documentsByTag<T extends TaggedDocument>(items: readonly T[]): Map<string, T[]> {
-  const byTag = new Map<string, T[]>();
-  for (const item of items) {
-    for (const value of new Set(tagValues(item))) {
-      const list = byTag.get(value);
-      if (list) list.push(item);
-      else byTag.set(value, [item]);
-    }
-  }
-  return byTag;
-}
-
-/**
- * Whether a Document passes a Tag filter: any chosen option (either-or, like
- * every filter's options). Nothing chosen keeps everything.
- */
-export const matchesTags = (item: TaggedDocument, chosen: readonly string[]): boolean =>
-  chosen.length === 0 || tagValues(item).some((value) => chosen.includes(value));
-
-/**
- * By Tag, named as the User named it, in name order. A Document with several
- * Tags falls under each.
- */
-export function tagFacet(
-  tags: readonly (Pick<Tag, "id" | "name"> & Partial<Pick<Tag, "colour">>)[],
-): LibraryFacet<TaggedDocument> {
-  const names = new Map(tags.map((tag) => [tag.id, tag.name]));
-  const colours = new Map(tags.map((tag) => [tag.id, tag.colour ?? null]));
-  return {
-    id: "tag",
-    title: "tags.title",
-    values: tagValues,
-    label: (value) => names.get(value) ?? value,
-    compare: (a, b) =>
-      (names.get(a) ?? a).localeCompare(names.get(b) ?? b, undefined, { sensitivity: "base" }),
-    colour: (value) => colours.get(value) ?? null,
-  };
-}

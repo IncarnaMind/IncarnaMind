@@ -28,7 +28,7 @@ export const SURFACES = [
 export type Surface = (typeof SURFACES)[number];
 
 /** The menus' order of commands (docs/agents/interaction.md, rule 5). */
-export const COMMAND_GROUPS = ["open", "main", "move", "tags", "edit", "file", "danger"] as const;
+export const COMMAND_GROUPS = ["open", "main", "move", "edit", "file", "danger"] as const;
 export type CommandGroup = (typeof COMMAND_GROUPS)[number];
 
 export interface Shortcut {

@@ -68,7 +68,6 @@ import {
   linkedFolderCommands,
   mindCommands,
   mixedSelectionCommands,
-  tagCommands,
 } from "./objects";
 import { pageCommands } from "./page";
 import { pageBreakCommands } from "./pageBreaks";
@@ -180,7 +179,6 @@ const appCommands: readonly Command[] = [
   ...folderCommands,
   ...mixedSelectionCommands,
   ...newFolderCommands,
-  ...tagCommands,
   ...linkedFolderCommands,
   ...deletedCommands,
   ...libraryCommands,

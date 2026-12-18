@@ -11,7 +11,7 @@ export const messages = {
   "copilot.notice.experimental": "实验性：GitHub 可能会阻止这种登录。",
   "copilot.notice.sends": "你提问、修改或核对的内容，连同所需的笔记和文档内容，会发送给 GitHub。",
   "copilot.notice.sends.details":
-    "你的问题、当前笔记、文档中的相关段落，以及用于打标签的文档文字，会通过你的账号发送给 GitHub。",
+    "你的问题、当前笔记和文档中的相关段落，会通过你的账号发送给 GitHub。",
   "copilot.notice.title": "使用你的 Copilot 订阅",
   "copilot.notice.usage": "回答会计入你的 Copilot 订阅用量限额。",
   "copilot.plan.business": "Copilot Business",
