@@ -35,11 +35,6 @@ export const messages = {
   "tags.dialog.new": "新建标签",
   "tags.dialog.noMatch": "没有匹配的标签。",
   "tags.dialog.preset": "预设",
-  "tags.dialog.retag": "重新为所有文档打标签",
-  "tags.dialog.retag.hint": "重新为每个文档建议标签；由你逐个确认，你设置的标签保持不变。",
-  "tags.dialog.retag.none":
-    "没有可重新打标签的文档：打标签已关闭，或所有文档所在的位置都已停止打标签",
-  "tags.dialog.retag.started": "已开始重新打标签。",
   "tags.dialog.save": "保存",
   "tags.dialog.search": "搜索标签",
   "tags.dialog.show": "显示带“{name}”标签的文档",
@@ -67,7 +62,6 @@ export const messages = {
   "tags.marks": "标签：{names}",
   "tags.menu.manage": "管理标签…",
   "tags.menu.open": "{name} 的标签",
-  "tags.menu.retag": "重新自动打标签",
   "tags.picker.all": "全部 {total} 个文档都有",
   "tags.picker.back": "返回",
   "tags.picker.create": "新建“{name}”",
@@ -82,13 +76,6 @@ export const messages = {
   "tags.picker.placeholder": "添加标签…",
   "tags.picker.remove": "移除“{tag}”",
   "tags.picker.some": "{total} 个文档中的 {count} 个",
-  "tags.state.addTag": "添加标签",
-  "tags.state.failed": "打标签失败。重新打标签即可再试一次。",
-  "tags.state.noFit": "没有合适的标签",
-  "tags.state.noTags": "还没有标签",
-  "tags.state.pending": "等待打标签",
-  "tags.state.tagging": "正在打标签…",
-  "tags.state.waiting": "建议的标签待确认",
 
   "tags.title": "标签",
 } satisfies Record<keyof typeof english, string>;

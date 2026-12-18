@@ -1,20 +1,4 @@
-import type { Document } from "../../core/api";
-import { displayName } from "../../shared/documentNames";
-import type { MessageKey, MessageParams } from "../../shared/i18n";
-import { FORMAT_LABELS } from "./libraryFilters";
 import type { SortFields } from "./sort";
-
-type Translate = (key: MessageKey, params?: MessageParams) => string;
-
-/** What a Document is sorted by: the name shown, the kind as written, and the file's own modified time. */
-export const documentFields =
-  (t: Translate) =>
-  (document: Document): SortFields => ({
-    name: displayName(document),
-    kind: t(FORMAT_LABELS[document.kind]),
-    added: document.createdAt,
-    modified: document.modifiedAt,
-  });
 
 /** A Folder, in-app or on disk, or a Linked folder's own. */
 export const folderFields = (folder: {

@@ -88,7 +88,6 @@ import { settingsPageCommands } from "./settings";
 import { styleCommands } from "./style";
 import { tableCommands } from "./tables";
 import { tabCommands } from "./tabs";
-import { taggingCommands } from "./tagging";
 import { mindLiveShown, onlyOne } from "./targets";
 import { taskCommands } from "./tasks";
 import { viewerSelectionCommands } from "./viewerSelection";
@@ -180,7 +179,6 @@ const appCommands: readonly Command[] = [
   ...peekCommands,
   ...folderCommands,
   ...mixedSelectionCommands,
-  ...taggingCommands,
   ...newFolderCommands,
   ...tagCommands,
   ...linkedFolderCommands,

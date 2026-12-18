@@ -15,10 +15,8 @@ import type { Language } from "../../core/language";
 import { formatShortDate } from "../../shared/dates";
 import { displayName, fileNameOf } from "../../shared/documentNames";
 import type { MessageKey, MessageParams } from "../../shared/i18n";
-import { modelName } from "../../shared/modelName";
 import { type LibraryFacet, type LibraryStatus, libraryStatus } from "./libraryFilters";
 import { joinRanges, matchName } from "./matcher";
-import { organizeStateOf } from "./organizeOutcome";
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
@@ -351,41 +349,6 @@ export function problemText(problem: LibraryProblem, t: Translate): string {
 /** When a Document was added, as its row says it: "9 Oct" this year, "9 Oct 2025" before. */
 export const addedLabel = (iso: string, now: Date, language: Language): string =>
   formatShortDate(iso, language, { now });
-
-/** Where Organize is with a Document, in a word, for Get info. */
-export function organizeState(
-  document: Pick<Document, "tagging"> | undefined,
-  assignment: DocumentGroupAssignment | undefined,
-): MessageKey {
-  const state = organizeStateOf(document, assignment);
-  if (state.run === "working") return "library.working";
-  if (state.manual) return "library.manual";
-  if (state.run === "waiting" || state.run === "failed") return "library.needsAttention";
-  if (state.run === "done" || state.run === "stopped") return "library.saved";
-  return "library.notClassified";
-}
-
-/** Which model Organize used and what it read: "tev1:4b · Text", with why it took a smaller one. */
-export function organizeModel(
-  model: NonNullable<DocumentGroupAssignment["model"]>,
-  t: Translate,
-): string {
-  const route =
-    model.reason === "slow"
-      ? "library.route.slow"
-      : model.reason === "memory"
-        ? "library.route.memory"
-        : model.reason === "unavailable"
-          ? "library.route.unavailable"
-          : null;
-  return [
-    modelName(model.id),
-    t(model.images ? "library.usedPages" : "library.usedText"),
-    route && t(route),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
 
 /** The Source location option for the Documents added on their own (CONTEXT.md: Other Documents). */
 export const OTHER_DOCUMENTS = "other";

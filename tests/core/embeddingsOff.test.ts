@@ -17,7 +17,6 @@ import {
 } from "../../src/core";
 import { fuseRankingScores } from "../../src/core/documents/search";
 import { openDatabase } from "../../src/core/storage";
-import { organizeState } from "../../src/renderer/src/libraryPage";
 import {
   createTempDataFolder,
   enableBackgroundTaggingForTests,
@@ -281,12 +280,9 @@ describe("Turning embeddings on leaves every Document's Organize state as it was
       );
     });
 
-  /** Where Get info says Organize is with the Document: no assignment reads Not organized yet. */
-  const organizeStateOf = async (core: Core, id: string) =>
-    organizeState(
-      (await core.listDocuments()).find((each) => each.id === id),
-      (await core.getLibrary()).assignments.find((each) => each.documentId === id),
-    );
+  /** What Organize holds for the Document: nothing while it was never filed. */
+  const assignmentOf = async (core: Core, id: string) =>
+    (await core.getLibrary()).assignments.find((each) => each.documentId === id);
 
   test("a Document added before the first Folder stays Not organized yet", async () => {
     const embedder = createControlledEmbedder();
@@ -297,13 +293,13 @@ describe("Turning embeddings on leaves every Document's Organize state as it was
     const id = plants?.id as string;
     // The first Folder comes after it: Organize never had it to file.
     await core.createLibraryGroup({ name: "Research", description: "Scientific papers." });
-    expect(await organizeStateOf(core, id)).toBe("library.notClassified");
+    expect(await assignmentOf(core, id)).toBeUndefined();
 
     await turnOnEmbeddings(core);
     await embeddedAgain(core, embedder);
 
     expect((await core.getLibrary()).assignments).toEqual([]);
-    expect(await organizeStateOf(core, id)).toBe("library.notClassified");
+    expect(await assignmentOf(core, id)).toBeUndefined();
   });
 
   test("a Document restored from Recently deleted stays Not organized yet", async () => {
@@ -317,13 +313,13 @@ describe("Turning embeddings on leaves every Document's Organize state as it was
     await core.createLibraryGroup({ name: "Research", description: "Scientific papers." });
     await core.restore([{ kind: "document", id }]);
     await waitForDocuments(core, (documents) => expect(documents[0]?.id).toBe(id));
-    expect(await organizeStateOf(core, id)).toBe("library.notClassified");
+    expect(await assignmentOf(core, id)).toBeUndefined();
 
     await turnOnEmbeddings(core);
     await embeddedAgain(core, embedder);
 
     expect((await core.getLibrary()).assignments).toEqual([]);
-    expect(await organizeStateOf(core, id)).toBe("library.notClassified");
+    expect(await assignmentOf(core, id)).toBeUndefined();
   });
 
   test("a Document that had an assignment keeps it", async () => {
@@ -387,7 +383,7 @@ describe("Turning embeddings on leaves every Document's Organize state as it was
       classifier: { kind: "chat", choice: { providerId: provider.id, modelId: "classifier" } },
       automatic: true,
     });
-    expect(await organizeStateOf(core, id)).toBe("library.notClassified");
+    expect(await assignmentOf(core, id)).toBeUndefined();
 
     // Making its vectors again fails, and its restart too: still nothing Organize files.
     embedder.failEmbeds = 2;
@@ -395,7 +391,7 @@ describe("Turning embeddings on leaves every Document's Organize state as it was
     await vi.waitFor(async () =>
       expect((await core.listDocuments()).find((each) => each.id === id)?.status).toBe("failed"),
     );
-    expect(await organizeStateOf(core, id)).toBe("library.notClassified");
+    expect(await assignmentOf(core, id)).toBeUndefined();
 
     // Retried from the failed status, it is embedded and proposed for the Folder, as main does.
     await core.retryDocument(id);

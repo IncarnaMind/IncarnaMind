@@ -1,21 +1,10 @@
-import {
-  type ReactNode,
-  type ToggleEvent,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, type ToggleEvent, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 import type { DocumentStatus, EmbeddingModelError } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
-import { listOf } from "../../../shared/i18n/join";
-import { organizeHeld, organizes } from "../../../shared/libraryModels";
 import { mindName } from "../../../shared/naming";
 import { agentNoteWords, dismissAgentNote, openAgentNote, useAgentNotes } from "../agentNotes";
-import { allowAndSort, keepSortingOff } from "../allowSorting";
 import { Popover } from "../editor/Popover";
 import { alreadyAddedLine, savedOutsideLine, skippedNamesLine } from "../fileNoticeLines";
 import { useLanguage, useT } from "../i18n";
@@ -26,17 +15,11 @@ import { useMeetingsLeftApart } from "../meetingsLeftApart";
 import { isListedDocument } from "../meetingTranscript";
 import { downloadProgress } from "../modelDownload";
 import { enterFrom, exitToward } from "../motion";
-import { organizeStateOf } from "../organizeOutcome";
 import { useComposerShownNoteIds } from "../ownAiInNote";
-import { useOwnDocuments } from "../ownDocuments";
 import { rerankingModelStatus } from "../rerankStatus";
 import { openSandboxHelp, useRunsWithoutSandbox } from "../sandbox";
 import { useSettled } from "../settling";
-import { allExamples, isOwnDocument, useAppStore } from "../store";
-import { useTaggingAlert } from "../taggingAlert";
-import { pageImagesSent } from "../taggingDestination";
-import { planLimitLine, taggingProblemService } from "../taggingProblem";
-import { taggingSends } from "../taggingSends";
+import { useAppStore } from "../store";
 import { textRecognitionStatus, useTextRecognition } from "../textRecognition";
 import {
   canTryAgain,
@@ -52,7 +35,6 @@ import { useMeetingsLeftApartDetails } from "./MeetingsLeftApart";
 import { embeddingProviderLabel, testErrorKey } from "./providers/shared";
 import { useSkippedFilesDetails } from "./SkippedFilesLine";
 import { rowActionButtonClass } from "./sidebarRows";
-import { useTaggingService } from "./useTaggingService";
 import { useTip } from "./useTip";
 
 const statusActionClass =
@@ -109,20 +91,14 @@ interface Status {
   sends?: string;
   /** A failed model download's Details (./DownloadSources): their toggle in the line, their panel under it. */
   details?: { toggle: ReactNode; panel: ReactNode };
-  /** It asks the User's consent, which is never hidden (ADR-0022). */
-  asks?: true;
-  /** The User's own Documents wait for them to act, so the quiet first open shows it too. */
-  needsYou?: true;
-  /** Tagging needs the User: a hidden sidebar's toggle shows a dot for it. Progress never does. */
-  alerts?: true;
 }
 
 /**
  * The sidebar footer's status row, above Settings: what the app is doing
- * with the Documents (processing, tagging, fetching web pages, the search
- * model's download or a rebuild) or what needs the User (tagging waits for a
- * model, a failure to retry, a web page that couldn't be added, skipped
- * files, files that were in IncarnaMind already). One line:
+ * with the Documents (processing, fetching web pages, the search model's
+ * download or a rebuild) or what needs the User (a failure to retry, a web
+ * page that couldn't be added, skipped files, files that were in IncarnaMind
+ * already). One line:
  * the most pressing status, and "+N" for the others, which lists them above
  * the row. Its 28px are kept even when there is nothing to say, so the tree
  * above moves only for a status that takes two lines. A status that is only
@@ -140,16 +116,6 @@ export function SidebarStatus({ problemsOnly = false }: { problemsOnly?: boolean
   // A status the work has left stays its last 500 ms as it was.
   const seen = useRef(new Map<string, Status>());
   for (const status of statuses) seen.current.set(status.testId, status);
-  const alerting = statuses.some((status) => status.alerts === true);
-  useEffect(() => {
-    useTaggingAlert.setState({ needsYou: alerting });
-  }, [alerting]);
-  useEffect(
-    () => () => {
-      useTaggingAlert.setState({ needsYou: false });
-    },
-    [],
-  );
   const kept = [...shown]
     .filter((id) => !statuses.some((status) => status.testId === id))
     .flatMap((id) => seen.current.get(id) ?? []);
@@ -171,20 +137,14 @@ export function SidebarStatus({ problemsOnly = false }: { problemsOnly?: boolean
   );
 }
 
-// A failure, a one-off the User dismisses (skipped files, a web page not added), a consent
-// question, or the User's own files waiting for a model: the quiet first open hides the footer's
-// other news, never these (DESIGN.md, Problems).
-const isProblem = (status: Status) =>
-  status.tone === "error" ||
-  status.dismiss !== undefined ||
-  status.asks === true ||
-  status.needsYou === true;
+// A failure, or a one-off the User dismisses (skipped files, a web page not added): the quiet
+// first open hides the footer's other news, never these (DESIGN.md, Problems).
+const isProblem = (status: Status) => status.tone === "error" || status.dismiss !== undefined;
 
 function StatusRow({ status, children }: { status: Status; children?: ReactNode }) {
   const t = useT();
   const { tone, short, figure, full, action, dismiss, details, sends } = status;
-  // A row that asks the User's consent reads in full, on two lines where one has no room (#3466).
-  const wraps = status.wraps === true || status.asks === true || details !== undefined;
+  const wraps = status.wraps === true || details !== undefined;
   return (
     <div
       role={tone === "error" ? "alert" : "status"}
@@ -449,17 +409,6 @@ function useStatuses(): Status[] {
   const model = useAppStore((state) => state.embeddingModel);
   const embedding = useAppStore((state) => state.embedding);
   const library = useAppStore((state) => state.library);
-  // Organize never works on an example's Documents, so its counts are the User's own alone: an
-  // assignment an earlier version left against an example would otherwise progress for ever (#1942).
-  const ownDocuments = useOwnDocuments();
-  const liveStates = useMemo(() => {
-    const held = new Map((library?.assignments ?? []).map((item) => [item.documentId, item]));
-    return ownDocuments.map((doc) => {
-      const item = held.get(doc.id);
-      return { id: doc.id, item, state: organizeStateOf(doc, item) };
-    });
-  }, [ownDocuments, library]);
-  const organizing = organizes(library);
   const capturing = useCapturing();
   const counts = useAppStore(
     useShallow((state) => {
@@ -467,10 +416,6 @@ function useStatuses(): Status[] {
       // Scans being read (#397), and those found, waiting their turn beside the others (#1502).
       let scansReading = 0;
       let scansWaiting = 0;
-      let waitingForPlan = 0;
-      let organizeWaitsForPlan = false;
-      let planResetsAt: string | null = null;
-      const heldByOrganize = organizeHeld(state.library);
       // A paused Linked folder's Documents wait for the User: its row says so, not the footer.
       const paused = new Set(
         state.linkedFolders.filter((each) => each.status === "paused").map((each) => each.id),
@@ -489,28 +434,9 @@ function useStatuses(): Status[] {
               else scansWaiting++;
             }
           }
-        } else if (
-          item.status === "ready" &&
-          item.tagging === "waiting-for-provider" &&
-          item.taggingError?.kind === "plan-limit" &&
-          isOwnDocument(item, allExamples(state))
-        ) {
-          waitingForPlan++;
-          if (heldByOrganize.has(item.id)) organizeWaitsForPlan = true;
-          const resets = item.taggingError.resetsAt ?? null;
-          if (resets !== null && (planResetsAt === null || resets > planResetsAt)) {
-            planResetsAt = resets;
-          }
         }
       }
-      return {
-        processing,
-        scansReading,
-        scansWaiting,
-        waitingForPlan,
-        organizeWaitsForPlan,
-        planResetsAt,
-      };
+      return { processing, scansReading, scansWaiting };
     }),
   );
   const retryDownload = useAppStore((state) => state.downloadEmbeddingModel);
@@ -545,33 +471,6 @@ function useStatuses(): Status[] {
   const sandboxNoticeDismissed = useAppStore(
     (state) => state.settings?.device.sandboxNoticeDismissed === true,
   );
-  const organizingNow = organizing && liveStates.some(({ state }) => state.run === "working");
-  const organizingService = useTaggingService("classification", organizingNow);
-  // The plan the waiting work sends to: while tagging is Automatic, Organize has a model of its own.
-  const planService = useTaggingService(
-    counts.organizeWaitsForPlan ? "classification" : "tagging",
-    counts.waitingForPlan > 0,
-  );
-  const problemReader = useTaggingService(
-    "scan-images",
-    counts.organizeWaitsForPlan && counts.waitingForPlan > 0,
-  );
-  // A scan without text goes to Organize as pictures of its pages.
-  const readingScans = useAppStore(
-    (state) =>
-      organizingNow &&
-      state.documents.some(
-        (each) =>
-          each.status === "no-text" &&
-          state.library?.assignments.some(
-            (item) =>
-              item.documentId === each.id &&
-              (item.status === "pending" || item.status === "classifying"),
-          ),
-      ),
-  );
-  const pageReader = useTaggingService("scan-images", readingScans);
-  const pageImages = pageImagesSent(readingScans, pageReader);
   // The dialog shows how the pages typed in it go; the rest are said here.
   const fetchingPages = useWebPages(
     (state) => state.fetching.filter((key) => outsideDialog(state, key)).length,
@@ -833,23 +732,6 @@ function useStatuses(): Status[] {
     });
   }
 
-  if (counts.waitingForPlan > 0) {
-    const planTo = counts.organizeWaitsForPlan
-      ? taggingProblemService(planService.route, problemReader.route)
-      : planService.route.where === "cloud"
-        ? planService.route.service
-        : null;
-    const line = planLimitLine(planTo, counts.planResetsAt, t, language);
-    statuses.push({
-      testId: "tagging-paused",
-      tone: "waiting",
-      short: line,
-      full: t("status.planLimit.full", { line }),
-      wraps: true,
-      needsYou: true,
-    });
-  }
-
   if (model?.state === "downloading") {
     const { downloaded, total, figure } = downloadProgress(model, t);
     statuses.push({
@@ -919,71 +801,5 @@ function useStatuses(): Status[] {
     statuses.push({ testId: "processing-status", tone: "progress", short: text, full: text });
   }
 
-  if (organizing && library) {
-    const pending = liveStates.filter(({ state }) => state.run === "working").length;
-    if (pending) {
-      const service =
-        organizingService.route.where === "cloud" ? organizingService.route.service.name : null;
-      const text = service
-        ? pending === 1
-          ? t("library.progressWith.one", { service })
-          : t("library.progressWith.other", { count: pending, service })
-        : pending === 1
-          ? t("library.progress.one")
-          : t("library.progress.other", { count: pending });
-      statuses.push({
-        testId: "organization-progress",
-        tone: "progress",
-        short: text,
-        full: text,
-        sends: organizingService.known
-          ? (taggingSends(organizingService.route, t, {
-              folders: true,
-              scans: pageImages ? pageReader.route : null,
-            }) ?? undefined)
-          : undefined,
-      });
-    }
-  }
-
-  // New Documents wait while the switch asks before the first one goes to a cloud service (#2308,
-  // #3353, ADR-0022): the row names every service it asks for, its Allow is the consent for them,
-  // and its no turns the switch off. It asks, so it comes first, never behind "+N".
-  const asksFor = library?.asksFor ?? [];
-  const toSort =
-    asksFor.length > 0
-      ? ownDocuments
-          .filter(
-            (doc, at) => !liveStates[at]?.item && doc.tagging === "off" && isListedDocument(doc),
-          )
-          .map((doc) => doc.id)
-      : [];
-  if (toSort.length > 0 && !capturing) {
-    const count = toSort.length;
-    const service = listOf(
-      asksFor.map((each) => each.name),
-      language,
-    );
-    const verb = (library?.groups.length ?? 0) > 0 ? "toSort" : "toTag";
-    const sends =
-      count === 1
-        ? t(`library.${verb}.sends.one`, { service })
-        : t(`library.${verb}.sends.other`, { count, service });
-    statuses.unshift({
-      testId: "sort-consent",
-      tone: "waiting",
-      asks: true,
-      short: count === 1 ? t(`library.${verb}.one`) : t(`library.${verb}.other`, { count }),
-      full: sends,
-      sends,
-      action: {
-        label: t("library.toSort.allow", { service }),
-        testId: "sort-consent-allow",
-        run: () => void allowAndSort(toSort, asksFor),
-      },
-      dismiss: () => void keepSortingOff(),
-      dismissLabel: t("library.toSort.dontAllow"),
-    });
-  }
   return statuses;
 }

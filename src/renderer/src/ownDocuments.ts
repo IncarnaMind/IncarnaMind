@@ -1,18 +1,7 @@
 import { useMemo } from "react";
 import type { Document } from "../../core/api";
 import { isListedDocument } from "./meetingTranscript";
-import { allExamples, isExampleDocument, isOwnDocument, useAppStore } from "./store";
-
-/** The User's own Documents: the examples' left out. */
-export function useOwnDocuments(): readonly Document[] {
-  const documents = useAppStore((state) => state.documents);
-  const examples = useAppStore((state) => state.examples);
-  const otherExamples = useAppStore((state) => state.otherExamples);
-  return useMemo(
-    () => documents.filter((each) => isOwnDocument(each, allExamples({ examples, otherExamples }))),
-    [documents, examples, otherExamples],
-  );
-}
+import { allExamples, isExampleDocument, useAppStore } from "./store";
 
 /** Whether a Document, by id, belongs to an example. */
 export function useIsExampleDocument(): (documentId: string) => boolean {

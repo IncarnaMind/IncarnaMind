@@ -276,29 +276,6 @@ describe("the store follows the Library's assignments", () => {
   });
 });
 
-describe("Review of what needs attention (#2308, #4169)", () => {
-  test("each press opens the next Document that needs attention in its own tab", async () => {
-    useAppStore.setState({
-      library: snapshot([assignment("a", "failed"), assignment("b", "failed")]),
-      reviewedAttention: new Set(),
-    });
-    method("changeLayout").mockClear().mockResolvedValue({ groups: [], focusedGroupId: null });
-    const { reviewAttention } = useAppStore.getState();
-
-    reviewAttention();
-    reviewAttention();
-    reviewAttention();
-    await Promise.resolve();
-
-    expect([...useAppStore.getState().reviewedAttention]).toEqual(["a", "b"]);
-    const opened = method("changeLayout").mock.calls.map(([, change]) => change.item);
-    expect(opened).toEqual([
-      { kind: "document", documentId: "a" },
-      { kind: "document", documentId: "b" },
-    ]);
-  });
-});
-
 describe("undoing a move", () => {
   test("moves each Mind back, and puts each Document's assignment back with who chose it", async () => {
     const { useUndo } = await import("../../src/renderer/src/undo");
@@ -1992,11 +1969,9 @@ describe("an undo line keeps only what it shows", () => {
     updatedAt: "",
   };
   let useUndo: typeof import("../../src/renderer/src/undo").useUndo;
-  let stopTagging: typeof import("../../src/renderer/src/taggingStop").stopTagging;
 
   beforeAll(async () => {
     ({ useUndo } = await import("../../src/renderer/src/undo"));
-    ({ stopTagging } = await import("../../src/renderer/src/taggingStop"));
   });
 
   beforeEach(() => {
@@ -2122,14 +2097,6 @@ describe("an undo line keeps only what it shows", () => {
     expect(said(change)).toBe("Imported references from “tides.bib”");
     await change?.undo();
     expect(method("undoReferenceImport")).toHaveBeenCalledWith("i");
-  });
-
-  test("stopping Tagging", async () => {
-    const held = holdLists();
-    method("stopTagging").mockResolvedValue(["g", null]);
-    const change = await stopTagging();
-    await freedOnceReplaced(held);
-    expect(said(change)).toBe("Stopped Tagging Documents in “Research” and not in a Folder");
   });
 });
 

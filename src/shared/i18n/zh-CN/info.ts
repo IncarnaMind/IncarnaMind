@@ -29,7 +29,6 @@ export const messages = {
   "info.modified": "修改时间",
   "info.onComputer": "（这台电脑记录的日期）",
   "info.onComputer.tooltip": "复制或下载文件会改变这个日期",
-  "info.organize": "整理",
   "info.pages.one": "1 页",
   "info.pages.other": "{count} 页",
   "info.sheets.one": "1 个工作表",

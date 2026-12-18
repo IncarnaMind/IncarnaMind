@@ -8,12 +8,6 @@ export const messages = {
   "status.modelFailed": "Search model couldn’t start",
   "status.more": "+{count}",
   "status.more.label": "{count} more",
-  "status.planLimit": "Your {plan} plan’s limit is reached",
-  "status.planLimit.full":
-    "{line}. Tagging and Organize wait for it to reset, then go on by themselves.",
-  "status.planLimit.unnamed": "Your plan’s limit is reached",
-  "status.planLimit.unnamed.until": "Your plan’s limit is reached until {time}",
-  "status.planLimit.until": "Your {plan} plan’s limit is reached until {time}",
 
   "status.processing.one": "Reading 1 Document…",
   "status.processing.other": "Reading {count} Documents…",
@@ -37,27 +31,5 @@ export const messages = {
   "status.scansWaiting.one": "Reading 1 scan, {waiting} waiting",
   "status.scansWaiting.other": "Reading {count} scans, {waiting} waiting",
   "status.searchError": "Search can’t use {provider}",
-  "status.sends":
-    "The kinds of Document, the names and descriptions of your own Tags, and each Document’s name, type and the start of its text go to {service}, with your interface language unless the model is just for sorting.",
-  "status.sends.onThisComputer":
-    "The kinds of Document, the names and descriptions of your own Tags, and each Document’s name, type and the start of its text stay on this computer, with your interface language unless the model is just for sorting.",
-  "status.sends.organize":
-    "The names and descriptions of your Folders and your own Tags, the kinds of Document, and each Document’s name, outline and short excerpts, go to {service}.",
-  "status.sends.organize.onThisComputer":
-    "The names and descriptions of your Folders and your own Tags, the kinds of Document, and each Document’s name, outline and short excerpts, stay on this computer.",
-  "status.sends.organize.onThisComputer.scans":
-    "The names and descriptions of your Folders and your own Tags, the kinds of Document, and each Document’s name, outline and short excerpts, stay on this computer. Page images of scans are included.",
-  "status.sends.organize.scans":
-    "The names and descriptions of your Folders and your own Tags, the kinds of Document, and each Document’s name, outline and short excerpts, go to {service}. Page images of scans are included.",
-  "status.sends.organize.text":
-    "For text Documents, the names and descriptions of your Folders and your own Tags, the kinds of Document, and each Document’s name, outline and short excerpts, go to {service}.",
-  "status.sends.organize.text.onThisComputer":
-    "For text Documents, the names and descriptions of your Folders and your own Tags, the kinds of Document, and each Document’s name, outline and short excerpts, stay on this computer.",
-  "status.sends.scans":
-    "For scans, page images, the Document’s name and type, the kinds of Document, and the names and descriptions of your Folders and your own Tags go to {service}.",
-  "status.sends.scans.onThisComputer":
-    "For scans, page images, the Document’s name and type, the kinds of Document, and the names and descriptions of your Folders and your own Tags stay on this computer.",
-  "status.sends.withScans": "{text} {scans}",
-  "status.taggingStopped": "Tagging stopped",
   "status.taggingWaiting": "Tags need an AI model",
 } as const satisfies Record<string, string>;

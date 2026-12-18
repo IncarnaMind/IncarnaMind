@@ -201,12 +201,6 @@ export const organizeEnded = (asked: AgentAsked): boolean => {
 
 const endListeners = new Set<(asked: AgentAsked) => void>();
 
-/** Hears each Organize of the User's own AI as it ends (`organizeEnded`). */
-export function onOrganizeEnded(listener: (asked: AgentAsked) => void): () => void {
-  endListeners.add(listener);
-  return () => endListeners.delete(listener);
-}
-
 function heard(activity: AgentActivity): void {
   for (const [key, before] of Object.entries(useAgentAsked.getState().byKey)) {
     if (
@@ -409,11 +403,6 @@ export const checkAsked = (mindId: string): boolean =>
 /** Another check of the Note took its place, such as one run by a model set up since. */
 export function forgetAsked(asked: AskedFor): void {
   if (useAgentAsked.getState().byKey[keyOf(asked)]) put(keyOf(asked), null);
-}
-
-/** The User looked at what an Organize brought: from now on the Library's top counts it as any other. */
-export function organizeSeen(): void {
-  if (useAgentAsked.getState().byKey[ORGANIZE]?.state === "landed") put(ORGANIZE, null);
 }
 
 /**
