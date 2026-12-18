@@ -60,7 +60,7 @@ async function setUpProviders(window: Page, language: "en" | "zh-CN"): Promise<v
 }
 
 async function launch(width: number) {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
   await dismissChatSetup(window);
   await acceptPlainTextKeys(window);
   await setWindowSize(app, window, width, 900);

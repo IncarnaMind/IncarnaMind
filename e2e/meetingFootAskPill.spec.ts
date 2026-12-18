@@ -47,7 +47,6 @@ test("in a first run's small window the Ask pill gives way to a call's control, 
   const { app, window } = await launchApp(dataDir, {
     examples: true,
     fakeChat: true,
-    assistantPanel: true,
   });
   // The pill asks IncarnaMind's own model, so it floats once one is set up (#3791).
   await useLocalChatModel(window);

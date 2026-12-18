@@ -62,7 +62,7 @@ const FROM_QUESTION = [
 
 for (const { language, width, question, name } of FROM_QUESTION) {
   test(`Add to note into an empty Mind names it by the Note's first line, never the Question; the tab shows it on one line with the whole name in its tooltip, and the exported file takes the Note's name (${language}, ${width}px)`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await useOutputLocation(window, saved);

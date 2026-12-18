@@ -73,7 +73,6 @@ for (const [language, asked, page] of [
     const { app, window } = await launchApp(dataDir, {
       fakeChat: true,
       home: sources,
-      assistantPanel: true,
     });
     await dismissChatSetup(window);
     await chooseScriptedModel(window, "fake-model");

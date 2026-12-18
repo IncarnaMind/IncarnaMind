@@ -45,7 +45,7 @@ async function writeNote(window: Page): Promise<void> {
 }
 
 test("the assistant fails alone, and its conversation and composer draft stay through card, assistant and window Reload", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 900);

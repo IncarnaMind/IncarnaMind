@@ -306,7 +306,7 @@ test("saved layout with the old panel open restores without column or divider at
   app = null;
 
   // Test-only CLI switch brings the panel back for legacy specs.
-  const legacy = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const legacy = await launchApp(dataDir, { fakeChat: true });
   app = legacy.app;
   await expect(legacy.window.getByTestId("assistant")).toBeVisible();
 });

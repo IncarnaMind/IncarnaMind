@@ -27,7 +27,7 @@ test("a Document dragged from All onto the composer beside it joins the Question
   try {
     await writeFile(join(sources, "Tides.txt"), "Spring tides happen at new moon.");
     await writeFile(join(sources, "Moons.txt"), "The Moon orbits the Earth.");
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
     // With no model and no AI there is no composer to drop on (#3767).
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });

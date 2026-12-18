@@ -64,7 +64,6 @@ test("an organization's policy stops a Copilot Answer: GitHub's line and another
   const { app, window } = await launchApp(dataDir, {
     copilot: github.origin,
     ollama: NO_OLLAMA,
-    assistantPanel: true,
   });
   await interceptOpenExternal(app);
   await setWindowSize(app, window, 1100, 800);
@@ -105,7 +104,6 @@ test("signed out of Copilot, the lines name GitHub Copilot with its ways back, a
   const { app, window } = await launchApp(dataDir, {
     copilot: github.origin,
     ollama: NO_OLLAMA,
-    assistantPanel: true,
   });
   await interceptOpenExternal(app);
   await setWindowSize(app, window, 1100, 800);

@@ -62,7 +62,7 @@ async function changeAll(window: Page, instruction: string) {
 for (const language of ["en", "zh-CN"] as const) {
   // A reply without names doesn't say the old item goes, and the new one says none of its words: it is added, and the old one stays as left out (#2356).
   test(`a résumé's list item replaced by one about something else, the reply not quoting the old one: the new item comes once, the old one stays as left out, and the line says a paragraph was added (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);

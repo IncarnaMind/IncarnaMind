@@ -54,7 +54,6 @@ for (const walk of WALKS) {
     const { app, window } = await launchApp(dataDir, {
       fakeChat: true,
       examples: true,
-      assistantPanel: true,
     });
     await openExample(window);
     await setWindowSize(app, window, 1440, 900);

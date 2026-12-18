@@ -55,7 +55,7 @@ test.afterEach(async () => {
 async function paperBesideMind({ model = true, name = "Rate cuts", width = 1440 } = {}) {
   const path = join(sources, `${name}.pdf`);
   await writeFile(path, PAPER);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
   await setWindowSize(app, window, width, 900);
   await dismissChatSetup(window);
   if (model) await connectLocalChatModel(window);

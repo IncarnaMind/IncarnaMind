@@ -139,7 +139,6 @@ test("Research… plans in the tray: the steps edited in place, the sources, whe
     fakeChat: true,
     home,
     web: port,
-    assistantPanel: true,
   });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 900);
@@ -366,7 +365,6 @@ test("with a model that can't search the web, Research says it reads the Library
     const { app, window } = await launchApp(dataDir, {
       fakeChat: true,
       home,
-      assistantPanel: true,
     });
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1100, 760);
@@ -432,7 +430,6 @@ for (const [language, said, choose] of [
       const { app, window } = await launchApp(dataDir, {
         fakeChat: true,
         home,
-        assistantPanel: true,
       });
       await dismissChatSetup(window);
       await setWindowSize(app, window, 1100, 760);
@@ -471,7 +468,6 @@ test("with the thinking model picked in the chip, Choose another model opens the
     const { app, window } = await launchApp(dataDir, {
       fakeChat: true,
       home,
-      assistantPanel: true,
     });
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1100, 760);
@@ -522,7 +518,6 @@ test("the plan card follows the composer's model chip, says when the web can't b
     const { app, window } = await launchApp(dataDir, {
       fakeChat: true,
       home,
-      assistantPanel: true,
     });
     await dismissChatSetup(window);
     await setWindowSize(app, window, 900, 760);
@@ -688,7 +683,7 @@ test("the plan card follows the composer's model chip, says when the web can't b
 
 test("at the monthly cap a Research pauses and lists what it has still to do; Resumed, it goes on after a force-quit and, its Mind off screen, says in a notification what it did", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true, home });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1600, 900);
   await useAnthropic(window);
@@ -753,7 +748,7 @@ test("at the monthly cap a Research pauses and lists what it has still to do; Re
   await enterContent(window);
   await nameMind(window, "Notes");
   await forceQuit(app);
-  const again = await launchApp(dataDir, { fakeChat: true, home, assistantPanel: true });
+  const again = await launchApp(dataDir, { fakeChat: true, home });
   await setWindowSize(again.app, again.window, 1600, 900);
   await recordNotifications(again.app);
   const notes = await again.window.evaluate(

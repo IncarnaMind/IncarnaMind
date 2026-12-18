@@ -68,7 +68,7 @@ for (const language of ["en", "zh-CN"] as const) {
   const words = MEMBERSHIP[language];
 
   test(`a Note's Word and PDF files take its own name, never the Question that made its first line, and the Saved line says it (${language}) (#2418)`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await bridge(window).language(language);
@@ -131,7 +131,7 @@ for (const language of ["en", "zh-CN"] as const) {
   const words = ADD_TO_NEW_TITLE[language];
 
   test(`Add to note → New note takes the conversation's title when the User renamed it, else the Question, never a sentence of the Answer (${language}) (#1174, #2870)`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await setLanguage(window, language);

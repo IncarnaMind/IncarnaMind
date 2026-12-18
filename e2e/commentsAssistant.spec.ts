@@ -53,7 +53,7 @@ async function foldAssistant(window: Page) {
 }
 
 test("Address with the assistant answers the comment in the text, with one Undo, and replies to it", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await setWindowSize(app, window, 1800, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);

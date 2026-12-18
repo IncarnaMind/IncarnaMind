@@ -98,7 +98,6 @@ for (const language of ["en", "zh-CN"] as const) {
     const { app, window } = await launchApp(dataDir, {
       fakeChat: true,
       scans: script,
-      assistantPanel: true,
     });
     await dismissChatSetup(window);
     await window.evaluate(async (chosenLanguage) => {
@@ -126,7 +125,6 @@ for (const language of ["en", "zh-CN"] as const) {
     const { app, window } = await launchApp(dataDir, {
       fakeChat: true,
       scans: script,
-      assistantPanel: true,
     });
     await dismissChatSetup(window);
     await window.evaluate(async (chosenLanguage) => {

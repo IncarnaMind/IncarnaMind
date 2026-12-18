@@ -36,7 +36,7 @@ test("an Answer with a table wider than the panel, written to the end", async ()
     join(sources, "Tides.pdf"),
     buildPdf([{ lines: ["Harbour times", "Spring tides come at new moon and at full moon."] }]),
   );
-  const run = await startFeel(dataDir, "assistant-table", { fakeChat: true, assistantPanel: true });
+  const run = await startFeel(dataDir, "assistant-table", { fakeChat: true });
   const { app, window, feel } = run;
   await setWindowSize(app, window, 1440, 760);
   await feel.step("set up", async () => {

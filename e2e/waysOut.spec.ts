@@ -103,7 +103,6 @@ test("a refused key: Check the key opens its field with the refusal, and once a 
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     ollama: NO_OLLAMA,
-    assistantPanel: true,
   });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
@@ -178,7 +177,6 @@ test("a model that can't add Citations says so under its Answer, and Choose anot
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     ollama: NO_OLLAMA,
-    assistantPanel: true,
   });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
@@ -208,7 +206,6 @@ test("a choice that can't be used right now says why, with its next step: in loc
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     ollama: NO_OLLAMA,
-    assistantPanel: true,
   });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
@@ -280,7 +277,6 @@ test("the default model's failure line is about the model in use: another model 
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     ollama: NO_OLLAMA,
-    assistantPanel: true,
   });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
@@ -322,7 +318,6 @@ test("signing in again to a plan clears its failure line before anything is aske
   const { app, window } = await launchApp(dataDir, {
     copilot: github.origin,
     ollama: NO_OLLAMA,
-    assistantPanel: true,
   });
   try {
     await interceptOpenExternal(app);
@@ -393,7 +388,6 @@ test("with local mode on, a saved hosted provider's key can still be changed: it
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     ollama: NO_OLLAMA,
-    assistantPanel: true,
   });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);

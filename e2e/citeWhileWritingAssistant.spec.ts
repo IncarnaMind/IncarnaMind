@@ -44,7 +44,7 @@ test('the assistant composer "@" picker offers Folders and Tags', async () => {
     join(sources, "Harbour times.txt"),
     "Harbours publish the times of high water.\n",
   );
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
@@ -73,7 +73,7 @@ test('the assistant composer "@" picker offers Folders and Tags', async () => {
 
 test('"/document" lists Compare Documentsâ€¦ after Link a Document when a built-in model is set up', async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1600, 760);
@@ -106,7 +106,7 @@ test("the assistant composer sets and removes the Mind's Search scope for Citeâ€
     join(sources, "Seabirds.txt"),
     "Penguins nest on the harbour cliffs every spring.\n",
   );
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await useLocalChatModel(window);
   try {
     await dismissChatSetup(window);

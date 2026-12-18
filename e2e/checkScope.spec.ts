@@ -61,7 +61,6 @@ async function launched() {
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     home: sources,
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 900, 800);
   await dismissChatSetup(window);

@@ -129,7 +129,6 @@ test("a used-up plan model offers the next one in one click, which answers in pl
   let { app, window } = await launchApp(dataDir, {
     chatGpt: openai.endpoints.issuer,
     home,
-    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, WIDE.width, WIDE.height);
@@ -204,7 +203,6 @@ test("a used-up plan model offers the next one in one click, which answers in pl
     ({ app, window } = await launchApp(dataDir, {
       chatGpt: openai.endpoints.issuer,
       home,
-      assistantPanel: true,
     }));
     await setWindowSize(app, window, WIDE.width, WIDE.height);
     await window.keyboard.press("ControlOrMeta+k");
@@ -248,7 +246,6 @@ test("an Organize the User runs on the plan, while Automatic tagging goes to ano
   const { app, window } = await launchApp(dataDir, {
     chatGpt: openai.endpoints.issuer,
     home,
-    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, WIDE.width, WIDE.height);

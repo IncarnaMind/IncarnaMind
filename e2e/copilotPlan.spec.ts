@@ -95,7 +95,6 @@ test("the saved plan's Sign in says what it costs and sends before anything is s
     fakeChat: true,
     copilot: github.origin,
     ollama: NO_OLLAMA,
-    assistantPanel: true,
   });
   await interceptOpenExternal(app);
   await setWindowSize(app, window, 900, 900);
@@ -168,7 +167,6 @@ test("declining GitHub approval says so where it signs in and offers Try again, 
   const { app, window } = await launchApp(dataDir, {
     copilot: github.origin,
     ollama: NO_OLLAMA,
-    assistantPanel: true,
   });
   await interceptOpenExternal(app);
   await setWindowSize(app, window, 900, 900);
@@ -207,7 +205,6 @@ test("an account GitHub says has no Copilot plan is told so where it signs in, i
   const { app, window } = await launchApp(dataDir, {
     copilot: github.origin,
     ollama: NO_OLLAMA,
-    assistantPanel: true,
   });
   await interceptOpenExternal(app);
   await setWindowSize(app, window, 900, 900);
@@ -233,7 +230,6 @@ test("Settings › AI: the saved Copilot plan opens its notice before signing in
     fakeChat: true,
     copilot: github.origin,
     ollama: NO_OLLAMA,
-    assistantPanel: true,
   });
   await interceptOpenExternal(app);
   await setWindowSize(app, window, 900, 760);
@@ -297,7 +293,6 @@ test("own sign-in: refusal, cancel and retry; the API-selected experimental prof
   const { app, window } = await launchApp(dataDir, {
     copilot: github.origin,
     ollama: NO_OLLAMA,
-    assistantPanel: true,
   });
   await interceptOpenExternal(app);
   await setWindowSize(app, window, 900, 760);

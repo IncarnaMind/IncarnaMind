@@ -145,7 +145,7 @@ async function expectOneTextEdge(card: Locator) {
 }
 
 test("an approval card is a ruled block whose sections share one text edge, for a Tool and for a Skill script", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addTideConnector(window);
@@ -220,7 +220,7 @@ test("an approval card is a ruled block whose sections share one text edge, for 
 });
 
 test("an approval card at 900 px in Chinese keeps one text edge and its choices in the card, Deny last", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addTideConnector(window);
@@ -264,7 +264,7 @@ test("an approval card at 900 px in Chinese keeps one text edge and its choices 
 for (const language of ["en", "zh-CN"] as const) {
   test(`the margins narrow to 40px before they fold at 760px, where a sentence's mark moves into the text and both gutters stay 40px, with the composer under the text (${language})`, async () => {
     await writeFile(join(sources, "Tides.pdf"), TIDES);
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
     await dismissChatSetup(window);
     await useLocalChatModel(window);
     await window.evaluate(async (chosen) => {

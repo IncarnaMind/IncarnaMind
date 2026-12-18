@@ -33,7 +33,7 @@ async function openMind(window: Page, title: string) {
 }
 
 test("the assistant folding and docking", async () => {
-  const run = await startFeel(dataDir, "assistant-place", { assistantPanel: true });
+  const run = await startFeel(dataDir, "assistant-place");
   const { app, window, feel } = run;
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);

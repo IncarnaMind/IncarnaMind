@@ -40,7 +40,6 @@ test("an Answer in the assistant keeps its chips while the Note's are hidden", a
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     citationNumbers: false,
-    assistantPanel: true,
   });
   await dismissChatSetup(window);
   await connectLocalChatModel(window);

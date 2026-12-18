@@ -95,7 +95,6 @@ for (const language of ["en", "zh-CN"] as const) {
       const { app, window } = await launchApp(dataDir, {
         fakeChat: true,
         home: sources,
-        assistantPanel: true,
       });
       await setWindowSize(app, window, width, 900);
       await dismissChatSetup(window);
@@ -153,7 +152,6 @@ test("a quote the page has, with the same Question asked without quotation marks
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     home: sources,
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);

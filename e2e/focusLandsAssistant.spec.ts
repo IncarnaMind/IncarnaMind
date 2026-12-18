@@ -24,7 +24,7 @@ const LANGUAGES = ["en", "zh-CN"] as const;
 
 for (const language of LANGUAGES) {
   test(`after Move assistant to a place, the focus is on the assistant's ⋯ in its new place (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     await dismissChatSetup(window);
     // With no model and no AI there is no assistant (#3767).
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
@@ -44,7 +44,7 @@ for (const language of LANGUAGES) {
 }
 
 test("after Move assistant chosen with the keyboard, the focus is on the assistant's ⋯", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
   await setWindowSize(app, window, 1440, 900);

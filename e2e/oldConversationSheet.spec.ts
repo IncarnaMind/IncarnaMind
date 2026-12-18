@@ -94,7 +94,7 @@ test("old assistant conversations open in a plain read-only sheet from ⌘K and 
 
   // Seed a profile with two old conversations (one long and scrollable) and a Note holding an Answer Block.
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const seeded = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const seeded = await launchApp(dataDir, { fakeChat: true });
   app = seeded.app;
   const wSeed = seeded.window;
   await setWindowSize(seeded.app, wSeed, 1440, 900);

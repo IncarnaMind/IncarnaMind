@@ -117,7 +117,7 @@ const commentsOf = async (name: string) => {
 
 test("the assistant's export asks nothing either, and marks the text IncarnaMind wrote", async () => {
   test.setTimeout(240_000);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await useOutputLocation(window, out);

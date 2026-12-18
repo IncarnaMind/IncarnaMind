@@ -57,7 +57,7 @@ test("an assistant Answer's steps show a Document's current name after rename an
   const library = join(sources, "Library");
   await mkdir(library);
   await writeFile(join(library, "Ferry.pdf"), FERRY);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   try {
     await setWindowSize(app, window, 1400, 900);
     await dismissChatSetup(window);

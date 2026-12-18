@@ -75,7 +75,6 @@ test("a zoomed live Transcript shows spoken lines above the assistant and the di
   const { app, window } = await launchApp(dataDir, {
     transcriber: { live: true, lines: ["请检查这次会议的预算。", "我会在周五把报告发给大家。"] },
     computerSound: "silent",
-    assistantPanel: true,
   });
   try {
     await dismissChatSetup(window);
@@ -137,7 +136,7 @@ test("a zoomed live Transcript shows spoken lines above the assistant and the di
 });
 
 test("asking during the call: the assistant listens to the live transcript, its Answer cites a time that opens the transcript there, quick asks start a conversation, and after Stop it is in the meeting's Folder", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -251,7 +250,6 @@ test("help during the call: an Answer stopped before its first option says so in
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: BUYER },
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -301,7 +299,6 @@ test("typed question: the panel's conversation is the one the assistant shows, O
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: BUYER },
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);

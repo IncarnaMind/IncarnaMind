@@ -25,7 +25,7 @@ test.afterEach(async () => {
 });
 
 test("the Privacy page lists multi-use built-in chat and tagging flows, revokes one use and takes it back", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await window.evaluate(async () => {
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -77,7 +77,7 @@ test("the Privacy page lists multi-use built-in chat and tagging flows, revokes 
 });
 
 test("a Question refused because the User declined: after allowing the service in Settings, the Answer's line offers Try again and the Question is answered", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await acceptPlainTextKeys(window);
@@ -123,7 +123,7 @@ test("a Question refused because the User declined: after allowing the service i
 });
 
 test("each use of a service has a button named for it, a service with one use has only its own, and focus stays on the last button", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await acceptPlainTextKeys(window);
   await window.evaluate(async () => {

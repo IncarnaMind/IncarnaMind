@@ -31,7 +31,7 @@ async function expectNoPointerFocusRing(window: Page, menu: Locator) {
 }
 
 test("pointer-opened assistant Move submenu with checked item draws no focus ring while an input has keyboard focus (#3815)", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });

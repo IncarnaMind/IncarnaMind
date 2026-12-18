@@ -46,7 +46,6 @@ test("an Answer asked to find papers searches the providers, and Show results op
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     sources: services.url,
-    assistantPanel: true,
   });
   await dismissChatSetup(window);
   await useLocalChatModel(window);

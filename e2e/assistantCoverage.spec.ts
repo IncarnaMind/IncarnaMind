@@ -58,7 +58,7 @@ async function reports(): Promise<string[]> {
 }
 
 test("“the two main documents” names the two it took, and Use others asks again with the rest under it; in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "en");
@@ -141,7 +141,7 @@ async function contractAndMinutes(): Promise<string[]> {
 }
 
 test("a name two Documents fit says which it read and that 1 other matches, and Use others asks again with that one; in Chinese and English", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setLanguage(window, "zh-CN");
@@ -188,7 +188,6 @@ test("on first run, with the examples there, an Answer from the User's own Mind 
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     examples: true,
-    assistantPanel: true,
   });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -228,7 +227,6 @@ for (const [language, question, count] of [
     const { app, window } = await launchApp(dataDir, {
       fakeChat: true,
       examples: true,
-      assistantPanel: true,
     });
     await openExample(window);
     await dismissChatSetup(window);

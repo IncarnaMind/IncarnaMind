@@ -64,7 +64,6 @@ test("the core fills a call's notes while its tab is hidden: ⌘Z after coming b
       lines: ["We confirmed the launch date"],
       theirLines: ["We discussed the release checklist"],
     },
-    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 1600, 900);

@@ -84,7 +84,7 @@ for (const language of ["en", "zh-CN"] as const)
       expect(window.getByTestId("mind-editor").filter({ visible: true })).toContainText(
         `scripted Answer to: ${asked}`,
       );
-    let { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    let { app, window } = await launchApp(dataDir, { fakeChat: true });
     try {
       await dismissChatSetup(window);
       await setLanguage(window, language);
@@ -113,7 +113,7 @@ for (const language of ["en", "zh-CN"] as const)
       await shown(window, "ask");
       await app.close();
 
-      ({ app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true }));
+      ({ app, window } = await launchApp(dataDir, { fakeChat: true }));
       await expect(window.getByTestId("home")).toBeVisible();
       await expect(window.getByTestId("assistant-title")).toHaveText(t("conversation.untitled"));
       await expect(assistantAnswers(window)).toHaveCount(0);

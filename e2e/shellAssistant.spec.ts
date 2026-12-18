@@ -36,7 +36,7 @@ async function boxOf(locator: Locator) {
 }
 
 test("an Answer that waits for the User's approval shows an amber dot on the assistant, folded too, and none on the Mind", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await connectLocalChatModel(window);
   await window.evaluate(

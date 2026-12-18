@@ -46,7 +46,7 @@ const overlaps = (
 
 test("the pill stays clear of the assistant's composer docked on the left", async () => {
   test.setTimeout(180_000);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
@@ -80,7 +80,6 @@ test("at 900 px with the first open's Ask pill, the pill sits beside it, at the 
   const { app, window } = await launchApp(dataDir, {
     examples: true,
     fakeChat: true,
-    assistantPanel: true,
   });
   try {
     await dismissChatSetup(window);

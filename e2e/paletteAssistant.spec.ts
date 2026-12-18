@@ -44,7 +44,7 @@ async function writeMind(window: Page, lines: string[]) {
 }
 
 test("finds the words in a conversation and opens a conversation found by its name in the assistant", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -77,7 +77,7 @@ test("finds the words in a conversation and opens a conversation found by its na
 });
 
 test("with a sentence selected, ⌘K finds the one check by check, find support, 核对 and 出处, and the checks say what each is for", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -137,7 +137,7 @@ test("with a sentence selected, ⌘K finds the one check by check, find support,
 });
 
 test("with nothing named so, “Ask …” asks in the assistant; the assistant's commands are in the list", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -168,7 +168,7 @@ test("with nothing named so, “Ask …” asks in the assistant; the assistant'
 });
 
 test("while the words inside are still being searched for, the Ask row is not lit; the match, once found, is the row lit", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
   await useLocalChatModel(window);
@@ -203,7 +203,7 @@ test("while the words inside are still being searched for, the Ask row is not li
 });
 
 test('with words typed, the last row is Ask “words”: Enter opens the first match, and Enter on the last row asks the assistant; ">" is for actions only', async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await setWindowSize(app, window, 1280, 760);
   await dismissChatSetup(window);
   await useLocalChatModel(window);

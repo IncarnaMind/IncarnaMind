@@ -31,7 +31,7 @@ test("A4 approvals and consent", async () => {
   const dataDir = tempDir("data");
   let app: Launched | undefined;
   try {
-    app = await launch(dataDir, { fakeChat: true, assistantPanel: true });
+    app = await launch(dataDir, { fakeChat: true });
     const { window } = app;
     await sealShell(app.app);
     await chooseFakeModel(window);
@@ -95,7 +95,7 @@ test("A5 offline: the chat model can't be reached", async () => {
   const dataDir = tempDir("data");
   let app: Launched | undefined;
   try {
-    app = await launch(dataDir, { assistantPanel: true });
+    app = await launch(dataDir);
     const { window } = app;
     await sealShell(app.app);
     await window.evaluate(async () => {
@@ -132,7 +132,7 @@ test("A6-assistant the composer @ scope picker", async () => {
   const fixtures = writeFixtures(root, 0);
   let app: Launched | undefined;
   try {
-    app = await launch(dataDir, { examples: true, fakeChat: true, assistantPanel: true });
+    app = await launch(dataDir, { examples: true, fakeChat: true });
     const { window } = app;
     await sealShell(app.app);
     await click(

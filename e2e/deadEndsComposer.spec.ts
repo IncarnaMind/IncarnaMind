@@ -48,7 +48,6 @@ for (const language of ["en", "zh-CN"] as const) {
     const { app, window } = await launchApp(dataDir, {
       fakeChat: true,
       home: sources,
-      assistantPanel: true,
     });
     await setWindowSize(app, window, 1440, 900);
     await dismissChatSetup(window);
@@ -91,7 +90,6 @@ test("in Chinese, the built-in selection menu AI action that shortens is 精简"
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     home: sources,
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);

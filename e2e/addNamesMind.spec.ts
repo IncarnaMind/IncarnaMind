@@ -82,7 +82,6 @@ async function start(language: Language, examples = false, { document = true } =
     fakeChat: true,
     home: sources,
     examples,
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);

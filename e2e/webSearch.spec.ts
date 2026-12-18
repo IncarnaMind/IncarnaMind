@@ -80,7 +80,6 @@ test("asked to search the web, an Answer saves the page it reads as a Document a
     fakeChat: true,
     home,
     web: port,
-    assistantPanel: true,
   });
   await dismissChatSetup(window);
   await acceptPlainTextKeys(window);

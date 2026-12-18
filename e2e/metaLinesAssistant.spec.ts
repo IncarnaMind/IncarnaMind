@@ -20,7 +20,7 @@ test.afterEach(async () => {
 });
 
 test("a line of parts joined by dots wraps between parts and never starts or ends with a dot, in English and Chinese at a narrow width", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 900, 700);
   await window.evaluate(async () => {

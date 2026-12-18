@@ -79,7 +79,7 @@ async function mindWithAnswer(window: Page) {
 }
 
 test("an Answer added to a note is AI text until typed over or marked as mine, by mouse or keyboard, with Undo (old selection menu)", async () => {
-  const { window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   const { editor, own, line } = await mindWithAnswer(window);

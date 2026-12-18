@@ -70,7 +70,6 @@ async function start({ task }: { task: boolean }) {
     fakeChat: true,
     scriptedTasks: true,
     home: folder,
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);

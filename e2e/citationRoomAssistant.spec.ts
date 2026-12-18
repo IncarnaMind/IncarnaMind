@@ -65,7 +65,7 @@ const editorOf = (window: Page) => window.getByTestId("mind-editor").filter({ vi
 for (const dock of ["right", "bottom", "float"] as const) {
   for (const language of ["en", "zh-CN"] as const) {
     test(`at 1,100 × 760 with the assistant ${dock === "float" ? "floating" : `docked ${dock}`}, a click on a Citation in the note shows its card and the note stays in view (${language})`, async () => {
-      const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+      const { app, window } = await launchApp(dataDir, { fakeChat: true });
       await dismissChatSetup(window);
       await useLocalChatModel(window);
       await setLanguage(window, language);
@@ -94,7 +94,7 @@ for (const dock of ["right", "bottom", "float"] as const) {
 }
 
 test("at 1,100 × 760 with the assistant docked right, a Citation in an Answer shows its card in the panel, and the note stays", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1100, 760);

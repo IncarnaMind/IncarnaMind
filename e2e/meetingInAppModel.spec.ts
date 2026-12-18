@@ -181,7 +181,6 @@ test("the shared screen: one line over the control asks at the start, one chosen
     fakeChat: true,
     sharedWindow: slide,
     scans,
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -283,7 +282,6 @@ test("help during the call: Answer their question cites the price sheet, checked
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: BUYER },
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -386,7 +384,6 @@ test("help during the call: a model's notes before its records never show, the o
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: BUYER },
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -426,7 +423,6 @@ test("help during the call: a reading that came without its → line stays once 
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: BUYER },
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -457,7 +453,6 @@ test("help during the call with the live text behind and no line yet: the panel 
     fakeChat: true,
     // No line is decoded in time: the audio piles up until the live text falls behind.
     transcriber: { decodeMs: 600_000 },
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -496,7 +491,6 @@ test("help during the call: a model that can't answer says why in the panel, in 
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { theirLines: BUYER },
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
@@ -530,7 +524,6 @@ test("a Chinese question on a Chinese call answered in English is asked anew onc
       theirLines: BUYER_ZH,
       lines: ["我们先看一下报价。", "企业版的价格在报价单上。"],
     },
-    assistantPanel: true,
   });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);

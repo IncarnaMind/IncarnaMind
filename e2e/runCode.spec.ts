@@ -63,7 +63,6 @@ async function launch(language: "en" | "zh-CN", runtime: string | null) {
     sandboxed: true,
     // Claude Haiku 5.5 is offered run_code by the shipped catalog (#2351).
     ...(runtime && { extraEnv: { INCARNAMIND_TEST_PYTHON_RUNTIME: runtime } }),
-    assistantPanel: true,
   });
   const { app, window } = launched;
   await setWindowSize(app, window, 1200, 760);
@@ -190,7 +189,6 @@ for (const language of ["en", "zh-CN"] as const) {
           packages: ["bubblewrap", "socat", "ripgrep"],
         }),
       },
-      assistantPanel: true,
     });
     const { app, window } = launched;
     try {

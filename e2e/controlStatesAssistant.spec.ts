@@ -19,7 +19,7 @@ test.afterEach(async () => {
 });
 
 test("the assistant's resize handle shows the focus ring when a key reaches it", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await setWindowSize(app, window, 1440, 900);
     await saveProvider(window, { kind: "ollama", modelId: "fake-model" });

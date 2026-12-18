@@ -40,7 +40,7 @@ test.afterEach(async () => {
 
 test("with the focus in a Canvas, the window's own shortcuts work, other keys are the page's, and Tab leaves it at its ends", async () => {
   test.setTimeout(90_000);
-  const { app, window } = await launchApp(dataDir, { home, sandboxed: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home, sandboxed: true });
   try {
     await dismissChatSetup(window);
     // A model set up, so ⌘J has Ask's composer to focus: with only the User's own AI, the

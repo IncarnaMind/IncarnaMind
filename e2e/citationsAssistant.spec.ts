@@ -46,7 +46,7 @@ async function ask(window: Page, text: string) {
 
 test("an assistant Answer's steps name its search and Add to note keeps its checked Citation", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);
@@ -71,7 +71,7 @@ test("an assistant Answer's steps name its search and Add to note keeps its chec
 
 test("regenerating from a not-found Citation card in an assistant Answer writes the Answer again in place", async () => {
   await writeFile(join(sources, "Tides.pdf"), TIDES);
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await addDocuments(window, [join(sources, "Tides.pdf")]);

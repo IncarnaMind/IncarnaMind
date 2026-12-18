@@ -56,7 +56,7 @@ test("asked “这份简历讲了什么？” and “What is this résumé about
       ].join(""),
     }),
   );
-  const { app, window } = await launchApp(dataDir, { home, fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home, fakeChat: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await setWindowSize(app, window, 1440, 860);

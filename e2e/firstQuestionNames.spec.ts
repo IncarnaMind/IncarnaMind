@@ -49,7 +49,6 @@ test("a Note deleted while its Question waits is named no more: the line says wh
   const { app, window } = await launchApp(dataDir, {
     examples: true,
     fakeChat: true,
-    assistantPanel: true,
   });
   let model: Awaited<ReturnType<typeof heldModel>> | null = null;
   try {
@@ -88,7 +87,6 @@ for (const language of ["en", "zh-CN"] as const) {
     const { app, window } = await launchApp(dataDir, {
       examples: true,
       fakeChat: true,
-      assistantPanel: true,
     });
     let model: Awaited<ReturnType<typeof heldModel>> | null = null;
     try {
