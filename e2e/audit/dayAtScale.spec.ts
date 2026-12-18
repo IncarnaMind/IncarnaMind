@@ -685,7 +685,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
         truth: [
           {
             match: "Last line before the draft",
-            verdict: "unsupported",
+            verdict: "not found",
             explanation: "No Document says so.",
           },
         ],
