@@ -4658,11 +4658,8 @@ export async function coreState(window: Page): Promise<unknown> {
       canvases,
       annotations: Object.fromEntries(annotations),
     };
-    const progress = ["tagging", "taggingError"];
     return JSON.parse(
-      JSON.stringify(state, (key, value) =>
-        key.endsWith("At") || progress.includes(key) ? undefined : value,
-      ),
+      JSON.stringify(state, (key, value) => (key.endsWith("At") ? undefined : value)),
     );
   });
 }

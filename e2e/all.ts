@@ -218,7 +218,6 @@ interface DocumentRead {
   name: string;
   title?: string | null;
   status: string;
-  tagging?: string | null;
   notCited?: boolean;
   fileStatus?: string | null;
   meetingMindId?: string | null;

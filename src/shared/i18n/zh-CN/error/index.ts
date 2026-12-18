@@ -69,7 +69,6 @@ import { messages as sourcesMessages } from "./sources";
 import { messages as startupMessages } from "./startup";
 import { messages as systemMessages } from "./system";
 import { messages as tagMessages } from "./tag";
-import { messages as taggingMessages } from "./tagging";
 import { messages as taskMessages } from "./task";
 import { messages as transcriptMessages } from "./transcript";
 import { messages as transcriptionMessages } from "./transcription";
@@ -149,7 +148,6 @@ export const messages = {
   ...startupMessages,
   ...systemMessages,
   ...tagMessages,
-  ...taggingMessages,
   ...taskMessages,
   ...transcriptMessages,
   ...transcriptionMessages,

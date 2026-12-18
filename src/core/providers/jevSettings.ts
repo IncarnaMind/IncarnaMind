@@ -12,11 +12,11 @@ import {
   type JevSettings,
 } from "../api";
 import { InvalidInputError, isRecord } from "../errors";
-import { parseApiKey } from "../providers/apiKey";
-import { JEV_HOSTED_URL, JEV_PATH, JEV_SERVICE } from "../providers/jev";
-import { normalizeBaseUrl, serviceForUrl } from "../providers/kinds";
 import type { Secrets } from "../secrets";
 import type { SettingsStore } from "../settings";
+import { parseApiKey } from "./apiKey";
+import { JEV_HOSTED_URL, JEV_PATH, JEV_SERVICE } from "./jev";
+import { normalizeBaseUrl, serviceForUrl } from "./kinds";
 
 const KEY_NAME = "jev:api-key";
 /** A per-device value, outside `DeviceSettings`: only these methods change it. */

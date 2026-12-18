@@ -4878,44 +4878,6 @@ export interface DocumentScanProgress {
   of: "scanned-pages" | "pictures";
 }
 
-/**
- * Where automatic tagging is for a Document. It runs once the Document is
- * "ready", and never holds that up: a Document is searchable as soon as it is
- * embedded, tagged or not. The tagger is Jev when a Jev key is set up on this
- * device (see `getJevSettings`), otherwise the default chat model.
- * - "pending": tagged once processing finishes, or about to be.
- * - "waiting-for-provider": no tagger can be used yet (no chat model is set
- *   up, a key or sign-in is missing, or the User declined sending excerpts to
- *   the tagger's service). Tagging resumes by itself once one can.
- * - "tagging": the tagger is deciding the Document's Tags.
- * - "tagged": its automatic Tags are up to date. With none, the tagger asked
- *   and none fit.
- * - "no-tags": there were no Tags to choose from and the tagger only chooses
- *   (Jev, a decision model), so no model was asked. It is tagged once a Tag
- *   exists. The chat model names Tags of its own, so it is asked anyway; a
- *   Document it gives none is "no-tags" too.
- * - "failed": the tagger's provider failed (see `taggingError`); a re-tag, a
- *   change of model or a restart tries again.
- * - "skipped": the Document has no text to tag (processing failed, or found none).
- * - "stopped": Tagging with AI is stopped where it is, in its Folder or Not in
- *   a Folder: nothing is sent until it is turned back on.
- * - "off": the Document came in while automatic tagging and sorting was off
- *   (`LibrarySettings.automatic`, off for a cloud model until the User turns
- *   it on): nothing is sent for it, and turning the switch on, or reading
- *   it again (a newer pipeline, its file changed), doesn't tag it. Organize,
- *   or a re-tag the User asks for, does.
- */
-export type TaggingState =
-  | "pending"
-  | "waiting-for-provider"
-  | "tagging"
-  | "tagged"
-  | "no-tags"
-  | "failed"
-  | "skipped"
-  | "stopped"
-  | "off";
-
 /** Who put a Tag on a Document: automatic tagging, or the User. */
 export type TagSource = "automatic" | "user";
 
@@ -5052,14 +5014,6 @@ export interface Document {
   folderId: string | null;
   /** The Tags on the Document, in Tag name order (ignoring case). */
   tags: DocumentTag[];
-  /** Where automatic tagging is, separately from `status`. */
-  tagging: TaggingState;
-  /**
-   * Set when `tagging` is "failed", and when it is "waiting-for-provider" for
-   * a reason worth saying, such as the ChatGPT plan's limit ("plan-limit") or
-   * a model's rate limit ("rate-limit", with `resetsAt`).
-   */
-  taggingError: ProviderError | null;
   /**
    * When the Document itself was created, as its file tells, for the
    * Library's year: the creation date in its metadata (a PDF's Info

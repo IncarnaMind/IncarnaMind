@@ -1,5 +1,7 @@
 export const messages = {
   "error.check.claimTooLong": "The claim is too long to check: at most {max} characters.",
+  "error.check.decisionAccountMissing": "Enter your {provider} account details to check with it.",
+  "error.check.decisionKeyMissing": "Add your {provider} key to check with it.",
   "error.check.decisionLocal":
     "A decision model can’t read your sentences: “Keep everything on this computer” is on.",
   "error.check.decisionModel": "Checks can’t use that decision model yet.",

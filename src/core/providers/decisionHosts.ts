@@ -1,7 +1,7 @@
 /**
  * Decision models on hosts other than TypeSafe's Jev (#1907): Decider, d1-ultra, Clef and the
  * rest, through OpenRouter, Perplexity, Liquid AI, Cloudflare Workers AI, OpenAI or Alibaba Cloud
- * (../providers/catalog/decisions.ts), each answering with the probability of a yes.
+ * (./catalog/decisions.ts), each answering with the probability of a yes.
  *
  * A host's own key lives in the keychain, never in SQLite; Cloudflare's account ID and the Model
  * Studio workspace are per device, like the key. A host that uses a chat provider's key reads it
@@ -9,8 +9,12 @@
  */
 import type { DataFlowId, DecisionHostStatus, ExternalService, SetDecisionKeyInput } from "../api";
 import type { Consent } from "../consent";
-import { InvalidInputError, isRecord, LocalModeError, TaggingNotReadyError } from "../errors";
-import { parseApiKey } from "../providers/apiKey";
+import { DecisionHostNotReadyError, InvalidInputError, isRecord, LocalModeError } from "../errors";
+import { redactMessage } from "../redact";
+import type { Secrets } from "../secrets";
+import { createSendGate, gateStop } from "../sendGate";
+import type { SettingsStore } from "../settings";
+import { parseApiKey } from "./apiKey";
 import {
   DECISION_HOST_ENTRIES,
   DECISION_HOSTS,
@@ -23,13 +27,9 @@ import {
   isDecisionHost,
   isDecisionModelId,
   validAccount,
-} from "../providers/catalog/decisions";
-import { type AskJevInput, askJev, JevRequestError } from "../providers/jev";
-import { classifyProviderError } from "../providers/providerErrors";
-import { redactMessage } from "../redact";
-import type { Secrets } from "../secrets";
-import { createSendGate, gateStop } from "../sendGate";
-import type { SettingsStore } from "../settings";
+} from "./catalog/decisions";
+import { type AskJevInput, askJev, JevRequestError } from "./jev";
+import { classifyProviderError } from "./providerErrors";
 
 /** A per-device value, outside `DeviceSettings`: the accounts the hosts ask for, by host. */
 const ACCOUNTS_KEY = "decisionHosts";
@@ -64,7 +64,7 @@ export interface DecisionHostsOptions {
 /**
  * OpenRouter's listing of its decision models (`data[].id`, `name` as "Maker: Model",
  * `pricing.prompt` in dollars a token). A `:free` variant is left out: its daily cap would stop
- * tagging part way.
+ * a check part way.
  */
 function listedModels(body: unknown): DecisionModel[] {
   if (!isRecord(body) || !Array.isArray(body.data)) return [];
@@ -247,21 +247,21 @@ export function createDecisionHosts(options: DecisionHostsOptions) {
     const entry = DECISION_HOST_ENTRIES[host];
     const key = await keyOf(host);
     if (!key) {
-      throw new TaggingNotReadyError({
-        key: "error.tagging.decisionKeyMissing",
+      throw new DecisionHostNotReadyError({
+        key: "error.check.decisionKeyMissing",
         values: { provider: entry.name.en },
       });
     }
     // Any model the host serves can be chosen by name; one it doesn't serve, it refuses in words.
     if (!isDecisionModelId(modelId)) {
-      throw new TaggingNotReadyError({ key: "error.library.classifierModel" });
+      throw new DecisionHostNotReadyError({ key: "error.check.decisionModel" });
     }
     const address = addressOf(host);
     const endpoint = endpointOf(host, modelId, address);
     const service = decisionService(host, address);
     if (!endpoint || !service || !keyFitsAccount(host, key)) {
-      throw new TaggingNotReadyError({
-        key: "error.tagging.decisionAccountMissing",
+      throw new DecisionHostNotReadyError({
+        key: "error.check.decisionAccountMissing",
         values: { provider: entry.name.en },
       });
     }
@@ -370,8 +370,8 @@ export function createDecisionHosts(options: DecisionHostsOptions) {
 
     /**
      * A model on a host to ask on `flow`, which the User allows where they choose the model.
-     * Throws TaggingNotReadyError while the host can't take a request; a request throws what the
-     * send gate does when the flow may not go to the host now.
+     * Throws DecisionHostNotReadyError while the host can't take a request; a request throws what
+     * the send gate does when the flow may not go to the host now.
      */
     async asker(
       host: DecisionHost,
