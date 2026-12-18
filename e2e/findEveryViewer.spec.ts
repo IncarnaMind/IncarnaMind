@@ -542,13 +542,28 @@ test("a long Document of each kind: the count is right, and typing in the field 
     // A new query starts at the first match in view, which need not be the Document's first.
     await expect(bar.getByTestId("viewer-find-count")).toHaveText(/^\d+ of \d{4,}$/);
     const many = Date.now() - oneLetter;
-    const longestTask = await window.evaluate(
+    const longestTask = await window.evaluate(() => {
+      const watched = globalThis as unknown as { longestTask: number };
+      const longest = watched.longestTask;
+      watched.longestTask = 0;
+      return longest;
+    });
+    // Scrolling with every match washed: the washes follow what is drawn, frame by frame.
+    const box = await viewer.boundingBox();
+    if (!box) throw new Error(`${name} has no box.`);
+    await window.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    for (let turn = 0; turn < 20; turn++) {
+      await window.mouse.wheel(0, 400);
+      await window.waitForTimeout(30);
+    }
+    await motionSettled(window);
+    const longestScrolling = await window.evaluate(
       () => (globalThis as unknown as { longestTask: number }).longestTask,
     );
     console.log(
       `${name}: "tide" counted in ${counted} ms with its steps, "e" (${await bar
         .getByTestId("viewer-find-count")
-        .textContent()}) in ${many} ms; longest task ${Math.round(longestTask)} ms`,
+        .textContent()}) in ${many} ms; longest task ${Math.round(longestTask)} ms; scrolling ${Math.round(longestScrolling)} ms`,
     );
     await closeWithEsc(window, viewer);
   }
