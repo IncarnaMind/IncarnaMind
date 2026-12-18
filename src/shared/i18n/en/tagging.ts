@@ -1,16 +1,11 @@
 export const messages = {
   "tagging.automatic": "Automatic",
-  "tagging.automatic.local": "Runs on this computer.",
   "tagging.automatic.switch": "Tag and sort new Documents automatically",
   "tagging.cost.estimate": "{cost} per 100 Documents",
   "tagging.decision.auto": "Tev1 and Clef-Flash, picked per Document",
-  "tagging.intro": "Tags new Documents and suggests Folders.",
-  "tagging.localMode": "“Keep everything on this computer” is on: no cloud tagging.",
   "tagging.model": "Model for tagging",
   "tagging.place.folders": "in {names}",
   "tagging.place.notInFolder": "not in a Folder",
-  "tagging.plan": "Uses your ChatGPT plan, one Document at a time.",
-  "tagging.plan.paused": "Plan limit reached: tagging resumes at {time}.",
   "tagging.problem.api-key-unreadable":
     "Couldn’t tag: the saved key can’t be read. Enter it again.",
   "tagging.problem.auth":
@@ -56,7 +51,5 @@ export const messages = {
     "Stop, and don’t tag new Documents {places} with AI until you turn it back on",
   "tagging.stopped": "Stopped Tagging {places}",
   "tagging.stopped.notInFolder": "Stopped Tagging Documents {places}",
-  "tagging.stoppedIn": "Tagging with AI is stopped for Documents {places}.",
   "tagging.tagNotInFolder": "Tag Documents not in a Folder with AI",
-  "tagging.title": "Tagging",
 } as const satisfies Record<string, string>;

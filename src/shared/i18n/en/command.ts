@@ -96,8 +96,6 @@ export const messages = {
   "command.tab.show": "Go to Tab {n}",
   "command.tab.showLast": "Go to Last Tab",
   "command.tab.unpin": "Unpin Tab",
-  "command.tagging.turnOn": "Turn on tagging new Documents…",
-  "command.tagging.turnOn.keywords": "tags automatic tagging sorting switch on settings",
   "command.tellTask": "Tell the Running Task…",
   "command.tellTask.keywords": "tell message steer change research queue",
   "command.viewer.area.select": "Select an area as a figure",

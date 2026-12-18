@@ -77,7 +77,6 @@ export const messages = {
   "ai.moved": "已移到“设置 › {page}”",
   "ai.organize.automatic": "新文档到达时自动整理和打标签",
   "ai.organize.automatic.asks": "尚未允许 {service}：第一个文档发送前，IncarnaMind 会先问你。",
-  "ai.organize.automatic.line": "整理结果会等你确认",
   "ai.organize.pageImages": "以页面图片读取扫描件",
   "ai.organize.pageImages.line": "将扫描件的前几页作为图片发送到 {service}",
   "ai.payer.keys": "你的密钥 · 按密钥计费",

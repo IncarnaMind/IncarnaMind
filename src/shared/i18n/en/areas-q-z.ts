@@ -26,7 +26,6 @@ import { messages as signInRouteMessages } from "./signInRoute";
 import { messages as signOffMessages } from "./signOff";
 import { messages as skillsMessages } from "./skills";
 import { messages as skippedMessages } from "./skipped";
-import { messages as sortMessages } from "./sort";
 import { messages as sourcesMessages } from "./sources";
 import { messages as startGuideMessages } from "./startGuide";
 import { messages as statusMessages } from "./status";
@@ -90,7 +89,6 @@ export const messages = {
   ...signOffMessages,
   ...skillsMessages,
   ...skippedMessages,
-  ...sortMessages,
   ...sourcesMessages,
   ...startGuideMessages,
   ...statusMessages,

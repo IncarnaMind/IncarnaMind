@@ -22,6 +22,5 @@ export const messages = {
   "agents.asked.short.unavailable": "无法核对",
   "agents.asked.short.unkept": "部分未核对",
   "agents.asked.short.working": "{agent}正在核对",
-  "agents.asked.stop": "停止",
   "agents.asked.tryAgain": "重试",
 } satisfies Record<keyof typeof english, string>;

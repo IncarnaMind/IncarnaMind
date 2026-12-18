@@ -98,8 +98,6 @@ export const messages = {
   "command.tab.show": "转到第 {n} 个标签页",
   "command.tab.showLast": "转到最后一个标签页",
   "command.tab.unpin": "取消置顶标签页",
-  "command.tagging.turnOn": "开启自动给新文档打标签…",
-  "command.tagging.turnOn.keywords": "zidong dabiaoqian 自动打标签 标签 开启 设置",
   "command.tellTask": "告诉正在运行的任务…",
   "command.tellTask.keywords": "告诉 消息 调整 修改 研究 排队",
   "command.viewer.area.select": "选择区域作为图",

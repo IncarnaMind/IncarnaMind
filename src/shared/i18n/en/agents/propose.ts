@@ -27,8 +27,6 @@ export const messages = {
     "Not attached: the Document changed since it was read, and this sentence is no longer where it was. Read it again with cited: true.",
   "agents.propose.citationHandleChangedNamed":
     "Not attached: that passage in “{document}” changed since it was read. Read “{document}” again with cited: true.",
-  "agents.propose.citationHandleOutOfReach":
-    "Not attached: that passage is no longer shared or available. Read the document again with cited: true.",
   "agents.propose.citationInParagraph": "In {where}: {text}",
   "agents.propose.citationMalformed":
     "Not attached: malformed citation tag. Use a [:…] sentence handle from cited: true, [cite:passageId: exact quote], or a [cite:…] token from cite.",
