@@ -16,6 +16,19 @@ export function noteHolding(blockId: string): Editor | null {
   return null;
 }
 
+/** Resolves with the open note that holds the Block, once its Mind shows; null if it doesn't. */
+export function noteShowing(blockId: string, timeoutMs = 5_000): Promise<Editor | null> {
+  const until = performance.now() + timeoutMs;
+  return new Promise((resolve) => {
+    const look = () => {
+      const editor = noteHolding(blockId);
+      if (editor || performance.now() > until) resolve(editor);
+      else requestAnimationFrame(look);
+    };
+    look();
+  });
+}
+
 /** The note the element is in, whose own undo ⌘Z reaches there. */
 export function noteAround(element: Element | null): Editor | null {
   if (!element) return null;

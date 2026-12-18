@@ -670,6 +670,39 @@ describe("changes the User can take back", () => {
     );
   });
 
+  // protects=deleting a Document the User's Notes cite says how many, each Note once (#345); fails_when=the line says nothing of them, counts a Note twice, or counts a deleted or unlisted Note; no_claim=which Notes the core finds.
+  test("a delete says how many Notes cite what went, each once, in English and Chinese", async () => {
+    const chinese = undoLines((key, params) => translate("zh-CN", key, params)).said;
+    const other = { ...mind, id: "m2" };
+    const earlier = { ...mind, id: "m3", supersededBy: "m" };
+    useAppStore.setState({ minds: [mind, other, earlier] });
+    const notes = [
+      { mindId: "m", cited: [{ documentId: "a", blockId: "p1" }] },
+      {
+        mindId: "m2",
+        cited: [
+          { documentId: "b", blockId: "p2" },
+          { documentId: "a", blockId: "p3" },
+        ],
+      },
+      { mindId: "m3", cited: [{ documentId: "a", blockId: "p4" }] },
+      { mindId: "gone", cited: [{ documentId: "a", blockId: "p5" }] },
+    ];
+    emit("citations.changed", { notes });
+
+    await useAppStore.getState().deleteDocuments(["a"]);
+    expect(said(top())).toBe("Moved “a v0” to Recently deleted · cited in 2 notes");
+    expect(chinese(top())).toBe("已将“a v0”移到回收站 · 2 篇笔记引用了它");
+    useAppStore.setState({ documents: [doc("a"), doc("b"), doc("c")] });
+    await useAppStore.getState().deleteDocuments(["a", "b"]);
+    expect(said(top())).toBe("Moved 2 Documents to Recently deleted · cited in 2 notes");
+    expect(chinese(top())).toBe("已将 2 个文档移到回收站 · 2 篇笔记引用了它们");
+    await useAppStore.getState().deleteDocuments(["c"]);
+    expect(said(top())).toBe("Moved “c v0” to Recently deleted");
+
+    emit("citations.changed", { notes: notes.map(({ mindId }) => ({ mindId, cited: [] })) });
+  });
+
   const slow = () => {
     let finish: () => void = () => undefined;
     const done = new Promise<void>((resolve) => {

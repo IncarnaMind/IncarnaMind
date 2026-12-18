@@ -283,6 +283,7 @@ import { createCheckRecord } from "./checkRecord";
 import { markReadSet } from "./checkRecord/markReadSet";
 import { createWallGate, NO_READING_REASONS, withheldDocumentLabel } from "./checkRecord/wallGate";
 import { createCitationStyles } from "./citationStyles";
+import { createCitedIn } from "./citedIn";
 import { type CitedPages, type CitedPlace, createCitedPages } from "./citedPages";
 import { COMPARISON_TASK, createComparisons } from "./comparisons";
 import { createConnectors } from "./connectors";
@@ -1227,6 +1228,9 @@ export function createCore(adapters: CoreAdapters): Core {
     }
   };
   let noteReadAgain: ((mindId: string) => void) | undefined;
+  const citedIn = createCitedIn(db, content, (notes) =>
+    events.emit("citations.changed", { notes }),
+  );
   const mindIndex = createMindIndex({
     db,
     now,
@@ -1236,6 +1240,7 @@ export function createCore(adapters: CoreAdapters): Core {
         noteReadAgain?.(mindId);
       } finally {
         reframed.keep(mindId);
+        citedIn.read(mindId);
       }
     },
     reportError: (error) => console.error(error),
@@ -8762,6 +8767,7 @@ export function createCore(adapters: CoreAdapters): Core {
     log: adapters.log ?? silentLogger,
   });
   mindIndex.start();
+  citedIn.start();
   leftEmptyNotes.purge();
 
   // Everything a Task needs is up: those a quit or a crash left go on, or wait for the User.
@@ -8901,6 +8907,7 @@ export function createCore(adapters: CoreAdapters): Core {
       });
     },
     listMinds: async () => listedMinds(),
+    listCitedIn: async () => citedIn.list(),
     renameMind: async (mindId, title) => {
       const mind = minds.rename(mindId, title);
       mindsChanged();
@@ -11557,6 +11564,7 @@ export function createCore(adapters: CoreAdapters): Core {
       checkpoints.close();
       aiUse.close();
       mindIndex.close();
+      citedIn.close();
       reframed.close();
       events.clear();
       content.closeAll();

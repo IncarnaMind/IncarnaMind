@@ -1,12 +1,4 @@
-import {
-  type ReactNode,
-  type Ref,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Document, LibraryGroup, LinkedFolder } from "../../../core/api";
 import { formatBytes } from "../../../shared/bytes";
 import { formatShortDate, formatTime } from "../../../shared/dates";
@@ -31,7 +23,9 @@ import { reviewProblemKind, reviewReason } from "../reviewProblems";
 import { scanWords } from "../scanStatus";
 import { useAppStore } from "../store";
 import { chipsOf } from "../tagEditing";
+import { CitedInRow } from "./CitedInRow";
 import { DocumentStatusLines } from "./DocumentStatusLines";
+import { Row, Rows } from "./InfoRows";
 import { DocumentLineIcon, FolderLineIcon } from "./icons";
 import { TagDot } from "./TagColour";
 import { buttonClass } from "./ui";
@@ -170,40 +164,6 @@ function Header({ icon, name, line }: { icon: ReactNode; name: string; line: str
         </p>
       </div>
     </div>
-  );
-}
-
-function Rows({ children }: { children: ReactNode }) {
-  return (
-    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 px-4 py-3 text-ui leading-5 select-text">
-      {children}
-    </dl>
-  );
-}
-
-function Row({
-  label,
-  testId,
-  focusRef,
-  children,
-}: {
-  label: string;
-  testId: string;
-  focusRef?: Ref<HTMLElement>;
-  children: ReactNode;
-}) {
-  return (
-    <>
-      <dt className="text-ink-meta">{label}</dt>
-      <dd
-        ref={focusRef}
-        tabIndex={focusRef ? -1 : undefined}
-        data-testid={testId}
-        className="min-w-0 break-words text-ink [overflow-wrap:anywhere]"
-      >
-        {children}
-      </dd>
-    </>
   );
 }
 
@@ -376,6 +336,7 @@ function DocumentInfo({ document }: { document: Document }) {
         <Row label={t("info.folder")} testId="info-folder">
           {folder?.name ?? t("library.unsorted")}
         </Row>
+        <CitedInRow documentId={document.id} />
         {importedAs && (
           <Row label={t("info.mind")} testId="info-imported-as">
             <span className="block">{t("info.importedAs")}</span>

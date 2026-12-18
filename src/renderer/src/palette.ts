@@ -42,7 +42,7 @@ import { paletteFocusOf } from "./commands/targets";
 import { useComposer } from "./composer";
 import { conversationLabel, openConversation } from "./conversations";
 import { figureHandle } from "./editor/figureHandle";
-import { noteHolding } from "./editor/noteKeymap";
+import { noteShowing } from "./editor/noteKeymap";
 import { cursorAtBlock } from "./editor/notePlace";
 import { type FindableKind, type FoundObject, findable } from "./finding";
 import { currentTabOf } from "./layoutSlice";
@@ -625,19 +625,6 @@ export function activeOf(
     items.find((item) => item.kind !== "ask" && fresh(item)) ??
     (searching ? undefined : items.find(fresh))
   );
-}
-
-/** Resolves with the open note that holds the Block, once its Mind shows; null if it doesn't. */
-function noteShowing(blockId: string, timeoutMs = 5_000) {
-  const until = performance.now() + timeoutMs;
-  return new Promise<ReturnType<typeof noteHolding>>((resolve) => {
-    const look = () => {
-      const editor = noteHolding(blockId);
-      if (editor || performance.now() > until) resolve(editor);
-      else requestAnimationFrame(look);
-    };
-    look();
-  });
 }
 
 /** Whether Enter opens this item in a preview tab that the next Document replaces. */

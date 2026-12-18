@@ -64,6 +64,7 @@ import {
   renamed,
   retagged,
 } from "./changes";
+import { citedInWords, loadCitedIn } from "./citedIn";
 import { useComposer } from "./composer";
 import { core, files } from "./core";
 import { LIBRARY_DELETED } from "./deletedItems";
@@ -1233,6 +1234,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           documentUpdates.flush();
           set({ documents });
         });
+        loadCitedIn();
         const [
           minds,
           settings,
@@ -2047,6 +2049,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           const live = before.filter((each) => asked.has(each.id)).map((each) => each.id);
           if (live.length === 0) return;
           const first = before.find((each) => each.id === live[0]);
+          const cited = citedInWords(live);
           const gone = new Set(live);
           const removed = before.filter((each) => gone.has(each.id));
           const at = new Map(before.map((each, index) => [each.id, index]));
@@ -2086,7 +2089,14 @@ export const useAppStore = create<AppState>()((set, get) => {
           const onDisk = get().linkedFolders.find((each) => each.id === first?.linkedFolderId);
           if (live.length === 1 && onDisk) {
             const folder = linkedFolderName(onDisk.path);
-            change.said = (t) => t("object.removed.keepsFile", { name: shown, folder });
+            change.said = (t) =>
+              cited
+                ? t("object.removed.keepsFile.cited", { name: shown, folder, cited: cited(t) })
+                : t("object.removed.keepsFile", { name: shown, folder });
+          } else if (cited) {
+            const said = change.said;
+            change.said = (t, cut) =>
+              t("object.withCitedIn", { said: said(t, cut), cited: cited(t) });
           }
           push(change);
         }),
