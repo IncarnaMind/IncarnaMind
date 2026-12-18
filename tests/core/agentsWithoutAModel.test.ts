@@ -58,7 +58,8 @@ describe("outside agents while IncarnaMind has no AI model of its own", () => {
           "run_analysis",
         ]),
       );
-      expect(names).toHaveLength(22);
+      // The two sorting Tools aren't offered while Organize is frozen (#4649).
+      expect(names).toHaveLength(20);
     }
   });
 
@@ -99,6 +100,7 @@ describe("outside agents while IncarnaMind has no AI model of its own", () => {
     const { launch } = await started.core.connectAgent({ name: "Codex", folderIds: [folder.id] });
     const names = await namesOf(await connectLegacyAgent(launch));
     expect(names).toEqual(expect.arrayContaining(NEED_A_MODEL));
-    expect(names).toHaveLength(24);
+    // Every Tool but the two sorting ones, which aren't offered while Organize is frozen (#4649).
+    expect(names).toHaveLength(22);
   });
 });

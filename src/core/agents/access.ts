@@ -1404,6 +1404,8 @@ export interface AgentAccess extends AgentPreloadAccess {
   readonly allowedTools?: readonly AgentToolName[];
   /** True when a Note conversation receives Documents as files in `library/` (#4392). */
   readonly conversationFiles?: boolean;
+  /** False while Organize is frozen: `list_sorting` and `propose_sorting` aren't offered (#4649). */
+  readonly organizes?: boolean;
   /** Mirrored subfolder name active for this conversation when different from `library` (#4392). */
   readonly libraryDir?: string;
   /** Returns a one-line refusal pointing to the mirrored folder if `name` is withheld (#4392). */
@@ -1788,6 +1790,8 @@ export function forgetTold(
 }
 
 export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.MeetingNotes {
+  /** False while Organize is frozen: the sorting Tools aren't offered (#4649). */
+  organizes?: boolean;
   sorting: AgentSorting;
   /** The pairing, if it may call now; otherwise throws `AgentRefusedError`. */
   admit(pairingId: string): AdmittedPairing;
@@ -10794,6 +10798,7 @@ export function createAgentAccess(
       return currentPartBound();
     },
     ...(grant?.kind === "conversation" && { allowedTools: grant.tools }),
+    ...(deps.organizes === false && { organizes: false }),
     ...(conversationFiles && conversationFilesAccessFields(grant)),
     ...(conversationFiles && grant?.beforeToolCall && { beforeMcpToolCall: grant.beforeToolCall }),
     ...(grant?.requestTrace && { requestTrace: grant.requestTrace }),
