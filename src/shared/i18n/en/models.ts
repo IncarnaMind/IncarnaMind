@@ -39,5 +39,4 @@ export const messages = {
   "models.removed.answers": "Removed {provider}. Answers now use {model}.",
   "models.removed.automatic": "Removed {provider}. Its defaults are back to Automatic.",
   "models.removed.noAnswers": "Removed {provider}. Choose a model for Answers.",
-  "models.sorting.chat": "Use {model}",
 } as const satisfies Record<string, string>;

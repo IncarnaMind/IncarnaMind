@@ -151,7 +151,6 @@ test("nothing set up: Your AI and the agents to connect, then only the jobs that
   await expect(settings.getByTestId("check-writes-settings")).toContainText(
     "Check what your own AI writes",
   );
-  await expect(settings.getByTestId("model-default-row-sorting")).toBeVisible();
   await expect(settings.getByTestId("model-default-row-transcription")).toBeVisible();
   await expect(settings.getByTestId("ai-document-search")).toBeVisible();
   await expect(settings.getByTestId("spending-cap-settings")).toHaveCount(0);
@@ -192,9 +191,6 @@ test("Claude Code connected, no model: its row, Connect another agent…, then t
   await expect(settings.getByTestId("agents-enabled")).toHaveCount(0);
   await expect(settings.getByTestId("agents-list")).toHaveCount(0);
   for (const row of MODEL_ROWS) await expect(settings.getByTestId(row), row).toHaveCount(0);
-  await expect(settings.getByTestId("model-default-row-sorting")).not.toContainText(
-    "Ask your connected AI to suggest Folders and Tags.",
-  );
   await shot(window, "ai-claude-en-1440");
 
   const another = settings.getByTestId("agents-connect-another");
@@ -281,10 +277,6 @@ test("Claude Code connected and a model: Your AI first, then every job, Accounts
   await expect(settings.getByTestId("check-writes-settings")).toContainText(
     "Check what the assistant and your own AI write",
   );
-  await expect(settings.getByTestId("models-sorting").locator("option")).toContainText([
-    "Use Claude Haiku 5.5",
-  ]);
-  await expect(settings.getByTestId("models-sorting")).not.toContainText("your AI model");
   await expect(settings.getByTestId("spending-cap-settings")).toBeVisible();
   await shot(window, "ai-claude-model-en-1440");
   await showSettingsPage(window, "general");

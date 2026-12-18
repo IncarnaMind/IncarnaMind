@@ -12,10 +12,10 @@ import { ProviderLogo } from "./ProviderLogo";
 const NOWHERE: readonly SettingsTarget[] = [];
 
 /**
- * A key Accounts and keys keeps for a job other than Answers (sorting, meeting transcription,
- * ordering search results): its company, what it is used for and whether it works, and Change key,
- * which opens `form` in place, and Remove key. `reachedBy`: the Settings targets that scroll to it
- * and open Change key (a refused key's "Check the key").
+ * A key Accounts and keys keeps for a job other than Answers (meeting transcription, ordering
+ * search results), or one kept from sorting: its company, what it is used for and whether it
+ * works, and Change key, which opens `form` in place, and Remove key. `reachedBy`: the Settings
+ * targets that scroll to it and open Change key (a refused key's "Check the key").
  */
 export function KeyRow({
   testId,
@@ -40,12 +40,13 @@ export function KeyRow({
   fallback?: ReactNode;
   status: string;
   state?: RowState | null;
-  change: string;
+  /** Left out, with `form`, for a key nothing uses any more: it can only be removed. */
+  change?: string;
   /** Left out where removing the key would stop a job with nothing to go back to. */
   remove?: string;
   onRemove?(): Promise<void>;
   /** The form that changes the key in place; `done` puts it away. */
-  form(done: () => void): ReactNode;
+  form?(done: () => void): ReactNode;
   /** A line under the row while the form is away, such as the key's not being checked. */
   note?: ReactNode;
   reachedBy?: readonly SettingsTarget[];
@@ -92,17 +93,19 @@ export function KeyRow({
         changing ? undefined : (
           <>
             {state && <AccountState state={state} />}
-            <button
-              type="button"
-              data-testid={`${testId}-change`}
-              onClick={() => {
-                setProblem(null);
-                setChanging(true);
-              }}
-              className={buttonStyle("secondary", "sm")}
-            >
-              {change}
-            </button>
+            {change && form && (
+              <button
+                type="button"
+                data-testid={`${testId}-change`}
+                onClick={() => {
+                  setProblem(null);
+                  setChanging(true);
+                }}
+                className={buttonStyle("secondary", "sm")}
+              >
+                {change}
+              </button>
+            )}
             {remove && onRemove && (
               <button
                 type="button"
@@ -119,7 +122,7 @@ export function KeyRow({
     >
       {below && (
         <div className="flex flex-col gap-1 pl-11">
-          {changing ? form(() => setChanging(false)) : note}
+          {changing && form ? form(() => setChanging(false)) : note}
           {problem && <ProblemLine>{problem}</ProblemLine>}
         </div>
       )}
