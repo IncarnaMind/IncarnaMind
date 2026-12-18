@@ -8,6 +8,7 @@ import { useSettingsTarget } from "../../settingsTarget";
 import { speechModelDownload, transcribesHere } from "../../speechModelDownload";
 import { useAppStore } from "../../store";
 import { type Read, useRead } from "../../useRead";
+import { useDownloadSources } from "../DownloadSources";
 import { CheckLineIcon } from "../icons";
 import { ProblemLine } from "../ProblemLine";
 import { ReadProblem } from "../ReadProblem";
@@ -55,6 +56,8 @@ export function SpeechModelStatus({
   where: "sheet" | "settings";
 }) {
   const t = useT();
+  const failed = read.state === "ready" && read.data?.state === "failed" ? read.data.error : null;
+  const sources = useDownloadSources(failed, () => void downloadSpeechModel(), "speech-model");
   if (read.state === "failed") {
     return (
       <ReadProblem read={read} words={t("meetings.model.readFailed")} testId="speech-model-read" />
@@ -71,6 +74,7 @@ export function SpeechModelStatus({
           testId: "speech-model-retry",
           onClick: () => void downloadSpeechModel(),
         }}
+        disclosure={sources.toggle ? sources : undefined}
       >
         {t(model.error?.kind === "load" ? "meetings.model.loadFailed" : "meetings.model.failed")}
       </ProblemLine>

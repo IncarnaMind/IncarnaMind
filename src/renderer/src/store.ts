@@ -507,6 +507,7 @@ export interface AppState extends LayoutSlice {
   downloadOnlineOnlyFiles(linkedFolderId: string): Promise<void>;
   /** Shows a Linked folder in the system's file manager. */
   showLinkedFolder(linkedFolderId: string): Promise<void>;
+  openFolderAccessSettings(): Promise<void>;
   /**
    * "Locate folder…": the system's folder picker, then the Linked folder is
    * looked for there, its Documents keeping their ids and Citations. Says why
@@ -2277,6 +2278,8 @@ export const useAppStore = create<AppState>()((set, get) => {
       attempt(async () => {
         await files.showLinkedFolder(linkedFolderId);
       }),
+
+    openFolderAccessSettings: () => attempt(() => files.openFolderAccessSettings()),
 
     // Its Documents follow the core's events, as its scan finds them there.
     locateLinkedFolder: (linkedFolderId) =>

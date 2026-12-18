@@ -720,6 +720,14 @@ describe("a Note's conversation on the User's own Codex (#3653)", () => {
     expect(await converse().ended).toEqual({ kind: "failed", reason: "plan-limit" });
   });
 
+  // protects=a turn Codex ends because it never reached its service is told as a lost connection by Codex's own error kind, and one its service answered with an error is not; fails_when=no connection reads as a plain failure, or a server's error reads as offline
+  it("names a request that never reached Codex's service", async () => {
+    await mode("conv-no-connection");
+    expect(await converse().ended).toEqual({ kind: "failed", reason: "offline" });
+    await mode("conv-server-error");
+    expect(await converse().ended).toEqual({ kind: "failed", reason: "service" });
+  });
+
   // protects=a turn Codex ends because the request is past its model's context window is told by Codex's own error kind, as Claude Code's is (#3970); fails_when=it reads as a plain failure with a Try again that fails the same way
   it("names a request past the model's context window", async () => {
     await mode("conv-too-long");

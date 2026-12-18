@@ -43,12 +43,11 @@ import { extractCsv } from "./formats/csv";
 import { htmlTitleOf } from "./formats/html";
 import { readWebPage, SAVED_PICTURE } from "./formats/web";
 import { readWorkbook, workbookSheets } from "./formats/xlsx";
-import { isPackageKind } from "./formats/zip";
 import { headOf, ownText, processedOf } from "./laidOut";
 import { keywordRows } from "./ownText";
 import type { BuiltPassage } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
-import { finishReadStamp, refuseTooLargePackage, startReadStamp } from "./readFreshness";
+import { finishReadStamp, refuseTooLarge, startReadStamp } from "./readFreshness";
 import { documentTitle } from "./title";
 import type { PictureProblem } from "./web/pictures";
 
@@ -674,9 +673,7 @@ export async function processFile(
   channel: ReadingChannel | null = null,
   password?: string,
 ): Promise<ProcessingResult> {
-  const refused = isPackageKind(job.kind)
-    ? await refuseTooLargePackage(job.file, job.kind, unreadable)
-    : null;
+  const refused = await refuseTooLarge(job.file, job.kind, unreadable);
   if (refused) return refused;
   const beforeStamp = await startReadStamp(job.file);
   const bytes = await readBytes(job.file);

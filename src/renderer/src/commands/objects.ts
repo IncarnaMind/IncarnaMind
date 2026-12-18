@@ -764,7 +764,7 @@ export const linkedFolderCommands: readonly Command[] = [
     appliesTo: ["linkedFolder", "folder"],
     when: (ctx) => linkedOf(ctx) !== undefined,
     enabled: (ctx) =>
-      linkedOf(ctx)?.status === "unavailable"
+      linkedOf(ctx)?.status === "unavailable" && !linkedOf(ctx)?.noAccess
         ? { reason: "linkedFolders.reveal.unavailableReason" }
         : true,
     reversible: true,

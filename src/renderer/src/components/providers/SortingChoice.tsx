@@ -227,6 +227,8 @@ export function SortingLine({
   reading?: boolean;
 }) {
   const t = useT();
+  // Frozen, no new Document is tagged, so nothing goes to the service for Suggestions (#4649).
+  const sends = useAppStore((state) => state.library?.organizeFrozen !== true);
   const rows = (each: SortingOption | null) => {
     if (!each) {
       return <p className="text-small leading-5 text-ink-meta">{t("setup.sorting.none")}</p>;
@@ -237,7 +239,7 @@ export function SortingLine({
           <p className="text-small leading-5 text-ink-meta">
             {t(each.provider ? "setup.sorting.uses" : "setup.sorting.here")}
           </p>
-          {each.provider && (
+          {each.provider && sends && (
             <p className="text-small leading-5 text-ink-meta">
               {t("setup.sorting.sendsWhenOn", { service: each.provider })}
             </p>
@@ -253,7 +255,7 @@ export function SortingLine({
           })}
         </p>
         <p className="text-small leading-5 text-ink-meta">{t("setup.sorting.chat.hints")}</p>
-        {each.provider && (
+        {each.provider && sends && (
           <p className="text-small leading-5 text-ink-meta">
             {t("setup.sorting.sendsWhenOn", { service: each.provider })}
           </p>

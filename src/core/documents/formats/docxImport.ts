@@ -68,6 +68,7 @@ import {
 import { emuToPixels } from "../../pageDefaults";
 import { importedRowAttrs, importedTableNode } from "../../tableDimensions";
 import { headingLevelOf, paragraphHeadingLevel, textIn } from "./docx";
+import { CommentPlaces, isAiTextNote } from "./docxCommentPlaces";
 import { LookReader, type ParagraphLookContext, type TableLookContext } from "./docxLook";
 import {
   NS_STRICT,
@@ -842,6 +843,7 @@ class Reader {
   private field: OpenField | null = null;
   /** The comments whose range the text being read is inside, by the file's `w:id` (#328). */
   private readonly openComments = new Set<string>();
+  private readonly commentPlaces = new CommentPlaces();
   /** Body-level marks (bookmarks, ranges) waiting for the next paragraph to hold them. */
   private pending: NodeJSON[] = [];
   /** The content of the paragraph read last, which takes marks no paragraph follows. */
@@ -948,7 +950,7 @@ class Reader {
     const commentsXml = await read("/comments");
     for (const comment of commentsXml ? elements(parseXml(commentsXml)) : []) {
       const id = comment.attrs["w:id"];
-      if (comment.name !== "w:comment" || id === undefined) continue;
+      if (comment.name !== "w:comment" || id === undefined || isAiTextNote(comment)) continue;
       // A comment is named by its last paragraph's `w14:paraId`, which commentsExtended names.
       const paragraphs = [...walk(comment)].filter((each) => each.name === "w:p");
       const paraId = paragraphs.at(-1)?.attrs["w14:paraId"] ?? null;
@@ -1165,6 +1167,7 @@ class Reader {
       else blocks.push({ ...paragraphNode("paragraph", {}), content: this.pending });
       this.pending = [];
     }
+    this.commentPlaces.place(blocks, this.commentIds);
     this.wholeChanges(blocks);
     this.countKeptChanges();
     const { header, footer } = this.pageFurniture(body);
@@ -1533,6 +1536,7 @@ class Reader {
     this.fieldDepth = 0;
     this.field = null;
     this.inline(p, [], node.content);
+    this.commentPlaces.paragraph(node.content);
     const unfinished = this.takeField();
     if (unfinished) {
       node.content.push(
@@ -1752,6 +1756,7 @@ class Reader {
             if (element.name === "w:commentRangeStart") this.openComments.add(id);
             else this.openComments.delete(id);
           }
+          if (element.name === "w:commentRangeStart") this.commentPlaces.seen(id);
           break;
         }
         case "w:r":
@@ -2017,6 +2022,7 @@ class Reader {
         break;
       case "w:commentReference":
         // The comment itself is the Mind's comment (#328), on the words its range covers.
+        this.commentPlaces.seen(element.attrs["w:id"]);
         break;
       case "w:sym":
         out.push(this.atom("symbol", this.place(element), {}));

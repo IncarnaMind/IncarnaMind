@@ -72,7 +72,9 @@ export const messages = {
   "library.fix.readAgain": "Read it again",
   "library.fix.retry": "Retry",
   "library.fix.scan": "A scan with no text yet",
-  "library.fix.tooLarge": "This file is too large to open",
+  "library.fix.tooLarge": "This file is too large to open: split it into smaller files",
+  "library.fix.tooLargeLimit":
+    "This file is too large to open (limit {limit}): split it into smaller files",
   "library.format.csv": "CSV",
   "library.format.docx": "Word",
   "library.format.folder": "Folder",

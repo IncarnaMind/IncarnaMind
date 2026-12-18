@@ -11,7 +11,7 @@ import {
   dialogClass,
   dialogTitleClass,
 } from "../ui";
-import { useModal } from "../useModal";
+import { useBackdropClose, useModal } from "../useModal";
 import { downloadSpeechModel, SpeechModelStatus, useSpeechModel } from "./SpeechModel";
 
 const close = () => useRequests.getState().clear("firstRecording");
@@ -32,6 +32,7 @@ export function FirstRecordingSheet() {
   const state = read.state === "ready" ? read.data?.state : undefined;
   const start = useRef<HTMLButtonElement>(null);
   const dialog = useModal(open, { initialFocus: start });
+  useBackdropClose(dialog, close);
   useEffect(() => {
     if (model && state === "not-downloaded") void downloadSpeechModel();
   }, [model, state]);

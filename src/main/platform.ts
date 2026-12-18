@@ -1320,7 +1320,7 @@ export async function createElectronAdapters(
       import.meta.env.MODE === "test"
         ? wrapTestMeetingSummaryAgent(summarizeWithMeetingAgent, testOwnAiCommands)
         : summarizeWithMeetingAgent,
-    ...(ownAi && { ownAi }),
+    ...(ownAi && { ownAi: { online: net.isOnline, ...ownAi } }),
     ...conversationFilesAdapters,
     ...(import.meta.env.MODE !== "test"
       ? {

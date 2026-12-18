@@ -722,10 +722,12 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
           },
         }),
       });
+      // Organize on, as its sorting Tools are measured too (#4649).
       const started = await startAgentsCore(replyingModel(), {
         canvasFiles,
         analysisRuntime,
         deckFiles: createNodeDeckFiles(),
+        backgroundTagging: true,
       });
       const { core, log } = started;
       if (language !== "en") await core.updateSettings({ user: { language } });
@@ -3166,7 +3168,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     // 2. Live list_sorting and list_minds with 100 long-named Chinese Folders (>35KB) and 220 Tags never overflow bound.
     const sources = await createSourceFolder();
     const docPath = await writeSourceFile(sources, "Note.md", "Harbour cargo log.");
-    const { core } = await startAgentsCore(replyingModel("ok"));
+    const { core } = await startAgentsCore(replyingModel("ok"), { backgroundTagging: true });
     await addAndProcess(core, [docPath]);
     for (let i = 0; i < 100; i++) {
       await core.createLibraryGroup({

@@ -11,6 +11,7 @@ const RETRIED: ReadonlySet<NoteTurnProblem> = new Set<NoteTurnProblem>([
   "outside",
   "unreadable",
   "service",
+  "offline",
   "too-much",
   "no-reply",
   "background-stopped",
