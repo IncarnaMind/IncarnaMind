@@ -140,7 +140,7 @@ for (const language of ["en", "zh-CN"] as const) {
     panel = await openInfo(window, "Lease");
     const count = panel.getByTestId("info-cited-in-count");
     await expect(count).toHaveText(t("info.citedIn.notes.other", { count: "3" }));
-    await expect(panel.getByTestId("info-cited-in")).toContainText(t("info.citedIn"));
+    await expect(panel.locator("dt", { hasText: t("info.citedIn") })).toBeVisible();
     await pointAndClick(window, count);
     const list = panel.getByTestId("info-cited-in-notes");
     await expect(list.getByRole("button")).toHaveText([first, second, third]);
