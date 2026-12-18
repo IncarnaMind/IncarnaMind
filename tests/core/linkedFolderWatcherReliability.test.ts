@@ -17,7 +17,6 @@ import { createSweepScheduler } from "../../src/core/documents/sweepScheduler";
 import { fsWatchFolder, type WatchFolder } from "../../src/core/documents/watcher";
 import {
   diffTreeSnapshots,
-  nextSweepDelayMs,
   scanChangedDirs,
   scanTreeSnapshot,
 } from "../../src/core/documents/watchSweep";
@@ -145,16 +144,6 @@ describe("watchSweep metadata snapshot and adaptive backoff (#4407)", () => {
       "/new.txt",
       "/old.txt",
     ]);
-  });
-
-  test("nextSweepDelayMs backs off when idle and scales with cost up to maxMs", () => {
-    const base = { minMs: 1200, idleMs: 15_000, maxMs: 300_000, budget: 0.002 };
-    expect(nextSweepDelayMs(1, { ...base, idleStreak: 0 })).toBe(1200);
-    expect(nextSweepDelayMs(1, { ...base, idleStreak: 1 })).toBe(2400);
-    expect(nextSweepDelayMs(1, { ...base, idleStreak: 4 })).toBe(15_000);
-    expect(nextSweepDelayMs(120, { ...base, idleStreak: 0 })).toBe(12_000);
-    expect(nextSweepDelayMs(120, { ...base, idleStreak: 3 })).toBe(60_000);
-    expect(nextSweepDelayMs(1000, { ...base, idleStreak: 3 })).toBe(300_000);
   });
 });
 

@@ -3,7 +3,6 @@ import type { ComparisonProblem } from "../../src/core";
 import {
   cellProblemMessage,
   cellToFill,
-  comparisonCellCounts,
   comparisonCellOf,
   comparisonQuestionsOf,
   comparisonRowMatchesFilter,
@@ -22,32 +21,6 @@ describe("Reading a comparison table", () => {
     ).toEqual([{ id: "q1", text: "A" }]);
     expect(comparisonCellOf({ status: "odd" })).toMatchObject({ status: "waiting", problem: null });
     expect(comparisonCellOf({ status: "failed" })).toMatchObject({ problem: "unknown" });
-  });
-
-  test("title counts distinguish found nothing from failure and follow the latest cells", () => {
-    const cells = [
-      { questionId: "q1", status: "done" },
-      { questionId: "q2", status: "failed", problem: "not-found" },
-      { questionId: "q3", status: "failed", problem: "network" },
-      { questionId: "q4", status: "waiting" },
-      { questionId: "q5", status: "writing" },
-    ].map(comparisonCellOf);
-    expect(comparisonCellCounts(cells)).toMatchObject({
-      total: 5,
-      settled: 3,
-      notFound: 1,
-      failed: 1,
-    });
-    const refilled = cells.map((cell) =>
-      comparisonCellOf({ ...cell, status: "done", problem: null }),
-    );
-    expect(comparisonCellCounts(refilled)).toMatchObject({
-      total: 5,
-      settled: 5,
-      notFound: 0,
-      failed: 0,
-    });
-    expect(comparisonCellCounts([])).toMatchObject({ total: 0, notFound: 0, failed: 0 });
   });
 
   test("problem filters match rows by any cell, and combine only where both kinds occur", () => {

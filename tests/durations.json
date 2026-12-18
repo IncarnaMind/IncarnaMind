@@ -1192,7 +1192,6 @@
   "tests/renderer/numbering.test.ts": 1.2,
   "tests/renderer/officeFontNames.test.ts": 0,
   "tests/renderer/ollamaProblem.test.ts": 0,
-  "tests/renderer/ollamaRead.test.ts": 0,
   "tests/renderer/openCurrentVersion.test.ts": 0.8,
   "tests/renderer/openTable.test.ts": 1,
   "tests/renderer/opinions.test.ts": 0.1,

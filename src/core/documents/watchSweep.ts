@@ -328,25 +328,3 @@ export function diffTreeSnapshots(
   }
   return changed;
 }
-
-/**
- * Self-throttling delay until the next safety-net sweep, scaled from measured cost so total CPU
- * stays inside one budget regardless of folder size or count.
- */
-export function nextSweepDelayMs(
-  costMs: number,
-  {
-    minMs,
-    idleMs,
-    maxMs,
-    idleStreak,
-    budget = 0.002,
-  }: { minMs: number; idleMs: number; maxMs: number; idleStreak: number; budget?: number },
-): number {
-  const safeCost = Math.max(0, costMs);
-  if (idleStreak <= 0) {
-    return Math.min(maxMs, Math.max(minMs, Math.round(safeCost / Math.max(budget * 5, 0.01))));
-  }
-  const backedOff = Math.min(idleMs, minMs * 2 ** Math.min(idleStreak, 4));
-  return Math.min(maxMs, Math.max(backedOff, Math.round(safeCost / budget)));
-}

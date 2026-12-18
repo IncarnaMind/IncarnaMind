@@ -11,7 +11,6 @@ import {
   redoNoteHistory,
   releaseStructureStep,
   reserveStructureStep,
-  undoFromMenu,
   undoNoteHistory,
 } from "../../src/renderer/src/editor/comparisonStructureUndo";
 import { useUndo } from "../../src/renderer/src/undo";
@@ -212,7 +211,7 @@ describe("A comparison table's rows, all written by the core", () => {
     await removeRow(handle, first.id);
     await settled(client);
     expect(rowIds(editor)).toEqual([second.id]);
-    expect(undoFromMenu(editor)).toBe(true);
+    expect(undoNoteHistory(editor)).toBe(true);
     await vi.waitFor(() => expect(rowIds(editor)).toEqual([first.id, second.id]));
     expect(rowsOf(editor)[0]?.text).toContain("90 days");
 
@@ -248,7 +247,7 @@ describe("A comparison table's rows, all written by the core", () => {
     typeText(editor, " edited");
     expect(editor.getText()).toContain("edited");
 
-    expect(undoFromMenu(editor)).toBe(true);
+    expect(undoNoteHistory(editor)).toBe(true);
     expect(editor.getText()).not.toContain("edited");
     expect(rowIds(editor)).toEqual([second.id, first.id]);
     expect(undoNoteHistory(editor)).toBe(true);

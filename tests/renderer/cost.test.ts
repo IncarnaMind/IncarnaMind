@@ -6,7 +6,6 @@ import {
   formatMoney,
   formatSpent,
   formatTokens,
-  notCheckedKey,
   perHundredAnswers,
   reasonText,
   runStopParts,
@@ -236,14 +235,6 @@ describe("Cost in words", () => {
     expect(runStopText({ reason: "plan-limit", resetsAt: tomorrow }, t("en"), "en", now)).toMatch(
       /^Plan limit reached · Try again after 13 Oct, (14:30|2:30 pm)$/,
     );
-  });
-
-  test("the items a stop left say they weren't checked, and why", () => {
-    expect(translate("en", notCheckedKey({ reason: "cost-cap" }))).toBe("not checked: cost cap");
-    expect(translate("en", notCheckedKey({ reason: "plan-limit", resetsAt: null }))).toBe(
-      "not checked: plan limit",
-    );
-    expect(translate("zh-CN", notCheckedKey({ reason: "cost-cap" }))).toBe("未核对：已达花费上限");
   });
 
   test("the estimate shows above a dollar or under a cap, with tokens and the month so far, never model calls; a plan or this computer shows none", () => {

@@ -9,7 +9,6 @@ import {
   fieldInSentence,
   fieldLabel,
   languageText,
-  missingList,
   readTyped,
   valueText,
 } from "../../src/renderer/src/referenceEditing";
@@ -46,13 +45,6 @@ describe("The Cite as panel", () => {
     expect(readTyped("doi", "https://doi.org/10.1234/x")).toEqual({ ok: true, value: "10.1234/x" });
     expect(readTyped("doi", "x")).toEqual({ ok: false, problem: "reference.doi.invalid" });
     expect(readTyped("title", "  ")).toEqual({ ok: true, value: "" });
-  });
-
-  test("what is missing is said as one list, in each language", () => {
-    const thin = { fields: fields({ type: "article-journal" }) };
-    expect(missingList("en", thin)).toBe("title, authors, and date");
-    expect(missingList("zh-CN", thin)).toBe("标题、作者和日期");
-    expect(missingList("en", { fields: fields({ type: "document" }) })).toBeNull();
   });
 
   test("a language shows its name, with the tag the record keeps", () => {

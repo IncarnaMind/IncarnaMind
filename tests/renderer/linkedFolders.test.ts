@@ -5,7 +5,6 @@ import {
   folderName,
   formatCount,
   formatDuration,
-  indexingShare,
   linkedFolderRowState,
   rowStateLabel,
 } from "../../src/renderer/src/linkedFolders";
@@ -100,14 +99,6 @@ describe("a Linked folder's row state", () => {
     expect(
       linkedFolderRowState(folder({ onlineOnly, progress: { files: 0, indexed: 0 } }), false),
     ).toEqual({ kind: "online-only", files: 12 });
-  });
-
-  test("the thin bar shows how far indexing is, only while there is some left", () => {
-    expect(indexingShare({ kind: "indexing", files: 4, indexed: 1 })).toBe(0.25);
-    expect(indexingShare({ kind: "paused", files: 4, indexed: 3 })).toBe(0.75);
-    expect(indexingShare({ kind: "paused", files: 4, indexed: 4 })).toBeNull();
-    expect(indexingShare({ kind: "checking" })).toBeNull();
-    expect(indexingShare({ kind: "idle" })).toBeNull();
   });
 });
 

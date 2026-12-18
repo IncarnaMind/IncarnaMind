@@ -172,29 +172,6 @@ export function failedStepsOf(steps: readonly NoteStep[]): NoteStep[] {
 }
 
 /**
- * The consecutive run of successful Document reads at the end of `steps`, deduplicated in
- * first-seen order. Empty when the AI has moved on to speaking (`said`) or another step.
- */
-export function trailingReadRun(steps: readonly NoteStep[]): GroupedDocumentRead[] {
-  if (steps.at(-1)?.kind === "said") return [];
-  const collected: { step: CallStep; index: number }[] = [];
-  for (let index = steps.length - 1; index >= 0; index -= 1) {
-    const step = steps[index];
-    if (!step) continue;
-    if (step.kind === "said" || isHiddenOwnToolReadStep(step)) continue;
-    if (isSuccessfulRead(step)) collected.push({ step, index });
-    else break;
-  }
-  if (collected.length === 0) return [];
-  const unique: GroupedDocumentRead[] = [];
-  for (let index = collected.length - 1; index >= 0; index -= 1) {
-    const item = collected[index];
-    if (item) addUniqueRead(unique, item.step, item.index);
-  }
-  return unique;
-}
-
-/**
  * What the single live working line should show while a run of Document reads is under way
  * (#3940): counts the active reads together and keeps earlier read runs separate.
  */
