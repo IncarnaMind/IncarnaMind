@@ -58,7 +58,6 @@
     "eval:reports": "vitest run --config eval/reports/vitest.config.ts",
     "eval:repeats": "vitest run --config eval/repeats/vitest.config.ts",
     "eval:scope": "vitest run --config eval/repeats/vitest.scope.config.ts",
-    "eval:whole-read": "vitest run --config eval/repeats/vitest.wholeRead.config.ts",
     "eval:absence": "vitest run --config eval/repeats/vitest.absence.config.ts",
     "eval:claims": "vitest run --config eval/repeats/vitest.claims.config.ts",
     "eval:support": "vitest run --config eval/answerSupport/vitest.config.ts",
