@@ -18,10 +18,9 @@ import { ONE_READ_TOKENS } from "./readParts";
 import { writeNotesLines } from "./writeNotesLines";
 
 export function noteLanguage(request: string): string {
-  const sample = request.slice(0, LANGUAGE_SAMPLE);
-  const mixed = isCjk(sample) && /\p{Script=Latin}/u.test(sample);
-  const language = mixed ? null : detectLanguage(sample);
-  return `Follow the User's language instructions. For new writing, including titles and text in an empty Note, default to ${language ?? "the language of the current question"} even if earlier Notes used another language. Keep the language of text being edited unless asked to change it.`;
+  const mixed = isCjk(request) && /\p{Script=Latin}/u.test(request);
+  const language = mixed || request.length > LANGUAGE_SAMPLE ? null : detectLanguage(request);
+  return `Follow the User's language instructions. For new writing, including titles and text in an empty Note, default to ${language ?? "the language of the current question"} even if earlier Notes used another language. Keep the language of text being edited unless asked to change it. When translating, preserve who did what to whom and keep units exact. Retain the original technical term if the translation would broaden its meaning.`;
 }
 
 /**
