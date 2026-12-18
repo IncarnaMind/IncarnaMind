@@ -175,6 +175,10 @@ A new kind of object needs a menu (`registerMenu`) and a stage in the e2e (how t
 
 Before each release tag, also try the Copilot plan's sign-in through IncarnaMind's own GitHub app (#876), with a real GitHub account that has a Copilot plan, in a temporary home and data folder: sign in with the device code, see the models the plan lists, ask a Question and check the Answer cites, and watch the sign-in renew. A plan holder told "no Copilot plan" (GitHub answering `no_copilot_access`) means the check failed. #876 stays open until this check has run once.
 
+### The upgrade pass before a release
+
+`.github/workflows/upgrade.yml` checks that a person on the last release can open the new build: `gh workflow run upgrade.yml --ref <branch> -f from=<last release tag> -f os=macos` (then once with `-f os=windows`). The earlier release, built from its tag, fills an English and a Chinese profile through its window (`e2e/upgrade/seed.upgrade.ts`); this build opens copies after a clean quit, a crash while reading, a crash while bringing the data up to date and, on macOS, a nearly full disk, and compares every item by script (`open.upgrade.ts`); the earlier release must then refuse what this build left and change nothing (`refuse.upgrade.ts`). `-f size=small` makes a tenth of the data, for a quick look. The run's summary and `upgrade-report.json` give the times to a usable window and to every Document read, the Documents read again by kind, the sizes on disk before and after, and every difference found.
+
 ### Outside agents before a release
 
 Settings → AI sets IncarnaMind up in the agents in wide use (`src/core/agents/clients.ts`, ADR-0019). `tests/core/agentClients.test.ts` checks the exact line, file entry or pasted settings each is given against its documentation, cited beside each agent. Before a release, try these by hand with a temporary HOME and a test Folder: connect it, ask it something the Folder answers, and check the answer carries Citations that IncarnaMind finds. Disconnect afterwards.
