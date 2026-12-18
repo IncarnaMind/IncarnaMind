@@ -190,6 +190,8 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
       }
       reportUnreadable(scanned.unreadableDirs);
       const currentUnreadable = new Set(scanned.unreadableDirs.map((dir) => dir.path));
+      // A folder closed by chmod changes no folder's times, and only some systems send an event.
+      const newlyUnreadable = [...currentUnreadable].filter((dir) => !unreadableDirPaths.has(dir));
       const recoveredDirs: string[] = [];
       for (const prev of [...unreadableDirPaths]) {
         if (!currentUnreadable.has(prev)) {
@@ -247,8 +249,9 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
         (path) => !touchedDuringSweep.has(path) && !settler.waiting(path),
       );
       for (const path of toTouch) touched(path, scanned.snapshot.files.get(path) ?? "gone");
-      if (recoveredDirs.length > 0) listener.onChange(recoveredDirs);
-      return { changed: toTouch.length > 0 || recoveredDirs.length > 0 };
+      const lookAgain = [...recoveredDirs, ...newlyUnreadable];
+      if (lookAgain.length > 0) listener.onChange(lookAgain);
+      return { changed: toTouch.length > 0 || lookAgain.length > 0 };
     };
 
     const sweepTask: ScheduledSweepTask = {

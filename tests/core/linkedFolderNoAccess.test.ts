@@ -49,9 +49,9 @@ describe.skipIf(process.platform === "win32")("a Linked folder IncarnaMind may n
 
       await chmod(root, 0o755);
       core.checkWatchedFolders();
-      await expect.poll(async () => (await linkedOf(core)).status, { timeout: 10_000 }).toBe(
-        "watching",
-      );
+      await expect
+        .poll(async () => (await linkedOf(core)).status, { timeout: 10_000 })
+        .toBe("watching");
       expect(await linkedOf(core)).not.toHaveProperty("noAccess");
       await waitForDocuments(core, (docs) => {
         expect(documentAt(docs, report).fileStatus).toBe("available");

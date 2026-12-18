@@ -74,6 +74,7 @@ import {
   unknownKindReason,
   walk,
 } from "./files";
+import { createFolderAccess } from "./folderAccess";
 import {
   closeInSize,
   FORGET_FILE_IDENTITY,
@@ -89,7 +90,6 @@ import {
   queryDocumentsUnder,
   suggestLayout,
 } from "./libraryHelpers";
-import { createFolderAccess } from "./folderAccess";
 import { createLibraryWatchers, createUnreadableLogger } from "./libraryWatchers";
 import { walkLinkedFolderParts } from "./linkedFolderWalk";
 import { createProgressThrottle, hasPendingInLinkedFolder } from "./progressThrottle";
