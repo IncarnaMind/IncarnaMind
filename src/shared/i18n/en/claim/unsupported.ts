@@ -12,7 +12,6 @@ export const messages = {
   "claim.unsupported.notConfirmed":
     "A passage may say otherwise, but the check couldn’t confirm it.",
   "claim.unsupported.notFound": "I didn’t find this in “{scope}”.",
-  "claim.unsupported.notFound.more": "I didn’t find this in “{scope}” or {count} more.",
   "claim.unsupported.ownWorkings": "Only your own working file says this.",
   "claim.unsupported.signDiffers":
     "The Document and this sentence disagree on whether this figure is positive or negative.",

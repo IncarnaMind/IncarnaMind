@@ -10,12 +10,8 @@ export const messages = {
   "library.cause.rateLimit": "busy right now",
   "library.checkKey.keywords": "key refused check api key",
   "library.chooseModel.keywords": "choose another model tagging organize",
-  "library.citedBy.hint":
-    "Cited by {agent} from outside your Library: evidence only for the sentences that cite it.",
-  "library.citedBy.label": "Cited by {agent}",
   "library.classify": "Organize",
   "library.count": "{count} Documents",
-  "library.count.of": "{shown} of {total}",
   "library.count.one": "1 Document",
   "library.countsOwnFiles": "Count files IncarnaMind wrote as evidence in this Folder",
   "library.countsOwnFiles.everywhere":
@@ -83,7 +79,6 @@ export const messages = {
   "library.none": "No Documents yet",
   "library.notClassified": "Not organized yet",
   "library.open": "Open the Library",
-  "library.open.keywords": "documents all files",
   "library.organize": "Organize Documents not in a Folder",
   "library.organize.consent.sends":
     "Allowing it sends each Document’s name, kind and page count, the start of its text and its slide titles or sheet names, with your Folders’ names and descriptions, any matching Tags’ names and descriptions and your interface language, to {service}, each time you organize.",
@@ -124,9 +119,6 @@ export const messages = {
   "library.review": "Review",
   "library.review.next": "Review the next Document that needs attention",
   "library.review.next.keywords": "needs attention review next organize not filed",
-  "library.review.open": "Review Suggested Folders",
-  "library.review.open.keywords": "organize suggested folders review confirm",
-  "library.review.part": "{count} → {folder}",
   "library.review.separator": ", ",
   "library.route.memory": "Smaller model for memory limits",
   "library.route.slow": "Faster model after slow calls",

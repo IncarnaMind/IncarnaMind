@@ -47,8 +47,6 @@ export const messages = {
   "tagging.retry": "Retry Tagging",
   "tagging.stop": "Stop",
   "tagging.stop.command": "Stop Tagging",
-  "tagging.stop.title":
-    "Stop, and don’t tag new Documents {places} with AI until you turn it back on",
   "tagging.stopped": "Stopped Tagging {places}",
   "tagging.stopped.notInFolder": "Stopped Tagging Documents {places}",
   "tagging.tagNotInFolder": "Tag Documents not in a Folder with AI",

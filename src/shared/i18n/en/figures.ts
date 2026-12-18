@@ -45,7 +45,6 @@ export const messages = {
   "figures.export.checked": "Checked",
   "figures.export.counts": "Counts",
   "figures.export.documentPlace": "Document and location",
-  "figures.export.formula": "Formula",
   "figures.export.model": "Model",
   "figures.export.note": "Note",
   "figures.export.reason": "Reason",

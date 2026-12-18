@@ -13,8 +13,6 @@ export const messages = {
   "health.state.canBeCited.one": "1 句可添加引用",
   "health.state.cantCheck": "{count} 句无法核对",
   "health.state.cantCheck.one": "1 句无法核对",
-  "health.state.cantCheck.short": "{count} 句无法核对",
-  "health.state.cantCheck.short.one": "1 句无法核对",
   "health.state.checked": "已核对 {time}",
   "health.state.checked.noTime": "已核对",
   "health.state.look": "需要留意 {count} 处",
