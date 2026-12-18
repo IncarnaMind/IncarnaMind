@@ -11,9 +11,6 @@ import { buildFolderTree, flattenFolderTree, folderPath, type TreeFolder } from 
 
 type Translate = (key: MessageKey, params?: MessageParams) => string;
 
-/** How many rows a card shows before "Show all {n}"; its tick covers every row, shown or not. */
-export const CARD_ROWS = 8;
-
 export interface ReviewCard {
   /** The Folder's id: one of the Library's, or one proposed by name. */
   id: string;

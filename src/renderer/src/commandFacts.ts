@@ -351,18 +351,6 @@ export function doneText(
   return t(count === 1 ? one : many, params);
 }
 
-/** The commands an Answer ran, by the Run they were part of: one step of Undo each. */
-export function commandRuns(
-  answer: Pick<ConversationAnswer, "toolCalls">,
-): { run: string; done: CommandDone[] }[] {
-  const runs = new Map<string, CommandDone[]>();
-  for (const call of answer.toolCalls) {
-    if (!call.command) continue;
-    runs.set(call.command.run, [...(runs.get(call.command.run) ?? []), call.command]);
-  }
-  return [...runs].map(([run, done]) => ({ run, done }));
-}
-
 /** Whether a Check of this Run is waiting on its Note's question: its line says so until the answer. */
 export const checkWaiting = (
   done: readonly CommandDone[],

@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import type { Document } from "../../core/api";
 import { isListedDocument } from "./meetingTranscript";
-import { type AppState, allExamples, isExampleDocument, isOwnDocument, useAppStore } from "./store";
+import { allExamples, isExampleDocument, isOwnDocument, useAppStore } from "./store";
 
 /** The User's own Documents: the examples' left out. */
 export function useOwnDocuments(): readonly Document[] {
@@ -33,11 +33,3 @@ export function useListedDocuments(): readonly Document[] {
   const documents = useAppStore((state) => state.documents);
   return useMemo(() => documents.filter(isListedDocument), [documents]);
 }
-
-/**
- * Whether a Document of the User's own carries a Tag. Before one does, nothing
- * names Tags: not the sidebar's section, and not the footer's asking for a
- * model (#1942). The examples' own Tags are not the User's.
- */
-export const ownsATag = (state: Pick<AppState, "documents" | "examples" | "otherExamples">) =>
-  state.documents.some((each) => each.tags.length > 0 && isOwnDocument(each, allExamples(state)));

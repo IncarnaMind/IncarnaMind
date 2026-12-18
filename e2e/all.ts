@@ -290,11 +290,6 @@ export async function expectDocumentTagging(
   await expectEachDocument(window, name, (each) => each.tagging === tagging, options);
 }
 
-/** Waits, without changing what the window shows, until the Documents named so are left out of Citations. */
-export async function expectNotCited(window: Page, name: string): Promise<void> {
-  await expectEachDocument(window, name, (each) => each.notCited === true, {});
-}
-
 /** Waits, without changing what the window shows, until no Document's name or title holds `name`. */
 export async function expectNoDocument(window: Page, name: string): Promise<void> {
   await expect

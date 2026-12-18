@@ -61,13 +61,6 @@ export const InReplyContext = createContext<boolean>(false);
 export const PictureSurfaceContext = createContext<"answer" | null>(null);
 
 /**
- * Where a Mind's composer is drawn: the assistant's composer slot, given only
- * to the Mind the assistant reads (see `MindTab`, `assistantTabOf`). Null for
- * every other Mind on screen, and until the slot is there.
- */
-export const ComposerDockContext = createContext<HTMLElement | null>(null);
-
-/**
  * The places on a Mind's page outside its text (#908, see `MindTab`): `top`,
  * above the text, for what is happening now and needs the User, as a Word
  * import's progress; `menu`, in the tab strip that shows it, for its check, comments and Show

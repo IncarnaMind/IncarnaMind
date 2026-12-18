@@ -3,7 +3,7 @@ import type { ConversationMatch, Mind, Settings } from "../../src/core/api";
 import type { FindableKind, FoundObject } from "../../src/renderer/src/finding";
 import type { ObjectKind, ObjectRef } from "../../src/renderer/src/objects";
 import type * as Palette from "../../src/renderer/src/palette";
-import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
+import { type MessageKey, translate } from "../../src/shared/i18n";
 
 let palette: typeof Palette;
 
@@ -13,14 +13,11 @@ beforeAll(async () => {
   (globalThis as unknown as { window: unknown }).window = {
     incarnamind: bridge,
     incarnamindFiles: bridge,
-    location: { search: "?testAssistantPanel=1" },
   };
   await import("../../src/renderer/src/commands/app");
   palette = await import("../../src/renderer/src/palette");
 });
 
-const en = (key: MessageKey, params?: MessageParams) => translate("en", key, params);
-const zh = (key: MessageKey, params?: MessageParams) => translate("zh-CN", key, params);
 const AT = "2026-10-13T09:00:00.000Z";
 
 const kindOf = (kind: ObjectKind, group: string, title: MessageKey): FindableKind => ({
@@ -399,7 +396,11 @@ describe("⌘K's actions", () => {
       .flatMap((group) => group.items.map((item) => item.key));
 
   test("with nothing typed, are the few that are on top, in their own order, and never ⌘K itself", () => {
-    expect(list([])).toEqual(["command:mind.new", "command:library.open"]);
+    expect(list([])).toEqual([
+      "command:composer.focus",
+      "command:mind.new",
+      "command:library.open",
+    ]);
     expect(list([])).not.toContain("command:palette.open");
   });
 
@@ -521,7 +522,7 @@ describe("what is typed", () => {
     expect(palette.searchesWords("财")).toBe(true);
   });
 
-  test("Enter's row: the one chosen, else the first found; the Ask row only once the search for words inside is over", () => {
+  test("Enter's row: the one chosen, else the first found, never a row from an earlier query", () => {
     const name = (key: string): Palette.PaletteItem => ({
       kind: "command",
       id: "library.open",
@@ -532,15 +533,11 @@ describe("what is typed", () => {
       shortcut: null,
       ranges: [],
     });
-    const [ask] = palette.askGroup("Rotterdam", "New chat", en).flatMap((group) => group.items);
-    if (!ask) throw new Error("no Ask row");
     const found = [name("a"), name("b")];
 
-    expect(palette.activeOf([ask], null, true)).toBeUndefined();
-    expect(palette.activeOf([ask], null, false)).toBe(ask);
-    expect(palette.activeOf([...found, ask], null, true)).toBe(found[0]);
-    expect(palette.activeOf([...found, ask], "b", true)).toBe(found[1]);
-    expect(palette.activeOf([ask], "ask", true)).toBe(ask);
+    expect(palette.activeOf([], null)).toBeUndefined();
+    expect(palette.activeOf(found, null)).toBe(found[0]);
+    expect(palette.activeOf(found, "b")).toBe(found[1]);
 
     // Stale async rows from an earlier query are skipped while the refined query is loading.
     const stalePassage: Palette.PaletteItem = {
@@ -557,13 +554,13 @@ describe("what is typed", () => {
       highlights: [],
     };
     const isStale = (item: Palette.PaletteItem) => item.kind === "passage";
-    expect(palette.activeOf([stalePassage, ask], null, true, isStale)).toBeUndefined();
-    expect(palette.activeOf([stalePassage, ask], stalePassage.key, true, isStale)).toBeUndefined();
-    expect(palette.activeOf([stalePassage, ...found, ask], null, true, isStale)).toBe(found[0]);
-    expect(palette.activeOf([stalePassage, ask], null, false, () => false)).toBe(stalePassage);
+    expect(palette.activeOf([stalePassage], null, isStale)).toBeUndefined();
+    expect(palette.activeOf([stalePassage], stalePassage.key, isStale)).toBeUndefined();
+    expect(palette.activeOf([stalePassage, ...found], null, isStale)).toBe(found[0]);
+    expect(palette.activeOf([stalePassage], null, () => false)).toBe(stalePassage);
   });
 
-  test("words in conversations show the first message that holds them, and asking names the conversation", () => {
+  test("words in conversations show the first message that holds them", () => {
     const match: ConversationMatch = {
       conversation: {
         id: "c-carriers",
@@ -594,10 +591,5 @@ describe("what is typed", () => {
         excerpt: "Leeds Docks ends its lease on 31 December.",
       }),
     ]);
-    expect(shown(palette.askGroup("how long is the warranty", "New chat", en))).toEqual([
-      ["ask", ["Ask “how long is the warranty”"]],
-    ]);
-    const [ask] = palette.askGroup("保修期多长", "供应商审查", zh);
-    expect(ask?.items[0]).toMatchObject({ name: "提问“保修期多长”", meta: "在“供应商审查”里" });
   });
 });

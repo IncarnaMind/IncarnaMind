@@ -24,15 +24,6 @@ export const useFolderHoldsDocuments = (folderId: string | null): boolean =>
   );
 
 /**
- * Whether a Search scope holds no Document that can be searched now (#748):
- * false for none (every Document), and until the core has answered. Asked
- * again when Documents come or change.
- */
-export function useScopeEmpty(scope: SearchScope | null): boolean {
-  return useScopeDocumentCount(scope, { everyDocument: false }) === 0;
-}
-
-/**
  * How many Documents a Search scope holds that can be searched now; null scope: every Document,
  * unless `everyDocument` is false. Null until the core has answered, or for a scope not asked
  * about. Asked again when Documents come or change.

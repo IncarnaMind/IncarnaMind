@@ -20,11 +20,6 @@ export const isMoveToKey = (event: KeyboardEvent) =>
 /** A Library row's "Tags…", besides T alone. */
 export const TAGS_KEYS = "CmdOrCtrl+Alt+T";
 
-/** Whether a key is a Library row's "Tags…": T, or ⌥⌘T (Ctrl+Alt+T). */
-export const isTagsKey = (event: KeyboardEvent) =>
-  !event.nativeEvent.isComposing &&
-  (pressed("T", event, isMac) || pressed(TAGS_KEYS, event, isMac));
-
 /** A Library row's Delete, as Finder's Move to Trash. */
 export const DELETE_KEYS = "CmdOrCtrl+Backspace";
 

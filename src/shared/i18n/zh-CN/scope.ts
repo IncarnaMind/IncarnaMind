@@ -32,7 +32,6 @@ export const messages = {
   "scope.chip.remove": "从搜索范围中移除 {name}",
   "scope.chip.tag": "带有标签“{name}”的文档",
   "scope.chip.wall": "“{name}”只在本文件夹内工作",
-  "scope.empty.line": "{scope}中没有文档",
   "scope.openNote": "在其中新建笔记",
   "scope.picker.documents": "文档",
   "scope.picker.empty": "没有匹配的文件夹、标签或文档",

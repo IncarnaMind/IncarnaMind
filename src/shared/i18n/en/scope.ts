@@ -33,7 +33,6 @@ export const messages = {
   "scope.chip.remove": "Remove {name} from the Search scope",
   "scope.chip.tag": "Documents tagged “{name}”",
   "scope.chip.wall": "Folder “{name}” keeps its work inside it",
-  "scope.empty.line": "{scope} has no Documents",
   "scope.openNote": "Open a note there",
   "scope.picker.documents": "Documents",
   "scope.picker.empty": "No Folders, Tags or Documents match",

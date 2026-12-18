@@ -1,14 +1,6 @@
-/**
- * Research (#130), the window's side: the plan each Mind may have open in the
- * tray, from the topic asked until it is started or cancelled. The core plans
- * it with the composer's model; the User edits its steps, sources and where
- * it writes; Start makes it a Task, whose progress then shows in the thread.
- */
-import { useEffect, useState } from "react";
 import { create } from "zustand";
 import type {
   ChatModelChoice,
-  ChatProviderKind,
   ProviderError,
   ResearchPlanResult,
   ResearchSources,
@@ -16,54 +8,12 @@ import type {
   ResearchTarget,
   Task,
 } from "../../core/api";
-import { MAX_RESEARCH_STEPS } from "../../shared/research";
-import { searchesTheWeb } from "../../shared/webSearch";
 import { composerScope, NO_MIND, useComposer } from "./composer";
 import { core } from "./core";
-import { useT } from "./i18n";
-import { useModelNames } from "./modelNames";
 import { useAppStore } from "./store";
 import { showTask, useTasks } from "./tasks";
 
 const report = (error: unknown) => useAppStore.getState().reportError(error);
-
-/** Whether a Research Task with this model can search the web, or why not. */
-export type WebReach = "ready" | "off" | "local-mode" | "unsupported";
-
-/** Whether research with `model` (the model in use) can search the web (#128): on, off this computer, a provider that searches. */
-export function useWebReach(model: ChatModelChoice | null): WebReach {
-  const on = useAppStore((state) => state.settings?.user.webSearch === true);
-  const localOnly = useAppStore((state) => state.embedding?.localOnly === true);
-  const providerId = model?.providerId ?? null;
-  const [kinds, setKinds] = useState<Readonly<Record<string, ChatProviderKind>>>({});
-  const known = providerId !== null && kinds[providerId] !== undefined;
-  useEffect(() => {
-    if (providerId === null || known) return;
-    let current = true;
-    core.listChatProviders().then((providers) => {
-      if (current) setKinds(Object.fromEntries(providers.map((each) => [each.id, each.kind])));
-    }, report);
-    return () => {
-      current = false;
-    };
-  }, [providerId, known]);
-  const kind = providerId === null ? undefined : kinds[providerId];
-  if (localOnly) return "local-mode";
-  if (!kind || !searchesTheWeb(kind)) return "unsupported";
-  return on ? "ready" : "off";
-}
-
-/** Why research with `model` reads the Library only, in the interface's words; null when it can search the web. */
-export function useWebMissing(reach: WebReach, model: ChatModelChoice | null): string | null {
-  const t = useT();
-  const nameOf = useModelNames();
-  if (reach === "ready") return null;
-  if (reach === "off") return t("research.plan.webOff");
-  if (reach === "local-mode") return t("research.plan.localMode");
-  return t("research.plan.webUnavailable", {
-    model: model ? nameOf(model.modelId, model.providerId).name : t("answer.error.thisModel"),
-  });
-}
 
 /** Why the plan has no steps from the model, or the Task didn't start. */
 export type ResearchProblem =
@@ -213,34 +163,11 @@ export function openResearch(
   void plan(mindId, model, null);
 }
 
-/** "Change the plan…": the model redoes the steps as the User said. */
-export const changePlan = (mindId: string, text: string, model: ChatModelChoice | null) =>
-  plan(mindId, model, text);
-
-/** The model makes the plan again, after it failed. */
-export const planAgain = (mindId: string, model: ChatModelChoice | null) =>
-  plan(mindId, model, null);
-
 /** A step's text changed, one added after `at` (Enter), or one taken out (Backspace in an empty one). */
 export function setStep(mindId: string, at: number, text: string): void {
   const card = useResearch.getState().plans[mindId];
   if (!card) return;
   updatePlan(mindId, { steps: card.steps.map((step, index) => (index === at ? text : step)) });
-}
-
-export function addStep(mindId: string, after: number): boolean {
-  const card = useResearch.getState().plans[mindId];
-  if (!card || card.steps.length >= MAX_RESEARCH_STEPS) return false;
-  updatePlan(mindId, {
-    steps: [...card.steps.slice(0, after + 1), "", ...card.steps.slice(after + 1)],
-  });
-  return true;
-}
-
-export function removeStep(mindId: string, at: number): void {
-  const card = useResearch.getState().plans[mindId];
-  if (!card || card.steps.length <= 1) return;
-  updatePlan(mindId, { steps: card.steps.filter((_, index) => index !== at) });
 }
 
 /** The steps as they would be started: their text, blank ones left out. */

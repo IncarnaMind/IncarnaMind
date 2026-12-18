@@ -1,11 +1,8 @@
 import type { messages as english } from "../en/organizeReview";
 
 export const messages = {
-  "organizeReview.again": "重新整理",
-  "organizeReview.discarded": "已放弃这些建议。",
   "organizeReview.documents": "{count} 个文档",
   "organizeReview.documents.one": "1 个文档",
-  "organizeReview.fewer": "少一些文件夹",
   "organizeReview.into.both": "{yours}和 {fresh}",
   "organizeReview.into.new": "{count} 个新文件夹",
   "organizeReview.into.new.one": "1 个新文件夹",
@@ -27,9 +24,6 @@ export const messages = {
   "organizeReview.leftOut.tooFew": "相近的文档太少，还不能建文件夹",
   "organizeReview.leftOut.unreachable": "无法连接 {service}",
   "organizeReview.leftOut.walled": "“{folder}”只在本文件夹内工作",
-  "organizeReview.more": "多一些文件夹",
-  "organizeReview.nothingChanged": "还没有做任何更改",
-  "organizeReview.nothingMoved": "还没有移动任何文档",
   "organizeReview.organized": "已整理 {count} 个文档",
   "organizeReview.organized.one": "已整理 1 个文档",
   "organizeReview.others": "{count} 个文档",

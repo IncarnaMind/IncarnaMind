@@ -22,7 +22,7 @@ import { withKeys } from "../../editor/withShortcut";
 import { clearHomeAskFocus, setHomeAskScope, useHomeView } from "../../home";
 import { useLanguage, useT } from "../../i18n";
 import { askInNote } from "../../ownAiInNote";
-import { runsInBackground, useOwnAiOnly } from "../../ownAiPanel";
+import { runsInBackground } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
 import { AskScopeChips } from "../AskScopeChips";
 import { AskArrowIcon } from "../icons";
@@ -56,7 +56,6 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
   const limitId = useId();
   useReadAgentsToAsk(null);
   const agents = useConnectedAgentsRead(null);
-  const ownAiOnly = useOwnAiOnly() === true;
   const runsHere = useOwnAiRunsHere();
   const pickDocuments = useAppStore((state) => state.pickDocuments);
   const addLinkedFolder = useAppStore((state) => state.addLinkedFolder);
@@ -90,7 +89,7 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
     activeScope.folderIds.length === 0 &&
     activeScope.tagIds.length === 0 &&
     (agents ?? []).some((each) => agentReachesScopeItems(each, activeScope, groups, folderByDoc));
-  const noAi = agents !== null && agents.length === 0 && ownAiOnly;
+  const noAi = agents !== null && agents.length === 0;
   const placeholder = agent ? t("home.ask.placeholder", { agent: agent.name }) : "";
 
   useEffect(() => {
@@ -290,8 +289,7 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
 export function HomeFootConnect() {
   useReadAgentsToAsk(null);
   const agents = useConnectedAgentsRead(null);
-  const ownAiOnly = useOwnAiOnly() === true;
-  if (agents === null || agents.length > 0 || !ownAiOnly) return null;
+  if (agents === null || agents.length > 0) return null;
   return (
     <div data-testid="home-foot-ask" className="note-foot-ask px-6">
       <NoAiLine testId="home-foot" />

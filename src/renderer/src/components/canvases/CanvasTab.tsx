@@ -1,6 +1,4 @@
 import { useCanvases } from "../../canvases";
-import { useHiddenForOwnAi } from "../../ownAiPanel";
-import { useQuietAssistant } from "../../quietAssistant";
 import { useTabPlace } from "../tabs/tabItems";
 import { ReadOnlyVersionView } from "../versions/ReadOnlyVersionView";
 import { useVersionView } from "../versions/useVersions";
@@ -13,8 +11,6 @@ import { CanvasSandbox } from "./CanvasSandbox";
 export function CanvasTab({ canvasId }: { canvasId: string }) {
   const place = useTabPlace();
   const tabId = place?.tabId;
-  const quiet = useQuietAssistant();
-  const hiddenForOwnAi = useHiddenForOwnAi();
   const canvas = useCanvases(
     (state) => state.canvases.find((each) => each.id === canvasId) ?? null,
   );
@@ -52,7 +48,7 @@ export function CanvasTab({ canvasId }: { canvasId: string }) {
       canvasId={canvasId}
       groupId={place?.groupId}
       tabId={tabId}
-      bottomPaddingClass={quiet && !hiddenForOwnAi ? "pb-[68px]" : ""}
+      bottomPaddingClass=""
       trackDrawn
       checks
     />

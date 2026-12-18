@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import { create } from "zustand";
 import type {
   OrganizeLibraryInput,
@@ -9,7 +8,6 @@ import type {
   OrganizeReviewItem,
   RunEstimate,
 } from "../../core/api";
-import type { MessageKey } from "../../shared/i18n";
 import { onOrganizeEnded, organizeSeen } from "./askedAgent";
 import { core } from "./core";
 import { describeError } from "./errors";
@@ -160,24 +158,6 @@ core.on("organize.progress", (progress) => {
   });
 });
 
-/**
- * How many Documents wait in the Review for a Folder: while any do, Organize offers their Review
- * instead of another run. Tags waiting alone don't hold it back (#2339): a new User's Documents
- * are tagged before they are organized. `fallback`: the count before the Review is first read.
- */
-export function useFoldersWaiting(fallback: number): number {
-  const review = useOrganizeReview((state) => state.review);
-  const count = useOrganizeReview((state) => state.count) ?? fallback;
-  useEffect(() => {
-    if (review === null && count > 0) void refreshReview().catch(report);
-  }, [review, count]);
-  if (review === null) return count;
-  return review.items.filter(
-    (item) =>
-      item.ticked && (item.placement.kind === "folder" || item.placement.kind === "newFolder"),
-  ).length;
-}
-
 /** Opens the Review over the Library's page, as its count's Review does. */
 export function openReview(): void {
   const app = useAppStore.getState();
@@ -187,15 +167,6 @@ export function openReview(): void {
   void refreshReview().catch(report);
   // The update's own words at the Library's top last until the Review is first opened (#1569).
   if ((app.library?.reviewMoved ?? 0) > 0) void core.reviewMovedSeen().catch(report);
-}
-
-/** Not Now: the Suggestions stay as they are, and the Library's top counts them. */
-export function closeReview(): void {
-  useOrganizeReview.setState({ open: false });
-}
-
-export function showAllRows(cardId: string): void {
-  useOrganizeReview.setState((state) => ({ shownAll: new Set([...state.shownAll, cardId]) }));
 }
 
 /**
@@ -340,16 +311,6 @@ export async function organizeEach(
   }
 }
 
-/** Try again, from the line that says the last run couldn't reach its model. */
-export function retryFailed(): void {
-  const { failed } = useOrganizeReview.getState();
-  if (failed) void organize(failed.input).catch(report);
-}
-
-export function dismissFailed(): void {
-  useOrganizeReview.setState({ failed: null });
-}
-
 export function dismissTaggingFailed(): void {
   useOrganizeReview.setState({ taggingFailed: null });
 }
@@ -357,17 +318,6 @@ export function dismissTaggingFailed(): void {
 /** Stop: the plan under way goes, and nothing it planned is kept. */
 export function stopOrganizing(): void {
   void core.stopOrganizeLibrary().catch(report);
-}
-
-/** Organize as the estimate offered it, now that the User has seen its cost. */
-export function acceptEstimate(): void {
-  const { estimate } = useOrganizeReview.getState();
-  if (!estimate) return;
-  void organize({ ...estimate.input, costAccepted: true }).catch(report);
-}
-
-export function dismissEstimate(): void {
-  useOrganizeReview.setState({ estimate: null });
 }
 
 /** One step back and forth over the rows a change touched: each restore hands back the next one. */
@@ -466,116 +416,5 @@ export function confirmReview(): Promise<void> {
         await Promise.all([refreshReview(), useAppStore.getState().refreshLibrary()]);
       },
     });
-  });
-}
-
-/** Sets these rows aside, and gives the id that brings them back. */
-const setAside = async (items: readonly OrganizeReviewItem[]) =>
-  items.length === 0 ? null : core.discardOrganizeReview(items.map((item) => item.id));
-
-/** Discard: every row is set aside, with Undo, which brings them back and the Review with them. */
-export function discardReview(): Promise<void> {
-  return makeInTurn(async () => {
-    const { review } = useOrganizeReview.getState();
-    if (!review) return;
-    let aside = await setAside(review.items);
-    useOrganizeReview.setState({ open: false });
-    await refreshReview();
-    if (aside === null) return;
-    useUndo.getState().push({
-      said: (t) => t("organizeReview.discarded"),
-      name: (t) => t("undo.name.discard"),
-      shownAt: LIBRARY_UNDO_PLACE,
-      undo: async () => {
-        if (aside !== null) await core.restoreDiscardedOrganizeReview(aside);
-        const back = await refreshReview();
-        if (libraryShown() && back.items.length > 0) useOrganizeReview.setState({ open: true });
-      },
-      redo: async () => {
-        const now = useOrganizeReview.getState().review;
-        aside = await setAside(now?.items ?? []);
-        useOrganizeReview.setState({ open: false });
-        await refreshReview();
-      },
-    });
-  });
-}
-
-/** Proposed Folders at the top of the place the Review is about: what Fewer and More count. */
-export function proposedHere(review: OrganizeReview): number {
-  const library = useAppStore.getState().library;
-  const layout = reviewLayout(review, library?.groups ?? [], library?.assignments ?? []);
-  const top = layout.scope?.id ?? null;
-  return layout.proposed.filter((card) => card.parentId === top).length;
-}
-
-export type Replan = "fewer" | "more" | "again";
-
-const REPLAN_NAMES = {
-  fewer: "organizeReview.fewer",
-  more: "organizeReview.more",
-  again: "organizeReview.again",
-} as const satisfies Record<Replan, MessageKey>;
-
-/**
- * Fewer Folders, More Folders and Try Again: the rows the User hasn't changed are set aside and
- * the same place is planned again, aiming at fewer or more new Folders than now. One ⌘Z puts the
- * earlier rows back; a run that sends nothing (stopped, or its cost asked first) puts them back
- * at once.
- */
-export async function replan(kind: Replan): Promise<void> {
-  const { review } = useOrganizeReview.getState();
-  if (!review) return;
-  const library = useAppStore.getState().library;
-  const layout = reviewLayout(review, library?.groups ?? [], library?.assignments ?? []);
-  const count = proposedHere(review);
-  const input: OrganizeLibraryInput = {
-    ...(layout.scope && { folderId: layout.scope.id }),
-    ...(kind === "fewer" && { folders: { fewerThan: count } }),
-    ...(kind === "more" && { folders: { moreThan: count } }),
-  };
-  let earlier = await setAside(review.items.filter((item) => !item.edited));
-  const putBack = async () => {
-    if (earlier !== null) await core.restoreDiscardedOrganizeReview(earlier);
-    earlier = null;
-  };
-  let result: OrganizeLibraryResult | null = null;
-  // A plan that proposes nothing keeps the earlier one, as a stopped or failed one does.
-  const planned = () => result?.status === "done" && result.proposed > 0;
-  try {
-    // Only Tags waiting: Try Again tags the same Documents again (#2339).
-    result = layout.onlyTags
-      ? await tagDocuments(review.items.map((item) => item.documentId))
-      : await organize(input);
-  } finally {
-    if (!planned()) {
-      await putBack();
-      const back = await refreshReview();
-      if (libraryShown() && back.items.length > 0 && result?.status !== "estimate")
-        useOrganizeReview.setState({ open: true });
-    }
-  }
-  if (!planned()) return;
-  let later: string | null = null;
-  const swap = async (from: "later" | "earlier") => {
-    const now = await refreshReview();
-    const aside = await setAside(now.items.filter((item) => !item.edited));
-    const back = from === "earlier" ? earlier : later;
-    if (back !== null) await core.restoreDiscardedOrganizeReview(back);
-    if (from === "earlier") {
-      later = aside;
-      earlier = null;
-    } else {
-      earlier = aside;
-      later = null;
-    }
-    await refreshReview();
-  };
-  useUndo.getState().push({
-    said: (t) => t("undo.name.suggestions"),
-    name: (t) => t(REPLAN_NAMES[kind]),
-    shownAt: REVIEW_UNDO_PLACE,
-    undo: () => swap("earlier"),
-    redo: () => swap("later"),
   });
 }

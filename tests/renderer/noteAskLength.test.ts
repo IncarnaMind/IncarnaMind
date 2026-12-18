@@ -143,7 +143,6 @@ const { askFromSelection, selectedForRequest, useNoteAsks, useNoteColumns } = aw
 const { explainSelection } = await import("../../src/renderer/src/editor/explainSelection");
 const { requestEdit } = await import("../../src/renderer/src/editWithAi");
 const { useHandedFile } = await import("../../src/renderer/src/handedFiles");
-const { useComposer } = await import("../../src/renderer/src/composer");
 const { sendCardFollowUp, useCardFollowUps } = await import(
   "../../src/renderer/src/editor/changeCardFollowUp"
 );
@@ -169,28 +168,6 @@ const {
 }: {
   NoteAskInput: ComponentType<Record<string, unknown>>;
 } = await import(noteAskInputPath);
-
-const composerAskPath = "../../src/renderer/src/editor/ComposerAskAgent.tsx";
-const {
-  ComposerAskAgent,
-  askFromComposer,
-}: {
-  ComposerAskAgent: ComponentType<{
-    agents: readonly AgentPairing[];
-    draftKey: string;
-    mindId: string | null;
-    scope: { folderIds: string[]; tagIds: string[]; documentIds: string[] };
-  }>;
-  askFromComposer(
-    agent: AgentPairing,
-    at: {
-      draftKey: string;
-      mindId: string | null;
-      scope: { folderIds: string[]; tagIds: string[]; documentIds: string[] };
-      openChat: boolean;
-    },
-  ): Promise<void>;
-} = await import(composerAskPath);
 
 const cardFollowUpRowPath = "../../src/renderer/src/editor/CardFollowUpRow.tsx";
 const {
@@ -658,54 +635,6 @@ describe("Typed limit of 20,000 sends whole; 20,001 warns inline and keeps the t
         pressEnter(input);
       });
       expect(sendSpy).toHaveBeenCalledWith(fakeEditor, exact);
-      expect(logError).not.toHaveBeenCalled();
-    } finally {
-      await mounted.unmount();
-    }
-  });
-
-  // protects=ComposerAskAgent warns inline at 20,001 characters with text kept and sends 20,000 whole (#822); fails_when=20,001 sends or 20,000 is blocked
-  test("ComposerAskAgent warns at 20,001 with text kept and sends 20,000 whole", async () => {
-    const over = "x".repeat(MAX_NOTE_ASK_CHARS + 1);
-    useComposer.getState().update("mind-1", { text: over, scope: null });
-    const mounted = await mount(
-      createElement(ComposerAskAgent, {
-        agents: [claude],
-        draftKey: "mind-1",
-        mindId: "mind-1",
-        scope: { folderIds: [], tagIds: [], documentIds: [] },
-      }),
-    );
-    try {
-      const alert = mounted.container.querySelector('[data-testid="composer-ask-too-long"]');
-      expect(alert?.textContent).toContain("20,001");
-      expect(alert?.textContent).toContain("20,000");
-      await act(async () => {
-        await askFromComposer(claude, {
-          draftKey: "mind-1",
-          mindId: "mind-1",
-          scope: { folderIds: [], tagIds: [], documentIds: [] },
-          openChat: false,
-        });
-      });
-      expect(bridge.askInNote).not.toHaveBeenCalled();
-      expect(useComposer.getState().draft("mind-1").text).toBe(over);
-
-      const exact = "x".repeat(MAX_NOTE_ASK_CHARS);
-      await act(async () => {
-        useComposer.getState().update("mind-1", { text: exact, scope: null });
-      });
-      expect(mounted.container.querySelector('[data-testid="composer-ask-too-long"]')).toBeNull();
-      await act(async () => {
-        await askFromComposer(claude, {
-          draftKey: "mind-1",
-          mindId: "mind-1",
-          scope: { folderIds: [], tagIds: [], documentIds: [] },
-          openChat: false,
-        });
-      });
-      expect(bridge.askInNote).toHaveBeenCalledTimes(1);
-      expect(bridge.asked[0]?.words).toBe(exact);
       expect(logError).not.toHaveBeenCalled();
     } finally {
       await mounted.unmount();

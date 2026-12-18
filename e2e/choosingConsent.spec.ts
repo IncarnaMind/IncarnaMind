@@ -13,19 +13,14 @@ import type { CoreBridge } from "../src/core/api";
 import { expectDocumentTagging } from "./all";
 import {
   addDocuments,
-  askInAssistant,
-  closeSettings,
   createDataFolder,
   dismissChatSetup,
   launchApp,
   makeTagOnDocument,
-  newMind,
   openProviderRow,
-  openSettings,
   removeDataFolder,
   saveProvider,
   setLanguage,
-  setWindowSize,
 } from "./app";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -115,62 +110,8 @@ async function invoice(name: string): Promise<string> {
   return path;
 }
 
-test("a provider chosen with a key is the consent for what runs by itself, so no dialog comes before the Answer, and Tags start once allowed", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  await setWindowSize(app, window, 1280, 800);
-  const consentAsked = await recordConsentRequests(window);
-
-  // The provider's page says in one line what goes to it.
-  const providerPage = await openSavedOpenAi(window);
-  const sends = providerPage.getByTestId("provider-sends");
-  await expectSends(sends, SENDS_EN);
-  await sends.scrollIntoViewIfNeeded();
-  await screenshot(window, "choosing-line-provider-en");
-  await closeSettings(window);
-
-  // Background tagging is off while Tags are frozen (#4169): adding a Document asks nothing and
-  // sends no tagging request.
-  await addDocuments(window, [await invoice("Invoice 40")]);
-  await expectDocumentTagging(window, "Invoice 40", "off");
-  await expect(window.getByTestId("sort-consent")).toHaveCount(0);
-
-  // A Question is answered without asking.
-  await newMind(window);
-  await askInAssistant(window, "What is due?");
-  await expect(window.getByTestId("consent-dialog")).toBeHidden();
-  expect(await consentAsked()).toEqual([]);
-
-  // Settings › Privacy: OpenAI says once that it was allowed when it was chosen, for the uses that
-  // run by themselves. Organize asks when it first runs, and page images are a flow of their own.
-  const settings = await openSettings(window, "privacy");
-  const service = settings.getByTestId("data-service");
-  await expect(service).toHaveCount(1);
-  await expect(service).toHaveAttribute("data-consent", "partly");
-  await expect(service.getByTestId("data-service-decision")).toContainText(
-    "Some uses aren’t allowed yet",
-  );
-  await service.getByTestId("data-service-decision-details").click();
-  for (const flow of ["chat", "edits", "checks", "suggestions"]) {
-    await expect(service.locator(`[data-testid="data-flow"][data-flow-id="${flow}"]`)).toHaveCount(
-      1,
-    );
-  }
-  // Organize's consent is not among them: it asks when Organize first runs (#1569).
-  await expect(
-    service.locator('[data-testid="data-flow"][data-flow-id="classification"]'),
-  ).toHaveCount(0);
-  await screenshot(window, "privacy-chosen-en");
-
-  // Stopping OpenAI revokes consent, and Allow restores it.
-  await service.getByTestId("data-service-revoke").click();
-  await expect(service).toHaveAttribute("data-consent", "not-asked");
-  await service.getByTestId("data-service-allow").click();
-  await expect(service).toHaveAttribute("data-consent", "accepted");
-  await app.close();
-});
-
 test("before a model is chosen, a new Document's tagging stays off, no line asks for a model, and nothing asks", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   const consentAsked = await recordConsentRequests(window);
 
@@ -186,7 +127,7 @@ test("before a model is chosen, a new Document's tagging stays off, no line asks
 });
 
 test("Settings › AI says in one line what a saved ChatGPT plan sends, with the full list behind Details", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   const providerId = await saveProvider(window, { kind: "chatgpt", modelId: "gpt-5.5" });
   const settings = await openProviderRow(window, providerId);
@@ -205,7 +146,7 @@ test("Settings › AI says in one line what a saved ChatGPT plan sends, with the
 });
 
 test("in Chinese, a provider's page in Settings › AI says what goes to it", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   const providerPage = await openSavedOpenAi(window);
   await setLanguage(window, "zh-CN");

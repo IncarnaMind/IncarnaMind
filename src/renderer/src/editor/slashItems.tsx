@@ -230,25 +230,6 @@ export const noteSlashItems: readonly SlashItem[] = [
 ];
 
 /**
- * "Compare Documents…" (#98): the slash and what was typed after it go, and
- * the sheet opens at the foot of the Mind, its table to go where they were.
- */
-export function compareSlashItem(onCompare: (afterBlockId: string | null) => void): SlashItem {
-  return {
-    id: "compare",
-    label: "command.compareDocuments",
-    keywords: ["comparison", "table", "documents"],
-    icon: <TableLineIcon />,
-    run(editor, range) {
-      editor.commands.deleteRange(range);
-      const { $from } = editor.state.selection;
-      const block = $from.depth > 0 ? $from.node(1) : null;
-      onCompare(typeof block?.attrs.id === "string" ? block.attrs.id : null);
-    },
-  };
-}
-
-/**
  * The two things writing a Note does with its Documents (#281), first in its
  * "/" menu: Cite… opens a search for the sentence being written and puts a
  * checked Citation where the "/" was; Link a Document types the "@" that

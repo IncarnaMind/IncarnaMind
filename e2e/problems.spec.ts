@@ -1,13 +1,10 @@
 import { chmod, mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { expectDocumentCount, expectDocumentFileStatus, openDocumentFromAll } from "./all";
 import {
   addDocuments,
-  assistantAnswers,
   createDataFolder,
   dismissChatSetup,
   documentIdOf,
@@ -19,7 +16,6 @@ import {
   nameMind,
   newMind,
   openDocumentAt,
-  openSteps,
   pathsShown,
   removeDataFolder,
   savedLine,
@@ -61,126 +57,8 @@ const bridge = (window: Page) => ({
     ),
 });
 
-/** A model server that refuses every request with `status`, counting the requests. */
-async function refusingServer() {
-  const state = { status: 401, requests: 0 };
-  const server: Server = createServer((request, response) => {
-    request.resume();
-    request.on("end", () => {
-      state.requests++;
-      response.writeHead(state.status, { "content-type": "application/json" });
-      response.end(JSON.stringify({ error: { message: "refused for the test" } }));
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
-  return { state, server, url: `http://127.0.0.1:${port}` };
-}
-
-test("a failed Answer says so under itself with one action: the key's page in Settings, or trying again; and says it in Chinese", async () => {
-  const model = await refusingServer();
-  try {
-    // Ollama is looked for at the test's server, not at one this computer may run.
-    const { app, window } = await launchApp(dataDir, {
-      ollama: model.url,
-      ollamaApp: "missing",
-      assistantPanel: true,
-    });
-    await dismissChatSetup(window);
-    await window.evaluate(async (baseUrl) => {
-      await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.saveChatProvider({
-        kind: "ollama",
-        baseUrl,
-        modelId: "test-model",
-      });
-    }, model.url);
-
-    await newMind(window);
-    await window.getByTestId("mind-editor").click();
-    await window.keyboard.press("ControlOrMeta+j");
-    await window.keyboard.type("What is in my Documents?");
-    await window.keyboard.press("Enter");
-
-    // The key was refused: the line names the model, in place under the Answer, in the assistant.
-    const answer = assistantAnswers(window).last();
-    await expect(answer).toHaveAttribute("data-status", "failed", { timeout: 15_000 });
-    const error = answer.getByTestId("answer-error");
-    await expect(error).toContainText("The key for test-model was refused");
-    // One line, one action; a line that screen readers hear as an alert, in the meta tone.
-    const line = error.getByRole("alert");
-    await expect(line).toHaveCSS("color", "rgb(101, 107, 116)");
-    await expect(line.getByRole("button")).toHaveCount(1);
-    await expect(line.getByRole("button")).toHaveText("Check the key");
-    // It sits under the Answer's text, in the assistant, with no dialog or toast about it.
-    expect(
-      await answer.evaluate((node) => {
-        const text =
-          node.querySelector('[data-testid="assistant-answer-text"]')?.getBoundingClientRect()
-            .bottom ?? 0;
-        const line = node.querySelector('[data-testid="answer-error"]')?.getBoundingClientRect();
-        return (line?.top ?? 0) >= text - 1;
-      }),
-    ).toBe(true);
-    await expect(window.locator("dialog[open]")).toHaveCount(0);
-    // The line may wrap with a wide system font; all of it stays inside the window.
-    const lineBox = await line.boundingBox();
-    if (!lineBox) throw new Error("The problem line isn't showing.");
-    const [windowWidth, windowHeight] = await window.evaluate(() => [innerWidth, innerHeight]);
-    expect(lineBox.x).toBeGreaterThanOrEqual(0);
-    expect(lineBox.x + lineBox.width).toBeLessThanOrEqual(windowWidth);
-    expect(lineBox.y).toBeGreaterThanOrEqual(0);
-    expect(lineBox.y + lineBox.height).toBeLessThanOrEqual(windowHeight);
-    await screenshot(window, "answer-key-refused-en");
-
-    // Its action opens the Models page, where the key is.
-    await error.getByTestId("answer-error-action").click();
-    await expect(window.getByTestId("settings")).toHaveAttribute("data-page", "ai");
-    await window.keyboard.press("Escape");
-    await expect(window.getByTestId("settings")).toBeHidden();
-
-    // The provider has a problem now: Regenerate, at the end of its steps, and the line offers to
-    // try again, which asks again.
-    model.state.status = 500;
-    await openSteps(window, answer);
-    await answer.getByTestId("answer-regenerate").click();
-    await expect(error).toContainText("Ollama ran into a problem", { timeout: 60_000 });
-    await expect(error.getByTestId("answer-error-action")).toHaveText("Try again");
-    const asked = model.state.requests;
-    // By keyboard: the focus ring shows on the action, and Enter asks again.
-    await error.getByTestId("answer-error-action").focus();
-    await window.keyboard.press("Tab");
-    await window.keyboard.press("Shift+Tab");
-    await expect(error.getByTestId("answer-error-action")).toBeFocused();
-    await expect(error.getByTestId("answer-error-action")).toHaveCSS("outline-style", "solid");
-    await window.keyboard.press("Enter");
-    await expect.poll(() => model.state.requests).toBeGreaterThan(asked);
-    await expect(error).toContainText("Ollama ran into a problem", { timeout: 60_000 });
-
-    // The same line in Chinese.
-    await bridge(window).settings("zh-CN");
-    await expect(error).toContainText("Ollama 出错了");
-    await expect(error.getByTestId("answer-error-action")).toHaveText("重试");
-    await screenshot(window, "answer-provider-problem-zh");
-
-    // Ollama stopped: it isn't running on this computer, which no connection can fix (#843).
-    await new Promise<void>((resolve) => model.server.close(() => resolve()));
-    await error.getByTestId("answer-error-action").click();
-    await expect(error).toHaveAttribute("data-error-kind", "ollama-not-running", {
-      timeout: 60_000,
-    });
-    await expect(error).toContainText("Ollama 没有在这台电脑上运行");
-    await expect(error.getByTestId("answer-error-action")).toHaveText("下载 Ollama ↗");
-    await bridge(window).settings("en");
-    await expect(error).toContainText("Ollama isn’t running on this computer");
-    await expect(error.getByTestId("answer-error-action")).toHaveText("Get Ollama ↗");
-    await app.close();
-  } finally {
-    model.server.close();
-  }
-});
-
 test("asking with no model and no AI says what it needs at the Note's foot, read as a status, and its action opens Settings › AI; nothing else offers to ask (#3767)", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await newMind(window);
 
@@ -227,7 +105,7 @@ test("a Document whose file moved says so in the viewer with Locate file…, whi
   const original = join(sources, "Amendment No. 2.md");
   const text = "# Amendment No. 2\n\nThe fee is due on 31 October 2026.\n";
   await writeFile(original, text);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [original]);
   await openDocumentFromAll(window, "Amendment No. 2");
@@ -276,7 +154,7 @@ test("a Document whose file moved says so in the viewer with Locate file…, whi
 test("a Document that is gone says so in the viewer and in Chinese; one that can't be reached offers nothing to do", async () => {
   const original = join(sources, "Lease.md");
   await writeFile(original, "# Lease\n\nRent is due monthly.\n");
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [original]);
   const documentId = await documentIdOf(window, "Lease");
@@ -324,7 +202,7 @@ async function cancelPicker(app: ElectronApplication, control: Locator) {
 }
 
 test("an export that can't be saved says why in the Mind, and Change output location… saves it elsewhere; then Saved … shows it in the file manager", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await newMind(window);
   await nameMind(window, "Tides");

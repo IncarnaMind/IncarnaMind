@@ -12,7 +12,6 @@ import {
   type SearchScope,
   type UnreadFile,
 } from "../../src/core/api";
-import { messageReference } from "../../src/core/references";
 import type { NoteHealth } from "../../src/renderer/src/editor/healthCounts";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import {
@@ -25,7 +24,6 @@ import {
 } from "../../src/renderer/src/noteState";
 import { pageBlocks, withAnswerChecks } from "../../src/shared/answerBlocks";
 import type { NodeJSON } from "../../src/shared/blockJson";
-import { setOrigins } from "../../src/shared/blockOrigins";
 import type { LiveDocument } from "../../src/shared/citations";
 import { formatDateTime } from "../../src/shared/dates";
 import { FORMULA_VERSION } from "../../src/shared/formula";
@@ -1029,26 +1027,6 @@ describe("Reading a note's state from its Yjs document (Home and Export)", () =>
     expect(words("zh-CN", 3)).toBe("3 个文件未能读取");
     expect(words("en", 0)).toBeNull();
     expect(words("zh-CN", 0)).toBeNull();
-  });
-
-  test("names the Answers its live Blocks hold, not one whose Block was deleted since", () => {
-    const doc = source([
-      {
-        type: "paragraph",
-        attrs: { id: "live" },
-        content: [checked("Spring tides happen at new and full moon.", "supported")],
-      },
-    ]);
-    setOrigins(doc, ["live", "deleted"], {
-      from: messageReference("conversation", "answer-in-the-note"),
-      question: "How do tides work?",
-    });
-    setOrigins(doc, ["deleted-elsewhere"], {
-      from: messageReference("conversation", "answer-no-longer-in-the-note"),
-      question: "How do tides work?",
-    });
-    expect(read(doc).filedAnswers).toEqual(new Set(["answer-in-the-note"]));
-    doc.destroy();
   });
 });
 

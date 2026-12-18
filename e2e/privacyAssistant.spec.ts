@@ -2,18 +2,12 @@ import { expect, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import {
   acceptPlainTextKeys,
-  assistantAnswers,
-  closeSettings,
   createDataFolder,
   dismissChatSetup,
   launchApp,
-  newMind,
   openPrivacySettings,
-  pointAndClick,
   removeDataFolder,
-  saveProviderUnasked,
   setLanguage,
-  setWindowSize,
 } from "./app";
 
 let dataDir: string;
@@ -25,7 +19,7 @@ test.afterEach(async () => {
 });
 
 test("the Privacy page lists multi-use built-in chat and tagging flows, revokes one use and takes it back", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await window.evaluate(async () => {
     const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -76,54 +70,8 @@ test("the Privacy page lists multi-use built-in chat and tagging flows, revokes 
   await app.close();
 });
 
-test("a Question refused because the User declined: after allowing the service in Settings, the Answer's line offers Try again and the Question is answered", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  await setWindowSize(app, window, 1440, 900);
-  await dismissChatSetup(window);
-  await acceptPlainTextKeys(window);
-  await saveProviderUnasked(window, {
-    kind: "anthropic",
-    apiKey: "sk-ant-test",
-    modelId: "claude-haiku-5-5",
-  });
-  await newMind(window);
-  await window.getByTestId("mind-editor").click();
-  await window.keyboard.press("ControlOrMeta+j");
-  await expect(window.getByTestId("composer-input")).toBeFocused();
-  await window.keyboard.type("What is due?");
-  await window.keyboard.press("Enter");
-
-  await pointAndClick(window, window.getByTestId("consent-decline"));
-  const answer = assistantAnswers(window).last();
-  await expect(answer).toHaveAttribute("data-status", "failed", { timeout: 15_000 });
-  const error = answer.getByTestId("answer-error");
-  await expect(error).toContainText("Nothing was sent: you chose not to send data to this service");
-  const action = error.getByTestId("answer-error-action");
-  await expect(action).toHaveText("Allow it");
-
-  await pointAndClick(window, action);
-  const settings = window.getByTestId("settings");
-  await expect(settings).toHaveAttribute("data-page", "privacy");
-  const anthropic = settings.getByTestId("data-service").filter({ hasText: "Anthropic" });
-  await expect(anthropic).toHaveAttribute("data-consent", "declined");
-  await pointAndClick(window, anthropic.getByTestId("data-service-allow"));
-  await expect(anthropic).toHaveAttribute("data-consent", "accepted");
-  await closeSettings(window);
-
-  await expect(action).toHaveText("Try again");
-  await setLanguage(window, "zh-CN");
-  await expect(action).toHaveText("重试");
-  await setLanguage(window, "en");
-  await expect(action).toHaveText("Try again");
-  await pointAndClick(window, action);
-  await expect(answer).toHaveAttribute("data-status", "done", { timeout: 15_000 });
-  await expect(error).toBeHidden();
-  await expect(window.getByTestId("consent-dialog")).toBeHidden();
-  await app.close();
-});
-
 test("each use of a service has a button named for it, a service with one use has only its own, and focus stays on the last button", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await acceptPlainTextKeys(window);
   await window.evaluate(async () => {

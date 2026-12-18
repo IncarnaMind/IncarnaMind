@@ -38,15 +38,6 @@ export function taggingPlaces(
   return [...new Set(tagging.map((each) => placeOf(library, each.id)))];
 }
 
-/** Where Tagging is stopped for these Documents, as the Documents are placed. */
-export function stoppedDocumentPlaces(
-  documents: readonly Document[],
-  library: LibrarySnapshot | null,
-): TaggingPlace[] {
-  const stopped = documents.filter((each) => each.status === "ready" && each.tagging === "stopped");
-  return [...new Set(stopped.map((each) => placeOf(library, each.id)))];
-}
-
 export const stoppedPlaces = (library: LibrarySnapshot | null): TaggingPlace[] =>
   (library?.settings.taggingStopped ?? []).filter(
     (place) => place === null || library?.groups.some((group) => group.id === place),

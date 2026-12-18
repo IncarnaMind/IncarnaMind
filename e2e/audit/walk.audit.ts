@@ -320,7 +320,6 @@ test("A2 first run without examples: the line to connect an AI, the empty Mind, 
       await shot(window, "A12-empty-mind");
       await scan(window, "A12-empty-mind");
       record("walk.emptyMind.readiness", {
-        chatReadinessNotice: await window.getByTestId("chat-readiness").count(),
         noAiLine: await window.getByTestId("note-ask-no-ai").allTextContents(),
       });
     });

@@ -129,23 +129,6 @@ export function watchCommands(answerId: string): void {
   early.delete(answerId);
 }
 
-/** The card's Undo: the same step ⌘Z takes, which then leaves the stack. */
-export async function undoRun(run: string): Promise<void> {
-  const step = steps.get(run)?.step;
-  if (!step) return;
-  const undo = useUndo.getState();
-  if (undo.done.at(-1) === step) {
-    await undo.undo();
-    return;
-  }
-  try {
-    await step.undo();
-    undo.withdraw(step);
-  } catch (error) {
-    useAppStore.getState().reportError(error);
-  }
-}
-
 /** Puts what a call did into its Run's step, `before` being what it said earlier, if anything. */
 function joinStep(run: string, done: CommandDone, before: CommandDone | null, part: Part | null) {
   const known = steps.get(run);

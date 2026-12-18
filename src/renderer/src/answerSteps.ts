@@ -606,10 +606,6 @@ export function liveStep({
   return { kind: "searching" };
 }
 
-/** Steps that stand for the same thing: a new count of Citations is the same step. */
-export const liveStepKey = (step: LiveStep): string =>
-  step.kind === "call" ? `call:${step.call.id}` : step.kind;
-
 /**
  * Whether the wait may take more of the line back: the step changed, or the step's own words did.
  * A thinking step's label only goes Thinking ↔ Thinking… with its summary, which is not a step

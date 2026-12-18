@@ -1,7 +1,4 @@
 export const messages = {
-  "palette.ask": "Ask about “{text}”",
-  "palette.ask.in": "in {conversation}",
-  "palette.askRow": "Ask “{text}”",
   "palette.empty": "No matches in names or text",
   "palette.empty.actions": "No actions match",
   "palette.group.actions": "Actions",

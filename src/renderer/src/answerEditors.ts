@@ -6,16 +6,12 @@
  */
 import type { Editor } from "@tiptap/core";
 import type { Node as ProseMirrorNode, Slice } from "@tiptap/pm/model";
-import { type ConversationAnswer, NOTE_BLOCK_TYPES } from "../../core/api";
-import { asQuoteChecked, pageBlocks, withAnswerChecks } from "../../shared/answerBlocks";
+import { NOTE_BLOCK_TYPES } from "../../core/api";
 import type { NodeJSON } from "../../shared/blockJson";
-import { unbackedCommandNotes, unrunToolNotes } from "../../shared/unrunTools";
 import { writeClipboardHtml } from "./clipboard";
-import { questionOf } from "./conversations";
 import { tablesOf } from "./editor/answerTables";
 import { withoutCitationGlue } from "./editor/citationGlue";
 import { reportCopyNotice, takeCopyNotice } from "./editor/copyCitations";
-import { translateNow } from "./i18n";
 import { useAppStore } from "./store";
 
 const editors = new Map<string, Editor>();
@@ -48,23 +44,6 @@ function selectedRange(editor: Editor): { from: number; to: number } | null {
 export function answerTables(answerId: string): NodeJSON[] {
   const editor = editors.get(answerId);
   return editor && !editor.isDestroyed ? tablesOf(editor.state.doc) : [];
-}
-
-export function tableHolding(answerId: string, active: Element | null): number | null {
-  const editor = editors.get(answerId);
-  if (!editor || editor.isDestroyed) return null;
-  const anchor = active?.ownerDocument.getSelection()?.anchorNode ?? null;
-  const frames = [active, anchor instanceof Element ? anchor : anchor?.parentElement]
-    .map((element) => element?.closest(".tableWrapper") ?? null)
-    .filter((frame) => frame !== null && editor.view.dom.contains(frame));
-  const frame = frames[0];
-  if (!frame) return null;
-  const { doc } = editor.state;
-  const top = doc.resolve(editor.view.posAtDOM(frame, 0)).index(0);
-  if (doc.child(top).type.name !== "table") return null;
-  let before = 0;
-  for (let at = 0; at < top; at++) if (doc.child(at).type.name === "table") before++;
-  return before;
 }
 
 /** The slice's Notes: its top-level Blocks with something in them (a rule or a formula counts). */
@@ -118,20 +97,3 @@ export async function copyAnswer(answerId: string): Promise<boolean> {
     return false;
   }
 }
-
-/**
- * What Add to note puts in from an Answer: what is selected in it, as it is, or all of it as a
- * page holds it, with the lines saying a Tool it claims didn't run (#1796) and what it claims in
- * the app wasn't done (#2407).
- */
-export const notesToAdd = (answer: ConversationAnswer): NodeJSON[] => {
-  const selected = selectedNotes(answer.id);
-  const asked = questionOf(answer);
-  return [
-    ...(selected
-      ? withAnswerChecks(asQuoteChecked(selected, answer.status), answer, asked?.scope ?? null)
-      : withAnswerChecks(pageBlocks(answer), answer, asked?.scope ?? null)),
-    ...unrunToolNotes(translateNow, answer.steps),
-    ...unbackedCommandNotes(translateNow, answer.steps),
-  ];
-};

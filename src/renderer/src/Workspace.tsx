@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { GAP, isSide, RAIL, SIDE_MIN, shownDock } from "./assistantPlace";
 import { useCalendars } from "./calendars";
 import { loadCallHelpOffer } from "./callHelpOffer";
 import { useComingUp } from "./comingUp";
@@ -8,7 +7,6 @@ import { sidebarHandle, useHandle } from "./commands/handles";
 import { useKeymap } from "./commands/keymap";
 import { AddWebPageDialog } from "./components/AddWebPageDialog";
 import { useRememberSidebarWidth } from "./components/AppShell";
-import { Workbench } from "./components/assistant/Workbench";
 import { CitationStylePickerHost } from "./components/CitationStylePicker";
 import { CommandPalette } from "./components/CommandPalette";
 import { ConsentDialog } from "./components/ConsentDialog";
@@ -33,6 +31,7 @@ import { SidebarControlContext } from "./components/SidebarToggle";
 import { TagsDialog } from "./components/TagsDialog";
 import { useUndoEscape } from "./components/UndoLine";
 import { WordImportDialog } from "./components/WordImportDialog";
+import { Workbench } from "./components/Workbench";
 import { files } from "./core";
 import { useDragState } from "./dragDrop";
 import { useEscapeToDismiss } from "./escapeDismiss";
@@ -43,7 +42,6 @@ import type { Words } from "./lineNames";
 import { useMeetingHelpInWindow } from "./meetingHelp";
 import { useMeetingOffers } from "./meetingOffers";
 import { useMeetings } from "./meetings";
-import { legacyAssistantPanelAllowed } from "./ownAiPanel";
 import { importReferenceFile, isReferenceFile } from "./referenceImport";
 import { useAppStore } from "./store";
 import { tabTitle } from "./tabs";
@@ -235,12 +233,6 @@ export function Workspace() {
       ? (t) => t(fileDrop.links ? "webPages.drop" : "drop.addToLibrary")
       : null;
   const windowWidth = useWindowWidth();
-  const assistantBeside = useAppStore((state) => {
-    if (!legacyAssistantPanelAllowed()) return 0;
-    const place = state.layout?.assistant;
-    if (!place || !isSide(shownDock(place, windowWidth))) return 0;
-    return (place.folded ? RAIL : SIDE_MIN) + GAP;
-  });
   const openSettings = useAppStore((state) => state.openSettings);
   const sidebarWidth = layout?.sidebarWidth ?? device?.sidebarWidth;
   const sidebarHidden = layout?.sidebarHidden ?? device?.sidebarHidden ?? false;
@@ -291,7 +283,7 @@ export function Workspace() {
   if (!device || sidebarWidth === undefined) return null;
   // What the sidebar may take, with the card's gap and margin and its minimum kept, and the
   // least an assistant docked on a side needs.
-  const room = windowWidth - 2 * CARD_GAP - CARD_MIN - assistantBeside;
+  const room = windowWidth - 2 * CARD_GAP - CARD_MIN;
 
   return (
     <SidebarControlContext.Provider value={control}>

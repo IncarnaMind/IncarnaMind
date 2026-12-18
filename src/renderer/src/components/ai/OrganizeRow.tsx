@@ -3,7 +3,6 @@ import { useAgentAlone } from "../../agentNote";
 import { core } from "../../core";
 import { errorMessage } from "../../errors";
 import { useT } from "../../i18n";
-import { useOwnAiOnly } from "../../ownAiPanel";
 import { useSettingsTarget } from "../../settingsTarget";
 import { ProblemLine } from "../ProblemLine";
 import type { useSorting } from "../providers/SortingChoice";
@@ -28,14 +27,9 @@ export function OrganizeRows({
   const t = useT();
   const { current, read, library } = sorting;
   const agentAlone = useAgentAlone();
-  const ownAiOnly = useOwnAiOnly() === true;
   // Their AI suggests Folders and Tags when asked: with no model chosen, that is what the job
   // uses, so the row names it rather than a model it lacks (#3764).
-  const picker = useSortingPicker(
-    id,
-    sorting,
-    agentAlone || ownAiOnly ? t("ai.jobs.organize.yourAi") : undefined,
-  );
+  const picker = useSortingPicker(id, sorting, t("ai.jobs.organize.yourAi"));
 
   const failed = picker.failed;
   const optionsShown = library !== null && !failed && current !== null && !current.unresolved;

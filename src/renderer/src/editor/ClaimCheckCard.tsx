@@ -113,7 +113,6 @@ import { useNotices } from "../notices";
 import { citationStepOpen } from "../nudges";
 import { openCited } from "../openCited";
 import { useBackgroundAgent, useNoteAgentName } from "../ownAiInNote";
-import { ownAiOnlyNow } from "../ownAiPanel";
 import { acceptChange, changeToMake } from "../ownChange";
 import { useQuotedWordsOnPage } from "../quotedWordsOnPage";
 import { useNotReadLine, useScopeName } from "../scopeDocuments";
@@ -1641,9 +1640,6 @@ export function ClaimCard({
   const t = useT();
   const mindId = useContext(MindIdContext);
   const language = useLanguage();
-  const webSearchOn = useAppStore((store) => store.settings?.user.webSearch === true);
-  // Search the web with web search off says why, and where to turn it on, before anything else happens.
-  const [webOffShown, setWebOffShown] = useState(false);
   // Opened on an opinion the User asked to see (the opinions line's Show), its row shows.
   const [foldedShown, setFoldedShown] = useState(() => {
     const { from, to } = editor.state.selection;
@@ -2169,7 +2165,7 @@ export function ClaimCard({
           testId: "claim-search-web",
           icon: FindSourcesLineIcon,
           label: t("claim.searchWeb"),
-          onClick: () => (webSearchOn || ownAiOnlyNow() ? onSearchWeb() : setWebOffShown(true)),
+          onClick: onSearchWeb,
         },
       canEdit &&
         state === "unsupported" &&
@@ -2960,19 +2956,6 @@ export function ClaimCard({
       </div>
       <div className="claim-card-end">
         {changeShown && <CheckChangeView view={changeShown} titled={!foldedLine} />}
-        {webOffShown && !webSearchOn && (
-          <p data-testid="claim-web-off" className="citation-card-note">
-            {t("claim.webSearchOff")}{" "}
-            <button
-              type="button"
-              data-testid="claim-web-off-settings"
-              className="text-accent underline-offset-2 hover:underline"
-              onClick={onTurnOnWebSearch}
-            >
-              {t("claim.webSearchOff.action")}
-            </button>
-          </p>
-        )}
         {added > 0 && (
           <div className="citation-card-note">
             <MetaLine

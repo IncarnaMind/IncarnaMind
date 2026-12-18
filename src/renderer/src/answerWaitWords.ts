@@ -8,8 +8,6 @@ export const setSilentWaitMs = (ms: number): void => {
   silentMs = ms;
 };
 
-export const silentWaitMs = (): number => silentMs;
-
 type Measure =
   | { kind: "seconds"; count: number }
   | { kind: "minute" }
