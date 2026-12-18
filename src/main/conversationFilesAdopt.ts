@@ -1,4 +1,3 @@
-import type { Stats } from "node:fs";
 import { lstat, readdir, realpath, rmdir, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Logger } from "../core/adapters";
@@ -90,11 +89,6 @@ function expectedGone(error: unknown, also: readonly string[] = []): void {
   if (code !== "ENOENT" && !also.includes(code ?? "")) throw error;
 }
 
-async function sameDir(dir: string, dev: number, ino: number): Promise<boolean> {
-  const info = await lstat(dir).catch(() => null);
-  return info !== null && !info.isSymbolicLink() && info.dev === dev && info.ino === ino;
-}
-
 /**
  * Removes from the library `manifest` names each file that verifies, where it stands and without
  * following a link, as the copy the manifest lists, and each folder on a listed path that leaves
@@ -109,11 +103,19 @@ export async function removeOurCopies(folder: string, manifest: ManifestData): P
   const realFolder = await realpath(folder).catch(() => null);
   const libraryInfo = await lstat(library).catch(() => null);
   if (!realFolder || !libraryInfo) return false;
+  // Copies reached through a library that is a link stay readable from the folder, so it is named.
+  if (libraryInfo.isSymbolicLink()) return true;
   const listed = listedPaths(manifest);
   const dirs = listedDirs(listed);
   const gone = new Set<string>();
   let kept = false;
-  const removeIfOurs = async (dir: string, info: Stats, rel: string, name: string) => {
+  // Checked again just before each removal: the folder, or the library above it, may have become a
+  // link to somewhere outside since the walk entered it.
+  const stillInside = async (dir: string) => {
+    const real = await realpath(dir).catch(() => null);
+    return real !== null && isStrictlyInside(realFolder, real);
+  };
+  const removeIfOurs = async (dir: string, rel: string, name: string) => {
     const abs = join(dir, name);
     const isIndex = rel === CONVERSATION_INDEX_FILE;
     const expected = isIndex ? manifest.index : listed.get(rel);
@@ -122,7 +124,7 @@ export async function removeOurCopies(folder: string, manifest: ManifestData): P
     const ours =
       isListedCopyTemp(listed, dirname(rel) === "." ? "" : dirname(rel), name) ||
       (verified !== null && (await fileMatchesManifest(abs, verified.contentKey, verified)));
-    if (!ours || !(await sameDir(dir, info.dev, info.ino))) {
+    if (!ours || !(await stillInside(dir))) {
       kept = true;
       return;
     }
@@ -147,7 +149,7 @@ export async function removeOurCopies(folder: string, manifest: ManifestData): P
         childRel !== CONVERSATION_INDEX_FILE &&
         (listed.has(childRel) || isListedCopyTemp(listed, rel, entry.name))
       ) {
-        await removeIfOurs(dir, info, childRel, entry.name);
+        await removeIfOurs(dir, childRel, entry.name);
       }
     }
   };
@@ -156,7 +158,6 @@ export async function removeOurCopies(folder: string, manifest: ManifestData): P
     // The index goes last, once every copy that verifies is gone: a copy that couldn't be removed
     // throws before it, so the index still shows the next layout or Clear that copy is ours. A
     // copy changed since it was written is the person's now and doesn't hold it back (#4553).
-    const info = await lstat(library).catch(() => null);
     const indexLeft = await lstat(join(library, CONVERSATION_INDEX_FILE)).then(
       () => true,
       (error: unknown) => {
@@ -164,9 +165,7 @@ export async function removeOurCopies(folder: string, manifest: ManifestData): P
         return false;
       },
     );
-    if (info && indexLeft) {
-      await removeIfOurs(library, info, CONVERSATION_INDEX_FILE, CONVERSATION_INDEX_FILE);
-    }
+    if (indexLeft) await removeIfOurs(library, CONVERSATION_INDEX_FILE, CONVERSATION_INDEX_FILE);
     await rmdir(library).catch((error: unknown) =>
       expectedGone(error, ["ENOTEMPTY", "EEXIST", "ENOTDIR"]),
     );

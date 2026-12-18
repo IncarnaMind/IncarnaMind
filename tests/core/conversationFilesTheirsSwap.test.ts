@@ -40,7 +40,11 @@ afterEach(async () => {
 });
 
 describe("a Clear of a restored library while a folder in it becomes a link (#4553)", () => {
-  for (const swapped of ["the library", "a folder of copies"] as const) {
+  for (const swapped of [
+    "the library, its index checked",
+    "the library, a copy checked",
+    "a folder of copies",
+  ] as const) {
     it(`keeps the file behind ${swapped}`, async () => {
       const base = await mkdtemp(join(tmpdir(), "im-swap-"));
       tempDirs.push(base);
@@ -62,12 +66,14 @@ describe("a Clear of a restored library while a folder in it becomes a link (#45
       const library = join(folder, CONVERSATION_LIBRARY_DIR);
       await writeFile(join(library, "my-notes.txt"), "The person's own notes\n", "utf8");
 
-      const [from, checked] =
-        swapped === "the library"
-          ? [library, CONVERSATION_INDEX_FILE]
-          : [join(library, "Docs"), "Report.txt"];
+      const [from, checked, inMoved] =
+        swapped === "the library, its index checked"
+          ? [library, CONVERSATION_INDEX_FILE, CONVERSATION_INDEX_FILE]
+          : swapped === "the library, a copy checked"
+            ? [library, "Report.txt", "Docs/Report.txt"]
+            : [join(library, "Docs"), "Report.txt", "Report.txt"];
       const moved = join(base, "moved");
-      const behind = join(moved, checked);
+      const behind = join(moved, inMoved);
       swap.before = async (path) => {
         if (!path.endsWith(checked) || existsSync(moved)) return;
         await rename(from, moved);
@@ -76,8 +82,10 @@ describe("a Clear of a restored library while a folder in it becomes a link (#45
 
       await expect(open().clear(KEY)).rejects.toMatchObject({ folderPath: folder });
       expect(existsSync(behind)).toBe(true);
-      if (swapped === "a folder of copies") {
+      if (swapped !== "the library, its index checked") {
         expect(await readFile(behind, "utf8")).toBe(REPORT);
+      }
+      if (swapped === "a folder of copies") {
         expect(existsSync(join(library, CONVERSATION_INDEX_FILE))).toBe(false);
       }
     });

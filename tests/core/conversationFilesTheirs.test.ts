@@ -178,6 +178,8 @@ describe("the person's files in a conversation's folder (#4392)", () => {
       const moved = join(root, "..", "moved-library");
       await rename(library, moved);
       await symlink(moved, library);
+      // With the index gone behind the link, the copies are still readable through it.
+      if (first === "clear") await rm(join(moved, CONVERSATION_INDEX_FILE));
 
       if (first === "layout") {
         await layOut(open());
@@ -187,7 +189,7 @@ describe("the person's files in a conversation's folder (#4392)", () => {
         await expect(open().clear(KEY)).rejects.toMatchObject({ folderPath: folder });
       }
       expect(await readFile(join(moved, "Docs/Report.txt"), "utf8")).toBe(REPORT);
-      expect(existsSync(join(moved, CONVERSATION_INDEX_FILE))).toBe(true);
+      expect(existsSync(join(moved, CONVERSATION_INDEX_FILE))).toBe(first === "layout");
     });
   }
 
