@@ -8,8 +8,6 @@ export const messages = {
   "command.appearance.dark": "Switch to Dark",
   "command.appearance.keywords": "theme appearance dark light mode night switch",
   "command.appearance.light": "Switch to Light",
-  "command.assistant.fold": "Assistant: Fold",
-  "command.assistant.unfold": "Assistant: Show",
   "command.citation.nextQuote": "Next quote of this Citation",
   "command.citation.open": "Open cited page",
   "command.citation.previousQuote": "Previous quote of this Citation",

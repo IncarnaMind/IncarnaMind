@@ -32,6 +32,7 @@ import {
   useLocalChatModel,
   widthOf,
 } from "./app";
+import { connectOwnAiStandIn } from "./ownAiStandIn";
 
 /** Office files to view (see tests/core/formats.test.ts). */
 const FORMATS = join(__dirname, "..", "tests", "fixtures", "formats");
@@ -156,7 +157,7 @@ async function writeSources() {
 
 test("a PDF opened from All shows its pages, and goes from page to page and zooms", async () => {
   const { report } = await writeSources();
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [report]);
   const viewer = window.getByTestId("viewer");
@@ -198,7 +199,7 @@ test("a PDF's outline shows beside its pages, and an entry goes to its page", as
   const guide = join(sources, "Guide.pdf");
   await writeFile(guide, GUIDE);
   const { report } = await writeSources();
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [guide, report]);
   const viewer = window.getByTestId("viewer");
@@ -281,7 +282,7 @@ test("in a narrow viewer with the outline open, Fit width fits the page in the w
   const word = join(sources, "Coastal Flood Risk Review.docx");
   await writeFile(guide, GUIDE);
   await copyFile(join(FORMATS, "Coastal Flood Risk Review.docx"), word);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await window.getByTestId("new-tab").click();
   await addDocuments(window, [guide, word]);
@@ -446,7 +447,7 @@ test("a pinch zooms a PDF smoothly around the pointer; the wheel with Ctrl held 
     long,
     buildPdf(Array.from({ length: 6 }, (_, index) => ({ lines: [`Page ${index + 1} of 6`] }))),
   );
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await window.getByTestId("new-tab").click();
   await addDocuments(window, [long]);
@@ -540,7 +541,7 @@ test("a long PDF draws only the pages near the view", async () => {
     long,
     buildPdf(Array.from({ length: 40 }, (_, index) => ({ lines: [`Page ${index + 1} of 40`] }))),
   );
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [long]);
   await openDocumentFromAll(window, /./);
@@ -563,7 +564,7 @@ test("a long PDF draws only the pages near the view", async () => {
 
 test("opened at a page range with a quote, the viewer shows that page with the quote highlighted", async () => {
   const { report, notes } = await writeSources();
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [report, notes]);
   const viewer = window.getByTestId("viewer");
@@ -670,7 +671,7 @@ test("a page the User goes to while the quote is still being found stays in view
       { lines: ["Tidal streams", "The stream turns an hour after high water."] },
     ]),
   );
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [tides]);
   // Fit to the width, a page stays under twice the view's height with no assistant column (#3767).
@@ -719,7 +720,7 @@ test("a page the User goes to while the quote is still being found stays in view
 
 test("a Document deleted while it is open, or already deleted, shows Document removed", async () => {
   const { report } = await writeSources();
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [report]);
   const viewer = window.getByTestId("viewer");
@@ -760,7 +761,7 @@ test("the open viewer follows its file on disk: the new version once indexed, an
   const SECOND_DRAFT = "# Notes\n\nThe second draft, rewritten.\n\nThe tide turns at noon.\n";
   await writeFile(notes, "# Notes\n\nThe first draft.\n\nThe tide turns at noon.\n");
   await writeFile(report, REPORT);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await linkFolderFromSidebar(app, window, library);
   await expectDocumentCount(window, 2);
@@ -874,7 +875,7 @@ test("the open viewer follows its file on disk: the new version once indexed, an
 test("a Document's tab keeps its main controls in order and the others in More", async () => {
   const guide = join(sources, "Guide.pdf");
   await writeFile(guide, GUIDE);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   // A model, so the toolbar has the area pick: with no model and no AI it offers no Ask (#3767).
   await useLocalChatModel(window);
@@ -964,7 +965,7 @@ test("a Document's tab keeps its main controls in order and the others in More",
 test("the toolbar keeps Tags in More as it narrows, in English and Chinese", async () => {
   const guide = join(sources, "Guide.pdf");
   await writeFile(guide, GUIDE);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   // A model, so the toolbar has the area pick: with no model and no AI it offers no Ask (#3767).
   await useLocalChatModel(window);
@@ -1115,7 +1116,7 @@ test("a long Document name and three Tags do not overlap the toolbar, in English
   expect(name).toHaveLength(120);
   const survey = join(sources, `${name}.md`);
   await writeFile(survey, "# Harbour\n\nSediment survey notes.\n");
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [survey]);
   // As long as a Tag's chip goes before it is cut (10rem), so two of them need a wide toolbar.
@@ -1183,7 +1184,7 @@ test("a long Document name and three Tags do not overlap the toolbar, in English
 test("a PDF's busier toolbar, with a 120-character name and three Tags, overlaps nothing from 900 to 1920px, in English and Chinese", async () => {
   const guide = join(sources, `${LONG_NAME}.pdf`);
   await writeFile(guide, GUIDE);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [guide]);
   await (await coreOf(window)).evaluate(async (core) => {
@@ -1212,7 +1213,7 @@ test("a PDF's busier toolbar, with a 120-character name and three Tags, overlaps
 
 test("a Citation's quote is washed in its check's colour, with its mark beside the first highlighted line", async () => {
   const { report, notes } = await writeSources();
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [report, notes]);
   const viewer = window.getByTestId("viewer");
@@ -1299,13 +1300,10 @@ test("Check, ⋯, and page steps never clip or disappear across narrow and fract
     transcript,
     "WEBVTT\n\n00:00:00.000 --> 00:00:04.000\nSpeaker 1: Harbour operations review.\n",
   );
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  if (await window.getByTestId("assistant-fold").isVisible()) {
-    await pointAndClick(window, window.getByTestId("assistant-fold"));
-    await motionSettled(window);
-  }
+  // An AI of the User's, so the toolbar has the area pick (#3764).
+  await connectOwnAiStandIn(window);
   await addDocuments(window, [guide, transcript]);
   await window.getByTestId("add-documents-input").setInputFiles([photo]);
   await expect

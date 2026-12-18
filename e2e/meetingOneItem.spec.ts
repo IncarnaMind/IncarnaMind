@@ -1,21 +1,18 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge, Meeting } from "../src/core/api";
 import { openDatabase } from "../src/core/storage";
 import { migrations } from "../src/core/storage/migrations";
-import { allPage, documentInAll, documentsInAll, openAll, openDocumentFromAll } from "./all";
+import { documentInAll, openAll, openDocumentFromAll } from "./all";
 import {
-  addDocuments,
   createDataFolder,
   dismissChatSetup,
   launchApp,
   motionSettled,
-  openMoreMenu,
   pointAndClick,
   recordMeeting,
   removeDataFolder,
-  saveProvider,
   setLanguage,
   setWindowSize,
   stopMeeting,
@@ -53,13 +50,6 @@ const core = (window: Page) =>
 const meetings = async (window: Page): Promise<Meeting[]> =>
   (await core(window)).evaluate((bridge) => bridge.listMeetings());
 
-/** Right-clicks `row` and opens More ›, where the meeting Note's menu keeps its Transcript's rows. */
-async function transcriptRows(window: Page, row: Locator, menu: Locator): Promise<Locator> {
-  await pointAndClick(window, row, { button: "right" });
-  await expect(menu).toBeVisible();
-  return openMoreMenu(window, menu);
-}
-
 /** Records a meeting in a new Note until it has lines, stops it, and waits for its Transcript to be read. */
 async function recordAndStop(window: Page): Promise<{ meeting: Meeting; title: string }> {
   await recordMeeting(window);
@@ -85,233 +75,6 @@ async function recordAndStop(window: Page): Promise<{ meeting: Meeting; title: s
   );
   return { meeting, title };
 }
-
-const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-test("a meeting's Transcript has no item in All; a ⌘K hit inside it is the Note's and opens the Transcript beside it there; its menu can't move, tag or delete it alone, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
-  await dismissChatSetup(window);
-  // With no model and no AI there is no assistant (#3767).
-  await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
-  await setWindowSize(app, window, 1440, 900);
-  const tides = join(sources, "tide-tables.txt");
-  await writeFile(tides, "High water at the pier at noon.");
-  await addDocuments(window, [tides]);
-  const { meeting: recorded, title } = await recordAndStop(window);
-  const transcriptId = recorded.transcript?.documentId as string;
-
-  // No item of its own: All lists the User's Document, and of the meeting only its Note.
-  await openAll(window);
-  await expect(documentsInAll(window)).toHaveCount(1);
-  await expect(documentsInAll(window).first()).toContainText("tide-tables");
-  await expect(allPage(window)).not.toContainText("Transcript");
-  await shot(window, "one-item-library-en");
-
-  // ⌘K: the words said in the meeting are the Note's hit, with when they were said.
-  await window.keyboard.press("ControlOrMeta+k");
-  await window.getByTestId("palette-search").fill("eighteenth");
-  const hits = window
-    .getByTestId("palette")
-    .locator('[data-testid="palette-group"][data-group="meetingText"]')
-    .getByTestId("palette-item");
-  await expect(hits).toHaveCount(1);
-  // A meeting is a Note: never under the Documents' words, and timed as its Transcript shows it.
-  await expect(
-    window
-      .getByTestId("palette")
-      .locator('[data-testid="palette-group"][data-group="documentText"]'),
-  ).toHaveCount(0);
-  await expect(hits.first()).toContainText(
-    new RegExp(`^${escaped(title)} · Transcript, \\d+:\\d{2}`),
-  );
-  await shot(window, "one-item-palette-en");
-  await setWindowSize(app, window, 900, 700);
-  await shot(window, "one-item-palette-narrow-en");
-  await setWindowSize(app, window, 1440, 900);
-  await window.keyboard.press("Enter");
-  // The Note in front, its Transcript beside it, at the words.
-  const transcript = window.getByTestId("viewer-transcript");
-  await expect(transcript).toBeVisible();
-  await expect(window.getByTestId("mind-pane")).toBeVisible();
-  const [note, beside] = await Promise.all([
-    window.getByTestId("mind-pane").boundingBox(),
-    transcript.boundingBox(),
-  ]);
-  if (!note || !beside) throw new Error("The Note or its Transcript isn't drawn.");
-  expect(beside.x + beside.width <= note.x + 1 || note.x + note.width <= beside.x + 1).toBe(true);
-  await expect(transcript.locator("[data-quote-highlight]").first()).toBeInViewport();
-  await shot(window, "one-item-opened-en");
-
-  // Its menu keeps Get info, and has no Move to…, Tags… or Delete of its own; nor has its viewer
-  // a Tags button.
-  const header = window.getByTestId("viewer-header");
-  await expect(header).toContainText("Transcript");
-  await expect(header.getByTestId("document-tags")).toHaveCount(0);
-  await pointAndClick(window, header.getByTestId("document-file-menu"));
-  const menu = header.getByTestId("document-file-actions");
-  await expect(menu.getByTestId("file.info")).toBeVisible();
-  await expect(menu.getByTestId("document.moveTo")).toHaveCount(0);
-  await expect(menu.getByTestId("document.tags")).toHaveCount(0);
-  await expect(menu.getByTestId("document.delete")).toHaveCount(0);
-  await expect(menu.getByTestId("document.rename")).toHaveCount(0);
-  await expect(menu.getByTestId("document.dontCite")).toHaveCount(0);
-  await window.keyboard.press("Escape");
-
-  // Don't cite the Transcript is the meeting Note's, on its menu, and back.
-  const notCited = () =>
-    window.evaluate(
-      async (id) =>
-        (
-          await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments()
-        ).find((each) => each.id === id)?.notCited,
-      transcriptId,
-    );
-  const noteTab = window.getByTestId("mind-tab").first();
-  const tabRows = () =>
-    transcriptRows(window, noteTab, noteTab.locator("..").getByTestId("tab-actions"));
-  await pointAndClick(
-    window,
-    (await tabRows()).getByRole("menuitem", { name: "Don’t cite the Transcript" }),
-  );
-  await expect.poll(notCited).toBe(true);
-  await pointAndClick(
-    window,
-    (await tabRows()).getByRole("menuitem", { name: "Cite the Transcript again" }),
-  );
-  await expect.poll(notCited).toBe(false);
-
-  // "@" in the composer finds the meeting by words said in it, as its Note's choice.
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type("@eighteenth");
-  await expect(window.getByTestId("scope-picker")).toContainText(
-    new RegExp(`${escaped(title)} · Transcript, \\d+:\\d{2}`),
-  );
-  // A meeting is its Note's choice: under the sidebar's Notes group, never Documents (#2579).
-  await expect(
-    window.getByTestId("scope-picker").getByRole("group", { name: "Notes" }),
-  ).toContainText(new RegExp(`${escaped(title)} · Transcript, \\d+:\\d{2}`));
-  await shot(window, "one-item-at-picker-en");
-  await setWindowSize(app, window, 900, 700);
-  await shot(window, "one-item-at-picker-narrow-en");
-  await setWindowSize(app, window, 1440, 900);
-  await window.keyboard.press("Escape");
-  await window.keyboard.press("ControlOrMeta+a");
-  await window.keyboard.press("Backspace");
-
-  await setLanguage(window, "zh-CN");
-  await window.keyboard.press("ControlOrMeta+k");
-  await window.getByTestId("palette-search").fill("eighteenth");
-  await expect(hits.first()).toContainText(new RegExp(`^${escaped(title)} · 转写稿 \\d+:\\d{2}`));
-  await shot(window, "one-item-palette-zh");
-  await setWindowSize(app, window, 900, 700);
-  await shot(window, "one-item-palette-narrow-zh");
-  await setWindowSize(app, window, 1440, 900);
-  await window.keyboard.press("Escape");
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type("@eighteenth");
-  await expect(
-    window.getByTestId("scope-picker").getByRole("group", { name: "笔记" }),
-  ).toContainText(new RegExp(`${escaped(title)} · 转写稿`));
-  await shot(window, "one-item-at-picker-zh");
-  await setWindowSize(app, window, 900, 700);
-  await shot(window, "one-item-at-picker-narrow-zh");
-  await setWindowSize(app, window, 1440, 900);
-  await window.keyboard.press("Escape");
-  await window.keyboard.press("ControlOrMeta+a");
-  await window.keyboard.press("Backspace");
-
-  // A renamed Note takes its Transcript's name with it, and Don't cite says the current name (#2579).
-  const renamed = "Weekly tide review";
-  await (await core(window)).evaluate(
-    async (bridge, mindId) => bridge.renameMind(mindId, "Weekly tide review"),
-    recorded.mindId,
-  );
-  await expect(header).toContainText(`转写稿 · ${renamed}`);
-  await pointAndClick(window, (await tabRows()).getByRole("menuitem", { name: "不引用转写稿" }));
-  await expect.poll(notCited).toBe(true);
-  await expect(window.getByTestId("undo-message").last()).toHaveText(
-    `“${renamed}”不再作为引用来源`,
-  );
-  await shot(window, "one-item-renamed-dont-cite-zh");
-  await setWindowSize(app, window, 900, 700);
-  await shot(window, "one-item-renamed-dont-cite-narrow-zh");
-  await setWindowSize(app, window, 1440, 900);
-  await pointAndClick(window, (await tabRows()).getByRole("menuitem", { name: "重新引用转写稿" }));
-  await expect.poll(notCited).toBe(false);
-
-  // In Chinese too, the joined Transcript has no Tags of its own: no Tags button, no 标签… in its
-  // menu, and a Tag asked for it through the bridge is refused (“请改为给会议的笔记加标签。”), so it
-  // stays untagged.
-  await expect(header.getByTestId("document-tags")).toHaveCount(0);
-  await pointAndClick(window, header.getByTestId("document-file-menu"));
-  await expect(header.getByTestId("document-file-actions").getByTestId("file.info")).toBeVisible();
-  await expect(
-    header.getByTestId("document-file-actions").getByTestId("document.tags"),
-  ).toHaveCount(0);
-  await window.keyboard.press("Escape");
-  const refused = await (await core(window)).evaluate(async (bridge, id) => {
-    const tag = await bridge.createTag({ name: "Harbour" });
-    const said = await bridge.addTagToDocuments([id], tag.id).then(
-      () => "tagged",
-      (error: unknown) => String(error),
-    );
-    const tags = (await bridge.listDocuments()).find((each) => each.id === id)?.tags ?? null;
-    return { said, tags };
-  }, transcriptId);
-  expect(refused.said).toContain("error.transcript.tagWithNote");
-  expect(refused.tags).toEqual([]);
-
-  // In English too: a rename made in English names the Transcript in English, and Don't cite
-  // says the Note's current name (#2579).
-  await setLanguage(window, "en");
-  await (await core(window)).evaluate(
-    async (bridge, mindId) => bridge.renameMind(mindId, "Weekly tide review"),
-    recorded.mindId,
-  );
-  await expect(header).toContainText(`Transcript · ${renamed}`);
-  await pointAndClick(
-    window,
-    (await tabRows()).getByRole("menuitem", { name: "Don’t cite the Transcript" }),
-  );
-  await expect.poll(notCited).toBe(true);
-  await expect(window.getByTestId("undo-message").last()).toHaveText(`“${renamed}” won’t be cited`);
-  await shot(window, "one-item-renamed-dont-cite-en");
-  await setWindowSize(app, window, 900, 700);
-  await shot(window, "one-item-renamed-dont-cite-narrow-en");
-  await app.close();
-});
-
-test("the @ picker's arrows walk the order it draws: a meeting under Notes first, the Document below it next (#2579)", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
-  await dismissChatSetup(window);
-  await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
-  await setWindowSize(app, window, 1440, 900);
-  const { title } = await recordAndStop(window);
-  const path = join(sources, "eighteenth-notes.txt");
-  await writeFile(path, "Eighteenth notes for the tide review.");
-  await addDocuments(window, [path]);
-  await expect
-    .poll(async () =>
-      (await core(window)).evaluate(async (bridge) =>
-        (await bridge.listDocuments()).some(
-          (each) => each.name === "eighteenth-notes" && each.status === "ready",
-        ),
-      ),
-    )
-    .toBe(true);
-
-  await pointAndClick(window, window.getByTestId("mind-tab").first());
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type("@eighteenth");
-  const options = window.getByTestId("scope-picker").getByTestId("scope-choice");
-  await expect(options.first()).toContainText(new RegExp(`${escaped(title)} · Transcript`));
-  await expect(options.first()).toHaveAttribute("aria-selected", "true");
-  await shot(window, "one-item-picker-order-en");
-  await window.keyboard.press("ArrowDown");
-  await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
-  await expect(options.nth(1)).toContainText("eighteenth-notes");
-  await app.close();
-});
 
 /** Takes the data folder back to how the version before left it, these Transcripts filed alone. */
 function asBefore(filings: readonly { documentId: string; folderId: string }[]) {
@@ -380,7 +143,7 @@ const placeOf = (window: Page, mindId: string, documentId: string) =>
   );
 
 test("a meeting an earlier version filed apart, one wall between, joins on the walled side and says which half moved, once, with Undo, which puts it back exactly, in Chinese and English", async () => {
-  const first = await launchApp(dataDir, { assistantPanel: true });
+  const first = await launchApp(dataDir);
   await dismissChatSetup(first.window);
   await setWindowSize(first.app, first.window, 1440, 900);
   // "Weekly call": its Note outside, its Transcript behind Vault, so the Note goes in.
@@ -442,7 +205,7 @@ test("a meeting an earlier version filed apart, one wall between, joins on the w
     return { title, ...found };
   };
 
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1440, 900);
   const line = window.getByTestId(/^meeting-joined-[0-9a-f]{8}-/).first();
   await expect(line).toBeVisible();
@@ -504,7 +267,7 @@ test("a meeting an earlier version filed apart, one wall between, joins on the w
   await app.close();
 
   // Said once, the next start says nothing; the pair Undone stays as it was put back.
-  const again = await launchApp(dataDir, { assistantPanel: true });
+  const again = await launchApp(dataDir);
   await expect(again.window.getByTestId("sidebar-status")).toBeVisible();
   await expect(again.window.getByTestId(/^meeting-joined-[0-9a-f]{8}-/)).toHaveCount(0);
   expect(await placeOf(again.window, other.mindId, other.transcript)).toEqual(other.undone);
@@ -512,7 +275,7 @@ test("a meeting an earlier version filed apart, one wall between, joins on the w
 });
 
 test("a meeting two walls keep apart from its Transcript stays where it is, and the sidebar says so once and lists it, in Chinese and English", async () => {
-  const first = await launchApp(dataDir, { assistantPanel: true });
+  const first = await launchApp(dataDir);
   await dismissChatSetup(first.window);
   await setWindowSize(first.app, first.window, 1440, 900);
   const { meeting, title } = await recordAndStop(first.window);
@@ -532,7 +295,7 @@ test("a meeting two walls keep apart from its Transcript stays where it is, and 
   await first.app.close();
   asBefore([{ documentId, folderId: vault }]);
 
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1440, 900);
   const line = window.getByTestId("meetings-left-apart");
   await expect(line).toBeVisible();
@@ -643,7 +406,7 @@ test("a meeting two walls keep apart from its Transcript stays where it is, and 
     }, documentId);
 
   // Said once, and left alone: the next start says nothing; the Tags it took are still on it.
-  const again = await launchApp(dataDir, { assistantPanel: true });
+  const again = await launchApp(dataDir);
   await expect(again.window.getByTestId("sidebar-status")).toBeVisible();
   await expect(again.window.getByTestId("meetings-left-apart")).toHaveCount(0);
   expect(await tagsOf(again.window)).toEqual(["Harbour", "港口"].sort());

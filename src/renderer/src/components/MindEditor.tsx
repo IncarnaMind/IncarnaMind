@@ -974,7 +974,7 @@ function MindEditorView({
         WritingPlace,
         StreamedDraft.configure({ mindId, doc }),
         Suggestions.configure({
-          request: (request) => askForSuggestion(mindId, doc, request),
+          request: (request) => askForSuggestion(mindId, request),
           cancel: (requestId) =>
             void core.cancelSuggestion(requestId).catch(useAppStore.getState().reportError),
           accepted: (suggestionId, characters) =>

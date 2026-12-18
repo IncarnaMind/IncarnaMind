@@ -215,7 +215,7 @@ test("a profile with a model keeps it and can remove it, sees no old assistant, 
   await expect(noteFoot(window)).toBeVisible();
 });
 
-test("saved layout with the old panel open restores without column or divider at 900, 1100 and 1600 px (1 and 2 panes, en and zh-CN), and test switch restores it (#4255)", async () => {
+test("saved layout with the old panel open restores without column or divider at 900, 1100 and 1600 px (1 and 2 panes, en and zh-CN) (#4255)", async () => {
   test.setTimeout(120_000);
   const first = await launchApp(dataDir, { fakeChat: true });
   app = first.app;
@@ -238,7 +238,7 @@ test("saved layout with the old panel open restores without column or divider at
   await first.app.close();
   app = null;
 
-  // Relaunch without the test-only switch: saved open panel never appears, and card fills the window edge.
+  // Relaunched, the saved open panel never appears, and the card fills the window edge.
   const second = await launchApp(dataDir, { fakeChat: true });
   app = second.app;
   const window = second.window;
@@ -266,8 +266,7 @@ test("saved layout with the old panel open restores without column or divider at
     await noOldAssistant(window);
   }
 
-  // Saved right-docked panel takes zero room from the sidebar's maximum width (480 px at 1000 px;
-  // without the assistantBeside guard, room drops from 480 to 400 px).
+  // A saved right-docked panel takes no room from the sidebar's maximum width: 480 px at 1000 px.
   await setWindowSize(second.app, window, 1000, 760);
   await expect(window.getByTestId("sidebar-resize")).toHaveAttribute("aria-valuemax", "480");
 
@@ -304,11 +303,6 @@ test("saved layout with the old panel open restores without column or divider at
   }
   await second.app.close();
   app = null;
-
-  // Test-only CLI switch brings the panel back for legacy specs.
-  const legacy = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  app = legacy.app;
-  await expect(legacy.window.getByTestId("assistant")).toBeVisible();
 });
 
 test("a saved Qwen lists only the regions saved: picking the other opens its own page, and no key form opens", async () => {

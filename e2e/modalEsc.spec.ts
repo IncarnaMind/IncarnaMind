@@ -1,4 +1,5 @@
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
 import {
   agentsToConnect,
@@ -120,7 +121,7 @@ test.afterEach(async () => {
 
 for (const each of CASES) {
   test(`${each.name}: Esc, then asking for it again at once, shows it, in English and Chinese`, async () => {
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     try {
       await dismissChatSetup(window);
       await each.prepare?.(window, sources);
@@ -148,7 +149,7 @@ for (const each of CASES) {
 }
 
 test("a dialog that prevents Esc stays open, and the store still agrees", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
     // A provider chosen before choosing was the consent: the first Question asks.
@@ -158,10 +159,12 @@ test("a dialog that prevents Esc stays open, and the store still agrees", async 
       modelId: "example-model",
     });
     await newMindAndType(window, "Alpha");
-    await window.keyboard.press("ControlOrMeta+j");
-    await window.keyboard.type("A first Question?");
     const consent = window.getByTestId("consent-dialog");
-    await window.keyboard.press("Enter");
+    // Not awaited: the Question waits on the dialog's answer.
+    await window.evaluate(() => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      void core.askInConversation({ text: "A first Question?" });
+    });
     await expect(consent).toBeVisible();
 
     // Esc is the dialog's own to refuse, and the shared rule leaves a refused Esc alone.
@@ -185,7 +188,7 @@ test("a dialog that prevents Esc stays open, and the store still agrees", async 
 });
 
 test("Esc out of a dialog leaves the Note able to type the whole word, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
     for (const [language, word] of [

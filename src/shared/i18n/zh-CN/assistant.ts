@@ -4,8 +4,6 @@ export const messages = {
   "assistant.clear": "清空此对话",
   "assistant.cleared": "已清空“{title}”",
   "assistant.fold": "收起助手",
-  "assistant.history": "历史对话",
-  "assistant.history.close": "关闭历史对话",
   "assistant.log": "对话“{title}”",
   "assistant.narrow": "窗口较窄，助手已移到底部。",
   "assistant.newChat": "新对话",
@@ -19,7 +17,6 @@ export const messages = {
   "assistant.several.headings": "有 {count} 个标题叫“{name}”：{places}。要改哪一个？",
   "assistant.several.paragraphs": "有 {count} 个段落以“{name}”开头：{places}。是哪一个？",
   "assistant.table.unmade": "没能做成表格：内容在下方，未添加到“{mind}”。",
-  "assistant.unfold": "展开助手（{shortcut}）",
 
   "assistant.whichMind": "要改哪篇笔记：{names}还是{last}？",
   "assistant.whichMind.separator": "、",

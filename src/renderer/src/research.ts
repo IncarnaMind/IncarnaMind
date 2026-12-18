@@ -8,7 +8,6 @@ import type {
   ResearchTarget,
   Task,
 } from "../../core/api";
-import { MAX_RESEARCH_STEPS } from "../../shared/research";
 import { composerScope, NO_MIND, useComposer } from "./composer";
 import { core } from "./core";
 import { useAppStore } from "./store";
@@ -169,21 +168,6 @@ export function setStep(mindId: string, at: number, text: string): void {
   const card = useResearch.getState().plans[mindId];
   if (!card) return;
   updatePlan(mindId, { steps: card.steps.map((step, index) => (index === at ? text : step)) });
-}
-
-export function addStep(mindId: string, after: number): boolean {
-  const card = useResearch.getState().plans[mindId];
-  if (!card || card.steps.length >= MAX_RESEARCH_STEPS) return false;
-  updatePlan(mindId, {
-    steps: [...card.steps.slice(0, after + 1), "", ...card.steps.slice(after + 1)],
-  });
-  return true;
-}
-
-export function removeStep(mindId: string, at: number): void {
-  const card = useResearch.getState().plans[mindId];
-  if (!card || card.steps.length <= 1) return;
-  updatePlan(mindId, { steps: card.steps.filter((_, index) => index !== at) });
 }
 
 /** The steps as they would be started: their text, blank ones left out. */

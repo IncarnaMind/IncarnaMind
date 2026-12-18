@@ -2,8 +2,6 @@ export const messages = {
   "assistant.clear": "Clear this conversation",
   "assistant.cleared": "Cleared “{title}”",
   "assistant.fold": "Fold the assistant",
-  "assistant.history": "History",
-  "assistant.history.close": "Close History",
   "assistant.log": "Conversation “{title}”",
   "assistant.narrow": "Narrow window: the assistant moved to the bottom.",
   "assistant.newChat": "New chat",
@@ -20,7 +18,6 @@ export const messages = {
   "assistant.several.paragraphs":
     "There are {count} paragraphs starting “{name}”: {places}. Which one?",
   "assistant.table.unmade": "No table made: it’s below as text, not in “{mind}”.",
-  "assistant.unfold": "Show the assistant ({shortcut})",
 
   "assistant.whichMind": "Which note: {names} or {last}?",
   "assistant.whichMind.separator": ", ",

@@ -72,7 +72,6 @@ import { messages as useDocumentWordingMessages } from "./useDocumentWording";
 import { messages as usedDocumentWordingMessages } from "./usedDocumentWording";
 import { messages as useFigureMessages } from "./useFigure";
 import { messages as webQuestionMessages } from "./webQuestion";
-import { messages as webSearchOffMessages } from "./webSearchOff";
 import { messages as whyMessages } from "./why";
 import { messages as widenCitationMessages } from "./widenCitation";
 import { messages as workingMessages } from "./working";
@@ -152,7 +151,6 @@ export const messages = {
   ...useFigureMessages,
   ...usedDocumentWordingMessages,
   ...webQuestionMessages,
-  ...webSearchOffMessages,
   ...whyMessages,
   ...widenCitationMessages,
   ...workingMessages,

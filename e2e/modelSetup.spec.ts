@@ -1,26 +1,16 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { translate } from "../src/shared/i18n";
 import {
   ANTHROPIC_KEY,
   acceptPlainTextKeys,
-  addDocuments,
-  assistantAnswers,
   controlReads,
   createDataFolder,
   dismissChatSetup,
-  firstTranscriptLine,
   launchApp,
-  newMind,
   openSettings,
-  paletteOffers,
   pointAndClick,
-  recordMeeting,
   removeDataFolder,
-  useCloudChatModel as setCloudChatModel,
   setLanguage,
   useLocalChatModel as setLocalChatModel,
   setWindowSize,
@@ -52,50 +42,6 @@ const bridge = (window: Page) => ({
       return (await core.getLibrary()).settings;
     }),
 });
-
-for (const language of ["en", "zh-CN"] as const) {
-  test(`after the first Answer the composer is there, ⌘J takes it and a follow-up is asked, with no setup step in the way (${language}, 1280 × 800) (#2310, #3767)`, async () => {
-    const { app, window } = await launchApp(dataDir, {
-      fakeChat: true,
-      ollama: "http://127.0.0.1:9",
-      assistantPanel: true,
-    });
-    try {
-      await setWindowSize(app, window, 1280, 800);
-      await acceptPlainTextKeys(window);
-      await setLanguage(window, language);
-      // The interface sets no model up (#3767): the profile's is saved through the core.
-      await setCloudChatModel(window, { cap: false });
-      await newMind(window);
-      const composer = window.getByTestId("composer-input");
-      if (!(await composer.isVisible())) await window.keyboard.press("ControlOrMeta+Shift+O");
-      await composer.click();
-      await window.keyboard.type("What is in my Documents?");
-      await window.keyboard.press("Enter");
-      await expect(assistantAnswers(window).first()).toHaveAttribute("data-status", "done", {
-        timeout: 20_000,
-      });
-
-      // Nothing waits above the composer.
-      await expect(composer).toBeVisible();
-
-      // ⌘J puts the cursor in the composer, from the Mind.
-      await window.getByTestId("mind-editor").click();
-      await window.keyboard.press("ControlOrMeta+j");
-      await expect(composer).toBeFocused();
-
-      // A follow-up is typed and sent, with no setup step ever taken.
-      const followUp = language === "zh-CN" ? "再说得具体一点？" : "Tell me more about that?";
-      await window.keyboard.type(followUp);
-      await window.keyboard.press("Enter");
-      await expect(assistantAnswers(window)).toHaveCount(2, { timeout: 20_000 });
-      await expect(window.getByTestId("assistant-question").last()).toContainText(followUp);
-      await expect(composer).toBeVisible();
-    } finally {
-      await app.close();
-    }
-  });
-}
 
 const failReads = async (app: ElectronApplication, channel: string, failing: boolean) => {
   await controlReads(app, channel, { failing });
@@ -189,7 +135,7 @@ const SORTING_MODELS = [
 for (const language of ["en", "zh-CN"] as const) {
   for (const { modelId, model } of SORTING_MODELS) {
     test(`Settings › AI says the same of ${model} saved for sorting when it isn't the chat default (${language})`, async () => {
-      const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+      const { app, window } = await launchApp(dataDir, { fakeChat: true });
       try {
         await setWindowSize(app, window, 1280, 800);
         await acceptPlainTextKeys(window);
@@ -239,7 +185,7 @@ for (const language of ["en", "zh-CN"] as const) {
   for (const { modelId, shown, cloud } of OLLAMA_MODELS) {
     for (const chatDefault of ["the same", "another"] as const) {
       test(`Settings › AI: a sorting choice on ${modelId}, ${cloud ? "a cloud model" : "a model on this computer"} of one Ollama server, with ${chatDefault} chat default, says what the core says of where it goes (${language})`, async () => {
-        const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+        const { app, window } = await launchApp(dataDir, { fakeChat: true });
         try {
           await setWindowSize(app, window, 1280, 800);
           await acceptPlainTextKeys(window);
@@ -308,7 +254,7 @@ const SORTING_READS = [
 for (const language of ["en", "zh-CN"] as const) {
   for (const { channel, name, atFirst } of SORTING_READS) {
     test(`Settings › AI says in place when ${name} can't be read, ${atFirst ? "at first and " : ""}on a read again (${language})`, async () => {
-      const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+      const { app, window } = await launchApp(dataDir, { fakeChat: true });
       try {
         await setWindowSize(app, window, 1280, 800);
         await acceptPlainTextKeys(window);
@@ -356,7 +302,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`Settings › Meetings says a failed read of the services in place, and keeps the saved cloud route (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -427,7 +373,7 @@ async function closeSettingsDialog(window: Page): Promise<void> {
 }
 
 test("Settings › AI offers a cloud route once a key is saved, says what choosing it sends before the choice, and this computer stays chosen until then", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   try {
     await setWindowSize(app, window, 1100, 900);
     await acceptPlainTextKeys(window);
@@ -493,7 +439,7 @@ const MEETING_ROUTE_LINES = {
 for (const language of ["en", "zh-CN"] as const) {
   test(`Settings › AI: Local mode pauses the Meeting transcription line instead of saying where the audio goes, and turning it off brings the line back (${language})`, async () => {
     const said = MEETING_ROUTE_LINES[language];
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
     try {
       await setWindowSize(app, window, 1440, 900);
       await acceptPlainTextKeys(window);
@@ -569,7 +515,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`Try again keeps the focus as a retry fails again (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -597,7 +543,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`a read that fails while the focus is elsewhere leaves it there, and the problem still shows (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -637,7 +583,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`a read of the services that was overtaken changes nothing when it fails after a newer one has landed (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -677,7 +623,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`a failed read stays with the view that asked: older reads landing with the list change neither its problem nor its Try again (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -715,7 +661,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`a view reads once for everything it shows, so its Try again brings back the line, the key rows and the alternatives together (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -775,7 +721,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`a key saved while newer reads come back without it shows as saved when the save lands (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -812,7 +758,7 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 
   test(`a key removed while newer reads still have it shows as removed when the removal lands (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -844,7 +790,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`a read the core answered before a removal changes nothing when it arrives after it (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);
@@ -879,7 +825,6 @@ test("Settings › AI shows the jobs, editable in place, with Quick tasks follow
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     ollama: "http://127.0.0.1:9",
-    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 1100, 900);
@@ -928,7 +873,6 @@ test("Local mode offers only choices on this computer in Settings › AI, and no
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     ollama: "http://127.0.0.1:9",
-    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 1100, 900);
@@ -949,82 +893,11 @@ test("Local mode offers only choices on this computer in Settings › AI, and no
   }
 });
 
-test("call help with no model offers no key field, and the buttons come once a model works (#3767)", async () => {
-  const { app, window } = await launchApp(dataDir, {
-    fakeChat: true,
-    ollama: "http://127.0.0.1:9",
-    assistantPanel: true,
-  });
-  try {
-    await setWindowSize(app, window, 1440, 900);
-    await acceptPlainTextKeys(window);
-    await setLanguage(window, "en");
-    const control = await recordMeeting(window);
-    await expect(control).toBeVisible();
-    await firstTranscriptLine(window);
-    await window.getByTestId("mind-editor").click();
-    // With no model, the assistant isn't shown, and nothing offers a key to set one up.
-    await expect(window.getByTestId("meeting-needs-model")).toHaveCount(0);
-    await expect(window.getByTestId("meeting-starters")).toHaveCount(0);
-    await setLocalChatModel(window);
-    await expect(window.getByTestId("meeting-starters")).toBeVisible();
-  } finally {
-    await app.close();
-  }
-});
-
-test("Compare Documents isn't offered with no model, and runs once a model works (#3767)", async () => {
-  const sources = await mkdtemp(join(tmpdir(), "incarnamind-1922-compare-"));
-  const { app, window } = await launchApp(dataDir, {
-    fakeChat: true,
-    ollama: "http://127.0.0.1:9",
-    assistantPanel: true,
-  });
-  try {
-    await setWindowSize(app, window, 1440, 900);
-    await acceptPlainTextKeys(window);
-    const corvane = join(sources, "Corvane.txt");
-    const altmark = join(sources, "Altmark.txt");
-    await writeFile(corvane, "Termination needs 90 days' notice.\n");
-    await writeFile(altmark, "Termination needs 30 days' notice.\n");
-    await addDocuments(window, [corvane, altmark]);
-
-    await newMind(window);
-    await window.keyboard.type("Shortlist: contract terms");
-    await window.keyboard.press("Enter");
-    await window.keyboard.type("Two suppliers made the shortlist.");
-    await window.keyboard.press("Enter");
-    // It fills by a model in IncarnaMind, which can't be set up here: neither ⌘K nor "/" offers it.
-    expect(await paletteOffers(window, "comparison.start", "Compare Documents")).toBe(0);
-    await window.keyboard.type("/");
-    await expect(window.getByTestId("slash-menu")).toBeVisible();
-    await window.keyboard.type("compare");
-    await expect(window.getByTestId("slash-item-compare")).toHaveCount(0);
-    await window.keyboard.press("Escape");
-    for (let typed = 0; typed < "/compare".length; typed++)
-      await window.keyboard.press("Backspace");
-
-    await setLocalChatModel(window);
-    await window.keyboard.type("/compare");
-    await expect(window.getByTestId("slash-item-compare")).toBeVisible();
-    await window.keyboard.press("Enter");
-    const sheet = window.getByTestId("compare-sheet");
-    await expect(sheet.getByTestId("compare-sheet-question").first()).toBeFocused();
-    await window.keyboard.type("Termination notice");
-    await pointAndClick(window, sheet.getByTestId("compare-sheet-make"));
-    await expect(window.getByTestId("comparison-table")).toBeVisible({ timeout: 30_000 });
-    await expect(sheet).toHaveCount(0);
-  } finally {
-    await app.close();
-    await rm(sources, { recursive: true, force: true });
-  }
-});
-
 // Choosing the model for Tags turns tagging on only where its line, saying what each new Document
 // sends and to whom, is on screen before the choice (#2308, ADR-0022's amendment).
 for (const language of ["en", "zh-CN"] as const) {
   test(`Settings › AI' choice for sorting says what goes once tagging is on, and leaves the switch where it was (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+    const { app, window } = await launchApp(dataDir, { fakeChat: true });
     try {
       await setWindowSize(app, window, 1280, 800);
       await acceptPlainTextKeys(window);

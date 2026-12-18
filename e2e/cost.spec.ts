@@ -3,20 +3,16 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
 import { openDatabase } from "../src/core/storage";
-import { createFakeOpenAI } from "../tests/helpers/fakeOpenAI";
 import {
   acceptPlainTextKeys,
-  assistantAnswers,
   closeSettings,
   useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
   launchApp,
-  newMind,
   openSettings,
   removeDataFolder,
   setWindowSize,
-  signInWithChatGpt,
 } from "./app";
 
 /*
@@ -75,7 +71,7 @@ test.afterEach(async () => {
 
 for (const language of ["en", "zh-CN"] as const) {
   test(`an invalid monthly cap keeps its draft, explains the active cap, and can be corrected or cancelled (${language})`, async () => {
-    const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+    const { app, window } = await launchApp(dataDir);
     try {
       await dismissChatSetup(window);
       // A model set up, so the cap is listed (#3645).
@@ -193,147 +189,8 @@ for (const language of ["en", "zh-CN"] as const) {
   });
 }
 
-test("an Answer stopped by the monthly cap says so in place, and Change cap opens the cap; set by mouse and keyboard, in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  try {
-    await dismissChatSetup(window);
-    await setWindowSize(app, window, WIDE.width, WIDE.height);
-    await acceptPlainTextKeys(window);
-    await bridge(window).keyProvider();
-
-    // Off by default; turned on, it starts at a first cap that can be changed in place.
-    const settings = await openSettings(window, "ai");
-    const cap = settings.getByTestId("spending-cap-settings");
-    await expect(cap).toBeVisible();
-    await expect(cap.getByTestId("spending-cap-spent")).toHaveText(
-      "Nothing spent on your keys this month.",
-    );
-    const toggle = cap.getByTestId("spending-cap-switch");
-    await expect(toggle).not.toBeChecked();
-    expect(await bridge(window).cap()).toBeNull();
-    await toggle.hover();
-    await toggle.click();
-    const amount = cap.getByTestId("spending-cap-amount");
-    await expect(amount).toHaveValue("20");
-    await expect(cap.getByTestId("spending-cap-spent")).toHaveText(
-      "Spent this month: $0 of $20.00 on your keys.",
-    );
-    await shot(window, "cap-control-wide-en");
-
-    // Esc puts a changed amount back without closing Settings; Enter saves.
-    await amount.fill("5");
-    await window.keyboard.press("Escape");
-    await expect(amount).toHaveValue("20");
-    await expect(settings).toBeVisible();
-    await amount.fill("0");
-    await window.keyboard.press("Enter");
-    await expect.poll(() => bridge(window).cap()).toEqual({ amount: 0, currency: "USD" });
-    await closeSettings(window);
-
-    // Asked in the assistant, the Answer is stopped before anything is sent, with one line and
-    // one action.
-    await newMind(window);
-    await window.getByTestId("mind-editor").click();
-    await window.keyboard.press("ControlOrMeta+j");
-    await window.keyboard.type("What is in my Documents?");
-    await window.keyboard.press("Enter");
-    const answer = assistantAnswers(window).first();
-    await expect(answer).toHaveAttribute("data-status", "failed");
-    const error = answer.getByTestId("answer-error");
-    await expect(error).toHaveAttribute("data-error-kind", "cost-cap");
-    const line = error.getByRole("alert");
-    await expect(line).toContainText("Could pass your monthly cap");
-    await expect(line.getByRole("button")).toHaveText("Change cap");
-    await shot(window, "cap-problem-wide-en");
-    await setWindowSize(app, window, NARROW.width, NARROW.height);
-    // The line keeps to one line, under the Answer, at a narrow window too.
-    expect((await line.boundingBox())?.height).toBeLessThan(24);
-    await shot(window, "cap-problem-narrow-en");
-
-    // Change cap opens the cap, where it can be raised.
-    await error.getByTestId("answer-error-action").click();
-    await expect(settings).toHaveAttribute("data-page", "ai");
-    await expect(cap).toBeInViewport();
-    await shot(window, "cap-control-narrow-en");
-    await closeSettings(window);
-
-    // The same in Chinese.
-    await bridge(window).language("zh-CN");
-    await expect(line).toContainText("可能超出你设置的每月上限");
-    await expect(line.getByRole("button")).toHaveText("更改上限");
-    await shot(window, "cap-problem-narrow-zh");
-    await setWindowSize(app, window, WIDE.width, WIDE.height);
-    await shot(window, "cap-problem-wide-zh");
-    await error.getByTestId("answer-error-action").click();
-    await expect(cap.getByTestId("spending-cap-spent")).toHaveText(
-      "本月 API 密钥已花费：$0，上限 $0。",
-    );
-    await shot(window, "cap-control-wide-zh");
-    await setWindowSize(app, window, NARROW.width, NARROW.height);
-    await shot(window, "cap-control-narrow-zh");
-  } finally {
-    await app.close();
-  }
-});
-
-test("Settings › AI shows what a key spent this month, and the ChatGPT plan keeps its own line", async () => {
-  const openai = await createFakeOpenAI();
-  const { app, window } = await launchApp(dataDir, {
-    fakeChat: true,
-    chatGpt: openai.endpoints.issuer,
-    assistantPanel: true,
-  });
-  try {
-    await dismissChatSetup(window);
-    await setWindowSize(app, window, WIDE.width, WIDE.height);
-    await acceptPlainTextKeys(window);
-    await bridge(window).keyProvider();
-
-    // One Answer on the key: its month shows under the provider.
-    await newMind(window);
-    await window.getByTestId("mind-editor").click();
-    await window.keyboard.press("ControlOrMeta+j");
-    await window.keyboard.type("What is in my Documents?");
-    await window.keyboard.press("Enter");
-    await expect(assistantAnswers(window).first()).toHaveAttribute("data-status", "done");
-    const settings = await openSettings(window, "ai");
-    await settings.getByTestId("provider-row").first().click();
-    const cost = settings.getByTestId("chat-provider-cost");
-    await expect(cost).toHaveText("This month: $0 spent");
-    await shot(window, "models-key-wide-en");
-    await setWindowSize(app, window, NARROW.width, NARROW.height);
-    await shot(window, "models-key-narrow-en");
-    await bridge(window).language("zh-CN");
-    await expect(cost).toHaveText("本月已花 $0");
-    await shot(window, "models-key-narrow-zh");
-    await bridge(window).language("en");
-    await settings.getByTestId("models-back").click();
-
-    // Signed in with ChatGPT and using the plan: its line names the plan, never a price. The plan
-    // is saved through the bridge, as none is added in IncarnaMind (#3767).
-    await signInWithChatGpt(app, window, openai);
-    await settings.getByTestId("provider-row").filter({ hasText: "ChatGPT plan" }).click();
-    await expect(settings.getByTestId("provider-page-title")).toHaveText("ChatGPT plan");
-    const plan = settings.getByTestId("chatgpt-settings");
-    await expect(plan.getByTestId("chatgpt-in-use")).toHaveText(
-      "Using ChatGPT plan · Manage usage ↗",
-    );
-    await expect(settings.getByTestId("chat-provider-cost")).toHaveCount(0);
-    await plan.scrollIntoViewIfNeeded();
-    await shot(window, "models-plan-narrow-en");
-    await setWindowSize(app, window, WIDE.width, WIDE.height);
-    await shot(window, "models-plan-wide-en");
-    await bridge(window).language("zh-CN");
-    await expect(plan.getByTestId("chatgpt-in-use")).toContainText("ChatGPT");
-    await shot(window, "models-plan-wide-zh");
-  } finally {
-    await app.close();
-    await openai.close();
-  }
-});
-
 test("a request a force-quit cut short counts for nothing, and the cost line says it was interrupted, in English and Chinese (#636)", async () => {
-  const first = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const first = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(first.window);
   await acceptPlainTextKeys(first.window);
   const providerId = await first.window.evaluate(async () => {
@@ -357,7 +214,7 @@ test("a request a force-quit cut short counts for nothing, and the cost line say
   );
   db.close();
 
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   try {
     await setWindowSize(app, window, WIDE.width, WIDE.height);
     const settings = await openSettings(window, "ai");
@@ -380,7 +237,7 @@ test("a request a force-quit cut short counts for nothing, and the cost line say
 });
 
 test("work still running is set aside apart from what was spent, and the set-aside part goes when the work ends, in English and Chinese (#891)", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, WIDE.width, WIDE.height);

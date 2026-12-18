@@ -11,8 +11,6 @@ export const messages = {
   "command.appearance.keywords":
     "waiguan zhuti shense qianse 外观 主题 深色模式 深色 浅色 夜间 模式 theme dark light",
   "command.appearance.light": "切换到浅色",
-  "command.assistant.fold": "助手：收起",
-  "command.assistant.unfold": "助手：展开",
   "command.citation.nextQuote": "此引用的下一处引文",
   "command.citation.open": "打开引用页面",
   "command.citation.previousQuote": "此引用的上一处引文",
