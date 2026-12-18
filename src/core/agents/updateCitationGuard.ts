@@ -126,8 +126,8 @@ const refused = (refusal: UpdateCitationRefusal | null): UpdateCitationJudgement
 });
 
 /**
- * A rewrite within the app's own sentence lands as on `main`; one that fits only the words the
- * program named (a sentence the app split at an abbreviation, #4637) is accepted too, but
+ * A rewrite within the app's own sentence is accepted; one that fits only the words the program
+ * named (a sentence the app split at an abbreviation, #4637) is accepted too, but
  * `updateCitationWaits` then holds it for the User, as those words may reach other sentences.
  */
 function judgeUpdateCitation(
