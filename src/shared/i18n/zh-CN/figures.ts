@@ -45,7 +45,6 @@ export const messages = {
   "figures.export.checked": "核对时间",
   "figures.export.counts": "数量",
   "figures.export.documentPlace": "文档和位置",
-  "figures.export.formula": "公式",
   "figures.export.model": "模型",
   "figures.export.note": "笔记",
   "figures.export.reason": "原因",

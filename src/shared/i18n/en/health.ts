@@ -11,8 +11,6 @@ export const messages = {
   "health.state.canBeCited.one": "1 can be cited",
   "health.state.cantCheck": "{count} sentences can’t be checked",
   "health.state.cantCheck.one": "1 sentence can’t be checked",
-  "health.state.cantCheck.short": "{count} can’t be checked",
-  "health.state.cantCheck.short.one": "1 can’t be checked",
   "health.state.checked": "Checked {time}",
   "health.state.checked.noTime": "Checked",
   "health.state.look": "{count} need a look",

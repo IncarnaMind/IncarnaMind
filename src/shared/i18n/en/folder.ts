@@ -3,7 +3,6 @@ export const messages = {
   "folder.bound.mark": "Linked folder: {path}",
   "folder.bound.promise":
     "Never moved or deleted; changes only if you edit or confirm AI edits, and you can put it back.",
-  "folder.count": "{count} Folders",
   "folder.delete": "Delete",
   "folder.editDescription": "Edit description…",
   "folder.fileAsFolder": "File as one Folder",
