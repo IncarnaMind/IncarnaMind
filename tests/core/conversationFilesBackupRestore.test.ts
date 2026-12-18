@@ -791,9 +791,8 @@ describe("conversation files after backup restore, new Mac migration, or metadat
     expect(
       await readFile(join(convDir, CONVERSATION_LIBRARY_DIR, CONVERSATION_INDEX_FILE), "utf8"),
     ).toBe("User's own index without IncarnaMind header\n");
-    expect(await readFile(join(convDir, CONVERSATION_LIBRARY_DIR, "Docs/Doc.txt"), "utf8")).toBe(
-      "Some content\n",
-    );
+    // The copy is ours by its manifest and content; the index without our header is not (#4553).
+    expect(existsSync(join(convDir, CONVERSATION_LIBRARY_DIR, "Docs/Doc.txt"))).toBe(false);
     expect(
       warnings.filter((w) => w.event === "agents.conversationFiles.ambiguousOrphan"),
     ).toHaveLength(1);

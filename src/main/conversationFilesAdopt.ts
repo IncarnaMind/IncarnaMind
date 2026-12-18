@@ -1,6 +1,8 @@
 import type { Stats } from "node:fs";
 import { lstat, readdir, realpath, rmdir, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import type { Logger } from "../core/adapters";
+import { UnverifiedConversationFolderError } from "../core/agents/conversationFilesAdapter";
 import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
 import {
   errorCode,
@@ -77,7 +79,10 @@ export async function mayAdoptLibrary(
     return null;
   });
   if (!info) return true;
-  return !info.isSymbolicLink() && info.isDirectory() && (await onlyListed(library, ""));
+  // The layout replaces a link with a folder of its own and never follows it, so nothing behind
+  // the link is touched.
+  if (info.isSymbolicLink()) return true;
+  return info.isDirectory() && (await onlyListed(library, ""));
 }
 
 function expectedGone(error: unknown, also: readonly string[] = []): void {
@@ -93,9 +98,10 @@ async function sameDir(dir: string, dev: number, ino: number): Promise<boolean> 
 /**
  * Removes from the library `manifest` names each file that verifies, where it stands and without
  * following a link, as the copy the manifest lists, and each folder on a listed path that leaves
- * empty; a file or folder anyone else put there stays (#4553). Only a library whose own index
- * verifies with our header is touched, so a manifest written by anyone else removes nothing. The
- * manifest is written back naming what is left. Resolves whether a file that may be ours stayed.
+ * empty; a file or folder anyone else put there stays (#4553). A file verifies as the very file
+ * written or by the content and size the manifest records, the index with our header too, so one
+ * the person changed stays. The manifest is written back naming what is left. Resolves whether a
+ * file that may be ours stayed.
  */
 export async function removeOurCopies(folder: string, manifest: ManifestData): Promise<boolean> {
   if (!isCandidateMirroredDir(manifest.libraryDir)) return false;
@@ -103,11 +109,6 @@ export async function removeOurCopies(folder: string, manifest: ManifestData): P
   const realFolder = await realpath(folder).catch(() => null);
   const libraryInfo = await lstat(library).catch(() => null);
   if (!realFolder || !libraryInfo) return false;
-  // A library that is a link leads outside the folder, so nothing through it is ours (#4553).
-  if (libraryInfo.isSymbolicLink() || !libraryInfo.isDirectory()) return true;
-  const indexPath = join(library, CONVERSATION_INDEX_FILE);
-  if (!manifest.index || !(await verifyFileForOwnership(indexPath, manifest.index, true)))
-    return true;
   const listed = listedPaths(manifest);
   const dirs = listedDirs(listed);
   const gone = new Set<string>();
@@ -139,7 +140,7 @@ export async function removeOurCopies(folder: string, manifest: ManifestData): P
         if (!dirs.has(childRel)) continue;
         await walk(join(dir, entry.name), childRel);
         await rmdir(join(dir, entry.name)).catch((error: unknown) =>
-          expectedGone(error, ["ENOTEMPTY", "EEXIST"]),
+          expectedGone(error, ["ENOTEMPTY", "EEXIST", "ENOTDIR"]),
         );
       } else if (
         entry.isFile() &&
@@ -156,8 +157,19 @@ export async function removeOurCopies(folder: string, manifest: ManifestData): P
     // throws before it, so the index still shows the next layout or Clear that copy is ours. A
     // copy changed since it was written is the person's now and doesn't hold it back (#4553).
     const info = await lstat(library).catch(() => null);
-    if (info) await removeIfOurs(library, info, CONVERSATION_INDEX_FILE, CONVERSATION_INDEX_FILE);
-    await rmdir(library).catch((error: unknown) => expectedGone(error, ["ENOTEMPTY", "EEXIST"]));
+    const indexLeft = await lstat(join(library, CONVERSATION_INDEX_FILE)).then(
+      () => true,
+      (error: unknown) => {
+        expectedGone(error, ["ENOTDIR"]);
+        return false;
+      },
+    );
+    if (info && indexLeft) {
+      await removeIfOurs(library, info, CONVERSATION_INDEX_FILE, CONVERSATION_INDEX_FILE);
+    }
+    await rmdir(library).catch((error: unknown) =>
+      expectedGone(error, ["ENOTEMPTY", "EEXIST", "ENOTDIR"]),
+    );
   } finally {
     const left = Object.fromEntries(
       Object.entries(manifest.files).filter(([rel]) => !gone.has(rel)),
@@ -170,4 +182,21 @@ export async function removeOurCopies(folder: string, manifest: ManifestData): P
     );
   }
   return kept;
+}
+
+/**
+ * Removes our copies for a Clear: a copy that can't be removed yet stays named by the manifest, and
+ * the User is told the folder in plain words, never a raw error code (#4553).
+ */
+export function clearOurCopies(
+  folder: string,
+  manifest: ManifestData,
+  log?: Logger,
+): Promise<boolean> {
+  return removeOurCopies(folder, manifest).catch((error: unknown) => {
+    log?.warn("agents.conversationFiles.clearCopiesFailed", {
+      error: errorCode(error) ?? "unknown",
+    });
+    throw new UnverifiedConversationFolderError(folder, { cause: error });
+  });
 }

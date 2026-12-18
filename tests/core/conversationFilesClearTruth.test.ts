@@ -146,7 +146,7 @@ describe("Clear truth: each clear says what is left and where (#4392)", () => {
       expect(await readFile(join(library, CONVERSATION_INDEX_FILE), "utf8")).toBe(index);
     });
 
-    it(`shown ours by its manifest alone, a copy left: ${column} says where on each press`, async () => {
+    it(`shown ours by its manifest alone, its index gone: ${column} removes our copy, leaves the User's file and has nothing to say`, async () => {
       const { root, stateFile, open } = await place("im-truth-manifest-only-");
       await layOut(open());
       await rm(stateFile, { force: true });
@@ -157,19 +157,16 @@ describe("Clear truth: each clear says what is left and where (#4392)", () => {
       const store = open();
 
       for (let press = 1; press <= 3; press += 1) {
-        const told = await run(column, open, store);
-        if (asked(column)) {
-          expect(told, `press ${press}`).toBeInstanceOf(UnverifiedConversationFolderError);
-          expect(told).toMatchObject({ folderPath: folder });
-        } else {
-          expect(told).toBeNull();
-        }
+        expect(await run(column, open, store), `press ${press}`).toBeNull();
       }
-      expect(await readFile(join(library, "Docs/Report.txt"), "utf8")).toBe(REPORT);
       expect(await readFile(join(library, "my-notes.txt"), "utf8")).toBe(USER_TEXT);
+      // The copy is ours by its manifest and content, the index gone or not (#4553).
+      const cleared = column !== "removal at start";
+      expect(existsSync(join(library, "Docs/Report.txt"))).toBe(!cleared);
+      expect(existsSync(join(folder, MANIFEST_FILE))).toBe(!cleared);
     });
 
-    it(`a recorded library beside one shown ours by its manifest only: ${column} removes the first and says where on each press`, async () => {
+    it(`a recorded library beside one shown ours by its manifest only: ${column} removes the first and our copies in the second, and has nothing to say`, async () => {
       const { root, stateFile, open } = await place("im-truth-mixed-restore-");
       await layOut(open());
       const olderState = await readFile(stateFile, "utf8");
@@ -188,23 +185,11 @@ describe("Clear truth: each clear says what is left and where (#4392)", () => {
       const store = open();
 
       for (let press = 1; press <= 3; press += 1) {
-        const told = await run(column, open, store);
-        if (asked(column)) {
-          expect(told, `press ${press}`).toBeInstanceOf(UnverifiedConversationFolderError);
-          expect(told).toMatchObject({ folderPath: folder });
-        } else {
-          expect(told).toBeNull();
-        }
+        expect(await run(column, open, store), `press ${press}`).toBeNull();
       }
       expect(existsSync(join(folder, CONVERSATION_LIBRARY_DIR))).toBe(false);
-      expect(await readFile(join(second, "Docs/Report.txt"), "utf8")).toBe(REPORT);
+      expect(existsSync(join(second, "Docs/Report.txt"))).toBe(false);
       expect(await readFile(join(second, "my-notes.txt"), "utf8")).toBe(USER_TEXT);
-      expect(existsSync(join(folder, MANIFEST_FILE))).toBe(true);
-
-      // The User removes that library by hand: the next asked clear takes its manifest, says ok.
-      if (!asked(column)) return;
-      await rm(second, { recursive: true });
-      expect(await run(column, open, store)).toBeNull();
       expect(existsSync(join(folder, MANIFEST_FILE))).toBe(false);
     });
 

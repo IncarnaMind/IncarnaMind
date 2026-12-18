@@ -7,7 +7,7 @@ import {
   CONVERSATION_LIBRARY_DIR,
   CONVERSATION_LIBRARY_FALLBACK_DIR,
 } from "../core/agents/conversationFilesFormat";
-import { removeOurCopies } from "./conversationFilesAdopt";
+import { clearOurCopies } from "./conversationFilesAdopt";
 import { batchToWrite, writeCopy } from "./conversationFilesCopyText";
 import {
   ensureOwnerDir,
@@ -135,7 +135,7 @@ export async function removeMirroredFolder(
           verifiedForUnrecorded: verified !== null,
           ...(verified
             ? { removeVerified: () => removeVerifiedSubfolder(dir, verified) }
-            : { removeOurs: () => removeOurCopies(dir, read.manifest) }),
+            : { removeOurs: () => clearOurCopies(dir, read.manifest, options?.log) }),
         };
       }
       return { kind: read.kind };

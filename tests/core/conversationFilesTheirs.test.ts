@@ -54,14 +54,16 @@ async function layOut(store: ConversationFilesAdapter, requestedDir?: string, at
 }
 
 describe("the person's files in a conversation's folder (#4392)", () => {
-  for (const indexKept of [true, false]) {
-    it(`a layout over a restored library keeps the file the person added to it${indexKept ? "" : ", its index gone"}`, async () => {
+  for (const index of ["kept", "gone", "edited"] as const) {
+    it(`a layout over a restored library keeps the file the person added to it, its index ${index}, and a Clear after it tells the truth`, async () => {
       const { stateFile, open, folder } = await place();
       await layOut(open());
       // Restored into a new data folder: no record, only the manifest names the library.
       await rm(stateFile);
       const library = join(folder, CONVERSATION_LIBRARY_DIR);
-      if (!indexKept) await rm(join(library, CONVERSATION_INDEX_FILE));
+      const indexPath = join(library, CONVERSATION_INDEX_FILE);
+      if (index === "gone") await rm(indexPath);
+      if (index === "edited") await writeFile(indexPath, "- my-notes.txt\n", { flag: "a" });
       await writeFile(join(library, "my-notes.txt"), THEIRS, "utf8");
 
       const store = open();
@@ -72,8 +74,16 @@ describe("the person's files in a conversation's folder (#4392)", () => {
       expect(await readFile(join(library, "my-notes.txt"), "utf8")).toBe(THEIRS);
       const laidOut = join(folder, CONVERSATION_LIBRARY_FALLBACK_DIR, "Docs/Report.txt");
       expect(await readFile(laidOut, "utf8")).toBe(REPORT);
-      // A copy whose library's index still shows it is ours goes; without the index it can't.
-      expect(existsSync(join(library, "Docs/Report.txt"))).toBe(!indexKept);
+      // A copy goes by its manifest and its content, whatever became of the index.
+      expect(existsSync(join(library, "Docs/Report.txt"))).toBe(false);
+      expect(existsSync(indexPath)).toBe(index === "edited");
+
+      // The edited index is the person's now, yet still shows our header, so the folder is named.
+      const cleared = store.clear(KEY);
+      if (index === "edited") await expect(cleared).rejects.toMatchObject({ folderPath: folder });
+      else await cleared;
+      expect(existsSync(laidOut)).toBe(false);
+      expect(await readFile(join(library, "my-notes.txt"), "utf8")).toBe(THEIRS);
     });
   }
 
@@ -172,6 +182,7 @@ describe("the person's files in a conversation's folder (#4392)", () => {
       if (first === "layout") {
         await layOut(open());
         await open().clear(KEY);
+        expect(existsSync(join(library, "Docs/Report.txt"))).toBe(false);
       } else {
         await expect(open().clear(KEY)).rejects.toMatchObject({ folderPath: folder });
       }
@@ -179,6 +190,19 @@ describe("the person's files in a conversation's folder (#4392)", () => {
       expect(existsSync(join(moved, CONVERSATION_INDEX_FILE))).toBe(true);
     });
   }
+
+  it("a file of the person's where the restored library was stays through a layout and a Clear", async () => {
+    const { stateFile, open, folder } = await place();
+    await layOut(open());
+    await rm(stateFile);
+    const library = join(folder, CONVERSATION_LIBRARY_DIR);
+    await rm(library, { recursive: true });
+    await writeFile(library, THEIRS, "utf8");
+
+    await layOut(open(), undefined, 2_000);
+    await open().clear(KEY);
+    expect(await readFile(library, "utf8")).toBe(THEIRS);
+  });
 
   it("a Clear of a restored library takes our copies and leaves the person's own folders as they are", async () => {
     const { stateFile, open, folder } = await place();
@@ -213,7 +237,7 @@ describe("the person's files in a conversation's folder (#4392)", () => {
     expect(existsSync(join(library, "Docs"))).toBe(false);
   });
 
-  it("a Clear of a restored library whose manifest names no index removes nothing and keeps naming it", async () => {
+  it("a Clear of a restored library whose manifest names no index takes the copies and names the index it can't show is ours", async () => {
     const { stateFile, open, folder } = await place();
     await layOut(open());
     await rm(stateFile);
@@ -224,7 +248,9 @@ describe("the person's files in a conversation's folder (#4392)", () => {
     await writeFile(manifestPath, JSON.stringify(noIndex), "utf8");
 
     await expect(open().clear(KEY)).rejects.toMatchObject({ folderPath: folder });
-    expect(await readFile(join(library, "Docs/Report.txt"), "utf8")).toBe(REPORT);
+    expect(existsSync(join(library, "Docs/Report.txt"))).toBe(false);
+    expect(existsSync(join(library, CONVERSATION_INDEX_FILE))).toBe(true);
+    expect(await readFile(join(library, "my-notes.txt"), "utf8")).toBe(THEIRS);
     expect(existsSync(manifestPath)).toBe(true);
   });
 
@@ -245,12 +271,22 @@ describe("the person's files in a conversation's folder (#4392)", () => {
       await writeFile(join(library, "my-notes.txt"), THEIRS, "utf8");
       // A folder whose files can't be removed yet, as a file another program holds open is.
       await chmod(join(library, "Notes"), 0o555);
-      await open()
+      const first = await open()
         .clear(KEY)
-        .catch(() => undefined);
+        .then(
+          () => null,
+          (error: unknown) => error,
+        );
       await chmod(join(library, "Notes"), 0o755);
+      // Told in plain words with the folder to look in, never as a raw error code.
+      expect(first).toMatchObject({ folderPath: folder });
+      expect(String(first)).not.toMatch(/EACCES|EPERM/);
       expect(existsSync(join(library, CONVERSATION_INDEX_FILE))).toBe(true);
       expect(existsSync(join(library, "Notes/Plan.txt"))).toBe(true);
+      // The manifest names what is left, the copy already gone no longer.
+      const left = JSON.parse(await readFile(join(folder, MANIFEST_FILE), "utf8"));
+      expect(Object.keys(left.files)).toEqual(["Notes/Plan.txt"]);
+      expect(left.index).toBeDefined();
 
       await open().clear(KEY);
       expect(existsSync(join(library, "Notes/Plan.txt"))).toBe(false);
