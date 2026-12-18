@@ -280,16 +280,6 @@ export async function expectDocumentFileStatus(
   await expectEachDocument(window, name, (each) => each.fileStatus === fileStatus, options);
 }
 
-/** As `expectDocumentStatus`, for where the Documents' tagging is (`tagged`, `failed`…). */
-export async function expectDocumentTagging(
-  window: Page,
-  name: string,
-  tagging: string,
-  options: { timeout?: number } = {},
-): Promise<void> {
-  await expectEachDocument(window, name, (each) => each.tagging === tagging, options);
-}
-
 /** Waits, without changing what the window shows, until no Document's name or title holds `name`. */
 export async function expectNoDocument(window: Page, name: string): Promise<void> {
   await expect

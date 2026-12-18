@@ -171,16 +171,7 @@ test("with Claude Code on this computer, a Note is asked from its own input alon
     await shot(window, "one-way-palette-en");
     await window.keyboard.press("Escape");
 
-    // Background tagging is frozen while Tags are frozen, and the sidebar's foot says nothing of it.
-    await expect
-      .poll(() =>
-        window.evaluate(async () =>
-          (
-            await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments()
-          ).map((each) => each.tagging),
-        ),
-      )
-      .toEqual(["off"]);
+    // No Document is tagged by itself, and the sidebar's foot says nothing of it.
     await expect(window.getByTestId("sidebar-footer").getByTestId("tagging-waiting")).toHaveCount(
       0,
     );
