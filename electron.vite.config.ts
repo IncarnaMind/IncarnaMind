@@ -142,9 +142,11 @@ export default defineConfig({
     build: {
       minify: "esbuild",
       rollupOptions: {
-        input: {
-          index: resolve(__dirname, "src/main/index.ts"),
-          agentShim: resolve(__dirname, "src/main/agentShim.ts"),
+        input: { index: resolve(__dirname, "src/main/index.ts") },
+        output: {
+          // Already connected agents keep this path in their settings across app updates.
+          entryFileNames: ({ name }) =>
+            name === "index" || name === "agentShim" ? "[name].js" : "[name]-[hash].js",
         },
       },
     },

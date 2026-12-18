@@ -20,8 +20,7 @@
  * leaving the agent waiting, and logs a safe diagnostic (never the pairing key)
  * to stderr.
  *
- * It imports nothing at all but Node built-ins (no child_process, no helpers),
- * so its build is one self-contained file starting in tens of milliseconds:
+ * Its standalone build depends only on Node built-ins (no child_process).
  * Claude's install bundle carries a copy and runs it on Claude's own Node. The
  * wire format matches src/shared/agentSocket.ts; the tests run this shim
  * against the core so the two can't drift apart.
