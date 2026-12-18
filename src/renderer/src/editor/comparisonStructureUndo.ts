@@ -291,4 +291,3 @@ function installKeys(editor: Editor): void {
 
 /** For the Edit menu, with the note focused: the app's history first, then the note's own. */
 export const undoFromMenu = undoNoteHistory;
-export const redoFromMenu = redoNoteHistory;

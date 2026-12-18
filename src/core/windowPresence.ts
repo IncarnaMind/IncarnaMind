@@ -65,5 +65,3 @@ export function createWindowPresence(
     },
   };
 }
-
-export type WindowPresence = ReturnType<typeof createWindowPresence>;

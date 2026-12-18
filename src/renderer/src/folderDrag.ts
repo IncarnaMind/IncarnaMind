@@ -1,10 +1,9 @@
 import type { Document, LibrarySnapshot, Mind } from "../../core/api";
-import { type Dropped, type DropTarget, type ObjectDrag, runDrop, useDragState } from "./dragDrop";
+import { type Dropped, type DropTarget, type ObjectDrag, runDrop } from "./dragDrop";
 import { isInsideFolder } from "./folders";
-import { translateNow } from "./i18n";
 import { type MoveItems, moveLabel } from "./moves";
 import type { ObjectRef } from "./objects";
-import { type SelectSurface, selectedOn, useSelection } from "./selection";
+import { type SelectSurface, useSelection } from "./selection";
 import { useAppStore } from "./store";
 import { linksIn, useWebPages } from "./webPages";
 
@@ -238,25 +237,6 @@ export function folderDrag(folder: { id: string; name: string }, from: SelectSur
   return { refs: [{ kind: "folder", id: folder.id }], name: folder.name, from };
 }
 
-/**
- * A Folder dragged from a row of a list with a selection: the Folders selected with
- * it, when it is one of them, so dragging one of several moves them all; else the row.
- */
-export function folderRowDrag(
-  folder: { id: string; name: string },
-  surface: SelectSurface,
-): ObjectDrag {
-  const chosen = selectedOn(surface);
-  const held = chosen.some((each) => each.kind === "folder" && each.id === folder.id);
-  const folders = held ? chosen.filter((each) => each.kind === "folder") : [];
-  if (folders.length <= 1) return folderDrag(folder, surface);
-  return {
-    refs: folders,
-    name: translateNow("folder.count", { count: folders.length }),
-    from: surface,
-  };
-}
-
 /** The tree's top level: a Folder dropped there comes out of the Folder it is in. */
 export function folderTopTarget(): DropTarget<FolderPlace> {
   return {
@@ -282,10 +262,6 @@ export const moveIntoFolder = (items: MoveItems, folderId: string | null): Promi
     ...(items.mindIds ?? []).map((id) => ({ kind: "mind" as const, id })),
     ...(items.documentIds ?? []).map((id) => ({ kind: "document" as const, id })),
   ]);
-
-/** Whether something in a Folder is being dragged: Not in a Folder then shows, empty or not, to take it. */
-export const useDraggedOutOfFolder = (): boolean =>
-  useDragState((state) => state.source !== null && wouldMove(state.source.refs, null));
 
 function taggable(refs: readonly ObjectRef[], tagId: string): string[] {
   const known = indexFor(refs);

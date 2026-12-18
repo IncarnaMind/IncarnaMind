@@ -9,9 +9,6 @@
 /** One level deeper: a child's icon goes under its parent's text. */
 export const INDENT_PX = 24;
 
-/** The left padding of a row's button at a depth: 8px, plus one step per level. */
-export const rowPadding = (depth: number) => ({ paddingLeft: 8 + depth * INDENT_PX });
-
 /** The text of a row: the app's own rows, a Document's or Folder's name, or one still being processed. */
 type RowTone = "app" | "item" | "muted";
 
@@ -54,14 +51,6 @@ export const rowClass = (
   } ${dragged ? draggedRowClass : ""}`;
 
 export const dropIntoClass = "bg-accent-wash shadow-[inset_0_0_0_2px_var(--color-accent)]";
-
-/** A Folder dropped near a row's top edge goes beside it: a line across that edge. */
-export const dropBeforeClass =
-  "before:pointer-events-none before:absolute before:inset-x-2 before:top-0 before:z-10 before:h-0.5 before:rounded-full before:bg-accent before:content-['']";
-
-/** A Folder dropped near a row's bottom edge goes beside it. */
-export const dropAfterClass =
-  "after:pointer-events-none after:absolute after:inset-x-2 after:bottom-0 after:z-10 after:h-0.5 after:rounded-full after:bg-accent after:content-['']";
 
 /** A name being typed in a row. */
 export const rowInputClass =

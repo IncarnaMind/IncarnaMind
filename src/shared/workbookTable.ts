@@ -317,9 +317,6 @@ export interface WorkbookTableInput {
 /** Heading before framing rows omitted by a sheet's general preview (#3974). */
 export const WORKBOOK_FRAMING_HEADING = "Rows the figures are read by:";
 
-/** Maximum automatic parts for Class 2 commentary rows across a workbook (#3974). */
-export const MAX_WORKBOOK_CLASS2_PARTS = 4;
-
 /** Byte budget matching the 4-part Class 2 commentary cap across cross-sheet framing (#3974). */
 export const MAX_CROSS_SHEET_CLASS2_BYTES = 96_000;
 

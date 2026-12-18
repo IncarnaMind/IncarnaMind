@@ -17,7 +17,7 @@ import {
   type WorkbookRowCell,
   workbookCellSpans,
 } from "../../../shared/workbookTable";
-import { BLOCK_ID_ATTRIBUTE, type WorkbookSheetChoice } from "../../api";
+import { BLOCK_ID_ATTRIBUTE } from "../../api";
 
 export { isTyped } from "./workbookHeaderRow";
 
@@ -126,19 +126,6 @@ export function workbookOf(
 ): WorkbookModel | null {
   const model = workbookModel(documentId, contentHash, units);
   return model && model.sheets.length > 0 ? model : null;
-}
-
-export function sheetChoices(model: WorkbookModel): WorkbookSheetChoice[] {
-  return model.sheets.map((sheet) => {
-    const counts = sheetCounts(sheet, null);
-    return {
-      name: sheet.name,
-      rows: sheet.rows.length,
-      typed: counts.typed,
-      formulas: counts.formulas,
-      ...(counts.textRows > 0 && { textRows: counts.textRows }),
-    };
-  });
 }
 
 /** "B2:M40" as a range, or null when it isn't one. */

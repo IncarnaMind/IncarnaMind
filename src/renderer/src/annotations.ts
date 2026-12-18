@@ -125,10 +125,6 @@ void useAnnotations.getState().loadCounts();
 export const useDocumentAnnotations = (documentId: string): Annotation[] | undefined =>
   useAnnotations((state) => state.byDocument[documentId]);
 
-/** How many annotations a Document has, for the Library's row. */
-export const useAnnotationCount = (documentId: string): number =>
-  useAnnotations((state) => state.counts[documentId] ?? 0);
-
 /**
  * The highlights on a Document that its page can mark: a sticky note from a file has no
  * words, and one the current version no longer holds is in the list alone, not on the page.

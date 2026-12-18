@@ -288,14 +288,6 @@ export function checkUpdateCitation(
   return null;
 }
 
-export function acceptsUpdateCitation(
-  afterBlocks: Y.XmlFragment,
-  request: string,
-  rawGuard: UpdateCitationGuard,
-): boolean {
-  return checkUpdateCitation(afterBlocks, request, rawGuard) === null;
-}
-
 /** Refuses any write outside the pressed Note while the conversation runs an Update-the-sentence turn. */
 export function assertUpdateCitationScope(
   grant: { kind: string; front?: { mindId: string; purpose?: NoteRequestPurpose } } | undefined,

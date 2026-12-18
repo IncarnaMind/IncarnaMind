@@ -93,10 +93,6 @@ const isPaste = (value: unknown): value is Paste =>
   isIdOrNull(value.place.mindId) &&
   isIdOrNull(value.place.conversationId);
 
-/** The quotes in what a reload left, as far as they read. */
-export const quotesFrom = (value: unknown): AskedQuote[] =>
-  Array.isArray(value) ? value.filter(isQuote) : [];
-
 const isQuote = (value: unknown): value is AskedQuote =>
   isObject(value) &&
   typeof value.documentId === "string" &&

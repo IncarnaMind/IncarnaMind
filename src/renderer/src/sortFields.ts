@@ -1,7 +1,6 @@
-import type { Canvas, Document, Mind } from "../../core/api";
+import type { Document } from "../../core/api";
 import { displayName } from "../../shared/documentNames";
 import type { MessageKey, MessageParams } from "../../shared/i18n";
-import { mindName } from "../../shared/naming";
 import { FORMAT_LABELS } from "./libraryFilters";
 import type { SortFields } from "./sort";
 
@@ -16,20 +15,6 @@ export const documentFields =
     added: document.createdAt,
     modified: document.modifiedAt,
   });
-
-export const mindFields = (mind: Mind): SortFields => ({
-  name: mindName(mind),
-  kind: "",
-  added: mind.createdAt,
-  modified: mind.updatedAt,
-});
-
-export const canvasFields = (canvas: Canvas): SortFields => ({
-  name: canvas.title,
-  kind: "",
-  added: canvas.createdAt,
-  modified: canvas.updatedAt,
-});
 
 /** A Folder, in-app or on disk, or a Linked folder's own. */
 export const folderFields = (folder: {
