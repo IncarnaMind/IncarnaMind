@@ -7,7 +7,6 @@ import type {
   LibraryGroup,
   Meeting,
   Mind,
-  Tag,
 } from "../../core/api";
 import { LANGUAGES } from "../../core/language";
 import { displayName } from "../../shared/documentNames";
@@ -44,8 +43,6 @@ export interface AllItem {
   linkedFolderId: string | null;
   /** The folder on disk a Linked folder's file is in, which the filter can show (#4169). */
   placeId: string | null;
-  /** A Document's Tags; nothing else carries one. */
-  tagIds: readonly string[];
   /** The program or agent that made it (empty when unknown); null for what the User added or wrote. */
   madeBy: string | null;
   /** A Document the User added: shows no Check chip until checked. */
@@ -114,7 +111,6 @@ export function allItemsOf(sources: AllSources): AllItem[] {
       folderId: mind.folderId,
       linkedFolderId: null,
       placeId: null,
-      tagIds: [],
       madeBy: output ? output.program : (sources.writers.get(mind.id) ?? null),
       added: false,
       contentHash: null,
@@ -138,7 +134,6 @@ export function allItemsOf(sources: AllSources): AllItem[] {
       folderId: sources.documentFolders.get(document.id) ?? null,
       linkedFolderId: document.linkedFolderId,
       placeId: document.folderId,
-      tagIds: document.tags.map((link) => link.tagId),
       madeBy,
       added: madeBy === null,
       contentHash: document.contentHash,
@@ -160,7 +155,6 @@ export function allItemsOf(sources: AllSources): AllItem[] {
       folderId: canvas.folderId,
       linkedFolderId: null,
       placeId: null,
-      tagIds: [],
       madeBy: canvas.agent,
       added: false,
       contentHash: null,
@@ -202,8 +196,6 @@ export interface AllQuery {
    */
   folderIds: ReadonlySet<string>;
   kinds: ReadonlySet<AllKind>;
-  /** Items with any of these Tags; empty: with or without. */
-  tagIds: ReadonlySet<string>;
   search: string;
 }
 
@@ -246,19 +238,8 @@ export function shownItems(items: readonly AllItem[], query: AllQuery): AllItem[
         (item.linkedFolderId !== null && query.folderIds.has(item.linkedFolderId)) ||
         (item.placeId !== null && query.folderIds.has(item.placeId))) &&
       (query.kinds.size === 0 || query.kinds.has(item.kind)) &&
-      (query.tagIds.size === 0 || item.tagIds.some((id) => query.tagIds.has(id))) &&
       (words.length === 0 || matchName(words, item.name) !== null),
   );
-}
-
-/** The Tags the filter offers, in their order: those an item carries, and any chosen. */
-export function filterTags<T extends Pick<Tag, "id">>(
-  tags: readonly T[],
-  items: readonly Pick<AllItem, "tagIds">[],
-  chosen: ReadonlySet<string>,
-): T[] {
-  const used = new Set(items.flatMap((item) => item.tagIds));
-  return tags.filter((tag) => used.has(tag.id) || chosen.has(tag.id));
 }
 
 /** When the item was opened last on this computer, else when it changed: one rule for the cell and the sort (#4226). */

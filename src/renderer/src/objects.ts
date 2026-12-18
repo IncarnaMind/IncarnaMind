@@ -13,7 +13,6 @@ export const OBJECT_KINDS = [
   "canvas",
   "annotation",
   "folder",
-  "tag",
   "linkedFolder",
   "deleted",
   "citation",

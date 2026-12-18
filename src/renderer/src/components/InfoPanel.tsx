@@ -29,10 +29,8 @@ import { type Box, enterFrom, useExitToward } from "../motion";
 import { useNotices } from "../notices";
 import { scanWords } from "../scanStatus";
 import { useAppStore } from "../store";
-import { chipsOf } from "../tagEditing";
 import { DocumentStatusLines } from "./DocumentStatusLines";
 import { DocumentLineIcon, FolderLineIcon } from "./icons";
-import { TagDot } from "./TagColour";
 import { buttonClass } from "./ui";
 import { useFocusReturn } from "./useFocusReturn";
 
@@ -288,7 +286,6 @@ function FileDate({ value, from }: { value: string; from: FileDates["from"] }) {
 function DocumentInfo({ document }: { document: Document }) {
   const t = useT();
   const language = useLanguage();
-  const tags = useAppStore((state) => state.tags);
   const folder = useDocumentFolder(document.id);
   const linkedName = useAppStore((state) => {
     const linked = state.linkedFolders.find((each) => each.id === document.linkedFolderId);
@@ -300,7 +297,6 @@ function DocumentInfo({ document }: { document: Document }) {
   const meetingNote = useAppStore((state) => noteOf(document, state.minds));
   const units = useUnitCount(document);
   const missing = useMissingFonts(importedAs?.id);
-  const chips = chipsOf(document.tags, tags);
   const file = userFile(document);
   const scanning = scanWords(document, t)?.full ?? null;
   const status = documentStatusText(document, t, language, scanning);
@@ -381,18 +377,6 @@ function DocumentInfo({ document }: { document: Document }) {
                 : t("look.fonts.missing", { count: missing.length })}
             </span>
             <span className="block text-ink-meta">{missing.join(t("look.fonts.separator"))}</span>
-          </Row>
-        )}
-        {chips.length > 0 && (
-          <Row label={t("info.tags")} testId="info-tags">
-            <span className="flex flex-wrap gap-x-3 gap-y-0.5">
-              {chips.map(({ tag }) => (
-                <span key={tag.id} className="inline-flex items-center gap-1.5">
-                  <TagDot colour={tag.colour} />
-                  {tag.name}
-                </span>
-              ))}
-            </span>
           </Row>
         )}
         {dates?.created && (

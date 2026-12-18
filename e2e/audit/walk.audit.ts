@@ -562,7 +562,7 @@ test("A3 a working session: a Linked folder, own-AI replies with Citations, the 
       await shot(header, "A31-viewer-header");
     });
 
-    await step(T, "a Document's More menu and Tags", [LISTED], async () => {
+    await step(T, "a Document's More menu", [LISTED], async () => {
       const row = await allItemNamed(window, fixtures.names.md);
       await glide(window, row);
       await window.waitForTimeout(200);
@@ -572,28 +572,6 @@ test("A3 a working session: a Linked folder, own-AI replies with Citations, the 
       await shot(window, "A33-document-more-menu");
       await window.keyboard.press("Escape");
       await window.waitForTimeout(200);
-      // Close any leftover viewer tabs so the Document opens in a wide pane with its Tags button visible.
-      const openDocs = window.getByTestId("document-tab");
-      while (await openDocs.count()) {
-        await click(window, openDocs.first().locator("..").getByTestId("tab-close"));
-      }
-      const mdRow = await allItemNamed(window, fixtures.names.md);
-      await click(window, mdRow.getByTestId("all-open"));
-      const focusedHeader = window
-        .locator('[data-testid="tab-group"][data-focused] [data-testid="viewer-header"]')
-        .first();
-      await click(window, focusedHeader.getByTestId("document-file-menu"));
-      await click(window, window.getByTestId("document.tags"));
-      await window.waitForTimeout(250);
-      await shot(window, "A34-document-tags-popover");
-      await scan(window, "A34-document-tags-popover");
-      // "Manage Tags…" at the foot of the Document's Tags popover.
-      await click(window, window.getByTestId("open-tags-dialog"));
-      await expect(window.getByTestId("tags-dialog")).toBeVisible();
-      await window.waitForTimeout(300);
-      await shot(window, "A35-tags-dialog");
-      await scan(window, "A35-tags-dialog");
-      await window.keyboard.press("Escape");
     });
 
     await step(T, "the Library (document sheet)", ["documents settle"], async () => {

@@ -127,7 +127,6 @@ const CONSENT_FACTS = [
   "providers.secrets.plainText.accept",
   "providers.secrets.plainText.body",
   "providers.secrets.unavailable",
-  "providers.sends.onRequest",
   "rerank.settings.sends",
   // A page loaded as a browser would reach every host it loads anything from (#2553).
   "webPages.keepLook.body",

@@ -594,7 +594,6 @@ describe("The assistant's commands are the window's one list (#1421)", () => {
         "document.delete",
         "document.moveTo",
         "document.rename",
-        "document.tags",
         "folder.delete",
         "folder.new",
         "folder.rename",
@@ -604,9 +603,6 @@ describe("The assistant's commands are the window's one list (#1421)", () => {
         "mind.moveTo",
         "mind.rename",
         "mind.style",
-        "tag.delete",
-        "tag.merge",
-        "tag.rename",
         "deleted.restore",
       ].sort(),
     );

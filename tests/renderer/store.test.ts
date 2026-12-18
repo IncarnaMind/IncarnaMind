@@ -720,32 +720,6 @@ describe("changes the User can take back", () => {
     expect(ids()).toEqual(["a", "b", "c"]);
   });
 
-  test("a Tag added is undone by putting each link back as it was, with who chose it", async () => {
-    useAppStore.setState({
-      tags: [{ id: "t", name: "Contract" } as never],
-      documents: [
-        {
-          ...doc("a"),
-          tags: [{ tagId: "t", source: "automatic", confidence: 0.4, needsReview: true }],
-        } as unknown as Document,
-        doc("b"),
-      ],
-    });
-    await useAppStore.getState().addTagToDocuments(["a", "b"], "t");
-    expect(said(top())).toBe("Tagged 2 Documents Contract");
-    await useUndo.getState().undo();
-    expect(method("revertDocumentTags")).toHaveBeenCalledWith([
-      {
-        documentId: "a",
-        tagId: "t",
-        link: { source: "automatic", confidence: 0.4, needsReview: true },
-      },
-      { documentId: "b", tagId: "t", link: null },
-    ]);
-    await useUndo.getState().redo();
-    expect(method("addTagToDocuments")).toHaveBeenCalledTimes(2);
-  });
-
   test("a move is done again where it went, and refused, with Restore, once the Folder it came from is gone", async () => {
     const filed = assignment("a", "classified", "g");
     useAppStore.setState({ library: snapshot([filed]) });
@@ -2047,18 +2021,6 @@ describe("an undo line keeps only what it shows", () => {
     expect(said(change)).toBe("2 Documents count as evidence now");
     await change.undo();
     expect(method("setCountedAsEvidence")).toHaveBeenLastCalledWith("b", false);
-  });
-
-  test("tagging Documents", async () => {
-    const { retagged } = await import("../../src/renderer/src/changes");
-    const tag = () => {
-      const names = ["a v0", "b v0"];
-      const change = retagged({ added: true, tag: "Report", names }, [], async () => undefined);
-      return { change, held: new WeakRef(names) };
-    };
-    const { change, held } = tag();
-    expect(await isFreed(held)).toBe(true);
-    expect(said(change)).toBe("Tagged 2 Documents Report");
   });
 
   test("importing references", async () => {

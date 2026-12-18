@@ -47,7 +47,6 @@ import {
   LinkLineIcon,
   ListAddIcon,
   LockLineIcon,
-  MergeLineIcon,
   MicLineIcon,
   MindLineIcon,
   MineLineIcon,
@@ -80,7 +79,6 @@ import {
   SuperscriptIcon,
   SwapIcon,
   TableLineIcon,
-  TagLineIcon,
   TemplateIcon,
   TextIcon,
   TrashLineIcon,
@@ -190,7 +188,6 @@ const ICONS: Partial<Record<CommandId, CommandIcon>> = {
   "document.showAnnotations": HighlightIcon,
   "document.showInFolder": FolderOpenIcon,
   "document.startMind": MindLineIcon,
-  "document.tags": TagLineIcon,
   "document.unlock": UnlockIcon,
   "figure.convertToText": TextIcon,
   "figure.copyFormula": CopyLineIcon,
@@ -285,12 +282,6 @@ const ICONS: Partial<Record<CommandId, CommandIcon>> = {
   "table.size": TableLineIcon,
   "table.totalColumn": SumIcon,
   "table.totalRow": SumIcon,
-  "tag.colour": PaletteIcon,
-  "tag.delete": TrashLineIcon,
-  "tag.editDescription": NoteLineIcon,
-  "tag.merge": MergeLineIcon,
-  "tag.open": OpenLineIcon,
-  "tag.rename": PencilLineIcon,
 };
 
 export function commandIcon(command: Command): CommandIcon | undefined {

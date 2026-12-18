@@ -77,9 +77,6 @@
   .viewer-title {
     @apply ml-0.5 min-w-16 shrink truncate text-ui text-ink;
   }
-  .viewer-tags {
-    @apply shrink-0;
-  }
   .viewer-header:not(.viewer-header--old-version) .version-chip {
     @apply hidden;
   }
@@ -1144,19 +1141,6 @@
   color: var(--color-accent);
   text-decoration: underline;
   text-underline-offset: 2px;
-}
-
-/* The picker stays mounted so the Document's menu can open it. */
-@layer utilities {
-  .viewer-header .viewer-tags {
-    width: 0;
-    min-width: 0;
-    gap: 0;
-    overflow: visible;
-  }
-  .viewer-header .viewer-tags > :not([popover]) {
-    @apply hidden;
-  }
 }
 
 /*

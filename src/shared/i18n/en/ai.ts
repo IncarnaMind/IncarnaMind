@@ -46,8 +46,7 @@ export const messages = {
   "ai.jobs.images": "Reading images",
   "ai.jobs.images.line": "Scans and a selected area",
   "ai.jobs.quick": "Quick tasks",
-  "ai.jobs.quick.line":
-    "Titles, Tag suggestions, search wording, Citation quotes and checking replies",
+  "ai.jobs.quick.line": "Titles, search wording, Citation quotes and checking replies",
   "ai.jobs.search": "Document search",
   "ai.jobs.search.line": "Finds passages by meaning, on this computer",
   "ai.jobs.search.offLine": "Finds passages by meaning · 135 MB, on this computer",

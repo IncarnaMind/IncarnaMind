@@ -12,31 +12,31 @@ import {
   type SearchScope,
 } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
-import {
-  SCOPE_ATTRIBUTES,
-  SCOPE_KINDS,
-  type ScopeKind,
-  scopeIds,
-  searchScopeOf,
-} from "../../../shared/searchScope";
+import { SCOPE_ATTRIBUTES, scopeIds, searchScopeOf } from "../../../shared/searchScope";
 import {
   DocumentLineIcon,
   FolderLineIcon,
   LinkLineIcon,
   LockLineIcon,
   MindLineIcon,
-  TagLineIcon,
 } from "../components/icons";
 import { folderWallOf } from "../folders";
 import { useT } from "../i18n";
 import { useTextSearch } from "../libraryTextSearch";
-import { blockedFrom, meetingChoices, type ScopeChoice, scopeChoices } from "../scope";
+import {
+  blockedFrom,
+  CHOICE_KINDS,
+  type ChoiceKind,
+  meetingChoices,
+  type ScopeChoice,
+  scopeChoices,
+} from "../scope";
 import { useAppStore } from "../store";
 import { resolveDocPos } from "./docPos";
 import { inNoteText, listenForDocumentPickerKeys, takeTypedTrigger } from "./documentPicker";
 import { asOneStep } from "./editorUndo";
 
-const DOCUMENTS_ONLY: readonly ScopeKind[] = ["document"];
+const DOCUMENTS_ONLY: readonly ChoiceKind[] = ["document"];
 
 /** Moves through a list of choices from the keyboard of the field it opened from. */
 export interface ChoiceListHandle {
@@ -48,9 +48,8 @@ type ScopePickerListProps = SuggestionProps<ScopeChoice, ScopeChoice> & {
   ref?: Ref<ChoiceListHandle>;
 };
 
-const GROUP_LABELS: Record<ScopeKind, MessageKey> = {
+const GROUP_LABELS: Record<ChoiceKind, MessageKey> = {
   folder: "scope.picker.folders",
-  tag: "scope.picker.tags",
   document: "scope.picker.documents",
 };
 
@@ -191,7 +190,6 @@ function ChoiceIcon({ choice }: { choice: ScopeChoice }) {
   if (choice.walled) return <LockLineIcon className={className} />;
   if (choice.sourceLocation) return <LinkLineIcon className={className} />;
   if (choice.kind === "folder") return <FolderLineIcon className={className} />;
-  if (choice.kind === "tag") return <TagLineIcon className={className} />;
   if (choice.meeting) return <MindLineIcon className={className} />;
   return <DocumentLineIcon kind={choice.documentKind ?? "text"} className={className} />;
 }
@@ -231,7 +229,7 @@ export function ScopeChoiceList({
   /** Opens a Note in a walled Folder without adding it to this scope. */
   onOpenNote?(folderId: string): void;
   /** Only these kinds, e.g. Documents for a chip in a Note; all by default. */
-  kinds?: readonly ScopeKind[];
+  kinds?: readonly ChoiceKind[];
   query: string;
   onChoose(choice: ScopeChoice): void;
   /** The listbox's id, and its options' (`${id}-${index}`), for a field's `aria-activedescendant`. */
@@ -261,7 +259,7 @@ export function ScopeChoiceList({
     (choice) => !kinds || kinds.includes(choice.kind),
   );
   // One order for what is drawn and what the arrows walk (#2579).
-  const grouped: { key: string; label: string; items: ScopeChoice[] }[] = SCOPE_KINDS.flatMap(
+  const grouped: { key: string; label: string; items: ScopeChoice[] }[] = CHOICE_KINDS.flatMap(
     (kind) => {
       const ofKind = shown.filter((item) => item.kind === kind);
       if (ofKind.length === 0) return [];
@@ -281,7 +279,7 @@ export function ScopeChoiceList({
   const isBlocked = (item: ScopeChoice) => blockedFrom(library, item, currentWalled);
   const nothing = kinds
     ? documents.length === 0
-    : folders.length + (groups?.length ?? 0) + tags.length + documents.length === 0;
+    : folders.length + (groups?.length ?? 0) + documents.length === 0;
   // The choice belongs to a query: typing more starts again from the top.
   const [choice, setChoice] = useState({ query, index: 0 });
   const selected = choice.query === query ? Math.min(choice.index, listed.length - 1) : 0;

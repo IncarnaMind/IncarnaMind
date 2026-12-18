@@ -35,7 +35,6 @@ export const messages = {
   "info.slides.one": "1 slide",
   "info.slides.other": "{count} slides",
   "info.status": "Status",
-  "info.tags": "Tags",
   "info.upToDate": "Up to date",
   "info.where": "Where",
 } as const satisfies Record<string, string>;

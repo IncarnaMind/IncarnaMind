@@ -23,15 +23,19 @@ import {
 } from "./commands/registry";
 import { describeError } from "./errors";
 import { translateNow } from "./i18n";
-import type { Translate } from "./objects";
+import type { ObjectKind, ObjectRef, Translate } from "./objects";
 import { objectInFront } from "./palette";
 import { useAppStore } from "./store";
 import type { Undoable } from "./undo";
 
 const english: Translate = (key, params) => translate("en", key, params);
 
-const isTarget = (kind: string): kind is CommandTarget =>
+const isTarget = (kind: ObjectKind): kind is Extract<ObjectKind, CommandTarget> =>
   COMMAND_TARGETS.some((each) => each === kind);
+
+/** What the window can act on of what the assistant found: no command acts on a Tag. */
+const refsOf = (targets: WindowCommandRequest["targets"]): ObjectRef[] =>
+  targets.flatMap(({ kind, id }) => (kind === "tag" ? [] : [{ kind, id }]));
 
 /**
  * Where the assistant's commands act with nothing found: the Note the Question was asked from,
@@ -89,9 +93,10 @@ export function offeredCommands(mindId: string | null): OfferedCommand[] {
 /** Where a command the assistant runs acts: what it found, else as `inFront`. */
 function contextFor(
   command: Command,
-  { targets, mindId, page }: WindowCommandRequest,
+  { targets: found, mindId, page }: WindowCommandRequest,
 ): CommandContext {
   if (!command.appliesTo) return { ...inFront(mindId), assistant: true };
+  const targets = refsOf(found);
   const [one] = targets;
   if (!one) return { ...inFront(mindId), assistant: true };
   return targets.length === 1

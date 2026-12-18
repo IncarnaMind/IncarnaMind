@@ -48,21 +48,13 @@ import { errorForWindow } from "../../shared/errorWording";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
 import { mindName } from "../../shared/naming";
 import { filingFolder } from "../../shared/searchScope";
-import { tagLinks } from "../../shared/tagLinks";
 import { showOpened } from "./agentOpened";
 import { showJustLinked } from "./allLinked";
 import { onlyFolderOf, showAllOf, useAllView } from "./allView";
 import { openNewNoteForScope } from "./askScopeReach";
 import { loadConnectedAgents, refreshRunsHere } from "./askYourAi";
 import { canvasOf, loadCanvases } from "./canvases";
-import {
-  deleted,
-  documentsAdded,
-  folderLinked,
-  linkedFolderPaused,
-  renamed,
-  retagged,
-} from "./changes";
+import { deleted, documentsAdded, folderLinked, linkedFolderPaused, renamed } from "./changes";
 import { useComposer } from "./composer";
 import { core, files } from "./core";
 import { LIBRARY_DELETED } from "./deletedItems";
@@ -222,7 +214,6 @@ export interface AppState extends LayoutSlice {
   linkQueue: LinkingFolder[];
   /** Every Tag, in name order. */
   tags: Tag[];
-  tagsDialogOpen: boolean;
   library: LibrarySnapshot | null;
   /** The one Folder All is filtered to, for a Question's Folder in front (#2529); null: none. */
   libraryFolderId: string | null;
@@ -502,15 +493,6 @@ export interface AppState extends LayoutSlice {
   locateLinkedFolder(linkedFolderId: string): Promise<void>;
   /** Unlinks a folder: its Documents leave the index; nothing on disk changes. */
   removeLinkedFolder(linkedFolderId: string): Promise<void>;
-  addDocumentTag(documentId: string, tagId: string): Promise<void>;
-  removeDocumentTag(documentId: string, tagId: string): Promise<void>;
-  /** Puts a Tag on several Documents at once, resolving to the change it put on the undo stack. */
-  addTagToDocuments(documentIds: readonly string[], tagId: string): Promise<Undoable | null>;
-  removeTagFromDocuments(documentIds: readonly string[], tagId: string): Promise<void>;
-  /** Creates a Tag; the list follows the core's event. Throws what the core throws. */
-  createTag(name: string, description?: string): Promise<Tag>;
-  openTagsDialog(): void;
-  closeTagsDialog(): void;
   setSkillEnabled(skillId: string, enabled: boolean): Promise<void>;
   removeSkill(skillId: string): Promise<void>;
   /** Copies a Skill (a built-in one) as the User's own. */
@@ -933,27 +915,6 @@ export const useAppStore = create<AppState>()((set, get) => {
     await get().refreshLibrary();
   };
 
-  /** Each Document's name, as the undo line says it. */
-  const documentNames = (ids: readonly string[]) =>
-    ids.map((id) => {
-      const document = get().documents.find((each) => each.id === id);
-      return document ? displayName(document) : "";
-    });
-
-  /** Puts a Tag on Documents, or takes it off, with Undo: their links go back as they were. */
-  const retag = async (added: boolean, documentIds: readonly string[], tagId: string) => {
-    const ids = [...documentIds];
-    const before = tagLinks(get().documents, ids, tagId);
-    const names = documentNames(ids);
-    const again = () =>
-      added ? core.addTagToDocuments(ids, tagId) : core.removeTagFromDocuments(ids, tagId);
-    await again();
-    const tag = get().tags.find((each) => each.id === tagId)?.name ?? "";
-    const change = retagged({ added, tag, names }, before, again);
-    push(change);
-    return change;
-  };
-
   const closeTabWith = async (tab: LayoutTab) => {
     const returnFocus = returnFocusAfterTabClose(tab.id, get().layout);
     const next = await get().changeLayout({ type: "close", tabId: tab.id });
@@ -1110,7 +1071,6 @@ export const useAppStore = create<AppState>()((set, get) => {
     linking: null,
     linkQueue: [],
     tags: [],
-    tagsDialogOpen: false,
     library: null,
     libraryFolderId: null,
     refreshLibrary: async () => {
@@ -2257,42 +2217,6 @@ export const useAppStore = create<AppState>()((set, get) => {
         withdrawLinkSteps(linkedFolderId);
       }),
 
-    // The Documents follow the core's "documents.tagged" event, which arrives before these calls return.
-    addDocumentTag: (documentId, tagId) => attempt(() => retag(true, [documentId], tagId)),
-
-    removeDocumentTag: (documentId, tagId) => attempt(() => retag(false, [documentId], tagId)),
-
-    addTagToDocuments: async (documentIds, tagId) => {
-      let change: Undoable | null = null;
-      await attempt(async () => {
-        change = await retag(true, documentIds, tagId);
-      });
-      return change;
-    },
-
-    removeTagFromDocuments: (documentIds, tagId) => attempt(() => retag(false, documentIds, tagId)),
-
-    async createTag(name, description = "") {
-      const tag = await core.createTag({ name, description });
-      // The list follows "tags.changed"; this makes the new Tag usable at once.
-      set((state) => ({
-        tags: state.tags.some((each) => each.id === tag.id)
-          ? state.tags
-          : [...state.tags, tag].sort((a, b) =>
-              a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
-            ),
-      }));
-      return tag;
-    },
-
-    openTagsDialog() {
-      set({ tagsDialogOpen: true });
-    },
-
-    closeTagsDialog() {
-      set({ tagsDialogOpen: false });
-    },
-
     // The list follows the core's "skills.changed" event, which arrives before these calls return.
     setSkillEnabled: (skillId, enabled) =>
       attempt(async () => {
@@ -2570,13 +2494,10 @@ core.on("documents.renamed", (renamed) => documentUpdates.upsert(renamed));
 // Who's who in a Transcript changed, here, in another window or by Undo (#138).
 core.on("documents.speakersChanged", (changed) => documentUpdates.upsert(changed));
 
-// Tags change through this window or another: follow the list, and drop a deleted Tag from All's filter.
+// The chip of a Search scope an earlier version saved shows its Tag's name from this list.
 core.on("tags.changed", (tags) => {
   pushed("tags");
   useAppStore.setState({ tags });
-  const { tagIds, setTags } = useAllView.getState();
-  const kept = [...tagIds].filter((value) => tags.some((tag) => tag.id === value));
-  if (kept.length !== tagIds.size) setTags(kept);
 });
 
 // Skills are imported, turned on or off, or removed, through this window or another.

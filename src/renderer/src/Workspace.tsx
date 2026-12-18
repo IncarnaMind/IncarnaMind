@@ -28,7 +28,6 @@ import { SettingsDialog } from "./components/SettingsDialog";
 import { SharedScreenPicker } from "./components/SharedScreenPicker";
 import { Sidebar } from "./components/Sidebar";
 import { SidebarControlContext } from "./components/SidebarToggle";
-import { TagsDialog } from "./components/TagsDialog";
 import { useUndoEscape } from "./components/UndoLine";
 import { WordImportDialog } from "./components/WordImportDialog";
 import { Workbench } from "./components/Workbench";
@@ -357,7 +356,6 @@ export function Workspace() {
             className="pointer-events-none fixed top-16 left-[calc(50%-8rem)] size-px"
           />
           <SettingsDialog />
-          <TagsDialog />
           <RequestedDialogs />
           <InfoPanel />
           <OldConversationSheet />

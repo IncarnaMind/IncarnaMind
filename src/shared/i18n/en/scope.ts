@@ -35,11 +35,10 @@ export const messages = {
   "scope.chip.wall": "Folder “{name}” keeps its work inside it",
   "scope.openNote": "Open a note there",
   "scope.picker.documents": "Documents",
-  "scope.picker.empty": "No Folders, Tags or Documents match",
+  "scope.picker.empty": "No Folders or Documents match",
   "scope.picker.empty.hint": "(empty)",
   "scope.picker.folders": "Folders",
 
   "scope.picker.label": "Search scope",
   "scope.picker.none": "No Documents yet. Add some to choose what to search.",
-  "scope.picker.tags": "Tags",
 } as const satisfies Record<string, string>;

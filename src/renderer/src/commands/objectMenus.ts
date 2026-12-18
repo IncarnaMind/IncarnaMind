@@ -49,7 +49,6 @@ registerMenu("document", [
   "document.exportAnnotations",
   "document.moveTo",
   "folder.newWith",
-  "document.tags",
   "document.markdownSource",
   "document.retry",
   "document.readHiddenSheets",
@@ -103,15 +102,6 @@ registerMenu("folder", [
   "linkedFolder.locate",
   "folder.delete",
   "linkedFolder.unlink",
-]);
-
-registerMenu("tag", [
-  "tag.open",
-  "tag.colour",
-  "tag.editDescription",
-  "tag.merge",
-  "tag.rename",
-  "tag.delete",
 ]);
 
 registerMixedMenu(["selection.moveTo", "selection.delete"]);

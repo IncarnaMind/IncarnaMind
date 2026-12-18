@@ -47,7 +47,7 @@ export const messages = {
   "ai.jobs.images": "读取图片",
   "ai.jobs.images.line": "扫描件和选中的区域",
   "ai.jobs.quick": "快速任务",
-  "ai.jobs.quick.line": "标题、标签建议、搜索用词、引文和核对回答",
+  "ai.jobs.quick.line": "标题、搜索用词、引文和核对回答",
   "ai.jobs.search": "文档搜索",
   "ai.jobs.search.line": "按含义查找段落，在这台电脑上",
   "ai.jobs.search.offLine": "按含义查找段落 · 135 MB，在这台电脑上",

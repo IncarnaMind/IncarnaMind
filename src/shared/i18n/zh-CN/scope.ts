@@ -34,11 +34,10 @@ export const messages = {
   "scope.chip.wall": "“{name}”只在本文件夹内工作",
   "scope.openNote": "在其中新建笔记",
   "scope.picker.documents": "文档",
-  "scope.picker.empty": "没有匹配的文件夹、标签或文档",
+  "scope.picker.empty": "没有匹配的文件夹或文档",
   "scope.picker.empty.hint": "（空）",
   "scope.picker.folders": "文件夹",
 
   "scope.picker.label": "搜索范围",
   "scope.picker.none": "还没有文档。添加后即可选择搜索范围。",
-  "scope.picker.tags": "标签",
 } satisfies Record<keyof typeof english, string>;

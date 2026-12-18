@@ -37,7 +37,6 @@ export const messages = {
   "info.slides.one": "1 张幻灯片",
   "info.slides.other": "{count} 张幻灯片",
   "info.status": "状态",
-  "info.tags": "标签",
   "info.upToDate": "已是最新",
   "info.where": "位置",
 } satisfies Record<keyof typeof english, string>;

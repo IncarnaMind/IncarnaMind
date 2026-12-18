@@ -4,12 +4,11 @@ import { expect, type Page, test } from "@playwright/test";
 import type { CoreBridge, Meeting } from "../src/core/api";
 import { openDatabase } from "../src/core/storage";
 import { migrations } from "../src/core/storage/migrations";
-import { documentInAll, openAll, openDocumentFromAll } from "./all";
+import { documentInAll, openAll } from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
   launchApp,
-  motionSettled,
   pointAndClick,
   recordMeeting,
   removeDataFolder,
@@ -357,7 +356,7 @@ test("a meeting two walls keep apart from its Transcript stays where it is, and 
   ).toContainText([/^Transcript/]);
   await window.keyboard.press("Escape");
 
-  // Left apart, the Transcript is a Document of its own: its viewer offers Tags (#2579).
+  // Left apart, the Transcript is a Document of its own, with its own viewer (#2579).
   await window.keyboard.press("ControlOrMeta+k");
   await window.getByTestId("palette-search").fill("eighteenth");
   const apartHit = window
@@ -369,46 +368,18 @@ test("a meeting two walls keep apart from its Transcript stays where it is, and 
   await pointAndClick(window, apartHit);
   const apartHeader = window.getByTestId("viewer-header");
   await expect(apartHeader).toContainText("Transcript");
-  await expect(apartHeader.getByTestId("document-tags")).toHaveCount(1);
   const documentName = await (await core(window)).evaluate(
     async (bridge, id) => (await bridge.listDocuments()).find((each) => each.id === id)?.name ?? "",
     documentId,
   );
-  // All lists it once, as a Document; it takes a Tag as any Document does, from its viewer's
-  // menu, in English and in Chinese.
+  // All lists it once, as a Document.
   await openAll(window);
   await expect(documentInAll(window, documentName)).toHaveCount(1);
-  await openDocumentFromAll(window, documentName);
-  const tagIt = async (name: string) => {
-    await pointAndClick(window, apartHeader.getByTestId("document-file-menu"));
-    await pointAndClick(window, window.getByTestId("document.tags"));
-    await expect(window.getByTestId("tag-picker-input")).toBeFocused();
-    await window.keyboard.type(name);
-    await window.keyboard.press("Enter");
-    await window.keyboard.press("Escape");
-    await expect(apartHeader.getByTestId("document-tags")).toContainText(name);
-  };
-  await tagIt("Harbour");
-  await setLanguage(window, "zh-CN");
-  await expect(apartHeader.getByTestId("document-tags-menu")).toHaveAttribute("aria-label", /标签/);
-  await tagIt("港口");
-  await expect(window.getByTestId("tag-picker-input")).toHaveCount(0);
-  await motionSettled(window);
-  await shot(window, "one-item-left-apart-tagged-zh");
   await app.close();
-  const tagsOf = async (page: Page) =>
-    (await core(page)).evaluate(async (bridge, id) => {
-      const tags = await bridge.listTags();
-      const document = (await bridge.listDocuments()).find((each) => each.id === id);
-      return (document?.tags ?? [])
-        .map((applied) => tags.find((tag) => tag.id === applied.tagId)?.name)
-        .sort();
-    }, documentId);
 
-  // Said once, and left alone: the next start says nothing; the Tags it took are still on it.
+  // Said once, and left alone: the next start says nothing.
   const again = await launchApp(dataDir);
   await expect(again.window.getByTestId("sidebar-status")).toBeVisible();
   await expect(again.window.getByTestId("meetings-left-apart")).toHaveCount(0);
-  expect(await tagsOf(again.window)).toEqual(["Harbour", "港口"].sort());
   await again.app.close();
 });

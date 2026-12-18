@@ -14,7 +14,6 @@ import { bridgeFrom, type LibraryBridge } from "../libraryBridges";
 import { fileStatusLabel, folderName } from "../linkedFolders";
 import { useRequests } from "../requests";
 import { hasRowsOfTheirOwn, useAppStore } from "../store";
-import { deleteTag } from "../tagChanges";
 import { citationHandle } from "./handles";
 import { openDocument } from "./openDocument";
 import { type Command, type CommandContext, needsHere } from "./registry";
@@ -356,16 +355,6 @@ export const documentCommands: readonly Command[] = [
     },
   },
   {
-    id: "document.tags",
-    label: "document.tags",
-    group: "tags",
-    top: 31,
-    appliesTo: ["document"],
-    reversible: true,
-    ...needsHere("document.tags"),
-    when: (ctx) => ctx.here?.["document.tags"] !== undefined && ownRows(ctx),
-  },
-  {
     id: "document.rename",
     label: "documents.renameAction",
     keywords: ["command.rename.keywords"],
@@ -553,97 +542,6 @@ export const folderCommands: readonly Command[] = [
       const folder = folderOf(ctx);
       if (folder) await store().deleteFolder(folder.id);
     },
-  },
-];
-
-/** Opens Manage Tags on one Tag, to edit it or to merge it into another. */
-const manageTag = (ctx: CommandContext, mode: "edit" | "merge") => {
-  useRequests.getState().ask({ manageTag: { id: idsOf(ctx, "tag")[0] ?? "", mode } });
-  store().openTagsDialog();
-};
-
-const liveTags = () => store().tags.length;
-
-export const tagCommands: readonly Command[] = [
-  {
-    id: "tag.open",
-    label: "mind.open",
-    group: "open",
-    appliesTo: ["tag"],
-    reversible: true,
-    run: (ctx) => manageTag(ctx, "edit"),
-  },
-  {
-    id: "tag.colour",
-    label: "tag.changeColor",
-    menuLabel: "tag.color",
-    keywords: ["tags.colour.label"],
-    group: "main",
-    appliesTo: ["tag"],
-    reversible: true,
-    run(ctx) {
-      // In its row, its dot opens the eight colours; elsewhere, in the Tags dialog.
-      if (ctx.here?.["tag.colour"]) return ctx.here["tag.colour"]();
-      manageTag(ctx, "edit");
-    },
-  },
-  {
-    id: "tag.editDescription",
-    label: "tag.editDescription",
-    group: "main",
-    appliesTo: ["tag"],
-    reversible: true,
-    run: (ctx) => manageTag(ctx, "edit"),
-  },
-  {
-    id: "tag.merge",
-    label: "tag.merge",
-    group: "main",
-    appliesTo: ["tag"],
-    // Another Tag is what a merge needs.
-    when: () => liveTags() > 1,
-    reversible: true,
-    run: (ctx) => manageTag(ctx, "merge"),
-  },
-  {
-    id: "tag.rename",
-    label: "tag.rename",
-    keywords: ["command.rename.keywords"],
-    rowKeys: RENAME_KEYS,
-    group: "edit",
-    appliesTo: ["tag"],
-    reversible: true,
-    run(ctx) {
-      // In its row where it has a field; elsewhere, in the Tags dialog.
-      if (ctx.here?.["tag.rename"]) return ctx.here["tag.rename"]();
-      useRequests.getState().ask({ manageTag: { id: idsOf(ctx, "tag")[0] ?? "" } });
-      store().openTagsDialog();
-    },
-  },
-  {
-    id: "tag.delete",
-    label: "tag.delete",
-    group: "danger",
-    destructive: true,
-    appliesTo: ["tag"],
-    reversible: true,
-    run: (ctx) => deleteTag(idsOf(ctx, "tag")[0] ?? "").catch(reportError),
-  },
-  {
-    id: "tag.manage",
-    label: "tags.menu.manage",
-    group: "edit",
-    appliesTo: ["tag"],
-    reversible: true,
-    run: () => store().openTagsDialog(),
-  },
-  {
-    // From anywhere: ⌘K offers it with no Tag row focused.
-    id: "tags.manage",
-    label: "tags.menu.manage",
-    group: "main",
-    reversible: true,
-    run: () => store().openTagsDialog(),
   },
 ];
 

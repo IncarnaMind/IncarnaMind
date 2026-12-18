@@ -83,7 +83,6 @@ import {
   type LucideIconNode,
   type LucideProps,
   Maximize2,
-  Merge,
   MessageSquare,
   MessageSquareText,
   Mic,
@@ -272,7 +271,6 @@ export const GridLineIcon = line(LayoutGrid);
 export const ListLineIcon = line(List);
 export const LinkLineIcon = line(Link);
 export const LockLineIcon = line(Lock);
-export const MergeLineIcon = line(Merge);
 export const MicLineIcon = line(Mic);
 export const MicOffLineIcon = line(MicOff);
 export const MindLineIcon = line(SquarePen);
