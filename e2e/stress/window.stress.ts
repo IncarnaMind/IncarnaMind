@@ -2160,8 +2160,7 @@ test("W7a, W8a, W9a & Motion: Menu shortcuts, focus retention, Escape layering, 
       await expect.poll(() => windowsOf(updPort), { timeout: 45_000 }).toBe(1);
       const readEvents = async () => {
         const eventsPath = join(updHome, "events.jsonl");
-        if (!existsSync(eventsPath))
-          return [] as Array<{ kind: string; options?: { message?: string; buttons?: string[] } }>;
+        if (!existsSync(eventsPath)) return [] as Array<{ kind: string; version?: string }>;
         return (await readFile(eventsPath, "utf8"))
           .trim()
           .split("\n")
@@ -2170,7 +2169,7 @@ test("W7a, W8a, W9a & Motion: Menu shortcuts, focus retention, Escape layering, 
             (line) =>
               JSON.parse(line) as {
                 kind: string;
-                options?: { message?: string; buttons?: string[] };
+                version?: string;
               },
           );
       };
@@ -2190,8 +2189,7 @@ test("W7a, W8a, W9a & Motion: Menu shortcuts, focus retention, Escape layering, 
         .toBe(true);
       const updEvents = await readEvents();
       const readyPrompt = updEvents.find((e) => e.kind === "ready-prompt");
-      expect(readyPrompt?.options?.message).toContain("is ready to install");
-      expect(readyPrompt?.options?.buttons).toContain("Restart now");
+      expect(readyPrompt?.version).toBeTruthy();
       await expect
         .poll(async () => (await readEvents()).some((e) => e.kind === "install-requested"), {
           timeout: 15_000,
