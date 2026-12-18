@@ -411,10 +411,6 @@ export function forgetAsked(asked: AskedFor): void {
   if (useAgentAsked.getState().byKey[keyOf(asked)]) put(keyOf(asked), null);
 }
 
-/** The Organize asked of the User's own AI, while the Library's top says it. */
-export const useOrganizeAsked = (): AgentAsked | undefined =>
-  useAgentAsked((state) => state.byKey[ORGANIZE]);
-
 /** The User looked at what an Organize brought: from now on the Library's top counts it as any other. */
 export function organizeSeen(): void {
   if (useAgentAsked.getState().byKey[ORGANIZE]?.state === "landed") put(ORGANIZE, null);

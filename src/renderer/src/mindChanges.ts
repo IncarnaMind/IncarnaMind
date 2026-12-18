@@ -16,7 +16,6 @@ import { type EditorState, Selection, TextSelection } from "@tiptap/pm/state";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import * as Y from "yjs";
 import {
-  BLOCK_ID_ATTRIBUTE,
   MIND_CONTENT_FIELD,
   MIND_PROPOSAL_REQUESTS_FIELD,
   MIND_REVISIONS_FIELD,
@@ -35,7 +34,6 @@ import { type ArrivingInMind, arrivingNow } from "./arrivingChanges";
 import type { ChangedMind } from "./changedMinds";
 import { readMindHandle } from "./commands/handles";
 import { core } from "./core";
-import { originOf } from "./editor/blockOrigins";
 import { appliedIn, type PendingProposal, pendingIn } from "./editor/proposalReview";
 import { blockAt } from "./editor/writingPlace";
 import { openMindCopy } from "./mindCopies";
@@ -204,23 +202,6 @@ export function useWaitingChanges(rows: readonly WaitingIn[]): WaitingRow[] {
   });
 }
 
-/** How many changes wait in a Mind, from anyone, as they change. */
-export function useWaitingIn(mindId: string | null): Waiting {
-  const rows = useMemo(() => (mindId ? [{ mindId, requests: null }] : []), [mindId]);
-  return useWaitingChanges(rows)[0]?.count ?? null;
-}
-
-export function useWaitingBesidesApplied(
-  mindId: string | null,
-  arriving?: ArrivingInMind,
-): Waiting {
-  const rows = useMemo(
-    () => (mindId ? [{ mindId, requests: null, besidesApplied: true as const, arriving }] : []),
-    [mindId, arriving],
-  );
-  return useWaitingChanges(rows)[0]?.count ?? null;
-}
-
 /** Brings a Mind up beside the focused one, where it is open, else in a new tab. */
 const openBeside = (mindId: string) =>
   useAppStore.getState().changeLayout({
@@ -291,39 +272,6 @@ function revealChange(
       revealChange(mindId, pick, frames - 1, otherwise, fallbackTop, token),
     );
   }
-}
-
-/** Where the first top-level Block the Answer `answerId` wrote starts; null when it wrote none here. */
-function firstWrittenAt(state: EditorState, answerId: string): number | null {
-  let at: number | null = null;
-  state.doc.forEach((node, offset) => {
-    if (at !== null) return;
-    const anchor = originOf(state, node.attrs[BLOCK_ID_ATTRIBUTE])?.from.anchor;
-    if (anchor?.kind === "message" && anchor.messageId === answerId) at = offset + 1;
-  });
-  return at;
-}
-
-/**
- * Review and Open: the Mind, at the Answer's first change that waits, else at its first applying,
- * else, once its changes have applied, at the first Block it wrote there: its reply comes before
- * its check ends, and so does Open (#2830).
- */
-export function showChanges(row: ChangedMind, answerId?: string): void {
-  useAppStore.getState().openMind(row.mindId);
-  const own = belongsTo(row.requests);
-  revealChange(
-    row.mindId,
-    (pending, applying) => pending.find(own) ?? applying.find(own),
-    REVEAL_FRAMES,
-    answerId === undefined ? undefined : (state) => firstWrittenAt(state, answerId),
-  );
-}
-
-/** Review beside the Note's count of what waits: the Mind, at the change of this Answer that waits, else at the first of any. */
-export function showNoteWaiting(row: ChangedMind): void {
-  useAppStore.getState().openMind(row.mindId);
-  revealChange(row.mindId, (pending) => pending.find(belongsTo(row.requests)) ?? pending[0]);
 }
 
 /** Review, where changes waiting kept the assistant from changing a Mind: the Mind, at its first change. */

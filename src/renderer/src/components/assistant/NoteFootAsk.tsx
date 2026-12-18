@@ -8,7 +8,7 @@ import {
 import { foldersReached } from "../../agentFolders";
 import { useConnectedAgentsRead, useReadAgentsToAsk } from "../../askYourAi";
 import { useT } from "../../i18n";
-import { useNoAiForNote, useOwnAiOnly, useOwnAiPillAt } from "../../ownAiPanel";
+import { useNoAiForNote, useOwnAiPillAt } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
 import { noAiFor } from "../ExampleLine";
 import { NoAiLine } from "../NoAiLine";
@@ -38,7 +38,6 @@ export function NoteFootAsk({ mindId, example = false }: { mindId: string; examp
   const t = useT();
   const pill = useOwnAiPillAt(mindId);
   const noAi = useNoAiForNote(mindId);
-  const only = useOwnAiOnly();
   useReadAgentsToAsk(null);
   const connected = useConnectedAgentsRead(null);
   const agents = useConnectedAgentsRead(mindId);
@@ -63,7 +62,6 @@ export function NoteFootAsk({ mindId, example = false }: { mindId: string; examp
   // Keep one line of room while the "no AI" line's read is still in flight so the foot above it
   // (such as a Meeting's control) never shifts under a pointer (#1741).
   const keepRoom =
-    only === true &&
     !example &&
     (connected === null ||
       (connected.length > 0 &&
@@ -79,7 +77,7 @@ export function NoteFootAsk({ mindId, example = false }: { mindId: string; examp
   }
   if (connected === null) return null;
   // The example's own line says it, in the same block (ExampleLine).
-  if (example && noAiFor(only === true, connected)) return null;
+  if (example && noAiFor(connected)) return null;
   if (!noAi) return null;
   if (connected.length > 0) {
     return (

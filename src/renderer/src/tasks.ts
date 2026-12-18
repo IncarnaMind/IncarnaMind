@@ -63,20 +63,6 @@ export function showTask(task: Pick<Task, "id" | "mindId" | "blockId">): void {
   if (task.blockId) reveal(task.mindId, `[data-comparison-table="${CSS.escape(task.blockId)}"]`);
 }
 
-/** Review: where a finished Task's work went (a Research draft's first change), else its own place. */
-export function reviewTask(task: Task): void {
-  const { review } = task;
-  if (!review) {
-    showTask(task);
-    return;
-  }
-  useTasks.setState({ shown: task.id });
-  useAppStore.getState().openMind(review.mindId);
-  if (review.proposalId) {
-    reveal(review.mindId, `[data-proposal-id="${CSS.escape(review.proposalId)}"]`);
-  }
-}
-
 core.on("task.changed", put);
 core.on("task.shown", (shown) =>
   showTask({ id: shown.taskId, mindId: shown.mindId, blockId: shown.blockId }),

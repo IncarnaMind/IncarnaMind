@@ -21,8 +21,6 @@ import { useReferenceImport } from "../referenceImport";
 import { useAppStore } from "../store";
 import { useWordImport } from "../wordImport";
 import { addDocumentCommands } from "./addDocuments";
-import { analysisCommands } from "./analysis";
-import { answerTableCommands } from "./answerTables";
 import { appearanceCommands } from "./appearance";
 import { askYourAiCommands } from "./askYourAi";
 import { assistantCommands } from "./assistant";
@@ -210,7 +208,6 @@ const appCommands: readonly Command[] = [
   ...comparisonCommands,
   ...commentCommands,
   ...researchCommands,
-  ...analysisCommands,
   ...exportCommands,
   ...taskCommands,
   ...wordLookCommands,
@@ -241,7 +238,6 @@ const appCommands: readonly Command[] = [
     run: () => useFindSources.getState().show(),
   },
   ...assistantCommands,
-  ...answerTableCommands,
   {
     id: "citation.open",
     label: "command.citation.open",

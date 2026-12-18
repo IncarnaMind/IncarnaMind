@@ -252,8 +252,6 @@ function emitConversation(answer: ConversationAnswer): void {
 }
 
 async function applyCoreChange(doc: Y.Doc, application: AskedChangeApplication): Promise<Editor> {
-  const { legacyAssistantPanelAllowed } = await import("../../src/renderer/src/ownAiPanel");
-  expect(legacyAssistantPanelAllowed()).toBe(false);
   expect(await delegatedBridge.listChatProviders()).toEqual([]);
   expect((await delegatedBridge.getSettings()).user.chatModel).toBeNull();
   const { applyArrived } = await import("../../src/renderer/src/appliedEdits");

@@ -1,4 +1,4 @@
-import type { AnswerToolCall, ConversationAnswer, UserAnswer } from "../../../../core/api";
+import type { AnswerToolCall, UserAnswer } from "../../../../core/api";
 import { useT } from "../../i18n";
 import type { Translate } from "../../objects";
 import { ChatLineIcon } from "../icons";
@@ -53,48 +53,6 @@ export function AskCall({ call }: { call: AnswerToolCall }) {
           {text}
         </span>
       </span>
-    </div>
-  );
-}
-
-/**
- * The question the assistant asked, folded to its words, and the User's answer
- * to it as their own bubble (#2530): once answered, the card's options go and
- * the thread shows only the question and what the User chose.
- */
-export function AskedLines({ answer }: { answer: ConversationAnswer }) {
-  const t = useT();
-  const asked = answer.toolCalls.filter((call) => call.asked?.answer);
-  if (asked.length === 0) return null;
-  return (
-    <div className="answer-asked">
-      {asked.map((call) => {
-        const question = call.asked;
-        if (!question?.answer) return null;
-        return (
-          <div key={call.id} data-testid="answer-asked-turn" className="answer-asked-turn">
-            <p data-testid="answer-asked-question" className="answer-asked-question">
-              {question.question}
-            </p>
-            {question.answer.skipped ? (
-              <p data-testid="answer-asked" className="answer-asked-line">
-                {askCallText(t, call)}
-              </p>
-            ) : (
-              <div data-testid="answer-asked-answer" className="assistant-question">
-                <p className="assistant-question-bubble">
-                  <span className="sr-only" data-testid="answer-asked-chose">
-                    {t("asks.call.chose", { choice: answeredWords(t, question.answer, true) })}
-                  </span>
-                  <span aria-hidden="true" data-testid="answer-asked-words">
-                    {answeredWords(t, question.answer, false)}
-                  </span>
-                </p>
-              </div>
-            )}
-          </div>
-        );
-      })}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { GROUP_MIN_WIDTH } from "../src/renderer/src/assistantPlace";
+import { GROUP_MIN_WIDTH } from "../src/renderer/src/groupWidths";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,

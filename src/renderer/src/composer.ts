@@ -63,13 +63,7 @@ export function withQuotes(
   return quotes.slice(0, MOST_ASKED_QUOTES);
 }
 
-/** A paste over this many characters, or lines, becomes a chip. */
-export const LONG_PASTE_CHARS = 2000;
-export const LONG_PASTE_LINES = 30;
-
 export const linesOf = (text: string) => text.split("\n").length;
-export const isLongPaste = (text: string) =>
-  text.length > LONG_PASTE_CHARS || linesOf(text) > LONG_PASTE_LINES;
 
 const EMPTY_DRAFT: Draft = { text: "", scope: null, skill: null, pastes: [] };
 

@@ -1,9 +1,7 @@
-import { NO_MIND, useComposer } from "../composer";
-import { ownAiOnlyNow } from "../ownAiPanel";
+import { useComposer } from "../composer";
 import { togglePlanView } from "../research";
 import { taskNow } from "../taskFocus";
 import { aimAt, tellable, tellableIn } from "../taskTell";
-import { focusComposer } from "./assistant";
 import type { Command, CommandContext } from "./registry";
 
 /** The Task the composer would tell: the one in focus while it reads messages, else the Mind's newest. */
@@ -21,23 +19,6 @@ const plannedTask = (ctx: CommandContext) => {
 };
 
 export const researchCommands: readonly Command[] = [
-  {
-    // Research (#130): the composer takes a topic, for the Mind the assistant reads.
-    id: "research.start",
-    label: "research.command",
-    keywords: ["research.command.keywords"],
-    group: "main",
-    // It only marks the composer; the Task starts from the plan card, writing into a new Mind
-    // when no Mind is in focus.
-    reversible: true,
-    // The panel's, which a User with only their own AI never sees (#3612).
-    when: () => !ownAiOnlyNow(),
-    run: () => {
-      const { seat, update } = useComposer.getState();
-      update(seat?.mindId ?? NO_MIND, { research: true, skill: null, analyse: false });
-      focusComposer();
-    },
-  },
   {
     // Tell it… (#130), as in the Task's progress: the composer aims at it.
     id: "task.tell",

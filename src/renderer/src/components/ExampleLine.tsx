@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 import { useConnectedAgentsRead, useReadAgentsToAsk } from "../askYourAi";
 import { useGap, useT } from "../i18n";
-import { useOwnAiOnly } from "../ownAiPanel";
 import { allExamples, useAppStore } from "../store";
 import { useAddYourDocuments } from "./AddYourDocuments";
 import { useNoAiDecision } from "./NoAiLine";
@@ -24,10 +23,9 @@ export function ExampleLine({ mindId }: { mindId: string }) {
   const unseen = useAppStore((state) => state.settings?.device.gettingStarted.seen === false);
   const updateGettingStarted = useAppStore((state) => state.updateGettingStarted);
   const openSettings = useAppStore((state) => state.openSettings);
-  const ownAiOnly = useOwnAiOnly() === true;
   useReadAgentsToAsk(null);
   const connected = useConnectedAgentsRead(null);
-  const noAi = noAiFor(ownAiOnly, connected);
+  const noAi = noAiFor(connected);
   const paused = useNoAiDecision(noAi);
   // Shown, the example has been seen: an empty note of the User's own keeps no guide after that (#1940).
   useEffect(() => {
@@ -79,6 +77,6 @@ export function ExampleLine({ mindId }: { mindId: string }) {
   );
 }
 
-/** No way to ask in the example: no model set up, and no AI app connected (once that is read). */
-export const noAiFor = (noModel: boolean, connected: readonly unknown[] | null): boolean =>
-  noModel && connected !== null && connected.length === 0;
+/** No way to ask in the example: no AI app connected (once that is read). */
+export const noAiFor = (connected: readonly unknown[] | null): boolean =>
+  connected !== null && connected.length === 0;

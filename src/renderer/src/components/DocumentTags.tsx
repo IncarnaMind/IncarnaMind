@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect } from "react";
+import { useEffect } from "react";
 import type { Document, Tag } from "../../../core/api";
 import { organizeHeld, organizesNewDocuments } from "../../../shared/libraryModels";
 import { useT } from "../i18n";
@@ -6,61 +6,6 @@ import { openReview, refreshReview, tagDocuments, useOrganizeReview } from "../o
 import { useAppStore } from "../store";
 import { taggingProblem } from "../taggingProblem";
 import { placeOf, resumeTagging } from "../taggingStop";
-import { TagLineIcon } from "./icons";
-import { pickerLabel, TagPicker, tagPopoverClass, useTagPopover } from "./TagPicker";
-
-/**
- * A Document's Tags button and the Tag picker it opens (see `TagPicker`):
- * the sidebar's row offers it when pointed at. Under the picker, "Re-tag
- * automatically" (or Organize) and "Manage Tags…".
- */
-export function DocumentTagMenu({
-  item,
-  buttonClassName,
-  tabIndex,
-  children,
-}: {
-  item: Document;
-  buttonClassName: string;
-  tabIndex?: number;
-  children?: ReactNode;
-}) {
-  const t = useT();
-  const popover = useTagPopover();
-  const label = pickerLabel(t, [item]);
-  return (
-    <>
-      <button
-        {...popover.buttonProps}
-        type="button"
-        data-testid="document-tags-menu"
-        aria-label={label}
-        title={label}
-        tabIndex={tabIndex}
-        className={buttonClassName}
-      >
-        {children ?? <TagLineIcon />}
-      </button>
-      <div
-        {...popover.popoverProps}
-        role="dialog"
-        aria-label={label}
-        data-testid="document-tags-popover"
-        className={tagPopoverClass}
-      >
-        {/* Only while open: every Document has this popover, and Tag names in each would read as its own text. */}
-        {popover.open && (
-          <TagPicker
-            documentIds={[item.id]}
-            label={label}
-            onReposition={popover.reposition}
-            footer={<DocumentTagFooter item={item} close={popover.close} />}
-          />
-        )}
-      </div>
-    </>
-  );
-}
 
 type NoTagsWhy = "stopped" | "waiting" | "noTags" | "noFit";
 

@@ -15,12 +15,10 @@ import {
   helpKeysLabel,
   helpToKeepOf,
   liveMeetingNow,
-  openHelpInAssistant,
   quickNotesHere,
   useMeetingHelp,
 } from "../meetingHelp";
 import { canRecordMeetings } from "../meetings";
-import { hiddenForOwnAiNow } from "../ownAiPanel";
 import { useAppStore } from "../store";
 import type { Command } from "./registry";
 
@@ -113,21 +111,6 @@ export const meetingHelpCommands: readonly Command[] = [
     when: () => meetingsOn() && quickNotesHere(),
     enabled: whileLive,
     run: () => files.meetingPanelCommand("ask"),
-  },
-  {
-    id: "meeting.help-open",
-    label: "meetings.help.openCommand",
-    keywords: ["meetings.callHelp", "meetings.help.openInAssistant"],
-    group: "main",
-    // It shows the call's conversation in the assistant and changes nothing.
-    reversible: true,
-    // With only their own AI, the help stays in the floating panel (#3612).
-    when: () => meetingsOn() && !hiddenForOwnAiNow(),
-    enabled: () => (liveMeetingNow()?.help ? true : { reason: "meetings.help.none" }),
-    async run() {
-      const help = liveMeetingNow()?.help;
-      if (help) await openHelpInAssistant(help.conversationId, help.answerId);
-    },
   },
   {
     id: "meeting.panel-fold",

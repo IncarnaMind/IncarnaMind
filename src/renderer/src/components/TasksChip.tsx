@@ -2,7 +2,6 @@ import { type MouseEvent, useEffect, useLayoutEffect, useRef, useState } from "r
 import { useShallow } from "zustand/react/shallow";
 import type { Task } from "../../../core/api";
 import { mindName } from "../../../shared/naming";
-import { focusComposer } from "../commands/assistant";
 import { shortcutLabel } from "../commands/keymap";
 import { dayOf } from "../dates";
 import { withShortcut } from "../editor/withShortcut";
@@ -18,26 +17,7 @@ import { CheckLineIcon } from "./icons";
 import { buttonStyle } from "./ui";
 import { usePopoverMenu } from "./usePopoverMenu";
 
-/** Room kept between the popover and the assistant below it. */
-const ASSISTANT_GAP_PX = 8;
-
 const allTasks = (state: { tasks: Readonly<Record<string, Task>> }) => Object.values(state.tasks);
-
-/**
- * Ends the popover above the assistant when the assistant sits below it (docked at the
- * bottom, or floating), so it never covers the composer or the Question being asked.
- */
-function keepAboveAssistant(menu: HTMLElement | null): void {
-  const assistant = document.querySelector('[data-testid="assistant"]');
-  if (!menu || !assistant) return;
-  menu.style.removeProperty("max-height");
-  const own = menu.getBoundingClientRect();
-  const other = assistant.getBoundingClientRect();
-  const across = own.left < other.right && other.left < own.right;
-  if (across && other.top > own.top && own.bottom > other.top - ASSISTANT_GAP_PX) {
-    menu.style.maxHeight = `${Math.max(0, other.top - own.top - ASSISTANT_GAP_PX)}px`;
-  }
-}
 
 /**
  * The Tasks chip (#126; DESIGN.md, Finding Tasks; the board Tasks-Chip-Popover):
@@ -51,13 +31,10 @@ export function TasksChip() {
   const t = useT();
   const tasks = useTasks(useShallow(allTasks));
   const chip = chipOf(tasks);
-  // Under the band, its right edge by the chip's: over the card, never the assistant beside it.
+  // Under the band, its right edge by the chip's.
   const menu = usePopoverMenu({
     focus: "first",
     around: (button) => button.closest<HTMLElement>('[data-testid="tab-strip"]'),
-    // The chip goes once the last Task stops, and the anchor can't take the focus: the User's
-    // place is the composer they were in.
-    whenFocusGone: focusComposer,
   });
   const { open } = menu;
   const menuRef = menu.menuProps.ref;
@@ -83,9 +60,6 @@ export function TasksChip() {
     const element = menuRef.current;
     if (element && !element.matches(":popover-open")) element.showPopover();
   }, [forced, menuRef]);
-  useLayoutEffect(() => {
-    if (open) keepAboveAssistant(menuRef.current);
-  }, [open, menuRef]);
   // A row's action may take its button away, and the row may move to another group, which draws a
   // new row: the focus comes back to the row the Task is in now, once that Task has changed and
   // not when another one's progress draws the list again. A field an action opened keeps it.

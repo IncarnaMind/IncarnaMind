@@ -14,22 +14,6 @@ import { useUndo } from "./undo";
 const tagOf = (id: string) => useAppStore.getState().tags.find((tag) => tag.id === id);
 const push = useUndo.getState().push;
 
-/** Makes a Tag named here; undone by sending it to Recently deleted, and made again by restoring it. */
-export async function createTagNamed(name: string): Promise<Tag> {
-  const tag = await useAppStore.getState().createTag(name);
-  push({
-    said: (t) => t("undo.tagCreated", { name: tag.name }),
-    name: (t) => t("undo.name.newTag"),
-    undo: async () => {
-      await core.deleteTag(tag.id);
-    },
-    redo: async () => {
-      await core.restore([{ kind: "tag", id: tag.id }]);
-    },
-  });
-  return tag;
-}
-
 /**
  * Changes a Tag's name, description or colour; undone by putting back the ones
  * it had. A new name another Tag has merges the two, a hidden preset's

@@ -49,7 +49,7 @@ import { modelInUseOf } from "./modelInUse";
 import { shownModelNow } from "./modelNames";
 import { refuseLongSelection, selectionEditRequest } from "./noteAskSelection";
 import { askFromSelection, focusNoteAsk, noteAskShownNow } from "./ownAiInNote";
-import { ownAiNotReady, ownAiOnlyNow } from "./ownAiPanel";
+import { ownAiNotReady } from "./ownAiPanel";
 import { useAppStore } from "./store";
 
 /** The languages Translate… offers: each in its own name, and as the model is told it. */
@@ -211,7 +211,6 @@ export const noteBusy = (mindId: string, menu?: MenuEdit) =>
  */
 export function needsAnAi(mindId: string, selection: EditSelection, from?: "menu"): void {
   const readiness = ownAiNotReady(useAppStore.getState().chatReadiness);
-  if (!readiness) return;
   set("problems", mindId, {
     kind: "not-ready",
     readiness,
@@ -317,8 +316,7 @@ export async function requestEdit(
   again?: () => Promise<unknown>,
 ): Promise<boolean> {
   const ownAi = OWN_AI_ACTIONS[action];
-  // By the User's setup, not by whether the panel shows: one read in it still edits through their AI.
-  if (ownAi && ownAiOnlyNow()) {
+  if (ownAi) {
     // An agent that runs in the background changes the Note in place, from its input (#3627).
     if (noteAskShownNow(mindId) && !range) {
       const { words, composed } = selectionEditRequest(ownAi, instruction, languageNow());

@@ -1,6 +1,5 @@
 import { create } from "zustand";
-import type { AgentPairing, OrganizeStart, OrganizeTarget } from "../../core/api";
-import { askAgent } from "./askYourAi";
+import type { OrganizeStart, OrganizeTarget } from "../../core/api";
 import { core } from "./core";
 import { organize, organizeEach } from "./organizeReview";
 import { type AppState, allExamples, isOwnDocument, useAppStore } from "./store";
@@ -35,16 +34,6 @@ export const useOrganizeAsk = create<{
   ask: (target, needs) => set({ asked: { target, needs } }),
   close: () => set({ asked: null }),
 }));
-
-export async function askToOrganize(agent: AgentPairing, target: OrganizeTarget): Promise<void> {
-  const { asked } = useOrganizeAsk.getState();
-  if (
-    (await askAgent(agent, null, { kind: "organize", target })) &&
-    useOrganizeAsk.getState().asked === asked
-  ) {
-    useOrganizeAsk.getState().close();
-  }
-}
 
 /**
  * Runs Organize on a model of this kind: planned as a whole into the Review, where nothing moves

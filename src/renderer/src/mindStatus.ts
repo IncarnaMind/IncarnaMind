@@ -2,7 +2,6 @@ import { create } from "zustand";
 import { useApprovals } from "./approvals";
 import { core } from "./core";
 import { useNoteAsks } from "./ownAiInNote";
-import { useQuestions } from "./questions";
 
 /**
  * The Minds with an Answer being written, and those with an Answer waiting
@@ -67,20 +66,6 @@ export function useMindStatus(mindId: string): MindStatus {
     ),
   );
   return approving || consenting || asking ? "waiting-for-approval" : writing ? "writing" : null;
-}
-
-/**
- * Whether an Answer in the assistant waits for the User, to approve a call,
- * to allow its Question to be sent, or to answer its question (#1374): the assistant shows the amber dot a
- * Mind's row did, folded too, where its card is out of sight (#201).
- */
-export function useAssistantWaiting(): boolean {
-  const approving = useApprovals((state) =>
-    Object.values(state.waiting).some((request) => request.conversationId !== undefined),
-  );
-  const consenting = useWritingAnswers((state) => Object.keys(state.consentingInChat).length > 0);
-  const asking = useQuestions((state) => Object.keys(state.waiting).length > 0);
-  return approving || consenting || asking;
 }
 
 /** Whether an Answer is being written into the Mind now: for what runs outside React, such as the editor's plugins. */
