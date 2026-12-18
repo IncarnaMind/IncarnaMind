@@ -391,12 +391,14 @@ test("leaders fill their tabs, dots, dashes and underscores alike, and neither t
   await app.close();
 });
 
-test("at 900 px a line of tab stops scrolls in its own frame, in English and Chinese, and the page never does", async () => {
+test("open beside itself at 1,100 px a line of tab stops scrolls in its own frame, in English and Chinese, and the page never does", async () => {
   const { app, window } = await launchApp(dataDir, { home });
-  // The least window: its page is narrower than the résumé's lines, 482pt to their last stop.
-  await setWindowSize(app, window, 900, 720);
+  await setWindowSize(app, window, 1100, 720);
   await dismissChatSetup(window);
   await importWordFile(app, window, files, "林晓_简历.docx", resumeFile());
+  // Half the window's column is narrower than the résumé's lines, 482pt to their last stop.
+  await splitFromPageMenu(window);
+  await expect(window.locator('[data-testid="mind-pane"]:visible')).toHaveCount(2);
   const date = "2023.09 – 2026.06";
   for (const language of ["en", "zh-CN"] as const) {
     await setLanguage(window, language);
@@ -409,7 +411,7 @@ test("at 900 px a line of tab stops scrolls in its own frame, in English and Chi
     // Only lines with tab stops scroll, each in its own frame.
     for (const line of scrolling.lines) expect(line).toContain("\t");
     if (SCREENSHOTS) {
-      await window.screenshot({ path: join(SCREENSHOTS, `word-tabs-900-${language}.png`) });
+      await window.screenshot({ path: join(SCREENSHOTS, `word-tabs-1100-${language}.png`) });
     }
   }
   await app.close();

@@ -123,10 +123,6 @@ vi.mock("../../src/renderer/src/dragDrop", () => ({
   useDropTarget: () => ({ over: false, props: {} }),
 }));
 vi.mock("../../src/renderer/src/mindStyles", () => ({ useWritingProperties: () => ({}) }));
-vi.mock("../../src/renderer/src/quietAssistant", () => ({
-  useQuietAssistant: () => null,
-  useAskPillShown: () => false,
-}));
 vi.mock("../../src/renderer/src/reviewPane", () => ({
   useRoomBeside: () => true,
   useReviewPanes: (select: (state: { panes: Record<string, { over: boolean }> }) => unknown) =>
