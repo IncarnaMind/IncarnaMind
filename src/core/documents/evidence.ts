@@ -172,15 +172,19 @@ export function createEvidence(deps: EvidenceDependencies) {
    */
   const fingerprintsOf = (checked: CheckedDocument): string[] => {
     const ids = JSON.stringify(checked.documentIds ?? []);
+    // Passages' two indexes each hold only live or only dropped rows: asked for both at once,
+    // SQLite reads every Passage of the Library, seconds of the main process in a large one.
     const known = db.all<{ content_hash: string }>(
       `SELECT content_hash FROM documents WHERE ${inList("id")}
        UNION SELECT content_hash FROM document_pages
          WHERE ${inList("document_id")} AND content_hash IS NOT NULL
        UNION SELECT content_hash FROM passages
-         WHERE ${inList("document_id")} AND content_hash IS NOT NULL
+         WHERE ${inList("document_id")} AND deleted_at IS NULL AND content_hash IS NOT NULL
+       UNION SELECT content_hash FROM passages
+         WHERE ${inList("document_id")} AND deleted_at IS NOT NULL AND content_hash IS NOT NULL
        UNION SELECT content_hash FROM retained_versions
          WHERE ${inList("document_id")} AND deleted_at IS NULL`,
-      [ids, ids, ids, ids],
+      [ids, ids, ids, ids, ids],
     );
     return [
       ...new Set([...(checked.contentHashes ?? []), ...known.map((row) => row.content_hash)]),
