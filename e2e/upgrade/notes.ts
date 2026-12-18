@@ -1,0 +1,218 @@
+import * as Y from "yjs";
+import {
+  type Citation,
+  CLAIM_CHECK_MARK,
+  COMMENT_MARK,
+  MIND_COMMENTS_FIELD,
+} from "../../src/core/api";
+
+import { KEYED_MARKS, markKeyOf } from "../../src/shared/markKeys";
+
+/** The verdicts a check of a sentence leaves, each a mark a person sees on it. */
+export const CHECK_STATES = ["supported", "unsupported", "contradicted", "not-checked"] as const;
+export type CheckState = (typeof CHECK_STATES)[number];
+
+export type Run =
+  | { text: string }
+  | { citation: Citation }
+  | { check: { id: string; state: CheckState; text: string; evidence: Citation | null } }
+  | { comment: { id: string; on: string; said: string } };
+
+export type PlannedBlock =
+  | { heading: string }
+  | { runs: Run[] }
+  | { picture: { src: string; alt: string } };
+
+const FIELDS = ["passageId", "documentId", "contentHash", "pageFrom", "pageTo", "quote"] as const;
+
+function checkOf(check: Extract<Run, { check: unknown }>["check"], documentId: string | null) {
+  const versions = documentId ? [{ documentId, contentHash: check.evidence?.contentHash }] : [];
+  const part = { says: null, unsupported: null, calculation: null, detail: null };
+  return {
+    id: check.id,
+    request: check.id,
+    action: "check-against-documents",
+    state: check.state,
+    reason: check.state === "not-checked" ? "absence-read-limit" : null,
+    providerId: null,
+    modelId: "stand-in",
+    text: check.text,
+    evidence: check.state === "not-checked" ? null : check.evidence,
+    ...part,
+    unsupported:
+      check.state === "unsupported"
+        ? { word: "not-found", reason: "No Document says so.", covered: null, uncovered: null }
+        : null,
+    citedCaseUnchecked: false,
+    citedCaseFound: false,
+    scope: { folderId: null, widened: false },
+    versions,
+    excluded: [],
+    checkedAt: "2026-11-20T09:00:00.000Z",
+  };
+}
+
+function paragraphOf(runs: readonly Run[], comments: Y.Map<unknown>): Y.XmlElement {
+  const paragraph = new Y.XmlElement("paragraph");
+  paragraph.setAttribute("id", crypto.randomUUID());
+  const children: (Y.XmlText | Y.XmlElement)[] = [];
+  let text: Y.XmlText | null = null;
+  const textRun = () => {
+    if (!text) {
+      text = new Y.XmlText();
+      children.push(text);
+    }
+    return text;
+  };
+  for (const run of runs) {
+    if ("citation" in run) {
+      const node = new Y.XmlElement("citation");
+      for (const [key, value] of Object.entries(run.citation))
+        node.setAttribute(key, value as string);
+      children.push(node);
+      text = null;
+    } else if ("check" in run) {
+      const at = textRun();
+      at.insert(at.length, run.check.text, {
+        [markKeyOf(CLAIM_CHECK_MARK, run.check.id)]: checkOf(
+          run.check,
+          run.check.evidence?.documentId ?? null,
+        ),
+      });
+    } else if ("comment" in run) {
+      const at = textRun();
+      at.insert(at.length, run.comment.on, {
+        [markKeyOf(COMMENT_MARK, run.comment.id)]: { id: run.comment.id },
+      });
+      comments.set(run.comment.id, {
+        id: run.comment.id,
+        author: null,
+        createdAt: "2026-11-21T10:00:00.000Z",
+        text: run.comment.said,
+        resolvedAt: null,
+        replies: [],
+      });
+    } else {
+      const at = textRun();
+      at.insert(at.length, run.text);
+    }
+  }
+  paragraph.insert(0, children);
+  return paragraph;
+}
+
+/** A Note of these Blocks, as one Yjs update in the form the editor stores. */
+export function noteUpdate(blocks: readonly PlannedBlock[]): Uint8Array {
+  const doc = new Y.Doc();
+  const comments = doc.getMap(MIND_COMMENTS_FIELD);
+  doc.getXmlFragment("blocks").push(
+    blocks.map((block) => {
+      if ("picture" in block) {
+        const picture = new Y.XmlElement("picture");
+        picture.setAttribute("id", crypto.randomUUID());
+        picture.setAttribute("src", block.picture.src);
+        picture.setAttribute("alt", block.picture.alt);
+        return picture;
+      }
+      if ("heading" in block) {
+        const heading = new Y.XmlElement("heading");
+        heading.setAttribute("id", crypto.randomUUID());
+        heading.setAttribute("level", 2 as unknown as string);
+        heading.insert(0, [new Y.XmlText(block.heading)]);
+        return heading;
+      }
+      return paragraphOf(block.runs, comments);
+    }),
+  );
+  return Y.encodeStateAsUpdate(doc);
+}
+
+export interface NoteRead {
+  text: string;
+  /** Pictures by their alt text and how long their data is. */
+  pictures: string[];
+  citations: Record<(typeof FIELDS)[number], unknown>[];
+  marks: { name: string; id: string; state: string | null; on: string }[];
+  comments: { id: string; text: string; resolved: boolean }[];
+  /** Blocks of other kinds than paragraphs and headings, by name: pictures, tables, changes. */
+  others: Record<string, number>;
+}
+
+const markName = (key: string): string => key.split("--")[0] ?? key;
+
+function readElement(element: Y.XmlElement, read: NoteRead, line: string[]): void {
+  for (const child of element.toArray()) {
+    if (child instanceof Y.XmlText) {
+      for (const op of child.toDelta() as {
+        insert: unknown;
+        attributes?: Record<string, unknown>;
+      }[]) {
+        if (typeof op.insert !== "string") continue;
+        line.push(op.insert);
+        for (const [key, value] of Object.entries(op.attributes ?? {})) {
+          const name = markName(key);
+          if (!(KEYED_MARKS as readonly string[]).includes(name)) continue;
+          const held = value as { id?: string; state?: string; request?: string };
+          read.marks.push({
+            name,
+            id: held.id ?? "",
+            state: held.state ?? held.request ?? null,
+            on: op.insert,
+          });
+        }
+      }
+    } else if (child instanceof Y.XmlElement) {
+      if (child.nodeName === "citation") {
+        const attributes = child.getAttributes() as Record<string, unknown>;
+        read.citations.push(
+          Object.fromEntries(
+            FIELDS.map((field) => [field, attributes[field] ?? null]),
+          ) as NoteRead["citations"][number],
+        );
+        line.push("[c]");
+      } else {
+        if (!["paragraph", "heading"].includes(child.nodeName))
+          read.others[child.nodeName] = (read.others[child.nodeName] ?? 0) + 1;
+        const inner: string[] = [];
+        readElement(child, read, inner);
+        line.push(inner.join(""), "\n");
+      }
+    }
+  }
+}
+
+/** What a Note holds that a person sees, from its stored state, the same in any version. */
+export function readNote(state: Uint8Array): NoteRead {
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, state);
+  const read: NoteRead = {
+    text: "",
+    pictures: [],
+    citations: [],
+    marks: [],
+    comments: [],
+    others: {},
+  };
+  const line: string[] = [];
+  for (const block of doc.getXmlFragment("blocks").toArray()) {
+    if (block instanceof Y.XmlElement) {
+      if (block.nodeName === "picture") {
+        const src = String(block.getAttribute("src") ?? "");
+        read.pictures.push(`${String(block.getAttribute("alt") ?? "")}:${src.length}`);
+        continue;
+      }
+      if (!["paragraph", "heading"].includes(block.nodeName))
+        read.others[block.nodeName] = (read.others[block.nodeName] ?? 0) + 1;
+      const inner: string[] = [];
+      readElement(block, read, inner);
+      line.push(inner.join(""), "\n");
+    }
+  }
+  read.text = line.join("").replace(/\n+/g, "\n").trim();
+  for (const [id, value] of doc.getMap(MIND_COMMENTS_FIELD).entries()) {
+    const comment = value as { text?: string; resolvedAt?: string | null };
+    read.comments.push({ id, text: comment.text ?? "", resolved: Boolean(comment.resolvedAt) });
+  }
+  read.comments.sort((a, b) => a.id.localeCompare(b.id));
+  return read;
+}

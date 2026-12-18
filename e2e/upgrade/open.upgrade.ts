@@ -1,0 +1,479 @@
+/**
+ * Opens the profiles the earlier release left (seed.upgrade.ts) with this build, as a person who
+ * updates does: after a clean quit, after a crash while reading, with the disk nearly full, and
+ * after a crash in the middle of bringing the data up to date. Compares what the person had, item
+ * by item, and keeps the times and counts in upgrade-report.json.
+ */
+
+import { spawnSync } from "node:child_process";
+import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
+import { SKILL_MARKDOWN } from "../../src/core/agents/skill";
+import type { Document } from "../../src/core/api";
+import { DATABASE_FILE } from "../../src/core/core";
+import { openFromAll } from "../all";
+import { forceQuit, launchApp } from "../app";
+import { askedInNote, standIns } from "./agents";
+import {
+  manifestPath,
+  PROFILES,
+  type ProfileName,
+  profileDirs,
+  SNAPSHOTS,
+  UPGRADE_ROOT,
+  viaCore,
+} from "./layout";
+import { type Manifest, takeManifest } from "./manifest";
+import { restore as restoreTo } from "./restore";
+
+const WORK = join(UPGRADE_ROOT, "work");
+const REPORT = join(UPGRADE_ROOT, "upgrade-report.json");
+const SETTLED = ["ready", "failed", "no-text", "unreadable"];
+
+async function sizeOf(path: string): Promise<number> {
+  let total = 0;
+  for (const entry of await readdir(path, { withFileTypes: true, recursive: true }).catch(
+    () => [],
+  )) {
+    if (entry.isFile()) total += (await stat(join(entry.parentPath, entry.name))).size;
+  }
+  return total;
+}
+
+/** Each live Document's id, kind and the version of the reading that made its Passages. */
+function readVersions(data: string): Map<string, { kind: string; version: number }> {
+  const db = new DatabaseSync(join(data, DATABASE_FILE), { readOnly: true });
+  try {
+    const rows = db
+      .prepare(
+        "SELECT id, kind, processing_version AS version FROM documents WHERE deleted_at IS NULL",
+      )
+      .all() as { id: string; kind: string; version: number }[];
+    return new Map(rows.map((row) => [row.id, { kind: row.kind, version: row.version }]));
+  } finally {
+    db.close();
+  }
+}
+
+async function report(scenario: string, facts: Record<string, unknown>): Promise<void> {
+  const kept = JSON.parse(await readFile(REPORT, "utf8").catch(() => "{}")) as Record<
+    string,
+    unknown
+  >;
+  kept[`${process.platform}:${scenario}`] = facts;
+  await writeFile(REPORT, JSON.stringify(kept, null, 1));
+}
+
+/** What differs between the earlier version's record and what this version shows, in words. */
+function differences(before: Manifest, after: Manifest): string[] {
+  const out: string[] = [];
+  const byId = <T extends { id: string }>(items: T[]) =>
+    new Map(items.map((item) => [item.id, item]));
+  const afterDocuments = byId(after.documents);
+  for (const document of before.documents) {
+    const now = afterDocuments.get(document.id);
+    if (!now) out.push(`Document gone: ${document.name}`);
+    else
+      for (const key of ["name", "kind", "contentHash", "fileStatus", "folderId"] as const)
+        if (now[key] !== document[key])
+          out.push(`Document ${document.name}: ${key} ${document[key]} → ${now[key]}`);
+    if (
+      now &&
+      JSON.stringify(now.tags.map((t) => JSON.parse(t).tagId)) !==
+        JSON.stringify(document.tags.map((t) => JSON.parse(t).tagId))
+    )
+      out.push(`Document ${document.name}: tags changed`);
+    if (now && now.status !== document.status)
+      out.push(`Document ${document.name}: status ${document.status} → ${now.status}`);
+  }
+  const afterNotes = byId(after.notes);
+  for (const note of before.notes) {
+    const now = afterNotes.get(note.id);
+    if (!now) {
+      out.push(`Note gone: ${note.title}`);
+      continue;
+    }
+    if (now.title !== note.title) out.push(`Note ${note.title}: title → ${now.title}`);
+    if (now.read.text !== note.read.text) out.push(`Note ${note.title}: text changed`);
+    for (const key of ["citations", "marks", "comments", "others"] as const)
+      if (JSON.stringify(now.read[key]) !== JSON.stringify(note.read[key]))
+        out.push(
+          `Note ${note.title}: ${key} changed (${JSON.stringify(note.read[key]).length} → ${JSON.stringify(now.read[key]).length} chars)`,
+        );
+    if (!note.checkpoints.every((reason, at) => now.checkpoints.includes(reason) || at < 0))
+      out.push(
+        `Note ${note.title}: History ${note.checkpoints.join(",")} → ${now.checkpoints.join(",")}`,
+      );
+  }
+  for (const key of [
+    "tags",
+    "folders",
+    "deleted",
+    "linkedFolders",
+    "settings",
+    "meetings",
+    "conversations",
+  ] as const)
+    if (JSON.stringify(after[key]) !== JSON.stringify(before[key]))
+      out.push(`${key}: ${JSON.stringify(before[key])} → ${JSON.stringify(after[key])}`);
+  if (after.annotations !== before.annotations)
+    out.push(`highlights: ${before.annotations} → ${after.annotations}`);
+  return out;
+}
+
+/** Every Citation's quote, on the pages it names in the Document version it names. */
+async function citationsMissing(window: Page, manifest: Manifest): Promise<string[]> {
+  const citations = manifest.notes.flatMap((note) => note.read.citations);
+  return viaCore(
+    window,
+    async (core, given) => {
+      const texts = new Map<string, Awaited<ReturnType<typeof core.readDocumentText>> | null>();
+      const flat = (text: string) => text.replace(/\s+/g, " ").trim();
+      const missing: string[] = [];
+      for (const citation of given) {
+        const id = String(citation.documentId);
+        if (!texts.has(id)) texts.set(id, await core.readDocumentText(id).catch(() => null));
+        const text = texts.get(id);
+        if (!text) {
+          missing.push(`${id}: Document can't be read`);
+          continue;
+        }
+        if (text.contentHash !== citation.contentHash) missing.push(`${id}: another version`);
+        const from = (citation.pageFrom as number | null) ?? -Infinity;
+        const to = (citation.pageTo as number | null) ?? Infinity;
+        const pages = text.pages.filter((page) => page.page >= from && page.page <= to);
+        if (!flat(pages.map((page) => page.text).join(" ")).includes(flat(String(citation.quote))))
+          missing.push(`${id}: quote not on page ${from}–${to}: ${String(citation.quote)}`);
+      }
+      return missing;
+    },
+    citations,
+  );
+}
+
+/** Opens Citations of the longest Note as a person does, and sees each quote in its Document. */
+async function openSomeCitations(window: Page, manifest: Manifest): Promise<number> {
+  const long = manifest.notes.reduce((a, b) =>
+    b.read.citations.length > a.read.citations.length ? b : a,
+  );
+  await openFromAll(window, long.title);
+  let opened = 0;
+  for (const at of [0, 1, 2]) {
+    const quote = String(long.read.citations[at]?.quote ?? "");
+    const chip = window.locator('[data-testid="citation"]').nth(at).getByTestId("citation-chip");
+    await chip.scrollIntoViewIfNeeded();
+    await chip.hover();
+    const card = window.getByTestId("citation-card");
+    await expect(card).toBeVisible();
+    await card.getByTestId("citation-open").click();
+    await expect(
+      window.getByTestId("viewer").locator("[data-quote-highlight]").first(),
+    ).toContainText(quote.slice(0, 40));
+    await window.keyboard.press("Escape");
+    opened += 1;
+  }
+  return opened;
+}
+
+const readIfThere = (path: string) => readFile(path, "utf8").catch(() => null);
+
+/**
+ * Each conversation goes on where it was, the Meeting whose audio was kept plays, and the AI
+ * programs' files in the home folder are this version's: their connection, and the skill as it
+ * is now, as an untouched copy is brought up to date.
+ */
+async function agentsGoOn(window: Page, home: string, manifest: Manifest) {
+  const conversations = [];
+  for (const conversation of manifest.conversations) {
+    const title = manifest.notes.find((note) => note.id === conversation.mindId)?.title ?? "";
+    const turn = await askedInNote(window, conversation.mindId, title, "And the rail spur?");
+    const now = await viaCore(window, (core) => core.listNoteConversations(), null);
+    conversations.push({
+      title,
+      outcome: turn?.outcome ?? null,
+      sameConversation: now.some(
+        (c) => c.mindId === conversation.mindId && c.conversationId === conversation.conversationId,
+      ),
+    });
+  }
+  const playing = [];
+  for (const meeting of manifest.meetings.filter((m) => m.audioKept))
+    playing.push(
+      await viaCore(
+        window,
+        async (core, meetingId) =>
+          (await core.readMeetingAudio({ meetingId, fromMs: 0, toMs: 2_000 })).samples.length,
+        meeting.id,
+      ),
+    );
+  const skills = [];
+  for (const path of [
+    join(home, ".claude", "skills", "incarnamind", "SKILL.md"),
+    join(home, ".agents", "skills", "incarnamind", "SKILL.md"),
+  ]) {
+    const text = await readIfThere(path);
+    skills.push({
+      path: path.slice(home.length),
+      current: text?.trim() === SKILL_MARKDOWN.trim(),
+      there: text !== null,
+    });
+  }
+  const claude = JSON.parse((await readIfThere(join(home, ".claude.json"))) ?? "{}") as {
+    mcpServers?: Record<string, unknown>;
+  };
+  const codex = (await readIfThere(join(home, ".codex", "config.toml"))) ?? "";
+  return {
+    conversations,
+    audioSamples: playing,
+    skills,
+    claudeServers: Object.keys(claude.mcpServers ?? {}),
+    codexNamesIncarnaMind: /incarnamind/i.test(codex),
+  };
+}
+
+interface Opened {
+  app: ElectronApplication;
+  window: Page;
+  usableMs: number;
+  readyMs: number;
+  statuses: { ms: number; reading: number }[];
+}
+
+async function openAndSettle(data: string, home: string, scenario: string): Promise<Opened> {
+  const agents = await standIns(join(WORK, "bin-now"));
+  const started = Date.now();
+  const { app, window } = await launchApp(data, { home, citationNumbers: true, ...agents.launch });
+  const usableMs = Date.now() - started;
+  await window.screenshot({ path: test.info().outputPath(`${scenario}-first-look.png`) });
+  const statuses: { ms: number; reading: number }[] = [];
+  let shotDuring = false;
+  await expect
+    .poll(
+      async () => {
+        const documents: Document[] = await viaCore(window, (core) => core.listDocuments(), null);
+        const reading = documents.filter((document) => !SETTLED.includes(document.status)).length;
+        statuses.push({ ms: Date.now() - started, reading });
+        if (reading > 0 && !shotDuring) {
+          shotDuring = true;
+          await window.screenshot({
+            path: test.info().outputPath(`${scenario}-while-reading.png`),
+          });
+        }
+        return reading;
+      },
+      { timeout: 30 * 60_000, intervals: [500] },
+    )
+    .toBe(0);
+  const readyMs = Date.now() - started;
+  await window.screenshot({ path: test.info().outputPath(`${scenario}-ready.png`) });
+  return { app, window, usableMs, readyMs, statuses };
+}
+
+const restore = (snapshot: string, to: string) => restoreTo(join(SNAPSHOTS, snapshot), to);
+
+/** Opens a clean profile, checks it, and keeps the folder this version leaves for the refusal. */
+async function cleanUpgrade(profile: ProfileName, scenario: string, before?: () => Promise<void>) {
+  const base = join(WORK, profile);
+  await restore(`clean-${profile}`, base);
+  const dirs = profileDirs(WORK, profile);
+  await before?.();
+  const versions = readVersions(dirs.data);
+  const sizeBefore = { data: await sizeOf(dirs.data), home: await sizeOf(dirs.home) };
+  const manifest = JSON.parse(await readFile(manifestPath(`clean-${profile}`), "utf8")) as Manifest;
+  const opened = await openAndSettle(dirs.data, dirs.home, scenario);
+  const now = await takeManifest(opened.window);
+  const changed = differences(manifest, now);
+  const missing = await citationsMissing(opened.window, now);
+  const shown = await openSomeCitations(opened.window, now);
+  const agents = manifest.conversations.length
+    ? await agentsGoOn(opened.window, dirs.home, manifest)
+    : null;
+  await opened.app.close();
+  const after = readVersions(dirs.data);
+  const reRead: Record<string, number> = {};
+  for (const [id, { kind, version }] of versions) {
+    const later = after.get(id);
+    if (later && later.version !== version) reRead[kind] = (reRead[kind] ?? 0) + 1;
+  }
+  await report(scenario, {
+    documents: manifest.documents.length,
+    notes: manifest.notes.length,
+    citations: manifest.notes.reduce((sum, note) => sum + note.read.citations.length, 0),
+    usableMs: opened.usableMs,
+    readyMs: opened.readyMs,
+    reRead,
+    readingPeak: Math.max(0, ...opened.statuses.map((s) => s.reading)),
+    sizeBefore,
+    sizeAfter: { data: await sizeOf(dirs.data), home: await sizeOf(dirs.home) },
+    differences: changed,
+    citationsMissing: missing.length,
+    citationsMissingFirst: missing.slice(0, 10),
+    citationsOpenedInWindow: shown,
+    agents,
+  });
+  return { changed, missing, base, agents };
+}
+
+test.describe.configure({ mode: "serial" });
+
+for (const profile of Object.keys(PROFILES) as ProfileName[]) {
+  test(`after a clean quit, ${profile}`, async () => {
+    test.setTimeout(60 * 60_000);
+    const { changed, missing, base, agents } = await cleanUpgrade(profile, `clean-${profile}`);
+    await cp(base, join(SNAPSHOTS, `migrated-${profile}`), { recursive: true });
+    expect(changed).toEqual([]);
+    expect(missing).toEqual([]);
+    if (agents) {
+      for (const conversation of agents.conversations)
+        expect(conversation).toMatchObject({ outcome: "landed", sameConversation: true });
+      for (const samples of agents.audioSamples) expect(samples).toBeGreaterThan(0);
+      for (const skill of agents.skills)
+        expect(skill).toMatchObject({ there: true, current: true });
+      expect(agents.claudeServers.length).toBeGreaterThan(0);
+    }
+  });
+}
+
+test("after the earlier version was killed while reading", async () => {
+  test.setTimeout(60 * 60_000);
+  const base = join(WORK, "killed");
+  await restore("killed-en", base);
+  const dirs = profileDirs(base, "en");
+  const killed = JSON.parse(await readFile(manifestPath("killed-en"), "utf8")) as {
+    added: string[];
+    unreadAtKill: number;
+  };
+  const manifest = JSON.parse(await readFile(manifestPath("clean-en"), "utf8")) as Manifest;
+  const opened = await openAndSettle(dirs.data, dirs.home, "killed-en");
+  const now = await takeManifest(opened.window);
+  const added = now.documents.filter((d) => !manifest.documents.some((m) => m.id === d.id));
+  const changed = differences(manifest, now);
+  await opened.app.close();
+  await report("killed-en", {
+    usableMs: opened.usableMs,
+    readyMs: opened.readyMs,
+    unreadAtKill: killed.unreadAtKill,
+    given: killed.added.length,
+    addedNow: added.length,
+    addedNotReady: added.filter((d) => d.status !== "ready").map((d) => `${d.name}: ${d.status}`),
+    differences: changed,
+  });
+  expect(added.length).toBe(killed.added.length);
+  expect(added.filter((d) => d.status !== "ready")).toEqual([]);
+  expect(changed).toEqual([]);
+});
+
+test("killed while bringing the data up to date, then opened again", async () => {
+  test.setTimeout(60 * 60_000);
+  const base = join(WORK, "en");
+  await restore("clean-en", base);
+  const dirs = profileDirs(WORK, "en");
+  const manifest = JSON.parse(await readFile(manifestPath("clean-en"), "utf8")) as Manifest;
+  const kills: string[] = [];
+  // Once as soon as its window shows, once as the first Document is read again.
+  const first = await launchApp(dirs.data, { home: dirs.home });
+  await forceQuit(first.app);
+  kills.push("at the window");
+  const second = await launchApp(dirs.data, { home: dirs.home });
+  await expect
+    .poll(
+      async () =>
+        (await viaCore(second.window, (core) => core.listDocuments(), null)).some(
+          (d) => !SETTLED.includes(d.status),
+        ),
+      { timeout: 60_000, intervals: [50] },
+    )
+    .toBe(true)
+    .catch(() => kills.push("(nothing was being read again)"));
+  await forceQuit(second.app);
+  kills.push("while reading again");
+  const opened = await openAndSettle(dirs.data, dirs.home, "killed-migration");
+  const now = await takeManifest(opened.window);
+  const changed = differences(manifest, now);
+  const missing = await citationsMissing(opened.window, now);
+  await opened.app.close();
+  await report("killed-migration", {
+    kills,
+    usableMs: opened.usableMs,
+    readyMs: opened.readyMs,
+    differences: changed,
+    citationsMissing: missing.length,
+  });
+  expect(changed).toEqual([]);
+  expect(missing).toEqual([]);
+});
+
+test("with the disk nearly full", async () => {
+  test.skip(
+    process.platform !== "darwin",
+    "A disk of a chosen size is made with hdiutil, on a Mac.",
+  );
+  test.setTimeout(60 * 60_000);
+  const base = join(WORK, "en");
+  const image = join(UPGRADE_ROOT, "nearly-full.dmg");
+  await rm(base, { recursive: true, force: true });
+  await mkdir(base, { recursive: true });
+  const needed = await sizeOf(join(SNAPSHOTS, "clean-en"));
+  const megabytes = Math.ceil(needed / 1_000_000) + 120;
+  const run = (command: string, args: string[]) => {
+    const done = spawnSync(command, args, { encoding: "utf8" });
+    if (done.status !== 0) throw new Error(`${command} ${args.join(" ")}: ${done.stderr}`);
+  };
+  run("hdiutil", [
+    "create",
+    "-size",
+    `${megabytes}m`,
+    "-fs",
+    "HFS+",
+    "-volname",
+    "Upgrade",
+    "-ov",
+    image,
+  ]);
+  run("hdiutil", ["attach", "-nobrowse", "-mountpoint", base, image]);
+  try {
+    const free = async () => {
+      const done = spawnSync("df", ["-k", base], { encoding: "utf8" });
+      return Number(done.stdout.trim().split("\n").at(-1)?.split(/\s+/)[3] ?? 0) * 1024;
+    };
+    const facts: Record<string, unknown> = {};
+    const result = await cleanUpgrade("en", "nearly-full", async () => {
+      const room = (await free()) - 8_000_000;
+      if (room > 0) await writeFile(join(base, "filler"), Buffer.alloc(room));
+      facts.freeAtStart = await free();
+    }).catch((error: unknown) => ({ error: String(error) }));
+    facts.freeAtEnd = await free();
+    await report("nearly-full-facts", {
+      ...facts,
+      result: "error" in result ? result.error : "opened",
+    });
+    await rm(join(base, "filler"), { force: true });
+    if ("error" in result) {
+      // With room again, everything is still there and opens.
+      const reopened = await cleanUpgradeKeep("en", "nearly-full-then-room");
+      expect(reopened.changed).toEqual([]);
+    } else {
+      expect(result.changed).toEqual([]);
+    }
+  } finally {
+    spawnSync("hdiutil", ["detach", "-force", base]);
+  }
+});
+
+/** Opens the profile already in place, as a person does again once the disk has room. */
+async function cleanUpgradeKeep(profile: ProfileName, scenario: string) {
+  const dirs = profileDirs(WORK, profile);
+  const manifest = JSON.parse(await readFile(manifestPath(`clean-${profile}`), "utf8")) as Manifest;
+  const opened = await openAndSettle(dirs.data, dirs.home, scenario);
+  const now = await takeManifest(opened.window);
+  const changed = differences(manifest, now);
+  await opened.app.close();
+  await report(scenario, {
+    usableMs: opened.usableMs,
+    readyMs: opened.readyMs,
+    differences: changed,
+  });
+  return { changed };
+}
