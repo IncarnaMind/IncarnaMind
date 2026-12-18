@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import type { Core, Document, SearchScope } from "../../src/core";
-import { folderScope, NO_SCOPE } from "../../src/shared/searchScope";
+import { NO_SCOPE } from "../../src/shared/searchScope";
 import { askAssistant } from "../helpers/assistant";
 import {
   answerEnded,
@@ -8,9 +8,7 @@ import {
   setUpWithDocuments,
   shownPassages,
 } from "../helpers/citations";
-import { createTempDataFolder, startCore } from "../helpers/core";
-import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { classifierModel } from "../helpers/library";
+import { startCore } from "../helpers/core";
 import type { MindClient } from "../helpers/mindClient";
 import { editMind, question } from "../helpers/minds";
 import { type ModelCall, scriptedModel } from "../helpers/models";
@@ -494,46 +492,6 @@ describe("A Folder that keeps its work inside it", () => {
       scope: NO_SCOPE,
     });
     expect(checked.verdict).not.toBe("supported");
-  });
-
-  test("only the User's own filings count in a walled Folder", async () => {
-    const fake = classifierModel();
-    const core = startCore(await createTempDataFolder(), { createChatModel: () => fake.model });
-    const provider = await core.saveChatProvider({ kind: "ollama", modelId: "main-model" });
-    const folder = await core.createLibraryGroup({ name: "Client A", description: "" });
-    await core.saveLibrarySettings({
-      classifier: {
-        kind: "chat",
-        choice: { providerId: provider.id, modelId: "small-classifier" },
-      },
-      automatic: false,
-    });
-    const [document] = await addAndProcess(core, [
-      await writeSourceFile(
-        await createTempDataFolder(),
-        "Client A lease.txt",
-        "Termination notice: 90 days.",
-      ),
-    ]);
-    if (!document) throw new Error("The lease wasn't added.");
-    await core.updateLibraryGroup(folder.id, {
-      name: folder.name,
-      description: folder.description,
-      keepInside: true,
-    });
-
-    await core.classifyDocuments([document.id]);
-    await vi.waitFor(async () => {
-      const assignment = (await core.getLibrary()).assignments.find(
-        (each) => each.documentId === document.id,
-      );
-      expect(assignment?.status).toBe("classified");
-      expect(assignment?.source).toBe("automatic");
-    });
-    expect(await core.countScopeDocuments(folderScope(folder.id))).toBe(0);
-
-    await core.assignDocumentGroup(document.id, folder.id);
-    expect(await core.countScopeDocuments(folderScope(folder.id))).toBe(1);
   });
 
   test("keeps the wall after a restart", async () => {

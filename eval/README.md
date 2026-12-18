@@ -92,7 +92,7 @@ npm run eval
 
 - **Gating:** a cloud model (`anthropic`, `openai`, `google`, or `openai-compatible` with a server elsewhere) is the gating model. Its name is recorded in the report. Use one named model for runs you compare, such as the current Claude Sonnet.
 - **Local models:** an Ollama model, or an `openai-compatible` server on this computer, is reported but never gates. For example: `INCARNAMIND_EVAL_CHAT_KIND=ollama INCARNAMIND_EVAL_CHAT_MODEL=llama3.2 npm run eval`. The `ollama` kind talks to Ollama's own `/api/chat`, as the app does, and cites as the app's rule says: a model under 7 billion parameters with structured output, a larger one that can call Tools in the Tool loop (ADR-0007, #67). `INCARNAMIND_EVAL_CHAT_NUM_CTX` fixes its window and `INCARNAMIND_EVAL_CHAT_CITING` its citing mode (see the table below), so the modes can be compared, e.g. `INCARNAMIND_EVAL_CHAT_NUM_CTX=8192 INCARNAMIND_EVAL_CHAT_CITING=tools INCARNAMIND_EVAL_MAX_ROUNDS=1`.
-- **Consent:** setting the variables is the consent to send Questions and Passages to the chat model. The run declines automatic tagging's consent request, so no Document excerpts are sent for tagging. A local model has no consent step, so it also tags the Documents while the run asks its Questions, which slows the run.
+- **Consent:** setting the variables is the consent to send Questions and Passages to the chat model.
 - **Cost:** each Question is asked in a Mind of its own. Round 1 asks all 65. Each later round, up to 3 in all, asks again the gating Questions of any language that still has fewer than 30 Citations; the cross-lingual and paraphrase Questions are asked once. That is between 65 and 145 Answers, each with up to 5 searches. The every-format set's 137 Questions are then asked once each: 137 Answers more.
 - **Short checks:** `INCARNAMIND_EVAL_QUESTIONS` names the Questions to ask, by id, and `INCARNAMIND_EVAL_FORMATS=off` skips the every-format set, so a local model can be tried on a few Questions in minutes. Retrieval still scores every Question. The Questions named are asked once each, with no further rounds, and the run never gates on Citations, whatever the model: the report and the summary say which Questions were asked. For example, ten gating Questions with a small model in Ollama:
 
@@ -532,10 +532,6 @@ The check now ignores letter case, reads "[^3]" as "[3]", and finds a quote with
 ## The grouping check
 
 The check before building the Library's grouping (#51) found that clustering Documents' vectors into Topics splits them by language, and ADR-0012 replaced Topics with Folders and Tags. It was removed on 2026-10-10 with the Topic code. Its fixture set stays in `grouping/`, because the classification comparison (`classification/`) reads it; `grouping/README.md` gives the set and the check's results.
-
-## The Organize benchmark
-
-`npm run eval:organize` measures how well Organize puts Documents in the right Folder with the right Tags (ADR-0012), per classifier route, on 80 labelled English and Chinese Documents split into a tuning half and a held-out half. It reads the chat route's model from the same `INCARNAMIND_EVAL_CHAT_*` variables. `npm run eval` doesn't run it. See `organize/README.md` and `organize/RESULTS.md`.
 
 ## The harness bake-off
 

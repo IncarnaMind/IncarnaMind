@@ -320,7 +320,6 @@ function directAccess({
     propose,
   };
   const deps: AgentAccessDeps = {
-    sorting: { list: vi.fn(), submit: vi.fn() },
     admit: () => pairingInfo,
     reachOf: () => pairingInfo,
     folders: () => [

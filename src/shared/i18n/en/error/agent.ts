@@ -3,8 +3,6 @@ export const messages = {
   "error.agent.cantAsk": "That agent can’t read this note now.",
   "error.agent.cantAskNamed": "{agent} can’t read this note now.",
   "error.agent.cantAskDocument": "That agent can’t read this Document now.",
-  "error.agent.cantOrganize":
-    "This agent can’t reach these Documents: check its shared Folders in Settings › AI.",
   "error.agent.enabledChoice": "Whether a program is enabled must be true or false.",
   "error.agent.keyUnreadable":
     "This agent’s key can’t be read here. Disconnect it and connect it again.",

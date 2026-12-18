@@ -134,8 +134,6 @@ describe("Adding a provider", () => {
     expect((await core.listChatModels()).map((group) => group.provider.kind)).toEqual([
       "anthropic",
     ]);
-    const tagging = await core.getTaggingModels();
-    expect(JSON.stringify(tagging)).not.toContain(openai.id);
     expect((await core.getSettings()).user.chatModel?.providerId).toBe(claude.id);
     expect(await core.getChatReadiness()).toMatchObject({ ready: true });
 

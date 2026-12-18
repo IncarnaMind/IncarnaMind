@@ -449,7 +449,7 @@ export function createTagging(options: TaggingOptions) {
     /** Where a model that tags sends its requests; null for one on this computer. */
     service: serviceOf,
 
-    /** What the Tagging section shows (see `CoreApi.getTaggingModels`). */
+    /** The models tagging can use, and what Automatic picks. */
     async models(): Promise<TaggingModels> {
       const { picked, list: pickedFrom } = await automatic(true);
       const providers = await chat.list();

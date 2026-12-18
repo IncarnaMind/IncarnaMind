@@ -8,13 +8,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import {
-  type Core,
-  DATABASE_FILE,
-  type Document,
-  type DocumentGroupAssignment,
-  InvalidInputError,
-} from "../../src/core";
+import { type Core, DATABASE_FILE, type Document, InvalidInputError } from "../../src/core";
 import { fuseRankingScores } from "../../src/core/documents/search";
 import { openDatabase } from "../../src/core/storage";
 import {
@@ -36,7 +30,6 @@ import {
   turnOnEmbeddings,
 } from "../helpers/embedding";
 import { mockEmbeddingModels } from "../helpers/embeddingProviders";
-import { classifierModel, proposedFor } from "../helpers/library";
 
 enableBackgroundTaggingForTests();
 
@@ -56,9 +49,6 @@ const MODEL_FILES = { "onnx/model.onnx": 40_000, "tokenizer.json": 6_000 };
 
 /** A server on this computer: no consent is asked. */
 const LOCAL_SERVER = "http://127.0.0.1:9/v1";
-
-/** An assignment without the Document's tagging row it was read with. */
-const withoutTagging = ({ tagging: _tagging, ...item }: DocumentGroupAssignment) => item;
 
 const orders = () =>
   new Uint8Array(readFileSync(new URL("../fixtures/formats/Orders.csv", import.meta.url)));
@@ -320,85 +310,6 @@ describe("Turning embeddings on leaves every Document's Organize state as it was
 
     expect((await core.getLibrary()).assignments).toEqual([]);
     expect(await assignmentOf(core, id)).toBeUndefined();
-  });
-
-  test("a Document that had an assignment keeps it", async () => {
-    const fake = classifierModel();
-    const embedder = createControlledEmbedder();
-    const core = startCore(await createTempDataFolder(), {
-      embedder,
-      createChatModel: () => fake.model,
-    });
-    const provider = await core.saveChatProvider({ kind: "ollama", modelId: "main-model" });
-    const group = await core.createLibraryGroup({
-      name: "Research",
-      description: "Scientific papers.",
-    });
-    await core.saveLibrarySettings({
-      classifier: { kind: "chat", choice: { providerId: provider.id, modelId: "classifier" } },
-      automatic: true,
-    });
-    const [plants] = await addAndProcess(core, [
-      await writeSourceFile(await createSourceFolder(), "plants.md", PLANTS),
-    ]);
-    const id = plants?.id as string;
-    const before = await vi.waitFor(async () => {
-      const assignment = (await core.getLibrary()).assignments.find(
-        (each) => each.documentId === id,
-      );
-      expect(assignment).toMatchObject({ groupId: null, status: "classified" });
-      expect(await proposedFor(core, id)).toBe(group.id);
-      return assignment;
-    });
-    if (!before) throw new Error("No assignment.");
-
-    await turnOnEmbeddings(core);
-    await embeddedAgain(core, embedder);
-
-    // Embedding the Document again writes its row, so the tagging row it was read with is newer;
-    // the place it is in, and where its tagging is, are what the assignment keeps.
-    const after = (await core.getLibrary()).assignments;
-    expect(after.map(withoutTagging)).toEqual([withoutTagging(before)]);
-    expect(after[0]?.tagging?.status).toBe(before.tagging?.status);
-  });
-
-  test("a re-embed that fails, retried, is filed as it would be on main", async () => {
-    const fake = classifierModel();
-    const embedder = createControlledEmbedder();
-    const core = startCore(await createTempDataFolder(), {
-      embedder,
-      createChatModel: () => fake.model,
-    });
-    const provider = await core.saveChatProvider({ kind: "ollama", modelId: "main-model" });
-    // Added before the first Folder: nothing Organize had it to file.
-    const [plants] = await addAndProcess(core, [
-      await writeSourceFile(await createSourceFolder(), "plants.md", PLANTS),
-    ]);
-    const id = plants?.id as string;
-    const group = await core.createLibraryGroup({
-      name: "Research",
-      description: "Scientific papers.",
-    });
-    await core.saveLibrarySettings({
-      classifier: { kind: "chat", choice: { providerId: provider.id, modelId: "classifier" } },
-      automatic: true,
-    });
-    expect(await assignmentOf(core, id)).toBeUndefined();
-
-    // Making its vectors again fails, and its restart too: still nothing Organize files.
-    embedder.failEmbeds = 2;
-    await turnOnEmbeddings(core);
-    await vi.waitFor(async () =>
-      expect((await core.listDocuments()).find((each) => each.id === id)?.status).toBe("failed"),
-    );
-    expect(await assignmentOf(core, id)).toBeUndefined();
-
-    // Retried from the failed status, it is embedded and proposed for the Folder, as main does.
-    await core.retryDocument(id);
-    await vi.waitFor(async () => expect(await proposedFor(core, id)).toBe(group.id));
-    expect(
-      (await core.getLibrary()).assignments.find((each) => each.documentId === id),
-    ).toMatchObject({ groupId: null, status: "classified" });
   });
 });
 

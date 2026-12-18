@@ -2,7 +2,6 @@ export const messages = {
   "library.ask.documents": "Ask about these {count} Documents",
   "library.ask.folder": "Ask about this Folder",
   "library.cancel": "Cancel",
-  "library.classify": "Organize",
   "library.count": "{count} Documents",
   "library.count.one": "1 Document",
   "library.countsOwnFiles": "Count files IncarnaMind wrote as evidence in this Folder",
@@ -90,7 +89,6 @@ export const messages = {
   "library.problem.noText.one": "1 Document has no text",
   "library.problem.unavailable": "{count} Documents can’t be reached",
   "library.problem.unavailable.one": "1 Document can’t be reached",
-  "library.review": "Review",
   "library.review.separator": ", ",
   "library.save": "Save Folder",
   "library.status.available": "Available",
@@ -99,16 +97,10 @@ export const messages = {
   "library.status.noText": "No text",
   "library.status.notIndexed": "Not read yet",
   "library.status.unavailable": "Unavailable",
-  "library.toSort.allow": "Allow {service}",
-  "library.toSort.dontAllow": "Don’t allow",
-  "library.toSort.one": "1 to organize",
-  "library.toSort.other": "{count} to organize",
   "library.toSort.sends.one":
     "1 Document waits to be organized: {service} isn’t allowed to read it. Allowing it sends the Document’s name, kind and page count, the start of its text and its slide titles or sheet names, with your Folders’ names and descriptions, any matching Tags’ names and descriptions and your interface language, to {service}, for this one and for Documents you add later.",
   "library.toSort.sends.other":
     "{count} Documents wait to be organized: {service} isn’t allowed to read them. Allowing it sends each Document’s name, kind and page count, the start of its text and its slide titles or sheet names, with your Folders’ names and descriptions, any matching Tags’ names and descriptions and your interface language, to {service}, for these and for Documents you add later.",
-  "library.toTag.one": "1 to tag",
-  "library.toTag.other": "{count} to tag",
   "library.toTag.sends.one":
     "1 Document waits to be tagged: {service} isn’t allowed to read it. Allowing it sends the Document’s name, kind and page count and the start of its text, with any matching Tags’ names and descriptions and your interface language, to {service}, for this one and for Documents you add later.",
   "library.toTag.sends.other":

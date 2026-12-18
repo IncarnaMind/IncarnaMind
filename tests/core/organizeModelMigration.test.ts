@@ -124,11 +124,11 @@ describe("Organize's kept model is dropped, and the Library's choice stays (#283
     ).toBe("not json");
   });
 
-  // protects=Tags use the model and read the switch they had before the upgrade, through the public interface, with Local mode on and a kept cloud model, and with a kept model whose provider is gone; fails_when=the upgrade moves Tags to the kept model, pauses or fails them, or turns the switch; no_claim=which model Automatic picks.
+  // protects=the switch reads as it did before the upgrade and the kept model is dropped, through the public interface, with Local mode on and a kept cloud model, and with a kept model whose provider is gone; fails_when=the upgrade turns the switch or leaves the kept model; no_claim=which model Automatic picks.
   test.each([
     ["Local mode on, with a kept cloud model", true],
     ["a kept model whose provider was removed", false],
-  ])("%s: Tags keep their model and their switch", async (_name, localMode) => {
+  ])("%s: the kept model is dropped and the switch stays", async (_name, localMode) => {
     const dataDir = await createTempDataFolder();
     const keychain = createMemoryKeychain();
     const core = startCore(dataDir, { keychain });
@@ -145,19 +145,16 @@ describe("Organize's kept model is dropped, and the Library's choice stays (#283
     storeBeforeUpgrade(dataDir, library);
     core.close();
     const plain = startCore(dataDir, { keychain });
-    const routeBefore = await plain.getTaggingRoute("tagging");
     const switchBefore = (await plain.getLibrary()).settings.automatic;
     plain.close();
 
     storeBeforeUpgrade(dataDir, { ...library, organizeWith: keptCloud });
     const reopened = startCore(dataDir, { keychain });
-    expect(await reopened.getTaggingRoute("tagging")).toEqual(routeBefore);
     expect((await reopened.getLibrary()).settings.automatic).toBe(switchBefore);
     expect((await reopened.getLibrary()).settings).toMatchObject({
       classifier: { kind: "automatic" },
       organizeWith: null,
     });
-    if (localMode) expect(routeBefore).not.toEqual({ where: "cloud", service: expect.anything() });
     reopened.close();
   });
 });

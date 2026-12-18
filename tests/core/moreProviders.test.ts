@@ -11,17 +11,10 @@ import { catalogModel } from "../../src/core/providers/catalog";
 import { catalogProvider, endpointOf } from "../../src/core/providers/catalog/providers";
 import { type ChatModelSpec, createAiSdkChatModel } from "../../src/core/providers/models";
 import { askAndFinish, citationsIn, setUpWithDocuments } from "../helpers/citations";
-import {
-  createTempDataFolder,
-  enableBackgroundTaggingForTests,
-  startCore,
-  turnOnAutomaticTagging,
-} from "../helpers/core";
-import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import { enableBackgroundTaggingForTests } from "../helpers/core";
 import { fakeProvider, type Loose, type RecordedRequest } from "../helpers/fakeProvider";
-import { replyingModel, scriptedModels } from "../helpers/models";
+import { replyingModel } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
-import { taggingModel, waitForTagging } from "../helpers/tags";
 
 enableBackgroundTaggingForTests();
 
@@ -369,27 +362,6 @@ describe("Regions", () => {
 });
 
 describe("Small calls skip thinking", () => {
-  test("automatic tagging builds its model with thinking off; an Answer's model asks for a reasoning summary instead", async () => {
-    const tagging = taggingModel(["Paper"]);
-    const models = scriptedModels(tagging.model);
-    const core = startCore(await createTempDataFolder(), {
-      createChatModel: models.createChatModel,
-    });
-    await core.saveChatProvider({ kind: "deepseek", apiKey: "key", modelId: "deepseek-flash" });
-    await turnOnAutomaticTagging(core);
-    await core.allowDataFlow("chat", "https://api.deepseek.com");
-
-    const sources = await createTempDataFolder();
-    const [document] = await addAndProcess(core, [
-      await writeSourceFile(sources, "Attention.md", "Attention Is All You Need\n\nA paper."),
-    ]);
-    await waitForTagging(core, [document?.id ?? ""]);
-    expect(models.specs.at(-1)).toMatchObject({ kind: "deepseek", thinking: "off" });
-
-    await core.prepareChatModel();
-    expect(models.specs.at(-1)).toMatchObject({ kind: "deepseek", thinking: "summary" });
-  });
-
   const spec = (kind: ChatProviderKind, modelId: string, thinking?: "off") => ({
     kind,
     baseUrl: null,

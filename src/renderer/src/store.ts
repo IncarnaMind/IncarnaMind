@@ -509,8 +509,6 @@ export interface AppState extends LayoutSlice {
   removeTagFromDocuments(documentIds: readonly string[], tagId: string): Promise<void>;
   /** Creates a Tag; the list follows the core's event. Throws what the core throws. */
   createTag(name: string, description?: string): Promise<Tag>;
-  /** Recomputes the automatic Tags of these Documents, or of all of them. */
-  retagDocuments(documentIds?: string[]): Promise<void>;
   openTagsDialog(): void;
   closeTagsDialog(): void;
   setSkillEnabled(skillId: string, enabled: boolean): Promise<void>;
@@ -2286,11 +2284,6 @@ export const useAppStore = create<AppState>()((set, get) => {
       }));
       return tag;
     },
-
-    retagDocuments: (documentIds) =>
-      attempt(async () => {
-        await core.retagDocuments(documentIds);
-      }),
 
     openTagsDialog() {
       set({ tagsDialogOpen: true });

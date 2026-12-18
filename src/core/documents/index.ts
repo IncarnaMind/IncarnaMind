@@ -85,7 +85,6 @@ import { ORGANIZE_PASSAGES, ROUTING_PAGES } from "../library/excerpt";
 import { referenceOf, writeFileReference } from "../referenceRecords/store";
 import type { Database, SqlValue } from "../storage";
 import { arrivalPlace, markArrived } from "../tags/held";
-import type { StoredTaggingState } from "../tags/tagger";
 import { whileOpen } from "../whileOpen";
 import { searchPageFacts } from "./allTermsCheck";
 import { checkKeywordSearch } from "./checkSearch";
@@ -426,6 +425,9 @@ export function parseListOptions(options: unknown): {
   }
   return { folderId, includeSubfolders, tagId, linkedFolderId };
 }
+
+/** Tagging states as stored (`documents.tagging_status`); "skipped" is worked out from the status. */
+type StoredTaggingState = Exclude<TaggingState, "skipped">;
 
 /**
  * Where automatic tagging is, from what is stored and the Document's processing status.

@@ -332,69 +332,6 @@ describe("dataFlows.changed", () => {
   );
 });
 
-describe("Automatic tagging", () => {
-  test("a model installed is picked up and kept, though a lookup asked before it answers last", async () => {
-    const lists = holds();
-    let installed: string[] = [];
-    const clock = heldClock();
-    const core = startCore(await createTempDataFolder(), {
-      paceTimers: clock.timers,
-      localModels: () => lists.hold([...installed]),
-    });
-    await core.saveChatProvider({ kind: "openai", apiKey: OPENAI_KEY, modelId: "gpt-5.4-mini" });
-    await core.setLocalOnly(true);
-    const switchOf = async () => (await core.getLibrary()).settings.automatic;
-    // Local mode keeps the cloud model from tagging, and nothing on this computer can yet.
-    expect(await switchOf()).toBe(false);
-
-    lists.holding = true;
-    const before = core.getTaggingModels();
-    await vi.waitFor(() => expect(lists.waiting.length).toBeGreaterThan(0));
-    lists.holding = false;
-    installed = ["tev1:4b"];
-    expect((await core.getTaggingModels()).automatic).toMatchObject({
-      classifier: { kind: "auto" },
-    });
-    expect(await switchOf()).toBe(true);
-    lists.release();
-    await before;
-    expect(await switchOf()).toBe(true);
-    // A check that goes by what was last heard from the model server, without asking it again.
-    await core.listRegisteredDataFlows();
-
-    expect(await switchOf()).toBe(true);
-  });
-});
-
-describe("Automatic tagging after a model is installed", () => {
-  test("a fresh lookup that answers last wins over a check that read what Ollama said before", async () => {
-    const lists = holds();
-    let installed: string[] = [];
-    const clock = heldClock();
-    const core = startCore(await createTempDataFolder(), {
-      paceTimers: clock.timers,
-      localModels: () => lists.hold([...installed]),
-    });
-    await core.saveChatProvider({ kind: "openai", apiKey: OPENAI_KEY, modelId: "gpt-5.4-mini" });
-    await core.setLocalOnly(true);
-    const switchOf = async () => (await core.getLibrary()).settings.automatic;
-    expect(await switchOf()).toBe(false);
-
-    installed = ["tev1:4b"];
-    lists.holding = true;
-    // The Tagging section opens and asks Ollama afresh.
-    const fresh = core.getTaggingModels();
-    await vi.waitFor(() => expect(lists.waiting.length).toBeGreaterThan(0));
-    lists.holding = false;
-    // Meanwhile a check goes by what Ollama said a moment ago, and ends first.
-    await core.listRegisteredDataFlows();
-    lists.release();
-
-    expect((await fresh).automatic).toMatchObject({ classifier: { kind: "auto" } });
-    expect(await switchOf()).toBe(true);
-  });
-});
-
 describe("Automatic tagging with no Ollama on this computer", () => {
   test("a pick made with no list to read follows what changed since an earlier list", async () => {
     const core = startCore(await createTempDataFolder(), {

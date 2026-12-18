@@ -40,19 +40,8 @@ import type {
   LibraryGroupInput,
   LibrarySettings,
   LibrarySnapshot,
-  TaggingClassifier,
-  TaggingFlow,
-  TaggingModels,
-  TaggingRoute,
 } from "./library/types";
 import type { TranscriptProblem, TranscriptState } from "./meetings/transcriptState";
-import type {
-  OrganizeReview,
-  OrganizeReviewChange,
-  OrganizeReviewConfirmation,
-  OrganizeReviewEdit,
-  OrganizeReviewRow,
-} from "./organizeReview/types";
 import type { DecisionHost } from "./providers/catalog/decisions";
 import type { VersionsApi, VersionTarget } from "./versions/types";
 
@@ -107,20 +96,6 @@ export type {
   TaggingRoute,
 } from "./library/types";
 export type { TranscriptProblem, TranscriptState } from "./meetings/transcriptState";
-export type {
-  OrganizeReview,
-  OrganizeReviewChange,
-  OrganizeReviewConfirmation,
-  OrganizeReviewEdit,
-  OrganizeReviewFolder,
-  OrganizeReviewItem,
-  OrganizeReviewLeftOut,
-  OrganizeReviewOrigin,
-  OrganizeReviewPlacement,
-  OrganizeReviewRow,
-  OrganizeReviewTag,
-  OrganizeReviewTarget,
-} from "./organizeReview/types";
 export type { DecisionHost } from "./providers/catalog/decisions";
 
 import type { ConsentRequest, DataFlow, DataFlowStatus, RegisteredDataFlow } from "./dataFlowTypes";
@@ -4938,7 +4913,7 @@ export interface DocumentScanProgress {
  *   change of model or a restart tries again.
  * - "skipped": the Document has no text to tag (processing failed, or found none).
  * - "stopped": Tagging with AI is stopped where it is, in its Folder or Not in
- *   a Folder (see `stopTagging`): nothing is sent until it is turned back on.
+ *   a Folder: nothing is sent until it is turned back on.
  * - "off": the Document came in while automatic tagging and sorting was off
  *   (`LibrarySettings.automatic`, off for a cloud model until the User turns
  *   it on): nothing is sent for it, and turning the switch on, or reading
@@ -7591,80 +7566,8 @@ export type RunEstimate =
     }
   | { billing: "plan" | "free" };
 
-export interface OrganizeLibraryInput {
-  /** These Documents only; the Library's Documents in no Folder when left out. */
-  documentIds?: string[];
-  /** Organize This Folder: its own Documents, into subfolders inside it. */
-  folderId?: string;
-  /** The service the User allowed on the press: a run for another sends nothing (#2308). */
-  forService?: string;
-  /**
-   * With `forService`: the User allowed this run alone, under their earlier no to that service
-   * (#2252, ADR-0022). It sends there under a permit, on the model the Library offers when none
-   * is chosen, and keeps neither the consent nor the model.
-   */
-  once?: boolean;
-  /** The User saw the estimate and went on. */
-  costAccepted?: boolean;
-  /**
-   * Fewer Folders or More Folders in the Suggestions: plan again for fewer or more new Folders
-   * than the last plan proposed in the same place (subfolders when `folderId` is given), still
-   * 3 to 7.
-   */
-  folders?: FolderCountAim;
-}
-
-/** A Library Organize press: its loose Documents, a selection, or the Documents in one Folder. */
-export type OrganizeTarget = { ids: readonly string[] | null } | { folderId: string };
-
-export interface OrganizeAgents {
-  eligible: AgentPairing[];
-  connected: boolean;
-}
-
 /** How many new Folders a plan made again aims at, against how many the last plan proposed. */
 export type FolderCountAim = { fewerThan: number } | { moreThan: number };
-
-/**
- * What Organize needs before a run of the User's own (#1569, ADR-0022). `model`: the kind of model
- * it runs on, the chosen one or the one the Library offers.
- */
-export type OrganizeStart =
-  /** It runs now: its model is on this computer, or its service is allowed. */
-  | { ready: true; model: TaggingClassifier["kind"] }
-  /** No model can organize. `noProvider`: no AI model is set up at all. */
-  | { ready: false; needs: "model"; noProvider: boolean }
-  /**
-   * The first time this cloud service would read the Documents for Organize: the card says what
-   * goes there. `declined`: the User said no to it before, so its Allow covers one run (`once`).
-   */
-  | {
-      ready: false;
-      needs: "consent";
-      service: ExternalService;
-      declined: boolean;
-      model: TaggingClassifier["kind"];
-    };
-
-export type OrganizeLibraryResult =
-  /** Estimated at more than $1: nothing was sent, and the User is asked first. */
-  | { status: "estimate"; estimate: RunEstimate }
-  | {
-      status: "done";
-      runId: string;
-      /** The Documents planned, and the rows written to the Review. */
-      documents: number;
-      proposed: number;
-      /** The Documents the model was asked about one by one, past the sample. */
-      placedByModel: number;
-      requests: number;
-      /**
-       * Organize's tagging failed, in the provider's words: its Folders are proposed without
-       * Tags, and its Documents stay untagged for the next run (#2339).
-       */
-      taggingFailed?: string;
-    }
-  | { status: "stopped"; runId: string };
 
 /**
  * "Organizing 12 of 40…", or "Tagging 4 of 12…" for a run that only tags, or the Documents still
@@ -11125,13 +11028,6 @@ export interface SaveJevSettingsInput {
   reviewBand?: JevReviewBand;
 }
 
-/** Settings to test, which need not be saved; those left out are the saved ones. */
-export interface TestJevConnectionInput {
-  apiKey?: string;
-  endpoint?: string | null;
-  model?: string | null;
-}
-
 // ---------------------------------------------------------------------------
 // Connectors (MCP servers)
 
@@ -11707,7 +11603,7 @@ export interface ToolApprovalRequest extends ApprovalRequestBase {
  * files what the User asked to have sorted (#2252); or a Tag merge is proposed, every merge in
  * the one call.
  */
-export type CommandAskReason = "many" | "delete" | "organize" | "merge";
+export type CommandAskReason = "many" | "delete" | "merge";
 
 /** How many things one Answer's commands may change before the next change asks the User first (#1110). */
 export const COMMAND_AT_ONCE = 20;
@@ -11921,14 +11817,6 @@ export interface FolderDeletion {
   assignments: DocumentGroupAssignment[];
   mindIds: string[];
   conversationIds: string[];
-}
-
-/** A link automatic tagging changed, before and after, so a command can take it back (#2252). */
-export interface TagLinkChange {
-  documentId: string;
-  tagId: string;
-  before: Pick<DocumentTag, "source" | "confidence" | "needsReview"> | null;
-  after: Pick<DocumentTag, "source" | "confidence" | "needsReview"> | null;
 }
 
 /** How a Document carried a Tag before a change, for `revertDocumentTags`. */
@@ -13315,7 +13203,11 @@ export interface ConnectedAgent {
   launch: AgentLaunch;
 }
 
-/** The Tools an outside agent can call (see src/core/agents/mcp.ts). */
+/**
+ * The Tools an outside agent can call (see src/core/agents/mcp.ts). `list_sorting`,
+ * `propose_sorting` and `calculate` are no longer served: their names stay so the steps and
+ * activity of earlier conversations still read.
+ */
 export const AGENT_TOOLS = [
   "search",
   "read_passages",
@@ -13559,7 +13451,6 @@ export interface AskedSelection {
  * none, for one the User types in their AI about the Documents named (#3612).
  */
 export type AgentAsk =
-  | { kind: "organize"; target: OrganizeTarget }
   | { kind: "meeting"; meetingId: string; templateId?: string | null }
   | { kind: "fix"; sentences: AskedSentence[] }
   | { kind: "question"; text: string }
@@ -14810,45 +14701,6 @@ export interface CoreApi extends VersionsApi {
     },
   ): Promise<void>;
   /**
-   * What the Tagging section shows: what Automatic tags with now and
-   * why, and the models the User can choose instead, grouped by where they
-   * run, with what each costs. Asks Ollama on this computer which decision
-   * models it has; sends nothing anywhere else.
-   */
-  getTaggingModels(): Promise<TaggingModels>;
-  /**
-   * The current model's destination, automatic tagging by default; classification
-   * reads Organize's text model, scan-images its image reader. The flows say
-   * whether the User allowed the service.
-   */
-  getTaggingRoute(flow?: TaggingFlow): Promise<TaggingRoute>;
-  /**
-   * Queues selected documents, or all. Organize proposes a Folder for each in Suggestions, where
-   * it waits for the User, and its Tags; nothing is filed (#1569). A Document the User filed is
-   * proposed a move only in a run on its `folderId`. With `forService`, a continuation of a
-   * press authorized for that service: a different destination queues and clears nothing, and a
-   * change while the run waits sends nothing there. With `once` too, the User allowed this run
-   * alone under their earlier no (see `OrganizeLibraryInput.once`): it sorts them before it
-   * returns, and throws what stopped it.
-   */
-  classifyDocuments(
-    documentIds?: string[],
-    options?: { forService?: string; folderId?: string; once?: boolean },
-  ): Promise<void>;
-  /**
-   * Stops automatic Tagging with AI where the Documents waiting to be
-   * tagged, or being tagged, are: each of their Folders, and Not in a Folder
-   * (null). Nothing more from there is sent to tag, by automatic tagging or by
-   * Organize on its own, until `setTaggingWithAi` turns it back on; a re-tag
-   * or Organize the User asks for still goes. Kept across restarts. Returns
-   * the places it stopped.
-   */
-  stopTagging(): Promise<(string | null)[]>;
-  /** Turns automatic Tagging with AI on, or stops it, in a Folder or Not in a Folder (null). */
-  setTaggingWithAi(folderId: string | null, on: boolean): Promise<void>;
-  /** The Review was opened: the Library's top line says what waits in its usual words from now on (`LibrarySnapshot.reviewMoved`). */
-  reviewMovedSeen(): Promise<void>;
-  /**
    * A manual choice, including Not in a Folder (null), wins over in-flight classification.
    * Returns the change it made, its place and tagging before and after, for `restoreAssignment`.
    */
@@ -14874,91 +14726,6 @@ export interface CoreApi extends VersionsApi {
    * "minds.changed", "library.assignments" and "conversations.changed" follow, once each.
    */
   moveToFolder(move: FolderMoveInput): Promise<FolderMove>;
-
-  /**
-   * Suggestions (CONTEXT.md): what Organize and tagging proposed that the User hasn't confirmed,
-   * each Document's row once, with the Folders proposed by name and how many wait. Nothing in it
-   * is in the Library yet (#1569).
-   */
-  getOrganizeReview(): Promise<OrganizeReview>;
-  /**
-   * One change the User makes to the Suggestions. Returns the rows it touched, before and after,
-   * for `restoreOrganizeReview`; none when nothing changed, as for a row confirmed meanwhile.
-   */
-  editOrganizeReview(edit: OrganizeReviewEdit): Promise<OrganizeReviewChange>;
-  /**
-   * Puts rows back as `before` has them, each only while it is still as `after` left it: a later
-   * run or edit wins. Returns the change it made, or null when it made none.
-   */
-  restoreOrganizeReview(
-    before: OrganizeReviewRow[],
-    after: OrganizeReviewRow[],
-  ): Promise<OrganizeReviewChange | null>;
-  /**
-   * Confirms the rows the User saw, all or none: makes the proposed Folders that a ticked row
-   * waits in (a live Folder of the same name is used instead), files each ticked Document there
-   * as the User's own choice, and adds its Tags as the User's, skipping a Tag the User took off
-   * it. Every row given closes, unticked ones too; one added since keeps waiting. Returns what
-   * it did, or null when none of them waits any more.
-   */
-  confirmOrganizeReview(itemIds: string[]): Promise<OrganizeReviewConfirmation | null>;
-  /**
-   * Takes a Confirm back: each filing and Tag still as it left them goes back, the Folders and
-   * Tags it made that hold nothing else go to Recently deleted, and its rows wait again. A kind's
-   * Tag it made goes without a trace, the kind still proposed, and a Tag of the User's it made a
-   * kind's is theirs again as it was (#2339).
-   */
-  undoOrganizeReviewConfirmation(confirmationId: string): Promise<void>;
-  /** Confirms again what its Undo put back. Null when nothing of it waits. */
-  redoOrganizeReviewConfirmation(
-    confirmationId: string,
-  ): Promise<OrganizeReviewConfirmation | null>;
-  /**
-   * Sets these rows aside. What the User unticked or took off stays declined. Returns the id
-   * `restoreDiscardedOrganizeReview` takes, or null when none of them waited.
-   */
-  discardOrganizeReview(itemIds: string[]): Promise<string | null>;
-  /** Brings back what a Discard set aside, but for a Document proposed again since. */
-  restoreDiscardedOrganizeReview(discardId: string): Promise<void>;
-
-  /**
-   * Organize, planned from the whole set at any size, with the User's Organize model through the
-   * classification flow's consent: the Library's Documents in no Folder, `documentIds`, or with
-   * `folderId` Organize This Folder, which sorts that Folder's own Documents into subfolders
-   * inside it and moves nothing out. It waits for Documents still being read ("organize.progress"
-   * says how many), then proposes Folders, subfolders and each Document's place, or why it is
-   * left out, and returns once that is in the Review. A run estimated at more than $1 sends
-   * nothing and returns its estimate, until it is asked again with `costAccepted`. A new run
-   * stops the one under way. Throws InvalidInputError when Organize has no model, or a model
-   * that can't name Folders.
-   */
-  organizeLibrary(input?: OrganizeLibraryInput): Promise<OrganizeLibraryResult>;
-  /** Stops the Organize or Re-tag under way; nothing it planned goes into the Review. */
-  stopOrganizeLibrary(): Promise<void>;
-  /**
-   * Re-tag (#2339): these Documents, or every one, tagged through the tagging flow as one run
-   * ("organize.progress" with `tags`), each given one kind from a fixed list, the User's own Tags
-   * it is about, and a new topic only where 3 or more of them share it. The Tags wait in the
-   * Review, replacing what waits there unedited for them, until the User confirms them; a
-   * Document that gets nothing waits in Left out with why. Returns once that is in the Review. A
-   * new run stops the one under way. Throws what keeps tagging from running: no tagging model,
-   * its consent not given for its service, Local mode.
-   */
-  tagDocuments(input?: { documentIds?: string[] }): Promise<OrganizeLibraryResult>;
-  /**
-   * Organize's first step on the User's press (#1569, ADR-0022): what it needs before it runs.
-   * A model the Library offers that may run without asking (one on this computer, or one whose
-   * service the User allowed) is kept as Organize's. In Local mode nothing asks: a cloud model
-   * throws TaggingNotReadyError, as its run would.
-   */
-  startOrganize(): Promise<OrganizeStart>;
-  /**
-   * The card's "Allow and organize": Organize may send to `serviceId` from now on, through the
-   * classification flow's consent, on the model the Library offers when none is chosen, which is
-   * kept. Records nothing when that isn't what Organize asks now, or under the User's earlier no,
-   * whose Allow covers one run (`OrganizeLibraryInput.once`). Returns what Organize needs now.
-   */
-  allowOrganize(serviceId: string): Promise<OrganizeStart>;
 
   /**
    * Brings back deleted Minds with their content, conversations with their messages,
@@ -16527,18 +16294,6 @@ export interface CoreApi extends VersionsApi {
    * changed, which `restore` undoes.
    */
   mergeTags(tagId: string, intoTagId: string): Promise<TagMerge>;
-  /**
-   * Recomputes the automatic Tags of these Documents, or of every Document,
-   * e.g. after Tag definitions changed. Tags the User added or removed are
-   * kept as they are. Returns once the Documents are queued; "documents.tagged"
-   * events report progress. Documents still being processed are tagged when they finish.
-   */
-  retagDocuments(documentIds?: string[]): Promise<void>;
-  /**
-   * The computer is back online: the Documents whose tagging couldn't reach
-   * the AI model are tagged again, once however often it is said.
-   */
-  backOnline(): Promise<void>;
 
   /** TypeSafe Jev, the optional tagger: whether it is set up on this device, and how. */
   getJevSettings(): Promise<JevSettings>;
@@ -16551,12 +16306,6 @@ export interface CoreApi extends VersionsApi {
   saveJevSettings(input: SaveJevSettingsInput): Promise<JevSettings>;
   /** Removes Jev's key and settings from this device: automatic tagging uses the chat model again. */
   removeJevSettings(): Promise<JevSettings>;
-  /**
-   * Asks Jev one question about a fixed text, nothing of the User's. Like a
-   * chat provider's test, a cloud service's flow (here "tagging") needs
-   * consent first.
-   */
-  testJevConnection(input?: TestJevConnectionInput): Promise<ConnectionTestResult>;
 
   /** The hosts of decision models other than Jev (#1907), and whether each can be used here. */
   listDecisionHosts(): Promise<DecisionHostStatus[]>;
@@ -17302,8 +17051,6 @@ export interface CoreApi extends VersionsApi {
    * unticked programs excluded).
    */
   listNoteAgents(mindId: string | null): Promise<AgentPairing[]>;
-  /** With no Organize model, the connected agents that can read the whole target the User chose. */
-  agentsForOrganize(target: OrganizeTarget): Promise<OrganizeAgents>;
   /**
    * Ask your AI (#3373): one line in the interface language, in the User's words, for them to send
    * in their own AI. Its app opens with the line typed where it documents a link for that;
@@ -18168,28 +17915,9 @@ const methods: Record<CoreApiMethod, true> = {
   deleteLibraryGroup: true,
   addLibraryStarterGroups: true,
   saveLibrarySettings: true,
-  getTaggingModels: true,
-  getTaggingRoute: true,
-  classifyDocuments: true,
-  stopTagging: true,
-  setTaggingWithAi: true,
-  reviewMovedSeen: true,
   assignDocumentGroup: true,
   moveToFolder: true,
   restoreAssignment: true,
-  getOrganizeReview: true,
-  editOrganizeReview: true,
-  restoreOrganizeReview: true,
-  confirmOrganizeReview: true,
-  undoOrganizeReviewConfirmation: true,
-  redoOrganizeReviewConfirmation: true,
-  discardOrganizeReview: true,
-  restoreDiscardedOrganizeReview: true,
-  organizeLibrary: true,
-  stopOrganizeLibrary: true,
-  tagDocuments: true,
-  startOrganize: true,
-  allowOrganize: true,
   restore: true,
   deleteAgain: true,
   undoCommands: true,
@@ -18207,12 +17935,9 @@ const methods: Record<CoreApiMethod, true> = {
   revertDocumentTags: true,
   listDocumentTagDecisions: true,
   mergeTags: true,
-  retagDocuments: true,
-  backOnline: true,
   getJevSettings: true,
   saveJevSettings: true,
   removeJevSettings: true,
-  testJevConnection: true,
   listDecisionHosts: true,
   setDecisionKey: true,
   removeDecisionKey: true,
@@ -18398,7 +18123,6 @@ const methods: Record<CoreApiMethod, true> = {
   undoAgentSetup: true,
   copyAgentSetup: true,
   openAgentInstallAgain: true,
-  agentsForOrganize: true,
   listAgentsToAsk: true,
   listNoteAgents: true,
   askAgent: true,
