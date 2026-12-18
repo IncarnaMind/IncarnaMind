@@ -59,13 +59,3 @@ export function comparisonRowStep(
   const rows = comparisonRowCount(editor, tableId);
   return to >= 0 && to < rows ? to : null;
 }
-
-export function comparisonRowDocuments(editor: Editor, tableId: string): string[] {
-  const documents: string[] = [];
-  tableIn(editor, tableId)?.forEach((row) => {
-    if (row.type.name === COMPARISON_ROW_NODE) {
-      documents.push(String(row.attrs.documentId ?? ""));
-    }
-  });
-  return documents;
-}

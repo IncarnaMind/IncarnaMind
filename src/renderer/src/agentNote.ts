@@ -115,24 +115,3 @@ export function useAgentAlone(): boolean {
   const modelReady = useAppStore((state) => state.chatReadiness?.ready === true);
   return (pairings?.length ?? 0) > 0 && !modelReady;
 }
-
-/** Marks that need no look: what the page shows only with every result shown, or still going. */
-const QUIET = new Set(["supported", "own-view", "checking"]);
-
-/**
- * Opens a Note and takes the User to its first mark that needs a look, in view and focused, its
- * card closed; the Note's top when none does. The marks draw once the Note has opened.
- */
-export function openAtFirstLook(mindId: string, focus: (element: HTMLElement) => void): void {
-  useAppStore.getState().openMind(mindId);
-  const until = performance.now() + 3000;
-  const look = () => {
-    const pane = document.querySelector(`[data-testid="mind-pane"][data-mind-id="${mindId}"]`);
-    const mark = [
-      ...(pane?.querySelectorAll<HTMLElement>('[data-testid="claim-mark"]') ?? []),
-    ].find((each) => !QUIET.has(each.dataset.check ?? ""));
-    if (mark) focus(mark);
-    else if (performance.now() < until) requestAnimationFrame(look);
-  };
-  requestAnimationFrame(look);
-}

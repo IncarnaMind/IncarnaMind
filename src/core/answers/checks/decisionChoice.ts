@@ -43,8 +43,6 @@ export interface DecisionChoiceOptions {
   readsByDefault?: boolean;
 }
 
-export type DecisionChoice = ReturnType<typeof createDecisionChoice>;
-
 export function createDecisionChoice(options: DecisionChoiceOptions) {
   const { hosts, consent } = options;
   const readsByDefault = options.readsByDefault ?? READS_BY_DEFAULT;

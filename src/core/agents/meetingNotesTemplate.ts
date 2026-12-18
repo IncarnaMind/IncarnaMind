@@ -1,4 +1,4 @@
-import type { Document, Meeting, Skill } from "../api";
+import type { Meeting, Skill } from "../api";
 import type { Language } from "../language";
 import { callLanguage } from "../meetings/fillPrompt";
 import { type WriteupPlan, type WriteupTemplate, writeupPlan } from "../meetings/writeupTemplates";
@@ -73,5 +73,3 @@ export function createMeetingNotesContext(host: MeetingNotesTemplateHost) {
 
   return { writeupTemplate, liveMeeting, meetingTemplate };
 }
-
-export type MeetingNotesDocumentLookup = (ids: readonly string[]) => readonly Document[];

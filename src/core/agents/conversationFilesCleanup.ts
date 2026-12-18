@@ -189,23 +189,6 @@ export async function clearPairingFilesWithRetry(
   onFailed(lastError);
 }
 
-export function revokePairingConversationFiles(
-  enabled: boolean,
-  flowId: string,
-  serviceId: string,
-  clear: (pairingId: string) => Promise<void>,
-  recordFailed: (pairingId: string) => void,
-  log?: Logger,
-): void {
-  if (!enabled || flowId !== "hosted-agents" || !serviceId.startsWith("agent:")) return;
-  const pairingId = serviceId.slice("agent:".length);
-  void clearPairingFilesWithRetry(
-    () => clear(pairingId),
-    () => recordFailed(pairingId),
-    log,
-  );
-}
-
 export function conversationFilesCleanup(
   db: Database,
   options: {

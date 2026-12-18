@@ -36,13 +36,6 @@ export function offerTip(id: TipId, key: string): boolean {
   return true;
 }
 
-/** Whether something shown once ever on this device, as a stopped call's popover after its first fill (#2527), may show now: true once, never again. */
-export function takeFirstShow(id: TipId): boolean {
-  if (countOf(id) > 0 || !useAppStore.getState().settings) return false;
-  remember(id, TIP_SHOWS);
-  return true;
-}
-
 export function releaseTip(id: TipId, key: string): void {
   const shown = useShowing.getState().showing;
   if (shown?.id === id && shown.key === key) useShowing.setState({ showing: null });

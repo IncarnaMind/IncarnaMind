@@ -148,12 +148,6 @@ interface Here {
   waiting: DeckUnwritable | null;
 }
 
-/** The version the deck is at as this window last had it: what a Put back is made from. */
-export const versionHere = (document: Document): string =>
-  useHere.getState().byDocument[document.id]?.hash ??
-  useAppStore.getState().documents.find((each) => each.id === document.id)?.contentHash ??
-  document.contentHash;
-
 const useHere = create<{ byDocument: Readonly<Record<string, Here>> }>(() => ({ byDocument: {} }));
 
 const setHere = (documentId: string, here: Here | null) =>

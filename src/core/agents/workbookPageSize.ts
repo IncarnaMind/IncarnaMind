@@ -155,18 +155,6 @@ export function splitFirstWorkbookRow(
   return next !== undefined && sameFirstWorkbookRow(placed, next);
 }
 
-/** First-draw and steady-state workbook typed-cell draw caps for a shared Check worker (#4232). */
-export function workbookDrawCaps(
-  override: number | undefined,
-  firstDraw: number,
-  nextDraw: number,
-  firstWorker: boolean | undefined,
-): { first: number; next: number } {
-  const next = Math.max(1, Math.floor(override ?? WORKBOOK_CELL_PAGE_CAP));
-  const first = next > nextDraw && firstWorker === false ? next : Math.min(firstDraw, next);
-  return { first, next };
-}
-
 /**
  * Fits a shared Check draw beside optional workbook sheets and trims any trailing partial workbook
  * row back to a clean row boundary (#4232).

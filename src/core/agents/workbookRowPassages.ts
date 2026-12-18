@@ -36,35 +36,6 @@ export interface WorkbookSentencePassages extends SentencePassages {
   readonly required?: ReadonlySet<AgentPassage>;
 }
 
-/**
- * Search query for one workbook row: its frame heading/context/table, its row label, and its
- * cells' figures/texts, each distinct piece once.
- */
-export function searchTextForWorkbookRow(
-  sentences: readonly AgentCheckSentence[],
-  frameById: ReadonlyMap<number, AgentCheckFrame>,
-): string {
-  const parts: string[] = [];
-  const seen = new Set<string>();
-  const add = (value: string | undefined): void => {
-    const trimmed = value?.trim();
-    if (!trimmed || seen.has(trimmed)) return;
-    seen.add(trimmed);
-    parts.push(trimmed);
-  };
-  for (const sentence of sentences) {
-    const frame = sentence.frame !== undefined ? frameById.get(sentence.frame) : undefined;
-    const above = frame?.above;
-    const lead = above ? (above.length > 200 ? above.slice(-200) : above) : undefined;
-    add(frame?.heading);
-    add(lead);
-    add(frame?.table);
-  }
-  for (const sentence of sentences) add(sentence.row);
-  for (const sentence of sentences) add(sentence.text);
-  return parts.join(" ");
-}
-
 export interface WorkbookPassageCandidate extends DiversePassageCandidate {
   readonly passageId: string;
 }

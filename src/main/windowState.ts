@@ -175,17 +175,6 @@ function placeFromSaved(
   };
 }
 
-/** Where the single main window opens (kept for single-window callers). */
-export function windowPlace(
-  dataDir: string,
-  fallback: { width: number; height: number },
-  minimum: { width: number; height: number },
-): WindowPlace {
-  const [first] = readEntries(dataDir) ?? [];
-  if (!first) return { ...fallback, maximized: false };
-  return placeFromSaved(first, fallback, minimum);
-}
-
 /**
  * Every window to open at startup (or the single last window on macOS reopen): v2 list, v1
  * upgraded as "main", or a single fresh "main" on missing/damaged/unreadable future files (#3937).

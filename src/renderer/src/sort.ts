@@ -10,9 +10,6 @@ export interface Sort {
   foldersFirst: boolean;
 }
 
-/** What the menu shows chosen where nothing was: Documents newest added first. */
-export const DEFAULT_SORT: Sort = { key: "added", direction: "desc", foldersFirst: true };
-
 /** What an object is sorted by. */
 export interface SortFields {
   name: string;

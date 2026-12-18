@@ -1025,16 +1025,6 @@ export function outsideAgentOf(
   return made?.source === "outside-agent" ? made.agent : null;
 }
 
-/** Why the assistant made a change, in the model's few words (#202); null when it didn't say. */
-export function changeReason(
-  editor: Editor,
-  proposal: Pick<PendingProposal, "request">,
-): string | null {
-  const doc = editorDoc(editor);
-  const made = doc ? proposalRequestOf(doc, proposal.request) : null;
-  return made?.source === "edit-with-ai" ? (made.reason ?? null) : null;
-}
-
 /**
  * Accepts or rejects Proposals in the editor's copy of the Mind, as one step
  * of its Undo (⌘Z takes it back), the same way the core does anywhere

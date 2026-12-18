@@ -20,14 +20,6 @@ useComposer.subscribe((state) => {
   if (state.focusWanted && legacyAssistantPanelAllowed()) useRevealed.setState({ revealed: true });
 });
 
-/** Shows the assistant, with its composer and any setup card: revealed if it is still quiet, and unfolded. */
-export function revealAssistant(): void {
-  if (!legacyAssistantPanelAllowed()) return;
-  useRevealed.setState({ revealed: true });
-  const { layout, placeAssistant } = useAppStore.getState();
-  if (layout?.assistant.folded) void placeAssistant({ folded: false });
-}
-
 const isQuiet = (firstOpen: boolean, revealed: boolean, asked: boolean, askedOwn: boolean) =>
   firstOpen && !revealed && !asked && !askedOwn;
 
