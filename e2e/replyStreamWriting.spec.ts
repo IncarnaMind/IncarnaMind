@@ -357,8 +357,9 @@ test("streams reply writing into the Note, persists across reopen, undoes in one
     await expect(frontMind(window)).not.toContainText("Partial heading");
     await expect(frontMind(window).locator("h2")).toHaveCount(0);
 
-    // (e): Refused landing (User edits above the insertion place mid-stream) keeps the Note as the
-    // User left it and places the notice line + the whole written text once in the conversation reply.
+    // (e): Refused landing (the User empties the paragraph the writing goes after, the Note's first,
+    // mid-stream) keeps the Note as the User left it and places the notice line + the whole written
+    // text once in the conversation reply. Typing in that paragraph no longer refuses it.
     const noteD = await writeNote(
       window,
       "Refused landing note",
@@ -380,18 +381,19 @@ test("streams reply writing into the Note, persists across reopen, undoes in one
     await expect(fallbackDraft).toBeVisible({ timeout: 20_000 });
     await expect(fallbackDraft).toContainText("Saved fallback");
 
-    // User types above the insertion place while the reply is streaming.
-    await pointAndClick(window, frontMind(window).locator("p", { hasText: "Original top line." }));
-    await window.keyboard.type(" Edited by user.");
-    await expect(frontMind(window)).toContainText("Edited by user.");
+    // The User empties the paragraph the writing goes after while the reply is streaming.
+    const topLine = frontMind(window).locator("p", { hasText: "Original top line." });
+    await pointAndClick(window, topLine);
+    await window.keyboard.press("ControlOrMeta+A");
+    await window.keyboard.press("Backspace");
+    await expect(topLine).toHaveCount(0);
 
     await stepTo(1);
     await expect(
       window.locator('[data-testid="tab-group"][data-focused] [data-testid="note-ask-stop"]'),
     ).toHaveCount(0, { timeout: 20_000 });
     await expect(frontMind(window).getByTestId("streamed-draft")).toHaveCount(0);
-    await expect(frontMind(window)).toContainText("Original top line.");
-    await expect(frontMind(window)).toContainText("Edited by user.");
+    await expect(topLine).toHaveCount(0);
     await expect(frontMind(window)).not.toContainText("Saved fallback");
     await expect(frontMind(window)).not.toContainText("Every word of this writing survives");
 

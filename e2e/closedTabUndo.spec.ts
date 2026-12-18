@@ -178,7 +178,7 @@ test("a change that lands with the tab closed leaves it closed, and the card off
   }
 });
 
-test("typing in what the change wrote, after opening the Note, says it was edited since", async () => {
+test("typing in what the change wrote, after opening the Note, says it can't be undone there", async () => {
   test.setTimeout(180_000);
   const { app, window } = await launch();
   try {
@@ -198,7 +198,7 @@ test("typing in what the change wrote, after opening the Note, says it was edite
     );
     await window.keyboard.press("End");
     await window.keyboard.type(" Really.");
-    await expect(card(window).getByTestId("applied-card-edited-since")).toBeVisible();
+    await expect(card(window).getByTestId("applied-card-no-undo")).toBeVisible();
     await expect(card(window).getByTestId("applied-card-undo")).toHaveCount(0);
   } finally {
     await app.close();
@@ -285,7 +285,7 @@ for (const [where, [first, second]] of Object.entries(pairs))
       await expect(editorOf(window)).toContainText(second[1]);
       const cards = card(window);
       console.log(
-        `two changes on ${where}: ${await cards.count()} card(s), undo ${await window.getByTestId("applied-card-undo").count()}, edited since ${await window.getByTestId("applied-card-edited-since").count()}`,
+        `two changes on ${where}: ${await cards.count()} card(s), undo ${await window.getByTestId("applied-card-undo").count()}, no undo ${await window.getByTestId("applied-card-no-undo").count()}`,
       );
       await window.screenshot({ path: test.info().outputPath("two-changes.png") });
       await expect.soft(window.getByTestId("applied-card-undo").first()).toBeVisible();
