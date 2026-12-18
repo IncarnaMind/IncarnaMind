@@ -4,7 +4,6 @@ export const messages = {
   "library.ask.documents": "就这 {count} 个文档提问",
   "library.ask.folder": "就此文件夹提问",
   "library.cancel": "取消",
-  "library.classify": "整理",
   "library.count": "{count} 个文档",
   "library.count.one": "1 个文档",
   "library.countsOwnFiles": "在此文件夹中，将 IncarnaMind 导出的文件计为依据",
@@ -88,7 +87,6 @@ export const messages = {
   "library.problem.noText.one": "1 个文档没有文字",
   "library.problem.unavailable": "{count} 个文档无法访问",
   "library.problem.unavailable.one": "1 个文档无法访问",
-  "library.review": "查看",
   "library.review.separator": "，",
   "library.save": "保存文件夹",
   "library.status.available": "可用",
@@ -97,16 +95,10 @@ export const messages = {
   "library.status.noText": "无文字",
   "library.status.notIndexed": "尚未读取",
   "library.status.unavailable": "无法访问",
-  "library.toSort.allow": "允许 {service}",
-  "library.toSort.dontAllow": "不允许",
-  "library.toSort.one": "1 个待整理",
-  "library.toSort.other": "{count} 个待整理",
   "library.toSort.sends.one":
     "1 个文档等待整理：尚未允许 {service} 读取。允许后，会把这个文档的名称、类型和页数、开头部分的文字及幻灯片标题或工作表名称，连同你的文件夹名称和描述、相符标签的名称和描述以及你的界面语言，发送给 {service}，包括这个文档和以后添加的文档。",
   "library.toSort.sends.other":
     "{count} 个文档等待整理：尚未允许 {service} 读取。允许后，会把每个文档的名称、类型和页数、开头部分的文字及幻灯片标题或工作表名称，连同你的文件夹名称和描述、相符标签的名称和描述以及你的界面语言，发送给 {service}，包括这些文档和以后添加的文档。",
-  "library.toTag.one": "1 个待打标签",
-  "library.toTag.other": "{count} 个待打标签",
   "library.toTag.sends.one":
     "1 个文档等待打标签：尚未允许 {service} 读取。允许后，会把这个文档的名称、类型和页数及开头部分的文字，连同相符标签的名称和描述以及你的界面语言，发送给 {service}，包括这个文档和以后添加的文档。",
   "library.toTag.sends.other":

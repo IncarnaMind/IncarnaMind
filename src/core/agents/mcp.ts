@@ -63,8 +63,6 @@ import { assertToolDeclared } from "./toolDisclosure";
 /** How the server names itself to agents. */
 export const SERVER_NAME = "incarnamind";
 
-const SORTING_TOOLS: ReadonlySet<string> = new Set(["list_sorting", "propose_sorting"]);
-
 const CHECK_INSTRUCTIONS =
   "When the User asks for a check of a Note, or whether one you wrote is right, however they ask, check it: start with `check_mind_yourself`, not `check_mind` or your own search, and hand your results back with `report_check`. Its marks in the Note are the answer the User sees; a verdict only in your reply leaves the Note unchecked. Then tell them what needs a look.";
 const HANDOFF_INSTRUCTIONS =
@@ -399,7 +397,6 @@ export function createAgentServer(
   ) => {
     const declared = assertToolDeclared(name);
     if (allowed !== null && !allowed.has(declared)) return undefined;
-    if (access.organizes === false && SORTING_TOOLS.has(declared)) return undefined;
     const inputSchema = withoutDollarSchema(config.inputSchema);
     const handle = server.registerTool(declared, { ...config, inputSchema }, cb);
     if (registeredCalls) {
@@ -691,62 +688,6 @@ export function createAgentServer(
       annotations: { ...READ_ONLY, idempotentHint: false },
     },
     (input) => answer("show_citation", () => access.showCitation(input)),
-  );
-
-  const choice = z.object({ id: z.string(), name: z.string() });
-  registerTool(
-    "list_sorting",
-    {
-      title: "List Documents to organize",
-      description:
-        "Only when asked to organize or tag Documents: read waiting Documents and allowed Folders and Tags. Read every page (next as after) before suggesting.",
-      inputSchema: z.object({ after: z.string().optional() }),
-      outputSchema: z.object({
-        documents: z.array(
-          choice.extend({
-            kind: z.string(),
-            version: z.string(),
-            folderId: z.string().nullable(),
-            text: z.string(),
-            notRead: activeNotRead,
-          }),
-        ),
-        total: z.number(),
-        folders: z.array(choice),
-        tags: z.array(choice),
-        next: z.string().nullable(),
-        tagsOnly: z.literal(true).optional(),
-        note: z.string().optional(),
-        left,
-      }),
-      annotations: READ_ONLY,
-    },
-    ({ after }) => answer("list_sorting", () => access.listSorting(after)),
-  );
-  registerTool(
-    "propose_sorting",
-    {
-      title: "Suggest Folders and Tags",
-      description:
-        "For Documents from list_sorting, suggest a Folder and Tags by id, or new ones by name where none fits; neither if nothing does. The User confirms in Suggestions.",
-      inputSchema: z.object({
-        proposals: z
-          .array(
-            z.object({
-              documentId: z.string(),
-              version: z.string(),
-              folderId: z.string().optional(),
-              newFolder: z.string().optional(),
-              tagIds: z.array(z.string()).max(20).optional(),
-              newTags: z.array(z.string()).max(20).optional(),
-            }),
-          )
-          .min(1),
-      }),
-      outputSchema: z.object({ waiting: z.number(), left: z.string().optional() }),
-      annotations: { ...READ_ONLY, readOnlyHint: false },
-    },
-    ({ proposals }) => answer("propose_sorting", () => access.proposeSorting(proposals)),
   );
 
   registerTool(

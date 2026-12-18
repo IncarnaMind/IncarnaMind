@@ -77,7 +77,6 @@ const SENTENCES_LEFT: Record<string, number> = {
   "suggestions/index.ts": 6,
   "tags/index.ts": 14,
   "tags/jev.ts": 5,
-  "tags/tagger.ts": 1,
   "tools/web/tools.ts": 1,
   "usageData.ts": 3,
   "wordImports.ts": 3,
@@ -175,33 +174,6 @@ describe("the errors a User meets in each area", () => {
     });
     await expect(core.updateAgent("no-such-agent", {})).rejects.toMatchObject({
       wording: { key: "error.agent.notConnected" },
-    });
-  });
-
-  test("Organize says a classifier that can't be used, and Organize with nothing to organize by", async () => {
-    const core = startCore(await createTempDataFolder());
-    const save = (classifier: Parameters<typeof core.saveLibrarySettings>[0]["classifier"]) =>
-      core.saveLibrarySettings({ classifier, automatic: false });
-
-    await expect(core.classifyDocuments()).rejects.toMatchObject({
-      wording: { key: "error.library.noClassifier" },
-    });
-    await expect(
-      save({ kind: "chat", choice: { providerId: "no-such-provider", modelId: "m" } }),
-    ).rejects.toMatchObject({ wording: { key: "error.library.classifierModel" } });
-    await expect(save({ kind: "auto", baseUrl: "https://example.com" })).rejects.toMatchObject({
-      wording: { key: "error.library.autoNotLocal" },
-    });
-    await expect(
-      save({ kind: "ollama", baseUrl: "http://127.0.0.1:11434", modelId: " " }),
-    ).rejects.toMatchObject({ wording: { key: "error.library.localModelMissing" } });
-    await expect(
-      save({ kind: "ollama", baseUrl: "https://example.com", modelId: "tev1:4b" }),
-    ).rejects.toMatchObject({ wording: { key: "error.library.ollamaNotLocal" } });
-
-    await save({ kind: "jev" });
-    await expect(core.classifyDocuments()).rejects.toMatchObject({
-      wording: { key: "error.library.noFolders" },
     });
   });
 

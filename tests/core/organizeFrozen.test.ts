@@ -1,8 +1,7 @@
 /**
  * While Organize is frozen (#4649), a connected AI asked to organize Documents is offered neither
  * sorting Tool and the Skill names neither, so it never tells the User to confirm Suggestions on a
- * screen the app no longer has; with the switch on, as the kept engine's tests turn it on, both are
- * offered again.
+ * screen the app no longer has.
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -13,11 +12,8 @@ import { replyingModel } from "../helpers/models";
 
 const SORTING = ["list_sorting", "propose_sorting"];
 
-async function listedTools(backgroundTagging: boolean) {
-  const { core } = await startAgentsCore(
-    replyingModel(),
-    backgroundTagging ? { backgroundTagging } : {},
-  );
+async function listedTools() {
+  const { core } = await startAgentsCore(replyingModel());
   await core.setAgentsEnabled(true);
   const { launch } = await core.connectAgent({
     name: "Claude Code",
@@ -36,17 +32,10 @@ describe("organizing while Organize is frozen (#4649)", () => {
 
   // protects=a connected AI asked to organize Documents is offered no sorting Tool while Organize is frozen, and the Library says it is frozen so the window shows no way into Suggestions; fails_when=list_sorting or propose_sorting is listed, or the Library doesn't say so
   it("offers no sorting Tool while frozen, and the Library says Organize is frozen", async () => {
-    const { names, library } = await listedTools(false);
+    const { names, library } = await listedTools();
     expect(names).toContain("search");
     for (const tool of SORTING) expect(names).not.toContain(tool);
     expect(library.organizeFrozen).toBe(true);
-  });
-
-  // protects=the kept engine's tests still reach both sorting Tools with the switch on; fails_when=the switch on still hides them, or the Library still says frozen
-  it("offers both sorting Tools with the switch on", async () => {
-    const { names, library } = await listedTools(true);
-    for (const tool of SORTING) expect(names).toContain(tool);
-    expect(library.organizeFrozen).toBeUndefined();
   });
 
   // protects=the Skill an agent installs neither names the sorting Tools nor tells it to send the User to Suggestions; fails_when=its text, or the copy shipped in skills/, names list_sorting, propose_sorting, Organize Documents or Suggestions

@@ -100,7 +100,7 @@ export type TaggingDestination =
   | { kind: "service"; service: ExternalService }
   | { kind: "unknown" };
 
-/** What the Tagging section shows (see `CoreApi.getTaggingModels`). */
+/** The models tagging can use, and what Automatic picks. */
 export interface TaggingModels {
   /** What Automatic tags with now, and why; null when there is nothing it can use, so tagging waits. */
   automatic: (TaggingModelOption & { reason: AutomaticTaggingReason }) | null;

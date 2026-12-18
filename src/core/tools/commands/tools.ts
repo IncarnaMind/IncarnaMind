@@ -11,7 +11,6 @@
  */
 import { COMMAND_TARGETS, type CommandTarget, type OfferedCommand } from "../../../shared/commands";
 import {
-  type CloudReadPermit,
   COMMAND_AT_ONCE,
   type CommandAsk,
   type CommandDone,
@@ -185,7 +184,6 @@ export function commandTools(options: CommandToolsOptions): {
   const readTitles = new Set(options.titledPages);
   /** What the model read of the window's commands that ran, and of refusals: marked `done`, one ends the turn. */
   const oneLine = new Set<string>();
-  const endsAlone = new Set<string>();
   /** The window's commands still going on when their calls returned, by call. */
   const goingOn = new Map<string, CommandDone>();
   /** An end that came before its call had returned, by call. */
@@ -299,7 +297,7 @@ export function commandTools(options: CommandToolsOptions): {
     description: [
       `Runs one of the app's commands for the User, as ⌘K would, on what ${COMMAND_TOOLS.list} found, by id. For Documents: ${coreCommandsOn("document").map(coreLine).join("; ")}. For Notes: ${coreCommandsOn("mind").map(coreLine).join("; ")}. For Folders: ${coreCommandsOn("folder").map(coreLine).join("; ")}. For Tags: ${coreCommandsOn("tag").map(coreLine).join("; ")}. For what is in Recently deleted: ${coreCommandsOn("deleted").map(coreLine).join("; ")}. For the Library: ${coreCommandsOn("library").map(coreLine).join("; ")}. Settings: ${coreLine("settings.change")}.`,
       `${COMMAND_TOOLS.list} gives the others for what it found, and with kind "window" those for the window in front; run them by id the same way.`,
-      `A change inside IncarnaMind runs at once and the User can undo it, except Organize and a Tag merge, which ask once. A delete, a file saved outside the Output location, files added from a folder, a recording, what can't be undone and more than ${COMMAND_AT_ONCE} changes wait for the User to allow them.`,
+      `A change inside IncarnaMind runs at once and the User can undo it, except a Tag merge, which asks once. A delete, a file saved outside the Output location, files added from a folder, a recording, what can't be undone and more than ${COMMAND_AT_ONCE} changes wait for the User to allow them.`,
       YOURS_RULE,
       "Set done on the call that does the last thing the request asks for; leave it out while more is to do. After a window's command or a refusal with done, no reply is needed: what it shows is the reply. Otherwise say only what each call returned.",
     ].join(" "),
@@ -315,11 +313,6 @@ export function commandTools(options: CommandToolsOptions): {
         folder: { type: "string" },
         tag: { type: "string" },
         about: { type: "string" },
-        alsoAsked: {
-          type: "string",
-          description:
-            'documents.organize and documents.tagWithAi only: what else the request asks for besides organizing or tagging, in the User\'s words, short ("and who signed it?", "再说说哪份最新"); empty when nothing else.',
-        },
         format: { type: "string", enum: [...COMMAND_EXPORT_FORMATS] },
         marks: {
           type: "string",
@@ -367,34 +360,20 @@ export function commandTools(options: CommandToolsOptions): {
     untrustedResult: false,
     // Only a window's command or a refusal the model marked as the request's last ends the turn,
     // so a request that asked for more goes on to it. After a refusal the model, told IncarnaMind
-    // says it, still said it again, and that the place was opened for the User (#2252). Organize's
-    // proposals end it when the call names nothing else the User asked for: the app writes them,
-    // since models that did wrote "filed" (#1569), and a done mark dropped the rest of a request.
-    endsTurn: (result, input) =>
-      endsAlone.has(result) || (input.done === true && oneLine.has(result)),
+    // says it, still said it again, and that the place was opened for the User (#2252).
+    endsTurn: (result, input) => input.done === true && oneLine.has(result),
     async call(_input, { toolCallId, signal }) {
       const command = checked.get(toolCallId);
       checked.delete(toolCallId);
       if (!command) throw new Error("The command wasn't checked before it ran.");
       const ask = options.ask;
       let ran: Awaited<ReturnType<CheckedCommand["run"]>>;
-      // The card named the cloud service and what goes to it: the User's Allow is that consent.
-      // This run sends under a permit for that service, and the Allow is stored after it, as the
-      // Library's "Allow and organize" stores it after keeping the model: a consent stored first
-      // would read as a turn-on of the switch for tagging by itself (#2308). A standing no is
-      // theirs to change in Settings: this Allow carries the permit for this run only, and nothing
-      // is stored.
-      const permit: CloudReadPermit | undefined = command.cloud && {
-        flow: "classification",
-        serviceId: command.cloud.id,
-      };
       try {
         const reask = options.reask;
         ran = await inTurn(() =>
           command.run(
             ask ? (question) => ask(toolCallId, question(options.language), signal) : null,
             signal,
-            permit,
             reask ? (changed) => reask(toolCallId, changed) : undefined,
           ),
         );
@@ -403,8 +382,6 @@ export function commandTools(options: CommandToolsOptions): {
         options.failed(toolCallId, problemOf(command.command, error));
         throw error;
       } finally {
-        if (command.cloud && !command.cloudDeclined)
-          await options.host.allowCloudRead(command.cloud);
         counted.delete(toolCallId);
         settle(toolCallId);
       }
@@ -413,7 +390,6 @@ export function commandTools(options: CommandToolsOptions): {
       const done = { ...ran.done, command: command.command, run: options.runId };
       options.ran(toolCallId, done);
       if (ran.done.window || ran.done.yours) oneLine.add(ran.said);
-      if (ran.ends) endsAlone.add(ran.said);
       if (ran.done.window?.running) {
         goingOn.set(toolCallId, done);
         const early = endedEarly.get(toolCallId);

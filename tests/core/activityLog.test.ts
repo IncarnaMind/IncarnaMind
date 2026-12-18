@@ -88,7 +88,6 @@ describe("the log the core writes", { timeout: 30_000 }, () => {
     await core.saveChatProvider({ kind: "openai", apiKey: API_KEY, modelId: "gpt-5" });
     await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
 
-    // A Document, which automatic tagging sends to the refusing model.
     const [document] = await addAndProcess(core, [
       await writeSourceFile(
         sources,
@@ -111,7 +110,6 @@ describe("the log the core writes", { timeout: 30_000 }, () => {
     await vi.waitFor(() => {
       const events = entries.map((entry) => entry.event);
       expect(events).toContain("answer.failed");
-      expect(events).toContain("tagging.failed");
     });
     // The provider's status and its words, without what they quote or the key.
     expect(entries).toContainEqual({
@@ -123,11 +121,6 @@ describe("the log the core writes", { timeout: 30_000 }, () => {
         status: 400,
         message: "Bad request [redacted] about [redacted] with key [redacted]",
       },
-    });
-    expect(entries).toContainEqual({
-      level: "warn",
-      event: "tagging.failed",
-      fields: { documentId: document.id, errorKind: "refused" },
     });
     const logged = JSON.stringify(entries);
     for (const secret of [...CONTENT, DOCUMENT_TEXT, MIND_TITLE, NOTE, QUESTION]) {

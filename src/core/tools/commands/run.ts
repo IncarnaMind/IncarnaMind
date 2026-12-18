@@ -12,7 +12,6 @@ import { displayName } from "../../../shared/documentNames";
 import { mindName } from "../../../shared/naming";
 import { tagLinks } from "../../../shared/tagLinks";
 import type {
-  CloudReadPermit,
   CommandAsk,
   CommandDone,
   CommandItem,
@@ -20,17 +19,11 @@ import type {
   Document,
   Effect,
   ExportMarking,
-  ExternalService,
   FolderMove,
   LibraryGroup,
   MarkAiTextChoice,
   Mind,
-  OrganizeLibraryResult,
-  OrganizeReviewChange,
-  OrganizeReviewFolder,
   SavedFile,
-  TaggingClassifier,
-  TaggingRoute,
   UserAnswer,
   UserQuestion,
   WindowCommandEnd,
@@ -52,8 +45,6 @@ export type CommandsCore = Pick<
   | "listDocuments"
   | "listMinds"
   | "getLibrary"
-  | "getOrganizeReview"
-  | "restoreOrganizeReview"
   | "listTags"
   | "renameDocument"
   | "renameMind"
@@ -77,9 +68,7 @@ export type CommandsCore = Pick<
   | "previewMindExport"
   | "updateLibraryGroup"
   | "updateTag"
-  | "classifyDocuments"
   | "mergeTags"
-  | "getTaggingRoute"
   | "listDataFlows"
   | "getMindCitationStyle"
   | "setMindCitationStyle"
@@ -114,71 +103,6 @@ export type MarkingSettled = ExportMarking;
 
 export interface CommandsHost {
   core: CommandsCore;
-  /**
-   * Organizes these Documents now and waits for the model, inside the turn that asked (#2252):
-   * the Library's Organize, which the background queue can't run while an Answer is written.
-   * What it chooses waits in Suggestions under `runId` (#1569).
-   */
-  organizeAtOnce(
-    ids: readonly string[],
-    signal: AbortSignal,
-    wall: string | null,
-    permit: CloudReadPermit | undefined,
-    runId: string,
-  ): Promise<{ failed: unknown | null; untouched: number }>;
-  /**
-   * Plans these Documents as the Library's Organize does, at any size, with the run's permit, and
-   * proposes into Suggestions under `runId`, into Folders outside every wall (#1569). Null when
-   * Organize's model can't name Folders and there are Folders to sort into one by one instead.
-   */
-  organizeByPlan(
-    ids: readonly string[],
-    signal: AbortSignal,
-    permit: CloudReadPermit | undefined,
-    runId: string,
-  ): Promise<OrganizeLibraryResult | null>;
-  /** Tagging is on for this Document: the Tagging switch, and not stopped where it is (#2308). */
-  taggingOn(id: string): boolean;
-  /**
-   * Tags these Documents as the Library's Re-tag does, through the tagging flow, and proposes
-   * their Tags into Suggestions under `runId` (#2339). Throws what keeps tagging from running.
-   */
-  tagByRun(
-    ids: readonly string[],
-    signal: AbortSignal,
-    runId: string,
-  ): Promise<OrganizeLibraryResult>;
-  /** Proposes a Folder by name, made only when the User confirms it; null when one has that name. */
-  proposeFolder(name: string, about: string): OrganizeReviewFolder | null;
-  /**
-   * Takes a run's proposals out of Suggestions, but those the User edited, and these proposed
-   * Folders once nothing waits in them; `restoreOrganizeReview` with the change puts them back.
-   * A null run takes out only the Folders.
-   */
-  withdrawOrganizeRun(runId: string | null, folderIds: readonly string[]): OrganizeReviewChange;
-  /**
-   * The User allowed a cloud model to read the Documents for this Organize (#2252, ADR-0022):
-   * stores the consent and tells the window, so the Privacy page shows it.
-   */
-  allowCloudRead(service: ExternalService): Promise<void>;
-  /**
-   * With no model chosen for Organize, the one the Library offers (Automatic's pick) and where
-   * it sends; null when one is chosen or Automatic has none (#2252).
-   */
-  offeredOrganizeModel(): Promise<{ classifier: TaggingClassifier; route: TaggingRoute } | null>;
-  /** Local mode is on: nothing goes to a cloud service, so nothing asks to send there (ADR-0022). */
-  localOnly(): boolean;
-  /**
-   * Saves that pick as Organize's model. It records no consent and lifts no decline: the card's
-   * Allow is the consent, and the Library's "Allow and organize" does both.
-   */
-  keepOrganizeModel(classifier: TaggingClassifier): Promise<void>;
-  /**
-   * Organize uses that pick until the returned function is called, and nothing is stored: a
-   * standing no keeps no model, and a quit mid-run leaves none behind. A model the User chooses
-   * meanwhile is used instead.
-   */
-  lendOrganizeModel(classifier: TaggingClassifier): () => void;
   /**
    * Refuses a command that would cross the Folder wall the Answer was asked behind (#1934): each
    * id it names, as one of the kinds it `touches`, must be on the turn's side of the wall.
@@ -230,7 +154,7 @@ export interface CommandInput {
   /** A Word export's choice about marking the text IncarnaMind wrote, when the User's request names it. */
   marks: MarkAiTextChoice | null;
   kinds: string[];
-  /** What belongs in a Folder, in the User's words: what Organize reads of it (#1421). */
+  /** What belongs in a Folder, in the User's words (#1421). */
   about: string | null;
   /** The page of the Document a source is on, when the User names one (#1554). */
   page: number | null;
@@ -241,8 +165,6 @@ export interface CommandInput {
   value: string | null;
   /** A Tag merge's groups, instead of ids and tag, when more than one Tag stays (#2252). */
   merges: { ids: string[]; tag: string | null }[];
-  /** Organize: what else the User's request asks for, in their words; null when nothing (#1569). */
-  alsoAsked: string | null;
 }
 
 /** What a command changed, how to take it back, and what the model is told. */
@@ -250,8 +172,6 @@ export interface Ran {
   done: Omit<CommandDone, "command" | "run">;
   step: CommandStep | null;
   said: string;
-  /** What it did is the whole reply, which the app writes: the turn ends, whatever the done mark. */
-  ends?: true;
 }
 
 /**
@@ -278,19 +198,10 @@ export interface CheckedCommand {
   /** Never the assistant's (#1421): it runs nothing, and the User is told where they change it. */
   yours: Yours | null;
   /** It asks the User before it runs, on the card for this change (#2252); null: no such ask. */
-  confirm: "organize" | "merge" | null;
+  confirm: "merge" | null;
   /** A Tag merge's pairs, by name, which its card lists when one call merges into more than one. */
   merges?: readonly { from: string; into: string }[];
-  /** The cloud service that would read these Documents for the first time, before the User allows it (#2252). */
-  cloud?: ExternalService;
-  /** The User said no to sending Documents for sorting before: this Allow is for this request only (#2252). */
-  cloudDeclined?: boolean;
-  run(
-    asking: CommandAsking,
-    signal: AbortSignal,
-    permit?: CloudReadPermit,
-    reask?: CommandReask,
-  ): Promise<Ran>;
+  run(asking: CommandAsking, signal: AbortSignal, reask?: CommandReask): Promise<Ran>;
 }
 
 export const IN_APP: Effect[] = [{ action: "write", scope: { kind: "library" } }];
@@ -300,16 +211,6 @@ const sameFiles = (a: readonly string[], b: readonly string[]): boolean =>
 
 export const text = (value: unknown): string | null =>
   typeof value === "string" && value.trim() !== "" ? value.trim() : null;
-
-/** The most of what else the User asked for an Organize call names (#1569). */
-const ALSO_ASKED_MOST = 200;
-
-/** What else the User asked for, as the call named it: one line of plain words, at most `ALSO_ASKED_MOST` characters. */
-const askedAlso = (value: unknown): string | null => {
-  const said = text(value)?.replace(/\s+/g, " ");
-  if (!said) return null;
-  return said.length > ALSO_ASKED_MOST ? `${said.slice(0, ALSO_ASKED_MOST - 1).trimEnd()}…` : said;
-};
 
 const texts = (value: unknown): string[] =>
   Array.isArray(value) ? value.flatMap((each) => text(each) ?? []) : [];
@@ -340,7 +241,6 @@ export function parseCommandInput(input: Record<string, unknown>): CommandInput 
           isRecord(each) ? [{ ids: texts(each.ids), tag: text(each.tag) }] : [],
         )
       : [],
-    alsoAsked: askedAlso(input.alsoAsked),
   };
 }
 
@@ -494,8 +394,8 @@ export const inApp = (
   command: CommandId,
   items: CommandItem[],
   into: string | null,
-  run: (asking: CommandAsking, signal: AbortSignal, permit?: CloudReadPermit) => Promise<Ran>,
-  confirm: "organize" | "merge" | null = null,
+  run: (asking: CommandAsking, signal: AbortSignal) => Promise<Ran>,
+  confirm: "merge" | null = null,
 ): CheckedCommand => ({
   command,
   effects: IN_APP,
@@ -847,7 +747,7 @@ export const LIBRARY_CHECKERS = {
       into: null,
       outside,
       ...OUTSIDE_IT,
-      run: async (_asking, _signal, _permit, reask?: CommandReask): Promise<Ran> => {
+      run: async (_asking, _signal, reask?: CommandReask): Promise<Ran> => {
         const askTheChange = async (now: { fileName: string; pictures: readonly string[] }) => {
           const allowed = reask
             ? await reask({

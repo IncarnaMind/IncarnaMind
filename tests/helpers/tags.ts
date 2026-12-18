@@ -219,14 +219,6 @@ export async function tagNamed(core: Core, name: string): Promise<Tag> {
   return tag;
 }
 
-/** The names of the Tags waiting in the Review for a Document, as the Review shows them (#2339). */
-export async function proposedTagNamesOf(core: Core, documentId: string): Promise<string[]> {
-  const review = await core.getOrganizeReview();
-  return (
-    review.items.find((item) => item.documentId === documentId)?.tags.map((tag) => tag.name) ?? []
-  );
-}
-
 /** The names of a Document's Tags, as the core lists them now. */
 export async function tagNamesOf(core: Core, documentId: string): Promise<string[]> {
   const [tags, documents] = await Promise.all([core.listTags(), core.listDocuments()]);

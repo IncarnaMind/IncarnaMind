@@ -9,7 +9,5 @@ export const messages = {
   "error.tagging.jevNotSetUp": "尚未设置 Jev。",
   "error.tagging.needsMemory": "Clef-Flash 处理这个 PDF 需要更多内存。关闭其他模型后重试。",
   "error.tagging.needsPageImages": "这个扫描件需要 Clef-Flash。在 Ollama 中安装后重试。",
-  "error.tagging.noModel": "先选择分类模型。",
-  "error.tagging.place": "选择要用 AI 打标签的位置：一个文件夹，或“不在文件夹中”。",
   "error.tagging.startOllama": "启动 Ollama 后，才能使用本地自动分类。",
 } satisfies Record<keyof typeof english, string>;

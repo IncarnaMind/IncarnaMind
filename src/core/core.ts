@@ -136,7 +136,6 @@ import { isEmptyNoteForFirstWrite } from "./agents/proposals";
 import { createAgentScopeCache } from "./agents/scopeCache";
 import { createAgentSetup } from "./agents/setup";
 import { createSkillFiles, NO_SKILL_FILES } from "./agents/skillFiles";
-import { createAgentSorting } from "./agents/sorting";
 import { withTabFences } from "./agents/tabs";
 import { textTitleOf, wordItemOf } from "./agents/wordFiles";
 import type { AgentReach } from "./agents/workings";
@@ -250,7 +249,6 @@ import {
   NOTE_TAB_NODE,
   type OlderKeyJob,
   type OpenAtLogin,
-  type OrganizeStart,
   type OwnFileKind,
   type PassageSearchPlace,
   type ProviderError,
@@ -263,8 +261,6 @@ import {
   type ScannedQuoteInput,
   type SearchScope,
   type SelectedPart,
-  type TaggingModels,
-  type TaggingRoute,
   type Task,
   type TurnPlace,
   type UnboundFolder,
@@ -319,7 +315,6 @@ import { contentKindOf } from "./documents/formats/sniff";
 import { readVtt } from "./documents/formats/vtt";
 import { openPackage } from "./documents/formats/zip";
 import { createOwnFiles } from "./documents/ownFiles";
-import { approximateTokens } from "./documents/passages";
 import { createPdfPasswords } from "./documents/pdfPasswords";
 import { READING_SPEED } from "./documents/readingSpeed";
 import {
@@ -344,9 +339,7 @@ import { BUILT_IN_EMBEDDING_MODEL, createEmbeddingModel } from "./embedding";
 import { createActiveEmbedding } from "./embedding/active";
 import { createModelSources, MODEL_COPIES, modelCopyUrl } from "./embedding/modelSources";
 import {
-  ChatNotReadyError,
   ConsentDeclinedError,
-  ConsentNeededError,
   errorCodeOf,
   FileWriteCancelledError,
   InvalidInputError,
@@ -391,9 +384,7 @@ import {
   withPageReader,
 } from "./library/classifier";
 import { libraryLists, libraryVersion, removeEmptyFolders } from "./library/lists";
-import { createLibraryOrganizer } from "./library/organizeLibrary";
 import { documentCitedPages, documentPageImages } from "./library/pageImages";
-import type { PlanRequest } from "./library/plan";
 import { createPlanPace, type Plan } from "./library/planPace";
 import { createTagging } from "./library/tagging";
 import type { LibrarySettings, TaggingClassifier } from "./library/types";
@@ -471,11 +462,7 @@ import { newestReads, readNewest } from "./newest";
 import { createNoteAdding, insertBlocks } from "./noteAdding";
 import { createNoteConversations } from "./noteConversations";
 import { touchedBy } from "./noteTouches";
-import {
-  createOrganizeReview,
-  type OrganizeReviewRun,
-  organizeReviewCount,
-} from "./organizeReview";
+import { createOrganizeReview, organizeReviewCount } from "./organizeReview";
 import { createOutputFiles, fingerprintOf } from "./outputFiles";
 import { checkRunFields, createOutsideAiUsageTracker } from "./ownAiUsage";
 import { readMindPageSetup } from "./pageSetup";
@@ -518,7 +505,6 @@ import {
 } from "./providers/ollama";
 import { isCloudModelName } from "./providers/ollamaCloud";
 import { createOllamaModels } from "./providers/ollamaModels";
-import { outputTokens } from "./providers/outputLimits";
 import { classifyProviderError } from "./providers/providerErrors";
 import { createAiSdkRerankingModel, createRerank } from "./providers/rerank";
 import { createUnsupportedSettings } from "./providers/unsupportedSettings";
@@ -550,21 +536,10 @@ import { createSourceProviders, sourceKeySecret } from "./sources/providers";
 import { migrate, openDatabase } from "./storage";
 import { createSuggestions } from "./suggestions";
 import { createTags } from "./tags";
-import { offeredKinds, offeredTags, type TagsOfferedTo } from "./tags/about";
-import {
-  BATCH_EXCERPT_TOKENS,
-  chatClassifier,
-  excerptFromPassages,
-  TAGGING_INSTRUCTIONS,
-  type TagClassifier,
-  tagRequest,
-} from "./tags/classify";
+import { offeredTags, type TagsOfferedTo } from "./tags/about";
 import { createDecisionHosts } from "./tags/decisionHosts";
-import { clearForService, mayBackgroundSend } from "./tags/held";
-import { createJevTagging, decisionModelTagger } from "./tags/jev";
+import { createJevTagging } from "./tags/jev";
 import { createRateLimitPause } from "./tags/rateLimit";
-import { TAG_BATCH } from "./tags/run";
-import { createTagger, TAGGING_FLOW_SENDS } from "./tags/tagger";
 import { inFlow } from "./timing/flows";
 import { createTimings } from "./timing/timings";
 import { type CommandsHost, type MarkingSettled, same } from "./tools/commands/run";
@@ -1303,7 +1278,6 @@ export function createCore(adapters: CoreAdapters): Core {
   tags.seedPresets();
   const tagsChanged = () => {
     events.emit("tags.changed", tags.list());
-    tagger.tagsDefined();
   };
   /** Set once automatic tagging exists: it hears about every Document that becomes ready. */
   let documentReady = (_documentId: string) => {};
@@ -2392,57 +2366,6 @@ export function createCore(adapters: CoreAdapters): Core {
       if (!api) throw new Error("The core isn't ready for commands yet.");
       return api;
     },
-    organizeAtOnce: (ids, signal, wall, permit, runId) => {
-      const allowed = new Set(
-        library
-          .folders()
-          .filter((folder) => filedWithin(wall, folder.id)?.folderId === folder.id)
-          .map((folder) => folder.id),
-      );
-      // Inside a wall it proposes only the wall's own Folders, never one proposed by name (#1934).
-      return library.organizeAtOnce(ids, signal, allowed, permit, {
-        origin: "assistant",
-        runId,
-        newFolders: wall === null,
-      });
-    },
-    organizeByPlan: async (ids, signal, permit, runId) => {
-      const outside = new Set(
-        library
-          .folders()
-          .filter((folder) => filedWithin(null, folder.id)?.folderId === folder.id)
-          .map((folder) => folder.id),
-      );
-      try {
-        return await libraryOrganizer.organize(
-          { documentIds: [...ids] },
-          { run: { origin: "assistant", runId }, permit, signal, folders: outside },
-        );
-      } catch (error) {
-        // A model that can't name Folders still sorts into those there are, one Document at a time.
-        const cantPlan =
-          error instanceof InvalidInputError && error.wording?.key === "error.library.cantPropose";
-        if (cantPlan && outside.size > 0) return null;
-        throw error;
-      }
-    },
-    taggingOn: (id) => library.taggingOn(id),
-    tagByRun: (ids, signal, runId) =>
-      libraryOrganizer.tag(
-        { documentIds: [...ids] },
-        { run: { origin: "assistant", runId }, signal },
-      ),
-    proposeFolder: (name, about) =>
-      organizeReview.proposeFolders([{ name, description: about }])[0] ?? null,
-    withdrawOrganizeRun: (runId, folderIds) => organizeReview.withdraw(runId, folderIds),
-    allowCloudRead: (service) => allowOrganizeRead(service),
-    offeredOrganizeModel: async () => {
-      const offered = await organizeOffer();
-      return offered && { classifier: offered, route: routeOf(offered) };
-    },
-    keepOrganizeModel: (classifier) => keepOrganizeModel(classifier),
-    localOnly: () => embedding.localOnly(),
-    lendOrganizeModel: (classifier) => library.lendOrganizeModel(classifier),
     allows: async (input, touches, mindId, wallOverride) => {
       const wallId = wallOverride === undefined ? walledFolder(mindId) : wallOverride;
       const refuse = () => {
@@ -2470,10 +2393,6 @@ export function createCore(adapters: CoreAdapters): Core {
       for (const id of input.ids) {
         const wall = wallOf(id);
         if (wall !== undefined && wall !== wallId) refuse();
-      }
-      // With no ids it sorts every Document in no Folder: outside work, never a walled turn's.
-      if (input.command === "documents.organize" && input.ids.length === 0 && wallId !== null) {
-        refuse();
       }
       // A move files what it moves, so it goes where `filedWithin` would file it or not at all: a
       // walled turn's only into its wall, never into a Folder the move makes (#1934).
@@ -4337,7 +4256,6 @@ export function createCore(adapters: CoreAdapters): Core {
       pace,
       timers: paceTimers,
       resumed: () => {
-        tagger.resume();
         library.resume();
       },
       signal: lifetime.signal,
@@ -4349,7 +4267,6 @@ export function createCore(adapters: CoreAdapters): Core {
   const rateLimit = createRateLimitPause({
     timers: paceTimers,
     resumed: () => {
-      tagger.resume();
       library.resume();
     },
     signal: lifetime.signal,
@@ -4382,7 +4299,7 @@ export function createCore(adapters: CoreAdapters): Core {
   };
   consent.registry.register({
     id: "tagging",
-    sends: TAGGING_FLOW_SENDS,
+    sends: ["tags", "document-excerpts"],
     background: true,
     services: taggingServices,
   });
@@ -4414,14 +4331,6 @@ export function createCore(adapters: CoreAdapters): Core {
     if (changed.length > 0) events.emit("documents.tagged", documents.getMany(changed));
     return documents.getMany(ids);
   };
-  const organizing = () =>
-    organizeModelOf(library.settings()) !== null &&
-    !!db.get("SELECT 1 FROM library_groups WHERE deleted_at IS NULL LIMIT 1");
-  /**
-   * Organize tags and files new Documents itself only while it does so automatically; otherwise
-   * automatic tagging tags them, and they wait for Organize to be moved. Automatic covers tagging only.
-   */
-  const organizesNewDocuments = () => organizing() && library.backgroundTagging();
   // Ollama's decision models run only on this computer, as when one is picked by hand: elsewhere
   // they would get Document text with no consent asked.
   const decisionModelElsewhere = (classifier: TaggingClassifier) =>
@@ -4432,108 +4341,8 @@ export function createCore(adapters: CoreAdapters): Core {
       key:
         classifier.kind === "auto" ? "error.library.autoNotLocal" : "error.library.ollamaNotLocal",
     });
-  /** The tagger for a resolved choice of model (see `prepare` below). */
-  const prepareTagger = async (classifier: TaggingClassifier): Promise<TagClassifier> => {
-    switch (classifier.kind) {
-      case "jev":
-        return jev.prepare();
-      case "decision":
-        return decisionHosts.prepare(classifier.host, classifier.modelId);
-      case "auto": {
-        const model = await tagging.textDecisionModel(classifier.baseUrl);
-        if (!model)
-          throw new TaggingNotReadyError({
-            key: "error.tagging.installModel",
-            values: { model: "tev1:4b" },
-          });
-        return decisionModelTagger({ baseUrl: classifier.baseUrl, model });
-      }
-      case "ollama":
-        return decisionModelTagger({ baseUrl: classifier.baseUrl, model: classifier.modelId });
-      case "chat": {
-        const prepared = await chat.prepareModel(classifier.choice, "tagging");
-        if (embedding.localOnly() && prepared.provider.service)
-          throw new TaggingNotReadyError({ key: "error.tagging.cloudPaused" });
-        // No service to send to: the model runs on a server on this computer.
-        const chosen = chatClassifier(prepared.model, {
-          local: prepared.provider.service === null,
-          language: settings.get().language,
-        });
-        const plan = planPaceOf(prepared.provider.kind);
-        const { decideMany } = chosen;
-        if (!plan || !decideMany) return chosen;
-        return {
-          ...chosen,
-          decide: (input) => plan.run(() => chosen.decide(input), input.signal),
-          decideMany: (input) => plan.run(() => decideMany(input), input.signal),
-        };
-      }
-    }
-  };
-  /** The tagger in use, once the User accepted the tagging flow to its service; throws when it can't be used. */
-  const prepareTagging = async (): Promise<TagClassifier> => {
-    const classifier = await tagging.resolve();
-    if (!classifier) throw new TaggingNotReadyError({ key: "error.tagging.noModel" });
-    if (decisionModelElsewhere(classifier)) throw notOnThisComputer(classifier);
-    if (embedding.localOnly() && tagging.service(classifier))
-      throw new TaggingNotReadyError({ key: "error.tagging.cloudPaused" });
-    return { ...(await prepareTagger(classifier)), service: tagging.service(classifier) };
-  };
-  // A Document filed inside a walled Folder goes to no cloud service by itself (#2308).
-  const taggingMaySend = (id: string, service: ExternalService, pressed: boolean) =>
-    !library.inWall(id) && (pressed || mayBackgroundSend(db, id, [service], library.turnedOnSeq));
   const tagsOfferedTo: TagsOfferedTo = (ids, own, known) =>
     offeredTags(db, ids, now(), wall.documentWalls, own, known);
-  const tagger = createTagger({
-    maySend: taggingMaySend,
-    heldBack: (id) => {
-      const classifier = tagsWith();
-      const service = classifier && tagging.service(classifier);
-      return !!service && !taggingMaySend(id, service, false);
-    },
-    db,
-    now,
-    offered: (id, text) =>
-      tagsOfferedTo([id], undefined, new Map([[id, text]])).offered.get(id) ?? [],
-    kinds: () => offeredKinds(db),
-    language: () => settings.get().language,
-    propose: (run, proposals) => {
-      organizeReview.proposeTags(run, proposals);
-    },
-    enabled: () => !organizesNewDocuments(),
-    automatic: () => library.backgroundTagging(),
-    organizing: (id) => organizing() && library.isOrganizing(id),
-    stopped: (id) => library.taggingStoppedFor(id),
-    canRun: async () => {
-      const classifier = await tagging.resolve();
-      if (!classifier) return false;
-      if (classifier.kind === "jev") return jev.canRun();
-      if (classifier.kind === "decision") return decisionHosts.canRun(classifier.host);
-      if (classifier.kind === "chat") {
-        const readiness = await chat.readiness(classifier.choice, "tagging");
-        return readiness.ready && readiness.consent !== "needed";
-      }
-      return !decisionModelElsewhere(classifier);
-    },
-    mightBeReady: () => {
-      const classifier = tagsWith();
-      if (!classifier || decisionModelElsewhere(classifier)) return false;
-      if (embedding.localOnly() && tagging.service(classifier)) return false;
-      if (classifier.kind === "jev") return jev.mightBeReady();
-      if (classifier.kind === "decision") return decisionHosts.mightBeReady(classifier.host);
-      if (classifier.kind === "chat") return chat.mightBeReady("tagging", classifier.choice);
-      return true;
-    },
-    prepare: prepareTagging,
-    announce: announceTagged,
-    reportError: (error) => console.error(error),
-    background,
-    rateLimit,
-    timers: paceTimers,
-    head: (id) => documents.head(id),
-    stillReading: (id) => documents.stillReading(id),
-    headIds: () => documents.headIds(),
-  });
   /** The classifier Organize uses with these settings, through the consent its service needs. */
   async function prepareOrganize(
     settings: LibrarySettings,
@@ -4911,84 +4720,6 @@ export function createCore(adapters: CoreAdapters): Core {
     const pages = reader && chat.describeModel(reader)?.service;
     return [...(service ? [service] : []), ...(pages && pages.id !== service?.id ? [pages] : [])];
   };
-  /** The model the Library offers Organize, Automatic's pick; null when one is chosen or none. */
-  const organizeOffer = async (): Promise<TaggingClassifier | null> =>
-    organizeModelOf(library.settings())
-      ? null
-      : ((await taggingModels()).automatic?.classifier ?? null);
-  /**
-   * Keeps `classifier`, the model Organize was offered, as the Library's one choice for Organize
-   * and Tags when none is chosen: Organize keeps no model of its own (#2835). It records no
-   * consent, and the switch for new Documents stays as shown.
-   */
-  const keepOrganizeModel = async (classifier: TaggingClassifier) => {
-    const saved = library.settings();
-    if (organizeModelOf(saved)) return;
-    library.saveSettings({ ...saved, classifier });
-    await dataFlowsChanged();
-    await taggingChanged();
-  };
-  /** The User allowed Organize to send to `service` where its words said what goes (ADR-0022). */
-  const allowOrganizeRead = async (service: ExternalService) => {
-    consent.choose(["classification"], service);
-    await dataFlowsChanged().catch((error: unknown) =>
-      console.error("The window couldn't be told which services may read the Documents.", error),
-    );
-  };
-  /** What Organize needs before the User's own run, and the model the Library offers (#1569). */
-  const organizeNeeds = async (): Promise<{
-    start: OrganizeStart;
-    offered: TaggingClassifier | null;
-  }> => {
-    const offered = await organizeOffer();
-    const classifier = organizeModelOf(library.settings()) ?? offered;
-    // Local mode sends nothing to a cloud service, so nothing asks: it says so, as the run would.
-    const paused = () => new TaggingNotReadyError({ key: "error.tagging.cloudPaused" });
-    if (!classifier) {
-      const readiness = await chat.readiness();
-      const noProvider = !readiness.ready && readiness.reason === "no-provider";
-      // Automatic offers no cloud model in Local mode, though one is set up.
-      if (embedding.localOnly() && !noProvider) throw paused();
-      return { start: { ready: false, needs: "model", noProvider }, offered };
-    }
-    const route = routeOf(classifier);
-    if (route.where === "cloud") {
-      if (embedding.localOnly()) throw paused();
-      const decided = consent.status("classification", route.service);
-      if (decided !== "accepted")
-        return {
-          start: {
-            ready: false,
-            needs: "consent",
-            service: route.service,
-            declined: decided === "declined",
-            model: classifier.kind,
-          },
-          offered,
-        };
-    }
-    return { start: { ready: true, model: classifier.kind }, offered };
-  };
-  /**
-   * A run the User allowed alone under their earlier no (#2252, ADR-0022): a permit for the
-   * service they allowed, on the model the Library offers there, lent for the run when none is
-   * chosen. Nothing is kept.
-   */
-  const allowedOnce = async (
-    input: unknown,
-  ): Promise<{ permit: CloudReadPermit; giveBack(): void } | null> => {
-    if (!isRecord(input) || input.once === undefined || input.once === false) return null;
-    if (input.once !== true || typeof input.forService !== "string" || input.forService === "")
-      throw new InvalidInputError({ key: "error.organize.invalid" });
-    const offered = await organizeOffer();
-    return {
-      permit: { flow: "classification", serviceId: input.forService },
-      giveBack:
-        offered && tagging.service(offered)?.id === input.forService
-          ? library.lendOrganizeModel(offered)
-          : () => {},
-    };
-  };
   consent.registry.register({
     id: "classification",
     sends: CLASSIFICATION_FLOW_SENDS,
@@ -5192,110 +4923,6 @@ export function createCore(adapters: CoreAdapters): Core {
     changed: (count) => events.emit("organizeReview.changed", { count }),
     language: () => settings.get().language,
   });
-  // Organize of the whole Library, or of one Folder, planned at any size into the Review (#1569).
-  const libraryOrganizer = createLibraryOrganizer({
-    db,
-    offeredTags: tagsOfferedTo,
-    folders: () => library.folders(),
-    settings: () => library.settings(),
-    language: () => settings.get().language,
-    isExampleDocument: (id) => isExampleDocument(id),
-    taggingOn: (id) => library.taggingOn(id),
-    wallOf: (folderId) => library.wallOf(folderId),
-    embedding: embedding.model,
-    organizeService: (chosen) => {
-      const classifier = organizeModelOf(chosen);
-      return classifier && tagging.service(classifier);
-    },
-    prepare: (chosen, permit) => prepareOrganize(chosen, permit),
-    localOnly: () => embedding.localOnly(),
-    // Tagging after the plan (`settled`) goes on the Organize model when tagging picks no other.
-    // The run's tagging goes on the Organize model when tagging picks no other, `TAG_BATCH` a request.
-    // Automatic may tag on a paid chat model of its own: counted on Organize's, the $1 gate asks
-    // early rather than miss it.
-    taggingRequests: (ids) => {
-      const { kind } = library.settings().classifier;
-      if (kind !== "chat" && kind !== "automatic") return [];
-      const listed = approximateTokens(
-        [TAGGING_INSTRUCTIONS, JSON.stringify(tagRequest([], settings.get().language))].join("\n"),
-      );
-      const excerpts = [...ids].map((id) =>
-        approximateTokens(
-          excerptFromPassages(
-            db
-              .all<{ text: string }>(
-                "SELECT text FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position LIMIT 6",
-                [id],
-              )
-              .map((row) => row.text),
-            BATCH_EXCERPT_TOKENS,
-          ),
-        ),
-      );
-      const requests: PlanRequest[] = [];
-      for (let at = 0; at < excerpts.length; at += TAG_BATCH) {
-        const batch = excerpts.slice(at, at + TAG_BATCH);
-        requests.push({
-          inputTokens: listed + batch.reduce((sum, tokens) => sum + tokens, 0),
-          outputTokens: outputTokens("tag-batch", batch.length),
-        });
-      }
-      return requests;
-    },
-    prepareTagging: async (asked) => {
-      await lookForTaggingModel();
-      let tagger: TagClassifier;
-      try {
-        tagger = await prepareTagging();
-      } catch (error) {
-        // Where tagging may not go, Organize proposes Folders only, as on its own it tags nothing.
-        const held =
-          error instanceof ChatNotReadyError ||
-          error instanceof ConsentDeclinedError ||
-          error instanceof ConsentNeededError ||
-          error instanceof LocalModeError ||
-          error instanceof TaggingNotReadyError;
-        if (asked || !held) throw error;
-        return null;
-      }
-      const service = tagger.service ?? null;
-      return {
-        tagger,
-        service,
-        // Walls and stopped places hold for Organize, as for tagging in the background.
-        sends: (id) => asked || (!library.inWall(id) && !library.taggingStoppedFor(id)),
-        // Its Documents are tagged, their Tags waiting in the Review, so tagging in the background
-        // doesn't send them again. Only the User's Re-tag clears them for the service, as always.
-        tagged: (ids) => {
-          db.transaction(() => {
-            const at = now();
-            db.run(
-              `UPDATE documents SET tagging_status = 'tagged', tagging_error_kind = NULL,
-                 tagging_error_message = NULL, tagging_error_resets_at = NULL, updated_at = ?
-               WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`,
-              [at, JSON.stringify(ids)],
-            );
-            if (asked && service) for (const id of ids) clearForService(db, id, [service], at);
-          });
-          announceTagged(ids);
-        },
-      };
-    },
-    proposeTags: (run, proposals) => organizeReview.proposeTags(run, proposals),
-    estimate: (chosen, requests) => {
-      const classifier = organizeModelOf(chosen);
-      const metered = classifier?.kind === "chat" ? chat.metered(classifier.choice) : null;
-      return metered && meter.estimateRead(metered, { likely: requests, most: requests });
-    },
-    inDollars: (estimate) =>
-      estimate.billing === "per-token" && estimate.cost
-        ? inCurrency(estimate.cost.amount, estimate.cost.currency, "USD")
-        : null,
-    tokensOf: approximateTokens,
-    propose: (run, proposals) => organizeReview.propose(run, proposals),
-    settled: (ids) => library.settle(ids),
-    progress: (progress) => events.emit("organize.progress", progress),
-  });
   try {
     recentlyDeleted.expire();
   } catch (error) {
@@ -5324,7 +4951,6 @@ export function createCore(adapters: CoreAdapters): Core {
     }
     if (lifetime.signal.aborted) return;
     if (endsPause) rateLimit.resumeNow();
-    tagger.resume();
     library.resume();
     // Whether the switch holds, and whom it asks, follow the model and the consents: say when they moved.
     const state = switchState();
@@ -5413,13 +5039,11 @@ export function createCore(adapters: CoreAdapters): Core {
         lookingForModel = null;
       }
       if (lifetime.signal.aborted || tagsWith() === null) return;
-      tagger.resume();
       library.resume();
     })();
     return lookingForModel;
   };
-  documentReady = (documentId) => {
-    tagger.documentReady(documentId);
+  documentReady = () => {
     void lookForTaggingModel();
   };
 
@@ -5507,9 +5131,7 @@ export function createCore(adapters: CoreAdapters): Core {
        AND tagging_error_kind = 'rate-limit'`,
   )?.ends;
   if (stillLimited) rateLimit.restore(Date.parse(stillLimited));
-  void taggingChanged(false).then(() => {
-    if (!lifetime.signal.aborted) tagger.start();
-  });
+  void taggingChanged(false);
 
   // Traffic that carries nothing of the User's, for the Privacy page.
   const modelSource = adapters.embeddingModelSource ?? BUILT_IN_EMBEDDING_MODEL.source;
@@ -7540,18 +7162,6 @@ export function createCore(adapters: CoreAdapters): Core {
     version: adapters.agents?.version ?? "0.0.0",
     ...(adapters.conversationFiles && { conversationFiles: true }),
     access: {
-      organizes: adapters.backgroundTagging === true,
-      sorting: createAgentSorting(
-        db,
-        () => settings.get().language,
-        (run, rows) => organizeReview.propose(run, rows),
-        (key, values) => translate(settings.get().language, key, values),
-        {
-          proposeTags: (run, rows) => organizeReview.proposeTags(run, rows),
-          offeredFolders: () => organizeReview.offeredFolders(),
-          embedding: embedding.model,
-        },
-      ),
       say: (key, params) => translate(settings.get().language, key, params),
       folders: () =>
         library.folders().map((folder) => ({
@@ -8767,22 +8377,6 @@ export function createCore(adapters: CoreAdapters): Core {
 
   // Everything a Task needs is up: those a quit or a crash left go on, or wait for the User.
   tasks.settleOrphans();
-
-  const routeOf = (classifier: TaggingClassifier): TaggingRoute => {
-    const service = tagging.service(classifier);
-    if (service) return { where: "cloud", service };
-    // A host without its account yet sends nowhere; it isn't on this computer.
-    return classifier.kind === "decision" ? { where: "none" } : { where: "local" };
-  };
-  const taggingModels = async (): Promise<TaggingModels> => {
-    const hadModel = tagsWith() !== null;
-    const models = await tagging.models();
-    if (!hadModel && tagsWith() !== null && !lifetime.signal.aborted) {
-      tagger.resume();
-      library.resume();
-    }
-    return models;
-  };
 
   // Async on purpose: the renderer reaches these over IPC, and a future hosted core may be remote.
   api = {
@@ -10064,61 +9658,6 @@ export function createCore(adapters: CoreAdapters): Core {
       if (tagsAnew || organizesAnew || turnedOn) await dataFlowsChanged();
       await taggingChanged();
     },
-    getTaggingModels: taggingModels,
-    getTaggingRoute: async (flow = "tagging"): Promise<TaggingRoute> => {
-      if (flow !== "tagging" && flow !== "classification" && flow !== "scan-images")
-        throw new InvalidInputError({ key: "error.library.flow" });
-      const classifier =
-        flow === "tagging" ? await tagging.resolve() : organizeModelOf(library.settings());
-      if (!classifier) return { where: "none" };
-      if (flow === "scan-images") {
-        if (decisionModelElsewhere(classifier)) return { where: "none" };
-        if (classifier.kind !== "chat")
-          return classifier.kind === "auto" ||
-            (classifier.kind === "ollama" && classifier.usePageImages)
-            ? { where: "local" }
-            : { where: "none" };
-        const reader = chat.imageModel(classifier.choice);
-        const model = reader && chat.describeModel(reader);
-        if (!model) return { where: "none" };
-        return model.service ? { where: "cloud", service: model.service } : { where: "local" };
-      }
-      return routeOf(classifier);
-    },
-    classifyDocuments: async (ids, options) => {
-      const run: OrganizeReviewRun = options?.folderId
-        ? { origin: "folder", folderId: library.folder(options.folderId).id }
-        : { origin: "library" };
-      const once = await allowedOnce(options);
-      if (once) {
-        // Sorted before it returns: the model it is lent is given back then.
-        try {
-          const { failed } = await library.organizeAtOnce(
-            ids ?? documents.ids(),
-            lifetime.signal,
-            undefined,
-            once.permit,
-            run,
-          );
-          if (failed !== null) throw failed;
-        } finally {
-          once.giveBack();
-        }
-      } else {
-        library.classify(ids, options?.forService, run);
-      }
-      const classifier = organizeModelOf(library.settings());
-      if (classifier) {
-        usageData.record({
-          event: "organize_run",
-          fields: {
-            documents: Array.isArray(ids) ? new Set(ids).size : documents.ids().length,
-            all: ids === undefined,
-            model: classifier.kind,
-          },
-        });
-      }
-    },
     assignDocumentGroup: async (id, groupId) => {
       const change = library.assign(id, groupId);
       organizeReview.filedByHand([change.documentId], groupId);
@@ -10129,9 +9668,6 @@ export function createCore(adapters: CoreAdapters): Core {
       const groupId = change?.after.assignment?.groupId ?? null;
       if (change && (change.before.assignment?.groupId ?? null) !== groupId)
         organizeReview.filedByHand([change.documentId], groupId);
-      // A Document whose tagging goes back to pending has its turn again: the one it had was
-      // dropped while Organize held it (#1928).
-      if (change?.after.tagging?.status === "pending") tagger.resume();
       return change;
     },
     restore: async (refs, options) => recentlyDeleted.restore(refs, options),
@@ -10192,43 +9728,6 @@ export function createCore(adapters: CoreAdapters): Core {
         throw new TranslatableError({ key: "error.meeting.purgeFailed" });
       }
     },
-    getOrganizeReview: async () => organizeReview.get(),
-    editOrganizeReview: async (edit) => organizeReview.edit(edit),
-    restoreOrganizeReview: async (before, after) => organizeReview.restore(before, after),
-    confirmOrganizeReview: async (itemIds) => organizeReview.confirm(itemIds),
-    undoOrganizeReviewConfirmation: async (id) => organizeReview.undoConfirmation(id),
-    redoOrganizeReviewConfirmation: async (id) => organizeReview.redoConfirmation(id),
-    discardOrganizeReview: async (itemIds) => organizeReview.discard(itemIds),
-    restoreDiscardedOrganizeReview: async (id) => organizeReview.restoreDiscarded(id),
-    organizeLibrary: async (input) => {
-      const once = await allowedOnce(input);
-      try {
-        return await libraryOrganizer.organize(input, once ? { permit: once.permit } : undefined);
-      } finally {
-        once?.giveBack();
-      }
-    },
-    startOrganize: async () => {
-      const { start, offered } = await organizeNeeds();
-      // A model that may run without asking is kept, as the card's Allow keeps the one it names.
-      if (start.ready && offered) await keepOrganizeModel(offered);
-      return start;
-    },
-    allowOrganize: async (serviceId) => {
-      if (typeof serviceId !== "string" || serviceId === "")
-        throw new InvalidInputError({ key: "error.organize.invalid" });
-      const { start, offered } = await organizeNeeds();
-      if (start.ready || start.needs !== "consent" || start.declined) return start;
-      if (start.service.id !== serviceId) return start;
-      if (offered) await keepOrganizeModel(offered);
-      await allowOrganizeRead(start.service);
-      return (await organizeNeeds()).start;
-    },
-    tagDocuments: async (input) => {
-      rateLimit.resumeNow();
-      return libraryOrganizer.tag(input);
-    },
-    stopOrganizeLibrary: async () => libraryOrganizer.stop(),
     moveToFolder: async (input) => {
       if (!isRecord(input)) throw new InvalidInputError("moveToFolder expects an object.");
       const folderId = parseFolderChoice(input.folderId);
@@ -10337,43 +9836,6 @@ export function createCore(adapters: CoreAdapters): Core {
         keptMadeByUserBefore,
       };
     },
-    retagDocuments: async (documentIds) => {
-      rateLimit.resumeNow();
-      const byTagger = async (ids: unknown) => {
-        await lookForTaggingModel();
-        tagger.retag(ids);
-      };
-      if (!organizesNewDocuments()) return byTagger(documentIds);
-      // Organize re-tags the Documents it holds, and the tagger the rest.
-      if (!Array.isArray(documentIds)) return library.classify(documentIds);
-      const held = documentIds.filter((id) => typeof id === "string" && library.isOrganizing(id));
-      const rest = documentIds.filter((id) => !held.includes(id));
-      if (rest.length > 0) await byTagger(rest);
-      if (held.length > 0 || rest.length === 0) library.classify(held);
-    },
-    // Both mark them pending before anything is awaited, so saying it again finds none.
-    backOnline: async () => {
-      if (!library.backgroundTagging()) return;
-      const ids = tagger.unreached();
-      const held = organizesNewDocuments() ? ids.filter((id) => library.isOrganizing(id)) : [];
-      if (held.length > 0) library.classify(held);
-      const rest = ids.filter((id) => !held.includes(id));
-      if (rest.length > 0) tagger.retag(rest);
-    },
-    stopTagging: async () => {
-      const places = library.taggingPlaces();
-      library.setTaggingStopped(places, true);
-      tagger.resume();
-      return places;
-    },
-    setTaggingWithAi: async (folderId, on) => {
-      if ((folderId !== null && typeof folderId !== "string") || typeof on !== "boolean") {
-        throw new InvalidInputError({ key: "error.tagging.place" });
-      }
-      library.setTaggingStopped([folderId], !on);
-      tagger.resume();
-    },
-    reviewMovedSeen: async () => library.reviewMovedSeen(),
 
     getJevSettings: () => jev.status(),
     saveJevSettings: async (input) => {
@@ -10386,7 +9848,6 @@ export function createCore(adapters: CoreAdapters): Core {
       await jev.remove();
       return jevChanged();
     },
-    testJevConnection: (input) => loggingTest("jev")(jev.test(input)),
     listDecisionHosts: () => decisionHosts.list(),
     setDecisionKey: async (input) => decisionsChanged(await decisionHosts.setKey(input)),
     removeDecisionKey: async (host) => {
@@ -11182,13 +10643,6 @@ export function createCore(adapters: CoreAdapters): Core {
     undoAgentSetup: (pairingId) => agentSetup.undo(pairingId),
     copyAgentSetup: (pairingId) => agentSetup.settingsFor(pairingId),
     openAgentInstallAgain: (pairingId) => agentSetup.openInstallAgain(pairingId),
-    agentsForOrganize: async (target) => {
-      if (organizeModelOf(library.settings())) return { eligible: [], connected: false };
-      const available = agentAsk.forOrganize(target);
-      return available.connected && (await tagging.resolve())
-        ? { eligible: [], connected: false }
-        : available;
-    },
     listAgentsToAsk: async (mindId, documentId) =>
       agents.askable(typeof mindId === "string" && mindId !== "" ? mindId : null, documentId),
     listNoteAgents: async (mindId) =>
@@ -11540,7 +10994,6 @@ export function createCore(adapters: CoreAdapters): Core {
       pythonRuntime?.close();
       approvals.close();
       connectors.close();
-      tagger.close();
       library.close();
       batches.close();
       skills.close();

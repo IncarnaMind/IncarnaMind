@@ -20,8 +20,6 @@ export const messages = {
   "commands.ask.change.mind.moveTo.one": "Move “{name}” to “{folder}”?",
   "commands.ask.change.mind.rename": "Rename {count} notes?",
   "commands.ask.change.mind.rename.one": "Rename “{name}”?",
-  "commands.ask.change.organize": "Organize {count} Documents into Folders?",
-  "commands.ask.change.organize.one": "Organize “{name}” into a Folder?",
   "commands.ask.change.other": "{command}: {count} items?",
   "commands.ask.change.other.one": "{command}: “{name}”?",
   "commands.ask.change.tag.delete": "Delete {count} Tags?",
@@ -42,7 +40,6 @@ export const messages = {
   "commands.ask.keep": "Don’t delete",
   "commands.ask.listen.text": "It starts or changes a recording, so it waits for you.",
   "commands.ask.merge": "Apply",
-  "commands.ask.organize.declined": "You said no to this before. Allow sends them this time only.",
   "commands.ask.output.text":
     "It becomes your Output location, where the assistant saves files without asking.",
   "commands.ask.output.title": "Save new files in “{folder}”?",
@@ -72,8 +69,6 @@ export const messages = {
     "Their Documents get “{tag}”, and the other Tags go to Recently deleted.",
   "commands.ask.why.merge.groups":
     "Each Tag’s Documents get the Tag beside it; the others go to Recently deleted.",
-  "commands.ask.why.organize":
-    "Suggests a Folder for each Document; nothing moves until you confirm.",
   "commands.by.folder": "in “{value}”",
   "commands.by.name": "named “{value}”",
   "commands.by.tag": "tagged “{value}”",
@@ -162,10 +157,8 @@ export const messages = {
   "commands.running.export": "Exporting…",
   "commands.running.merge": "Merging…",
   "commands.running.moveTo": "Moving…",
-  "commands.running.organize": "Organizing…",
   "commands.running.rename": "Renaming…",
   "commands.running.restore": "Restoring…",
-  "commands.running.tagWithAi": "Tagging…",
   "commands.running.tags": "Tagging…",
   "commands.running.window": "Running “{command}”…",
   "commands.setting.exportFormat": "Export format",

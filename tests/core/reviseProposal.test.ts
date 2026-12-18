@@ -123,7 +123,6 @@ describe("Change Card follow-up revision helpers", () => {
     let nextId = 0;
     let admitCount = 0;
     const deps: AgentAccessDeps = {
-      sorting: { list: vi.fn(), submit: vi.fn() },
       admit: () => {
         admitCount += 1;
         // On readmit after visualsFor/resolveInlineFileCitations awaits, simulate a queued normal
@@ -339,7 +338,6 @@ describe("Change Card follow-up revision helpers", () => {
     let nextId = 0;
     let admitCount = 0;
     const deps: AgentAccessDeps = {
-      sorting: { list: vi.fn(), submit: vi.fn() },
       admit: () => {
         admitCount += 1;
         // On readmit after async waits, simulate the AI taking a queued card follow-up turn.
@@ -550,7 +548,6 @@ describe("Change Card follow-up revision helpers", () => {
     };
     let nextId = 0;
     const deps: AgentAccessDeps = {
-      sorting: { list: vi.fn(), submit: vi.fn() },
       admit: () => pairingInfo,
       reachOf: () => pairingInfo,
       folders: () => [{ id: "coast", name: "Coast", parentId: null, keepInside: false }],

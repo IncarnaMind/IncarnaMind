@@ -10,7 +10,5 @@ export const messages = {
     "Clef-Flash needs more memory for this PDF. Close other models and retry.",
   "error.tagging.needsPageImages":
     "This scan needs Clef-Flash. Install it in Ollama, then try again.",
-  "error.tagging.noModel": "Choose a classification model.",
-  "error.tagging.place": "Choose where to tag with AI: a Folder, or Not in a Folder.",
   "error.tagging.startOllama": "Start Ollama to use automatic local classification.",
 } as const satisfies Record<string, string>;

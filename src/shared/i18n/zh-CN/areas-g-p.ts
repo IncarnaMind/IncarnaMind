@@ -35,7 +35,6 @@ import { messages as numberingMessages } from "./numbering";
 import { messages as objectMessages } from "./object";
 import { messages as offersMessages } from "./offers";
 import { messages as opinionsMessages } from "./opinions";
-import { messages as organizeReviewMessages } from "./organizeReview";
 import { messages as originMessages } from "./origin";
 import { messages as outputLocationMessages } from "./outputLocation";
 import { messages as ownAskMessages } from "./ownAsk";
@@ -88,7 +87,6 @@ export const messages = {
   ...objectMessages,
   ...offersMessages,
   ...opinionsMessages,
-  ...organizeReviewMessages,
   ...originMessages,
   ...outputLocationMessages,
   ...ownAskMessages,

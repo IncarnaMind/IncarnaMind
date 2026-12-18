@@ -871,19 +871,16 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     }
   });
 
-  // protects=a model set up while the User's own AI is asked to check ends that ask, so the Note offers its own Check again rather than an asked line no press can clear, while an Organize asked of it stays the User's own AI's (#3587); fails_when=the asked line or state for the check outlives the model's setup, or the Organize's ask goes with it
-  test("a model set up meanwhile ends the asked check, and only it", async () => {
+  // protects=a model set up while the User's own AI is asked to check ends that ask, so the Note offers its own Check again rather than an asked line no press can clear (#3587); fails_when=the asked line or state for the check outlives the model's setup
+  test("a model set up meanwhile ends the asked check", async () => {
     user(NO_MODEL, [codex]);
     expect(await askAgent(codex, MIND, { kind: "check" })).toBe(true);
-    expect(await askAgent(codex, null, { kind: "organize", target: { ids: null } })).toBe(true);
     const { container, part } = await askedLine();
     expect(part("checks-asked")?.dataset.state).toBe("asked");
 
     await act(async () => useAppStore.setState({ chatReadiness: MODEL }));
     expect(container.textContent).toBe("");
-    expect(Object.values(useAgentAsked.getState().byKey).map((each) => each.for)).toEqual([
-      { kind: "organize", target: { ids: null } },
-    ]);
+    expect(Object.values(useAgentAsked.getState().byKey)).toEqual([]);
   });
 
   // protects=while a check is asked, Ask again's ⌄ also offers Continue in the open chat, and choosing it asks the same AI for the chat the User has open and keeps the check asked, reading as copied (#3588); fails_when=the asked line's ⌄ lacks the choice, it asks for a new chat, or the line drops the asked state or still reads as opened
