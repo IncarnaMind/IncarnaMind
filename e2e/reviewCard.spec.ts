@@ -120,7 +120,9 @@ test("a change's card sits in the margin beside it, or at the page's foot, never
       await setLanguage(window, language);
       const page = await boxOf(window.locator(".mind-tab-page:visible"));
 
-      await inserts.nth(0).hover();
+      // In the narrow window the card is only ever the bar's change and a hover opens none
+      // (#4200), so each change is reached by clicking into it, which works at every width.
+      await pointAndClick(window, inserts.nth(0));
       await expect(card).toHaveAccessibleName(
         language === "en" ? "Change 1 of 2" : "第 1 处修订，共 2 处",
       );
@@ -132,13 +134,7 @@ test("a change's card sits in the margin beside it, or at the page's foot, never
       expect(boxBottom(atFirst)).toBeLessThanOrEqual(boxBottom(page) + 1);
       await screenshot(window, `review-card-margin-${language}-${width}`);
 
-      // Move away from change 1 so a narrow card anchored under it closes before hovering change 2.
-      await window.mouse.move(page.x + 8, page.y + 8);
-      await expect(card).not.toHaveAccessibleName(
-        language === "en" ? "Change 1 of 2" : "第 1 处修订，共 2 处",
-      );
-
-      await inserts.nth(1).hover();
+      await pointAndClick(window, inserts.nth(1));
       await expect(card).toHaveAccessibleName(
         language === "en" ? "Change 2 of 2" : "第 2 处修订，共 2 处",
       );

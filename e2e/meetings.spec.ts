@@ -436,16 +436,15 @@ test("an engine that can't start says so in plain words, never in its JavaScript
   await expect(stopped).not.toContainText("createAsync");
   await shot(window, "meeting-transcript-stopped-before-end-en");
 
-  // Its audio deleted, the line no longer says it is kept, with nothing reloaded.
+  // Its audio deleted, nothing is left to try again with: the Transcript is saved with the stretch
+  // it lost as a gap (#687), and the line goes, with nothing reloaded.
   const meetingId = meeting?.id as string;
   await window.evaluate(
     (id) =>
       (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.deleteMeetingAudio(id),
     meetingId,
   );
-  await expect(stopped).toHaveText(
-    "Transcription stopped and recording ended; audio wasn’t kept. · Try again",
-  );
+  await expect(stopped).toHaveCount(0);
 });
 
 test("Open beside opens the live Transcript next to the meeting, closing its tab hides it, and at Stop it is saved", async () => {
