@@ -12025,6 +12025,31 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
     await buildAgentShim();
   }, 60_000);
 
+  // protects=an earlier Note in a different language cannot set the default language of new writing; fails_when=only the chat reply is covered or a language request is ignored
+  it("asks for the language of the current request when writing another Note", async () => {
+    const run = runner(async () => ({ kind: "finished", reply: "Done." }));
+    const { core, mindId, otherId, ended } = await written(run.adapter);
+    const first = await core.askInNote({
+      mindId,
+      words: "用中文写会议纪要。",
+      conversationId: null,
+    });
+    await ended(1);
+    await core.askInNote({
+      mindId: otherId,
+      words: "Write about the dissent in this meeting.",
+      conversationId: convOf(first),
+    });
+    await ended(2);
+    expect(run.runs[1]?.conversation?.resume).toBe(true);
+    expect(run.runs[0]?.prompt).toContain("default to Chinese");
+    expect(run.runs[1]?.prompt).toContain("default to English");
+    for (const turn of run.runs) {
+      expect(turn.prompt).toContain("Follow the User's language instructions");
+      expect(turn.prompt).toContain("Keep the language of text being edited");
+    }
+  });
+
   // protects=one conversation continues across multiple Notes, resumes the same session, records each turn's Note and touched Notes in History, and supports rename and permanent delete; fails_when=turns lose their Note, History misses touched Notes, or rename/delete fails
   it("continues one conversation across three Notes, lists touched Notes, renames and deletes", async () => {
     const run = runner(async (agent, request) => {

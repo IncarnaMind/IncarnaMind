@@ -1,4 +1,6 @@
 import { clockTime } from "../../shared/clock";
+import { isCjk } from "../../shared/text";
+import { detectLanguage, LANGUAGE_SAMPLE } from "../documents/textLanguage";
 import { LANGUAGE_NAMES } from "../language";
 import type { WriteupPlan } from "../meetings/writeupTemplates";
 import type { AgentNoteFolderParts } from "./access";
@@ -14,6 +16,13 @@ import {
 } from "./preloadedRequest";
 import { ONE_READ_TOKENS } from "./readParts";
 import { writeNotesLines } from "./writeNotesLines";
+
+export function noteLanguage(request: string): string {
+  const sample = request.slice(0, LANGUAGE_SAMPLE);
+  const mixed = isCjk(sample) && /\p{Script=Latin}/u.test(sample);
+  const language = mixed ? null : detectLanguage(sample);
+  return `Follow the User's language instructions. For new writing, including titles and text in an empty Note, default to ${language ?? "the language of the current question"} even if earlier Notes used another language. Keep the language of text being edited unless asked to change it.`;
+}
 
 /**
  * IncarnaMind's instructions, added to the agent's own, the same for every request of a
@@ -299,6 +308,7 @@ export function promptOf(
         : CHECK_IN_CONVERSATION;
   return [
     `${where}, the User's request: ${request}`,
+    noteLanguage(request),
     checkLine,
     ...(quote === "" ? [] : [`The words they selected in it: “${quote}”`]),
     ...(quote === "" && empty
