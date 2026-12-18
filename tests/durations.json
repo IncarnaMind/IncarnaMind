@@ -799,8 +799,6 @@
   "tests/eval/tokenAudit.test.ts": 0,
   "tests/eval/transcriptionScoring.test.ts": 0,
   "tests/eval/uniqueQuoteLabel.test.ts": 0,
-  "tests/eval/wholeReadBudget.test.ts": 0,
-  "tests/eval/wholeReadScore.test.ts": 0,
   "tests/eval/wordCorpusPackage.test.ts": 0.1,
   "tests/eval/worksheetScore.test.ts": 0,
   "tests/eval/writtenSentences.test.ts": 0,
