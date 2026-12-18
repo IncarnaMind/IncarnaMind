@@ -316,8 +316,10 @@ describe("whole-file run_analysis, notRead surfaces, and cut check guard (#3962)
         };
       },
     });
+    // Organize on, as list_sorting's notRead is read too (#4649).
     const { core, dataDir } = await startAgentsCore(checkingModel({}, []), {
       analysisRuntime: runtime,
+      backgroundTagging: true,
     });
     try {
       // 8 visible sheets × 3,000 data rows = 24,008 rows (> 20,000 index cap) + 1 hidden sheet.

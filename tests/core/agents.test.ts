@@ -23,7 +23,7 @@ import {
   startAgentsCore,
 } from "../helpers/agents";
 import { citingModel } from "../helpers/citations";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder, startCore, type TestAdapters } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
@@ -94,8 +94,8 @@ async function withLibrary(core: Core) {
 }
 
 /** A core with agents on, the two Folders, and a pairing that may read "Coast". */
-async function pairedToCoast(model = replyingModel()) {
-  const started = await startAgentsCore(model);
+async function pairedToCoast(model = replyingModel(), adapters: TestAdapters = {}) {
+  const started = await startAgentsCore(model, adapters);
   const library = await withLibrary(started.core);
   await started.core.setAgentsEnabled(true);
   const connected = await started.core.connectAgent({
@@ -104,6 +104,9 @@ async function pairedToCoast(model = replyingModel()) {
   });
   return { ...started, ...library, ...connected };
 }
+
+/** The kept sorting engine's tests: Organize on, as it is frozen in the app (#4649). */
+const ORGANIZE_ON: TestAdapters = { backgroundTagging: true };
 
 describe("outside agents", () => {
   beforeAll(async () => {
@@ -663,7 +666,10 @@ describe("outside agents", () => {
   });
 
   it("holds an agent’s scoped Folder and Tag suggestions until confirmation", async () => {
-    const { core, launch, tides, budget, coast, finance } = await pairedToCoast();
+    const { core, launch, tides, budget, coast, finance } = await pairedToCoast(
+      replyingModel(),
+      ORGANIZE_ON,
+    );
     const shore = await core.createLibraryGroup({
       name: "Shore",
       description: "Tides and waves",
@@ -732,7 +738,10 @@ describe("outside agents", () => {
   });
 
   it("shares custom Tag names with an earlier connection only after the User allows it", async () => {
-    const { core, dataDir, pairing, launch, tides, budget } = await pairedToCoast();
+    const { core, dataDir, pairing, launch, tides, budget } = await pairedToCoast(
+      replyingModel(),
+      ORGANIZE_ON,
+    );
     const shared = await core.createTag({ name: "Estuary fieldwork" });
     const hidden = await core.createTag({ name: "Fiscal forecast" });
     await core.addDocumentTag(tides.id, shared.id);
@@ -768,7 +777,7 @@ describe("outside agents", () => {
 
   // protects=top-level proposed Folders stay top-level when reused for a Document already in a Folder, list_sorting never writes Suggestions, deleted cursors resume at the next Document, omitted Documents stop retrying after MAX_OMISSIONS and reset on a new request, and an empty sample pool advances to unsampled Documents (#2737); fails_when=a top-level offer nests under a Document's current Folder, list_sorting writes Suggestions, a deleted cursor restarts from the start, an abandoned request hides Documents from the next request, or an empty sample pool stalls
   it("keeps list_sorting read-only, preserves top-level offered Folder parentId, and resumes past deleted cursors", async () => {
-    const { core } = await startAgentsCore(replyingModel(), {}, { modelSetUp: false });
+    const { core } = await startAgentsCore(replyingModel(), ORGANIZE_ON, { modelSetUp: false });
     const sources = await createSourceFolder();
     const existingFolder = await core.createLibraryGroup({ name: "Inbox", description: "" });
     const files: string[] = [];
@@ -885,7 +894,9 @@ describe("outside agents", () => {
     expect(recovered.documents.length).toBeGreaterThan(0);
 
     // Deleting a cursor Document in natural order (<= 200 Documents) resumes after its id rather than restarting at 0.
-    const { core: smallCore } = await startAgentsCore(replyingModel(), {}, { modelSetUp: false });
+    const { core: smallCore } = await startAgentsCore(replyingModel(), ORGANIZE_ON, {
+      modelSetUp: false,
+    });
     const smallSources = await createSourceFolder();
     const smallFiles: string[] = [];
     for (let at = 1; at <= 41; at++) {
@@ -920,7 +931,7 @@ describe("outside agents", () => {
 
   // protects=with no Folder yet and no model set up, an agent suggests a Folder and a Tag by name; nothing is made, filed or tagged before Confirm; one name given in two calls is one Folder; a Document nothing fits gets nothing; a name the Library can't take is refused in its own form's words with nothing of the call kept; Confirm makes them and files and tags the Documents (#3610); fails_when=a new name is refused, something is made or filed before Confirm, one name gives two Folders, or a bad name fails as IncarnaMind's own error
   it("suggest new Folders and Tags by name, which Confirm alone makes", async () => {
-    const { core } = await startAgentsCore(replyingModel(), {}, { modelSetUp: false });
+    const { core } = await startAgentsCore(replyingModel(), ORGANIZE_ON, { modelSetUp: false });
     const sources = await createSourceFolder();
     await addAndProcess(core, [
       await writeSourceFile(
@@ -1023,7 +1034,7 @@ describe("outside agents", () => {
 
   // protects=a ten-Document Library comes whole in one list_sorting answer and one propose_sorting call takes a Suggestion for each, so no group is split across pages or calls by a count of eight and no call is refused for its size; nothing is made before Confirm (#3626); fails_when=the list pages at eight, a call for ten is refused, or a Folder is made before Confirm
   it("list a small Library in one answer, and take a Suggestion for each Document in one call", async () => {
-    const { core } = await startAgentsCore(replyingModel(), {}, { modelSetUp: false });
+    const { core } = await startAgentsCore(replyingModel(), ORGANIZE_ON, { modelSetUp: false });
     const sources = await createSourceFolder();
     const areas = { "Harbour works": 4, "Family health": 3, "Tax return": 3 };
     const files: string[] = [];
@@ -1057,7 +1068,7 @@ describe("outside agents", () => {
 
   // protects=a Library past one answer's room still pages, each answer within the size a client reads whole and saying how many wait in all, and a call past what one takes is not refused: it takes what it can and says how many to send again; nothing is made before Confirm (#3626); fails_when=an answer outgrows the bound, a page loses or repeats a Document, a large call is refused, or a Folder is made before Confirm
   it("page a large Library by size, and take what one call can of a larger one", async () => {
-    const { core } = await startAgentsCore(replyingModel(), {}, { modelSetUp: false });
+    const { core } = await startAgentsCore(replyingModel(), ORGANIZE_ON, { modelSetUp: false });
     const sources = await createSourceFolder();
     const long = (at: number) =>
       `# Survey ${at}\n\n${"The east quay survey records tide levels and wall cracks each week. ".repeat(40)}`;
@@ -1110,7 +1121,7 @@ describe("outside agents", () => {
 
   // protects=past LARGE_SORTING_FROM (200) Documents, list_sorting serves a proportional 40-Document sample within READ_PART_TOKENS, propagates unanimous clear Folder placements locally as IncarnaMind's own Suggestions with zero copied Tags and never touching User-filed Documents, exposes scoped proposed Folders in Round 2 (never across another pairing's wall), serves copied rows in compact batches so the model assigns their kind Tags while preserving origin="library" and suggested Folders, makes a single requested Document reachable via read_request, never returns an empty page while unsampled Documents wait, and Confirm + one Undo reverts Folders and Tags cleanly (#2737); fails_when=large Libraries copy Tags in code, attribute copied Folders to the agent, refile a User-filed Document, leak proposed Folders across pairings, hide a requested single Document, stall on an empty sample pool, create Folders before Confirm, or fail clean Undo
   it("sample, propagate clear Folders, tag copied rows via model batches, respect requested scope, and undo cleanly past 200 Documents", async () => {
-    const { core } = await startAgentsCore(replyingModel(), {}, { modelSetUp: false });
+    const { core } = await startAgentsCore(replyingModel(), ORGANIZE_ON, { modelSetUp: false });
     const sources = await createSourceFolder();
     const privateFolder = await core.createLibraryGroup({
       name: "Private wall",
@@ -1424,7 +1435,7 @@ describe("outside agents", () => {
 
   // protects=a new Folder an agent suggests for a Document in a Folder bound to a folder on disk is proposed inside that Folder, made there only at Confirm, and the Document filed in it, as the Library's own Organize of a Folder makes its subfolders (#3610); fails_when=the new Folder is proposed at the top level, which would take the Document out of its Project, or anything is made before Confirm
   it("suggest a new Folder for a Document in a Project inside the Project", async () => {
-    const { core } = await startAgentsCore(replyingModel(), {}, { modelSetUp: false });
+    const { core } = await startAgentsCore(replyingModel(), ORGANIZE_ON, { modelSetUp: false });
     const files = await createSourceFolder();
     await writeFile(join(files, "Quay plan.md"), "# Quay plan\n\nThe east quay holds 31 boats.\n");
     const linked = await core.addLinkedFolder(files);
@@ -1474,10 +1485,8 @@ describe("outside agents", () => {
         "create_mind",
         "hand_over_file",
         "list_minds",
-        "list_sorting",
         "propose_changes",
         "propose_deck_changes",
-        "propose_sorting",
         "publish_canvas",
         "read_canvas",
         "read_deck",
