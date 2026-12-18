@@ -11,5 +11,4 @@ export const messages = {
   "jev.settings.title": "TypeSafe Jev",
 
   "jev.waiting.notice": "Tags come once Organize and Tags has a model it can use.",
-  "jev.waiting.permission": "Tags wait until you allow Document text to go to {service}.",
 } as const satisfies Record<string, string>;

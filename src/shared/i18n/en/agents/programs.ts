@@ -51,7 +51,6 @@ export const messages = {
   "agents.programs.notFoundCount.other": "{count} programs",
   "agents.programs.notFoundDetail": "Not found on this computer.",
   "agents.programs.notFoundTitle": "Available to install",
-  "agents.programs.otherAppsTitle": "Other AI apps",
   "agents.programs.refresh": "Refresh",
   "agents.programs.refreshing": "Refreshing…",
   "agents.programs.toggleAria": "Use {agent} in IncarnaMind",

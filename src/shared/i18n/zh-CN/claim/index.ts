@@ -5,7 +5,6 @@ import { messages as addAllAsCitationsMessages } from "./addAllAsCitations";
 import { messages as addAsCitationMessages } from "./addAsCitation";
 import { messages as addedMessages } from "./added";
 import { messages as alreadyCitedMessages } from "./alreadyCited";
-import { messages as analysisNameMessages } from "./analysisName";
 import { messages as askToFixMessages } from "./askToFix";
 import { messages as calculatedMessages } from "./calculated";
 import { messages as cardMessages } from "./card";
@@ -21,7 +20,6 @@ import { messages as chosenCitationMessages } from "./chosenCitation";
 import { messages as citedCaseUncheckedMessages } from "./citedCaseUnchecked";
 import { messages as correctionMessages } from "./correction";
 import { messages as courtDecisionMessages } from "./courtDecision";
-import { messages as currencyClauseMessages } from "./currencyClause";
 import { messages as cutSentenceMessages } from "./cutSentence";
 import { messages as cutUnsupportedMessages } from "./cutUnsupported";
 import { messages as findSourcesMessages } from "./findSources";
@@ -87,7 +85,6 @@ export const messages = {
   ...addAsCitationMessages,
   ...addedMessages,
   ...alreadyCitedMessages,
-  ...analysisNameMessages,
   ...askToFixMessages,
   ...calculatedMessages,
   ...cardMessages,
@@ -103,7 +100,6 @@ export const messages = {
   ...citedCaseUncheckedMessages,
   ...correctionMessages,
   ...courtDecisionMessages,
-  ...currencyClauseMessages,
   ...cutSentenceMessages,
   ...cutUnsupportedMessages,
   ...findSourcesMessages,

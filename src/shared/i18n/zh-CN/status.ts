@@ -59,18 +59,6 @@ export const messages = {
   "status.sends.scans.onThisComputer":
     "扫描件的页面图片、文档名称和类型、文档类别，以及文件夹和你自己的标签的名称和描述，都留在这台电脑上。",
   "status.sends.withScans": "{text}{scans}",
-  "status.tagging.one": "正在为 1 个文档打标签…",
-  "status.tagging.other": "正在为 {count} 个文档打标签…",
-  "status.taggingFailed.full": "AI 模型未能打标签，可以重试。",
-  "status.taggingFailed.offline": "无法连接 AI 模型。恢复联网后会继续打标签。",
-  "status.taggingFailed.one": "1 个文档未能打标签",
-  "status.taggingFailed.other": "{count} 个文档未能打标签",
-  "status.taggingKeyRefused": "密钥被拒绝了",
-  "status.taggingKeyRefused.full": "密钥被拒绝了：打标签和整理会等到你保存可用的密钥后继续。",
-  "status.taggingPermission": "打标签需要你允许",
-  "status.taggingRateLimited.full": "已达到速率上限：打标签将在 {time} 继续。",
   "status.taggingStopped": "已停止打标签",
   "status.taggingWaiting": "打标签需要 AI 模型",
-  "status.taggingWith.one": "正在用 {service} 为 1 个文档打标签…",
-  "status.taggingWith.other": "正在用 {service} 为 {count} 个文档打标签…",
 } satisfies Record<keyof typeof english, string>;

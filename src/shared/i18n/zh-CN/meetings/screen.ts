@@ -9,7 +9,6 @@ export const messages = {
   "meetings.screen.choose": "选择窗口…",
   "meetings.screen.choosing": "正在开始读取窗口…",
   "meetings.screen.closed": "共享的窗口已关闭。",
-  "meetings.screen.continue": "继续",
   "meetings.screen.decline": "这次不用",
   "meetings.screen.denied": "IncarnaMind 没有“屏幕录制”权限，所以不读取共享屏幕。",
   "meetings.screen.downloading":

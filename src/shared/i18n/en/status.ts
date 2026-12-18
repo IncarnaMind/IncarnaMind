@@ -58,19 +58,6 @@ export const messages = {
   "status.sends.scans.onThisComputer":
     "For scans, page images, the Document’s name and type, the kinds of Document, and the names and descriptions of your Folders and your own Tags stay on this computer.",
   "status.sends.withScans": "{text} {scans}",
-  "status.tagging.one": "Tagging 1 Document…",
-  "status.tagging.other": "Tagging {count} Documents…",
-  "status.taggingFailed.full": "The AI model couldn’t tag them. Retry to try again.",
-  "status.taggingFailed.offline": "Can’t reach the AI model. Tagging resumes when you’re online.",
-  "status.taggingFailed.one": "1 Document couldn’t be tagged",
-  "status.taggingFailed.other": "{count} Documents couldn’t be tagged",
-  "status.taggingKeyRefused": "The key was refused",
-  "status.taggingKeyRefused.full":
-    "The key was refused: Tagging and Organize wait until you save a key that works.",
-  "status.taggingPermission": "Tags need your OK",
-  "status.taggingRateLimited.full": "Rate limit reached: tagging resumes at {time}.",
   "status.taggingStopped": "Tagging stopped",
   "status.taggingWaiting": "Tags need an AI model",
-  "status.taggingWith.one": "Tagging 1 Document with {service}…",
-  "status.taggingWith.other": "Tagging {count} Documents with {service}…",
 } as const satisfies Record<string, string>;

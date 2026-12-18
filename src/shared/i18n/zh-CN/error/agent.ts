@@ -4,7 +4,6 @@ export const messages = {
   "error.agent.askRequest": "无法读取这个交给智能体的请求。",
   "error.agent.cantAsk": "这个智能体现在无法读取这篇笔记。",
   "error.agent.cantAskNamed": "{agent} 现在无法读取这篇笔记。",
-  "error.agent.cantAskCanvas": "这个智能体现在无法读取这个页面。",
   "error.agent.cantAskDocument": "这个智能体现在无法读取这个文档。",
   "error.agent.cantOrganize": "这个智能体无法访问这些文档：请在“设置 › AI”中查看共享的文件夹。",
   "error.agent.enabledChoice": "是否开启程序必须是 true 或 false。",
