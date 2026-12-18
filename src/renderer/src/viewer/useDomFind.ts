@@ -107,12 +107,17 @@ export function useDomFind(
   const [current, setCurrent] = useState(-1);
   const [drawnSeq, setDrawnSeq] = useState(0);
   const [found, setFound] = useState<readonly Range[]>([]);
-  const drawn = useRef<{ seq: number; text: DrawnText } | null>(null);
+  const drawn = useRef<{ seq: number; body: HTMLElement; text: DrawnText } | null>(null);
   const scrolledSeq = useRef(-1);
   const lastAsked = useRef<string | null>(null);
+  // The element holding the words can be replaced, as when another cited place opens in the tab:
+  // Find reads and watches the one drawn now.
+  const [body, setBody] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (root.current !== body) setBody(root.current);
+  });
 
   useEffect(() => {
-    const body = root.current;
     if (!open || !body) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const observer = new MutationObserver(() => {
@@ -124,25 +129,28 @@ export function useDomFind(
       clearTimeout(timer);
       observer.disconnect();
     };
-  }, [open, root]);
+  }, [open, body]);
 
-  // A new query starts at the first match in view; words drawn again keep the place.
+  // A new query starts at the first match in view; words drawn again keep the place. The words
+  // are read again at each opening: while the bar is closed, nothing watches them change.
   useLayoutEffect(() => {
-    const body = root.current;
     const asked = open ? searched : null;
     const isNew = asked !== lastAsked.current;
     lastAsked.current = asked;
+    if (!open) drawn.current = null;
     if (!open || !body || searched.trim() === "") {
       setFound([]);
       return;
     }
-    if (drawn.current?.seq !== drawnSeq) drawn.current = { seq: drawnSeq, text: drawnText(body) };
+    if (drawn.current?.seq !== drawnSeq || drawn.current.body !== body) {
+      drawn.current = { seq: drawnSeq, body, text: drawnText(body) };
+    }
     const ranges = rangesOf(drawn.current.text, searched);
     setFound(ranges);
     if (!isNew) return;
     setCurrent(firstInView(ranges, scroller.current));
     navigate();
-  }, [open, searched, drawnSeq, root, scroller, navigate]);
+  }, [open, searched, drawnSeq, body, scroller, navigate]);
 
   const bounded = found.length === 0 ? -1 : Math.min(Math.max(current, 0), found.length - 1);
 
