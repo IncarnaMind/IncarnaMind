@@ -9,7 +9,6 @@ import {
   packWorkbookSheets,
   SHEET_RESULT_MAX_BYTES,
   SHEET_RESULT_MAX_TOKENS,
-  sheetContinuationNotice,
   sheetNameOfCellRef,
   sheetNameOfHeader,
   sheetsAsGiven,
@@ -97,7 +96,7 @@ describe("workbook sheet result bound and paging (#3974)", () => {
       const build = (partSheets: string[], sheetsNext: number | undefined) => ({
         mindId: "mind-1",
         task: "task-1",
-        how: sheetsNext !== undefined ? sheetContinuationNotice(sheetsNext) : "All parts given.",
+        how: sheetsNext !== undefined ? "More parts." : "All parts given.",
         sentences: from === undefined ? [{ n: 1, text: "100" }] : [],
         ...(partSheets.length > 0 && { sheets: partSheets }),
         ...(sheetsNext !== undefined && { sheetsNext }),
@@ -114,8 +113,6 @@ describe("workbook sheet result bound and paging (#3974)", () => {
       expect(size.bytes).toBeLessThanOrEqual(SHEET_RESULT_MAX_BYTES);
       collected.push(...packed.sheets);
       if (packed.sheetsNext === undefined) break;
-      expect(result.how).toContain("before judging");
-      expect(result.how).toContain(`sheetsFrom: ${packed.sheetsNext}`);
       from = packed.sheetsNext;
     }
 
@@ -150,7 +147,7 @@ describe("workbook sheet result bound and paging (#3974)", () => {
       const build = (partSheets: string[], sheetsNext: number | undefined) => ({
         mindId: "mind-zh",
         task: "task-zh",
-        how: sheetsNext !== undefined ? sheetContinuationNotice(sheetsNext) : "All parts given.",
+        how: sheetsNext !== undefined ? "More parts." : "All parts given.",
         sentences: [],
         ...(partSheets.length > 0 && { sheets: partSheets }),
         ...(sheetsNext !== undefined && { sheetsNext }),

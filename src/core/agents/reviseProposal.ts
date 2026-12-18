@@ -110,12 +110,6 @@ export const reviseRequestFor = (
   mindId: string | undefined,
 ): string | undefined => reviseTargetFor(grant, mindId)?.request;
 
-/** Joins `reviseReq` into `base` when present without mutating `base`. */
-export const withReviseRequest = (
-  base: ReadonlySet<string>,
-  reviseReq: string | undefined,
-): ReadonlySet<string> => (reviseReq ? new Set([...base, reviseReq]) : base);
-
 /** Scopes a revision to only the target card's proposal ids without mutating `base`. */
 export function withReviseTarget(
   base: ReadonlySet<string>,

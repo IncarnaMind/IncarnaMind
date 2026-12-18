@@ -6,7 +6,7 @@
 import type { CitationLocation, Document } from "../core/api";
 import type { Language } from "../core/language";
 import { formatBytes } from "./bytes";
-import { type DateOptions, formatDate, formatMonth, formatTime, formatYear } from "./dates";
+import { type DateOptions, formatDate, formatMonth, formatYear } from "./dates";
 import type { Translate } from "./locations";
 
 /** The zone a date is shown in: this computer's unless a test names one. */
@@ -79,15 +79,6 @@ export const shownFileDate = (
   language: Language,
   zone: Zone = {},
 ) => (from === "file" ? fileDate(value, language, zone) : formatDate(value, language, zone));
-
-/**
- * A time written in UTC as a check's model is told it beside the value: its day and time on this
- * computer's clock, the day the User's own apps show. Null for a date written any other way.
- */
-export function onThisClock(value: string, zone: Zone = {}): string | null {
-  if (!IN_UTC.test(value)) return null;
-  return `${formatDate(value, "en", zone)} ${formatTime(value, "en", { ...zone, twelveHour: false })}`;
-}
 
 type Properties = Extract<CitationLocation, { kind: "properties" }>;
 

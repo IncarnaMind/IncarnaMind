@@ -7,11 +7,7 @@ import {
 } from "../../src/core/agents/access";
 import { CONVERSATION_TOOLS, createAskedChecks } from "../../src/core/agents/askedChecks";
 import { createHandOverTurns } from "../../src/core/agents/handedFiles";
-import {
-  parseReviseProposal,
-  reviseRequestFor,
-  withReviseRequest,
-} from "../../src/core/agents/reviseProposal";
+import { parseReviseProposal, reviseRequestFor } from "../../src/core/agents/reviseProposal";
 import { createAgentWorkings } from "../../src/core/agents/workings";
 import {
   BLOCK_ID_ATTRIBUTE,
@@ -80,12 +76,6 @@ describe("Change Card follow-up revision helpers", () => {
     expect(reviseRequestFor(grant, "mind-other")).toBeUndefined();
     expect(reviseRequestFor({ kind: "check" }, "mind-1")).toBeUndefined();
     expect(reviseRequestFor(undefined, "mind-1")).toBeUndefined();
-
-    const base = new Set(["a"]);
-    const joined = withReviseRequest(base, "req-9");
-    expect([...joined]).toEqual(["a", "req-9"]);
-    expect([...base]).toEqual(["a"]);
-    expect(withReviseRequest(base, undefined)).toBe(base);
   });
 
   test("captures reviseProposal before async waits so taking a normal question mid-call cannot apply the revision without review", async () => {

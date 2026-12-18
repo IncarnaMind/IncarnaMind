@@ -207,35 +207,6 @@ export function comparisonRowMatchesFilter(
   return filters.every((filter) => cells.some((cell) => comparisonCellMatchesFilter(cell, filter)));
 }
 
-/** The title line's live counts, from the cells as they are now. */
-export function comparisonCellCounts(
-  cells: readonly Pick<
-    ComparisonCellAttributes,
-    "status" | "problem" | "resetsAt" | "edited" | "reviewed"
-  >[],
-): {
-  total: number;
-  settled: number;
-  toFill: number;
-  notFound: number;
-  failed: number;
-  stop: RunStop | null;
-} {
-  let settled = 0;
-  let toFill = 0;
-  let notFound = 0;
-  let failed = 0;
-  let stop: RunStop | null = null;
-  for (const cell of cells) {
-    if (cell.status === "done" || cell.status === "failed") settled++;
-    if (comparisonRefillable(cell, "fill", false)) toFill++;
-    if (cell.status === "failed" && cell.problem === "not-found") notFound++;
-    else if (cell.status === "failed") failed++;
-    stop ??= cellStop(cell);
-  }
-  return { total: cells.length, settled, toFill, notFound, failed, stop };
-}
-
 /**
  * What a cell without an Answer says, as a message: "not found", "not
  * checked: cost cap"… The editor shows it in the cell, after a "!", and the

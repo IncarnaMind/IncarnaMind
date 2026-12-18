@@ -9,7 +9,6 @@ import {
   formatMonth,
   formatShortDate,
   formatTime,
-  formatWeekdayDate,
   formatYear,
   usesTwelveHour,
 } from "../../src/shared/dates";
@@ -54,12 +53,6 @@ describe("the table", () => {
     expect(formatDate("2026-01-02T10:00:00Z", "en", UTC)).toBe("2 Jan 2026");
   });
 
-  test("a day with its weekday, and the year when it isn't this one", () => {
-    expect(formatWeekdayDate("2026-10-09T10:42:00Z", "en", UTC)).toBe("Friday 9 Oct");
-    expect(formatWeekdayDate("2026-10-09T10:42:00Z", "zh-CN", UTC)).toBe("10月9日星期五");
-    expect(formatWeekdayDate("2025-12-31T09:05:00Z", "en", UTC)).toBe("Wednesday, 31 Dec 2025");
-  });
-
   test("Long day: the weekday and the day in full, as Home's header shows today", () => {
     expect(formatLongDay("2026-10-19T09:30:00Z", "en", UTC)).toBe("Monday 19 October");
     expect(formatLongDay("2026-10-19T09:30:00Z", "zh-CN", UTC)).toBe("10月19日 星期一");
@@ -88,7 +81,6 @@ describe("the table", () => {
       formatDay,
       formatDate,
       formatShortDate,
-      formatWeekdayDate,
       formatMonth,
       formatYear,
       formatTime,
