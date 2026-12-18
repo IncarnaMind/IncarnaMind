@@ -170,6 +170,8 @@ export interface FilesBridge {
    * reached.
    */
   showLinkedFolder(linkedFolderId: string): Promise<void>;
+  /** Opens the system's settings where the User lets IncarnaMind read folders (macOS: Files and Folders). */
+  openFolderAccessSettings(): Promise<void>;
   /**
    * Whether Chromium's sandbox is off for this app (`--no-sandbox` or
    * `ELECTRON_DISABLE_SANDBOX`), the check Analyses make too: the window says so.
@@ -330,6 +332,7 @@ export const FILES_CHANNELS = {
   pickReferenceFile: "files:pickReferenceFile",
   pickWordFile: "files:pickWordFile",
   showLinkedFolder: "files:showLinkedFolder",
+  openFolderAccessSettings: "files:openFolderAccessSettings",
   runsWithoutSandbox: "files:runsWithoutSandbox",
   takeUnexpectedEnd: "files:takeUnexpectedEnd",
   logError: "files:logError",
