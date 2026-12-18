@@ -12051,6 +12051,13 @@ describe("conversation follows across Notes, History, and pre-upgrade migration 
     });
     await ended(3);
     expect(run.runs[2]?.prompt).toContain("default to the language of the current question");
+    await core.askInNote({
+      mindId: otherId,
+      words: "In my Note, explain the reasons for this claim “有人投了反对票。”",
+      conversationId: convOf(first),
+    });
+    await ended(4);
+    expect(run.runs[3]?.prompt).toContain("default to English");
     for (const turn of run.runs) {
       expect(turn.prompt).toContain("Follow the User's language instructions");
       expect(turn.prompt).toContain("Keep the language of text being edited");
