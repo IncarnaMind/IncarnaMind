@@ -1,9 +1,6 @@
 import type { messages as english } from "../en/palette";
 
 export const messages = {
-  "palette.ask": "就“{text}”提问",
-  "palette.ask.in": "在“{conversation}”里",
-  "palette.askRow": "提问“{text}”",
   "palette.empty": "名称和内容中都没有匹配项",
   "palette.empty.actions": "没有匹配的操作",
   "palette.group.actions": "操作",

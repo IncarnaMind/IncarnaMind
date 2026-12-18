@@ -193,8 +193,6 @@ export const messages = {
   "commands.yours.keys":
     "Keys and sign-ins are yours to change, not mine. They’re in Settings › AI.",
   "commands.yours.openDeleted": "Open Recently deleted",
-  "commands.yours.openFolderMenu": "Open the Folder’s menu",
-  "commands.yours.openSettings": "Open {page} settings",
   "commands.yours.permanent":
     "Deleting for good is yours to do, not mine. It’s in Recently deleted.",
   "commands.yours.privacy":
