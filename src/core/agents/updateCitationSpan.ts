@@ -23,22 +23,45 @@ export function withNamedWords(
   return { ...purpose, target: { ...purpose.target, replaces } };
 }
 
+const ESCAPED = /[\\`*_~[\]$<&=|]/;
+
+/** The words as read_mind's Markdown shows them, as text: escapes undone, emphasis marks out. */
+function withoutMarks(words: string): string {
+  let text = "";
+  for (let at = 0; at < words.length; at++) {
+    const char = words.charAt(at);
+    const next = words.charAt(at + 1);
+    if (char === "\\" && ESCAPED.test(next)) {
+      text += next;
+      at++;
+    } else if (char === "=" && next === "=") {
+      at++;
+    } else if (!"*_`~".includes(char)) {
+      text += char;
+    }
+  }
+  return text;
+}
+
 /**
- * The Block's prose before and after the named words, or `null` unless they stand exactly once
- * and `holdsTarget` says they hold the Citation's place; then the app's own sentence applies.
+ * The Block's prose before and after the named words, as given or as text without read_mind's
+ * marks, or `null` unless they stand exactly once and `holdsTarget` says they hold the Citation's
+ * place; then the app's own sentence applies.
  */
 function namedAffixes(
   prose: string,
   replaces: string,
   holdsTarget: (start: number, end: number) => boolean,
 ): { before: string; after: string } | null {
-  const words = stripBracketJoiners(replaces.replace(NOTE_HANDLE, ""));
-  if (words.trim() === "") return null;
-  const start = prose.indexOf(words);
-  if (start === -1 || prose.indexOf(words, start + 1) !== -1) return null;
-  const end = start + words.length;
-  if (!holdsTarget(start, end)) return null;
-  return { before: prose.slice(0, start), after: prose.slice(end) };
+  const given = stripBracketJoiners(replaces.replace(NOTE_HANDLE, ""));
+  for (const words of new Set([given, withoutMarks(given)])) {
+    if (words.trim() === "") continue;
+    const start = prose.indexOf(words);
+    if (start === -1 || prose.indexOf(words, start + 1) !== -1) continue;
+    const end = start + words.length;
+    if (holdsTarget(start, end)) return { before: prose.slice(0, start), after: prose.slice(end) };
+  }
+  return null;
 }
 
 export const hasAffixes = (prose: string, before: string, after: string): boolean =>
@@ -69,7 +92,8 @@ function holdsTarget(
   );
 }
 
-function resolveCurrentAffixes(
+/** The cited Block's prose before and after the app's own sentence around the Citation. */
+export function sentenceAffixes(
   beforeState: BlockRead,
   guard: UpdateCitationTarget,
 ): { before: string; after: string } | null {
@@ -116,16 +140,14 @@ function resolveCurrentAffixes(
   };
 }
 
-/** The cited Block's prose before and after the sentence an Update replaces: the words the program named, else the app's own sentence. */
-export function currentAffixes(
+/** The cited Block's prose before and after the words the program said its Update replaces. */
+export function namedWordsAffixes(
   state: BlockRead,
   target: UpdateCitationTarget,
 ): { before: string; after: string } | null {
-  const named =
-    target.replaces === undefined
-      ? null
-      : namedAffixes(state.prose, target.replaces, (start, end) =>
-          holdsTarget(state, target, start, end),
-        );
-  return named ?? resolveCurrentAffixes(state, target);
+  return target.replaces === undefined
+    ? null
+    : namedAffixes(state.prose, target.replaces, (start, end) =>
+        holdsTarget(state, target, start, end),
+      );
 }

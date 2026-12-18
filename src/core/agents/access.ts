@@ -464,7 +464,7 @@ import type { AgentSorting, SortingBatch, SortingProposal, SortingTaken } from "
 import type { DraftTargetResolver } from "./streamedDrafts";
 import { openTabs, TAB_FENCE } from "./tabs";
 import { recordToolDisclosure } from "./toolDisclosure";
-import { assertUpdateCitationScope } from "./updateCitationGuard";
+import { assertUpdateCitationScope, updateCitationWaits } from "./updateCitationGuard";
 import { withNamedWords } from "./updateCitationSpan";
 import { CHART_FENCE, type NoteVisuals, type VisualRefused } from "./visuals";
 import { within } from "./within";
@@ -13456,10 +13456,17 @@ export function createAgentAccess(
         };
         // Check >50% User-text rewrite before committing a Checkpoint or Undo step (#3839).
         let held = false;
-        if (immediate && resolvedAsked.some((each) => each.kind !== "add")) {
+        // An Update that only the program's named words allow may reach other sentences: it waits
+        // for the User, asked at once or from the Note (#4637).
+        let pastSentence = false;
+        const update = proposeBase.updateCitation;
+        const named = update?.kind === "update-citation" && update.target?.replaces !== undefined;
+        const mayHold = immediate && resolvedAsked.some((each) => each.kind !== "add");
+        if (named || mayHold) {
           try {
-            held = deps.mindBlocks(mind.id, (blocks) => {
-              if (!blocks.doc || ownTextLength(blocks, mind.id) === 0) return false;
+            ({ held, pastSentence } = deps.mindBlocks(mind.id, (blocks) => {
+              const ownText = mayHold && ownTextLength(blocks, mind.id) > 0;
+              if (!blocks.doc || (!ownText && !named)) return { held: false, pastSentence: false };
               const { note, placed } = assertVersionAndPlace(blocks);
               const copy = new Y.Doc();
               try {
@@ -13480,11 +13487,20 @@ export function createAgentAccess(
                   },
                   allowEmptyTab: true,
                 });
-                return waitsForUser(copy, new Set([request]), mind.id);
+                const past =
+                  update !== undefined &&
+                  named &&
+                  updateCitationWaits(copyBlocks, request, update, conversationFiles);
+                return {
+                  pastSentence: past,
+                  held:
+                    mayHold &&
+                    (past || (ownText && waitsForUser(copy, new Set([request]), mind.id))),
+                };
               } finally {
                 copy.destroy();
               }
-            });
+            }));
           } catch (error) {
             mapWriteError(error);
           }
@@ -13534,16 +13550,19 @@ export function createAgentAccess(
           const staging = isStage ? recordStaging(blocks.doc) : null;
           const proposed = proposeNamed(blocks, note, placed, {
             ...proposeBase,
-            made: revise.outsideAgentMade(
-              pairing,
-              deps.now(),
-              !reviseTarget && ((askedHere && front) || (own && madeFor !== null))
-                ? (front ?? madeFor)?.words
-                : undefined,
-              mode,
-              fromFixAsk,
-              grant?.reportedModel?.() ?? null,
-            ),
+            made: {
+              ...revise.outsideAgentMade(
+                pairing,
+                deps.now(),
+                !reviseTarget && ((askedHere && front) || (own && madeFor !== null))
+                  ? (front ?? madeFor)?.words
+                  : undefined,
+                mode,
+                fromFixAsk,
+                grant?.reportedModel?.() ?? null,
+              ),
+              ...(pastSentence && { pastSentence: true as const }),
+            },
             ...(mode === "core-accept" && { checkpoint: () => deps.checkpoint(mind.id) }),
             ...(isStage && { allowEmptyTab: true }),
             ...((askedHere || reviseTarget !== null) && {

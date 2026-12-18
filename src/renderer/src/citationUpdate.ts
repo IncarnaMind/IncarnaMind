@@ -18,7 +18,7 @@ import {
   waitForNoteTurn,
   waitWithin,
 } from "./citationUpdateState";
-import { sentenceForUpdate } from "./editor/citationSentence";
+import { sentenceForUpdate, standsAloneInParagraph } from "./editor/citationSentence";
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
 import { noteBusy, requestEdit, useEdits } from "./editWithAi";
 import { checksHandedFile } from "./handedFiles";
@@ -213,7 +213,7 @@ export function canUpdateCitedSentence(
 ): boolean {
   if (!wordsChanged) return true;
   if (mindId === null || pos === undefined) return false;
-  return !citationStandsAlone(editor, mindId, pos, wordsChanged);
+  return sentenceForUpdate(editor.state.doc, pos) !== null;
 }
 
 /** Changed words on a Citation whose paragraph holds no sentence to update (#4637). */
@@ -224,7 +224,7 @@ export function citationStandsAlone(
   wordsChanged: boolean,
 ): boolean {
   if (!wordsChanged || mindId === null || pos === undefined) return false;
-  return sentenceForUpdate(editor.state.doc, pos) === null;
+  return standsAloneInParagraph(editor.state.doc, pos);
 }
 
 export function followNewVersion({

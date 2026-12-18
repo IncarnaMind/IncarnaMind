@@ -17,6 +17,7 @@ import {
 } from "../../src/core/agents/proposals";
 import { withoutStaleCites } from "../../src/core/agents/updateCitationFiles";
 import { assertUpdateCitationScope } from "../../src/core/agents/updateCitationGuard";
+import { withNamedWords } from "../../src/core/agents/updateCitationSpan";
 import {
   CITATION_NODE,
   GENERATED_MARK,
@@ -2655,5 +2656,68 @@ describe("#4637 the program names the words its Update replaces", () => {
         "Stock fell approx. US$3m.",
       ),
     ).toEqual(outside);
+  });
+
+  // fails_when=named words that leave the Citation out let a rewrite of other words through
+  test("named words that don't hold the Citation are refused, even when only they change", () => {
+    expect(
+      propose(
+        approx,
+        "Sales fell[cite:v2tok]. Costs were approx.[kept:1] US$40m in 2025. Prices stayed.",
+        "Sales held.",
+      ),
+    ).toEqual(outside);
+  });
+
+  // fails_when=named words copied from read_mind with their bold or escape marks never match the text
+  test("named words match as read_mind shows them, bold and escaped characters included", () => {
+    const bold: JSONContent[] = [
+      {
+        type: "paragraph",
+        attrs: { id: "p-abbr" },
+        content: [
+          { type: "text", text: "Sales held. Costs were approx." },
+          citeNode("c-stale", "docA", V1, "Costs were approx. US$40m in 2025."),
+          { type: "text", text: " " },
+          { type: "text", text: "US$40m", marks: [{ type: "bold" }] },
+          { type: "text", text: " in net_fee terms. Prices stayed." },
+        ],
+      },
+    ];
+    expect(
+      propose(
+        bold,
+        "Sales held. Costs were approx. US$45m in net_fee terms[cite:v2tok]. Prices stayed.",
+        "Costs were approx.[kept:1] **US\\$40m** in net\\_fee terms.",
+      ),
+    ).toMatchObject({ ok: true });
+  });
+});
+
+describe("#4637 one named change per Update", () => {
+  const purpose = {
+    kind: "update-citation" as const,
+    target: {
+      blockId: "p-abbr",
+      before: "",
+      sentence: "Costs were approx.",
+      after: "",
+      documentId: "docA",
+      newContentHash: V2,
+    },
+  };
+
+  // fails_when=a call with several named changes picks one of them as the sentence's words
+  test("words count only when exactly one change names them", () => {
+    expect(
+      withNamedWords(purpose, [{ paragraph: "p1", text: "x", replaces: "Costs were approx." }]),
+    ).toMatchObject({ target: { replaces: "Costs were approx." } });
+    expect(
+      withNamedWords(purpose, [
+        { paragraph: "p1", text: "x", replaces: "Costs were approx." },
+        { paragraph: "p1", text: "y", replaces: "Prices stayed." },
+      ]),
+    ).toBe(purpose);
+    expect(withNamedWords(purpose, [{ paragraph: "p1", text: "x" }])).toBe(purpose);
   });
 });
