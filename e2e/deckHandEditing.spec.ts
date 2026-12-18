@@ -866,6 +866,10 @@ test("a change that waits keeps its line and its Save a copy when its file goes 
 });
 
 test("a folder that takes no new file is named, and the copy's receipt names the folder it went to", async () => {
+  test.skip(
+    process.platform === "win32",
+    "A folder's mode refuses no new file on Windows; deckUnwritableCases covers the refusal there.",
+  );
   const { app, window, viewer, first } = await opened();
   try {
     await chmod(sources, 0o555);
