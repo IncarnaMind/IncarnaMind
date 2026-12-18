@@ -4,7 +4,7 @@
  * is reached through its Note, and a hit inside it is the Note's. Pure: no
  * store, no bridge, so the tests import it.
  */
-import type { Document, DocumentGroupAssignment, DocumentTextMatch, Mind } from "../../core/api";
+import type { Document, DocumentGroupAssignment, Mind } from "../../core/api";
 import { clockTime } from "../../shared/clock";
 import { mindName } from "../../shared/naming";
 import type { Translate } from "./objects";
@@ -50,20 +50,6 @@ export function withTranscriptsFiled<
         ];
   });
   return owned.length === 0 ? [...assignments] : [...assignments, ...owned];
-}
-
-/** The meetings words found inside Documents were said in, each with its Note. */
-export function meetingHitsOf(
-  matches: ReadonlyMap<string, DocumentTextMatch> | null,
-  documents: readonly Pick<Document, "id" | "meetingMindId">[],
-  minds: readonly Mind[],
-): { match: DocumentTextMatch; note: Mind }[] {
-  if (!matches) return [];
-  return documents.flatMap((document) => {
-    const match = matches.get(document.id);
-    const note = match && noteOf(document, minds);
-    return match && note ? [{ match, note }] : [];
-  });
 }
 
 /** The Folder a Document is in, as the window places it: a meeting's Transcript's is its Note's. */

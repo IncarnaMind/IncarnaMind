@@ -16,13 +16,11 @@ import {
   figureBasisShown,
   figureCheckShown,
   judgedShown,
-  keepRecordCites,
   type LiveFooting,
   namedReason,
   saysNotFound,
 } from "../shared/claimChecks";
-import { resultFromParts } from "../shared/claimParts";
-import { aggregateFigureResults, figureProblem, readFigureFinding } from "../shared/figureChecks";
+import { figureProblem, readFigureFinding } from "../shared/figureChecks";
 import { type FootingEntry, figureFooting } from "../shared/figureFooting";
 import {
   calculatedFiguresIn,
@@ -60,9 +58,7 @@ import { type AnswerDocuments, createCitationSession } from "./answers/citations
 import type {
   AnalysisTableBinding,
   CellFigurePlace,
-  ClaimCheckResult,
   FigureCheckAttributes,
-  FigureCheckResult,
   FigureFinding,
   FigureFootingNow,
   FigureInput,
@@ -119,80 +115,6 @@ export interface FigureScheduleInput extends CheckedNow {
   keptInside?: (documentId: string) => string | null;
   /** What a total's source footing reads, to name the rows of its source its table leaves out. */
   documents: SourceDocuments;
-}
-
-/** A result worked out again from its parts or figures, with the sentence's record cites (#1709). */
-const keepingRecordCites = (checked: ClaimCheckResult, worked: ClaimCheckResult) =>
-  keepRecordCites(worked, checked.recordCites);
-
-export function augmentFigureFooting(
-  blocks: Y.XmlFragment,
-  result: ClaimCheckResult,
-  documents: SourceDocuments,
-  now?: CheckedNow,
-): ClaimCheckResult {
-  if (result.parts) result = keepingRecordCites(result, resultFromParts(result.parts));
-  if (!result.figures?.length) return result;
-  const occurrences = figuresInMind(blocks);
-  const incoming = new Map(result.figures.map((figure) => [figure.id, figure]));
-  const findings = new Map<string, FigureFinding>(
-    occurrences.map((occurrence) => [occurrence.id, emptyFinding(occurrence)]),
-  );
-  const checked = new Set<string>();
-  const figureContexts = new Map(
-    occurrences.map((occurrence) => [occurrence.id, occurrence.context]),
-  );
-  for (const owner of checkedSentences(blocks)) {
-    for (const child of owner.check.figures ?? []) {
-      const occurrence = occurrences.find((occurrence) => occurrence.id === child.id);
-      if (!occurrence || !sameOccurrence(occurrence, child) || owner.sentence !== child.text)
-        continue;
-      if (
-        now &&
-        figureBasisShown(child, { ...now, text: owner.sentence, figureContexts }).state !==
-          "needs-recheck" &&
-        (child.state === "supported" || child.state === "contradicted")
-      ) {
-        findings.set(child.id, child);
-        checked.add(child.id);
-      }
-    }
-  }
-  for (const occurrence of occurrences) {
-    const next = incoming.get(occurrence.id);
-    if (!next || next.context !== occurrence.context) continue;
-    findings.set(next.id, next);
-    if (next.result.verdict === "supported" || next.result.verdict === "contradicted")
-      checked.add(next.id);
-  }
-  const footings = tableFooting(occurrences, findings, placesIn(blocks));
-  const figures = result.figures.map((figure): FigureCheckResult => {
-    const footing = footings.get(figure.id) ?? [];
-    const sourceFooting =
-      figure.result.verdict === "supported"
-        ? sourceFootingsOf(figure, footing, findings, checked, documents)
-        : [];
-    return { ...figure, footing, sourceFooting };
-  });
-  if (result.parts) {
-    const updated = new Map(figures.map((figure) => [figure.id, figure]));
-    return keepingRecordCites(
-      result,
-      resultFromParts(
-        result.parts.map((part) => ({
-          ...part,
-          ...(part.figures && {
-            figures: part.figures.map((figure) => updated.get(figure.id) ?? figure),
-          }),
-        })),
-      ),
-    );
-  }
-  return keepingRecordCites(result, {
-    ...aggregateFigureResults(figures, result.remainder),
-    figures,
-    remainder: result.remainder,
-  });
 }
 
 function sourceFigure(input: FigureInput, units: readonly UnitText[]): Figure | null {

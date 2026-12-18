@@ -80,16 +80,6 @@ export function linkedFolderEmptyState(
   return null;
 }
 
-/**
- * How far its indexing is, from 0 to 1, for the thin bar under its row: only
- * while some files are still to be indexed (or paused part way). Null otherwise.
- */
-export function indexingShare(state: LinkedFolderRowState): number | null {
-  if (state.kind !== "indexing" && state.kind !== "paused") return null;
-  if (state.files <= 0 || state.indexed >= state.files) return null;
-  return Math.max(0, state.indexed / state.files);
-}
-
 /** A whole number with the language's digit grouping: "3,214". */
 export function formatCount(count: number, language: Language): string {
   return new Intl.NumberFormat(language).format(count);

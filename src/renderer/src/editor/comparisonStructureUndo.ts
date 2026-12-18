@@ -288,6 +288,3 @@ function installKeys(editor: Editor): void {
   document.addEventListener("keydown", onKey, true);
   editor.on("destroy", () => document.removeEventListener("keydown", onKey, true));
 }
-
-/** For the Edit menu, with the note focused: the app's history first, then the note's own. */
-export const undoFromMenu = undoNoteHistory;
