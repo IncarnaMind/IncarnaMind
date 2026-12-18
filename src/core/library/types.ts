@@ -268,6 +268,11 @@ export interface LibrarySnapshot {
    * are in no Folder until confirmed: the Library's top line says so until the Review is opened.
    */
   reviewMoved?: number;
+  /**
+   * Organize and background tagging are frozen (#4169): the window offers no way into Suggestions
+   * or a Re-tag, while what already waits there is kept (#4649).
+   */
+  organizeFrozen?: true;
 }
 
 export interface LibraryGroupInput {

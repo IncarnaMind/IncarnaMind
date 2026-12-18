@@ -1743,6 +1743,7 @@ export function createLibrary(options: {
         asksFor: asksFor(saved),
         reviewCount: options.reviewCount(),
         ...(reviewMoved() > 0 && { reviewMoved: reviewMoved() }),
+        ...(!bgTagging() && { organizeFrozen: true as const }),
       };
     },
     /**

@@ -1,4 +1,5 @@
 import type { Document, UnreadReason } from "../../core/api";
+import { formatLimit } from "../../shared/bytes";
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { olderOfficeStep } from "../../shared/skippedFiles";
 import {
@@ -24,6 +25,8 @@ export interface DocumentFix {
    * PowerPoint 97–2003 file under a newer one's name (#4032).
    */
   convert?: "docx" | "xlsx" | "pptx";
+  /** The reading limit the file is over, in megabytes, for `reason` to name. */
+  limit?: number;
 }
 
 /** What a Document with no text says, by why it has none (#4032). */
@@ -113,7 +116,14 @@ export function documentFix(doc: Document): DocumentFix | null {
     case "password-protected":
       return { reason: "library.fix.password", open: here, retry: here ? "retry" : null };
     case "too-large":
-      return { reason: "library.fix.tooLarge", open: here, retry: null };
+      return doc.failure.limit === undefined
+        ? { reason: "library.fix.tooLarge", open: here, retry: null }
+        : {
+            reason: "library.fix.tooLargeLimit",
+            limit: doc.failure.limit,
+            open: here,
+            retry: null,
+          };
     case "picture-unreadable":
       return { reason: "library.fix.pictureUnreadable", open: here, retry: null };
     case "pages-unread":
@@ -139,3 +149,10 @@ export function documentFix(doc: Document): DocumentFix | null {
  */
 export const canOpenFix = (doc: Document): boolean =>
   documentFix(doc)?.open === true && userFile(doc);
+
+/** A fix's reason in words, with the limit a file is over in the User's units. */
+export const fixReason = (
+  fix: DocumentFix,
+  t: (key: MessageKey, params?: MessageParams) => string,
+): string =>
+  t(fix.reason, fix.limit === undefined ? fix.params : { limit: formatLimit(fix.limit, t) });

@@ -22,6 +22,7 @@ import type {
 
 export type { FigureScheduleModel, FigureScheduleReason, NoteActionLibrary };
 
+import type { CreateMindInput } from "./createMindInput";
 import type {
   DeckProposal,
   DeckProposalAccepted,
@@ -242,25 +243,7 @@ export type MindKind = (typeof MIND_KINDS)[number];
 /** The kind of every Mind made before kinds existed, and of a new Mind by default. */
 export const DEFAULT_MIND_KIND: MindKind = "mind";
 
-export interface CreateMindInput {
-  title?: string;
-  /**
-   * Its text starts with its title as a Heading 1, as a Mind made with its
-   * name does (#908); with no title, an empty one, its title to be typed.
-   */
-  headed?: boolean;
-  /** Defaults to `"mind"`. */
-  kind?: MindKind;
-  /** The Folder to make it in; none, or null: Not in a Folder. */
-  folderId?: string | null;
-  /**
-   * The model it is made from a conversation with (#2836): it becomes the Note's own pick, unless
-   * it is the Answers default or its provider isn't saved.
-   */
-  model?: ChatModelChoice | null;
-  /** The Search scope the Note starts with, stored in its Yjs settings (`setMindScope`, #4275). */
-  scope?: SearchScope | null;
-}
+export type { CreateMindInput } from "./createMindInput";
 
 /**
  * The newest content schema this version understands: the node types, marks
@@ -2690,6 +2673,8 @@ export type CitationCheckReason =
   | "picture"
   /** Can't check: the quote covers a word the text recognition may have misread (#535). */
   | "unsure-word"
+  /** Can't check: the cited sheet is hidden in the workbook, and its hidden sheets aren't read (#2338). */
+  | "hidden-sheet"
   /** Can't check from this Note: the Document stays inside a walled Folder. */
   | "kept-inside"
   /** Can't check: the Document was deleted. */
@@ -2727,6 +2712,7 @@ export const CITATION_CHECK_REASONS = [
   "no-text",
   "picture",
   "unsure-word",
+  "hidden-sheet",
   "kept-inside",
   "document-removed",
   "answer-limit",
@@ -4871,8 +4857,10 @@ export type DocumentFailureReason =
   | "misnamed"
   | "password-protected"
   /**
-   * A Word, PowerPoint or Excel file too large to open: over 500 MB, or with
-   * parts that inflate past 1 GB together. The message names the limit.
+   * A file too large to read: a text, Markdown or subtitle file over 150 MB, an HTML file over
+   * 64 MB, a Word, PowerPoint or Excel file over 500 MB, with a part that inflates past 64 MB,
+   * or with parts that inflate past 1 GB together. `DocumentFailure.limit` names the limit when it
+   * is the file's own size.
    */
   | "too-large"
   /**
@@ -4908,6 +4896,11 @@ export interface DocumentFailure {
   pages?: number[];
   /** "misnamed": what the file really is. */
   contentKind?: ContentKind;
+  /**
+   * "too-large": the limit on the file's own size it is over, in megabytes. Absent when a part, or
+   * parts together, went past theirs: that number isn't one the file's size shows.
+   */
+  limit?: number;
 }
 
 /**
@@ -13647,6 +13640,8 @@ export type OwnAiCheckProblem =
   | "unreadable"
   /** Its service ended the request with an error it didn't name: a sign-in or a plan's limit, say. */
   | "service"
+  /** It couldn't connect: its program said so, or named no cause while the computer was offline. */
+  | "offline"
   /** A check report was refused twice for the same reason and stopped (#3961). */
   | "refused"
   /** Evidence for one or more sentences couldn't be kept while the other marks stood (#3961). */
@@ -15357,6 +15352,11 @@ export interface CoreApi extends VersionsApi {
    * NotFoundError for a Mind that isn't there.
    */
   changeLayout(windowId: string, change: LayoutChange): Promise<WindowLayout>;
+  /**
+   * The Notes whose box holds words or a choice for the next Question, in a window, all of them
+   * each time: a Note made by New note is never discarded while one is (#1337).
+   */
+  setNotesInUse(windowId: string, mindIds: string[]): Promise<void>;
   /**
    * Adds PDF, TXT and Markdown files on their own, given their absolute
    * paths. Each is indexed where it is, never copied, and queued for
@@ -17959,6 +17959,7 @@ const methods: Record<CoreApiMethod, true> = {
   updateSettings: true,
   getLayout: true,
   changeLayout: true,
+  setNotesInUse: true,
   addDocuments: true,
   saveWebPage: true,
   keepWebPageLook: true,

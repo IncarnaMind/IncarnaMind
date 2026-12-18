@@ -119,6 +119,44 @@ describe("the first Record's sheet and the speech model", () => {
     expect(bridge.downloadTranscriptionModel).toHaveBeenCalledTimes(1);
   });
 
+  // protects=when every source failed the speech model's download, the sheet's card offers Details with each source's error, as the meeting bar does (#4158); fails_when=the card has only its failure and Try again; no_claim=picking a source, which e2e/modelSources.spec.ts covers.
+  test("when every source failed, the sheet's card offers Details with each source's error", async () => {
+    bridge.getTranscriptionModel.mockImplementationOnce(async () => ({
+      ...NOT_DOWNLOADED,
+      state: "failed" as const,
+      error: {
+        kind: "network" as const,
+        message: "Every source failed.",
+        sources: [
+          { source: "huggingface" as const, message: "HTTP 403" },
+          { source: "modelscope" as const, message: "HTTP 404" },
+        ],
+      },
+    }));
+    const container = await firstRecord(null);
+    const details = find(container, "speech-model-details") as HTMLButtonElement | null;
+    expect(details?.textContent).toBe("Details");
+    expect(find(container, "speech-model-sources")).toBeNull();
+    await act(async () => details?.click());
+    expect(find(container, "speech-model-sources")?.textContent).toContain("HTTP 403");
+    expect(find(container, "speech-model-sources")?.textContent).toContain("HTTP 404");
+    expect(bridge.downloadTranscriptionModel).not.toHaveBeenCalled();
+  });
+
+  // protects=a press on the dimmed area around the sheet closes it as Cancel does, as the other dialogs do (#4158), making no Meeting; fails_when=the sheet stays open, or the press starts the recording; no_claim=Esc, which the e2e covers.
+  test("a press on the dimmed area closes the sheet without recording", async () => {
+    const recorded = vi.fn();
+    const container = await firstRecord("local");
+    await act(async () => useRequests.getState().ask({ firstRecording: recorded }));
+    const dialog = find(container, "first-recording");
+    expect(dialog).not.toBeNull();
+    await act(async () => {
+      dialog?.dispatchEvent(new view.Event("mousedown", { bubbles: true, cancelable: true }));
+    });
+    expect(useRequests.getState().firstRecording).toBeNull();
+    expect(recorded).not.toHaveBeenCalled();
+  });
+
   test.each([
     ["the first run chose this computer", "local" as const, true],
     ["the first run chose a cloud service", "deepgram" as const, true],

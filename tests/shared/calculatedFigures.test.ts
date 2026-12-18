@@ -163,6 +163,17 @@ test("a Citation retains its reason and quoted words through the shared readers"
   expect(readFigureCitation({ ...value, location: JSON.stringify(value.location) })).toEqual(value);
 });
 
+// protects=a figure's Citation into a sheet the workbook hides keeps its can't-check reason and its sheet (#2338); fails_when=the reader reads it as no Citation
+test("a Citation that can't be checked because its sheet is hidden reads back as it was", () => {
+  const value = {
+    ...citation(),
+    location: { kind: "rows", sheet: "Q3 raw", from: 2, to: 2 },
+    check: "cant-check",
+    checkReason: "hidden-sheet",
+  };
+  expect(readFigureCitation(value)).toEqual(value);
+});
+
 // protects=a figure's Citation keeps the next page its Answer's quoted words ran on to (#2504) with the rest of it, and a malformed one is no Citation; fails_when=the reader drops a found Citation whose quoted words ran on, or reads a broken run-on page as one; no_claim=how the card shows it.
 test("a Citation whose quoted words ran on to the next page reads back with that page", () => {
   const value = { ...citation(), quotedWords: { runsOnTo: { kind: "page", from: 4, to: 4 } } };

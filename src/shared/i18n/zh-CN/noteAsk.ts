@@ -200,6 +200,7 @@ export const messages = {
   "noteAsk.problem.no-answer": "{agent} 在这台电脑上没有响应，没有发送任何内容。再试一次。",
   "noteAsk.problem.no-marks": "{agent} 已结束，但没有做任何修改。",
   "noteAsk.problem.no-reply": "{agent} 没有回复就结束了。",
+  "noteAsk.problem.offline": "{agent} 无法连接。请检查网络连接。",
   "noteAsk.problem.outside": "{agent} 要做这次请求以外的事，已停止。",
   "noteAsk.problem.plan-limit": "{agent} 订阅或 API 密钥已达用量上限。",
   "noteAsk.problem.planLimit.key": "{agent} API 密钥已达用量上限。",

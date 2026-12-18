@@ -216,6 +216,7 @@ export const messages = {
     "{agent} didn’t answer on this computer, so nothing was sent. Try again.",
   "noteAsk.problem.no-marks": "{agent} finished without changing anything.",
   "noteAsk.problem.no-reply": "{agent} ended without a reply.",
+  "noteAsk.problem.offline": "{agent} couldn’t connect. Check your internet connection.",
   "noteAsk.problem.outside": "{agent} stopped because it asked for something outside this request.",
   "noteAsk.problem.plan-limit": "Your {agent} plan or API key has reached its limit.",
   "noteAsk.problem.planLimit.key": "Your {agent} API key has reached its limit.",

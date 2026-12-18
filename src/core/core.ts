@@ -379,6 +379,7 @@ import { turnOnAtFirstStart } from "./firstStart";
 import { createFolders, folderIdFor } from "./folders";
 import { LANGUAGE_NAMES, LANGUAGES, systemRegion } from "./language";
 import { createLayouts, parseLayoutChange } from "./layout";
+import { createLeftEmptyNotes } from "./leftEmptyNotes";
 import { CLASSIFICATION_FLOW_SENDS, createLibrary, SCAN_IMAGES_FLOW_SENDS } from "./library";
 import { automaticGroupClassifier } from "./library/automatic";
 import { createBatches } from "./library/batches";
@@ -448,12 +449,12 @@ import { createMindSnapshots } from "./mindSnapshots";
 import { createMindSources } from "./mindSources";
 import {
   createMinds,
+  madeMindOptions,
   type NewMind,
   parseCreateMindInput,
   parseFolderChoice,
   parseIds,
   parseMindId,
-  parseMindModel,
 } from "./minds";
 import {
   contentWithoutChecks,
@@ -5715,7 +5716,10 @@ export function createCore(adapters: CoreAdapters): Core {
     documentExists: (documentId) => documents.getMany([documentId]).length > 0,
     canvasExists: (canvasId) => canvases.get(canvasId) !== null,
     changed: (windowId, layout) => events.emit("layout.changed", { windowId, layout }),
+    leftEmpty: () => leftEmptyNotes,
   });
+  const parts = { db, content, minds, layouts, recentlyDeleted, removeMind, now };
+  const leftEmptyNotes = createLeftEmptyNotes(parts, () => ownAiConversations);
   // The example Mind: its Citations are checked once its Documents have been read.
   const examples = createExamples({
     source: adapters.paths.examples,
@@ -7536,6 +7540,7 @@ export function createCore(adapters: CoreAdapters): Core {
     version: adapters.agents?.version ?? "0.0.0",
     ...(adapters.conversationFiles && { conversationFiles: true }),
     access: {
+      organizes: adapters.backgroundTagging === true,
       sorting: createAgentSorting(
         db,
         () => settings.get().language,
@@ -8758,6 +8763,7 @@ export function createCore(adapters: CoreAdapters): Core {
     log: adapters.log ?? silentLogger,
   });
   mindIndex.start();
+  leftEmptyNotes.purge();
 
   // Everything a Task needs is up: those a quit or a crash left go on, or wait for the User.
   tasks.settleOrphans();
@@ -8781,11 +8787,9 @@ export function createCore(adapters: CoreAdapters): Core {
   // Async on purpose: the renderer reaches these over IPC, and a future hosted core may be remote.
   api = {
     createMind: async (input) =>
-      makeMind(parseCreateMindInput(input), {
-        headed: isRecord(input) && input.headed === true,
-        model: isRecord(input) ? parseMindModel(input.model) : null,
-        scope: isRecord(input) && input.scope != null ? parseSearchScope(input.scope) : null,
-      }),
+      leftEmptyNotes.made(input, () =>
+        makeMind(parseCreateMindInput(input), madeMindOptions(input)),
+      ),
     duplicateMind: async (mindId) => {
       const source = minds.get(mindId);
       const name = mindName(source) || translate(settings.get().language, "mind.untitled");
@@ -8931,7 +8935,7 @@ export function createCore(adapters: CoreAdapters): Core {
       return { mind, access: prepared.access, state: content.state(mind.id) };
     },
     applyMindUpdate: async (mindId, update) => {
-      const id = writableMind(mindId).id;
+      const id = writableMind(leftEmptyNotes.written(mindId)).id;
       const apply = () => content.apply(id, update);
       const applied = () =>
         ownAiConversations.noteChanged(
@@ -9082,6 +9086,7 @@ export function createCore(adapters: CoreAdapters): Core {
     getLayout: async (windowId) => layouts.get(windowId),
     changeLayout: async (windowId, change) =>
       layouts.change(windowId, checkTargets.tabOf(parseLayoutChange(change))),
+    setNotesInUse: async (windowId, mindIds) => leftEmptyNotes.setInUse(windowId, mindIds),
     updateSettings: async (patch) => {
       // Each chat model chosen (default, quick tasks, images) must be on a saved provider.
       const user = isRecord(patch) && isRecord(patch.user) ? patch.user : {};
@@ -11481,7 +11486,7 @@ export function createCore(adapters: CoreAdapters): Core {
     windowCalled: (window, method, input) => windows.called(window, method, input),
     windowGone: (window) => windows.gone(window),
     windowReloaded: (window) => windows.reloaded(window),
-    dropLayout: (windowId) => layouts.drop(windowId),
+    dropLayout: (windowId) => leftEmptyNotes.windowClosed(windowId, () => layouts.drop(windowId)),
     on: (event, listener) => events.on(event, listener),
     onAnyEvent: (listener) => events.onAny(listener),
     dataFlows: consent.registry,
@@ -11492,6 +11497,8 @@ export function createCore(adapters: CoreAdapters): Core {
     prepareChatModel: (choice) => chat.prepareModel(choice),
     close: () => {
       if (lifetime.signal.aborted) return;
+      // As if each tab closed, before anything below stops (#1337).
+      leftEmptyNotes.quitting();
       lifetime.abort();
       // First, so no layout reads a Document after the database below has closed.
       filesClosing.close();

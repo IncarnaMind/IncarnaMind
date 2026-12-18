@@ -32,6 +32,10 @@ const BUILT_FROM_PARTS: Record<string, string[]> = {
   "library-tab": TAB_OF_A_KIND,
   // biome-ignore lint/suspicious/noTemplateCurlyInString: the text of the app's own template.
   "page-menu": ['testId="page"', "`${prefix}-menu`"],
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: the text of the app's own template.
+  "move-to-picker": ['testId="move-to"', "`${testId}-picker`"],
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: the text of the app's own template.
+  "move-to-option": ['testId="move-to"', "`${testId}-option`"],
 };
 
 const ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;

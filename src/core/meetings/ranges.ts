@@ -23,3 +23,15 @@ export function addRange(ranges: Range[], range: Range): Range[] {
     (a, b) => a.fromMs - b.fromMs,
   );
 }
+
+/** The parts of a stretch's audio: the computer's alone for its own stretch, both sources for the rest. */
+export const partsIn = <P extends { source: AudioSource; offsetMs: number; durationMs: number }>(
+  parts: readonly P[],
+  range: Range,
+): P[] =>
+  parts.filter(
+    (part) =>
+      (range.source !== "system" || part.source === "system") &&
+      part.offsetMs < range.toMs &&
+      part.offsetMs + part.durationMs > range.fromMs,
+  );

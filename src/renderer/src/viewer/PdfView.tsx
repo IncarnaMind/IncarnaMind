@@ -52,6 +52,7 @@ import {
   type PdfFindMatch,
   type PdfFindRun,
 } from "./pdfFind";
+import { CSS_UNITS, PAGE_PADDING, type PageSize, pageScales } from "./pdfFit";
 import {
   isMissingDocumentError,
   isPasswordError,
@@ -107,18 +108,10 @@ async function getPageTextSource(
   return source;
 }
 
-/** CSS pixels per PDF point: at 100% a page shows at its printed size. */
-const CSS_UNITS = 96 / 72;
 /** On macOS ⌘ with the wheel zooms too, as Ctrl does. */
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
-/**
- * Fitted to the width, a page may be smaller than the smallest step, e.g. in
- * a narrow viewer with the outline beside it: it fits what width there is.
- */
-const MIN_FIT_ZOOM = 0.05;
 /** Space between pages, and around them, in CSS pixels. */
 const PAGE_GAP = 16;
-const PAGE_PADDING = 24;
 /** Extra space reserved above page 1 while Find in Document is open so top-of-page matches clear the bar. */
 const FIND_BAR_CLEARANCE = 56;
 /** A canvas larger than this many pixels is drawn at a lower resolution, to bound memory. */
@@ -132,12 +125,6 @@ const RERENDER_DELAY = 150;
 const ZOOM_EPSILON = 1e-6;
 /** The most pages a quote is looked for across. */
 const MAX_QUOTE_PAGES = 10;
-
-/** A page's size at 100% scale, in PDF points. */
-interface PageSize {
-  width: number;
-  height: number;
-}
 
 /** Part of a quote, in one of a page's text runs (`item` indexes its text layer's runs). */
 interface RunHighlight {
@@ -524,16 +511,17 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
     top: number;
   } | null>(null);
 
-  const scale =
-    zoom.fit && viewportWidth > 0
-      ? clamp(
-          (viewportWidth - 2 * PAGE_PADDING) / firstPage.width,
-          MIN_FIT_ZOOM * CSS_UNITS,
-          MAX_ZOOM * CSS_UNITS,
-        )
-      : zoom.fit
-        ? CSS_UNITS
-        : zoom.zoom * CSS_UNITS;
+  const scales = pageScales({
+    fit: zoom.fit,
+    viewWidth: viewportWidth,
+    first: firstPage,
+    zoom: zoom.fit ? 1 : zoom.zoom,
+  });
+  const scale = scales.base;
+  const zoomOfPage = (page: number) => scales.of(sizes[page - 1] ?? firstPage) / CSS_UNITS;
+  /** The zoom a wheel or pinch goes on from at a page: under Fit width, that page's own. */
+  const zoomFrom = useRef(zoomOfPage);
+  zoomFrom.current = zoom.fit ? zoomOfPage : () => shownZoom.current;
 
   // A wheel event requests its zoom before React can cancel an in-flight draw.
   const isCurrentScale = useCallback(
@@ -691,36 +679,43 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
     if (!element) return;
     container.scrollTop = element.offsetTop + anchor.current.fraction * element.offsetHeight;
     if (placed.current) placed.current.scrollTop = container.scrollTop;
-  }, [scale, sizes]);
+  }, [scale, sizes, zoom.fit]);
 
   /**
-   * Zooms to `next`, keeping the point of the page under the pointer
-   * (`clientX`, `clientY`) where it is. During a pinch this runs for each of
+   * Zooms to `to(from)`, from the zoom of the page under the pointer (`clientX`, `clientY`),
+   * keeping its point under the pointer where it is. During a pinch this runs for each of
    * its events: the pages are resized at once, their drawings and text layers
    * stretched to fit, and made again at the new zoom once it settles (`PdfPage`).
    */
-  const zoomAround = useCallback((next: number, clientX: number, clientY: number) => {
-    const container = scroller.current;
-    if (!container || Math.abs(next - shownZoom.current) < ZOOM_EPSILON) return;
-    const box = container.getBoundingClientRect();
-    const left = clientX - box.left - container.clientLeft;
-    const top = clientY - box.top - container.clientTop;
-    const y = container.scrollTop + top;
-    const index = pageIndexAt(pageElements.current, y);
-    const element = pageElements.current[index];
-    if (element) {
-      zoomOrigin.current = {
-        page: index + 1,
-        x: (container.scrollLeft + left - element.offsetLeft) / element.offsetWidth,
-        y: (y - element.offsetTop) / element.offsetHeight,
-        left,
-        top,
-      };
-    }
-    // Another event may come before the zoom is drawn: it goes on from this one.
-    shownZoom.current = next;
-    setZoom({ fit: false, zoom: next });
-  }, []);
+  const zoomAround = useCallback(
+    (to: (from: number) => number, clientX: number, clientY: number) => {
+      const container = scroller.current;
+      if (!container) return;
+      const box = container.getBoundingClientRect();
+      const left = clientX - box.left - container.clientLeft;
+      const top = clientY - box.top - container.clientTop;
+      const y = container.scrollTop + top;
+      const index = pageIndexAt(pageElements.current, y);
+      const from = zoomFrom.current(index + 1);
+      const next = to(from);
+      if (Math.abs(next - from) < ZOOM_EPSILON) return;
+      const element = pageElements.current[index];
+      if (element) {
+        zoomOrigin.current = {
+          page: index + 1,
+          x: (container.scrollLeft + left - element.offsetLeft) / element.offsetWidth,
+          y: (y - element.offsetTop) / element.offsetHeight,
+          left,
+          top,
+        };
+      }
+      // Another event may come before the zoom is drawn: it goes on from this one.
+      shownZoom.current = next;
+      zoomFrom.current = () => shownZoom.current;
+      setZoom({ fit: false, zoom: next });
+    },
+    [],
+  );
 
   // A pinch, or the wheel with Ctrl (or ⌘ on macOS) held, zooms the pages around the pointer:
   // a pinch follows the fingers, the wheel goes a step per notch.
@@ -735,7 +730,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
       if (!gesture.isZoom(event)) return;
       event.preventDefault();
       event.stopPropagation();
-      zoomAround(gesture.zoom(event, shownZoom.current), event.clientX, event.clientY);
+      zoomAround((from) => gesture.zoom(event, from), event.clientX, event.clientY);
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onKey);
@@ -978,7 +973,8 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
     pageElements.current[page - 1] = element;
   }, []);
 
-  const currentZoom = scale / CSS_UNITS;
+  // The page in view's: under Fit width a wider page is drawn smaller than the rest.
+  const currentZoom = zoomOfPage(currentPage);
   /** A step in (1) or out (-1), keeping the top of the view in place. */
   const zoomStep = (steps: number) => {
     measure(); // so the anchor is current
@@ -1233,7 +1229,8 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
                   pdf={pdf}
                   page={page}
                   size={size}
-                  scale={scale}
+                  scale={scales.of(size)}
+                  zoomScale={scale}
                   nearby={nearby.has(page) || preRenderPages.has(page)}
                   isCurrentScale={isCurrentScale}
                   scanned={scanned.get(page)}
@@ -1483,6 +1480,8 @@ interface PdfPageProps {
   page: number;
   size: PageSize;
   scale: number;
+  /** The pages' shared scale (`pageScales`): a draw made for another one is dropped. */
+  zoomScale: number;
   /** Near the visible area: drawn. Otherwise blank, with its resources released. */
   nearby: boolean;
   /** A scanned page's text, read from its picture: its text layer instead of the PDF's. */
@@ -1542,6 +1541,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
     page,
     size,
     scale,
+    zoomScale,
     nearby,
     scanned,
     highlights,
@@ -1627,7 +1627,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
         transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0],
       });
       await renderTask.promise;
-      if (cancelled || !isCurrentScale(scale)) return;
+      if (cancelled || !isCurrentScale(zoomScale)) return;
       canvasDiv.replaceChildren(canvas);
       hasDrawn.current = true;
       if (section.current) section.current.dataset.drawn = "true";
@@ -1646,7 +1646,7 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
         container.className = "textLayer";
         layer = new pdfjs.TextLayer({ textContentSource: content, container, viewport });
         await layer.render();
-        if (cancelled || !isCurrentScale(scale)) return;
+        if (cancelled || !isCurrentScale(zoomScale)) return;
         textDiv.replaceChildren(container);
         textRuns.current = { divs: layer.textDivs, strings: layer.textContentItemsStr };
       }
@@ -1672,7 +1672,19 @@ const PdfPage = memo(function PdfPage(props: PdfPageProps) {
       renderTask?.cancel();
       layer?.cancel();
     };
-  }, [pdfjs, pdf, page, scale, nearby, scanned, isCurrentScale, onSize, onDrawn, onTextLayer]);
+  }, [
+    pdfjs,
+    pdf,
+    page,
+    scale,
+    zoomScale,
+    nearby,
+    scanned,
+    isCurrentScale,
+    onSize,
+    onDrawn,
+    onTextLayer,
+  ]);
 
   // Marks the quote, the Document's highlights, and Find in Document matches in the text layer.
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-runs for each new text layer

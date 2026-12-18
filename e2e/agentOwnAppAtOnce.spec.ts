@@ -33,8 +33,9 @@ test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION
 
 /*
  * Outside-app AI changes to the User's own Note (#3839):
- * - Single-threaded mounted-editor accept, lossless typing guard (`changedByUser`) including
- *   concurrent typing during an in-flight write, and Chinese IME composition
+ * - Single-threaded mounted-editor accept, lossless typing guard including concurrent typing
+ *   during an in-flight write (a write built before typing in another paragraph lands beside it,
+ *   #4392), and Chinese IME composition
  *   (`Input.imeSetComposition` -> `view.composing === true`) refusal on both the same paragraph and
  *   another paragraph with 0 words or IME text lost.
  * - >50% User-text rewrites hold with `Apply · Discard` (no `Accept all · Reject all`), including
@@ -152,7 +153,7 @@ for (const language of ["en", "zh-CN"] as const) {
           rejectLabel: "拒绝",
         };
 
-  // protects=outside-app AI edits to the User's own Note apply at once with Checkpoint, 1-step Undo (including keyboard Cmd+Z on hidden and closed Notes), inline line only in front tab, sidebar Open notice for hidden/closed Notes, and lossless typing guard including concurrent typing (#3839); fails_when=changes wait with Accept all, sidebar notice duplicates front inline line, hidden/closed open misses inline line or Cmd+Z Undo, or typing is lost
+  // protects=outside-app AI edits to the User's own Note apply at once with Checkpoint, 1-step Undo (including keyboard Cmd+Z on hidden and closed Notes), inline line only in front tab, sidebar Open notice for hidden/closed Notes, and lossless typing guard including concurrent typing, a write built before typing in another paragraph landing beside it with the line on the User's other changes (#3839, #4392); fails_when=changes wait with Accept all, sidebar notice duplicates front inline line, hidden/closed open misses inline line or Cmd+Z Undo, or typing is lost
   test(`outside-app edit applies at once on front, hidden, and closed User Note with Checkpoint, 1-step Undo, notices, and lossless typing guard (${language})`, async () => {
     test.setTimeout(120_000);
     const { app, window } = await launchApp(dataDir, { home });
@@ -243,7 +244,9 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(paragraphsOf(window)).toHaveText([copy.p1, copy.p2]);
         await expect(inlineLine).toHaveCount(0);
 
-        // 2. Typing guard: real typing during an in-flight outside-app write loses 0 characters, and re-read & reapply works.
+        // 2. Typing guard: a write built before the User typed in another paragraph lands beside
+        // the typing (#4392), the AI is told the User changed other parts, and one Undo takes back
+        // only the write.
         const rBeforeType = structured<{ version: string }>(
           await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
         );
@@ -251,7 +254,7 @@ for (const language of ["en", "zh-CN"] as const) {
         await window.keyboard.press("End");
         await window.keyboard.insertText(copy.typed);
         await expect(paragraphsOf(window).nth(1)).toHaveText(`${copy.p2}${copy.typed}`);
-        const refused = refusal(
+        const beside = structured<{ status: string; elsewhere?: string }>(
           await agent.callTool({
             name: "propose_changes",
             arguments: {
@@ -261,8 +264,14 @@ for (const language of ["en", "zh-CN"] as const) {
             },
           }),
         );
-        expect(refused).toBe(translate(language, "agents.problem.changedByUser"));
-        await expect(paragraphsOf(window).nth(1)).toHaveText(`${copy.p2}${copy.typed}`);
+        expect(beside).toMatchObject({
+          status: "applied",
+          elsewhere: translate(language, "agents.propose.elsewhere.user"),
+        });
+        await expect(paragraphsOf(window)).toHaveText([copy.p1Front, `${copy.p2}${copy.typed}`]);
+        await pointAndClick(window, inlineLine.getByTestId("applied-undo"));
+        await expect(paragraphsOf(window)).toHaveText([copy.p1, `${copy.p2}${copy.typed}`]);
+        await expect(inlineLine).toHaveCount(0);
 
         // Concurrent typing while propose_changes is in flight on the same paragraph loses 0 typed characters.
         const concurrentSuffix = language === "en" ? " Live keys." : " live";

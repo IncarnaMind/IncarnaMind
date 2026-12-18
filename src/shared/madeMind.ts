@@ -35,6 +35,20 @@ export function holdsNothing(blocks: Y.XmlFragment): boolean {
     );
 }
 
+/** Whether a Mind holds nothing, as `holdsNothing` says, and no title in its heading either (#1337). */
+export function holdsNothingAtAll(blocks: Y.XmlFragment): boolean {
+  return (
+    holdsNothing(blocks) &&
+    blocks
+      .toArray()
+      .every(
+        (block) =>
+          !(block instanceof Y.XmlElement) ||
+          block.toArray().every((child) => child instanceof Y.XmlText && child.length === 0),
+      )
+  );
+}
+
 /**
  * Whether a Mind the assistant made holds no more than it was made with:
  * empty lines, and the heading of its title its text starts with (#908).

@@ -1,0 +1,24 @@
+import type { Document } from "../../../core/api";
+import { readWithHiddenSheets } from "../documentFacts";
+import { useT } from "../i18n";
+import { fileStatusLabel } from "../linkedFolders";
+
+/** A Document's status in its details, with what else is true of how it was read (#2338). */
+export function DocumentStatusLines({ document, status }: { document: Document; status: string }) {
+  const t = useT();
+  const fileState = fileStatusLabel(document.fileStatus);
+  return (
+    <>
+      {status}
+      {fileState && <span className="block text-ink-meta">{t(fileState.full)}</span>}
+      {readWithHiddenSheets(document) && (
+        <span data-testid="info-hidden-sheets" className="block text-ink-meta">
+          {t("info.hiddenSheetsRead")}
+        </span>
+      )}
+      {document.failure?.message && document.status === "failed" && (
+        <span className="block text-ink-meta">{document.failure.message}</span>
+      )}
+    </>
+  );
+}

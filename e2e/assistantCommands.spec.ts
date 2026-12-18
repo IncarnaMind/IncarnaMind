@@ -878,7 +878,8 @@ test("重新整理文件：为每个文档建议文件夹，不新建文件夹�
   await expect(changes.getByTestId("command-changes-nothing-moved")).toHaveText(
     "还没有移动任何文档",
   );
-  await expect(changes.getByTestId("command-changes-review")).toHaveText("查看");
+  // While Organize is frozen nothing opens Suggestions, so no Review button leads there (#4649).
+  await expect(changes.getByTestId("command-changes-review")).toHaveCount(0);
   await expect
     .poll(() => proposedOf(window))
     .toEqual({

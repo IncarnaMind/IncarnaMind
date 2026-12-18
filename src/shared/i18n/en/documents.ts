@@ -22,6 +22,7 @@ export const messages = {
   "documents.failure.pictureUnreadable": "the picture can’t be read",
   "documents.failure.processingError": "something went wrong while processing it",
   "documents.failure.tooLarge": "the file is too large to open",
+  "documents.failure.tooLargeLimit": "the file is too large to open (limit {limit})",
   "documents.failure.unreadable": "the file couldn’t be read",
   "documents.file.missing": "File missing: Citations keep its text; searches skip it.",
   "documents.file.missingReason": "The file is missing from its folder.",

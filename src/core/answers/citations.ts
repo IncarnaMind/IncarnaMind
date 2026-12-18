@@ -106,7 +106,6 @@ import type {
   UnfoundQuote,
 } from "./engine";
 import type { SharedScreenText } from "./liveTranscript";
-
 import { NOT_CITED_ATTRIBUTE } from "./prompt";
 import { quoteCells } from "./quoteCells";
 import {
@@ -117,6 +116,7 @@ import {
   titleRowsOf,
 } from "./quotedWords";
 import { readDocumentPages } from "./readDocumentPages";
+import { notOnPages, type RecheckDocuments } from "./recheckDocuments";
 import { withSetAsideMarks } from "./sheetRows";
 import { wholeSentences } from "./wholeSentences";
 import { withoutCellLabels } from "./wideRows";
@@ -155,8 +155,8 @@ const NOTES_MARK = "[speaker notes]";
 const commentMark = (author: string | null) =>
   author ? `[comment by ${author.replace(/[\]\n]+/g, " ")}]` : "[comment]";
 
-/** How a Document's text is matched: whether it lost its f-ligatures (see `lostLigatures`). */
-export type Matching = Pick<MatchOptions, "lostLigatures">;
+/** How a Document's text is matched: whether it lost its f-ligatures; `near`: where to look first. */
+export type Matching = Pick<MatchOptions, "lostLigatures"> & { near?: TextRange };
 
 /** How quotes are matched in a Document's text, from all of it (its Units, as stored). */
 export const matchingOf = (units: readonly PageText[]): Matching => ({
@@ -614,6 +614,7 @@ export function checkCitation(input: {
   /** The record named a Location the Passage doesn't have. */
   unresolved?: boolean;
   lostLigatures?: boolean;
+  near?: TextRange;
 }): CheckResult {
   if (input.documentDeleted) return { check: "cant-check", checkReason: "document-removed" };
   const problem = pageRangeProblem(input.range, input.passage, input.unresolved);
@@ -625,9 +626,8 @@ export function checkCitation(input: {
   if (input.pages.every((page) => page.text.trim() === "")) {
     return { check: "cant-check", checkReason: "no-text" };
   }
-  const found = quoteInUnits(input.pages, input.quote, {
-    lostLigatures: input.lostLigatures ?? false,
-  });
+  const { lostLigatures = false, near } = input;
+  const found = quoteInUnits(input.pages, input.quote, { lostLigatures, near });
   if (!found) return { check: "not-found", checkReason: "quote-not-on-pages" };
   const unsure = unsureWordsCovered(input.pages, found);
   return unsure.length > 0 ? { check: "cant-check", checkReason: "unsure-word", unsure } : FOUND;
@@ -698,28 +698,6 @@ export function documentNamedAmong(
       ?.id ??
     null
   );
-}
-
-/** What re-checking a Citation against the current version needs from Documents. */
-export interface RecheckDocuments {
-  /** The current version of a live Document; null if it was deleted. */
-  currentVersion(documentId: string): string | null;
-  /**
-   * The day the version's snapshot was taken, when it is the User's own note (#335):
-   * `contentHash` is the version quoted, null for the Document's own.
-   */
-  yourNoteAt?(documentId: string, contentHash: string | null): string | null;
-  pageTexts: AnswerDocuments["pageTexts"];
-  /** A live Document's name as the app shows it, which words in quotation marks may give (#2504). */
-  documentName(documentId: string): string | null;
-  /** Who's who in a Transcript (#138): who speaks each line now; null for none. */
-  speakersOf?(documentId: string): TranscriptSpeakers | null;
-  /** The live Passages of the current version covering these Units, in reading order. */
-  passagesCovering(
-    documentId: string,
-    from: number | null,
-    to: number | null,
-  ): { id: string; text: string }[];
 }
 
 const removedFrom = (range: PageRange): CitationRecheck => ({
@@ -1246,7 +1224,7 @@ function recheckInCurrent(
       return unchangedSpan && inputLocation ? { ...checked, location: inputLocation } : checked;
     }
   }
-  return result({ check: "not-found", checkReason: "quote-not-on-pages" }, cited);
+  return notOnPages(documents, input, (check) => result(check, cited));
 }
 
 /** About this many characters of a version are matched between yields: some 15 ms of the matcher. */

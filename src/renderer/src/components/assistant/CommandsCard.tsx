@@ -64,6 +64,7 @@ export function CommandsCard({
 }) {
   const t = useT();
   const asking = useMindCheck((state) => state.asking);
+  const frozen = useAppStore((state) => state.library?.organizeFrozen === true);
   const runs = useMemo(() => commandRuns(answer), [answer]);
   const unrun = answer.toolCalls.filter(
     (call) => call.tool === "run_command" && call.status === "failed",
@@ -166,7 +167,7 @@ export function CommandsCard({
                     </>
                   )
                 )}
-                {proposed && (
+                {proposed && !frozen && (
                   <>
                     <Dot />
                     <button
