@@ -160,7 +160,7 @@ export function AllHeader({
               aria-selected={filter === each}
               data-testid="all-filter"
               data-value={each}
-              onClick={() => useAllView.setState({ filter: each })}
+              onClick={() => useAllView.setState({ filter: each, batchIds: null })}
               className={`-mb-px border-b-2 pb-1.5 text-ui whitespace-nowrap ${
                 filter === each
                   ? "border-ink text-ink"

@@ -46,6 +46,8 @@ export const messages = {
   "all.sort.changed": "修改时间",
   "all.sort.name": "名称",
   "all.sort.opened": "上次打开",
+  "all.added": "刚添加的文件",
+  "all.showAll": "显示全部",
   "all.title": "全部",
   "all.view.grid": "以网格显示",
   "all.view.list": "以列表显示",

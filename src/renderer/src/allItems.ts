@@ -189,6 +189,7 @@ export function inFilter(item: AllItem, filter: AllFilter): boolean {
 }
 
 export interface AllQuery {
+  batchIds?: ReadonlySet<string> | null;
   filter: AllFilter;
   /**
    * The Folders to show, each with the Folders inside it, and Linked folders filed as no Folder;
@@ -231,6 +232,7 @@ export function shownItems(items: readonly AllItem[], query: AllQuery): AllItem[
   const words = queryWords(query.search);
   return items.filter(
     (item) =>
+      (!query.batchIds || (item.ref.kind === "document" && query.batchIds.has(item.ref.id))) &&
       inFilter(item, query.filter) &&
       (query.folderIds.size === 0 ||
         (query.folderIds.has(NO_FOLDER_FILTER) && isUnfiled(item)) ||

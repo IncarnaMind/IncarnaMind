@@ -38,7 +38,7 @@ export interface Undoable {
   shownAt?: string;
   /** Does it again once taken back. Without it, taking it back ends what can be redone. */
   redo?(): Promise<void>;
-  /** An action before Undo, for a change made for the User rather than by them: "Change". */
+  addedDocuments?: ReadonlySet<string>;
   also?: { label: Words; testId: string; run(): void };
 }
 
