@@ -95,6 +95,7 @@ import {
 } from "./citationLooks";
 import { ClusterRuns, chipHidden, noteOf, styledMarker, workAt } from "./citationMarker";
 import { citationGroupOf, citationNumberOf } from "./citationNumbers";
+import { citationOpening } from "./citationOpening";
 import {
   QuoteWithUnsureWords,
   ScanLine,
@@ -384,19 +385,8 @@ export function CitationView({
     });
   };
 
-  /** Where a chip standing for several Citations opens: at `at`'s quote or the first's, over all their Units. */
-  const groupPlaceOf = (at: CitationLook | null) => {
-    // One place may run over several Units (a long section's parts): open over all of them.
-    const froms = groupLooks.flatMap((member) => member.pageFrom ?? []);
-    const tos = groupLooks.flatMap((member) => member.pageTo ?? member.pageFrom ?? []);
-    return {
-      quote: at?.quote ?? groupLooks[0]?.quote ?? attributes.quote,
-      pages:
-        froms.length > 0
-          ? { pageFrom: Math.min(...froms), pageTo: Math.max(...tos) }
-          : { pageFrom: attributes.pageFrom, pageTo: attributes.pageTo },
-    };
-  };
+  const opening = (at: CitationLook | null = null) =>
+    citationOpening(editor.state, getPos(), attributes, shownCheck, groupLooks, at);
 
   /**
    * Opens the cited place, or the Document; amber when opened anyway after "not found".
@@ -406,13 +396,14 @@ export function CitationView({
     const documentId = state.documentId ?? attributes.documentId;
     if (!documentId || onScreen) return;
     recordUsage({ event: "citation_opened", fields: { check: state.check } });
-    if (openedByReply(documentId, attributes.quote, attributes, state.check)) return;
+    const { check } = opening();
+    if (openedByReply(documentId, attributes.quote, attributes, check)) return;
     // The version it was made from, at its own place (#2159); the bar's action opens the current one.
     openCitedPlace(
       { ...attributes, documentId },
       {
         origin,
-        check: state.check,
+        check,
         ...(state.reason && { checkReason: state.reason }),
         withQuote,
         number,
@@ -424,22 +415,21 @@ export function CitationView({
   };
 
   /**
-   * Opens the cited place with the quotes of every Citation its chip stands for marked, at the
-   * first of them or at `at`, whose quote the viewer starts on.
+   * Opens a grouped chip at the quote pressed in its card, or the first one.
    */
   const openGroup = (keep: boolean, at: CitationLook | null = null) => {
     const documentId = state.documentId ?? attributes.documentId;
     if (!documentId || onScreen) return;
     recordUsage({ event: "citation_opened", fields: { check: shownCheck } });
-    const { quote, pages } = groupPlaceOf(at);
-    if (openedByReply(documentId, quote, pages, shownCheck)) return;
+    const { quote, pages, quotes, check } = opening(at);
+    if (openedByReply(documentId, quote, pages, check)) return;
     openCitedPlace(
       { ...attributes, documentId, quote, ...pages },
       {
         origin,
-        check: shownCheck,
+        check,
         withQuote: true,
-        quotes: groupLooks.map((member) => member.quote),
+        quotes,
         number,
         label: where,
         from: place?.groupId,
@@ -499,15 +489,9 @@ export function CitationView({
       const documentId = state.documentId ?? attributes.documentId;
       const opens =
         many || showsQuote || state.reason === "document-removed" || state.check !== "not-found";
-      const shown = many ? groupPlaceOf(null) : { quote: attributes.quote, pages: attributes };
-      const check = many ? shownCheck : state.check;
-      if (
-        documentId &&
-        !onScreen &&
-        opens &&
-        openedByReply(documentId, shown.quote, shown.pages, check)
-      )
-        recordUsage({ event: "citation_opened", fields: { check } });
+      const { quote, pages, check } = opening();
+      if (documentId && !onScreen && opens && openedByReply(documentId, quote, pages, check))
+        recordUsage({ event: "citation_opened", fields: { check: shownCheck } });
       return;
     }
     if (many) openGroup(false);

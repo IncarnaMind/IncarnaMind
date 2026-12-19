@@ -10,6 +10,7 @@ import { translate } from "../src/shared/i18n";
 import { installAgent } from "../tests/helpers/agentInstalls";
 import {
   acceptPlainTextKeys,
+  capture,
   catchCopies,
   checkNote,
   createDataFolder,
@@ -211,7 +212,7 @@ async function plainAndWithAWayOn(window: Page, language: "en" | "zh-CN", where:
 }
 
 for (const language of ["en", "zh-CN"] as const) {
-  // protects=a new User with only their own AI and no model goes from the first run to a checked Note of their AI's and a Citation opened at its quote, each step saying what happens, with no model asked for and no jargon; fails_when=a step asks for a model or key, the assistant panel shows, the agent's Note doesn't come up with its Citations, the check's marks don't land, or the Citation opens anywhere but its quote
+  // protects=a new User with only their own AI and no model goes from the first run to a checked Note of their AI's and a Citation opened at its quote, each step saying what happens, with no model asked for and no jargon; fails_when=a step asks for a model or key, the assistant panel shows, the agent's Note doesn't come up with its Citations, the check's marks don't land, the Citation misses its quote, or a contradicted quote opens with a tick
   test(`a new User with only their own AI walks from the first run to a checked Note and a Citation at its quote (${language})`, async () => {
     test.setTimeout(480_000);
     const walk = WALKS[language];
@@ -397,9 +398,11 @@ for (const language of ["en", "zh-CN"] as const) {
         .toEqual(walk.said.map((said) => said.verdict));
       await plainAndWithAWayOn(window, language, "the checked Note");
 
-      // 6. One Citation opens the file at its quote.
+      // 6. The same Document, opened from the verdict and from its Citations.
       const first = walk.said[0];
-      if (!first) throw new Error("The walk says nothing.");
+      const last = walk.said.at(-1);
+      if (!first || last?.verdict !== "contradicted")
+        throw new Error("The walk needs a contradiction.");
       // The check card opens down from the Check button at the Note's top right, over the ends of
       // the Note's first lines (#3677): it closes first.
       if ((await window.getByTestId("check-card").count()) > 0) {
@@ -407,14 +410,38 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(window.getByTestId("check-card")).toHaveCount(0);
       }
       await window.mouse.move(0, 0);
+      const highlight = viewer.locator("[data-quote-highlight]");
+      const mark = viewer.getByTestId("viewer-quote-mark");
+      const conflict = async (via: string) => {
+        await expect(highlight).toContainText([last.quote]);
+        await capture(window, `conflict-${language}-${via}`);
+        await expect(viewer.locator('[data-quote-tone="contradicted"]')).toContainText([
+          last.quote,
+        ]);
+        await expect(mark).toHaveAttribute("data-check", "contradicted");
+        const label = language === "en" ? /contradicts the sentence/ : /与原句矛盾/;
+        await expect(mark).toHaveAccessibleName(label);
+        await expect(mark).toHaveAttribute("title", label);
+      };
+      await pointAndClick(window, marks.last());
+      await pointAndClick(
+        window,
+        window.getByTestId("claim-card").getByRole("button", { name: last.quote, exact: true }),
+      );
+      await conflict("card");
       await pointAt(window, note.getByTestId("citation-chip").first());
       const citation = window.getByTestId("citation-card");
       await expect(citation).toBeVisible();
       await pointAndClick(window, citation.getByTestId("citation-open"));
-      await expect(viewer.locator("[data-quote-highlight]").first()).toBeVisible();
-      await expect(viewer.locator("[data-quote-highlight]")).toContainText([first.quote]);
+      await expect(highlight.first()).toBeVisible();
+      await expect(highlight).toContainText([first.quote]);
+      await expect(mark).toHaveAttribute("data-check", "found");
       await expect(assistant).toBeHidden();
       await plainAndWithAWayOn(window, language, "the Citation opened");
+      await pointAt(window, note.getByTestId("citation-chip").last());
+      await pointAndClick(window, citation.getByTestId("citation-open"));
+      await conflict("citation");
+      await expect(mark.getByTestId("viewer-quote-mark-number")).toHaveText("1");
     } finally {
       await agent.close();
     }
