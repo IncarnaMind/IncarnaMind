@@ -32,7 +32,6 @@ export const messages = {
   "composer.model.via.plan": "your {plan}",
 
   "composer.scope.all": "All Documents",
-  "composer.scope.change": "{name}. Change the Search scope (@)",
   "composer.scope.leftOut": "All Documents · {count} Folders left out",
   "composer.scope.leftOut.one": "All Documents · 1 Folder left out",
   "composer.scope.leftOut.short": "All Documents · {count} left out",

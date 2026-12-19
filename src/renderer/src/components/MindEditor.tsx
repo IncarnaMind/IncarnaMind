@@ -150,7 +150,7 @@ import { Pictures } from "../editor/pictures";
 import { editorDoc, ProposalReview, relabelProposals } from "../editor/proposalReview";
 import { ProposalRewrites } from "../editor/proposalRewrites";
 import { QuestionView } from "../editor/QuestionView";
-import { askInEditor, QuestionCommands } from "../editor/questionCommands";
+import { QuestionCommands } from "../editor/questionCommands";
 import { QuestionFold } from "../editor/questionFold";
 import { ReferencesBlock } from "../editor/ReferencesBlock";
 import { ReviewFold, ReviewPane } from "../editor/ReviewPane";
@@ -950,9 +950,7 @@ function MindEditorView({
         TableKeys,
         TableResize,
         NoteKeymap,
-        QuestionCommands.configure({
-          onAsk: (current, questionId) => void askInEditor(current, mindId, questionId),
-        }),
+        QuestionCommands,
         QuestionFold.configure({ mindId }),
         ProposalReview.configure({
           translate: translateNow,

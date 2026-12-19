@@ -9,20 +9,18 @@ import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import type * as Y from "yjs";
 import { create } from "zustand";
-import {
-  ANSWER_BLOCK,
-  type ChangeRefusalKind,
-  type ChatModelChoice,
-  type ChatReadiness,
-  type EditAction,
-  type EditPart,
-  type EditWithAiResult,
-  type ProviderError,
-  type RunEstimate,
-  type SelectionAction,
+import type {
+  ChangeRefusalKind,
+  ChatModelChoice,
+  ChatReadiness,
+  EditAction,
+  EditPart,
+  EditWithAiResult,
+  ProviderError,
+  RunEstimate,
+  SelectionAction,
 } from "../../core/api";
 import { aiUseOfAccepted, proposalRequestOf } from "../../shared/proposals";
-import { useAnswers } from "./answers";
 import { type Applying, appliedMessage, finishApplying, startApplying } from "./appliedEdits";
 import { core } from "./core";
 import { filterNonBusyProposalIds } from "./editor/changeCardFollowUp";
@@ -479,8 +477,7 @@ async function arrived(
  * Regenerate on a change out of date (#94): a change from Edit with AI is
  * asked for again, as it was, from its text as it is now, and the new
  * changes take its place (the text is marked, and the composer says so with
- * Stop, as for any request); one from an Answer's Regenerate writes that
- * Answer again, which comes back as changes over the User's version.
+ * Stop, as for any request).
  */
 export async function regenerateChange(
   editor: Editor,
@@ -490,13 +487,7 @@ export async function regenerateChange(
 ): Promise<void> {
   if (editor.isDestroyed || useEdits.getState().pending[mindId]) return;
   const made = proposalRequestOf(doc, proposal.request);
-  if (made?.source === "answer") {
-    const questionId = questionOfAnswer(editor, made.answerId);
-    if (questionId) await useAnswers.getState().regenerate(mindId, made.answerId, questionId);
-    else set("problems", mindId, { kind: "cant-regenerate" });
-    return;
-  }
-  // An Answer added from the assistant (#201) isn't asked for again here, nor are changes from before #94.
+  // A change that came of an Answer isn't asked for again here, nor are changes from before #94.
   if (made?.source !== "edit-with-ai" || !made.action) {
     set("problems", mindId, { kind: "cant-regenerate" });
     return;
@@ -528,20 +519,6 @@ export async function regenerateChange(
     const still = pendingIn(editor.state).find((each) => each.id === proposal.id);
     if (still) await regenerateChange(editor, mindId, doc, still);
   });
-}
-
-/** The Question an Answer in the note answers, by the Answer's id. */
-function questionOfAnswer(editor: Editor, answerId: string): string | null {
-  let questionId: string | null = null;
-  editor.state.doc.descendants((node) => {
-    if (questionId !== null) return false;
-    if (node.type.name === ANSWER_BLOCK && node.attrs.id === answerId) {
-      questionId = typeof node.attrs.questionId === "string" ? node.attrs.questionId : null;
-      return false;
-    }
-    return node.isBlock;
-  });
-  return questionId;
 }
 
 /** Stops the request the AI is working on in a Mind; the text stays as it was. */
