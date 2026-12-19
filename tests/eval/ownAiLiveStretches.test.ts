@@ -398,11 +398,11 @@ describe("per-stretch ACP request profiler (#4213)", () => {
       dryRun: false,
       startedAt: new Date(t0).toISOString(),
       finishedAt: new Date(t0 + 4000).toISOString(),
-      profiles: [executed, skipped],
+      profiles: [executed, skipped, { ...skipped, skipped: false, errors: ["plan-limit"] }],
     });
     expect(md).toContain("applies to Note only");
     expect(md).toContain("4.00");
-    expect(md).toContain("(n=1/2)");
+    expect(md).toContain("(n=1/3)");
     expect(md).toContain("sup:3 con:1 unsup:0 needLook:1 notChecked:2 unreported:1");
   });
 
