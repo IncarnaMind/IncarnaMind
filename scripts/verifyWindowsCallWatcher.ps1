@@ -1,7 +1,8 @@
 param(
   [Parameter(Mandatory)] [string] $AppRoot,
   [switch] $Expected,
-  [string] $Version
+  [string] $Version,
+  [string] $SigningPolicy
 )
 
 $ErrorActionPreference = "Stop"
@@ -18,20 +19,7 @@ if ($info.ProductName -cne "IncarnaMind" -or $info.ProductVersion -cne $Version)
 }
 
 $signature = Get-AuthenticodeSignature -LiteralPath $helper
-$signer = $signature.SignerCertificate
-if (-not $signer -or -not $signature.TimeStamperCertificate) {
-  throw "The call watcher needs a timestamped signature from the Windows app's signer."
-}
+if (-not $signature.SignerCertificate) { throw "The call watcher needs a timestamped signature." }
 $app = Get-AuthenticodeSignature -LiteralPath (Join-Path $AppRoot "IncarnaMind.exe")
-if ($signer.Thumbprint -ne $app.SignerCertificate.Thumbprint) {
-  throw "The call watcher's signer differs from the Windows app's signer."
-}
-
-$untrustedRoot = [System.ComponentModel.Win32Exception]::new(-2146762487).Message
-if ($signature.Status -eq "Valid") {
-  Write-Output "The call watcher's signature is valid."
-} elseif ($signer.Subject -eq $signer.Issuer -and $signature.StatusMessage -eq $untrustedRoot) {
-  Write-Output "::warning title=Test signature::The call watcher is signed with an untrusted test certificate."
-} else {
-  throw "The call watcher's signature is invalid: $($signature.StatusMessage)"
-}
+if (-not $app.SignerCertificate.Thumbprint) { throw "The Windows app is not signed." }
+& "$PSScriptRoot/verifyWindowsSignature.ps1" -Signature $signature -SigningPolicy $SigningPolicy -AppSigner $app.SignerCertificate.Thumbprint
