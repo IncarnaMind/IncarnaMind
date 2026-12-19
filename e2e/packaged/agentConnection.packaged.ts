@@ -604,3 +604,25 @@ test("Claude Desktop can cite a Document using only the packaged app’s install
     await app.close();
   }
 });
+
+test("the packaged Mac app finds apps and commands in the active home folder", async () => {
+  test.skip(process.platform !== "darwin", "Electron ignores HOME on macOS");
+  expect(existsSync(packagedExecutable)).toBe(true);
+  const home = await mkdtemp(join(tmpdir(), "incarnamind-agent-home-"));
+  const data = await mkdtemp(join(tmpdir(), "incarnamind-agent-data-"));
+  folders = [home, data];
+  dataFolder = data;
+  await mkdir(join(home, "Applications", "Zed.app"), { recursive: true });
+  const bin = join(home, ".nvm", "versions", "node", "v24.5.0", "bin");
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, "qwen"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const app = await launchPackaged(home, data);
+  try {
+    const core = await coreOf(await app.firstWindow());
+    const clients = await core.evaluate((bridge) => bridge.listAgentClients());
+    const installed = clients.filter((client) => client.installed).map((client) => client.id);
+    expect(installed).toEqual(expect.arrayContaining(["zed", "qwen-code"]));
+  } finally {
+    await app.close();
+  }
+});
