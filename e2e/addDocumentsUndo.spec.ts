@@ -10,6 +10,7 @@ import {
   launchApp,
   leaveText,
   newMind,
+  pointAt,
   removeDataFolder,
   setLanguage,
   setWindowSize,
@@ -305,6 +306,78 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(chips).toHaveCount(2);
       await expect(chips.filter({ hasText: "Harbour" })).toHaveCount(0);
       await expect(window.getByTestId("home-ask-input")).toBeFocused();
+    } finally {
+      await app.close();
+    }
+  });
+
+  test(`the added file actions wait while the pointer or keyboard is on them (${language})`, async () => {
+    const { app, window } = await launchApp(dataDir);
+    try {
+      await setWindowSize(app, window, 900, 560);
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      await window.clock.install();
+      await window.mouse.move(600, 100);
+      await pick(window, await textFiles("Ferry schedules"));
+      const open = window.getByTestId("open-added-documents");
+      const ask = window.getByTestId("ask-added-documents");
+      await open.focus();
+      await window.keyboard.press("Tab");
+      await expect(ask).toBeFocused();
+      await window.clock.fastForward("00:30");
+      await expect(ask).toBeFocused();
+      await pointAt(window, open);
+      await window.getByTestId("sidebar-home").focus();
+      await window.clock.fastForward("00:30");
+      await expect(open).toBeVisible();
+      await window.mouse.move(600, 100);
+      await window.clock.fastForward("00:11");
+      await expect(open).toHaveCount(0);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test(`Home keeps the question while reading the file and waits for a deleted selection to return (${language})`, async () => {
+    const { app, window } = await launchWithOwnAi(dataDir, { home: sources });
+    try {
+      await setWindowSize(app, window, 900, 560);
+      await dismissChatSetup(window);
+      await connectOwnAiStandIn(window);
+      await setLanguage(window, language);
+      await pick(window, await textFiles("Harbour"));
+      await window.getByTestId("ask-added-documents").click();
+      const input = window.getByTestId("home-ask-input");
+      const send = window.getByTestId("home-ask-send");
+      const chip = window.getByTestId("home-ask-scope-chip");
+      const question = language === "en" ? "When is the last ferry?" : "末班渡轮几点开？";
+      await input.fill(question);
+      await window.getByTestId("open-added-documents").click();
+      await expect(window.getByTestId("viewer")).toContainText("Harbour notes.");
+      await window.getByTestId("sidebar-home").click();
+      await expect(input).toHaveValue(question);
+      await expect(chip).toContainText("Harbour");
+      await window.getByTestId("undo-action").click();
+      await expect(chip).toHaveAttribute("data-deleted", "");
+      await expect(send).toBeDisabled();
+      await expect(input).toHaveAccessibleDescription(
+        language === "en"
+          ? "Restore the deleted items or remove them from this question."
+          : "恢复已删除的内容，或从问题中移除。",
+      );
+      await input.press("Enter");
+      await expect(input).toHaveValue(question);
+      await capture(window, `ask-removed-${language}`);
+      await window.getByTestId("redo-action").click();
+      await expect(chip).toContainText("Harbour");
+      await expect(input).toHaveAccessibleDescription("");
+      await expect(send).toBeEnabled();
+      await send.click();
+      await expect(window.getByTestId("note-ask-pill-open")).toContainText(question);
+      await window.getByTestId("sidebar-home").click();
+      await expect(input).toHaveValue("");
+      await expect(chip).toHaveCount(0);
     } finally {
       await app.close();
     }

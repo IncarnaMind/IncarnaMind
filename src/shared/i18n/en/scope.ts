@@ -21,6 +21,7 @@ export const messages = {
   "scope.chip.more": "+{count} more",
   "scope.chip.moreLabel": "Show the other {count} Documents in the Search scope",
   "scope.chip.remove": "Remove {name} from the Search scope",
+  "scope.chip.restore": "Restore the deleted items or remove them from this question.",
   "scope.chip.tag": "Documents tagged “{name}”",
   "scope.chip.wall": "Folder “{name}” keeps its work inside it",
   "scope.openNote": "Open a note there",

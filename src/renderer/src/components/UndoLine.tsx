@@ -9,6 +9,7 @@ import { useBreathing, useFade } from "../motion";
 import { useAppStore } from "../store";
 import { type LineAction, lineShownAt, UNDO_SHOWN_MS, type UndoLineState, useUndo } from "../undo";
 import { showsUndoPill } from "../undoPill";
+import { useHeld } from "../useHeld";
 import { SidebarControlContext } from "./SidebarToggle";
 
 const lineClass = (inPill: boolean) =>
@@ -39,10 +40,18 @@ export function useUndoEscape(): void {
 export function UndoLine() {
   const line = useUndo((state) => (lineShownAt(state) === null ? state.line : null));
   const sidebar = useContext(SidebarControlContext);
+  const foot = useRef<HTMLDivElement>(null);
+  const held = useHeld(foot, { focusHolds: true });
   return (
-    <div role="status" aria-live="polite" data-testid="undo-line" className="flex flex-col">
+    <div
+      ref={foot}
+      role="status"
+      aria-live="polite"
+      data-testid="undo-line"
+      className="flex flex-col"
+    >
       {!showsUndoPill(sidebar) && line && (
-        <UndoLineBody key={line.id} line={line} dismissOnEscape={sidebar === null} />
+        <UndoLineBody key={line.id} line={line} held={held} dismissOnEscape={sidebar === null} />
       )}
     </div>
   );
