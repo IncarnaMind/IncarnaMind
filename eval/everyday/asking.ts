@@ -437,7 +437,7 @@ async function makeExample(core: Core, language: "en" | "zh-CN") {
   return { mindId };
 }
 
-async function importWord(library: Library, word: NonNullable<EverydayCase["word"]>) {
+export async function importWord(library: Library, word: NonNullable<EverydayCase["word"]>) {
   const [title = "", ...body] = word.paragraphs;
   const folder = join(library.dataDir, "word");
   await mkdir(folder, { recursive: true });

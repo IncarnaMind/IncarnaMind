@@ -70,6 +70,17 @@ export interface EverydayCase {
 /** The share of its runs a request must pass: two in three, one in three for a hard one. */
 export const floorOf = (each: EverydayCase): number => (each.hard ? 1 / 3 : 2 / 3);
 
+/** Word originals and examples add searchable Documents for the rest of a Library's lifetime. */
+export function everydayLibraries(cases: readonly EverydayCase[], names: readonly LibraryName[]) {
+  return names.flatMap((name) => {
+    const groups = Map.groupBy(
+      cases.filter((each) => each.library === name),
+      (each) => JSON.stringify([each.word, each.afterExample ? each.language : null]),
+    );
+    return Array.from(groups.values(), (wanted) => ({ name, wanted }));
+  });
+}
+
 const ANSWER = { write: false, cite: true, coverAll: false } as const;
 const WRITE = { write: true, cite: true, coverAll: false } as const;
 const WRITE_ALL = { write: true, cite: true, coverAll: true } as const;
