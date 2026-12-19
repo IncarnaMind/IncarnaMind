@@ -117,10 +117,10 @@ describe("The budget table", () => {
   test("a flow with no sign in one run of three breaks the 0.5 s rule", () => {
     const haiku = "anthropic/claude-haiku-5-5";
     const table = flowTable([
-      run("research", haiku, { sign: 0, words: 1000, done: 1000 }),
-      run("research", haiku, { sign: 0, words: 1000, done: 1000 }),
+      run("suggestion", haiku, { sign: 0, words: 1000, done: 1000 }),
+      run("suggestion", haiku, { sign: 0, words: 1000, done: 1000 }),
       {
-        ...run("research", haiku, { sign: 0, words: 1000, done: 1000 }),
+        ...run("suggestion", haiku, { sign: 0, words: 1000, done: 1000 }),
         signs: {
           startedAt: "2026-11-07T00:00:00.000Z",
           firstSignMs: null,

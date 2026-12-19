@@ -29,7 +29,6 @@ import { fakeClaims, findsClaims } from "./claims";
 import { fakeRecordJudgement } from "./confirm";
 import { editParts, fakeEdit } from "./edit";
 import { asksForCitations, helpModelParts, holdsHelp } from "./meetingHelp";
-import { asksForPlan, fakePlan } from "./plan";
 import {
   type GenerateOptions,
   lastQuestion,
@@ -39,7 +38,6 @@ import {
   systemOf,
   USAGE,
 } from "./prompt";
-import { fakeResearchTags } from "./researchTags";
 import { fakeSkillDraft } from "./skillDraft";
 import { refusal, replyParts, streamedText } from "./stream";
 import { fakeStructuredOutput } from "./structured";
@@ -258,8 +256,6 @@ const GENERATE_HANDLERS: readonly ((options: GenerateOptions) => string | null)[
   fakeMeetingReview,
   fakeSentenceBatch,
   fakeRestate,
-  fakePlan,
-  fakeResearchTags,
   fakeClaims,
   fakeRecordJudgement,
   fakeSkillDraft,
@@ -386,15 +382,6 @@ export const createFakeChatModel: ChatModelFactory = (spec) => {
       return {
         content: [{ type: "text", text: fakeClaims(options, { undecidedLast: true }) ?? "" }],
         finishReason: { unified: "stop", raw: undefined },
-        usage: USAGE,
-        warnings: [],
-      };
-    }
-    // A model id ending "-always-thinks" thinks through its whole reply to a plan, as one with no off switch may (#1369).
-    if (spec.modelId.endsWith("-always-thinks") && asksForPlan(options)) {
-      return {
-        content: [{ type: "text", text: "" }],
-        finishReason: { unified: "length", raw: undefined },
         usage: USAGE,
         warnings: [],
       };

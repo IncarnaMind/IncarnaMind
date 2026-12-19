@@ -1618,12 +1618,8 @@ export function createAnswers(options: AnswersOptions) {
     help?: CallHelpKind;
     /** Written for a Task (#126), which gives way to Answers itself (see ../runs/tasks). */
     task?: boolean;
-    /** Offers web search's Tools whatever the Question says: a Research Task's Web source (#130). */
-    web?: boolean;
     /** "Analyse data…" was chosen (#447): `run_analysis` is offered whatever the Search scope holds. */
     analyse?: boolean;
-    /** Hears each Tool call as it starts and as it ends, a call the Answer's end cut short too. */
-    onCall?(call: AnswerToolCall): void;
     /**
      * An Answer in the assistant (#202): the Mind it was asked from and the
      * Blocks the User selected there, where a Mind it makes goes, and what
@@ -2313,7 +2309,6 @@ export function createAnswers(options: AnswersOptions) {
             typeof value === "string" ? withoutWrittenIds(value, ids) : value,
           ]),
         );
-        if (cut) input.onCall?.({ ...call });
       }
       settle(outcome.status);
       const judging = judgesItsSentences() && outcome.status !== "failed";
@@ -2421,7 +2416,6 @@ export function createAnswers(options: AnswersOptions) {
       }
       toolCalls.push(call);
       announce("answer.toolCallStarted", { ...place, answerId, call: { ...call } });
-      input.onCall?.({ ...call });
       writeSoon();
     };
     const callFinished = (
@@ -2459,7 +2453,6 @@ export function createAnswers(options: AnswersOptions) {
       if (found.commandProblem) call.commandProblem = found.commandProblem;
       if (found.asked) call.asked = found.asked;
       announce("answer.toolCallFinished", { ...place, answerId, call: { ...call } });
-      input.onCall?.({ ...call });
       writeSoon();
     };
     const setApproval = (id: string, approval: ToolCallApproval) => {
@@ -3214,9 +3207,9 @@ export function createAnswers(options: AnswersOptions) {
         callFinished(id, false, null);
       }
       // Web search's Tools, with a model whose provider searches it, while the User has it on (#128).
-      const web = outside && !input.web ? undefined : options.web;
+      const web = outside ? undefined : options.web;
       let webService: ExternalService | null = null;
-      if (web && (input.web || roomForOutside)) {
+      if (web && roomForOutside) {
         try {
           webService = await web.service(model);
         } catch (error) {
@@ -5684,67 +5677,6 @@ export function createAnswers(options: AnswersOptions) {
           thinking: "answer",
           task: true,
           transcript: input.passages,
-        });
-        const stop = () => active.get(answerId)?.finish({ status: "stopped" });
-        if (input.signal.aborted) stop();
-        else input.signal.addEventListener("abort", stop, { once: true });
-      });
-    },
-
-    /**
-     * Does one step of a Research Task (#130) as an Answer kept nowhere, as a
-     * cell is: from the Documents of `documentIds` (null: every Document)
-     * and, with `web`, the web, whatever the step's words; a page it reads is
-     * saved into the Folder of `mindId`. It uses no Connector and no Skill
-     * script, so nothing it does waits for the User. The model is ready and
-     * allowed already. `onCall` hears each Tool call as it starts and as it ends.
-     */
-    answerResearch(input: {
-      mindId: string;
-      context: QuestionContext;
-      documentIds: string[] | null;
-      web: boolean;
-      model: ChatModelChoice;
-      signal: AbortSignal;
-      onCall(call: AnswerToolCall): void;
-    }): Promise<CellAnswer> {
-      const answerId = randomUUID();
-      return new Promise<CellAnswer>((resolve) => {
-        start({
-          home: {
-            place: { mindId: input.mindId },
-            write(answer, outcome) {
-              if (outcome) {
-                resolve({
-                  status: outcome.status,
-                  markdown: answer.markdown,
-                  blocks: answer.blocks(),
-                  citations: answer.citations(),
-                  changedScale: null,
-                  error: outcome.status === "failed" ? outcome.error : null,
-                });
-              }
-              return true;
-            },
-          },
-          answerId,
-          questionId: answerId,
-          model: input.model,
-          context: input.context,
-          contextReasons: [],
-          documentIds: input.documentIds,
-          emptyScope:
-            !input.web &&
-            input.documentIds !== null &&
-            options.documents.searchableCount(input.documentIds) === 0,
-          forcedSkill: null,
-          consentNeeded: false,
-          outside: true,
-          task: true,
-          // A Research step keeps its provider's default effort: no quality set measures it yet (#1631).
-          thinking: "summary",
-          web: input.web,
-          onCall: input.onCall,
         });
         const stop = () => active.get(answerId)?.finish({ status: "stopped" });
         if (input.signal.aborted) stop();

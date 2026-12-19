@@ -50,7 +50,7 @@ export type StepStatus = "started" | "completed" | "failed" | "skipped";
  * A key that starts with this is a record a kind keeps in its journal (what
  * it made, to find again after a quit), not a step: progress doesn't show it.
  */
-export const RECORD_PREFIX = "~";
+const RECORD_PREFIX = "~";
 
 export const isStep = (key: string) => !key.startsWith(RECORD_PREFIX);
 
@@ -332,16 +332,6 @@ export function createJournal(db: Database, now: () => string) {
           [taskId],
         )
         .map(toStep);
-    },
-
-    /** Keeps a record (`RECORD_PREFIX`) with what it holds, as started: a message queued, say. */
-    keep(taskId: string, key: string, result: unknown): void {
-      const at = now();
-      db.run(
-        `INSERT INTO run_steps (id, run_id, key, status, result, started_at, created_at, updated_at)
-         VALUES (?, ?, ?, 'started', ?, ?, ?, ?)`,
-        [randomUUID(), taskId, key, JSON.stringify(result), at, at, at],
-      );
     },
 
     /**

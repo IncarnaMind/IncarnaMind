@@ -223,7 +223,7 @@ describe("Every model call's output limit", () => {
         }
       }
     }
-    expect(found.length).toBeGreaterThan(20);
+    expect(found.length).toBeGreaterThan(5);
     expect(missing).toEqual([]);
   });
 

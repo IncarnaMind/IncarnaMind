@@ -288,15 +288,12 @@ describe("Tasks from the keyboard", () => {
     expect(translator("en")("task.stopConfirm")).toContain("?");
   });
 
-  test("a done Research Task keeps Plan in ⌘K, and the Task in focus is never swapped for another", async () => {
+  test("the Task in focus is never swapped for another: a done one offers no Pause or Stop while another runs", async () => {
     const { useTasks } = await import("../../src/renderer/src/tasks");
     const { useComposer } = await import("../../src/renderer/src/composer");
-    const { useResearch } = await import("../../src/renderer/src/research");
     const base = {
       mindId: "mind",
       blockId: null,
-      question: "How did tea reach Europe?",
-      review: null,
       pausedReason: null,
       resetsAt: null,
       ask: null,
@@ -305,9 +302,6 @@ describe("Tasks from the keyboard", () => {
       cost: null,
       steps: [],
       stepCount: 0,
-      queued: [],
-      remaining: [],
-      summary: null,
       startedAt: "2026-10-12T09:00:00.000Z",
       finishedAt: null,
       updatedAt: "2026-10-12T10:05:00.000Z",
@@ -322,9 +316,9 @@ describe("Tasks from the keyboard", () => {
     const done: Task = {
       ...base,
       id: "done",
-      kind: "research",
+      kind: "comparison",
       status: "done",
-      actions: ["plan", "tell", "pause", "stop"],
+      actions: ["pause", "stop"],
       finishedAt: "2026-10-12T08:30:00.000Z",
     };
     useComposer.setState({ seat: { mindId: "mind" } as never });
@@ -334,20 +328,12 @@ describe("Tasks from the keyboard", () => {
       if (!command) throw new Error(`There is no ${id}.`);
       return command;
     };
-    const on = (task: string) => offered(found("research.plan"), { ...NOWHERE, task });
     const takes = (id: CommandId, task: string) => offered(found(id), { ...NOWHERE, task });
 
-    expect(on("done")).toBe(true);
-    expect(on("running")).toBe(false);
     // Done and in focus: Pause and Stop are not offered, though another Task runs.
     expect(takes("task.pause", "done")).toBe(false);
     expect(takes("task.stop", "done")).toBe(false);
     expect(takes("task.pause", "running")).toBe(true);
-
-    await commands.run("research.plan", { ...NOWHERE, task: "done" });
-    expect(useResearch.getState().viewing.mind).toBe("done");
-    await commands.run("research.plan", { ...NOWHERE, task: "done" });
-    expect(useResearch.getState().viewing.mind).toBeUndefined();
   });
 });
 
