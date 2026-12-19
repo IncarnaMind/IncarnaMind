@@ -1,11 +1,11 @@
 import { type KeyboardEvent, useId, useRef, useState } from "react";
-import type { Mind } from "../../../../core/api";
-import { mindName } from "../../../../shared/naming";
-import { type AddTarget, noteChoices } from "../../addToNote";
-import { Popover } from "../../editor/Popover";
-import { useT } from "../../i18n";
-import { exampleMindIds, useAppStore } from "../../store";
-import { MindLineIcon, PlusLineIcon, SearchLineIcon } from "../icons";
+import type { Mind } from "../../../core/api";
+import { mindName } from "../../../shared/naming";
+import { type AddTarget, noteChoices } from "../addToNote";
+import { MindLineIcon, PlusLineIcon, SearchLineIcon } from "../components/icons";
+import { Popover } from "../editor/Popover";
+import { useT } from "../i18n";
+import { exampleMindIds, useAppStore } from "../store";
 
 /** Under "Recent", this many Minds; a search shows up to this many. */
 const RECENT = 4;

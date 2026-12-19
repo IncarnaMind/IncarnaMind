@@ -295,7 +295,6 @@
   "src/renderer/src/components/ai/AccountsSection.tsx": 723,
   "src/renderer/src/components/ai/AiSettings.tsx": 452,
   "src/renderer/src/components/ai/DocumentSearchRows.tsx": 478,
-  "src/renderer/src/components/assistant/AnswerSteps.tsx": 1202,
   "src/renderer/src/components/connectors/ConnectorDetail.tsx": 484,
   "src/renderer/src/components/figures/FigureScheduleView.tsx": 488,
   "src/renderer/src/components/firstRun/YourAiStep.tsx": 540,

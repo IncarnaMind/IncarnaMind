@@ -148,7 +148,7 @@ const {
 }: { useMenuEditLine: (editor: Editor, mindId: string, readOnly: boolean) => void } = await import(
   menuLinePath
 );
-const noteFootAskPath = "../../src/renderer/src/components/assistant/NoteFootAsk.tsx";
+const noteFootAskPath = "../../src/renderer/src/components/noteAsk/NoteFootAsk.tsx";
 const {
   NoteFootAsk,
 }: { NoteFootAsk: (props: { mindId: string; example?: boolean }) => React.JSX.Element | null } =

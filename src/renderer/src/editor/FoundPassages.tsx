@@ -1,8 +1,8 @@
-import type { PassageSearchResult } from "../../../../core/api";
-import { citationLocation, formatLocation } from "../../../../shared/locations";
-import { useT } from "../../i18n";
-import { useIsExampleDocument } from "../../ownDocuments";
-import { useAppStore } from "../../store";
+import type { PassageSearchResult } from "../../../core/api";
+import { citationLocation, formatLocation } from "../../../shared/locations";
+import { useT } from "../i18n";
+import { useIsExampleDocument } from "../ownDocuments";
+import { useAppStore } from "../store";
 
 /**
  * The passages a search on this computer found for a Question no model has answered (#763):

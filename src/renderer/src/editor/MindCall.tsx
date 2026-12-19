@@ -1,10 +1,10 @@
-import type { AnswerToolCall } from "../../../../core/api";
-import { mindName } from "../../../../shared/naming";
-import { mindCallText } from "../../answerStepWords";
-import { namedMind } from "../../changeProblems";
-import { useT } from "../../i18n";
-import { useAppStore } from "../../store";
-import { MindLineIcon } from "../icons";
+import type { AnswerToolCall } from "../../../core/api";
+import { mindName } from "../../../shared/naming";
+import { mindCallText } from "../answerStepWords";
+import { namedMind } from "../changeProblems";
+import { MindLineIcon } from "../components/icons";
+import { useT } from "../i18n";
+import { useAppStore } from "../store";
 
 /**
  * The Mind a call of a Minds' Tool (#202) is about, as the User knows it: the

@@ -1,9 +1,9 @@
 import { type ReactNode, useState } from "react";
-import type { Money } from "../../../../core/api";
-import { checkTheRest, estimateCheckTheRest } from "../../conversations";
-import { estimateLine } from "../../cost";
-import { useLanguage, useT } from "../../i18n";
-import { LineAction, type ProblemAction } from "../ProblemLine";
+import type { Money } from "../../../core/api";
+import { LineAction, type ProblemAction } from "../components/ProblemLine";
+import { checkTheRest, estimateCheckTheRest } from "../conversations";
+import { estimateLine } from "../cost";
+import { useLanguage, useT } from "../i18n";
 
 /**
  * Check the rest of an Answer's sentences, or Check again on a Citation's card (#2311): it says
