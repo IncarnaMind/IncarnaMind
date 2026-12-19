@@ -157,8 +157,8 @@ for (const language of ["en", "zh-CN"] as const) {
     await core.startMeeting({ meetingId: meeting.id, systemAudio: true });
     const answer = await answerOf(
       core,
-      await core.askInConversation({
-        mindId: meeting.mindId,
+      await core.askMeetingQuestion({
+        meetingId: meeting.id,
         text: language === "en" ? "Summarize all Documents." : "请总结所有文档。",
       }),
     );
@@ -178,6 +178,7 @@ for (const language of ["en", "zh-CN"] as const) {
       "",
     );
     expect(supplied).toContain(fact);
+    expect(first?.prompt).not.toContain("<call>");
     expect(answer.citations.some((citation) => citation.documentId === guide.id)).toBe(true);
   });
 
@@ -397,37 +398,72 @@ for (const language of ["en", "zh-CN"] as const) {
     expect(calls.some((call) => call.prompt.includes(fact))).toBe(false);
   });
 
-  for (const scope of ["folder", "selection"] as const) {
-    test(`${language}: ${scope} keeps the guide for Document actions and the call for a summary`, async () => {
-      const { core, meeting, guide, calls, fact, spoken } = await setup(language);
-      await core.setMeetingTemplate({ meetingId: meeting.id, template: "interview" });
-      if (scope === "folder") {
-        const folder = await core.createLibraryGroup({ name: "Call sources", description: "" });
-        await core.moveToFolder({
-          documentIds: [guide.id],
-          mindIds: [meeting.mindId],
-          folderId: folder.id,
-        });
-      }
-      const ask = (kind: MeetingHelpKind) =>
-        scope === "folder"
-          ? core.askMeetingHelp({ meetingId: meeting.id, kind })
-          : core.askInConversation({
-              mindId: meeting.mindId,
-              text: translate(language, `meetings.help.${kind}`),
-              scope: { folderIds: [], tagIds: [], documentIds: [guide.id] },
-            });
-      const summary = await answerOf(core, await ask("sum"));
-      expect(summary.text.replace(/\[\^\d+\]/g, "")).toContain(spoken);
-      expect(summary.citations.length).toBeGreaterThan(0);
-      expect(summary.citations.every((citation) => citation.documentId !== guide.id)).toBe(true);
-      expect(calls.some((call) => call.prompt.includes(fact))).toBe(false);
-      const uncovered = await answerOf(core, await ask("notCovered"));
-      expect(uncovered.citations.length).toBeGreaterThan(0);
-      expect(uncovered.citations.every((citation) => citation.documentId === guide.id)).toBe(true);
-      expect(uncovered.citations.every((citation) => citation.check === "found")).toBe(true);
-    });
+  type Setup = Awaited<ReturnType<typeof setup>>;
+  /** The call for a summary and the guide for what isn't covered, asked each as `ask` does. */
+  async function keepsGuideAndCall(
+    { core, guide, calls, fact, spoken }: Setup,
+    ask: (kind: MeetingHelpKind) => Promise<ConversationAskResult>,
+  ) {
+    const summary = await answerOf(core, await ask("sum"));
+    expect(summary.text.replace(/\[\^\d+\]/g, "")).toContain(spoken);
+    expect(summary.citations.length).toBeGreaterThan(0);
+    expect(summary.citations.every((citation) => citation.documentId !== guide.id)).toBe(true);
+    expect(calls.some((call) => call.prompt.includes(fact))).toBe(false);
+    const uncovered = await answerOf(core, await ask("notCovered"));
+    expect(uncovered.citations.length).toBeGreaterThan(0);
+    expect(uncovered.citations.every((citation) => citation.documentId === guide.id)).toBe(true);
+    expect(uncovered.citations.every((citation) => citation.check === "found")).toBe(true);
   }
+
+  test(`${language}: folder keeps the guide for Document actions and the call for a summary`, async () => {
+    const made = await setup(language);
+    const { core, meeting, guide } = made;
+    await core.setMeetingTemplate({ meetingId: meeting.id, template: "interview" });
+    const folder = await core.createLibraryGroup({ name: "Call sources", description: "" });
+    await core.moveToFolder({
+      documentIds: [guide.id],
+      mindIds: [meeting.mindId],
+      folderId: folder.id,
+    });
+    await keepsGuideAndCall(made, (kind) => core.askMeetingHelp({ meetingId: meeting.id, kind }));
+  });
+
+  test(`${language}: selection keeps the guide for Document actions and the call for a summary`, async () => {
+    const made = await setup(language);
+    const { core, meeting, guide } = made;
+    await core.setMeetingTemplate({ meetingId: meeting.id, template: "interview" });
+    await keepsGuideAndCall(made, (kind) =>
+      core.askInConversation({
+        mindId: meeting.mindId,
+        text: translate(language, `meetings.help.${kind}`),
+        scope: { folderIds: [], tagIds: [], documentIds: [guide.id] },
+      }),
+    );
+  });
+
+  test(`${language}: a summary after Library help leaves that help and unasked notes out`, async () => {
+    const { core, meeting, guide, calls, fact, note } = await setup(language);
+    await core.setMeetingTemplate({ meetingId: meeting.id, template: "interview" });
+    const prior = await core.askMeetingHelp({ meetingId: meeting.id, kind: "notCovered" });
+    expect((await answerOf(core, prior)).citations[0]?.documentId).toBe(guide.id);
+    const client = await connectToMind(core, meeting.mindId);
+    appendParagraph(client, note);
+    await client.settled();
+    const first = calls.length;
+    const summary = await answerOf(
+      core,
+      await core.askMeetingHelp({ meetingId: meeting.id, kind: "sum" }),
+    );
+    expect(summary.citations.length).toBeGreaterThan(0);
+    expect(summary.citations.every((citation) => citation.documentId !== guide.id)).toBe(true);
+    const asked = calls.slice(first).filter((call) => call.prompt.includes("<help>"));
+    expect(asked.length).toBeGreaterThan(0);
+    for (const call of asked) {
+      expect(call.prompt).not.toContain(fact);
+      expect(call.prompt).not.toContain(note);
+      expect(call.prompt).not.toContain(guide.name);
+    }
+  });
 
   test(`${language}: summary, typed button name and Try again leave out prior Library help, open Documents and unasked notes`, async () => {
     const { core, meeting, guide, calls, fact, note } = await setup(language);
