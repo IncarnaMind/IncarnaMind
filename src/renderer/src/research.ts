@@ -2,7 +2,6 @@ import { create } from "zustand";
 import type {
   ChatModelChoice,
   ProviderError,
-  ResearchPlanResult,
   ResearchSources,
   ResearchStartResult,
   ResearchTarget,
@@ -73,94 +72,6 @@ function closePlan(mindId: string): void {
     const { [mindId]: _closed, ...plans } = state.plans;
     return { plans };
   });
-}
-
-/** Cancel: the card closes, and its topic comes back to the composer to be asked again. */
-export function cancelResearch(mindId: string): void {
-  const card = useResearch.getState().plans[mindId];
-  if (!card) return;
-  closePlan(mindId);
-  useComposer.getState().update(mindId, { text: card.topic, research: true });
-  useComposer.getState().requestFocus();
-}
-
-const problemOf = (result: Exclude<ResearchPlanResult, { planned: true }>): ResearchProblem =>
-  result.reason === "failed"
-    ? { reason: "failed", error: result.error }
-    : result.reason === "not-ready"
-      ? { started: false, reason: "not-ready", readiness: result.readiness }
-      : { started: false, reason: "consent-declined" };
-
-/** Asks the model for the plan, or to redo it as `change` says, and puts it on the card. */
-async function plan(
-  mindId: string,
-  model: ChatModelChoice | null,
-  change: string | null,
-): Promise<void> {
-  const card = useResearch.getState().plans[mindId];
-  if (!card) return;
-  updatePlan(mindId, { planning: true, problem: null });
-  try {
-    const result = await core.planResearch({
-      mindId: mindId === NO_MIND ? null : mindId,
-      topic: card.topic,
-      sources: card.sources,
-      model,
-      change: change ? { steps: [...card.steps], text: change } : null,
-    });
-    if (useResearch.getState().plans[mindId]?.opening !== card.opening) return;
-    if (result.planned) {
-      updatePlan(mindId, { title: result.plan.title, steps: result.plan.steps, planning: false });
-    } else {
-      updatePlan(mindId, {
-        planning: false,
-        problem: problemOf(result),
-        // With no plan, one empty step to write it by hand.
-        steps: card.steps.length > 0 ? card.steps : [""],
-      });
-    }
-  } catch (error) {
-    // Cancelled and asked again meanwhile: the new card is planning its own steps (#2302).
-    if (useResearch.getState().plans[mindId]?.opening !== card.opening) {
-      console.error("An earlier research plan failed.", error);
-      return;
-    }
-    updatePlan(mindId, { planning: false, steps: card.steps.length > 0 ? card.steps : [""] });
-    report(error);
-  }
-}
-
-/**
- * Research… then a topic: the plan card opens in the tray, and the model
- * proposes its steps. Web is on when the model can search it.
- */
-let openings = 0;
-
-export function openResearch(
-  mindId: string,
-  topic: string,
-  model: ChatModelChoice | null,
-  web: boolean,
-): void {
-  useResearch.setState((state) => ({
-    plans: {
-      ...state.plans,
-      [mindId]: {
-        topic,
-        askedAt: new Date().toISOString(),
-        opening: ++openings,
-        planning: true,
-        starting: false,
-        title: topic,
-        steps: [],
-        sources: { web, library: true },
-        // With no Mind in focus there is none to write into: a new one, as its card says.
-        writeInto: mindId === NO_MIND ? { newMind: true } : { mindId },
-        problem: null,
-      },
-    },
-  }));
-  void plan(mindId, model, null);
 }
 
 /** A step's text changed, one added after `at` (Enter), or one taken out (Backspace in an empty one). */

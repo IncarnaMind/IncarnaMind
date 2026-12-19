@@ -176,7 +176,6 @@ function ReadOnlyAnswer({ answer, sought }: { answer: ConversationAnswer; sought
         >
           {written && (
             <AnswerText
-              answerId={id}
               blocks={blocks}
               figureRuns={figureRunsOfAnswer(answer, blocks)}
               label={t("answer.label")}

@@ -2552,17 +2552,6 @@ export async function clickNow(window: Page, target: Locator): Promise<void> {
   await window.mouse.up();
 }
 
-/** How long an Answer may have no words before its line says how long it takes (15 seconds), so a test needn't wait that long. */
-export async function setSilentWaitMs(window: Page, ms: number): Promise<void> {
-  await window.evaluate(
-    (value) =>
-      (globalThis as { incarnamindTestHooks?: TestHooks }).incarnamindTestHooks?.setSilentWaitMs(
-        value,
-      ),
-    ms,
-  );
-}
-
 /** How long a Document may take to open before the viewer says it couldn't (15 seconds), so a test needn't wait that long. */
 export async function setViewerOpenLimitMs(window: Page, ms: number): Promise<void> {
   await window.evaluate((value) => {

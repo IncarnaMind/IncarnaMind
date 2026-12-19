@@ -1,44 +1,20 @@
 /**
- * The Minds an Answer in the assistant changed or made (#202), as its card
- * shows them (`MindChangesCard`): one row for each Mind, with how many of its
- * changes still wait there. Review and Open bring the Mind up at its first
- * change; Accept all and Reject all act on every row at once, with Undo on
- * the Answer's line and ⌘Z. Rejecting a Mind the Answer made deletes it,
- * which closes its tab, unless something else is in it now; Undo brings it
- * back beside the Mind in focus.
- *
- * The card reads and changes each Mind through a copy of its document in this
- * window (./mindCopies), the editor's or not: its counts follow every change
- * made anywhere, and what Accept all or Reject all did is undone there. Only
- * the last few of those steps keep their copies, and can be undone.
+ * The changes that wait in a Note, as a reply's card counts them, and opening
+ * the Note at one. A count is read through a copy of the Note's document in
+ * this window (./mindCopies), the editor's or not, so it follows every change
+ * made anywhere.
  */
 import { type EditorState, Selection, TextSelection } from "@tiptap/pm/state";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
-import * as Y from "yjs";
-import {
-  MIND_CONTENT_FIELD,
-  MIND_PROPOSAL_REQUESTS_FIELD,
-  MIND_REVISIONS_FIELD,
-  type ProposalRef,
-} from "../../core/api";
-import { originMaps } from "../../shared/blockOrigins";
-import { holdsOnlyItsTitle } from "../../shared/madeMind";
-import {
-  aiUseOfAccepted,
-  decideProposals,
-  decisionsOn,
-  pendingProposals,
-} from "../../shared/proposals";
-import { nameOlderCitations } from "../../shared/signOffs";
+import type * as Y from "yjs";
+import { MIND_CONTENT_FIELD, type ProposalRef } from "../../core/api";
+import { decisionsOn, pendingProposals } from "../../shared/proposals";
 import { type ArrivingInMind, arrivingNow } from "./arrivingChanges";
-import type { ChangedMind } from "./changedMinds";
 import { readMindHandle } from "./commands/handles";
-import { core } from "./core";
 import { appliedIn, type PendingProposal, pendingIn } from "./editor/proposalReview";
 import { blockAt } from "./editor/writingPlace";
 import { openMindCopy } from "./mindCopies";
 import { useAppStore } from "./store";
-import { answerUndoPlace, type Undoable, useUndo } from "./undo";
 
 /** A copy of a Mind's document, shared by everything in the window that reads it through here. */
 interface Held {
@@ -202,14 +178,6 @@ export function useWaitingChanges(rows: readonly WaitingIn[]): WaitingRow[] {
   });
 }
 
-/** Brings a Mind up beside the focused one, where it is open, else in a new tab. */
-const openBeside = (mindId: string) =>
-  useAppStore.getState().changeLayout({
-    type: "open",
-    item: { kind: "mind", mindId },
-    where: { in: "place" },
-  });
-
 /** Frames to wait for a Mind just opened to show its changes. */
 const REVEAL_FRAMES = 60;
 
@@ -321,157 +289,4 @@ export function showNoteChange(
   };
   if (defer) requestAnimationFrame(run);
   else run();
-}
-
-/** One Mind's part of Accept all or Reject all: how many changes it took, and how to take it back and do it again. */
-interface Done {
-  count: number;
-  undo(): Promise<void>;
-  redo(): Promise<void>;
-  /** It can't be undone any more: what it kept for that goes. */
-  forget(): void;
-}
-
-/**
- * Reject all in a Mind the Answer made: its changes go, and so does the Mind,
- * closing its tab, once nothing else is in it (the User may have written in
- * it, or accepted some). Undo brings it back beside the focused one.
- */
-async function rejectMade(row: ChangedMind): Promise<Done | null> {
-  const rejected = await resolveRow(row, "reject");
-  const doc = held.get(row.mindId)?.doc;
-  const title = useAppStore.getState().minds.find((mind) => mind.id === row.mindId)?.title ?? "";
-  if (!rejected || !doc || !holdsOnlyItsTitle(doc.getXmlFragment(MIND_CONTENT_FIELD), title)) {
-    return rejected;
-  }
-  await core.deleteMind(row.mindId);
-  return {
-    count: rejected.count,
-    undo: async () => {
-      await core.restore([{ kind: "mind", id: row.mindId }], { reopen: true });
-      await rejected.undo();
-      await openBeside(row.mindId);
-    },
-    redo: async () => {
-      await rejected.redo();
-      await core.deleteMind(row.mindId);
-    },
-    forget: rejected.forget,
-  };
-}
-
-/** Accepts or rejects a row's changes in its Mind's copy, which stays held so the step can be undone. */
-async function resolveRow(row: ChangedMind, outcome: "accept" | "reject"): Promise<Done | null> {
-  const entry = hold(row.mindId);
-  const doc = await entry.ready;
-  const picked = belongsTo(row.requests);
-  const blocks = doc?.getXmlFragment(MIND_CONTENT_FIELD);
-  if (!doc || !blocks || !pendingProposals(blocks).some(picked)) {
-    release(row.mindId);
-    return null;
-  }
-  // A Checkpoint of the Mind before an AI change goes in (#113).
-  if (outcome === "accept") {
-    try {
-      await core.saveCheckpoint(row.mindId, "accept");
-    } catch (error) {
-      release(row.mindId);
-      throw error;
-    }
-  }
-  const origin = { mindChanges: row.mindId };
-  // The requests' map too, which keeps what the User decided (`decideProposals`), the origins a
-  // reject gives back (`restoreOrigins`) and the revisions it forgets (#1903).
-  const steps = new Y.UndoManager(
-    [
-      blocks,
-      doc.getMap(MIND_PROPOSAL_REQUESTS_FIELD),
-      doc.getMap(MIND_REVISIONS_FIELD),
-      ...originMaps(doc),
-    ],
-    { trackedOrigins: new Set([origin]) },
-  );
-  let resolved: ReturnType<typeof decideProposals> = [];
-  nameOlderCitations(blocks);
-  doc.transact(() => {
-    resolved = decideProposals(blocks, picked, outcome);
-  }, origin);
-  if (outcome === "accept") {
-    const entries = aiUseOfAccepted(doc, row.mindId, resolved, new Date().toISOString());
-    if (entries.length > 0) core.recordAiUse(entries).catch(useAppStore.getState().reportError);
-  }
-  return {
-    count: resolved.length,
-    undo: async () => {
-      steps.undo();
-    },
-    redo: async () => {
-      steps.redo();
-    },
-    forget: () => {
-      steps.destroy();
-      release(row.mindId);
-    },
-  };
-}
-
-/** How many Accept all and Reject all steps keep their Minds' copies, to be undone: an older one leaves the Undo stack. */
-const KEPT_STEPS = 5;
-
-const kept: { change: Undoable; done: readonly Done[] }[] = [];
-
-/** Keeps what a step needs to be undone, and lets go of the oldest step's beyond `KEPT_STEPS`. */
-function keep(change: Undoable, done: readonly Done[]): void {
-  kept.push({ change, done });
-  for (const oldest of kept.splice(0, Math.max(0, kept.length - KEPT_STEPS))) {
-    useUndo.getState().withdraw(oldest.change);
-    for (const step of oldest.done) step.forget();
-  }
-}
-
-/**
- * Accept all or Reject all on an Answer's card: every row's changes, in its
- * Mind; a Mind the Answer made goes, once rejected. One step of Undo takes
- * back all of it, on the Answer's line and with ⌘Z.
- */
-export async function resolveAllChanges(
-  answerId: string,
-  rows: readonly ChangedMind[],
-  outcome: "accept" | "reject",
-): Promise<void> {
-  const minds = useAppStore.getState().minds;
-  const done: Done[] = [];
-  try {
-    for (const row of rows) {
-      if (!minds.some((mind) => mind.id === row.mindId)) continue;
-      const step =
-        outcome === "reject" && row.created
-          ? await rejectMade(row)
-          : await resolveRow(row, outcome);
-      if (step) done.push(step);
-    }
-  } catch (error) {
-    useAppStore.getState().reportError(error);
-  }
-  if (done.length === 0) return;
-  const count = done.reduce((sum, step) => sum + step.count, 0);
-  const change: Undoable = {
-    said: (t) =>
-      outcome === "accept"
-        ? count === 1
-          ? t("proposal.accepted.one")
-          : t("proposal.accepted", { count })
-        : count === 1
-          ? t("proposal.rejected.one")
-          : t("proposal.rejected", { count }),
-    shownAt: answerUndoPlace(answerId),
-    undo: async () => {
-      for (const step of [...done].reverse()) await step.undo();
-    },
-    redo: async () => {
-      for (const step of done) await step.redo();
-    },
-  };
-  useUndo.getState().push(change);
-  keep(change, done);
 }

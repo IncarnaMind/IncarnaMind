@@ -603,9 +603,6 @@ export function shownProposal(state: EditorState): PendingProposal | null {
   return hovered || (pendingAtSelection(state)[0] ?? null);
 }
 
-/** The text waiting for Edit with AI, or being edited from the composer. */
-export const editTarget = (state: EditorState) => proposalReviewKey.getState(state)?.target ?? null;
-
 export function setApplying(editor: Editor, applying: ReadonlySet<string>): void {
   if (editor.isDestroyed) return;
   editor.view.dispatch(editor.state.tr.setMeta(proposalReviewKey, { applying } satisfies Meta));

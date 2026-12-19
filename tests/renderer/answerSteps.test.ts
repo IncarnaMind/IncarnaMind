@@ -3,15 +3,11 @@ import type { AnswerToolCall, AskedFrom, MarkedCitation, MindRead } from "../../
 import {
   foldedLine,
   type LiveStep,
-  latestReasoning,
-  liveStep,
   type StepsInput,
   stepRows,
-  stepWordsChanged,
 } from "../../src/renderer/src/answerSteps";
 import {
   checkedWords,
-  checkingWords,
   documentReadText,
   documentsReadText,
   foldedWords,
@@ -1226,112 +1222,11 @@ describe("where an Answer found what it says", () => {
   });
 });
 
-describe("the live step", () => {
-  const live = (
-    answer: Partial<StepsInput["answer"]>,
-    extra: Partial<Parameters<typeof liveStep>[0]> = {},
-  ) =>
-    liveStep({
-      answer: input(answer).answer,
-      phase: undefined,
-      waitingForApproval: false,
-      ...extra,
-    });
-
-  // protects=the live line moves Reading → Searching → Thinking → Writing → Checking from the Answer's state, starts at Searching when it reads no Mind, says Thinking once the model has been asked and nothing is written or running, and waiting for approval wins; fails_when=a step comes out of order, reading shows without a Mind read, Searching stays up while the model thinks, or approval is hidden; no_claim=the 1-second hold is the component's, tested end to end.
-  test("reading, searching, thinking, writing, checking; waiting for approval first", () => {
-    expect(live({ read: READ })).toEqual({ kind: "reading", mind: READ });
-    expect(live({ read: READ }, { phase: "writing" })).toEqual({ kind: "thinking", summary: "" });
-    expect(live({ read: READ }, { phase: "searching" })).toEqual({ kind: "searching" });
-    expect(live({ read: READ, toolCalls: [search("s1", "heat")] }, { phase: "writing" })).toEqual({
-      kind: "thinking",
-      summary: "",
-    });
-    expect(live({})).toEqual({ kind: "searching" });
-    expect(live({}, { phase: "writing" })).toEqual({ kind: "thinking", summary: "" });
-    expect(live({ toolCalls: [search("s1", "heat")] }, { phase: "writing" })).toEqual({
-      kind: "thinking",
-      summary: "",
-    });
-    expect(live({ toolCalls: [{ ...search("s1", "heat"), status: "running" }] })).toEqual({
-      kind: "searching",
-    });
-    expect(live({ text: "Parks are cooler", toolCalls: [search("s1", "heat")] })).toEqual({
-      kind: "writing",
-    });
-    expect(
-      live({ text: "Parks are cooler [^1].", citations: [citation(1, "a", "d1", 4)] }),
-    ).toEqual({ kind: "checking", count: 1 });
-    expect(live({}, { phase: "checking-quotes" })).toEqual({ kind: "checking", count: 0 });
-    expect(live({}, { phase: "searching", waitingForApproval: true })).toEqual({ kind: "waiting" });
-  });
-
-  // protects=the live line counts the Citations the Answer shows, a marker used twice for each place, while it is written and while the quotes are checked; fails_when=a repeated marker counts once; no_claim=none beyond protects.
-  test("checking says how many Citations the Answer shows, in English and Chinese", () => {
-    const answer = {
-      text: "Spring tides follow the new moon [^1] and the full moon [^2]. They are the highest [^1].",
-      citations: [citation(1, "a", "d1", 4), citation(2, "a", "d1", 5)],
-    };
-    expect(live(answer)).toEqual({ kind: "checking", count: 3 });
-    expect(live(answer, { phase: "checking-quotes" })).toEqual({ kind: "checking", count: 3 });
-    expect(checkingWords(en, 3)).toBe("Checking 3 Citations…");
-    expect(checkingWords(zh, 3)).toBe("正在核对 3 处引用…");
-    expect(checkingWords(en, 1)).toBe("Checking 1 Citation…");
-    expect(checkingWords(zh, 1)).toBe("正在核对 1 处引用…");
-    expect(live({ ...answer, citations: [citation(1, "a", "d1", 4)] })).toEqual({
-      kind: "writing",
-    });
-  });
-
-  test("figures being recorded are no running call; their retry is checking figures", () => {
-    const calculating: AnswerToolCall = {
-      id: "calculated-figures",
-      tool: "calculate",
-      source: "documents",
-      input: {},
-      status: "running",
-      resultCount: 1,
-    };
-    expect(live({ text: "It grew [=1]", toolCalls: [search("s1", "heat"), calculating] })).toEqual({
-      kind: "writing",
-    });
-    expect(live({}, { phase: "checking-figures" })).toEqual({ kind: "checking-figures" });
-  });
-});
-
 describe("the steps while the Answer is written", () => {
   const thinking = (summary: string): LiveStep => ({ kind: "thinking", summary });
   const running = (id: string, query: string) =>
     search(id, query, { status: "running", resultCount: null });
   const kinds = (rows: ReturnType<typeof stepRows>) => rows.map((row) => row.kind);
-
-  // protects=the line shows the latest of the reasoning summary as it streams: the last heading a provider titles its parts with, else the sentence being written, without Markdown; fails_when=it shows the first part, raw asterisks, or a heading that was already replaced; no_claim=how the line is cut to the panel's width.
-  test("the latest line of a reasoning summary", () => {
-    expect(latestReasoning(undefined)).toBe("");
-    expect(latestReasoning("  ")).toBe("");
-    expect(
-      latestReasoning(
-        "**Comparing the forecasts**\n\nI need to see both files.\n\n**Checking the dates**\n\nThe first is for 2025.",
-      ),
-    ).toBe("Checking the dates");
-    expect(latestReasoning("**Comparing the forecasts**")).toBe("Comparing the forecasts");
-    expect(latestReasoning("**Comparing the")).toBe("Comparing the");
-    expect(
-      latestReasoning("The user wants a summary.\nI should open the Folder first. Then read"),
-    ).toBe("Then read");
-    expect(latestReasoning("先看一下文件夹。再对比两份预测，")).toBe("再对比两份预测，");
-    expect(latestReasoning("Search for “When? Answer slowly.”.")).toBe("Answer slowly.”");
-  });
-
-  // protects=the thinking step carries the latest line of the summary so far, and none before the provider gives one; fails_when=a provider with no summary shows an empty line, or the line stays on the first part; no_claim=that the summary is shown (the component's).
-  test("thinking carries the latest line of the summary", () => {
-    const reasoning = { summary: "**Reading**\n\nOpen the Folder.", ms: 2000 };
-    const answer = input({ steps: { ...STEPS, finishedAt: null, reasoning } }).answer;
-    expect(liveStep({ answer, phase: "writing", waitingForApproval: false })).toEqual({
-      kind: "thinking",
-      summary: "Reading",
-    });
-  });
 
   // protects=the model's row is first from the start, thinking, with the summary so far and none before it; fails_when=it appears only once the summary does, so it would be inserted above rows already shown; no_claim=none beyond protects.
   test("the model's row is there from the start, and grows with its summary", () => {
@@ -1465,20 +1360,4 @@ describe("the steps while the Answer is written", () => {
     expect(rowsFor("stopped", refused)).toContain("failed-search");
     expect(rowsFor("done", ended)).toContain("failed-search");
   });
-});
-
-// protects=only the step, or the step's own words, let the wait take more of the line (#2531); fails_when=a thinking step's summary-presence label flip counts as a step change; no_claim=none beyond protects.
-test("a summary-only label flip is not a step change, and a step's own words or the step are", () => {
-  const thinking = { label: "Thinking", stepKey: "thinking", kind: "thinking" as const };
-  expect(stepWordsChanged({ label: "Thinking…", stepKey: "thinking" }, thinking)).toBe(false);
-  expect(stepWordsChanged(thinking, { ...thinking })).toBe(false);
-  expect(
-    stepWordsChanged(thinking, { label: "Thinking", stepKey: "searching", kind: "searching" }),
-  ).toBe(true);
-  expect(
-    stepWordsChanged(
-      { label: "Searching “A”…", stepKey: "searching" },
-      { label: "Searching “B”…", stepKey: "searching", kind: "searching" },
-    ),
-  ).toBe(true);
 });

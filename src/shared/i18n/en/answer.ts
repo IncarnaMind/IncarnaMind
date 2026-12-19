@@ -1,6 +1,5 @@
 export const messages = {
   "answer.add": "Add to note",
-  "answer.addTo": "Add to another note or a new note",
   "answer.addTo.atCursor": "“{mind}” · at the cursor",
   "answer.addTo.atEnd": "“{mind}” · at the end",
   "answer.addTo.enter": "Enter",
@@ -13,8 +12,6 @@ export const messages = {
   "answer.addTo.none": "No note is called that",
   "answer.addTo.open": "Open in a tab",
   "answer.addTo.recent": "Recent",
-  "answer.added": "Added to {mind}",
-  "answer.added.outOfWall": "Added to {mind} · copied out of “{folder}”",
   "answer.commands.mergePart": "“{from}” into “{into}”",
   "answer.commands.merged": "Merged {parts}.",
   "answer.copy": "Copy",
@@ -143,12 +140,4 @@ export const messages = {
   "answer.uncitedWrite": "What was written in “{mind}” has no Citations, so it wasn’t checked",
   "answer.undoKept": "Kept {count} Blocks you edited",
   "answer.undoKept.one": "Kept the Block you edited",
-  "answer.wait.usually.minute": "usually about a minute with {model}",
-  "answer.wait.usually.minuteShort": "usually about a minute",
-  "answer.wait.usually.minutes": "usually about {count} minutes with {model}",
-  "answer.wait.usually.minutesShort": "usually about {count} minutes",
-  "answer.wait.usually.seconds": "usually about {count} seconds with {model}",
-  "answer.wait.usually.secondsShort": "usually about {count} seconds",
-  "answer.wrote": "Wrote {mind}",
-  "answer.wrote.outOfWall": "Wrote {mind} · copied out of “{folder}”",
 } as const satisfies Record<string, string>;

@@ -15,7 +15,6 @@ export const messages = {
   "claim.unsupported.ownWorkings": "Only your own working file says this.",
   "claim.unsupported.signDiffers":
     "The Document and this sentence disagree on whether this figure is positive or negative.",
-  "claim.unsupported.unit": "The Document gives {amount}, not {figure}.",
   "claim.unsupported.unitsDiffer":
     "The quote gives another currency, unit or scale for this figure.",
   "claim.unsupported.unitsNotGiven":

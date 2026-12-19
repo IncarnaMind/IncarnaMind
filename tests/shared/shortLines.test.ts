@@ -77,7 +77,6 @@ const EXCEPTIONS: readonly Exception[] = [
       "meetings.review.disclosure",
       "meetings.route.cloudLine",
       "meetings.route.consent",
-      "meetings.route.waysNote",
       "meetings.screen.picker.body",
       "meetings.summary.confirm",
       "meetings.summary.disclosure",
