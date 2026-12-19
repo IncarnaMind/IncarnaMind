@@ -1,5 +1,6 @@
 import { realpath } from "node:fs/promises";
 import type { ConversationFilesTarget } from "../core/agents/conversationFilesAdapter";
+import { mayAdoptLibrary } from "./conversationFilesAdopt";
 import {
   chooseLibraryDir,
   readManifestStatus,
@@ -28,12 +29,16 @@ export async function targetOfFolder(
   const read = await readManifestStatus(folder, recorded);
   if (stopped()) return null;
   if (!recordedMatches && read.kind === "error") throw read.error;
-  const libraryDir =
-    read.kind === "ok"
-      ? read.manifest.libraryDir
-      : recordedMatches
-        ? recorded.libraryDir
-        : await chooseLibraryDir(folder, null);
+  const adopted =
+    read.kind === "ok" && (await mayAdoptLibrary(folder, read.manifest, recorded))
+      ? read.manifest
+      : null;
+  if (stopped()) return null;
+  const libraryDir = adopted
+    ? adopted.libraryDir
+    : recordedMatches
+      ? recorded.libraryDir
+      : await chooseLibraryDir(folder, null);
   if (stopped()) return null;
   const realConversationDir = verified ?? (await realpath(folder).catch(() => folder));
   if (stopped()) return null;
@@ -41,6 +46,6 @@ export async function targetOfFolder(
     libraryDir,
     conversationDir: folder,
     realConversationDir,
-    ...(read.kind === "ok" && targetBindingsOf(read.manifest)),
+    ...(adopted && targetBindingsOf(adopted)),
   };
 }

@@ -133,6 +133,8 @@ export type ManifestLookupResult =
       readonly libraryDir: string;
       readonly verifiedForUnrecorded?: boolean;
       readonly removeVerified?: () => Promise<MirrorRemovalResult>;
+      /** Removes the copies that verify one by one; resolves whether one of ours had to stay. */
+      readonly removeOurs?: () => Promise<boolean>;
     }
   | { readonly kind: "missing" | "invalid" | "error" };
 
@@ -243,8 +245,23 @@ export async function removeMirroredFolder(
       if (verifiedRemove) verifiedRemoveSkipped = true;
     }
   }
+  // A library the manifest names but can't show is wholly ours loses only its own copies: the
+  // person's files stay, and its manifest goes with the last copy (#4553).
+  let oursKept = false;
+  let oursGone = false;
+  if (
+    manifest.kind === "ok" &&
+    manifest.removeOurs &&
+    !options?.manifestOnly &&
+    !visited.has(manifest.libraryDir)
+  ) {
+    if (options?.shouldAbort?.()) return "skipped";
+    visited.add(manifest.libraryDir);
+    oursKept = await manifest.removeOurs();
+    oursGone = !oursKept;
+  }
   let sawUnverified = false;
-  let left = verifiedRemoveSkipped;
+  let left = verifiedRemoveSkipped || oursKept;
   const logs = options?.logAmbiguousOrphans !== false;
   if (!options?.manifestOnly && (logs || options?.onLeft)) {
     if (
@@ -279,13 +296,14 @@ export async function removeMirroredFolder(
       () => true,
       () => false,
     ));
-  const namesKept = named && manifest.kind === "ok" && !visited.has(manifest.libraryDir);
+  const namesKept =
+    oursKept || (named && manifest.kind === "ok" && !visited.has(manifest.libraryDir));
   const namesGone = manifest.kind === "ok" && !named;
   if (
     !manifestRemovedByVerified &&
     !anySkipped &&
     !namesKept &&
-    (anyRemoved || manifestOwned !== null || namesGone)
+    (anyRemoved || manifestOwned !== null || namesGone || oursGone)
   ) {
     await removeManifestFile(folder);
   }
