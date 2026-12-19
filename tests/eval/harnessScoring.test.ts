@@ -84,12 +84,12 @@ describe("the harness bake-off", () => {
     expect(signTestP(0, 0)).toBe(1);
   });
 
-  it("tells the outside harnesses nothing of the Tools they don't get", () => {
+  it("tells the outside harnesses nothing of the Tool they don't get", () => {
     for (const text of [HARNESS_INSTRUCTIONS, HARNESS_SKILL]) {
-      expect(text).not.toMatch(/`ask`|`show_citation`/);
+      expect(text).not.toMatch(/`show_citation`/);
       expect(text).toContain("`search`");
     }
-    expect(HARNESS_TOOLS).not.toContain("ask");
+    expect(HARNESS_TOOLS).not.toContain("show_citation");
     expect(HARNESS_SKILL).not.toMatch(/^---/);
   });
 

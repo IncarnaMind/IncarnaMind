@@ -91,8 +91,6 @@ When a handoff from IncarnaMind names a Note, Document, meeting, flagged sentenc
 3. For an ordinary question in a Note's conversation inside IncarnaMind, pass \`cited: true\` to \`search\` / \`read_passages\` and put each sentence's \`[:…]\` handle directly after each fact in your reply (skip \`cite\` and \`check_citations\`). For chat outside IncarnaMind, \`cite\` the exact words each claim rests on, copied from a Passage, all in one call, write your draft with a token after each claim, and run \`check_citations\` on your draft before you finish. Fix a token that is not found, and add one to, or drop, each sentence it lists as uncited.
 4. If the User asked you to write, draft or summarize something in IncarnaMind, pass \`cited: true\` to \`search\` / \`read_passages\`, skip \`cite\`, and write straight into the Note with \`propose_changes\` (using \`¶0+\` directly with no \`read_mind\` or \`version\` when empty, else \`read_mind\` (\`named\`) first), or as a new Note with \`create_mind\` when they ask for a new Note or outside a Note's conversation with no Note named — putting each sentence's \`[:…]\` handle right after each claim. Do not stop at \`check_citations\` and reply only in chat.
 
-\`ask\` is for when the User wants IncarnaMind's own Answer: it writes a whole Answer with checked Citations in one call, and can take a minute. In your chat reply, use the Document name and Location of each Citation it returned.
-
 \`show_citation\` opens a \`[:…]\` or \`[cite:…]\` in IncarnaMind, at its quote, or a Note, file or Canvas by its id, when the User wants to see it. \`list_minds\` and \`read_mind\` read the User's Notes.
 
 ## When the User asks to write a document: a Note

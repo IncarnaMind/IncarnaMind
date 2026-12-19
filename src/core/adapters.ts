@@ -1716,7 +1716,7 @@ export interface CoreAdapters {
   checkFirstDrawFirstSessionOnly?: boolean;
   /**
    * Launch option (#4392): hand reachable Documents and other Notes to a Note's conversation as
-   * plain text files in its own folder instead of the six reading Tools. Defaults to false.
+   * plain text files in its own folder instead of the five reading Tools. Defaults to false.
    */
   conversationFiles?: boolean;
   /** Host filesystem adapter for per-conversation mirrored Library files when `conversationFiles` is on. */

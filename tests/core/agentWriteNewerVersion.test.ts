@@ -30,7 +30,7 @@ import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { createSourceFolder, waitForProcessing, writeSourceFile } from "../helpers/documents";
-import { accessAnswering } from "../helpers/fakeAgentAccess";
+import { agentAccessWith } from "../helpers/fakeAgentAccess";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 
@@ -737,71 +737,68 @@ describe("Note write Tools on a Note from a newer IncarnaMind (#4392)", { timeou
     const endedCalls: { pairingId: string; mindId: string; detail: unknown }[] = [];
     const recordedReports: { finished: boolean; stopped?: boolean }[] = [];
     let failNextDraw = false;
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        minds: () => [noteMind],
-        documentsIn: () => ["doc-1"],
-        libraryLists: ({ source, documentIds, folderIds, mindIds }) =>
-          libraryLists({
-            source,
-            documents: documentIds.map((id) => ({ id, name: id, kind: "markdown", tags: [] })),
-            folders: folderIds.map((id) => ({ id, name: id, parentId: null })),
-            folderOf: new Map(),
-            tagNames: new Map(),
-            notes: mindIds.map((id) => ({ name: id, folderId: null })),
-          }),
-        checkTask: (_mindId, _reach, _every, _lib, _draw, peek) => {
-          if (failNextDraw && !peek) throw new Error("Transient next-page search failure.");
-          return {
-            ok: true,
-            value: {
-              task: "t1",
-              sentences: [
-                { n: 1, id: "s1", text: "First sentence." },
-                { n: 2, id: "s2", text: "Second sentence." },
-              ],
-              passages: [],
-              drawn: { cited: [[], []], documentIds: ["doc-1"] },
-            },
-          };
-        },
-        landJudged: () => ({
+    const access = agentAccessWith({
+      minds: () => [noteMind],
+      documentsIn: () => ["doc-1"],
+      libraryLists: ({ source, documentIds, folderIds, mindIds }) =>
+        libraryLists({
+          source,
+          documents: documentIds.map((id) => ({ id, name: id, kind: "markdown", tags: [] })),
+          folders: folderIds.map((id) => ({ id, name: id, parentId: null })),
+          folderOf: new Map(),
+          tagNames: new Map(),
+          notes: mindIds.map((id) => ({ name: id, folderId: null })),
+        }),
+      checkTask: (_mindId, _reach, _every, _lib, _draw, peek) => {
+        if (failNextDraw && !peek) throw new Error("Transient next-page search failure.");
+        return {
           ok: true,
           value: {
-            marked: 1,
-            unreported: [],
-            unknown: [],
-            unconfirmed: [],
-            changed: [],
-            changesNotKept: [],
-            explainIn: null,
-            evidenceUnkept: [],
-            morePending: true,
-            results: new Map(),
-            verdicts: [{ id: "s1", verdict: "not_found" }],
+            task: "t1",
+            sentences: [
+              { n: 1, id: "s1", text: "First sentence." },
+              { n: 2, id: "s2", text: "Second sentence." },
+            ],
+            passages: [],
+            drawn: { cited: [[], []], documentIds: ["doc-1"] },
           },
-        }),
-        askedChecks: {
-          holds: () => true,
-          runId: () => "ask-1",
-          end: (pairingId, mindId, detail) => {
-            endedCalls.push({ pairingId, mindId, detail });
-          },
-          recordReportRefusal: () => 0,
-          clearReportRefusals: () => undefined,
-        },
-        onOutsideCall: (info) => {
-          if (info.tool === "report_check" && info.checkReport) {
-            recordedReports.push({
-              finished: info.checkReport.finished,
-              stopped: info.checkReport.stopped,
-            });
-          }
-        },
-        reportError: () => undefined,
+        };
       },
-    );
+      landJudged: () => ({
+        ok: true,
+        value: {
+          marked: 1,
+          unreported: [],
+          unknown: [],
+          unconfirmed: [],
+          changed: [],
+          changesNotKept: [],
+          explainIn: null,
+          evidenceUnkept: [],
+          morePending: true,
+          results: new Map(),
+          verdicts: [{ id: "s1", verdict: "not_found" }],
+        },
+      }),
+      askedChecks: {
+        holds: () => true,
+        runId: () => "ask-1",
+        end: (pairingId, mindId, detail) => {
+          endedCalls.push({ pairingId, mindId, detail });
+        },
+        recordReportRefusal: () => 0,
+        clearReportRefusals: () => undefined,
+      },
+      onOutsideCall: (info) => {
+        if (info.tool === "report_check" && info.checkReport) {
+          recordedReports.push({
+            finished: info.checkReport.finished,
+            stopped: info.checkReport.stopped,
+          });
+        }
+      },
+      reportError: () => undefined,
+    });
 
     const drawn = await access.checkMindYourself({ mindId: noteMind.id });
     expect(drawn.task).toBe("t1");

@@ -228,7 +228,7 @@ export interface AgentsOptions {
   writeValue(key: string, value: unknown): void;
   /** Local mode is on: every pairing is paused. */
   localOnly(): boolean;
-  /** Whether IncarnaMind has an AI model of its own ready now; `ask` and `check_mind` can only refuse without one. */
+  /** Whether IncarnaMind has an AI model of its own ready now; `check_mind` can only refuse without one. */
   modelReady(): Promise<boolean>;
   /** Where the shim reaches the app (see ./socket). */
   socketPath: string;
@@ -711,7 +711,7 @@ export function createAgents(options: AgentsOptions) {
     },
   });
 
-  const refusal = (problem: AgentProblem) =>
+  const refusal = (problem: "off" | "unpaired" | "local-mode" | "consent") =>
     new AgentRefusedError(problem, say(`agents.problem.${problem}`));
 
   /** Notes that a pairing called, at most once a minute. */

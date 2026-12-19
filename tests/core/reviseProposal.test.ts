@@ -196,7 +196,6 @@ describe("Change Card follow-up revision helpers", () => {
         throw new Error("unused");
       },
       notesWrittenSince: () => 0,
-      answer: async () => ({ asked: false, reason: "not-ready" }),
       checkNote: () => {
         throw new Error("unused");
       },
@@ -411,7 +410,6 @@ describe("Change Card follow-up revision helpers", () => {
         throw new Error("unused");
       },
       notesWrittenSince: () => 0,
-      answer: async () => ({ asked: false, reason: "not-ready" }),
       checkNote: () => {
         throw new Error("unused");
       },
@@ -608,7 +606,6 @@ describe("Change Card follow-up revision helpers", () => {
         throw new Error("unused");
       },
       notesWrittenSince: () => 0,
-      answer: async () => ({ asked: false, reason: "not-ready" }),
       checkNote: () => {
         throw new Error("unused");
       },

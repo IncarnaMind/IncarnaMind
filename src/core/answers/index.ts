@@ -67,7 +67,7 @@ import { type LiveDocument, shownDocumentName } from "../../shared/citations";
 import { type CitedSentence, citedSentences } from "../../shared/citedSentences";
 import { sameWords, yoursLine } from "../../shared/commands";
 import { messageOf } from "../../shared/errorMessage";
-import { FIGURE_MARKER, withFigures, withFigureText } from "../../shared/figureMarkers";
+import { FIGURE_MARKER, withFigures } from "../../shared/figureMarkers";
 import { figureRunsOfAnswer, installFigureRuns } from "../../shared/figureRuns";
 import { readFigures } from "../../shared/figures";
 import { helpLayout, helpReplyRead } from "../../shared/helpReplyRead";
@@ -303,7 +303,6 @@ import { holdBack } from "./claimStream";
 import {
   type AskedPicture,
   askedText,
-  conversationContext,
   conversationContextOf,
   estimateTokens,
   MIND_TOKEN_LIMIT,
@@ -579,27 +578,6 @@ export interface AnswerConversations {
 
 /** Why a Question wasn't asked, before anything was kept or sent. */
 type NotAsked = Extract<AskResult, { reason: "not-ready" | "skill-unavailable" }>;
-
-/**
- * An Answer written for an outside agent (see `answerOutside`): its Markdown
- * with Citation markers and its Citations, each checked; or why it wasn't
- * asked: the default chat model isn't ready, Local mode keeps the Question
- * from a model off this computer, or the User has yet to allow the model.
- */
-export type OutsideAnswer =
-  | { asked: false; reason: "not-ready" | "consent-needed" | "local-mode" }
-  | {
-      asked: true;
-      status: "done" | "stopped" | "failed";
-      /** With its calculated figures written in as their shown text. */
-      markdown: string;
-      citations: MarkedCitation[];
-      /** Each Document its model was given anything of, by id, cited or not. */
-      read: string[];
-      error: ProviderError | null;
-      /** Where the Question went: the chat model's service; null for a model on this computer. */
-      service: ExternalService | null;
-    };
 
 /** A Meeting's notes as filled in (see `answerMeetingFill`). */
 export interface CellAnswer {
@@ -5508,67 +5486,6 @@ export function createAnswers(options: AnswersOptions) {
       // Up to the next cent: the limit it is checked within is never below a request's sum.
       const amount = Math.ceil(most.amount * 100) / 100;
       return { ...estimate, upTo: { ...estimate.upTo, cost: { ...most, amount } } };
-    },
-
-    /**
-     * Answers a Question for an outside agent (#351) from these Documents, on
-     * the default chat model, as the assistant would but kept nowhere: the
-     * Answer comes back once written, its Citations checked. Asks nothing of
-     * the User: if the chat model isn't ready, or its data flow not allowed
-     * yet, it says so instead. `signal` stops it, keeping what was written.
-     */
-    async answerOutside(
-      question: string,
-      documentIds: string[],
-      signal: AbortSignal,
-    ): Promise<OutsideAnswer> {
-      const readiness = await options.readiness(undefined);
-      if (!readiness.ready) {
-        return {
-          asked: false,
-          reason: readiness.reason === "local-mode" ? "local-mode" : "not-ready",
-        };
-      }
-      if (readiness.consent === "needed") return { asked: false, reason: "consent-needed" };
-      const model = { providerId: readiness.provider.id, modelId: readiness.modelId };
-      const { service } = readiness.provider;
-      const answerId = randomUUID();
-      return new Promise<OutsideAnswer>((resolve) => {
-        start({
-          home: {
-            place: { mindId: null },
-            write(answer, outcome) {
-              if (outcome) {
-                const shown = new Map(answer.figures().map((figure) => [figure.marker, figure]));
-                resolve({
-                  asked: true,
-                  status: outcome.status,
-                  markdown: withFigureText(answer.markdown, (marker) => shown.get(marker) ?? null),
-                  citations: answer.citations(),
-                  read: answer.documentsRead(),
-                  error: outcome.status === "failed" ? outcome.error : null,
-                  service,
-                });
-              }
-              return true;
-            },
-          },
-          answerId,
-          questionId: answerId,
-          model,
-          context: conversationContext([], question),
-          // The agent's Question is untrusted too, but nothing here can write or send (ADR-0013).
-          contextReasons: [],
-          documentIds,
-          emptyScope: options.documents.searchableCount(documentIds) === 0,
-          forcedSkill: null,
-          consentNeeded: false,
-          outside: true,
-        });
-        const stop = () => active.get(answerId)?.finish({ status: "stopped" });
-        if (signal.aborted) stop();
-        else signal.addEventListener("abort", stop, { once: true });
-      });
     },
 
     /**

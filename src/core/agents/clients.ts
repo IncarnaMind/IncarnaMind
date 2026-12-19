@@ -232,9 +232,9 @@ export async function isInstalled(
 const tomlString = (value: string) => JSON.stringify(value);
 
 /**
- * Codex's table for IncarnaMind. `ask` writes a whole Answer (47 s at the
- * 95th percentile under load in the agent evaluation), close to Codex's
- * default Tool timeout of 60 s, so IncarnaMind's Tools get 2 minutes.
+ * Codex's table for IncarnaMind. A Tool that runs a model or a program (`check_mind`,
+ * `run_analysis`) can pass Codex's default Tool timeout of 60 s, so IncarnaMind's Tools get
+ * 2 minutes.
  */
 export function codexTable(launch: AgentLaunch): string {
   const env = Object.entries(launch.env)

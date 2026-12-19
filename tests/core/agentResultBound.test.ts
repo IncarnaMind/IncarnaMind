@@ -55,7 +55,6 @@ import {
   startAgentsCore,
 } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
-import { citingModel } from "../helpers/citations";
 import { createMemoryKeychain, createTempDataFolder, startCore } from "../helpers/core";
 import {
   addAndProcess,
@@ -64,7 +63,7 @@ import {
   waitForDocuments,
   writeSourceFile,
 } from "../helpers/documents";
-import { accessAnswering } from "../helpers/fakeAgentAccess";
+import { agentAccessWith } from "../helpers/fakeAgentAccess";
 import { refOf, WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { connectToMind } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
@@ -430,30 +429,26 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     let verified = false;
     let flipTo: boolean | null = true;
     const oversizedCalls: { tool: string; size: Measured }[] = [];
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        documentsIn: () => ["doc-1", "doc-2"],
-        documentsNamed: (ids) =>
-          ids.map((id) => ({
-            id,
-            name: id === "doc-1" ? "First log" : "Second log",
-            kind: "markdown" as const,
-          })),
-        passagesBetween: (documentId, from, to) =>
-          (byDoc.get(documentId) ?? []).slice(from, to + 1),
-        refreshLiveTranscripts: () => {
-          if (flipTo === null) return undefined;
-          const next = flipTo;
-          flipTo = null;
-          return Promise.resolve().then(() => {
-            verified = next;
-            return undefined;
-          });
-        },
-        partBound: () => partBoundFor("codex", true, null, verified),
+    const access = agentAccessWith({
+      documentsIn: () => ["doc-1", "doc-2"],
+      documentsNamed: (ids) =>
+        ids.map((id) => ({
+          id,
+          name: id === "doc-1" ? "First log" : "Second log",
+          kind: "markdown" as const,
+        })),
+      passagesBetween: (documentId, from, to) => (byDoc.get(documentId) ?? []).slice(from, to + 1),
+      refreshLiveTranscripts: () => {
+        if (flipTo === null) return undefined;
+        const next = flipTo;
+        flipTo = null;
+        return Promise.resolve().then(() => {
+          verified = next;
+          return undefined;
+        });
       },
-    );
+      partBound: () => partBoundFor("codex", true, null, verified),
+    });
 
     const { server } = createAgentServer(access, "0.0.0", false, (tool, size) => {
       oversizedCalls.push({ tool, size });
@@ -1477,8 +1472,8 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     });
   }
 
-  // protects=ask, check_mind, and a 480-slide read_deck stay within the bound and tell what didn't fit; fails_when=a huge Answer, 60-claim check_mind, or 480-slide deck crosses 32 kB / 8k tokens or omits left
-  it("bounds ask (50k Answer), check_mind (60 claims), and read_deck (480 slides)", {
+  // protects=check_mind and a 480-slide read_deck stay within the bound and tell what didn't fit; fails_when=a 60-claim check_mind or 480-slide deck crosses 32 kB / 8k tokens or omits left
+  it("bounds check_mind (60 claims) and read_deck (480 slides)", {
     timeout: 300_000,
   }, async () => {
     const sources = await createSourceFolder();
@@ -1486,48 +1481,26 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     const deck480Path = join(sources, "Deck480.pptx");
     await writeFile(deck480Path, numberedDeck(480, "en", 3));
 
-    // ask: 50,000-char Answer with 60 Citations
-    const hugeAnswer = Array.from(
-      { length: 60 },
-      (_, i) =>
-        `Section ${i + 1}: ${"The northern depot shipped 4,812 cartons in the third quarter, up from 3,960 a year earlier. ".repeat(9)} [^${i + 1}].`,
-    ).join("\n\n");
-    const askModel = citingModel({
-      query: "depot cartons",
-      records: (passages) =>
-        Array.from({ length: 60 }, (_, i) => ({
-          marker: i + 1,
-          passage: passages[0]?.id,
-          quote: "The northern depot shipped 4,812 cartons in the third quarter",
-        })),
-      answer: hugeAnswer,
+    const deckStarted = await startAgentsCore(replyingModel("ok"), {
+      deckFiles: createNodeDeckFiles(),
     });
-    const askStarted = await startAgentsCore(askModel, { deckFiles: createNodeDeckFiles() });
-    const askDocs = await addAndProcess(askStarted.core, [docPath, deck480Path]);
-    const askFolder = await askStarted.core.createLibraryGroup({ name: "Ops", description: "Ops" });
-    for (const d of askDocs) await askStarted.core.assignDocumentGroup(d.id, askFolder.id);
-    await askStarted.core.setAgentsEnabled(true);
-    const { launch: askLaunch } = await askStarted.core.connectAgent({
+    const deckDocs = await addAndProcess(deckStarted.core, [docPath, deck480Path]);
+    const deckFolder = await deckStarted.core.createLibraryGroup({
+      name: "Ops",
+      description: "Ops",
+    });
+    for (const d of deckDocs) await deckStarted.core.assignDocumentGroup(d.id, deckFolder.id);
+    await deckStarted.core.setAgentsEnabled(true);
+    const { launch: deckLaunch } = await deckStarted.core.connectAgent({
       name: "Claude Code",
-      folderIds: [askFolder.id],
+      folderIds: [deckFolder.id],
       propose: true,
     });
-    const askAgent = await connectLegacyAgent(askLaunch);
-    const answered = await askAgent.callTool({
-      name: "ask",
-      arguments: { question: "Summarize all 60 sections of depot cartons." },
-    });
-    expectWithinBound(answered, "en:ask(50k+60cites)");
-    const askOut = structured<{ answer: string; citations: { cite: string }[]; left?: string }>(
-      answered,
-    );
-    expect(askOut.left).toBeTruthy();
-    for (const c of askOut.citations) expect(askOut.answer).toContain(c.cite);
-
+    const deckAgent = await connectLegacyAgent(deckLaunch);
     // read_deck on 480 slides: bounded with nextSlides & left naming 480
-    const deck480 = askDocs.find((d) => d.name.startsWith("Deck480"));
+    const deck480 = deckDocs.find((d) => d.name.startsWith("Deck480"));
     if (!deck480) throw new Error("Deck480 missing");
-    const d480 = await askAgent.callTool({
+    const d480 = await deckAgent.callTool({
       name: "read_deck",
       arguments: { documentId: deck480.id },
     });
@@ -1536,10 +1509,10 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     expect(d480Out.truncated).toBe(true);
     expect(d480Out.nextSlides?.length).toBeGreaterThan(400);
     expect(d480Out.left).toContain("480");
-    expect(askStarted.log.lines.filter((line) => line.includes("agents.resultOverBound"))).toEqual(
+    expect(deckStarted.log.lines.filter((line) => line.includes("agents.resultOverBound"))).toEqual(
       [],
     );
-    await askAgent.close();
+    await deckAgent.close();
 
     // check_mind: 60 contradicted claims with long explanations
     const checkDocPath = await writeSourceFile(
