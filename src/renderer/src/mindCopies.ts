@@ -39,6 +39,32 @@ const sent = new Map<string, Set<SentUpdate>>();
 /** What sends a change of each copy the User can edit to the core. */
 const senders = new WeakMap<Y.Doc, (update: Uint8Array) => void>();
 
+const grouped = new WeakMap<Y.Doc, Uint8Array[]>();
+
+// Undo needs separate transactions to set a Proposal aside and write the accepted text.
+// A quit between two saves must never leave the Note with only the removal (#4230).
+export function asOneMindUpdate<T>(doc: Y.Doc, origins: readonly object[], edit: () => T): T {
+  const send = senders.get(doc);
+  if (!send || grouped.has(doc)) return edit();
+  const updates: Uint8Array[] = [];
+  const rollback = new Y.UndoManager(doc, {
+    trackedOrigins: new Set(origins),
+    captureTimeout: Number.MAX_SAFE_INTEGER,
+  });
+  grouped.set(doc, updates);
+  try {
+    return edit();
+  } catch (error) {
+    // Keep the rollback in the same update. Later typing can depend on both transactions.
+    while (rollback.undoStack.length > 0) rollback.undo();
+    throw error;
+  } finally {
+    rollback.destroy();
+    grouped.delete(doc);
+    if (updates.length > 0) send(Y.mergeUpdates(updates));
+  }
+}
+
 /** Applies a program's write on its own Note to `doc`, keeping the User's typing it removed (#4632). */
 export function applyOwnWrite(doc: Y.Doc, update: Uint8Array, origin: symbol): void {
   const send = senders.get(doc);
@@ -213,7 +239,10 @@ export function openMindCopy(
     return entry.promise;
   };
   const send = (update: Uint8Array, origin: unknown) => {
-    if (origin !== FROM_CORE && origin !== EDIT_FROM_CORE && editable) void store(update, true);
+    if (origin === FROM_CORE || origin === EDIT_FROM_CORE || !editable) return;
+    const updates = grouped.get(local);
+    if (updates) updates.push(update);
+    else void store(update, true);
   };
   let sending = false;
   core.openMind(mindId).then(
