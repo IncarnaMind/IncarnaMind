@@ -316,7 +316,14 @@ test("Claude Code connected, no model: its row, Connect another agent…, then t
   await settings.getByTestId("agents-list-search").fill("Claude Code");
   await expect(settings.getByTestId("agent-pairing")).toHaveAttribute("data-name", "Claude Code");
   await expect(settings.getByTestId("agents-list-none")).toHaveCount(0);
-  await settings.getByTestId("agents-list-search").press("Escape");
+  const search = settings.getByTestId("agents-list-search");
+  await search.fill("unlisted program");
+  const refresh = settings.getByTestId("agents-programs-refresh");
+  await expect(refresh).toBeVisible();
+  await refresh.click();
+  await expect(refresh).toBeEnabled();
+  await expect(search).toHaveValue("unlisted program");
+  await search.press("Escape");
   await closeSettings(window);
 
   for (const language of ["en", "zh-CN"] as const) {

@@ -272,11 +272,24 @@ export function OwnAiProgramsSection({
     onSettingsChange(updated);
   };
 
-  if (!found.length && !missing.length) return null;
+  const refresh = (
+    <button
+      type="button"
+      data-testid="agents-programs-refresh"
+      disabled={refreshing}
+      onClick={onRefresh}
+      className="inline-flex self-end items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-small leading-[18px] text-ink-meta hover:text-ink disabled:opacity-50"
+    >
+      <RegenerateSmallIcon className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
+      <span>{t(refreshing ? "agents.programs.refreshing" : "agents.programs.refresh")}</span>
+    </button>
+  );
 
   return (
     <div data-testid="agents-programs" className="flex flex-col gap-5">
-      {found.length > 0 && (
+      {found.length === 0 ? (
+        refresh
+      ) : (
         <SettingsSection
           testId="agents-programs-found"
           title={
@@ -292,20 +305,7 @@ export function OwnAiProgramsSection({
               </AgentChip>
             </span>
           }
-          action={
-            <button
-              type="button"
-              data-testid="agents-programs-refresh"
-              disabled={refreshing}
-              onClick={onRefresh}
-              className="inline-flex items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-small leading-[18px] text-ink-meta hover:text-ink disabled:opacity-50"
-            >
-              <RegenerateSmallIcon className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-              <span>
-                {t(refreshing ? "agents.programs.refreshing" : "agents.programs.refresh")}
-              </span>
-            </button>
-          }
+          action={refresh}
         >
           <SettingsGroup>
             {found.map((client) => {
