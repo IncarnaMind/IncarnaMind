@@ -6905,7 +6905,7 @@ export function createCore(adapters: CoreAdapters): Core {
         fileCheckIdOf(mindId) === null &&
         content.contentVersion(mindId) > CONTENT_SCHEMA_VERSION,
       editMind: (mindId, change) => content.edit(mindId, change),
-      editOwnMind: (mindId, change) => agentChanges.write(mindId, change),
+      ...agentChanges.access,
       checkpoint: (mindId) => {
         checkpoints.save(mindId, "accept");
       },
@@ -8123,7 +8123,7 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     applyMindUpdate: async (mindId, update) => {
       const id = writableMind(leftEmptyNotes.written(mindId)).id;
-      const apply = () => content.apply(id, update);
+      const apply = () => agentChanges.applied(id, () => content.apply(id, update));
       const applied = () =>
         ownAiConversations.noteChanged(
           id,

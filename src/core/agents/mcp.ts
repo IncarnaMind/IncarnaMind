@@ -48,6 +48,7 @@ import {
   conversationFilesServerInstructions,
   FILES_MODE_TOOL_TEXT,
 } from "./conversationFilesPrompt";
+import { readMindSchemas } from "./mcpReadMind";
 import { ok, refused } from "./mcpResults";
 import { startWritingToolConfig } from "./mcpStartWriting";
 import { reportCheckInputSchema, reportCheckInputSchemaForFiles } from "./reportCheckInputs";
@@ -755,25 +756,7 @@ export function createAgentServer(
       description: filesMode
         ? FILES_MODE_TOOL_TEXT.readMind
         : "Read a Note as Markdown (Citations carry [cite:…] inline; pictures omit data). With `named`, each paragraph follows its name (¶0 title, ¶1, ¶2…; tables named before rows, cells named), keeping [cite:…]/[kept:n]/[note:n]/[figure:n …], plus `version` for propose_changes. `(…)` = status; ✓ yours; ✗ removed (editable); leading `(` is `\\(`. Pass `from`/`to` (¶ names) or `nextFrom` with `named`, else `offset`.",
-      inputSchema: z.strictObject({
-        mindId: z.string(),
-        offset: z.number().optional(),
-        named: z.boolean().optional().describe("Name paragraphs, to propose changes."),
-        from: z.string().optional(),
-        to: z.string().optional(),
-      }),
-      outputSchema: z.object({
-        mindId: z.string(),
-        title: z.string(),
-        folder: z.string(),
-        markdown: z.string(),
-        offset: z.number(),
-        nextOffset: z.number().nullable(),
-        nextFrom: z.string().optional(),
-        left,
-        version: z.string().optional(),
-        next: z.string().nullable(),
-      }),
+      ...readMindSchemas,
       annotations: READ_ONLY,
     },
     (input) => answer("read_mind", () => access.readMind(input)),
@@ -849,6 +832,7 @@ export function createAgentServer(
         unreadDocuments: z.string().optional(),
         done: z.string().optional(),
         elsewhere: z.string().optional(),
+        kept: z.string().optional(),
       }),
       // Changes apply at once (with Undo and a Checkpoint), or wait for the User when held (>50% of
       // their text) or targeting another User Note from a Note's conversation.

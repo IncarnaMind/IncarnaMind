@@ -10,9 +10,11 @@
  */
 import * as Y from "yjs";
 import type { EditCause, MindAccess } from "../../core/api";
+import { agentOwnChangeRequestId } from "../../shared/agentOwnChanges";
 import { clientId } from "./clientId";
 import { core } from "./core";
 import { describeError } from "./errors";
+import { applyKeepingTyping } from "./keptTyping";
 
 /** Marks changes that came from the core, so they aren't sent back to it. */
 export const FROM_CORE = Symbol("from the core");
@@ -37,6 +39,20 @@ interface SentUpdate {
 
 /** The changes this window sent for each Mind that the core does not have yet. */
 const sent = new Map<string, Set<SentUpdate>>();
+
+/** What sends a change of each copy the User can edit to the core. */
+const senders = new WeakMap<Y.Doc, (update: Uint8Array) => void>();
+
+/** Applies a program's write on its own Note to `doc`, keeping the User's typing it removed (#4632). */
+export function applyOwnWrite(doc: Y.Doc, update: Uint8Array, origin: symbol): void {
+  const send = senders.get(doc);
+  if (!send) {
+    Y.applyUpdate(doc, update, origin);
+    return;
+  }
+  const kept = applyKeepingTyping(doc, update, origin);
+  if (kept) send(kept);
+}
 
 /**
  * Prevents incoming core updates from mutating a Mind's Yjs document while an open editor for it
@@ -120,6 +136,8 @@ export function openMindCopy(
     const taker =
       cause && [...(takers.get(cause.requestId) ?? [])].find((each) => each.doc === local);
     if (cause && taker) taker.take(update, cause);
+    else if (cause?.requestId === agentOwnChangeRequestId(mindId))
+      applyOwnWrite(local, update, FROM_CORE);
     else Y.applyUpdate(local, update, FROM_CORE);
   };
   const flushBeforeApply = () => {
@@ -216,6 +234,7 @@ export function openMindCopy(
       Y.applyUpdate(local, state, FROM_CORE);
       if (editable) {
         local.on("update", send);
+        senders.set(local, (update) => void store(update, true));
         sending = true;
       }
       watching = true;
@@ -241,6 +260,7 @@ export function openMindCopy(
     deferred.length = 0;
     stopListening();
     if (sending) local.off("update", send);
+    senders.delete(local);
     if (watching) {
       const copies = (copiesOpen.get(mindId) ?? 1) - 1;
       if (copies <= 0) {
