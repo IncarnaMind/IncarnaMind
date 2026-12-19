@@ -505,6 +505,7 @@ function readingFromClaims(
   return {
     health,
     state: noteStateOf(health, unread, narrowUnread, differsOf(parsed.verification)),
+    ...(parsed.verification && { checkComments: parsed.verification.comments }),
   };
 }
 
@@ -565,7 +566,7 @@ export function readNoteState({
   folderId: string | null;
   /** The walled Folder that keeps a Document inside it, seen from the Note; null when it may read it. */
   keptInside?: ((documentId: string) => string | null) | null;
-}): { health: NoteHealth; state: NoteState | null } {
+}): { health: NoteHealth; state: NoteState | null; checkComments?: boolean } {
   schema ??= getSchema(noteExtensions());
   const root = yXmlFragmentToProseMirrorRootNode(doc.getXmlFragment(MIND_CONTENT_FIELD), schema);
   return evaluateParsedNote(parseNote(doc, root, cellFigures, footing, judged), {
