@@ -5,6 +5,7 @@ import type { Logger } from "../core/adapters";
 import type { ConversationFilePathBinding } from "../core/agents/conversationFilesAdapter";
 import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
 import { resolveSerializedBindings } from "../core/agents/conversationFilesPaths";
+import { mayAdoptLibrary, removeOurCopies } from "./conversationFilesAdopt";
 import {
   canSafelyClearDir,
   claimNewLibraryDir,
@@ -61,7 +62,12 @@ export async function prepareSyncLibraryDir(params: {
   });
   if (params.isStale?.()) return { kind: "aborted" };
   if (!recordedMatches && read.kind === "error") throw read.error;
-  const prevManifest = read.kind === "ok" ? read.manifest : null;
+  let prevManifest = read.kind === "ok" ? read.manifest : null;
+  if (prevManifest && !(await mayAdoptLibrary(params.folder, prevManifest, recorded))) {
+    await removeOurCopies(params.folder, prevManifest);
+    if (params.isStale?.()) return { kind: "aborted" };
+    prevManifest = null;
+  }
   let libraryDir: string;
   if (prevManifest) {
     libraryDir = prevManifest.libraryDir;

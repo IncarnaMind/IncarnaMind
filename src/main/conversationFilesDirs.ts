@@ -7,6 +7,7 @@ import {
   CONVERSATION_LIBRARY_DIR,
   CONVERSATION_LIBRARY_FALLBACK_DIR,
 } from "../core/agents/conversationFilesFormat";
+import { clearOurCopies } from "./conversationFilesAdopt";
 import { batchToWrite, writeCopy } from "./conversationFilesCopyText";
 import {
   ensureOwnerDir,
@@ -78,6 +79,18 @@ export async function readManifestStatus(
   return manifest ? { kind: "ok", manifest } : { kind: "invalid" };
 }
 
+/**
+ * The library a manifest names, when every file in it is a copy the manifest lists: a record made
+ * from it lets the next start remove that library without checking it again (#4510).
+ */
+export async function wholeLibraryOf(folder: string): Promise<string | undefined> {
+  const read = await readManifestStatus(folder);
+  if (read.kind !== "ok") return undefined;
+  return (await verifyManifestOwnsDirWithIds(folder, read.manifest))
+    ? read.manifest.libraryDir
+    : undefined;
+}
+
 export async function writeManifest(
   folder: string,
   manifest: ManifestData,
@@ -120,7 +133,9 @@ export async function removeMirroredFolder(
           kind: "ok",
           libraryDir: read.manifest.libraryDir,
           verifiedForUnrecorded: verified !== null,
-          ...(verified && { removeVerified: () => removeVerifiedSubfolder(dir, verified) }),
+          ...(verified
+            ? { removeVerified: () => removeVerifiedSubfolder(dir, verified) }
+            : { removeOurs: () => clearOurCopies(dir, read.manifest, options?.log) }),
         };
       }
       return { kind: read.kind };
