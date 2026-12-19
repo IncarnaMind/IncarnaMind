@@ -98,15 +98,6 @@ export function cutTitle(raw: string): string {
 }
 
 /**
- * `cutTitle` for a name made from words that are not written out under it, such as a Question,
- * ended with "…" when it left words out, so it doesn't read as a whole one (#3487).
- */
-export function cutTitleShown(raw: string): string {
-  const cut = cutTitle(raw);
-  return cut !== "" && cut !== withoutTrailingMarks(firstLineOf(raw)) ? `${cut}…` : cut;
-}
-
-/**
  * `text` cut to at most `limit` characters at a word, as `cutTitle` cuts,
  * for a name that has room for more than a title, such as a file's.
  */

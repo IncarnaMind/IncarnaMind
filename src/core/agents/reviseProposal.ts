@@ -104,12 +104,6 @@ export function reviseTargetFor(
     : undefined;
 }
 
-/** Returns the active revision's request id for `mindId` from a conversation grant, or undefined. */
-export const reviseRequestFor = (
-  grant: Parameters<typeof reviseTargetFor>[0],
-  mindId: string | undefined,
-): string | undefined => reviseTargetFor(grant, mindId)?.request;
-
 /** Scopes a revision to only the target card's proposal ids without mutating `base`. */
 export function withReviseTarget(
   base: ReadonlySet<string>,

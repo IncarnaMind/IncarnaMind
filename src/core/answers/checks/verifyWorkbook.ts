@@ -37,12 +37,6 @@ import { type Scalar, toText } from "../../workbooks/values";
 import type { NodeJSON } from "../blocks";
 import { findHeaderRowIndex, isTyped } from "./workbookHeaderRow";
 
-/** The most typed-in numbers (plus text rows) one workbook check takes: a bigger range is chosen smaller. */
-export const MOST_TYPED_NUMBERS = 1_000;
-
-/** The most checkable cell items one workbook check takes across all chosen sheets (#3920). */
-export const MOST_WORKBOOK_ITEMS = 4_000;
-
 /** What a sheet or range holds, counted from occupied cells alone without building table nodes. */
 export interface SheetCounts {
   typed: number;

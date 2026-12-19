@@ -1,7 +1,5 @@
 export const messages = {
   "composer.chip.area": "Figure · {location}",
-  "composer.chip.areaFound": "The figure’s words were found on {location}",
-  "composer.chip.areaFoundHere": "The figure’s words were found.",
   "composer.chip.figure": "Figure",
   "composer.chip.rowsOnly": "rows {range}",
   "composer.chip.rowsWithSheet": "{sheet} · rows {range}",

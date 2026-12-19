@@ -197,23 +197,6 @@ const textOf = (node: NodeJSON): string =>
       ? figureShownText(node.attrs)
       : (node.content ?? []).map(textOf).join("");
 
-const holdsWords = (node: NodeJSON) => node.type === "text" || node.type === CALCULATED_FIGURE_NODE;
-
-/** The first stretch of text in a Block: a list's first item or a table's first cell, not all of them run together. */
-function firstText(node: NodeJSON): string {
-  const children = node.content ?? [];
-  if (holdsWords(node) || children.some(holdsWords)) return textOf(node);
-  for (const child of children) {
-    const text = firstText(child);
-    if (text.trim() !== "") return text;
-  }
-  return "";
-}
-
-/** The text of the first Block that has any: what an unnamed Mind is called once they are in it. */
-export const firstLineOfBlocks = (blocks: readonly NodeJSON[]): string =>
-  blocks.map(firstText).find((text) => text.trim() !== "") ?? "";
-
 const holdsCitation = (node: NodeJSON): boolean =>
   node.type === CITATION_NODE || (node.content ?? []).some(holdsCitation);
 

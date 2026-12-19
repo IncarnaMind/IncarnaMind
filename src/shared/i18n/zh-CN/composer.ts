@@ -2,8 +2,6 @@ import type { messages as english } from "../en/composer";
 
 export const messages = {
   "composer.chip.area": "图 · {location}",
-  "composer.chip.areaFound": "已在{location}找到图中的文字",
-  "composer.chip.areaFoundHere": "已找到图中的文字。",
   "composer.chip.figure": "图",
   "composer.chip.rowsOnly": "第 {range} 行",
   "composer.chip.rowsWithSheet": "{sheet} · 第 {range} 行",
