@@ -6,7 +6,6 @@ export const messages = {
   "assistant.fold": "收起助手",
   "assistant.log": "对话“{title}”",
   "assistant.narrow": "窗口较窄，助手已移到底部。",
-  "assistant.newChat": "新对话",
   "assistant.place.number": "第 {n} 个",
   "assistant.place.under": "在“{heading}”下",
   "assistant.question.quote": "针对：",

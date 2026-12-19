@@ -66,7 +66,6 @@ const EXCEPTIONS: readonly Exception[] = [
       "ai.jobs.checks.sendsByDefault",
       "copilot.notice.sends",
       "embeddingProviders.confirm.cloud",
-      "embeddingProviders.settings.sendsTo",
       "export.dataFolder.logs.tip",
       "feedback.note",
       "meetings.brief.clientDisclosure",

@@ -3,7 +3,6 @@ import type { messages as english } from "../en/status";
 export const messages = {
   "status.alreadyAdded.one": "1 个已存在",
   "status.alreadyAdded.other": "{count} 个已存在",
-  "status.choose": "选择…",
   "status.downloadFailed": "搜索模型下载失败",
   "status.downloadFailed.everySource": "未能从任何来源下载搜索模型",
   "status.downloading": "搜索模型",

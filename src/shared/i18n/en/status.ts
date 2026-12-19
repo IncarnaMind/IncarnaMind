@@ -1,7 +1,6 @@
 export const messages = {
   "status.alreadyAdded.one": "1 already added",
   "status.alreadyAdded.other": "{count} already added",
-  "status.choose": "Choose…",
   "status.downloadFailed": "Search model download failed",
   "status.downloadFailed.everySource": "Couldn’t download the search model from any source",
   "status.downloading": "Search model",

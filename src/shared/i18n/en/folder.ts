@@ -32,7 +32,6 @@ export const messages = {
   "folder.refuse.inside": "A Folder can’t go inside itself or one of its sub-Folders",
   "folder.rename": "Rename",
   "folder.renameLabel": "New name for {name}",
-  "folder.tagWithAi": "Tag with AI",
   "folder.topLevel": "Top level",
   "folder.untitled": "Untitled Folder",
   "folder.untitled.numbered": "Untitled Folder {number}",
