@@ -21,7 +21,7 @@ import {
   SettingsSwitchRow,
 } from "../settings/SettingsGroup";
 import { buttonStyle, noticeClass } from "../ui";
-import { AgentFinder } from "./AgentFinder";
+import { useAgentFinder } from "./AgentFinder";
 import { AgentChip, AgentMark } from "./AgentMark";
 import { AgentPairingRow, type JustSetUp } from "./AgentPairingRow";
 import { DisconnectAll, RepairAll, useAgentsNeedingRepair } from "./AllAgentsActions";
@@ -31,6 +31,7 @@ import { ConnectAgentDialog } from "./ConnectAgentDialog";
 import { type AgentChoice, useAgentConnection } from "./ConnectAgentFields";
 import { ConnectManyDialog } from "./ConnectManyDialog";
 import { type ManyAgentsChoice, useManyAgentConnection } from "./ConnectManyFields";
+import { CustomAcpProgramRow } from "./CustomAcpProgramRow";
 import { leftBehindBy } from "./leftBehind";
 import { OwnAiProgramsSection } from "./OwnAiProgramsSection";
 
@@ -178,7 +179,6 @@ export function YourAiSection({
   // What a Disconnect left, said until the page goes.
   const [leftBehind, setLeftBehind] = useState<ReturnType<typeof leftBehindBy>>([]);
   const [addingAnother, setAddingAnother] = useState(false);
-  const list = useRef<HTMLDivElement>(null);
 
   const connected = settings?.pairings ?? NO_PAIRINGS;
   const repair = useAgentsNeedingRepair(connected);
@@ -224,9 +224,12 @@ export function YourAiSection({
     }
   }, [clients, connected, connection]);
 
-  useEffect(() => {
-    if (addingAnother) list.current?.querySelector<HTMLInputElement>("input")?.focus();
-  }, [addingAnother]);
+  const { search, searching, shown, showClient, showPairing } = useAgentFinder(
+    clients,
+    connected,
+    listed && !clientsFailed,
+    addingAnother,
+  );
 
   if (failed) {
     return (
@@ -261,6 +264,9 @@ export function YourAiSection({
     (!installAvailability.cliAgentPresent ||
       (installState.kind !== "idle" && installState.kind !== "signed-in"));
 
+  const offerInstall =
+    showInstallRow && (showClient("claude-code") || installState.kind !== "idle");
+
   const clientRow = (client: AgentClient) => (
     <SettingsRow
       key={client.id}
@@ -275,6 +281,7 @@ export function YourAiSection({
           <button
             type="button"
             data-testid="agent-connect"
+            aria-label={t("agents.settings.connectNamed", { agent: clientName(client, t) })}
             onClick={() => setConnecting(client)}
             className={buttonStyle("secondary", "sm")}
           >
@@ -298,9 +305,12 @@ export function YourAiSection({
   );
   const missingProgramIds = new Set(missingPrograms.map((client) => client.id));
   const otherConnected = connected.filter(
-    (p) => p.client !== "custom-acp" && !(p.client && foundProgramIds.has(p.client)),
+    (p) =>
+      p.client !== "custom-acp" && !(p.client && foundProgramIds.has(p.client)) && showPairing(p),
   );
-  const externalConnected = connected.filter((pairing) => !tickedOnly.has(pairing.id));
+  const externalConnected = searching
+    ? []
+    : connected.filter((pairing) => !tickedOnly.has(pairing.id));
   // A program IncarnaMind starts, gone from the computer: its card says so where the foot sent the
   // User (#4292). One connected from outside runs as that app does.
   const programMissing = (pairing: AgentPairing) => {
@@ -309,7 +319,7 @@ export function YourAiSection({
       ? { missing: client.installUrl ?? null }
       : {};
   };
-  const toConnect = (clients ?? []).filter(
+  const toConnect = shown.filter(
     (c) =>
       c.id !== "custom-acp" &&
       (c.id === "other" ||
@@ -336,7 +346,7 @@ export function YourAiSection({
   };
 
   const connectAllRow =
-    foundToConnect.length >= 2 ? (
+    !searching && foundToConnect.length >= 2 ? (
       <SettingsRow
         data-testid="agents-connect-all-row"
         label={t("agents.connectAll.row", { count: foundToConnect.length })}
@@ -417,10 +427,11 @@ export function YourAiSection({
         }
       >
         <div className="flex flex-col gap-3">
-          {showPrograms && (
+          {search}
+          {showPrograms && foundPrograms.length > 0 && (
             <OwnAiProgramsSection
-              found={foundPrograms}
-              missing={missingPrograms}
+              found={foundPrograms.filter((client) => showClient(client.id))}
+              missing={missingPrograms.filter((client) => showClient(client.id))}
               settings={settings}
               folders={folders}
               repairNeeds={repair.needs}
@@ -444,7 +455,10 @@ export function YourAiSection({
               onDisconnected={(agent, left) => setLeftBehind(leftBehindBy([{ agent, left }]))}
             />
           )}
-          {(otherConnected.length > 0 || (switchShown && connected.length > 0) || !listed) && (
+          {(otherConnected.length > 0 ||
+            (switchShown && connected.length > 0) ||
+            !listed ||
+            offerInstall) && (
             <SettingsGroup>
               {switchShown && connected.length > 0 && (
                 <SettingsSwitchRow
@@ -489,7 +503,7 @@ export function YourAiSection({
                   onDisconnected={(agent, left) => setLeftBehind(leftBehindBy([{ agent, left }]))}
                 />
               ))}
-              {showInstallRow && (
+              {offerInstall && (
                 <ClaudeCodeInstallRow
                   pairings={connected}
                   onSignedIn={openClaudeCodeConnect}
@@ -514,16 +528,6 @@ export function YourAiSection({
             pairings={externalConnected}
             onDisconnected={(left) => setLeftBehind(leftBehindBy(left))}
           />
-          {!(otherConnected.length > 0 || (switchShown && connected.length > 0) || !listed) &&
-            showInstallRow && (
-              <SettingsGroup>
-                <ClaudeCodeInstallRow
-                  pairings={connected}
-                  onSignedIn={openClaudeCodeConnect}
-                  onKeepDesktop={keepDesktop}
-                />
-              </SettingsGroup>
-            )}
           {listed && clientsFailed && (
             <ProblemLine
               testId="agents-list-failed"
@@ -534,15 +538,16 @@ export function YourAiSection({
             </ProblemLine>
           )}
           {listed && clients && !clientsFailed && (
-            <div ref={list} data-testid="agents-clients">
-              <AgentFinder clients={toConnect} testId="agents-list">
-                {(shown) => (
-                  <SettingsGroup data-testid="agents-list">
-                    {connectAllRow}
-                    {shown.map(clientRow)}
-                  </SettingsGroup>
-                )}
-              </AgentFinder>
+            <SettingsGroup data-testid="agents-list">
+              {connectAllRow}
+              {toConnect.map(clientRow)}
+            </SettingsGroup>
+          )}
+          {showPrograms && (
+            <div hidden={!showClient("custom-acp")}>
+              <SettingsGroup>
+                <CustomAcpProgramRow settings={settings} onSettingsChange={setSettings} />
+              </SettingsGroup>
             </div>
           )}
         </div>

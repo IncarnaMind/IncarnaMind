@@ -3441,7 +3441,7 @@
     color: var(--color-ink);
     &::placeholder {
       overflow: hidden;
-      color: var(--color-ink-placeholder);
+      color: var(--color-ink-meta);
       text-overflow: ellipsis;
       white-space: nowrap;
     }

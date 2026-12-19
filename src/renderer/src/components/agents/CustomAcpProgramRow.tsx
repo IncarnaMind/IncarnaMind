@@ -5,12 +5,7 @@
  * conversations (never sealed background Checks).
  */
 import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
-import type {
-  AgentClientId,
-  AgentPairing,
-  AgentSettings,
-  CustomAcpProbeResult,
-} from "../../../../core/api";
+import type { AgentSettings, CustomAcpProbeResult } from "../../../../core/api";
 import { core } from "../../core";
 import { useT } from "../../i18n";
 import { ProblemLine, ProblemMark } from "../ProblemLine";
@@ -41,20 +36,14 @@ function probeProblemText(result: CustomAcpProbeResult, t: Translate): string | 
 }
 
 export interface CustomAcpProgramRowProps {
-  savedCommand: string | null;
-  pairing: AgentPairing | null;
-  ticked: boolean;
+  settings: AgentSettings;
   onSettingsChange(next: AgentSettings): void;
-  onToggle(clientId: AgentClientId, next: boolean): Promise<void>;
 }
 
-export function CustomAcpProgramRow({
-  savedCommand,
-  pairing,
-  ticked,
-  onSettingsChange,
-  onToggle,
-}: CustomAcpProgramRowProps) {
+export function CustomAcpProgramRow({ settings, onSettingsChange }: CustomAcpProgramRowProps) {
+  const { customAcpCommand: savedCommand = null } = settings;
+  const pairing = settings.pairings.find((each) => each.client === "custom-acp");
+  const ticked = settings.hostedEnabled?.includes("custom-acp") ?? false;
   const t = useT();
   const inputId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -125,7 +114,7 @@ export function CustomAcpProgramRow({
     setBusy(true);
     setProblem(null);
     try {
-      await onToggle("custom-acp", next);
+      onSettingsChange(await core.setOwnAiProgram("custom-acp", next));
     } catch (error) {
       setProblem(setupProblem(error, t));
     } finally {

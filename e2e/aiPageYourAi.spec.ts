@@ -4,6 +4,7 @@ import { type ElectronApplication, expect, type Locator, type Page, test } from 
 import { AGENT_CLIENT_DEFINITIONS } from "../src/core/agents/clients";
 import type { CoreBridge } from "../src/core/api";
 import { installAgent } from "../tests/helpers/agentInstalls";
+import { contrast, type Theme, token } from "../tests/helpers/contrast";
 import {
   acceptPlainTextKeys,
   closeSettings,
@@ -11,12 +12,14 @@ import {
   createDataFolder,
   dismissChatSetup,
   launchApp,
+  newMind,
   openSettings,
   removeDataFolder,
   setLanguage,
   setWindowSize,
   showSettingsPage,
 } from "./app";
+import { connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /*
  * Settings › AI is one page that starts with the User's own AI (#3645): Your AI, then the jobs, the
@@ -111,6 +114,103 @@ const MODEL_ROWS = [
   "web-search-settings",
 ] as const;
 
+async function setTheme(window: Page, theme: Theme) {
+  await window.evaluate(
+    (appearance) =>
+      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
+        device: { appearance },
+      }),
+    theme,
+  );
+  await expect(window.locator("html")).toHaveAttribute("data-theme", theme);
+}
+
+async function expectReadablePlaceholder(field: Locator, surface: string, theme: Theme) {
+  await expect(field).toBeVisible();
+  const color = await field.evaluate((element) => getComputedStyle(element, "::placeholder").color);
+  const hex = (color.match(/\d+/g) ?? [])
+    .map((channel) => Number(channel).toString(16).padStart(2, "0"))
+    .join("");
+  expect(contrast(`#${hex}`, token(surface, theme)), color).toBeGreaterThanOrEqual(4.5);
+}
+
+// protects=search finds the one Claude Code install offer in both languages and every Connect button names its own app; fails_when=the installer is counted as a missing result, search is faint or custom setup comes first
+test("finds Claude Code before it is installed and names each app to connect", async () => {
+  const launched = await launchApp(dataDir);
+  app = launched.app;
+  const { window } = launched;
+  await dismissChatSetup(window);
+  await acceptPlainTextKeys(window);
+  const settings = await openSettings(window, "ai");
+  for (const [language, theme, width] of [
+    ["en", "light", 1440],
+    ["zh-CN", "dark", 900],
+  ] as const) {
+    await setLanguage(window, language);
+    await setTheme(window, theme);
+    await setWindowSize(app, window, width, 760);
+    const search = settings.getByTestId("agents-list-search");
+    const offer = settings.getByTestId("claude-code-install-offer");
+    await expect(offer).toBeVisible();
+    await expectReadablePlaceholder(search, "frame", theme);
+    const parts = [
+      "agents-list-search",
+      "claude-code-install-offer",
+      "agents-list",
+      "custom-acp-row",
+    ];
+    expect(await order(settings, parts)).toEqual(parts);
+    await expect(settings.getByTestId("custom-acp-row")).not.toContainText("ACP");
+    const names = await settings
+      .getByTestId("agent-connect")
+      .evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label")));
+    expect(names.length).toBeGreaterThan(1);
+    expect(names).not.toContain(null);
+    expect(new Set(names).size).toBe(names.length);
+    const desktop = settings.locator('[data-client="claude-desktop"]').getByTestId("agent-connect");
+    await expect(desktop).toHaveAccessibleName(
+      language === "en" ? "Connect Claude" : "连接 Claude",
+    );
+    await shot(window, `ai-setup-${language}-${width}`);
+    await search.fill("Claude Code");
+    await expect(offer.getByTestId("install-claude-code")).toBeVisible();
+    await expect(settings.getByTestId("agents-list-none")).toHaveCount(0);
+    await expect(settings.locator('[data-client="claude-code"]')).toHaveCount(0);
+    await expect(desktop).toHaveCount(0);
+    await shot(window, `ai-search-code-${language}-${width}`);
+    await search.fill("ACP");
+    await expect(settings.getByTestId("custom-acp-open")).toBeVisible();
+    await expect(settings.getByTestId("agents-list-none")).toHaveCount(0);
+    await search.fill(language === "en" ? "Other agent" : "其他智能体");
+    await expect(settings.getByTestId("agents-list-none")).toHaveCount(0);
+    await search.fill("unknown app");
+    await expect(offer).toHaveCount(0);
+    await expect(settings.getByTestId("agents-list-none")).toContainText("unknown app");
+    await expect(settings.locator('[data-client="other"]')).toBeVisible();
+    await search.press("Escape");
+    await expect(offer).toBeVisible();
+  }
+});
+
+// protects=the prompt at the foot of a Note is readable before the User begins typing; fails_when=its placeholder falls below 4.5 to 1 on the sheet in either theme
+test("the Note prompt reads on light and dark sheets", async () => {
+  const launched = await launchWithOwnAi(dataDir, { home });
+  app = launched.app;
+  const { window } = launched;
+  await dismissChatSetup(window);
+  await connectOwnAiStandIn(window);
+  await newMind(window);
+  for (const [language, theme] of [
+    ["en", "light"],
+    ["zh-CN", "dark"],
+  ] as const) {
+    await setLanguage(window, language);
+    await setTheme(window, theme);
+    await expectReadablePlaceholder(window.getByTestId("note-ask-input"), "sheet", theme);
+    await shot(window, `ai-ask-${language}-${theme}`);
+  }
+});
+
 // protects=with nothing set up, AI leads with Your AI's line and the agents to connect, then only the jobs that run without a model, and Limits with no cap; no row to set up a model in IncarnaMind (#3767), no Agents page and no switch to find; fails_when=a row to set up a model shows, a job that needs a model is listed, Accounts and keys, the cap or the switch shows.
 test("nothing set up: Your AI and the agents to connect, then only the jobs that run without a model", async () => {
   const window = await launch();
@@ -146,6 +246,17 @@ test("nothing set up: Your AI and the agents to connect, then only the jobs that
       .filter((id) => id !== "custom-acp")
       .sort(),
   );
+  const search = settings.getByTestId("agents-list-search");
+  await search.fill("claude-code");
+  await expect(settings.getByTestId("agent-program")).toHaveAttribute("data-client", "claude-code");
+  await expect(settings.getByTestId("agents-list-none")).toHaveCount(0);
+  await search.fill("OpenCode");
+  await expect(settings.getByTestId("agent-program-missing")).toHaveAttribute(
+    "data-client",
+    "opencode",
+  );
+  await expect(settings.getByTestId("agents-list-none")).toHaveCount(0);
+  await search.press("Escape");
   await expect(settings.getByTestId("ai-use-model")).toHaveCount(0);
   for (const row of MODEL_ROWS) await expect(settings.getByTestId(row), row).toHaveCount(0);
   await expect(settings.getByTestId("check-writes-settings")).toContainText(
@@ -202,6 +313,10 @@ test("Claude Code connected, no model: its row, Connect another agent…, then t
   await expect(list.locator('[data-client="other"]')).toBeVisible();
   await expect(another).toHaveCount(0);
   await shot(window, "ai-claude-another-en-1440");
+  await settings.getByTestId("agents-list-search").fill("Claude Code");
+  await expect(settings.getByTestId("agent-pairing")).toHaveAttribute("data-name", "Claude Code");
+  await expect(settings.getByTestId("agents-list-none")).toHaveCount(0);
+  await settings.getByTestId("agents-list-search").press("Escape");
   await closeSettings(window);
 
   for (const language of ["en", "zh-CN"] as const) {

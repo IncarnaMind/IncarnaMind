@@ -1,46 +1,68 @@
-import { type ReactNode, useState } from "react";
-import type { AgentClient } from "../../../../core/api";
-import { agentsShown } from "../../agentList";
+import { useEffect, useRef, useState } from "react";
+import type { AgentClient, AgentPairing } from "../../../../core/api";
+import { agentNameMatches, agentsShown } from "../../agentList";
 import { useT } from "../../i18n";
 import { SearchField } from "../SearchField";
 import { clientName } from "./agentWords";
 
-/**
- * The agents to connect (#3374), in the setup's Your AI step and Settings › AI: those on this
- * computer first, then the most used, and any other found by typing its name. Each place draws
- * the agents its own way.
- */
-export function AgentFinder({
-  clients,
-  testId,
-  children,
-}: {
-  clients: readonly AgentClient[];
-  testId: string;
-  children(shown: readonly AgentClient[]): ReactNode;
-}) {
+/** Search every action on the page before separating programs, connections and offers. */
+export function useAgentFinder(
+  clients: readonly AgentClient[] | null,
+  connected: readonly AgentPairing[],
+  expanded: boolean,
+  focus: boolean,
+) {
   const t = useT();
   const [query, setQuery] = useState("");
-  const shown = agentsShown(clients, query, (client) => clientName(client, t));
-  const count = clients.filter((client) => client.id !== "other").length;
-  const unmatched = query.trim() !== "" && shown.every((client) => client.id === "other");
-  return (
-    <div className="flex flex-col gap-2">
+  const input = useRef<HTMLInputElement>(null);
+  const open = expanded && clients !== null;
+  useEffect(() => {
+    if (!open) setQuery("");
+    else if (focus) input.current?.focus();
+  }, [open, focus]);
+
+  const text = open ? query.trim() : "";
+  const searching = text !== "";
+  const shown = agentsShown(clients ?? [], text, (client) => clientName(client, t));
+  const matches = new Set<string>(shown.map((client) => client.id));
+  if ([t("agents.customAcp.title"), "ACP"].some((name) => agentNameMatches(name, text))) {
+    matches.add("custom-acp");
+  }
+  const named = connected.filter((pairing) => agentNameMatches(pairing.name, text));
+  for (const pairing of named) {
+    if (pairing.client) matches.add(pairing.client);
+  }
+  const showClient = (id: string) => !searching || matches.has(id);
+  const showPairing = (pairing: AgentPairing) =>
+    !searching ||
+    named.includes(pairing) ||
+    (!!pairing.client && pairing.client !== "other" && matches.has(pairing.client));
+  const unmatched =
+    searching &&
+    named.length === 0 &&
+    !matches.has("custom-acp") &&
+    shown.every(
+      (client) => client.id === "other" && !agentNameMatches(clientName(client, t), text),
+    );
+
+  const search = open && (
+    <div data-testid="agents-clients" className="flex flex-col gap-2">
       <div data-later-focus>
         <SearchField
           value={query}
           onChange={setQuery}
-          label={t("agents.find", { count })}
-          testId={`${testId}-search`}
+          label={t("agents.find")}
+          inputRef={input}
+          testId="agents-list-search"
           className="h-8"
         />
       </div>
       {unmatched && (
-        <p data-testid={`${testId}-none`} className="px-1 text-ui leading-5 text-ink-meta">
-          {t("agents.find.none", { query: query.trim() })}
+        <p data-testid="agents-list-none" className="px-1 text-ui leading-5 text-ink-meta">
+          {t("agents.find.none", { query: text })}
         </p>
       )}
-      {children(shown)}
     </div>
   );
+  return { search, searching, shown, showClient, showPairing };
 }
