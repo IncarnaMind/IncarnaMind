@@ -85,6 +85,26 @@ describe("the Document opened from a checked sentence", () => {
     expect(evidenceCheck(unnamed, SPRING, "found")).toBe("found");
   });
 
+  // protects=one exception to an “all” claim can be the only evidence against it; fails_when=the exception opens green or the rest of the group is marked as contradictory
+  it("marks just the contradicting member when a group is checked one by one", () => {
+    const coverage = {
+      quantifier: "all" as const,
+      unit: "projects",
+      complete: true,
+      domainEvidence: [PROMISE],
+      members: [
+        { label: "Pontoon", verdict: "supported" as const, evidence: [PONTOON] },
+        { label: "Spring", verdict: "contradicted" as const, evidence: [SPRING] },
+      ],
+    };
+    const parts = [{ verdict: "contradicted" as const, evidence: [], coverage }];
+    const grouped = { shown, reads: { evidence: SPRING, parts } };
+    expect(evidenceCheck(grouped, SPRING, "found")).toBe("contradicted");
+    expect(evidenceCheck(grouped, PONTOON, "found")).toBe("found");
+    expect(evidenceCheck(grouped, PROMISE, "found")).toBe("found");
+    expect(evidenceCheck(grouped, SPRING, "not-found")).toBe("not-found");
+  });
+
   // protects=the current check decides the opening, and a missing or uncertain quote keeps its warning; fails_when=an old contradiction overrides a recheck or a warning
   it("keeps the Citation's own check when the verdict no longer applies", () => {
     for (const state of ["needs-recheck", "checking", "supported", "unsupported"]) {

@@ -54,7 +54,7 @@ export function quotePlace(citation: CitationAttributes): string {
 type Evidence = Pick<ClaimCheckAttributes, "otherwise" | "evidence"> & {
   parts?: readonly Pick<
     ClaimCheckPart,
-    "verdict" | "evidence" | "decidingEvidence" | "restsOnEveryQuote"
+    "verdict" | "evidence" | "decidingEvidence" | "restsOnEveryQuote" | "coverage"
   >[];
 };
 
@@ -77,6 +77,12 @@ export function evidenceCheck(
   const otherwise = reads.parts?.length
     ? reads.parts.some((part) => {
         if (part.verdict !== "contradicted") return false;
+        if (
+          part.coverage?.members.some(
+            (member) => member.verdict === "contradicted" && member.evidence.some(matches),
+          )
+        )
+          return true;
         if (part.restsOnEveryQuote || reads.otherwise) return conflicts(part.evidence);
         const deciding = part.decidingEvidence;
         if (deciding === null) return false;
