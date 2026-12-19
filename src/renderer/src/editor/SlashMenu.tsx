@@ -35,7 +35,7 @@ const slashMenuKey = new PluginKey("slashMenu");
  */
 export const SlashMenu = Extension.create<SlashMenuOptions>({
   name: "slashMenu",
-  // Before Enter asks a Question (see QuestionCommands): while the menu is open, Enter chooses.
+  // Before the Note's own Enter: while the menu is open, Enter chooses.
   priority: 1100,
 
   addOptions() {

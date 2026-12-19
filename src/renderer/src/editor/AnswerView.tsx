@@ -34,10 +34,8 @@ import {
   DocumentLineIcon,
   FindSourcesLineIcon,
   PlugIcon,
-  RegenerateSmallIcon,
   ScriptIcon,
   SkillIcon,
-  StopLineIcon,
 } from "../components/icons";
 import { ObjectMenu, useObjectMenu } from "../components/ObjectMenu";
 import { ProblemLine, ProblemMark } from "../components/ProblemLine";
@@ -63,7 +61,6 @@ import { useFoundPassages, useQuestionPlace } from "../localPassages";
 import { requestModelMenu, retryModel } from "../modelMenu";
 import { useModelNames, useServiceName } from "../modelNames";
 import { useOnline } from "../online";
-import { useStoppedByPlanLimit } from "../planLimits";
 import { ANSWER_PROBLEMS, type AskedWhere, failedAnswerLine, retry } from "../problems";
 import { useRouteOffered } from "../routeSignIn";
 import type { SettingsPage, SettingsTarget } from "../settingsPages";
@@ -77,7 +74,6 @@ import { CommandCall } from "./CommandCall";
 import { FoundPassages } from "./FoundPassages";
 import { MindCall } from "./MindCall";
 import { useMindId } from "./mindContext";
-import { PlanLimitLine } from "./PlanLimitLine";
 import { ThirdPartyLine } from "./ThirdPartyLine";
 import { withShortcut } from "./withShortcut";
 
@@ -113,12 +109,12 @@ function Dotted({ items }: { items: ReactNode[] }) {
 /**
  * An Answer: grey text at the Mind's text edge, under its Question line, with
  * no box, no label and no meta line at rest (DESIGN.md, Answer). Its meta line
- * shows on hover or focus, just under its last line: which model wrote it,
- * what it searched (it opens to the list) and Regenerate. While it is being
- * written the line stays, with a pulsing dot, what it is doing and Stop; once
- * stopped, it says so. Above its text, ruled rows for the Skills, Connector
- * calls and Skill scripts it used; under it, what went wrong and how to fix
- * it, and the approval cards of calls waiting for the User.
+ * shows on hover or focus, just under its last line: which model wrote it
+ * and what it searched (it opens to the list). While it is being written the
+ * line stays, with a pulsing dot and what it is doing; once stopped, it says
+ * so. Above its text, ruled rows for the Skills, Connector calls and Skill
+ * scripts it used; under it, what went wrong, and the approval cards of calls
+ * waiting for the User. It is not written again.
  */
 export function AnswerView({ node, editor, getPos }: ReactNodeViewProps) {
   const t = useT();
@@ -131,7 +127,6 @@ export function AnswerView({ node, editor, getPos }: ReactNodeViewProps) {
   const writing = useAnswers((state) => (answerId ? state.writing.has(answerId) : false));
   // The event says so first; the status says so in windows that opened since.
   const streaming = writing || status === "streaming";
-  const { regenerate, stop } = useAnswers.getState();
   const openSettings = useAppStore((state) => state.openSettings);
   const toolCalls = toolCallsOf(node.attrs.toolCalls);
   const searches = toolCalls.filter((call) => call.tool === SEARCH);
@@ -141,12 +136,6 @@ export function AnswerView({ node, editor, getPos }: ReactNodeViewProps) {
   const waiting = useApprovals((state) => state.waiting);
   const approvals = useMemo(() => waitingFor(waiting, answerId), [waiting, answerId]);
   const isExample = useIsExampleAnswer(answerId);
-  const planModel = useStoppedByPlanLimit(
-    status === "failed" && isErrorKind(node.attrs.errorKind) ? node.attrs.errorKind : null,
-    text(node.attrs.providerId),
-  )
-    ? modelId
-    : null;
   // The Question above it, for what an offline failure can show of the Documents (#763).
   const askedQuestion = useMemo(() => {
     if (status !== "failed" || questionId === null) return null;
@@ -160,16 +149,11 @@ export function AnswerView({ node, editor, getPos }: ReactNodeViewProps) {
         };
   }, [status, editor.state.doc, questionId, mindId]);
 
-  // One the User edited comes back as changes over their version: nothing to confirm.
-  const writeAgain = async () => {
-    if (answerId && questionId) await regenerate(mindId, answerId, questionId);
-  };
   const objectMenu = useObjectMenu({ kind: "answer", id: answerId ?? "" });
   const here = {
     "answer.copy": () => {
       void copyEditorNode(editor, node).catch(useAppStore.getState().reportError);
     },
-    ...(!streaming && questionId && { "answer.regenerate": () => writeAgain() }),
     "block.delete": () => {
       const pos = getPos();
       if (pos !== undefined) editor.commands.deleteBlock(pos);
@@ -236,7 +220,7 @@ export function AnswerView({ node, editor, getPos }: ReactNodeViewProps) {
         </div>
       )}
 
-      {!streaming && status === "failed" && !planModel && (
+      {!streaming && status === "failed" && (
         <AnswerError
           kind={isErrorKind(node.attrs.errorKind) ? node.attrs.errorKind : "unknown"}
           modelId={modelId}
@@ -246,18 +230,9 @@ export function AnswerView({ node, editor, getPos }: ReactNodeViewProps) {
             isSignInRouteProblem(node.attrs.errorSignInRoute) ? node.attrs.errorSignInRoute : null
           }
           details={text(node.attrs.errorMessage)}
-          onRetry={questionId ? () => writeAgain() : undefined}
           question={askedQuestion}
           asked="question"
           onOpenSettings={openSettings}
-        />
-      )}
-      {!streaming && status === "failed" && planModel && (
-        <PlanLimitLine
-          modelId={planModel}
-          providerId={text(node.attrs.providerId)}
-          details={text(node.attrs.errorMessage)}
-          onAnswerAgain={writeAgain}
         />
       )}
 
@@ -273,28 +248,6 @@ export function AnswerView({ node, editor, getPos }: ReactNodeViewProps) {
       {/* Under its last line, in the room before the next Block: shown on hover or focus. */}
       <div contentEditable={false} data-testid="answer-meta" className="answer-meta">
         <Dotted items={meta} />
-        {streaming && answerId && (
-          <button
-            type="button"
-            data-testid="answer-stop"
-            onClick={() => stop(mindId, answerId)}
-            className="answer-action"
-          >
-            <StopLineIcon />
-            {t("answer.stop")}
-          </button>
-        )}
-        {!streaming && questionId && (
-          <button
-            type="button"
-            data-testid="answer-regenerate"
-            onClick={() => writeAgain()}
-            className="answer-action"
-          >
-            <RegenerateSmallIcon />
-            {t("answer.regenerate")}
-          </button>
-        )}
         {answerId && (
           <ObjectMenu
             target={{ kind: "answer", id: answerId }}
