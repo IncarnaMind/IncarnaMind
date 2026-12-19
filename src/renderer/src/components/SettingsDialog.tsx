@@ -15,6 +15,7 @@ import { EvidenceSettings } from "./EvidenceSettings";
 import { CloseLineIcon } from "./icons";
 import { MeetingsSettings } from "./MeetingsSettings";
 import { MotionRow } from "./MotionSettings";
+import { NotificationSettings } from "./NotificationSettings";
 import { OutputLocationSettings } from "./OutputLocationSettings";
 import { PanelBoundary } from "./PanelBoundary";
 import { PrivacySettings } from "./PrivacySettings";
@@ -25,7 +26,6 @@ import { SuggestionSettings } from "./SuggestionSettings";
 import { MovedToAi } from "./settings/MovedToAi";
 import { SettingsPopUpRow } from "./settings/PopUpButton";
 import { SettingsGroup, SettingsRowAction, SettingsSection } from "./settings/SettingsGroup";
-import { TaskNotificationSettings } from "./TaskNotificationSettings";
 import { dialogFrameClass, navRowClass } from "./ui";
 import { useBackdropClose, useModal } from "./useModal";
 
@@ -158,7 +158,7 @@ function PageContent({ page }: { page: SettingsPage }) {
           <InterfaceSettings />
           <SpendingCapMoved />
           <BackgroundSettings />
-          <TaskNotificationSettings />
+          <NotificationSettings />
           <SuggestionSettings />
           <SavedWebPagesSettings />
           <EvidenceSettings />

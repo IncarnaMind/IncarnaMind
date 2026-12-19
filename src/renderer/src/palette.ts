@@ -51,7 +51,6 @@ import { useSelection } from "./selection";
 import { refKey } from "./selectionModel";
 import { moveFromPalette } from "./sidebarMoves";
 import { useAppStore } from "./store";
-import { taskAt } from "./taskFocus";
 import { openTranscriptOfNote } from "./transcripts";
 import { viewerTabOf } from "./viewerTab";
 
@@ -88,7 +87,6 @@ function acting(
     ...on,
     ...(textSelected() && { textSelected: true }),
     place: placeAt(active),
-    task: taskAt(active),
     here: {
       "mind.moveTo": moveTo,
       "document.moveTo": moveTo,

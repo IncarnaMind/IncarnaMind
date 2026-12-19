@@ -67,7 +67,6 @@ const SENTENCES_LEFT: Record<string, number> = {
   "recentlyDeleted.ts": 5,
   "referenceRecords/import/index.ts": 2,
   "referenceRecords/index.ts": 6,
-  "runs/tasks.ts": 5,
   "scope.ts": 2,
   "settings.ts": 5,
   "skills/draft.ts": 3,

@@ -87,7 +87,6 @@ import { styleCommands } from "./style";
 import { tableCommands } from "./tables";
 import { tabCommands } from "./tabs";
 import { mindLiveShown, onlyOne } from "./targets";
-import { taskCommands } from "./tasks";
 import { viewerSelectionCommands } from "./viewerSelection";
 import { webPageCommands } from "./webPages";
 import { wordLookCommands } from "./wordLook";
@@ -203,7 +202,6 @@ const appCommands: readonly Command[] = [
   ...comparisonCommands,
   ...commentCommands,
   ...exportCommands,
-  ...taskCommands,
   ...wordLookCommands,
   ...pageCommands,
   ...styleCommands,

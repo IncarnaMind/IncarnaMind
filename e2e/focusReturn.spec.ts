@@ -6,7 +6,6 @@ import {
   enterContent,
   frontMind,
   launchApp,
-  motionSettled,
   newMind,
   removeDataFolder,
   setLanguage,
@@ -92,45 +91,6 @@ test("Esc out of ⌘K leaves the Note's own-AI input able to type, with the care
 
     await window.keyboard.type(word);
     await expect(input).toHaveValue(`first ${word}`);
-    await app.close();
-  }
-});
-
-test("Esc out of the popover with no chip in the band leaves the Note's own-AI input able to type", async () => {
-  const shim = await installOwnAiDriverShim(binDir);
-  for (const [language, command, word] of [
-    ["en", "Show Tasks", "harvest"],
-    ["zh-CN", "xianshi renwu", "调查"],
-  ] as const) {
-    const { app, window } = await launchApp(dataDir, {
-      home: homeDir,
-      ownAi: shim,
-      scriptedTasks: true,
-    });
-    await setWindowSize(app, window, 1280, 660);
-    await dismissChatSetup(window);
-    await connectOwnAiStandIn(window);
-    await newMind(window);
-    const input = window.getByTestId("note-ask-input");
-    await input.click();
-    await expect(input).toBeFocused();
-    if (language !== "en") await setLanguage(window, language);
-
-    // Show Tasks opens the popover even with nothing running, from the band's corner.
-    await window.keyboard.press("ControlOrMeta+k");
-    await window.keyboard.type(command);
-    await window.keyboard.press("Enter");
-    const popover = window.getByTestId("tasks-popover");
-    await expect(popover).toBeVisible();
-    await expect(window.getByTestId("tasks-chip")).toHaveCount(0);
-
-    await window.keyboard.press("Escape");
-    await expect(popover).toBeHidden();
-    await motionSettled(window);
-    await expect(input).toBeFocused();
-
-    await window.keyboard.type(word);
-    await expect(input).toHaveValue(word);
     await app.close();
   }
 });

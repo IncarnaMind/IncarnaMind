@@ -26,7 +26,6 @@ import { InlineName } from "../InlineName";
 import { PlusLineIcon } from "../icons";
 import { ObjectMenu, useObjectMenu } from "../ObjectMenu";
 import { SidebarToggle } from "../SidebarToggle";
-import { TasksChip } from "../TasksChip";
 import { useVersionView } from "../versions/useVersions";
 import { VersionChip } from "../versions/VersionChip";
 import { ExportMenu } from "./ExportMenu";
@@ -41,8 +40,7 @@ import { WindowColumnContext } from "./windowColumn";
 /*
  * A group's tab strip (DESIGN.md, Components: Mind tabs, which now hold
  * everything that opens): the tabs, then "+" for a new Mind in this group,
- * then the Tasks chip (in the last group's strip), Check, Version, Export and
- * ⋯. This file is their behaviour and structure; their whole look is the
+ * then Check, Version, Export and ⋯. This file is their behaviour and structure; their whole look is the
  * `.tab-strip` block in styles.css.
  */
 
@@ -72,7 +70,6 @@ export function TabStrip({
   }, [tabIds]);
   const overflow = useOverflow(list, tabIds);
   const shown = group.tabs.find((tab) => tab.id === shownId);
-  const last = merged || index === (layout?.groups.length ?? 1) - 1;
 
   const spacer = useRef<HTMLSpanElement>(null);
   const hidden = useTabStripFit(strip, list, spacer, shownId ?? null, tabIds);
@@ -172,7 +169,6 @@ export function TabStrip({
       {/* Shown only while a tab is hidden (styles.css), so the fit counts its room when it is (#2244). */}
       <ShowAllTabs tabs={tabs} shownId={shownId} hidden={hidden} />
       <span ref={spacer} className="tab-strip-spacer" />
-      {last && <TasksChip />}
       {shown?.item.kind === "mind" && (
         <span ref={controls} data-testid="note-controls" className="tab-strip-note" />
       )}

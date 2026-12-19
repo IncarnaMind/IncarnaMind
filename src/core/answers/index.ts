@@ -449,7 +449,7 @@ interface Generation {
   model: ChatModelChoice;
   /** Writes what has arrived with the final status, now. Later calls do nothing. */
   finish(outcome: Outcome): void;
-  /** A Task's work (a comparison table's cell): its Task, not the Answer, holds background work back. */
+  /** Written in the background: it doesn't hold background work back as an Answer does. */
   task: boolean;
 }
 
@@ -879,9 +879,8 @@ export interface AnswersOptions {
   scripts: AnswerScripts;
   /**
    * Hears whether any Answer is being written, each time that changes: from
-   * when the first one starts until none is left. Background model work and
-   * Tasks give way to Answers (see ../backgroundQueue, ../runs/tasks); a
-   * Task's own cells don't count.
+   * when the first one starts until none is left. Background model work
+   * gives way to Answers (see ../backgroundQueue).
    */
   onWritingChange?(writing: boolean): void;
   reportError(error: unknown): void;
@@ -1616,7 +1615,7 @@ export function createAnswers(options: AnswersOptions) {
      * Tools only.
      */
     help?: CallHelpKind;
-    /** Written for a Task (#126), which gives way to Answers itself (see ../runs/tasks). */
+    /** Written in the background of the User's work, as a Meeting's notes are filled in. */
     task?: boolean;
     /** "Analyse data…" was chosen (#447): `run_analysis` is offered whatever the Search scope holds. */
     analyse?: boolean;

@@ -907,16 +907,6 @@ test("dead old-assistant surfaces stay closed across four profiles while reachab
       return count;
     };
 
-    const runPaletteCommand = async (id: string, words: string) => {
-      await pointAndClick(window, window.getByTestId("sidebar-search"));
-      await expect(window.getByTestId("palette-search")).toBeFocused();
-      await window.keyboard.type(`>${words}`);
-      const option = window.getByTestId("palette").locator(`[data-key="command:${id}"]`);
-      await expect(option).toBeVisible();
-      await option.click();
-      await expect(window.getByTestId("palette")).toBeHidden();
-    };
-
     const SELECTION_COMMANDS = [
       ["edit.withAi", "Edit with AI"],
       ["edit.improve", "Improve"],
@@ -965,15 +955,12 @@ test("dead old-assistant surfaces stay closed across four profiles while reachab
         await expect(skillCard).toBeVisible({ timeout: 15_000 });
         await skillCard.getByTestId("make-skill-editor-cancel").click();
         await expect(window.getByTestId("make-skill")).toHaveCount(0);
-
-        // Reverse case: "Show Tasks" still opens the Tasks menu.
-        await runPaletteCommand("tasks.show", "Show Tasks");
-        const popover = window.getByTestId("tasks-popover");
-        await expect(popover).toBeVisible();
-        await expect(popover.getByTestId("tasks-popover-empty")).toBeVisible();
-        await window.keyboard.press("Escape");
-        await expect(popover).toHaveCount(0);
       }
+
+      expect(
+        await paletteOffersFromSearch("tasks.show", "Show Tasks"),
+        `${profile}: tasks.show`,
+      ).toBe(0);
 
       // Dead Connector button "Try it in the assistant" stays absent on the model profiles.
       await openSettings(window, "general");

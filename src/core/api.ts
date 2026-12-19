@@ -3816,12 +3816,6 @@ export interface UserSettings extends CitationNumbersSetting {
    */
   keepWebPageLook: boolean;
   /**
-   * The system's notifications when a Task needs the User or finishes, unless
-   * its Mind is on screen (DESIGN.md, Finding Tasks): on until they turn it
-   * off in Settings.
-   */
-  taskNotifications: boolean;
-  /**
    * The citation styles last chosen for a Mind, newest first, up to five
    * (`RECENT_CITATION_STYLES`): the picker's Recently used.
    */
@@ -7016,113 +7010,6 @@ export type SavedComparisonExport =
       hiddenColumns: number;
     }
   | Exclude<SavedExport, { status: "saved" }>;
-
-/**
- * Where a Task (CONTEXT.md, #126) is:
- * - "running": doing its steps, or waiting for its turn behind an Answer or a
- *   recording; with an `ask`, waiting for the User;
- * - "paused": waiting until it is resumed (`pausedReason` says why);
- * - "done", "stopped" (by the User, or its table or Mind went) or "failed":
- *   finished, kept in Recent for 7 days.
- */
-export type TaskStatus = "running" | "paused" | "done" | "stopped" | "failed";
-
-/**
- * Why a Task is paused: the User paused it; IncarnaMind was closed while it
- * waited for the User; the monthly cap or a plan's limit stopped it; or its
- * model can't be used now (a key removed, local mode). All but "user" need
- * the User to act.
- */
-export type TaskPausedReason = "user" | "closed" | "cost-cap" | "plan-limit" | "not-ready";
-
-/**
- * A step of a Task that changes something outside IncarnaMind's database,
- * journalled before and after it runs, so that after a crash its outcome is
- * checked before anything is done again: a whole file written (the SHA-256
- * of what it writes, and of what was there before, null for no file), or a
- * call of a Connector's Tool, which IncarnaMind can't check afterwards.
- */
-export type TaskEffect =
-  | { kind: "file-write"; path: string; sha256: string; previous: string | null }
-  | { kind: "connector"; connectorId: string; connectorName: string; tool: string };
-
-/**
- * What a Task waits for the User to answer, one at a time:
- * - "approval": a call that asks first; the request itself is among
- *   `listApprovalRequests` with this Task's `taskId`, answered with
- *   `respondToApproval`, and asked again if IncarnaMind was closed meanwhile;
- * - "unknown-outcome": IncarnaMind was closed in the middle of an Effect and
- *   can't tell whether it happened; `answerTaskAsk` does it again or skips it.
- * `number` counts the Task's asks so far, this one included.
- */
-export type TaskAsk =
-  | { kind: "approval"; stepKey: string; number: number }
-  | { kind: "unknown-outcome"; stepKey: string; number: number; effect: TaskEffect };
-
-/** How far a Task is: so many of its items settled, of so many. */
-export interface TaskProgress {
-  done: number;
-  total: number;
-}
-
-/** What the User can ask of a Task from its progress in the thread, as its kind allows (#657). */
-export type TaskAction = "pause" | "stop";
-
-/**
- * A step of a Task, as its progress shows it: what it does, in the Task's own
- * words ("Corvane Agreement · Termination notice"), and how it went. "failed":
- * it ended without its result (a cell with no Answer); "skipped": the User
- * chose to go on without it.
- */
-export interface TaskStep {
-  key: string;
-  text: string;
-  status: "running" | "done" | "failed" | "skipped";
-}
-
-/**
- * A Task (CONTEXT.md): a Run that goes on in the background and keeps its
- * place when IncarnaMind is quit. Its journal (`runs`, `run_steps`) records
- * each step as started and completed.
- */
-export interface Task {
-  id: string;
-  /** What runs it: "comparison" fills a comparison table. A kind this version doesn't know stays as it is. */
-  kind: string;
-  /** The Mind it works in, if any. */
-  mindId: string | null;
-  /** The Block in that Mind it works on (a comparison table), if any: where opening it goes. */
-  blockId: string | null;
-  status: TaskStatus;
-  pausedReason: TaskPausedReason | null;
-  /** "plan-limit": when the plan's limit resets (ISO 8601), when the provider says. */
-  resetsAt: string | null;
-  ask: TaskAsk | null;
-  progress: TaskProgress | null;
-  /** "failed": why, as a `ProviderErrorKind` or another short kind. */
-  problem: string | null;
-  /** What its model requests have cost once settled; null with none billed. */
-  cost: Money | null;
-  /** What its kind lets the User ask of it, whatever it is doing now. */
-  actions: TaskAction[];
-  /** Its latest steps, oldest first (`listTaskSteps` has them all). */
-  steps: TaskStep[];
-  /** How many steps it has started in all. */
-  stepCount: number;
-  startedAt: string;
-  finishedAt: string | null;
-  updatedAt: string;
-}
-
-/** What answering a Task's "unknown-outcome" ask does: the step again, or on without it. */
-export type TaskAskAnswer = "redo" | "skip";
-
-/** Open a Task's place: its Mind, with its progress in the thread (`showTask`, a notification's click). */
-export interface TaskShown {
-  taskId: string;
-  mindId: string | null;
-  blockId: string | null;
-}
 
 /** A large run to estimate: so many items (a comparison table's cells, verify's sentences…). */
 export interface RunEstimateInput {
@@ -11029,10 +10916,8 @@ export type ApprovalRequest =
 
 interface ApprovalRequestBase extends AnswerPlace {
   requestId: string;
-  /** The Answer whose call this is; for a Task's call, the Task's id, as `taskId`. */
+  /** The Answer whose call this is. */
   answerId: string;
-  /** A Task's call (#126): it waits in the Task's row in the tray, and outlasts a quit. */
-  taskId?: string;
   /** The call's id among the Answer's `toolCalls`. */
   toolCallId: string;
   /** What the call can do, as its Tool declares it: why it asks. */
@@ -15288,28 +15173,6 @@ export interface CoreApi extends VersionsApi {
   estimateRun(input: RunEstimateInput): Promise<RunEstimate>;
 
   /**
-   * Tasks (#126): those not finished, then those finished in the last 7 days,
-   * most recent first ("task.changed" as each changes). A comparison table
-   * fills as a Task: closing its Mind or quitting doesn't stop it, and it
-   * goes on when IncarnaMind starts again.
-   */
-  listTasks(): Promise<Task[]>;
-  /**
-   * Pauses a running Task where it is: a step being done (a cell being
-   * written) stops and is done again when it resumes, and what it asked is
-   * asked again then. A file or Connector change under way finishes first.
-   */
-  pauseTask(taskId: string): Promise<Task>;
-  /** Resumes a paused Task from where it stopped. A Task waiting for an answer resumes once answered. */
-  resumeTask(taskId: string): Promise<Task>;
-  /** Stops a Task for good: what it did stays, and what it waits for is withdrawn. */
-  stopTask(taskId: string): Promise<Task>;
-  /** Answers a Task's "unknown-outcome" ask: do the step again, or go on without it. */
-  answerTaskAsk(taskId: string, answer: TaskAskAnswer): Promise<Task>;
-  /** Every step of a Task, in the order each first started. */
-  listTaskSteps(taskId: string): Promise<TaskStep[]>;
-
-  /**
    * Asks a Question: its Answer is written into the Mind right after it, as the
    * model streams it ("answer.*" events follow its progress). Asking a Question
    * that already has an Answer writes it again in place. An Answer the User
@@ -16961,10 +16824,6 @@ export interface CoreEvents {
   "answer.citationAdded": AnswerCitationAdded;
   "answer.finished": AnswerFinished;
   "answer.failed": AnswerFailed;
-  /** A Task started, moved on, waits for the User, paused, resumed or finished. */
-  "task.changed": Task;
-  /** A Task's notification was clicked: the window opens its Mind, with its row in the tray. */
-  "task.shown": TaskShown;
   /** The User accepted a suggestion into a Mind (see `acceptSuggestion`). */
   "suggestion.accepted": SuggestionAccepted;
   /**
@@ -17218,12 +17077,6 @@ const methods: Record<CoreApiMethod, true> = {
   setChatModelInMenu: true,
   getCostSummary: true,
   estimateRun: true,
-  listTasks: true,
-  pauseTask: true,
-  resumeTask: true,
-  stopTask: true,
-  answerTaskAsk: true,
-  listTaskSteps: true,
   askQuestion: true,
   regenerateAnswer: true,
   stopAnswer: true,

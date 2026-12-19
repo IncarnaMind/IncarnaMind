@@ -182,9 +182,6 @@ function clearAutofocus(menu: HTMLElement | null): void {
  * `align: "end"` lines its right edge up with the button's, for a button at
  * the right of what it sits in. `side: "above"` opens it above the button, for one at the foot
  * of what it sits in, falling back below it only when the window has no room above.
- * `whenFocusGone` is the last place to send the focus Esc wanted back: for a
- * menu whose button went while it was open, such as a chip no Task shows once
- * the last one stops.
  * `show` opens it without a click; `quiet` leaves the focus where the User is,
  * for a menu that opens by itself while they may be typing.
  */
@@ -193,13 +190,11 @@ export function usePopoverMenu({
   focus = "checked",
   align = "start",
   side = "below",
-  whenFocusGone,
 }: {
   around?: (button: HTMLElement) => HTMLElement | null;
   focus?: "checked" | "first";
   align?: "start" | "end";
   side?: "below" | "above";
-  whenFocusGone?: () => void;
 } = {}) {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
@@ -411,7 +406,7 @@ export function usePopoverMenu({
           returnWanted.current = false;
           // A caller that already gave the focus a place after the close (a row's menu back to
           // its row) keeps it; only a focus on the page or still in the popover is returned.
-          if (!focusReturn.giveBack(menu.current, button.current)) whenFocusGone?.();
+          focusReturn.giveBack(menu.current, button.current);
           return;
         }
         if (touched.current) return;
