@@ -73,7 +73,6 @@ export type {
 export type {
   AssignmentChange,
   AssignmentState,
-  ClassificationStatus,
   DocumentBatch,
   DocumentGroupAssignment,
   DocumentWall,

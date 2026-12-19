@@ -55,12 +55,9 @@ export function movedLocally(
       documentId,
       {
         documentId,
-        model: null,
         ...current.get(documentId),
         groupId: folderId,
         source: "user",
-        status: "classified",
-        error: null,
       },
     ]),
   );

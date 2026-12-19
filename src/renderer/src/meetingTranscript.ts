@@ -43,9 +43,6 @@ export function withTranscriptsFiled<
             documentId: document.id,
             groupId,
             source: "user",
-            status: "classified",
-            error: null,
-            model: null,
           },
         ];
   });

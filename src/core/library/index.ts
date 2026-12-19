@@ -1,10 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { type CitationStyleId, isCitationStyleId } from "../../shared/citationStyles";
-import { wordingOf } from "../../shared/errorWording";
 import { translate } from "../../shared/i18n";
 import { libraryPresetKeys } from "../../shared/libraryPresets";
 import { sameName } from "../../shared/names";
-import type { DocumentKind, FolderDeletion, MovedDocument, ProviderError } from "../api";
+import type { DocumentKind, FolderDeletion, MovedDocument } from "../api";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import type { SettingsStore } from "../settings";
 import type { Database } from "../storage";
@@ -12,8 +11,6 @@ import { filedDocuments } from "./filedIn";
 import type {
   AssignmentChange,
   AssignmentState,
-  ClassificationModel,
-  ClassificationStatus,
   DocumentGroupAssignment,
   DocumentWall,
   LibraryGroup,
@@ -26,13 +23,6 @@ interface AssignmentRow {
   created_at: string;
   filed_at: string | null;
   source: "automatic" | "user";
-  status: ClassificationStatus;
-  content_hash: string | null;
-  request_id: string;
-  error_kind: ProviderError["kind"] | null;
-  error_message: string | null;
-  error_wording: string | null;
-  classification_model: string | null;
 }
 interface DocumentRow {
   id: string;
@@ -90,25 +80,11 @@ const toGroup = ({ counts_own_files, keep_inside, ...row }: GroupRow): LibraryGr
   keepInside: keep_inside === 1,
 });
 
-const errorOf = (row: AssignmentRow): ProviderError => {
-  const wording = row.error_wording === null ? null : wordingOf(row.error_wording);
-  return {
-    kind: row.error_kind ?? "unknown",
-    message: row.error_message ?? "",
-    ...(wording && { wording }),
-  };
-};
-
 /** An assignment's own fields as the API gives them, without its Document id. */
 const assignmentFields = (row: AssignmentRow): Omit<DocumentGroupAssignment, "documentId"> => ({
   groupId: row.group_id,
   filedAt: row.filed_at ?? row.created_at,
   source: row.source,
-  status: row.status,
-  error: row.error_kind ? errorOf(row) : null,
-  model: row.classification_model
-    ? (JSON.parse(row.classification_model) as ClassificationModel)
-    : null,
 });
 
 /** A stored assignment as the API gives it. */
@@ -117,24 +93,9 @@ const assignmentOf = (row: AssignmentRow): DocumentGroupAssignment => ({
   ...assignmentFields(row),
 });
 
-const CLASSIFICATION_STATUSES: readonly ClassificationStatus[] = [
-  "pending",
-  "classifying",
-  "classified",
-  "waiting",
-  "failed",
-];
-
 /** What Undo compares: the assignment's own fields. */
 const assignmentKey = (item: Omit<DocumentGroupAssignment, "documentId">): string =>
-  JSON.stringify([
-    item.groupId,
-    item.source,
-    item.status,
-    item.error,
-    item.model,
-    item.filedAt ?? null,
-  ]);
+  JSON.stringify([item.groupId, item.source, item.filedAt ?? null]);
 
 const sameAssignment = (
   current: Omit<DocumentGroupAssignment, "documentId"> | null,
@@ -150,7 +111,7 @@ function parseAssignmentFields(
 ): Omit<DocumentGroupAssignment, "documentId"> | null {
   if (input === null) return null;
   if (!isRecord(input)) throw invalid;
-  const { groupId, filedAt, source, status, error, model } = input;
+  const { groupId, filedAt, source } = input;
   if (groupId !== null && (typeof groupId !== "string" || groupId === "")) throw invalid;
   if (
     filedAt !== undefined &&
@@ -160,22 +121,7 @@ function parseAssignmentFields(
   )
     throw invalid;
   if (source !== "automatic" && source !== "user") throw invalid;
-  const known = CLASSIFICATION_STATUSES.find((each) => each === status);
-  if (!known) throw invalid;
-  if (
-    error !== null &&
-    !(isRecord(error) && typeof error.kind === "string" && typeof error.message === "string")
-  )
-    throw invalid;
-  if (model !== null && !(isRecord(model) && typeof model.id === "string")) throw invalid;
-  return {
-    groupId,
-    ...(filedAt !== undefined && { filedAt }),
-    source,
-    status: known,
-    error: error as ProviderError | null,
-    model: model as ClassificationModel | null,
-  };
+  return { groupId, ...(filedAt !== undefined && { filedAt }), source };
 }
 
 function parseAssignmentState(input: unknown): AssignmentState {
@@ -376,48 +322,21 @@ export function createLibrary(options: {
       options.changed();
     }
   };
-  const write = (
-    doc: DocumentRow,
-    groupId: string | null,
-    source: "automatic" | "user",
-    status: ClassificationStatus,
-    model: ClassificationModel | null = null,
-  ) => {
+  // The row's sorting columns still say a finished filing with no error: an earlier version
+  // that opens the data folder reads them.
+  const write = (doc: DocumentRow, groupId: string | null, source: "automatic" | "user") => {
     const at = now();
     const existing = assignment(doc.id);
     noteWallFiling(doc.id, existing?.group_id ?? null, groupId, existing?.source, source);
     if (existing) {
       db.run(
-        "UPDATE document_groups SET filed_at = CASE WHEN group_id IS ? THEN filed_at ELSE ? END, group_id = ?, source = ?, status = ?, content_hash = ?, request_id = ?, error_kind = NULL, error_message = NULL, error_wording = NULL, updated_at = ?, classification_model = ? WHERE document_id = ? AND deleted_at IS NULL",
-        [
-          groupId,
-          at,
-          groupId,
-          source,
-          status,
-          doc.content_hash,
-          randomUUID(),
-          at,
-          model ? JSON.stringify(model) : null,
-          doc.id,
-        ],
+        "UPDATE document_groups SET filed_at = CASE WHEN group_id IS ? THEN filed_at ELSE ? END, group_id = ?, source = ?, status = 'classified', content_hash = ?, request_id = ?, error_kind = NULL, error_message = NULL, error_wording = NULL, updated_at = ?, classification_model = NULL WHERE document_id = ? AND deleted_at IS NULL",
+        [groupId, at, groupId, source, doc.content_hash, randomUUID(), at, doc.id],
       );
     } else {
       db.run(
-        "INSERT INTO document_groups (id, document_id, group_id, source, status, content_hash, request_id, created_at, updated_at, filed_at, classification_model) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [
-          randomUUID(),
-          doc.id,
-          groupId,
-          source,
-          status,
-          doc.content_hash,
-          randomUUID(),
-          at,
-          at,
-          at,
-          model ? JSON.stringify(model) : null,
-        ],
+        "INSERT INTO document_groups (id, document_id, group_id, source, status, content_hash, request_id, created_at, updated_at, filed_at) VALUES (?, ?, ?, ?, 'classified', ?, ?, ?, ?, ?)",
+        [randomUUID(), doc.id, groupId, source, doc.content_hash, randomUUID(), at, at, at],
       );
     }
   };
@@ -447,21 +366,11 @@ export function createLibrary(options: {
       );
       return;
     }
-    write(doc, target.groupId, target.source, target.status, target.model);
+    write(doc, target.groupId, target.source);
     if (target.filedAt !== undefined)
       db.run(
         "UPDATE document_groups SET filed_at = ? WHERE document_id = ? AND deleted_at IS NULL",
         [target.filedAt, doc.id],
-      );
-    if (target.error)
-      db.run(
-        "UPDATE document_groups SET error_kind = ?, error_message = ?, error_wording = ? WHERE document_id = ? AND deleted_at IS NULL",
-        [
-          target.error.kind,
-          target.error.message,
-          target.error.wording ? JSON.stringify(target.error.wording) : null,
-          doc.id,
-        ],
       );
   };
   /** A Folder's stored citation style; one this version doesn't know reads as none. */
@@ -727,7 +636,7 @@ export function createLibrary(options: {
       return db.transaction(() =>
         docs.map((doc) => {
           const before = assignment(doc.id);
-          write(doc, groupId, "user", "classified");
+          write(doc, groupId, "user");
           return {
             id: doc.id,
             from: before?.group_id ?? null,
@@ -1023,7 +932,7 @@ export function createLibrary(options: {
       const doc = fileable(id);
       if (groupId !== null) group(groupId);
       const before = assignment(doc.id);
-      write(doc, groupId as string | null, "user", "classified");
+      write(doc, groupId as string | null, "user");
       announce([doc.id]);
       return changeSince(doc.id, before);
     },
@@ -1081,7 +990,7 @@ export function createLibrary(options: {
       if (!groups().some((item) => item.id === groupId)) return null;
       const doc = fileable(id);
       const before = assignment(doc.id);
-      write(doc, groupId, "user", "classified");
+      write(doc, groupId, "user");
       announce([id]);
       return changeSince(doc.id, before);
     },
