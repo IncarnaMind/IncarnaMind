@@ -217,7 +217,7 @@ import { PropertySource } from "./PropertySource";
 import { keyboardTakesOver, onKeyboardTakesOver, pointerMayAsk } from "./pointerRest";
 import { MoreQuotes, type MoreShown, QuoteLink } from "./QuoteLink";
 import { isQuietFocus } from "./quietFocus";
-import { quoteGroups } from "./quoteGroups";
+import { evidenceCheck, quoteGroups, quotePlace } from "./quoteGroups";
 import { RecordCiteResults } from "./RecordCiteResults";
 import { ReplacedQuotes, useVisibleReplaced } from "./ReplacedQuotes";
 import { readDocumentsText } from "./readDocumentsText";
@@ -1995,9 +1995,10 @@ export function ClaimCard({
     !partRows && evidence?.documentId && !property && !library
       ? () => {
           if (!evidence.documentId) return;
+          const how = scanOpenOptions(scanCantCheck, origin, where);
           void openCited(
             { ...evidence, documentId: evidence.documentId },
-            scanOpenOptions(scanCantCheck, origin, where),
+            { ...how, check: evidenceCheck(claim, evidence, how.check) },
           );
           onOpen();
         }
@@ -2349,6 +2350,7 @@ export function ClaimCard({
       key={row.key}
       editor={editor}
       row={row}
+      claim={claim}
       stale={stale}
       checking={checking}
       lookedIn={lookedIn}
@@ -2448,17 +2450,10 @@ export function ClaimCard({
     return (
       soleRow && (
         <PartQuote
-          key={
-            citation.id ??
-            JSON.stringify([
-              citation.documentId,
-              citation.contentHash,
-              citation.location,
-              citation.quote,
-            ])
-          }
+          key={citation.id ?? quotePlace(citation)}
           editor={editor}
           citation={citation}
+          claim={claim}
           part={soleRow.part}
           decision={
             decision?.kind === "already" || citation === soleFirstCiting ? decision : undefined

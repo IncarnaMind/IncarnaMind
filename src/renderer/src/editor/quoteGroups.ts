@@ -1,4 +1,9 @@
-import type { CitationAttributes, ClaimCheckAttributes } from "../../../core/api";
+import type {
+  CitationAttributes,
+  CitationCheck,
+  ClaimCheckAttributes,
+  ClaimCheckPart,
+} from "../../../core/api";
 import { boundedQuote } from "../../../shared/claimParts";
 
 /** What a quote does for its sentence, as the check that found it said. */
@@ -39,4 +44,51 @@ export function quoteGroups(
     { role: "otherwise" as const, quotes: otherwise },
     { role: "so" as const, quotes: quotes.filter((quote) => rank(quote) < 0) },
   ].filter((group) => group.quotes.length > 0);
+}
+
+export function quotePlace(citation: CitationAttributes): string {
+  const { documentId, contentHash, passageId, location, pageFrom, pageTo, quote } = citation;
+  return JSON.stringify([documentId, contentHash, passageId, location, pageFrom, pageTo, quote]);
+}
+
+type Evidence = Pick<ClaimCheckAttributes, "otherwise" | "evidence"> & {
+  parts?: readonly Pick<
+    ClaimCheckPart,
+    "verdict" | "evidence" | "decidingEvidence" | "restsOnEveryQuote" | "coverage"
+  >[];
+};
+
+type Reading = { shown: { state: string }; reads: Evidence };
+
+/** A quote found verbatim may still be the one that contradicts this sentence. */
+export function evidenceCheck(
+  claim: Reading | undefined,
+  citation: CitationAttributes,
+  check: CitationCheck,
+): CitationCheck {
+  if (check !== "found" || claim?.shown.state !== "contradicted" || !citation.quote) return check;
+  const { reads } = claim;
+  const key = quotePlace(citation);
+  const matches = (quote: CitationAttributes) => quotePlace(quote) === key;
+  const conflicts = (quotes: readonly CitationAttributes[]) =>
+    quoteGroups(reads, claim.shown.state, quotes).some(
+      (group) => group.role === "otherwise" && group.quotes.some(matches),
+    );
+  const otherwise = reads.parts?.length
+    ? reads.parts.some((part) => {
+        if (part.verdict !== "contradicted") return false;
+        if (
+          part.coverage?.members.some(
+            (member) => member.verdict === "contradicted" && member.evidence.some(matches),
+          )
+        )
+          return true;
+        if (part.restsOnEveryQuote || reads.otherwise) return conflicts(part.evidence);
+        const deciding = part.decidingEvidence;
+        if (deciding === null) return false;
+        const quote = part.evidence[deciding ?? 0];
+        return quote && matches(quote);
+      })
+    : reads.evidence && conflicts([reads.evidence]);
+  return otherwise ? "contradicted" : check;
 }
