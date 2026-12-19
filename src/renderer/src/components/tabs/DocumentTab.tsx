@@ -287,13 +287,11 @@ export function DocumentTab({ tab }: { tab: LayoutTab }) {
   }, [inPlace, setListInPlace, viewerId]);
   const closeList = () => {
     togglePanel(false, viewerId);
-    requestAnimationFrame(() => {
-      section?.querySelector<HTMLElement>('[data-testid="document-file-menu"]')?.focus();
-    });
+    section?.querySelector<HTMLElement>('[data-testid="document-file-menu"]')?.focus();
   };
   const showPage = () => {
     togglePanel(false, viewerId);
-    requestAnimationFrame(() => section?.focus());
+    section?.focus();
   };
 
   const viewing = useVersionView((state) => state.byTab[tab.id] ?? null);
