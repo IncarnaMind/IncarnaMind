@@ -294,11 +294,6 @@ export interface LaunchOptions {
    */
   sharedWindow?: string;
   /**
-   * The scripted Task that asks for approval and writes files (src/main/scriptedTask.ts),
-   * started with `startScriptedTask`. Needs a test build.
-   */
-  scriptedTasks?: boolean;
-  /**
    * How long after a new version of a Document contradiction watch checks its
    * Folder's Minds (#112), instead of 30 seconds. Needs a test build.
    */
@@ -459,7 +454,6 @@ export async function launchApp(
     modelDownloads,
     web,
     lookLimit,
-    scriptedTasks = false,
     contradictionWatchDelayMs,
     sandboxed = false,
     sandboxNotice,
@@ -536,7 +530,6 @@ export async function launchApp(
     INCARNAMIND_TEST_MODEL_DOWNLOADS: modelDownloads && JSON.stringify(modelDownloads),
     INCARNAMIND_TEST_WEB: web ? String(web) : undefined,
     INCARNAMIND_TEST_LOOK_LIMIT: lookLimit ? String(lookLimit) : undefined,
-    INCARNAMIND_TEST_TASKS: scriptedTasks ? "1" : undefined,
     INCARNAMIND_TEST_CONTRADICTION_DELAY_MS:
       contradictionWatchDelayMs === undefined ? undefined : String(contradictionWatchDelayMs),
     INCARNAMIND_TEST_AGENT_APPS: JSON.stringify(agentApps),
@@ -711,25 +704,6 @@ async function waitUntilLive(app: ElectronApplication, window: Page): Promise<vo
     clearTimeout(timer);
   }
 }
-
-/**
- * Starts the scripted Task (`LaunchOptions.scriptedTasks`) in a Mind: for each
- * file it asks for approval, then writes the file into `folder`. Returns its id.
- */
-export const startScriptedTask = (
-  app: ElectronApplication,
-  mindId: string,
-  input: { folder: string; files: string[] },
-) =>
-  app.evaluate(
-    (_electron, [mind, given]) =>
-      (
-        globalThis as unknown as {
-          incarnamindScriptedTask: { start(mindId: string, input: unknown): string };
-        }
-      ).incarnamindScriptedTask.start(mind, given),
-    [mindId, input] as const,
-  );
 
 export interface SentEvent {
   event: string;

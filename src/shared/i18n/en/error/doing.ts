@@ -22,7 +22,6 @@ export const messages = {
   "error.doing.noun.settings": "settings",
   "error.doing.noun.skills": "Skills",
   "error.doing.noun.tags": "Tags",
-  "error.doing.noun.tasks": "Tasks",
   "error.doing.noun.webPages": "Web pages",
   "error.doing.verb.add": "adding",
   "error.doing.verb.ask": "asking",

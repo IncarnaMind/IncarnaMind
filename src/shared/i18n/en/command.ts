@@ -24,8 +24,6 @@ export const messages = {
   "command.mind.findPrevious": "Find Previous",
   "command.openBeside": "Open in a split on the right",
   "command.palette.open": "Search…",
-  "command.pauseTask": "Pause Task",
-  "command.pauseTask.keywords": "pause task wait hold",
 
   "command.proposal.accept": "Accept change",
   "command.proposal.acceptAll": "Accept all changes",
@@ -33,8 +31,6 @@ export const messages = {
   "command.proposal.reject": "Reject change",
   "command.proposal.rejectAll": "Reject all changes",
   "command.rename.keywords": "name title change",
-  "command.resumeTask": "Resume Task",
-  "command.resumeTask.keywords": "resume task continue carry on",
   "command.selection.clear": "Clear Selection",
   "command.settings.ai.keywords":
     "settings models providers keys accounts plans search embeddings agents agent your own AI",
@@ -54,13 +50,9 @@ export const messages = {
   "command.settings.transcription": "Set up meeting transcription…",
   "command.settings.transcription.keywords":
     "transcription transcribe key speech to text soniox deepgram assemblyai elevenlabs speechmatics gladia meeting audio cloud",
-  "command.showTasks": "Show Tasks",
-  "command.showTasks.keywords": "tasks running background needs you",
   "command.sources.find": "Find Sources…",
   "command.sources.find.keywords":
     "papers articles literature research search OpenAlex arXiv PubMed DOI",
-  "command.stopTask": "Stop Task",
-  "command.stopTask.keywords": "stop task end cancel quit",
   "command.suggestions.off": "Turn Off Suggestions as I Write",
   "command.suggestions.on": "Turn On Suggestions as I Write",
   "command.tab.closeOthers": "Close Other Tabs",

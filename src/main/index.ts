@@ -18,7 +18,6 @@ import {
   createCore,
   resolveLanguage,
   type Settings,
-  type TaskKind,
 } from "../core";
 import type { CallWatchProblem, SandboxProblem } from "../core/api";
 import { DataFromNewerVersionError } from "../core/errors";
@@ -306,19 +305,6 @@ async function testChatModel(): Promise<ChatModelFactory | undefined> {
     return createFakeChatModel;
   }
   return undefined;
-}
-
-/**
- * The smoke tests' scripted Task, which asks for approval and writes files
- * (see ./scriptedTask). Only a test build has it, as it has the scripted chat
- * model; a test starts it through `globalThis.incarnamindScriptedTask`.
- */
-async function testTaskKinds(): Promise<TaskKind[]> {
-  if (import.meta.env.MODE === "test" && process.env.INCARNAMIND_TEST_TASKS === "1") {
-    const { scriptedTask } = await import("./scriptedTask");
-    return [scriptedTask];
-  }
-  return [];
 }
 
 /**
@@ -773,7 +759,6 @@ app.whenReady().then(async () => {
   applyNoFocusPolicy(app, testNoFocus);
   if (!testNoFocus) showDevelopmentDockIcon();
   const createChatModel = await testChatModel();
-  const taskKinds = await testTaskKinds();
   const { executor, problem: sandboxProblem } = await scriptSandbox;
   if (instance.kind === "owner") instance.owner.starting();
   // A page's frame takes the scheme handlers there are when it loads, so this one is in place
@@ -845,7 +830,6 @@ app.whenReady().then(async () => {
       ...(executor && { executor }),
       ...(sandboxProblem && { sandboxProblem }),
       ...(createChatModel && { createChatModel }),
-      ...(taskKinds.length > 0 && { taskKinds }),
     });
     logger.info("app.startup.coreReady");
     appLinks.coreUp();
@@ -869,12 +853,6 @@ app.whenReady().then(async () => {
     if (!event.defaultPrevented) windowStore.markQuitting();
     if (instance.kind === "owner") instance.owner.quitting(event.defaultPrevented);
   });
-  if (taskKinds.length > 0) {
-    const started = core;
-    (globalThis as { incarnamindScriptedTask?: unknown }).incarnamindScriptedTask = {
-      start: (mindId: string, input: unknown) => started.startTask("scripted", mindId, input).id,
-    };
-  }
   registerUpdateCheck(core);
   const offers = serveUpdateOffers({ core, appWindows, trusted: isFromOurRenderer, log: logger });
   serveFileActions(core, {

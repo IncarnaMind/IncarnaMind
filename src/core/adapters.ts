@@ -70,7 +70,6 @@ import type { OllamaModels } from "./providers/ollamaModels";
 import type { RerankingModelFactory } from "./providers/rerank";
 import type { CodeHost } from "./runCode";
 import type { RunEngine } from "./runs/engine";
-import type { TaskKind } from "./runs/tasks";
 import type { PaceTimers } from "./sources/pace";
 import type { SourceProviderUrls } from "./sources/providers";
 import type { PublicFetchOptions } from "./tools/web/fetcher";
@@ -1587,16 +1586,14 @@ export interface CoreAdapters {
    */
   runEngine?: RunEngine;
   /**
-   * Shows a Task's system notification (#126) when the User isn't looking
-   * at its Mind. Absent: Tasks notify nobody.
+   * Shows a system notification, such as a Meeting's notes being ready, when
+   * the User isn't looking at its Mind. Absent: nobody is notified.
    */
   notifications?: SystemNotifications;
   /** Which call apps use the microphone, for the offers to take notes (#208). Absent: no offers. */
   callWatcher?: CallWatcher;
   /** Opening at login (#189). Absent: Settings doesn't offer it. */
   loginItem?: LoginItem;
-  /** Kinds of Task the host adds to the core's own (`Core.startTask`): a test build's scripted one. */
-  taskKinds?: readonly TaskKind[];
   /**
    * Builds embedding models for the providers the User can choose instead of
    * the built-in model. Defaults to the AI SDK providers; tests pass AI SDK

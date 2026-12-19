@@ -1189,32 +1189,6 @@
   .tab-strip > .version-chip {
     margin: 0 2px 4px;
   }
-  /* The Tasks chip (#126; DESIGN.md, Finding Tasks): a pill in the band while a Task runs or needs the User. */
-  .tasks-chip {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 6px;
-    height: 24px;
-    margin: 0 4px 6px;
-    padding: 0 10px 0 8px;
-    border-radius: 9999px;
-    background: var(--color-sheet);
-    font-size: var(--text-small);
-    line-height: 16px;
-    white-space: nowrap;
-    color: var(--color-ink);
-    outline: none;
-
-    &:hover,
-    &[aria-expanded="true"] {
-      background: var(--color-frame);
-    }
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: 1px;
-    }
-  }
   .tab-export {
     width: 28px;
     margin: 0 2px 4px;
@@ -12432,89 +12406,6 @@
     font-size: var(--text-ui);
     color: var(--color-ink-meta);
   }
-  .task-dot {
-    width: 6px;
-    height: 6px;
-    flex-shrink: 0;
-    border-radius: 9999px;
-    background: var(--color-accent);
-    animation: mind-pulse 1.6s ease-in-out infinite;
-  }
-  .task-dot--attention {
-    background: var(--color-attention);
-    animation: none;
-  }
-  .task-dot--idle {
-    background: var(--color-ink-placeholder);
-    animation: none;
-  }
-  .tasks-popover {
-    width: 320px;
-    max-width: calc(100vw - 16px);
-
-    .model-menu-item {
-      align-items: start;
-      background: transparent;
-
-      &:hover,
-      &:focus-visible {
-        background: transparent;
-      }
-    }
-    .task-dot {
-      margin: 7px 0 0 5px;
-    }
-  }
-  /* A row with its actions beside it, the row taking the room the actions leave. */
-  .tasks-popover-item {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: start;
-    border-radius: 6px;
-    padding-right: 4px;
-
-    &:hover,
-    &:focus-within {
-      background: var(--color-hover);
-    }
-  }
-  /* Every action the row offers, in one line beside it: Stop, and more when a Task has them. */
-  .tasks-popover-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 2px;
-    margin: 5px 0 0 2px;
-  }
-  .tasks-popover-empty {
-    padding: 8px;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-meta);
-  }
-  /* The chip's own slot in the band, for "Show Tasks" with no chip to show: it takes no room. */
-  .tasks-anchor {
-    flex: 0 0 auto;
-    width: 0;
-    height: 0;
-    padding: 0;
-    pointer-events: none;
-  }
-  .tasks-popover-title,
-  .tasks-popover-line {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .tasks-popover-title {
-    font-size: var(--text-ui);
-    line-height: 18px;
-  }
-  .tasks-popover-done {
-    width: 14px;
-    height: 14px;
-    margin-top: 2px;
-    color: var(--color-success);
-  }
   .approval-keys {
     margin-left: 4px;
     font-size: var(--text-small);
@@ -13735,8 +13626,7 @@
 /* Reduced motion: checks appear at once, and nothing pulses. */
 :root:not([data-motion="on"]) :is(.margin-check-icon, .margin-check--reveal),
 :root:not([data-motion="on"]) .edit-pending-dot,
-:root:not([data-motion="on"]) .answer-writing::before,
-:root:not([data-motion="on"]) .task-dot {
+:root:not([data-motion="on"]) .answer-writing::before {
   animation: none;
 }
 /* Washed while it lasts, with no fade. */

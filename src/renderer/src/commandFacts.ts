@@ -134,7 +134,6 @@ function joined(t: Translate, gap: Gap, parts: readonly string[]): string {
 const SETTING_NAMES: Readonly<Record<string, MessageKey>> = {
   language: "settings.language",
   motion: "settings.motion",
-  taskNotifications: "settings.taskNotifications",
   authorName: "settings.authorName",
   newNoteFont: "commands.setting.newNoteFont",
   newNoteTextSize: "commands.setting.newNoteTextSize",

@@ -608,7 +608,7 @@ function DocumentReadCall({ call }: { call: AnswerToolCall }) {
 
 /**
  * The approval card for a request: a Connector's Tool, or a Skill script.
- * `keys`: the shortcut that allows it once, shown on its button (the Task tray's ⌘↵).
+ * `keys`: the shortcut that allows it once, shown on its button.
  */
 export function ApprovalCard({ request, keys }: { request: ApprovalRequest; keys?: string }) {
   if ("ask" in request) return <CommandApprovalCard request={request} keys={keys} />;

@@ -810,17 +810,17 @@ export function createMeter(options: {
     },
 
     /**
-     * What a Task's settled model requests billed per token have cost, in the
+     * What a Run's settled model requests billed per token have cost, in the
      * currency of most of it (the other at the fixed rate); null when none was priced.
      */
-    taskCost(taskId: string): Money | null {
+    runCost(runId: string): Money | null {
       const rows = db.all<{ currency: Currency; amount: number }>(
         `SELECT currency, sum(cost) AS amount
          FROM model_requests
          WHERE run_id = ? AND deleted_at IS NULL AND billing = 'per-token'
            AND currency IS NOT NULL AND status <> 'reserved'
          GROUP BY currency ORDER BY amount DESC`,
-        [taskId],
+        [runId],
       );
       const [main] = rows;
       if (!main) return null;

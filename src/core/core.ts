@@ -257,7 +257,6 @@ import {
   type ScannedQuoteInput,
   type SearchScope,
   type SelectedPart,
-  type Task,
   type TurnPlace,
   type UnboundFolder,
   type UnlockDocumentInput,
@@ -503,7 +502,6 @@ import { parseReference } from "./references";
 import { createReframedResults } from "./reframedResults";
 import { BUILT_IN_RERANKING_MODEL, createRerankingModel } from "./reranking";
 import { createRepliesOut } from "./runs/replies";
-import { createTasks, type TaskKind, type TaskNotice } from "./runs/tasks";
 import { parseSearchScope } from "./scope";
 import { createSecrets } from "./secrets";
 import { createSettings, isChatModelChoice } from "./settings";
@@ -701,10 +699,6 @@ export interface Core extends CoreApi, CoreEventSource {
    * pages were saved, its page couldn't be drawn, or it waits to be.
    */
   citedPageImage(citation: CitedPlace): Promise<DrawnPage | null>;
-  /**
-   * Starts a Task of a kind the host registered (`CoreAdapters.taskKinds`).
-   */
-  startTask(kind: string, mindId: string | null, input: unknown): Task;
   /**
    * For Answers (#29): the default chat model (or the one given), once Questions
    * can be asked and the User has accepted its data flow. Throws otherwise.
@@ -2846,15 +2840,10 @@ export function createCore(adapters: CoreAdapters): Core {
         settings.get().language,
         lines ? "meetings.help.textBehind.some" : "meetings.help.textBehind",
       ),
-    onWritingChange: (writing) => {
-      background.setAnswering(writing);
-      tasks.setAnswering(writing);
-    },
+    onWritingChange: (writing) => background.setAnswering(writing),
     reportError: (error) => console.error(error),
   });
 
-  /** A Task's name, as its notification says it. */
-  const taskName = (kind: string) => translate(settings.get().language, "task.kind.other");
   /** Whether a Mind is the tab shown in a group of one of these windows. */
   const mindShown = (mindId: string | null, windowIds: readonly string[]) =>
     mindId !== null &&
@@ -2870,51 +2859,6 @@ export function createCore(adapters: CoreAdapters): Core {
           ),
         ),
     );
-  const notifyTask = ({ task, what }: TaskNotice) => {
-    const notifications = adapters.notifications;
-    if (!notifications || !settings.get().user.taskNotifications) return;
-    const language = settings.get().language;
-    const name = taskName(task.kind);
-    const title = translate(
-      language,
-      what === "needs-you"
-        ? "task.notify.needsYou"
-        : task.status === "failed"
-          ? "task.notify.failed"
-          : "task.notify.finished",
-      { task: name },
-    );
-    let mind = "";
-    try {
-      mind = task.mindId ? mindName(minds.get(task.mindId)) : "";
-    } catch {
-      mind = "";
-    }
-    notifications.show(
-      { title, body: mind || translate(language, "task.notify.body") },
-      (windowIds) => mindShown(task.mindId, windowIds),
-      () =>
-        events.emit("task.shown", { taskId: task.id, mindId: task.mindId, blockId: task.blockId }),
-    );
-  };
-  // Tasks (#126): their journal survives a force-quit.
-  const taskKinds: TaskKind[] = [...(adapters.taskKinds ?? [])];
-  const tasks = createTasks({
-    db,
-    now,
-    kinds: taskKinds,
-    retired: ["research", "comparison"],
-    approvals: {
-      decide: (call) => approvals.decide(call),
-      request: (call, signal) => approvals.request(call, signal),
-    },
-    retention,
-    cost: (taskId) => meter.taskCost(taskId),
-    changed: (task) => events.emit("task.changed", task),
-    notify: notifyTask,
-    stepsRunning: (running) => background.setTasksRunning(running),
-    reportError: (error) => console.error(error),
-  });
 
   // Suggest as I write (#282): Passages found and quotes checked as Answers do (see ./answers/citing).
   const citing = createCiting({
@@ -3427,7 +3371,7 @@ export function createCore(adapters: CoreAdapters): Core {
       minds: () => minds.list().map((mind) => ({ id: mind.id, folderId: mind.folderId })),
       documentVersions,
       background,
-      runCost: (runId) => meter.taskCost(runId),
+      runCost: (runId) => meter.runCost(runId),
       delayMs: adapters.contradictionWatch?.delayMs ?? AFTER_NEW_VERSION_MS,
       log: adapters.log ?? silentLogger,
     },
@@ -5237,7 +5181,6 @@ export function createCore(adapters: CoreAdapters): Core {
     level: (level) => events.emit("meetings.level", level),
     onCapturingChange: (capturing) => {
       background.setRecording(capturing);
-      tasks.setRecording(capturing);
       recording = capturing;
       documents.hold(recording || readingHeld);
     },
@@ -7852,9 +7795,6 @@ export function createCore(adapters: CoreAdapters): Core {
   mindIndex.start();
   leftEmptyNotes.purge();
 
-  // Everything a Task needs is up: those a quit or a crash left go on, or wait for the User.
-  tasks.settleOrphans();
-
   // Async on purpose: the renderer reaches these over IPC, and a future hosted core may be remote.
   api = {
     createMind: async (input) =>
@@ -8794,12 +8734,6 @@ export function createCore(adapters: CoreAdapters): Core {
       if (!metered) throw new InvalidInputError("There is no model to estimate for.");
       return meter.estimate(metered, items, searches, each);
     },
-    listTasks: async () => tasks.list(),
-    pauseTask: (taskId) => tasks.pause(taskId),
-    resumeTask: (taskId) => tasks.resume(taskId),
-    stopTask: (taskId) => tasks.stop(taskId),
-    answerTaskAsk: (taskId, answer) => tasks.answer(taskId, answer),
-    listTaskSteps: async (taskId) => tasks.listSteps(taskId),
 
     askQuestion: async (input) => answers.ask(input),
     regenerateAnswer: async (input) =>
@@ -10337,7 +10271,6 @@ export function createCore(adapters: CoreAdapters): Core {
     networkTraffic: privacy.traffic,
     retention,
     citedPageImage: (citation) => citedPages.image(citation),
-    startTask: (kind, mindId, input) => tasks.start(kind, mindId, input),
     prepareChatModel: (choice) => chat.prepareModel(choice),
     close: () => {
       if (lifetime.signal.aborted) return;
@@ -10367,9 +10300,6 @@ export function createCore(adapters: CoreAdapters): Core {
       // An import goes on from where it got to at the next start.
       wordImports.close();
       void chatGpt.cancelSignIn();
-      // Tasks stop where they are first, their journal as it was, so they go on at the next
-      // start; what they wait for is withdrawn before approvals deny what is left.
-      tasks.close();
       // Answers being written keep what they have, marked "stopped"; Tool calls waiting for
       // the User's approval are denied, and Skill scripts running are stopped.
       answers.stopAll();

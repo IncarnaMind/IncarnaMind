@@ -21,13 +21,13 @@ const FILES = [
   "EvidenceSettings.tsx",
   "MeetingsSettings.tsx",
   "MotionSettings.tsx",
+  "NotificationSettings.tsx",
   "OutputLocationSettings.tsx",
   "PrivacySettings.tsx",
   "SavedWebPagesSettings.tsx",
   "SkillsSettings.tsx",
   "SpendingCapSettings.tsx",
   "SuggestionSettings.tsx",
-  "TaskNotificationSettings.tsx",
 ];
 const FOLDERS = ["agents", "ai", "connectors", "providers", "settings"];
 /** First-run screens in those folders: not Settings. */

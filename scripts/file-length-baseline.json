@@ -181,8 +181,6 @@
   "src/core/recordCites/resolver.ts": 567,
   "src/core/reranking/onnx.ts": 387,
   "src/core/runs/aiSdkEngine.ts": 508,
-  "src/core/runs/journal.ts": 327,
-  "src/core/runs/tasks.ts": 656,
   "src/core/settings.ts": 463,
   "src/core/skills/frontmatter.ts": 361,
   "src/core/skills/index.ts": 786,
