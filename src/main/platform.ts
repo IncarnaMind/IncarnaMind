@@ -1158,7 +1158,7 @@ export async function createElectronAdapters(
       processEnv: process.env,
       shellEnv: await loginShellProcesses.environment(),
       platform: process.platform,
-      home: app.getPath("home"),
+      home: homeFolder(),
     });
   const ownAi =
     import.meta.env.MODE !== "test"
@@ -1312,7 +1312,7 @@ export async function createElectronAdapters(
       version: app.getVersion(),
       openLink: openAgentLink,
       applications:
-        testAgentApplications ?? appFolders(process.platform, app.getPath("home"), process.env),
+        testAgentApplications ?? appFolders(process.platform, homeFolder(), process.env),
       commandFolders: cliFolders,
       ...testAgentCallHold(),
     },
