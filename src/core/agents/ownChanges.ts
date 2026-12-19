@@ -17,6 +17,7 @@ import {
   MIND_TEXT_ORIGINS_FIELD,
 } from "../api";
 import type { MindContent } from "../mindContent";
+import { createTypedInRemoved } from "./typedInRemoved";
 
 interface Step {
   id: string;
@@ -43,6 +44,8 @@ export function createOwnChanges(
 
   const docOf = (mindId: string): Y.Doc | null =>
     content.read(mindId, (blocks) => blocks.doc ?? null);
+
+  const typing = createTypedInRemoved(docOf);
 
   const forget = (steps: readonly Step[]) => {
     for (const step of steps) step.manager.destroy();
@@ -102,7 +105,7 @@ export function createOwnChanges(
     return "done";
   };
 
-  return {
+  const history = {
     /**
      * Changes the Note in one Yjs transaction that is one step of its Undo, the steps undone before
      * it forgotten. Returns what `change` gave, and the step's id; null when it changed nothing.
@@ -127,11 +130,13 @@ export function createOwnChanges(
       pendingClaims.set(id, false);
       let value: T;
       try {
-        value = content.edit(mindId, change, origin, {
-          requestId: agentOwnChangeRequestId(mindId),
-          request: id,
-          apply: true,
-        });
+        value = typing.wrote(mindId, () =>
+          content.edit(mindId, change, origin, {
+            requestId: agentOwnChangeRequestId(mindId),
+            request: id,
+            apply: true,
+          }),
+        );
       } catch (error) {
         pendingClaims.delete(id);
         manager.destroy();
@@ -179,5 +184,11 @@ export function createOwnChanges(
 
     /** Does a step again: only the Note's last one taken back, before the agent's next change. */
     redo: (stepId: string): AgentChangeStep => move(stepId, "undone"),
+  };
+
+  return {
+    ...history,
+    access: { editOwnMind: history.write, typedInRemoved: typing.take },
+    applied: typing.applied,
   };
 }
