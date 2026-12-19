@@ -13,8 +13,6 @@ export const messages = {
   "steps.found.none": "nothing found",
   "steps.listened": "Listened to the live transcript · {sources}",
   "steps.listened.screen": "Read the shared screen and the live transcript · {sources}",
-  "steps.live.checking": "Checking {count} Citations…",
-  "steps.live.checking.one": "Checking 1 Citation…",
   "steps.live.readDocument.around": "Reading around {passage} in “{document}”…",
   "steps.live.readDocument.opening": "Reading the opening of “{document}”…",
   "steps.live.readDocument.pages": "Reading pages {pages} of “{document}”…",

@@ -15,7 +15,6 @@ import { messages as scopeMessages } from "./scope";
 import { messages as scriptsMessages } from "./scripts";
 import { messages as searchMessages } from "./search";
 import { messages as selectionMessages } from "./selection";
-import { messages as selfCheckMessages } from "./selfCheck";
 import { messages as settingsMessages } from "./settings";
 import { messages as setupMessages } from "./setup";
 import { messages as setupPageMessages } from "./setupPage";
@@ -77,7 +76,6 @@ export const messages = {
   ...scriptsMessages,
   ...searchMessages,
   ...selectionMessages,
-  ...selfCheckMessages,
   ...settingsMessages,
   ...setupMessages,
   ...setupPageMessages,
