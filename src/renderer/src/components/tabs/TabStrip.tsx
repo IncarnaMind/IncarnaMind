@@ -40,8 +40,8 @@ import { WindowColumnContext } from "./windowColumn";
 /*
  * A group's tab strip (DESIGN.md, Components: Mind tabs, which now hold
  * everything that opens): the tabs, then "+" for a new Mind in this group,
- * then Check, Version, Export and ⋯. This file is their behaviour and structure; their whole look is the
- * `.tab-strip` block in styles.css.
+ * then Check, Version, Export and ⋯. This file is their behaviour and
+ * structure; their whole look is the `.tab-strip` block in styles.css.
  */
 
 /** The tabs of a group, or, merged, of every group in order, with the one shown. */
