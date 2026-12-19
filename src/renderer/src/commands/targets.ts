@@ -85,17 +85,6 @@ export function mindInFront(): string | null {
   return item?.kind === "mind" ? item.mindId : null;
 }
 
-/** The Mind a menu or the keyboard names: the Mind's row, the Mind a tab shows, else the one in front. */
-export function mindShown(ctx: CommandContext): string | null {
-  const target = ctx.selection[0] ?? ctx.focus;
-  if (target?.kind === "mind") return target.id;
-  if (target?.kind === "tab") {
-    const item = findTab(useAppStore.getState().layout, target.id)?.item;
-    return item?.kind === "mind" ? item.mindId : null;
-  }
-  return mindInFront();
-}
-
 /** Tab id when ⌘K's focus came from a tab or the front tab (undefined for explicit sidebar rows). */
 export function paletteFocusOf(
   rawFocus: ObjectRef | null,

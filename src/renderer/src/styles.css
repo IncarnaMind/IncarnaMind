@@ -5981,11 +5981,6 @@
     width: 28px;
     height: 28px;
   }
-  .meeting-button-label {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
   .meeting-more {
     display: none;
   }
@@ -6041,8 +6036,7 @@
       width: 24px;
       padding: 0;
     }
-    .meeting-button-word,
-    .meeting-button-label {
+    .meeting-button-word {
       display: none;
     }
   }
@@ -6097,50 +6091,6 @@
       clip-path: inset(50%);
       white-space: nowrap;
     }
-  }
-  /* A quiet 22px chip: no fill until pointed at (the model, "All Documents"). */
-  .composer-chip {
-    display: inline-flex;
-    flex-shrink: 1;
-    align-items: center;
-    gap: 4px;
-    min-width: 0;
-    max-width: 14rem;
-    height: 22px;
-    padding: 0 4px 0 6px;
-    border-radius: 4px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    white-space: nowrap;
-    color: var(--color-ink-meta);
-    transition:
-      background-color 80ms ease-out,
-      color 80ms ease-out;
-
-    &:hover,
-    &[aria-expanded="true"] {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  /*
-   * Another model answers while the chosen one's plan limit is used up: filled, so it reads as a
-   * state. "All Documents" beside it gives up its room first, down to its icon, so the time shows:
-   * with no flex basis it only takes the room left, and the model chip shrinks only after it.
-   */
-  .composer-model[data-stand-in]:not(:hover, [aria-expanded="true"]) {
-    background: var(--color-hover);
-    color: var(--color-ink-secondary);
-  }
-  .composer-model-anchor {
-    display: flex;
-    flex-shrink: 0;
-    min-width: 2rem;
-  }
-  .composer-model-chevron {
-    width: 10px;
-    height: 10px;
-    flex-shrink: 0;
   }
   /* Quiet while empty, the primary ink with a white arrow once there is text. */
   .composer-ask {
@@ -6203,66 +6153,11 @@
     flex-direction: column;
     padding: 4px;
   }
-  /* The chip's menu: what it chooses for and what new notes use stay while the models scroll. */
-  .composer-model-menu:popover-open {
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-
-    .model-menu-list {
-      flex: 1 1 auto;
-      min-height: 0;
-      overflow-y: auto;
-    }
-  }
-  /* What the menu chooses for: "This note uses". */
-  .model-menu-title {
-    flex: none;
-    padding: 10px 12px 0;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-  }
-  /* "Use this for new notes too", then what new Notes start on. */
-  .model-menu-end {
-    flex: none;
-    padding: 4px;
-    border-top: 1px solid var(--color-rule);
-  }
-  .model-menu-default {
-    padding: 2px 8px 6px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
   .model-menu-intro {
     padding: 6px 8px 2px;
     font-size: var(--text-small);
     line-height: 16px;
     color: var(--color-ink-meta);
-  }
-  .model-menu-search {
-    width: calc(100% - 8px);
-    margin: 4px;
-    padding: 4px 8px;
-    border-radius: 6px;
-    background: var(--color-hover);
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-
-    &::placeholder {
-      color: var(--color-ink-meta);
-    }
-  }
-  .model-menu-heading {
-    padding: 8px 8px 2px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .model-menu-group-hint {
-    padding: 0 8px 2px;
   }
   .model-menu-item {
     display: grid;
@@ -6304,16 +6199,6 @@
     font-size: var(--text-ui);
     line-height: var(--text-ui--line-height);
     color: var(--color-ink);
-  }
-  .model-menu-hint {
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .model-menu-provider {
-    font-size: var(--text-small);
-    line-height: 20px;
-    color: var(--color-ink-meta);
   }
   .model-menu-foot {
     padding: 8px 12px;

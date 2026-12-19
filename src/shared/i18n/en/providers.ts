@@ -77,7 +77,6 @@ export const messages = {
   "providers.kind.short.qwen": "Qwen",
   "providers.kind.siliconflow": "SiliconFlow",
   "providers.kind.xai": "xAI",
-  "providers.list.separator": ", ",
   "providers.local.checking": "Looking for {provider} on this computer…",
   "providers.local.notRunning":
     "Nothing answers at {address}. Start {provider}, or change the address.",

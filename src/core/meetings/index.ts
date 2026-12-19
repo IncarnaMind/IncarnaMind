@@ -265,8 +265,6 @@ export interface MeetingsOptions {
   log: Logger;
 }
 
-export type Meetings = ReturnType<typeof createMeetings>;
-
 /** A Meeting brought back with its Mind, and when the two were deleted. */
 export interface RestoredMeeting {
   meetingId: string;

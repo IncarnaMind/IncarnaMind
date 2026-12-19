@@ -78,7 +78,6 @@ export const messages = {
   "providers.kind.short.qwen": "通义千问",
   "providers.kind.siliconflow": "硅基流动",
   "providers.kind.xai": "xAI",
-  "providers.list.separator": "、",
   "providers.local.checking": "正在查找这台电脑上的 {provider}…",
   "providers.local.notRunning": "{address} 没有响应。请启动 {provider}，或修改地址。",
   "providers.local.running": "{provider} 正在运行。问题和文档不会离开这台电脑。",
