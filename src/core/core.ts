@@ -136,7 +136,6 @@ import { createAgentScopeCache } from "./agents/scopeCache";
 import { createAgentSetup } from "./agents/setup";
 import { createSkillFiles, NO_SKILL_FILES } from "./agents/skillFiles";
 import { withTabFences } from "./agents/tabs";
-import { createTypedInRemoved } from "./agents/typedInRemoved";
 import { textTitleOf, wordItemOf } from "./agents/wordFiles";
 import type { AgentReach } from "./agents/workings";
 import { createAiOutputs } from "./aiOutputs";
@@ -6194,7 +6193,6 @@ export function createCore(adapters: CoreAdapters): Core {
   // socket and gets Citations IncarnaMind minted and checked. Off until the User turns it on.
   const { home } = adapters.paths;
   const agentChanges = createOwnChanges(content, () => crypto.randomUUID());
-  const typedInRemoved = createTypedInRemoved((id) => content.read(id, (blocks) => blocks.doc));
   // Files outside agents hand over (#3412), each version checked as "Check someone else's file".
   const handOver = createHandOver({
     store: handedFiles,
@@ -6907,9 +6905,7 @@ export function createCore(adapters: CoreAdapters): Core {
         fileCheckIdOf(mindId) === null &&
         content.contentVersion(mindId) > CONTENT_SCHEMA_VERSION,
       editMind: (mindId, change) => content.edit(mindId, change),
-      editOwnMind: (mindId, change) =>
-        typedInRemoved.wrote(mindId, () => agentChanges.write(mindId, change)),
-      typedInRemoved: (mindId) => typedInRemoved.take(mindId),
+      ...agentChanges.access,
       checkpoint: (mindId) => {
         checkpoints.save(mindId, "accept");
       },
@@ -8127,7 +8123,7 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     applyMindUpdate: async (mindId, update) => {
       const id = writableMind(leftEmptyNotes.written(mindId)).id;
-      const apply = () => typedInRemoved.applied(id, () => content.apply(id, update));
+      const apply = () => agentChanges.applied(id, () => content.apply(id, update));
       const applied = () =>
         ownAiConversations.noteChanged(
           id,
