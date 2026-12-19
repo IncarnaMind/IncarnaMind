@@ -19,6 +19,7 @@ import type {
   NoteQuestion,
   NoteTurnEvent,
 } from "../../src/core/api";
+import { antigravityReplyError } from "../../src/main/antigravityAcp";
 import { openAppHost } from "./appHost";
 import {
   type LiveProgramId,
@@ -1375,6 +1376,9 @@ async function runStandaloneRepeat(options: {
           const result = outcome.value;
           if (result.stopReason === "cancelled") {
             errors.push("Standalone turn returned stopReason=cancelled");
+          }
+          if (options.programId === "antigravity" && antigravityReplyError(turnReply)) {
+            errors.push("Antigravity plan-limit");
           }
           if (turnReply.trim().length === 0) {
             errors.push("Standalone turn produced empty reply");

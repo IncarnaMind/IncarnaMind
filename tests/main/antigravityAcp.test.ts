@@ -542,6 +542,56 @@ describe("Antigravity ACP Note conversations (real agy 1.5.20 ask frames)", () =
     });
   });
 
+  // agy 1.6.1 sends the quota warning as the entire answer, followed by a successful end_turn.
+  it("reports Antigravity's quota warning as a plan limit but keeps answers quoting it", async () => {
+    const cwd = await makeTempDir("incarnamind-agy-quota-");
+    const warning =
+      "\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 12h23m11s.\n";
+    const ask = async (answer: string) => {
+      const path = await writeFakeCli(
+        cwd,
+        "fake-agy-quota.mjs",
+        `
+        import { createInterface } from "node:readline";
+        const send = (frame) => console.log(JSON.stringify({ jsonrpc: "2.0", ...frame }));
+        createInterface({ input: process.stdin }).on("line", (line) => {
+          const { id, method } = JSON.parse(line);
+          if (method === "initialize") send({ id, result: { protocolVersion: 1 } });
+          if (method === "session/new") send({ id, result: { sessionId: "s" } });
+          if (method === "session/prompt") {
+            send({ method: "session/update", params: { sessionId: "s", update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: ${JSON.stringify(answer)} },
+              messageId: "step-1",
+            } } });
+            send({ id, result: { stopReason: "end_turn" } });
+          }
+        });
+        `,
+      );
+      return runAntigravityConversation({
+        path,
+        cwd,
+        server: DUMMY_SERVER,
+        instructions: "Help.",
+        prompt: "What happened?",
+        session: null,
+        kept: async () => {},
+        own: { ask: async () => "deny" },
+        signal: AbortSignal.timeout(10_000),
+        maxBytes: 1024 * 1024,
+        stallMs: 10_000,
+      });
+    };
+    expect(await ask(warning)).toMatchObject({
+      kind: "failed",
+      reason: "plan-limit",
+      limit: { kind: "plan" },
+    });
+    const quoted = `The log contains this warning:${warning}Try again later.`;
+    expect(await ask(quoted)).toMatchObject({ kind: "finished", reply: quoted });
+  });
+
   it("stops via session/cancel, classifies signed-out (-32000), warns on auto/accept-edits, and refuses non-absolute paths", async () => {
     const dir = await makeTempDir("incarnamind-agy-cancel-");
     const cwd = join(dir, "conv");

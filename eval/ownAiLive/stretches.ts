@@ -946,7 +946,7 @@ export function renderProfileMarkdown(meta: {
     `- Started: ${meta.startedAt}`,
     `- Finished: ${meta.finishedAt}`,
     "",
-    "## Summary (medians across executed repeats)",
+    "## Summary (medians across successful repeats)",
     "",
     "| Mode | Lang | Shape | On screen (s) | Total (s) | 1st words (s) | 1st drawn (s) | Start (s) | Model turns (s) | Tools (ours ms) | Asks (s) | Write (s) | Text stream | End (s) | Note / Check | Errors |",
     "|---|---|---|---:|---:|---:|---:|---:|---|---:|---:|---:|---|---:|---|---|",
@@ -970,8 +970,8 @@ export function renderProfileMarkdown(meta: {
         );
         const first = group[0];
         if (!first) continue;
-        const executed = group.filter((p) => !p.skipped);
-        const skippedCount = group.length - executed.length;
+        const executed = group.filter((p) => !p.skipped && p.errors.length === 0);
+        const excludedCount = group.length - executed.length;
         const totMed = median(executed.map((p) => p.totalMs));
         const screenMed = median(
           executed.map((p) => p.resultOnScreenMs).filter((v): v is number => v !== null),
@@ -1013,10 +1013,10 @@ export function renderProfileMarkdown(meta: {
                   .join("; ")
               : "—";
         const errCount = group.reduce((acc, p) => acc + p.errors.length, 0);
-        const sampleNote = skippedCount > 0 ? ` (n=${executed.length}/${group.length})` : "";
+        const sampleNote = excludedCount > 0 ? ` (n=${executed.length}/${group.length})` : "";
         const errText =
           errCount === 0
-            ? skippedCount > 0
+            ? excludedCount > 0
               ? `skip${sampleNote}`
               : "none"
             : `${errCount} err${sampleNote}`;

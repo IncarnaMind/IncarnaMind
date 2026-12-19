@@ -251,6 +251,7 @@ export interface AcpProgram<TRun extends AcpConversationRun = AcpConversationRun
   conversationOnlyTools?: ReadonlySet<string>;
   /** Program-specific error classification (`defaultAcpFailure` by default). */
   classifyError?(error: unknown): OwnAiFailure;
+  replyError?(reply: string): { message: string } | undefined;
   /** Optional classifier for a non-JSON stdout line; when absent or returning null, stays unreadable. */
   classifyUnreadable?(line: string): OwnAiFailure | null;
   /** Program-specific missing-session check (`missingAcpSession` by default). */
@@ -689,14 +690,16 @@ export async function runAcpConversation<TRun extends AcpConversationRun>(
             !run.signal.aborted &&
             !run.stopSignal?.aborted;
           const next = canContinueFlag ? queued.shift() : undefined;
-          if (message.error !== undefined || stopReason === "cancelled") {
-            const failedReason = message.error !== undefined ? failureOf(message.error) : "other";
+          const error =
+            message.error === undefined && stopReason === "end_turn"
+              ? program.replyError?.(reply)
+              : message.error;
+          if (error !== undefined || stopReason === "cancelled") {
+            const failedReason = error !== undefined ? failureOf(error) : "other";
             const failedLimit =
-              message.error !== undefined && failedReason === "plan-limit"
-                ? extractOwnAiLimit([message.error])
-                : undefined;
+              failedReason === "plan-limit" ? extractOwnAiLimit([error]) : undefined;
             const end: OwnAiEnd =
-              message.error !== undefined
+              error !== undefined
                 ? {
                     kind: "failed",
                     reason: failedReason,
