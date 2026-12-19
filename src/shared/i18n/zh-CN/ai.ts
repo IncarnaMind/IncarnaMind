@@ -26,7 +26,7 @@ export const messages = {
   "ai.can.search": "搜索",
   "ai.can.transcribe": "转写",
   "ai.jobs.answers": "回答和写作",
-  "ai.jobs.answers.line": "助手、提问、对比、编辑和核对",
+  "ai.jobs.answers.line": "助手、提问、编辑和核对",
   "ai.jobs.answers.tip": "新笔记使用这个模型，没有自选模型的笔记和对话也使用它。",
   "ai.jobs.checkWrites": "自动核对助手和你自己的 AI 写入的内容",
   "ai.jobs.checkWrites.line": "写入或交来后立即核对。关闭时，等你点“核对”后再核对。",

@@ -299,28 +299,28 @@ describe("the Task journal", () => {
     expect(await later.listApprovalRequests()).toEqual([]);
   });
 
-  test("a Task of a kind this version no longer runs is stopped at the next start, and isn't listed", async () => {
-    const dataDir = await createTempDataFolder();
-    // An earlier version's Research, left running at a quit.
-    const earlier: TaskKind = {
-      kind: "research",
-      run: () => never.then(() => ({ status: "done" })),
-    };
-    const core = startCore(dataDir, { taskKinds: [earlier] });
-    const task = core.startTask("research", null, { topic: "Tea" });
-    core.close();
+  test.each(["research", "comparison"])(
+    "a %s Task, which this version no longer runs, is stopped at the next start, and isn't listed",
+    async (kind) => {
+      const dataDir = await createTempDataFolder();
+      // An earlier version's Task, left running at a quit.
+      const earlier: TaskKind = { kind, run: () => never.then(() => ({ status: "done" })) };
+      const core = startCore(dataDir, { taskKinds: [earlier] });
+      const task = core.startTask(kind, null, { topic: "Tea" });
+      core.close();
 
-    const reopened = startCore(dataDir);
-    expect(await reopened.listTasks()).toEqual([]);
-    const [stored] = queryDatabase<{ status: string; finished_at: string | null }>(
-      dataDir,
-      "SELECT status, finished_at FROM runs WHERE id = ?",
-      [task.id],
-    );
-    expect(stored?.status).toBe("stopped");
-    expect(stored?.finished_at).not.toBeNull();
-    reopened.close();
-  });
+      const reopened = startCore(dataDir);
+      expect(await reopened.listTasks()).toEqual([]);
+      const [stored] = queryDatabase<{ status: string; finished_at: string | null }>(
+        dataDir,
+        "SELECT status, finished_at FROM runs WHERE id = ?",
+        [task.id],
+      );
+      expect(stored?.status).toBe("stopped");
+      expect(stored?.finished_at).not.toBeNull();
+      reopened.close();
+    },
+  );
 
   test("a Task's view says what its kind lets the User do, and its latest steps in its words; every step on asking", async () => {
     const dataDir = await createTempDataFolder();

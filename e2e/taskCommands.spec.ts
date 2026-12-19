@@ -22,10 +22,9 @@ import {
  * Tasks from the keyboard (#1255): Pause, Resume and Stop in ⌘K while a Task
  * runs or is paused, Stop on ⌘. (Ctrl+. elsewhere) in Stop's tooltip, Stop on
  * a Task's row in the Tasks chip's popover, "Show Tasks" always offered (saying
- * "No Tasks yet. Start a comparison and it shows here." when there is nothing
- * to show, and opening in a first open), and the General page's switch for
- * Task notifications. Set INCARNAMIND_SCREENSHOTS
- * to a folder to also save screenshots.
+ * "No Tasks yet." when there is nothing to show, and opening in a first open),
+ * and the General page's switch for Task notifications. Set
+ * INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
  */
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 async function screenshot(window: Page, name: string): Promise<void> {

@@ -6,7 +6,6 @@ import {
   ySyncPluginKey,
 } from "@tiptap/y-tiptap";
 import { type Undoable, useUndo } from "../undo";
-import { redoNoteHistory, undoNoteHistory } from "./comparisonStructureUndo";
 import { compositionEnded, compositionEnds, compositionStarted } from "./compositionSteps";
 import { type UndoStack, undoStackOf } from "./editorUndo";
 import { keptHistory } from "./keptHistories";
@@ -32,19 +31,21 @@ function noteAppChange(editor: Editor, step: "undo" | "redo"): Undoable | undefi
 }
 
 /**
- * Undo in a Note's text, by its keys or the Edit menu (#3115, #4166): the Note's own last step
- * (a Comparison's column change among them in the order made), or a core-applied change belonging
- * to this Note. Never falls through to Library or other-Note changes.
+ * Undo in a Note's text, by its keys or the Edit menu (#3115, #4166): the Note's own last step,
+ * or a core-applied change belonging to this Note. Never falls through to Library or other-Note
+ * changes.
  */
 export function undoInNote(editor: Editor): Promise<void> | undefined {
-  if (undoNoteHistory(editor) || editor.commands.undo()) return undefined;
+  compositionEnds.get(editor)?.();
+  if (editor.commands.undo()) return undefined;
   const change = noteAppChange(editor, "undo");
   return change ? useUndo.getState().undo(change) : undefined;
 }
 
 /** Redo in a Note's text, the same way round: the Note's own first, then this Note's core changes. */
 export function redoInNote(editor: Editor): Promise<void> | undefined {
-  if (redoNoteHistory(editor) || editor.commands.redo()) return undefined;
+  compositionEnds.get(editor)?.();
+  if (editor.commands.redo()) return undefined;
   const change = noteAppChange(editor, "redo");
   return change ? useUndo.getState().redo(change) : undefined;
 }

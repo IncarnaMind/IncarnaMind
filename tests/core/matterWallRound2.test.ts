@@ -134,19 +134,6 @@ describe("probe #2167 round 2", { timeout: 60_000 }, () => {
     expect(s.searches.at(-1)).not.toContain(s.docC.name);
   });
 
-  test("O2 Compare from outside on [A, X] leaves A out", async () => {
-    const s = await setUp();
-    const result = await s.core
-      .compareDocuments({
-        mindId: s.noteN.id,
-        documentIds: [s.docA.id, s.docX.id],
-        questions: ["What is the termination notice?"],
-      })
-      .catch((error: unknown) => ({ error: String(error) }));
-    console.log("O2 compare:", JSON.stringify(result).slice(0, 400));
-    expect(JSON.stringify(result)).not.toContain(s.docA.id);
-  });
-
   test("O3 assistant in N cannot add text into walled Note A", async () => {
     const s = await setUp();
     s.setScript((call) =>

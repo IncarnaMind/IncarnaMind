@@ -309,34 +309,6 @@ export const FLOWS: readonly Flow[] = [
     },
   },
   {
-    id: "comparison",
-    label: "A comparison table: 2 Documents × 2 Questions",
-    async run({ core, language, documents }) {
-      const { mindId } = await mindWith(core, language, [NOTES[language]]);
-      return timed(core, mindId, async () => {
-        const filled = new Promise<void>((resolve) => {
-          const stop = core.on("comparison.filling", (event) => {
-            if (event.mindId !== mindId || event.filling) return;
-            stop();
-            resolve();
-          });
-        });
-        const started = await core.compareDocuments({
-          mindId,
-          documentIds: documentsNamed(documents, "Vantrell", "Norvath"),
-          questions: inLanguage(language, {
-            en: ["What does it report about emissions?", "Who wrote it?"],
-            "zh-CN": ["它对排放说了什么？", "它是谁写的？"],
-          }),
-        });
-        if (!("started" in started) || !started.started) {
-          throw new Error(`Not started: ${JSON.stringify(started)}`);
-        }
-        await filled;
-      });
-    },
-  },
-  {
     id: "calculation",
     label: "Ask a Question whose answer is a Calculated figure",
     run: asked(

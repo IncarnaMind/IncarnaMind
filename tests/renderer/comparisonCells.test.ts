@@ -6,7 +6,6 @@ import {
   type Citation,
   type ClaimCheckResult,
   type ComparisonProblem,
-  type ComparisonStopRequest,
   type CoreEvents,
   type Document,
   MIND_CONTENT_FIELD,
@@ -30,16 +29,11 @@ import {
   toggleComparisonCellsReviewed,
 } from "../../src/renderer/src/comparisonCells";
 import {
-  refillableComparisonCells,
-  refillComparison,
-} from "../../src/renderer/src/comparisonRefill";
-import {
   comparisonCellAt,
   comparisonCellRange,
   comparisonCellSelection,
 } from "../../src/renderer/src/comparisonSelection";
 import { expandComparisonTable } from "../../src/renderer/src/comparisons";
-import { comparisonTableAt } from "../../src/renderer/src/editor/comparisonCommands";
 import { citationsIn, copiedText } from "../../src/renderer/src/editor/copyNotes";
 import { useAppStore } from "../../src/renderer/src/store";
 import { comparisonCellOf } from "../../src/shared/comparisons";
@@ -94,42 +88,15 @@ function signedInWith(documents: { id: string; contentHash: string }[]): void {
 const reviewed = (editor: Editor, doc: Y.Doc, target: CellTarget): boolean =>
   markIn(editor, doc, target)?.state === "checked";
 
-/** Each fill the window asked the core for, as the column commands ask it. */
-const fills = vi.hoisted(() => ({
-  calls: [] as {
-    mindId: string;
-    tableId: string;
-    questionIds?: readonly string[];
-    documentIds?: readonly string[];
-    cells?: readonly { documentId: string; questionId: string }[];
-    mode?: "fill" | "refill" | "refill-all" | "refill-problems";
-    pass?: string;
-  }[],
-}));
-
 const checks = vi.hoisted(() => ({
   calls: [] as CheckClaimInput[],
   handler: null as ((input: CheckClaimInput) => Promise<ClaimCheckResult>) | null,
 }));
 
-const stops = vi.hoisted(() => ({ calls: [] as ComparisonStopRequest[] }));
-
-/** The core the window's structure commands ask, when a test bound it to one. */
+/** The core the window listens to, when a test bound it to one. */
 const bridge = vi.hoisted(() => ({
   subscriptions: [] as (() => void)[],
   core: null as null | {
-    editComparisonColumn(input: unknown): Promise<unknown>;
-    insertComparisonColumn(input: unknown): Promise<unknown>;
-    duplicateComparisonColumn(input: unknown): Promise<unknown>;
-    removeComparisonColumn(input: unknown): Promise<unknown>;
-    resizeComparisonColumn(input: unknown): Promise<unknown>;
-    setComparisonColumnHidden(input: unknown): Promise<unknown>;
-    moveComparisonColumn(input: unknown): Promise<unknown>;
-    undoComparisonStructure(input: unknown): Promise<unknown>;
-    redoComparisonStructure(input: unknown): Promise<unknown>;
-    watchComparisonMind(input: unknown): Promise<unknown>;
-    unwatchComparisonMind(input: unknown): Promise<unknown>;
-    acknowledgeComparisonStructure(input: unknown): Promise<unknown>;
     on<E extends keyof CoreEvents>(
       event: E,
       listener: (payload: CoreEvents[E]) => void,
@@ -146,39 +113,11 @@ vi.mock("../../src/renderer/src/core", () => ({
       }
       return bridge.core.on(event, listener);
     },
-    fillComparisonTable: async (input: {
-      mindId: string;
-      tableId: string;
-      questionIds?: readonly string[];
-      documentIds?: readonly string[];
-      cells?: readonly { documentId: string; questionId: string }[];
-      mode?: "fill" | "refill" | "refill-all" | "refill-problems";
-      pass?: string;
-    }) => {
-      fills.calls.push(input);
-      return { started: true, tableId: input.tableId };
-    },
-    stopComparisonTable: async (input: ComparisonStopRequest) => {
-      stops.calls.push(input);
-    },
     checkClaim: async (input: CheckClaimInput) => {
       checks.calls.push(input);
       if (!checks.handler) throw new Error("No claim-check result scripted.");
       return checks.handler(input);
     },
-    editComparisonColumn: (input: unknown) => bridge.core?.editComparisonColumn(input),
-    insertComparisonColumn: (input: unknown) => bridge.core?.insertComparisonColumn(input),
-    duplicateComparisonColumn: (input: unknown) => bridge.core?.duplicateComparisonColumn(input),
-    removeComparisonColumn: (input: unknown) => bridge.core?.removeComparisonColumn(input),
-    resizeComparisonColumn: (input: unknown) => bridge.core?.resizeComparisonColumn(input),
-    setComparisonColumnHidden: (input: unknown) => bridge.core?.setComparisonColumnHidden(input),
-    moveComparisonColumn: (input: unknown) => bridge.core?.moveComparisonColumn(input),
-    undoComparisonStructure: (input: unknown) => bridge.core?.undoComparisonStructure(input),
-    redoComparisonStructure: (input: unknown) => bridge.core?.redoComparisonStructure(input),
-    watchComparisonMind: (input: unknown) => bridge.core?.watchComparisonMind(input),
-    unwatchComparisonMind: (input: unknown) => bridge.core?.unwatchComparisonMind(input),
-    acknowledgeComparisonStructure: (input: unknown) =>
-      bridge.core?.acknowledgeComparisonStructure(input),
   },
   files: {},
 }));
@@ -320,171 +259,6 @@ const claimResult = (evidence: Citation | null): ClaimCheckResult => ({
   citedCaseFound: false,
   versions: [],
   excluded: [],
-});
-
-describe("A targeted refill in the editor", () => {
-  const handleFor = (editor: Editor) => ({ editor, mindId: "mind-1", tableId: "table-1" });
-  const targets = [
-    { documentId: "doc-a", questionId: "q1" },
-    { documentId: "doc-b", questionId: "q1" },
-  ] as const;
-
-  function protectAll(editor: Editor): void {
-    const pos = comparisonTableAt(editor, "table-1");
-    if (pos === null) throw new Error("The table is gone.");
-    const table = editor.state.doc.nodeAt(pos);
-    if (!table) throw new Error("The table is gone.");
-    const tr = editor.state.tr;
-    table.forEach((row, rowOffset) => {
-      row.forEach((_cell, cellOffset) => {
-        const at = pos + 1 + rowOffset + 1 + cellOffset;
-        tr.setNodeAttribute(at, "edited", true);
-      });
-    });
-    editor.view.dispatch(tr);
-  }
-
-  test("prepare is one Undo step and the fill request has the same cells, mode and pass", async () => {
-    const { editor, before } = await boundTable();
-    fills.calls.length = 0;
-    const started = refillComparison(handleFor(editor), "refill", [targets[0]]);
-    expect(started).toMatchObject({ started: true });
-    const call = fills.calls.at(-1);
-    expect(call?.mode).toBe("refill");
-    expect(call?.cells).toEqual([targets[0]]);
-    expect(call?.pass).toEqual(expect.any(String));
-    const pos = comparisonTableAt(editor, "table-1");
-    const table = pos === null ? null : editor.state.doc.nodeAt(pos);
-    expect(table?.child(0).child(0).attrs.fillId).toBe(call?.pass);
-
-    stops.calls.length = 0;
-    editor.commands.undo();
-    expect(editor.getJSON()).toEqual(before);
-    expect(stops.calls).toEqual([{ mindId: "mind-1", tableId: "table-1", pass: call?.pass }]);
-  });
-
-  test("Undo after the Core writes the replacement restores the whole old cell", async () => {
-    const { editor, client } = await boundTable();
-    const original = comparisonCellLocation(cellHandle(editor));
-    if (!original) throw new Error("The cell is missing.");
-    editor.view.dispatch(editor.state.tr.setNodeAttribute(original.pos, "edited", true));
-    const before = editor.getJSON();
-    fills.calls.length = 0;
-    expect(refillComparison(handleFor(editor), "refill", [targets[0]])).toMatchObject({
-      started: true,
-    });
-    const table = client.doc
-      .getXmlFragment(MIND_CONTENT_FIELD)
-      .toArray()
-      .find(
-        (element): element is Y.XmlElement =>
-          element instanceof Y.XmlElement && element.getAttribute("id") === "table-1",
-      );
-    const row = table
-      ?.toArray()
-      .find(
-        (element): element is Y.XmlElement =>
-          element instanceof Y.XmlElement && element.getAttribute("documentId") === "doc-a",
-      );
-    const cell = row
-      ?.toArray()
-      .find(
-        (element): element is Y.XmlElement =>
-          element instanceof Y.XmlElement && element.getAttribute("questionId") === "q1",
-      );
-    const paragraph = cell?.get(0);
-    if (!cell || !(paragraph instanceof Y.XmlElement)) {
-      throw new Error("The refilled paragraph is gone.");
-    }
-    client.doc.transact(() => {
-      cell.removeAttribute("edited");
-      paragraph.delete(0, paragraph.length);
-      paragraph.insert(0, [new Y.XmlText("Replacement from the model")]);
-    });
-    await vi.waitFor(() => {
-      const after = comparisonCellLocation(cellHandle(editor));
-      expect(after && comparisonCellText(after.cell)).toBe("Replacement from the model");
-    });
-
-    editor.commands.undo();
-    await vi.waitFor(() => {
-      expect(editor.getJSON()).toEqual(before);
-    });
-  });
-
-  test("Undo restores several refilled cells when their new content has different sizes", async () => {
-    const { editor, before, client } = await boundTable();
-    fills.calls.length = 0;
-    expect(refillComparison(handleFor(editor), "refill", targets)).toMatchObject({
-      started: true,
-    });
-    const table = client.doc
-      .getXmlFragment(MIND_CONTENT_FIELD)
-      .toArray()
-      .find(
-        (element): element is Y.XmlElement =>
-          element instanceof Y.XmlElement && element.getAttribute("id") === "table-1",
-      );
-    const replace = (documentId: string, text: string) => {
-      const row = table
-        ?.toArray()
-        .find(
-          (element): element is Y.XmlElement =>
-            element instanceof Y.XmlElement && element.getAttribute("documentId") === documentId,
-        );
-      const cell = row
-        ?.toArray()
-        .find(
-          (element): element is Y.XmlElement =>
-            element instanceof Y.XmlElement && element.getAttribute("questionId") === "q1",
-        );
-      const paragraph = cell?.get(0);
-      if (!(paragraph instanceof Y.XmlElement)) throw new Error("The refilled paragraph is gone.");
-      client.doc.transact(() => {
-        paragraph.delete(0, paragraph.length);
-        paragraph.insert(0, [new Y.XmlText(text)]);
-      });
-    };
-    replace("doc-a", "A much longer replacement from the model, with several words");
-    replace("doc-b", "x");
-    await vi.waitFor(() => {
-      const first = comparisonCellLocation(cellHandle(editor));
-      const second = comparisonCellLocation(cellHandle(editor, "doc-b"));
-      expect(first && comparisonCellText(first.cell)).toContain("A much longer replacement");
-      expect(second && comparisonCellText(second.cell)).toBe("x");
-    });
-
-    editor.commands.undo();
-    await vi.waitFor(() => {
-      expect(editor.getJSON()).toEqual(before);
-    });
-  });
-
-  test("a protected bulk with an unfillable neighbour has no model call; Fill all overrides only protection", async () => {
-    const { editor, before } = await boundTable();
-    protectAll(editor);
-    const removed = comparisonCellLocation(cellHandle(editor, "doc-b"));
-    if (!removed) throw new Error("The second cell is gone.");
-    const tr = editor.state.tr;
-    tr.setNodeAttribute(removed.pos, "status", "failed");
-    tr.setNodeAttribute(removed.pos, "problem", "source-removed");
-    editor.view.dispatch(tr);
-    const protectedJson = editor.getJSON();
-    fills.calls.length = 0;
-    expect(refillComparison(handleFor(editor), "refill", targets)).toEqual({
-      started: false,
-      reason: "nothing-to-fill",
-    });
-    expect(fills.calls).toHaveLength(0);
-    expect(editor.getJSON()).toEqual(protectedJson);
-
-    expect(refillComparison(handleFor(editor), "refill-all", targets)).toMatchObject({
-      started: true,
-    });
-    expect(fills.calls.at(-1)?.mode).toBe("refill-all");
-    expect(fills.calls.at(-1)?.cells).toEqual([targets[0]]);
-    expect(before).not.toEqual(protectedJson);
-  });
 });
 
 describe("Comparison cells", () => {
@@ -639,25 +413,23 @@ describe("Comparison cells", () => {
     expect(comparisonCellsAllReviewed(handle, [target])).toBe(true);
   });
 
-  // protects=a newer version of the cited Document shows the cell's mark as changed, so "Checked by me" shows unticked and a bulk refill reaches the cell again (#1933); fails_when=the mark still counts as checked against a Document that changed; no_claim=how the version is read from the Library.
+  // protects=a newer version of the cited Document shows the cell's mark as changed, so "Checked by me" shows unticked (#1933); fails_when=the mark still counts as checked against a Document that changed; no_claim=how the version is read from the Library.
   test("a newer version of the cited Document shows the cell's mark as changed", async () => {
     cellStateForTest();
     signedInWith([{ id: "doc-a", contentHash: "doc-a-hash" }]);
     const { editor } = await boundTable();
     const handle = cellHandle(editor);
     const marked = { documentId: "doc-a", questionId: "q1" };
-    const other = { documentId: "doc-b", questionId: "q1" };
     expect(toggleComparisonCellsReviewed(handle, [marked])).toBe(true);
-    expect(refillableComparisonCells(handle, "refill", [marked, other])).toEqual([other]);
+    expect(comparisonCellsAllReviewed(handle, [marked])).toBe(true);
 
     useAppStore.setState({
       documents: [{ id: "doc-a", contentHash: "doc-a-v2" }] as unknown as Document[],
     });
     expect(comparisonCellsAllReviewed(handle, [marked])).toBe(false);
-    expect(refillableComparisonCells(handle, "refill", [marked, other])).toEqual([marked, other]);
   });
 
-  // protects=the core and the editor read a cell's mark from the same words and Citations, so a mark made in the editor protects the cell in the core's bulk refill; fails_when=the two read different hashes for one cell; no_claim=the refill itself.
+  // protects=the core and the editor read a cell's mark from the same words and Citations, so a mark made in the editor is the one an export reads; fails_when=the two read different hashes for one cell; no_claim=none beyond protects.
   test("the core and the editor read a cell's mark the same way", async () => {
     const { editor, client } = await boundTable();
     const location = comparisonCellLocation(cellHandle(editor));

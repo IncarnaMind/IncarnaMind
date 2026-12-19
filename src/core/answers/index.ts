@@ -601,7 +601,7 @@ export type OutsideAnswer =
       service: ExternalService | null;
     };
 
-/** A comparison table's cell as written (see `answerCell`). */
+/** A Meeting's notes as filled in (see `answerMeetingFill`). */
 export interface CellAnswer {
   status: "done" | "stopped" | "failed";
   markdown: string;
@@ -5573,66 +5573,7 @@ export function createAnswers(options: AnswersOptions) {
     },
 
     /**
-     * Writes one cell of a comparison table (#98) from `documentIds` alone
-     * (its row's Document: a one-Document Search scope), as a check Run,
-     * offered the Documents' search and `cite` only, and kept nowhere: it
-     * comes back once written, its Citations checked, as the Blocks a Mind
-     * holds. The model is ready and allowed already. `signal` stops it.
-     * `onText` hears the words as they stream, before the Citations are checked.
-     */
-    answerCell(input: {
-      context: QuestionContext;
-      documentIds: string[];
-      model: ChatModelChoice;
-      signal: AbortSignal;
-      onText?(streamed: Pick<CellAnswer, "markdown" | "blocks">): void;
-      /** How much it thinks first, when not as a comparison cell does. */
-      thinking?: "summary";
-    }): Promise<CellAnswer> {
-      const answerId = randomUUID();
-      return new Promise<CellAnswer>((resolve) => {
-        start({
-          home: {
-            place: { mindId: null },
-            write(answer, outcome) {
-              if (outcome) {
-                resolve({
-                  status: outcome.status,
-                  markdown: answer.markdown,
-                  blocks: answer.blocks(),
-                  citations: answer.citations(),
-                  changedScale: outcome.status === "done" ? answer.changedScale() : null,
-                  error: outcome.status === "failed" ? outcome.error : null,
-                });
-              } else if (answer.markdown !== "") {
-                input.onText?.({ markdown: answer.markdown, blocks: answer.blocks() });
-              }
-              return true;
-            },
-          },
-          answerId,
-          questionId: answerId,
-          model: input.model,
-          context: input.context,
-          contextReasons: [],
-          documentIds: input.documentIds,
-          emptyScope: options.documents.searchableCount(input.documentIds) === 0,
-          forcedSkill: null,
-          consentNeeded: false,
-          outside: true,
-          toolSet: "check",
-          checkScales: true,
-          task: true,
-          ...(input.thinking && { thinking: input.thinking }),
-        });
-        const stop = () => active.get(answerId)?.finish({ status: "stopped" });
-        if (input.signal.aborted) stop();
-        else input.signal.addEventListener("abort", stop, { once: true });
-      });
-    },
-
-    /**
-     * Fills a Meeting's notes in (#142) as a check Run kept nowhere, as a cell is: from the
+     * Fills a Meeting's notes in (#142) as a check Run kept nowhere: from the
      * Transcript's `passages`, shown with the Question, its Search scope `documentIds`. Its
      * Citations are checked as any Answer's. The model is ready and allowed already.
      */

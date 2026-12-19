@@ -469,7 +469,6 @@ describe("The assistant's commands are the window's one list (#1421)", () => {
       "figure.signOff",
       "figure.signOffRemove",
       "figures.signOffChosen",
-      "comparison.column.reviewed",
       "comparison.cell.reviewed",
     ])
       expect(offered.get(id as OfferedCommand["id"])?.yours, id).toBe("signOff");

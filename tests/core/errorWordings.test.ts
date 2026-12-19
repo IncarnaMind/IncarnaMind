@@ -34,7 +34,6 @@ const SENTENCES_LEFT: Record<string, number> = {
   "checkpoints/reason.ts": 1,
   "citationStyles/request.ts": 6,
   "citedPages.ts": 1,
-  "comparisons/index.ts": 6,
   "connectors/config.ts": 12,
   "connectors/index.ts": 4,
   "consent.ts": 6,
@@ -181,29 +180,6 @@ describe("the errors a User meets in each area", () => {
     const core = startCore(await createTempDataFolder());
     await expect(core.startMeeting({ meetingId: "no-such-meeting" })).rejects.toMatchObject({
       wording: { key: "error.meeting.notFound" },
-    });
-  });
-
-  test("Comparison tables say no Question, no Documents, and the limits", async () => {
-    const core = startCore(await createTempDataFolder());
-    const mind = await core.createMind({ title: "Harbours" });
-    const compare = (questions: string[], documentIds: string[] = []) =>
-      core.compareDocuments({ mindId: mind.id, questions, documentIds });
-
-    await expect(compare([])).rejects.toMatchObject({
-      message: "Add a Question to compare by.",
-      wording: { key: "error.comparison.noQuestion" },
-    });
-    await expect(compare(["Who?"])).rejects.toMatchObject({
-      wording: { key: "error.comparison.noDocuments" },
-    });
-    await expect(
-      compare(Array.from({ length: 13 }, (_, n) => `Question ${n}`)),
-    ).rejects.toMatchObject({
-      wording: { key: "error.comparison.tooManyQuestions", values: { max: 12 } },
-    });
-    await expect(compare(["x".repeat(501)])).rejects.toMatchObject({
-      wording: { key: "error.comparison.questionTooLong", values: { max: 500 } },
     });
   });
 

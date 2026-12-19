@@ -612,7 +612,7 @@ export const KINDS: readonly { kind: string; flows: readonly string[] }[] = [
   { kind: "Assistant runs", flows: ["assistant-write", "assistant-edit", "assistant-longer"] },
   { kind: "Edits", flows: ["edit-with-ai"] },
   { kind: "Checks", flows: ["find-support", "check-mind"] },
-  { kind: "Other flows", flows: ["suggestion", "comparison"] },
+  { kind: "Other flows", flows: ["suggestion"] },
 ];
 
 /** The kind of request this call is: a written check counts as a check, whatever flow made it. */

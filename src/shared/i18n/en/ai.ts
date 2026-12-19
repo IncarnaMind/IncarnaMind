@@ -24,7 +24,7 @@ export const messages = {
   "ai.can.search": "search",
   "ai.can.transcribe": "transcribe",
   "ai.jobs.answers": "Answers and writing",
-  "ai.jobs.answers.line": "The assistant, Ask, Compare, edits and checks",
+  "ai.jobs.answers.line": "The assistant, Ask, edits and checks",
   "ai.jobs.answers.tip":
     "New notes use this, as do notes and conversations with no model of their own.",
   "ai.jobs.checkWrites": "Check what the assistant and your own AI write",

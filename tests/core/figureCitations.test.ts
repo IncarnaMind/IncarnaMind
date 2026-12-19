@@ -8,10 +8,8 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { describe, expect, test } from "vitest";
 import { CALCULATED_FIGURE_NODE, type CitationAttributes } from "../../src/core";
 import { figureShownText } from "../../src/shared/calculatedFigures";
-import { comparisonCellOf } from "../../src/shared/comparisons";
 import { askAssistant } from "../helpers/assistant";
 import { shownPassages } from "../helpers/citations";
-import { compare } from "../helpers/comparisons";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
@@ -281,35 +279,6 @@ describe("A figure whose input quotes its Passage directly is cited", { timeout:
     expect(citationsIn(written)).toMatchObject([{ quote: "Net debt: 310,000.", check: "found" }]);
   });
 
-  // protects=a comparison table's cell whose only amount is a figure with a direct quote is answered and cited, not "not found"; fails_when=the cell says not found; no_claim=none beyond protects.
-  test("in a comparison table's cell, which is answered, not 'not found'", async () => {
-    const { core, documents, mind, client } = await setUp(
-      calculatingModel(() => ({ text: "[=1]" }), undefined, "£310 million"),
-    );
-    await compare(core, client, {
-      mindId: mind.id,
-      documentIds: documents.map((each) => each.id),
-      questions: ["Net debt at Q3 2026, in GBP millions"],
-    });
-    const cells: { status: string; problem: string | null; citations: CitationAttributes[] }[] = [];
-    readMind(client).forEach((block) => {
-      if (block.type.name !== "comparisonTable") return;
-      block.descendants((cell) => {
-        if (cell.type.name !== "comparisonCell") return true;
-        const { status, problem } = comparisonCellOf(cell.attrs);
-        cells.push({ status, problem, citations: citationsIn(cell) });
-        return false;
-      });
-    });
-    expect(cells).toMatchObject([
-      {
-        status: "done",
-        problem: null,
-        citations: [{ quote: "Net debt: 310,000.", check: "found" }],
-      },
-    ]);
-  });
-
   // protects=a Citation the model numbers itself never takes a figure's quote, whether its cite comes in the same step as the Mind write or the next (review of #1831); fails_when="LTM adjusted EBITDA was 95,000 [^1]" cites "Net debt: 310,000."; no_claim=none beyond protects.
   test.each(["same step", "next step"])(
     "a Citation the model writes later keeps its own quote (%s)",
@@ -399,60 +368,6 @@ describe("A figure whose input quotes its Passage directly is cited", { timeout:
     expect(cited).toMatchObject([
       { kind: "lines", from: 63, to: 63 },
       { kind: "lines", from: 124, to: 124 },
-    ]);
-  });
-
-  // protects=#1831's Chinese cell: "净负债 [=1]" from a 万元 Document shows "净负债 3.1亿元" with a found Citation, not "not found"; fails_when=the cell says not found or shows the figure unmarked; no_claim=none beyond protects.
-  test("in a Chinese comparison cell from a Document in 万元", async () => {
-    const model = scriptedModel((call) => {
-      if (!called(call, "search_documents")) {
-        return { calls: [{ tool: "search_documents", input: { query: "净负债" } }] };
-      }
-      if (!called(call, "calculate")) {
-        const passage = passageOf(call);
-        const figure = {
-          marker: 1,
-          label: "净负债（亿元）",
-          formula: "nd",
-          shown: "3.1亿元",
-          inputs: [
-            {
-              name: "nd",
-              label: "净负债（万元）",
-              passage: passage?.id,
-              location: passage?.location,
-              quote: "净负债：31,000",
-              value: 31_000,
-            },
-          ],
-        };
-        return { calls: [{ tool: "calculate", input: { figures: [figure] } }] };
-      }
-      return { text: "净负债 [=1]" };
-    });
-    const { core, documents, mind, client } = await setUp(model, [
-      { name: "雪松控股.txt", contents: "雪松控股2026年三季度\n单位：万元\n净负债：31,000\n" },
-    ]);
-    await compare(core, client, {
-      mindId: mind.id,
-      documentIds: documents.map((each) => each.id),
-      questions: ["2026年三季度的净负债是多少亿元？"],
-    });
-    const cells: { text: string; problem: string | null; citations: CitationAttributes[] }[] = [];
-    readMind(client).forEach((block) => {
-      block.descendants((cell) => {
-        if (cell.type.name !== "comparisonCell") return true;
-        const { problem } = comparisonCellOf(cell.attrs);
-        cells.push({ text: shownText(cell), problem, citations: citationsIn(cell) });
-        return false;
-      });
-    });
-    expect(cells).toMatchObject([
-      {
-        text: "净负债 3.1亿元",
-        problem: null,
-        citations: [{ quote: "净负债：31,000", check: "found" }],
-      },
     ]);
   });
 });

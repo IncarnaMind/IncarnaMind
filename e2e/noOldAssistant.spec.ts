@@ -2,8 +2,10 @@ import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
-import type { CoreBridge } from "../src/core/api";
+import * as Y from "yjs";
+import { type CoreBridge, MIND_PROPOSAL_REQUESTS_FIELD } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
+import { targetHash } from "../src/shared/proposals";
 import { startFakeRemote } from "../tests/helpers/remoteMcp";
 import {
   allItem,
@@ -712,7 +714,62 @@ test("Library asks (Folder, 2 Documents, 1 Document) and Claim card Search the w
   }
 });
 
-// protects=#4257: the old assistant panel, composer, dead selection AI commands, and Connector "Try it in the assistant" stay absent across all four profiles, while reachable features ("Use these columns" on model profiles, "Make this a Skill", "Show Tasks", "Start a note from these Documents", and meeting templates) keep working; fails_when=a dead surface reappears or any reachable feature stops working.
+/**
+ * A Note's content as a change: a paragraph, and a comparison table of one Document and two
+ * Questions as an earlier version left it: one cell answered, the other's fill cut short, and the
+ * whole table still waiting for Accept all.
+ */
+function waitingComparison(documentId: string): number[] {
+  const doc = new Y.Doc();
+  const paragraph = new Y.XmlElement("paragraph");
+  paragraph.setAttribute("id", crypto.randomUUID());
+  paragraph.insert(0, [new Y.XmlText("Notice period draft sentence.")]);
+  const question = { id: crypto.randomUUID(), text: "Notice period?" };
+  const unfilled = { id: crypto.randomUUID(), text: "Renewal?" };
+  const tableId = crypto.randomUUID();
+  const request = crypto.randomUUID();
+  const providerId = crypto.randomUUID();
+  const table = new Y.XmlElement("comparisonTable");
+  table.setAttribute("id", tableId);
+  table.setAttribute("questions", [question, unfilled] as never);
+  table.setAttribute("providerId", providerId);
+  table.setAttribute("modelId", "local-model");
+  table.setAttribute("proposal", {
+    id: crypto.randomUUID(),
+    request,
+    target: targetHash(""),
+    kind: "insert",
+  } as never);
+  doc.getMap(MIND_PROPOSAL_REQUESTS_FIELD).set(request, {
+    source: "comparison-table",
+    tableId,
+    providerId,
+    modelId: "local-model",
+    createdAt: "2026-12-01T12:00:00.000Z",
+  });
+  const row = new Y.XmlElement("comparisonRow");
+  row.setAttribute("documentId", documentId);
+  row.setAttribute("documentName", "contract");
+  const cell = new Y.XmlElement("comparisonCell");
+  cell.setAttribute("questionId", question.id);
+  cell.setAttribute("status", "done");
+  const line = new Y.XmlElement("paragraph");
+  line.setAttribute("id", crypto.randomUUID());
+  line.insert(0, [new Y.XmlText("thirty days")]);
+  cell.insert(0, [line]);
+  const cutShort = new Y.XmlElement("comparisonCell");
+  cutShort.setAttribute("questionId", unfilled.id);
+  cutShort.setAttribute("status", "waiting");
+  const empty = new Y.XmlElement("paragraph");
+  empty.setAttribute("id", crypto.randomUUID());
+  cutShort.insert(0, [empty]);
+  row.insert(0, [cell, cutShort]);
+  table.insert(0, [row]);
+  doc.getXmlFragment("blocks").push([paragraph, table]);
+  return Array.from(Y.encodeStateAsUpdate(doc));
+}
+
+// protects=#4257: the old assistant panel, composer, dead selection AI commands, and Connector "Try it in the assistant" stay absent across all four profiles, while reachable features (an earlier version's comparison table with its Accept all and its menu, "Make this a Skill", "Show Tasks", "Start a note from these Documents", and meeting templates) keep working; fails_when=a dead surface reappears or any reachable feature stops working.
 test("dead old-assistant surfaces stay closed across four profiles while reachable commands keep working (#4257)", async () => {
   test.setTimeout(180_000);
   const sources = await mkdtemp(join(tmpdir(), "incarnamind-doors-"));
@@ -753,43 +810,37 @@ test("dead old-assistant surfaces stay closed across four profiles while reachab
     await acceptPlainTextKeys(window);
 
     // Seed a Note holding both a plain paragraph and a comparison table, inside its own Folder.
+    // No version fills a comparison table now: the Note gets one as an earlier version left it,
+    // filled and still waiting for the User.
     await connectLocalChatModel(window);
     await addDocuments(window, [docPath]);
     await expectReadyDocuments(window, 1);
-    const seeded = await window.evaluate(async () => {
+    const docId = await window.evaluate(async () => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const sealed = await bridge.createLibraryGroup({ name: "Sealed folder", description: "" });
-      const other = await bridge.createLibraryGroup({ name: "Other folder", description: "" });
       const docs = await bridge.listDocuments();
       const doc = docs.find((each) => each.name.includes("contract"));
       if (!doc) throw new Error("Seeded document missing.");
+      return doc.id;
+    });
+    const seeded = await window.evaluate(async (change) => {
+      const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const sealed = await bridge.createLibraryGroup({ name: "Sealed folder", description: "" });
+      const other = await bridge.createLibraryGroup({ name: "Other folder", description: "" });
       const mind = await bridge.createMind({ title: "Door audit" });
+      await bridge.applyMindUpdate(mind.id, new Uint8Array(change));
+      await bridge.closeMind(mind.id);
       await bridge.moveToFolder({ mindIds: [mind.id], folderId: sealed.id });
       await bridge.changeLayout("main", { type: "open", item: { kind: "mind", mindId: mind.id } });
-      return { mindId: mind.id, docId: doc.id, sealedId: sealed.id, otherId: other.id };
-    });
+      return { mindId: mind.id, sealedId: sealed.id, otherId: other.id };
+    }, waitingComparison(docId));
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", seeded.mindId);
     const editor = window.getByTestId("mind-editor");
-    await pointAndClick(window, editor);
-    await window.keyboard.type("Notice period draft sentence.");
     await expect(editor).toContainText("Notice period draft sentence.");
-    await window.evaluate(
-      async ({ mindId, docId }) => {
-        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        const result = await bridge.compareDocuments({
-          mindId,
-          documentIds: [docId],
-          questions: [{ text: "Notice period?" }],
-          afterBlockId: null,
-          instruction: "",
-        });
-        if (!result.started) throw new Error(`Comparison did not start: ${result.reason}`);
-      },
-      { mindId: seeded.mindId, docId: seeded.docId },
-    );
     const table = window.getByTestId("comparison-table");
     await expect(table).toBeVisible({ timeout: 20_000 });
-    await expect(table).not.toHaveAttribute("data-filling", "true", { timeout: 20_000 });
+    await expect(table).toHaveAttribute("data-pending", "true");
+    await expect(table.getByTestId("comparison-cell").first()).toContainText("thirty days");
+    await expect(table.getByTestId("comparison-cell").nth(1)).toHaveText(/stopped|已停止/);
     await pointAndClick(window, table.getByTestId("comparison-accept-all"));
     await expect(table).not.toHaveAttribute("data-pending", "true", { timeout: 10_000 });
 
@@ -877,7 +928,6 @@ test("dead old-assistant surfaces stay closed across four profiles while reachab
     const checkProfile = async (profile: "new" | "ownAi" | "model" | "both", hasModel: boolean) => {
       await noOldAssistant(window);
       await expect(window.getByTestId("composer")).toHaveCount(0);
-      await expect(window.getByTestId("compare-sheet")).toHaveCount(0);
 
       // Five selection AI commands are not offered when no AI can reach this Note.
       for (const [id, words] of SELECTION_COMMANDS) {
@@ -890,21 +940,19 @@ test("dead old-assistant surfaces stay closed across four profiles while reachab
         editor.locator("p", { hasText: "Notice period draft sentence." }).first(),
       );
 
-      if (hasModel) {
-        // Reverse case: "Use these columns for another table" still opens CompareSheet with the table's columns.
-        await pointAndClick(window, table.getByTestId("comparison-table-menu"));
-        const tableMenu = window.getByTestId("comparison-table-actions");
-        await expect(tableMenu).toBeVisible();
-        await tableMenu.getByTestId("comparison.table.useColumns").click();
-        const sheet = window.getByTestId("compare-sheet");
-        await expect(sheet).toBeVisible();
-        await expect(sheet.getByTestId("compare-sheet-question").first()).toHaveValue(
-          "Notice period?",
-        );
-        await sheet.getByTestId("compare-sheet-close").click();
-        await expect(sheet).toHaveCount(0);
-        await noOldAssistant(window);
+      // The earlier version's table keeps its menu, without the items that asked a model.
+      await pointAndClick(window, table.getByTestId("comparison-table-menu"));
+      const tableMenu = window.getByTestId("comparison-table-actions");
+      await expect(tableMenu).toBeVisible();
+      await expect(tableMenu.getByTestId("comparison.table.plain")).toBeVisible();
+      await expect(tableMenu.getByTestId("comparison.exportExcel")).toBeVisible();
+      await expect(tableMenu.getByTestId("comparison.table.useColumns")).toHaveCount(0);
+      await expect(tableMenu.getByTestId("comparison.table.refillAll")).toHaveCount(0);
+      await window.keyboard.press("Escape");
+      await expect(tableMenu).toBeHidden();
+      await noOldAssistant(window);
 
+      if (hasModel) {
         // Reverse case: "Make this a Skill" still opens its card in the Note.
         await pointAndClick(window, pageMenuButton(window));
         const pageMenu = window.getByTestId("page-actions");
@@ -918,11 +966,11 @@ test("dead old-assistant surfaces stay closed across four profiles while reachab
         await skillCard.getByTestId("make-skill-editor-cancel").click();
         await expect(window.getByTestId("make-skill")).toHaveCount(0);
 
-        // Reverse case: "Show Tasks" still opens the Tasks menu listing the finished fill.
+        // Reverse case: "Show Tasks" still opens the Tasks menu.
         await runPaletteCommand("tasks.show", "Show Tasks");
         const popover = window.getByTestId("tasks-popover");
         await expect(popover).toBeVisible();
-        await expect(popover.getByTestId("tasks-popover-row").first()).toBeVisible();
+        await expect(popover.getByTestId("tasks-popover-empty")).toBeVisible();
         await window.keyboard.press("Escape");
         await expect(popover).toHaveCount(0);
       }

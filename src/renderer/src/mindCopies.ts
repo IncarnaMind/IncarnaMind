@@ -11,7 +11,6 @@
 import * as Y from "yjs";
 import type { EditCause, MindAccess } from "../../core/api";
 import { agentOwnChangeRequestId } from "../../shared/agentOwnChanges";
-import { clientId } from "./clientId";
 import { core } from "./core";
 import { describeError } from "./errors";
 import { applyKeepingTyping } from "./keptTyping";
@@ -29,9 +28,6 @@ interface Taker {
 
 /** Each copy that asked to take an edit's updates, by the edit's request. */
 const takers = new Map<string, Set<Taker>>();
-
-/** How many copies of each Mind this window has open: the note's worth one watch, not each. */
-const copiesOpen = new Map<string, number>();
 
 interface SentUpdate {
   promise: Promise<boolean>;
@@ -127,7 +123,6 @@ export function openMindCopy(
   const local = new Y.Doc();
   let active = true;
   let closed = false;
-  let watching = false;
   let editable = false;
   const deferred: { update: Uint8Array; cause?: EditCause }[] = [];
   let stopWaitingComposition: (() => void) | null = null;
@@ -237,14 +232,6 @@ export function openMindCopy(
         senders.set(local, (update) => void store(update, true));
         sending = true;
       }
-      watching = true;
-      const copies = copiesOpen.get(mindId) ?? 0;
-      copiesOpen.set(mindId, copies + 1);
-      if (copies === 0) {
-        core.watchComparisonMind({ mindId, clientId }).catch((error: unknown) => {
-          console.warn("This window couldn't watch the Mind's comparison tables.", error);
-        });
-      }
       opened({ access, doc: local });
     },
     (error: unknown) => {
@@ -261,15 +248,6 @@ export function openMindCopy(
     stopListening();
     if (sending) local.off("update", send);
     senders.delete(local);
-    if (watching) {
-      const copies = (copiesOpen.get(mindId) ?? 1) - 1;
-      if (copies <= 0) {
-        copiesOpen.delete(mindId);
-        core.unwatchComparisonMind({ mindId, clientId }).catch((error: unknown) => {
-          console.warn("This window couldn't stop watching the Mind's comparison tables.", error);
-        });
-      } else copiesOpen.set(mindId, copies);
-    }
     core.closeMind(mindId).catch((error: unknown) => {
       console.warn("The Mind's copy couldn't be closed.", error);
     });

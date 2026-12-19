@@ -1,15 +1,13 @@
 /**
  * Comparison tables (#98) as their Blocks store them, read the same way by
- * the core, which fills them and exports them, and the editor, which draws
- * them. Anything malformed reads as its default, never as an error.
+ * the core, which exports them, and the editor, which draws them. Anything
+ * malformed reads as its default, never as an error.
  */
 import type {
   ComparisonCellAttributes,
   ComparisonCellStatus,
-  ComparisonFillMode,
   ComparisonProblem,
   ComparisonQuestion,
-  RunStop,
 } from "../core/api";
 import type { MessageKey, MessageParams } from "./i18n";
 
@@ -18,18 +16,8 @@ type Attributes = Readonly<Record<string, unknown>>;
 const text = (value: unknown): string | null =>
   typeof value === "string" && value !== "" ? value : null;
 
-/** The most columns and rows a comparison table has: more would be a run of thousands of Answers. */
-export const MAX_COMPARISON_QUESTIONS = 12;
-export const MAX_COMPARISON_DOCUMENTS = 100;
-/** The longest a column's Question, or what else the table should show, may be. */
-export const MAX_COMPARISON_TEXT = 500;
-/** The longest a column's own heading may be; longer than a heading reads in a table. */
-export const MAX_COMPARISON_LABEL = 80;
 /** The longest a table's own name may be: it names a file an export writes. */
-export const MAX_COMPARISON_TITLE = 120;
-/** How narrow and how wide a column's edge can be dragged, in pixels. */
-export const MIN_COMPARISON_COLUMN_WIDTH = 96;
-export const MAX_COMPARISON_COLUMN_WIDTH = 560;
+const MAX_COMPARISON_TITLE = 120;
 const HEADING_CHARS = 40;
 
 function shortened(question: string): string {
@@ -128,30 +116,6 @@ export function comparisonCellOf(attributes: Attributes): ComparisonCellAttribut
   };
 }
 
-/** The stop a cell's problem stands for: the fill stopped there, so the cell wasn't checked. */
-export function cellStop(
-  cell: Pick<ComparisonCellAttributes, "problem" | "resetsAt">,
-): RunStop | null {
-  if (cell.problem === "cost-cap") return { reason: "cost-cap" };
-  if (cell.problem === "plan-limit") return { reason: "plan-limit", resetsAt: cell.resetsAt };
-  return null;
-}
-
-/**
- * Whether filling the table again writes the cell: it has no Answer, for
- * any reason but its Document not answering, having no text or being gone.
- * A cell still waiting or being written counts only once its fill has ended.
- */
-export function cellToFill(cell: Pick<ComparisonCellAttributes, "status" | "problem">): boolean {
-  if (cell.status === "done") return false;
-  if (cell.status !== "failed") return true;
-  return (
-    cell.problem !== "not-found" &&
-    cell.problem !== "nothing-to-search" &&
-    cell.problem !== "source-removed"
-  );
-}
-
 /**
  * What a cell without an Answer adds to the title line's counts: "nothing"
  * when the Document has nothing that answers (or answered at a scale that
@@ -173,20 +137,6 @@ export function comparisonCountOf(problem: ComparisonProblem | null): "nothing" 
     default:
       return "failed";
   }
-}
-
-/** Whether a cell may be filled by this mode. A single explicit refill may override protection. */
-export function comparisonRefillable(
-  cell: Pick<ComparisonCellAttributes, "status" | "problem" | "edited" | "reviewed">,
-  mode: ComparisonFillMode,
-  single: boolean,
-): boolean {
-  const protectedCell = cell.edited === true || cell.reviewed === true;
-  if (mode === "fill") return cellToFill(cell) && !protectedCell;
-  if (cell.problem === "nothing-to-search" || cell.problem === "source-removed") return false;
-  if (mode === "refill-all") return true;
-  if (mode === "refill-problems") return cell.status === "failed" && !protectedCell;
-  return single || !protectedCell;
 }
 
 export type ComparisonProblemFilter = "not-found" | "failed";
