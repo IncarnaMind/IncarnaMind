@@ -76,6 +76,7 @@ import {
 import { createFolderAccess } from "./folderAccess";
 import {
   closeInSize,
+  emptyRequest,
   FORGET_FILE_IDENTITY,
   fileMetadataChanged,
   fileTimeMoved,
@@ -83,9 +84,9 @@ import {
   identityValues,
   isRacilyClean,
   isRecoveredFromFailure,
+  type PassRequest,
   PLACE_COLUMNS,
   type Place,
-  parseLinkedFolderId,
   placeDiffers,
   placeValues,
   queryDocumentsUnder,
@@ -214,18 +215,6 @@ export interface LibraryOptions {
   readsTimedByWriter(path: string): boolean;
 }
 
-/** What one pass looks at. */
-interface PassRequest {
-  /** Every Linked folder, whole, and every single file. */
-  all: boolean;
-  /** These Linked folders, whole. */
-  folders: Set<string>;
-  /** These paths, and everything below them. */
-  paths: Set<string>;
-}
-
-const emptyRequest = (): PassRequest => ({ all: false, folders: new Set(), paths: new Set() });
-
 /** A file found on disk, with the Linked folder it is in. */
 interface Found extends FoundFile {
   owner: LinkedFolderRow | null;
@@ -270,6 +259,14 @@ async function holdsAny(
     if (await statFile(pathIn(folder, each.relative_path)).catch(() => undefined)) return true;
   }
   return false;
+}
+
+/** A Linked folder's id, as the API takes it. */
+function parseLinkedFolderId(idInput: unknown): string {
+  if (typeof idInput !== "string" || idInput === "") {
+    throw new InvalidInputError("A Linked folder id is required.");
+  }
+  return idInput;
 }
 
 export function createLibrary(options: LibraryOptions) {

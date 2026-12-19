@@ -1,6 +1,5 @@
 import { sep } from "node:path";
 import type { LinkedFolderLayout } from "../api";
-import { InvalidInputError } from "../errors";
 import type { Database } from "../storage";
 import { pathKey } from "./batchFound";
 import { type FileIdentity, parentOf } from "./files";
@@ -96,13 +95,21 @@ export const fileTimeMoved = (
   file: { mtimeMs: number },
 ): boolean => row.file_mtime_ms !== null && row.file_mtime_ms !== file.mtimeMs;
 
-/** A Linked folder's id, as the API takes it. */
-export function parseLinkedFolderId(idInput: unknown): string {
-  if (typeof idInput !== "string" || idInput === "") {
-    throw new InvalidInputError("A Linked folder id is required.");
-  }
-  return idInput;
+/** What one pass over the Linked folders looks at. */
+export interface PassRequest {
+  /** Every Linked folder, whole, and every single file. */
+  all: boolean;
+  /** These Linked folders, whole. */
+  folders: Set<string>;
+  /** These paths, and everything below them. */
+  paths: Set<string>;
 }
+
+export const emptyRequest = (): PassRequest => ({
+  all: false,
+  folders: new Set(),
+  paths: new Set(),
+});
 
 /** Where a Document's file belongs (`documents.source_kind`). */
 export type SourceKind = "linked-folder" | "data-folder" | "file";
