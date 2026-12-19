@@ -262,6 +262,22 @@ describe("Proposals in the editor", () => {
     const drawn = proposalReviewKey.getState(note.state)?.decorations.find().map(classOf);
     expect(drawn).toEqual(["proposal-node proposal-node--insert proposal-theirs"]);
   });
+
+  test("text the AI is working on stays marked as the User writes before it", () => {
+    const note = noteWith([
+      { type: "paragraph", attrs: { id: "p1" }, content: [text("Spring tides are high.")] },
+    ]);
+    note.apply((tr) =>
+      tr.setMeta(proposalReviewKey, {
+        target: { from: note.after("Spring "), to: note.after("high") },
+      }),
+    );
+    note.apply((tr) => tr.insertText("Big ", 1));
+
+    const [wash] = proposalReviewKey.getState(note.state)?.decorations.find() ?? [];
+    expect(note.state.doc.textBetween(wash?.from ?? 0, wash?.to ?? 0)).toBe("tides are high");
+    expect(classOf(wash)).toBe("proposal-target");
+  });
 });
 
 describe("Changes the User's own Question asked for", () => {

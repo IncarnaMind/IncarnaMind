@@ -18,6 +18,7 @@ import {
   scopeChoices,
   scopeCounts,
 } from "../../src/renderer/src/scope";
+import { keptInsideName } from "../../src/renderer/src/walls";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 
 /*
@@ -274,6 +275,12 @@ describe("A meeting's Transcript is placed where its Note is", () => {
       [owned.id]: { wallId: vault.id, byUser: true },
     },
   };
+
+  test("behind its Note's wall, as a Document filed there is", () => {
+    expect(keptInsideName(walls, owned.id, null)).toBe("Vault");
+    expect(keptInsideName(walls, owned.id, vault.id)).toBeNull();
+    expect(keptInsideName({ ...walls, documentWalls: {} }, owned.id, null)).toBeNull();
+  });
 
   test("in Get info's Folder, its Note's", () => {
     const state = { library: { assignments: [filed] }, minds: [inVault] };
