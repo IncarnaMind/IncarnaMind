@@ -14,7 +14,7 @@ import { openDatabase } from "../../src/core/storage";
 import type { TimingOutcome } from "../../src/core/timing/timings";
 import { queryDatabase } from "../../tests/helpers/core";
 import { type CaseResult, fetchPapers, fetchReserves, reports, runCase } from "../everyday/asking";
-import { CASES, type LibraryName } from "../everyday/cases";
+import { CASES, everydayLibraries, type LibraryName } from "../everyday/cases";
 import { writeDatedDocuments } from "../everyday/dated";
 import { judgeClaims } from "../everyday/judge";
 import { asEvalQuestion } from "../hard/lib/citations";
@@ -439,9 +439,9 @@ const everydayKind = (each: (typeof CASES)[number]) =>
 
 export function everydaySet(root: string, cacheDir: string): PairedGroup[] {
   const libraries: LibraryName[] = ["papers", "reports", "dated", "reserves"];
-  return libraries.map((name) => ({
+  return everydayLibraries(CASES, libraries).map(({ name, wanted }) => ({
     name: `everyday-${name}`,
-    items: CASES.filter((each) => each.library === name).map(
+    items: wanted.map(
       (each): PairedItem => ({
         set: "everyday",
         id: each.id,
