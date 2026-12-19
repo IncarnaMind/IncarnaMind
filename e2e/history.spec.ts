@@ -541,10 +541,12 @@ for (const language of ["en", "zh-CN"] as const) {
           const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
           await bridge.saveCheckpoint(id, "idle");
         }, first.id);
-        // Among the widest times a day has, whenever the spec runs: 12:48 am.
+        // Among the widest times a day has, whenever the spec runs: 12:48 am, or midnight while
+        // today's 12:48 am is still to come, since a saved version is never later than now.
         const source = new Date();
         if (differentDay) source.setDate(source.getDate() - 1);
         source.setHours(0, 48, 0, 0);
+        if (source.getTime() >= Date.now()) source.setHours(0, 0, 0, 0);
         const sourceAt = source.toISOString();
         const sourceDb = openDatabase(join(dataDir, "incarnamind.db"));
         try {
