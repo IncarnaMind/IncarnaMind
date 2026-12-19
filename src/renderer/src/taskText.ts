@@ -1,22 +1,11 @@
 import type { Task } from "../../core/api";
 import type { Language } from "../../core/language";
-import { KEPT_INSIDE, RESEARCH_TASK } from "../../shared/research";
 import { runStopText } from "./cost";
 import type { Translate } from "./objects";
 
-/** How a Task that couldn't finish says so: why, when the User can act on it. */
-export const failedLine = (task: Task, t: Translate) =>
-  t(task.problem === KEPT_INSIDE ? "task.problem.keptInside" : "task.status.failed");
-
 /** A Task's name, from its kind. */
 export const taskName = (task: Task, t: Translate) =>
-  t(
-    task.kind === "comparison"
-      ? "task.kind.comparison"
-      : task.kind === RESEARCH_TASK
-        ? "task.kind.research"
-        : "task.kind.other",
-  );
+  t(task.kind === "comparison" ? "task.kind.comparison" : "task.kind.other");
 
 /** What a Task is doing, in one line: its step, or what it waits for. */
 export function stepLine(task: Task, t: Translate, language: Language): string {
@@ -44,18 +33,12 @@ export function stepLine(task: Task, t: Translate, language: Language): string {
       total: task.progress.total,
     });
   }
-  if (task.kind === RESEARCH_TASK && task.progress && task.progress.total > 0) {
-    return t("task.research.step", {
-      current: Math.min(task.progress.done + 1, task.progress.total),
-      total: task.progress.total,
-    });
-  }
   return t("task.comparison.starting");
 }
 
 /** How a finished Task ended, in a few words: "9 cells", "Stopped", "Couldn't finish". */
 export function resultLine(task: Task, t: Translate): string {
-  if (task.status === "failed") return failedLine(task, t);
+  if (task.status === "failed") return t("task.status.failed");
   if (task.status === "stopped") return t("task.status.stopped");
   const total = task.progress?.total ?? 0;
   if (task.kind !== "comparison") return t("task.status.done");

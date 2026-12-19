@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test, vi } from "vitest";
-import type { Core, Document, ResearchPlan } from "../../src/core";
+import type { Core, Document } from "../../src/core";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import { NO_SCOPE } from "../../src/shared/searchScope";
@@ -149,7 +149,7 @@ describe("“every Document” is the examples until the User has one, then thei
     core.close();
   });
 
-  test("with only the examples, a suggestion's scope and Research read them", async () => {
+  test("with only the examples, a suggestion's scope reads them", async () => {
     const { core } = await setUp({ own: false });
     const mind = await core.createMind({ title: "My note" });
     // Suggestions are off: the answer says whether the scope has Documents to suggest from.
@@ -163,30 +163,21 @@ describe("“every Document” is the examples until the User has one, then thei
     ).toEqual({ kind: "off", scopeHasDocuments: true });
     core.close();
 
-    const researchCalls: ModelCall[] = [];
     const generatedPrompts: string[] = [];
-    const researching = scriptedModel(
-      (call) => {
-        researchCalls.push(call);
-        return { text: "Nothing further." };
+    const suggesting = scriptedModel(() => ({ text: "Nothing further." }), {
+      generate: (call) => {
+        generatedPrompts.push(call.prompt);
+        if (!call.prompt.includes("Net debt to EBITDA was 3.1 times")) return { text: "OK" };
+        return {
+          text: JSON.stringify({
+            text: "The ratio fell from the half year.",
+            passage: "P1",
+            quote: "up from 2.7 times at the half year",
+          }),
+        };
       },
-      {
-        generate: (call) => {
-          if (/Topic:/.test(call.prompt))
-            return { text: "TITLE: Northwind\n1. Search the Library" };
-          generatedPrompts.push(call.prompt);
-          if (!call.prompt.includes("Net debt to EBITDA was 3.1 times")) return { text: "OK" };
-          return {
-            text: JSON.stringify({
-              text: "The ratio fell from the half year.",
-              passage: "P1",
-              quote: "up from 2.7 times at the half year",
-            }),
-          };
-        },
-      },
-    );
-    const second = await setUp({ model: researching, own: false });
+    });
+    const second = await setUp({ model: suggesting, own: false });
     const note = await second.core.createMind({ title: "My note" });
     await second.core.updateSettings({ user: { suggestWhileWriting: true } });
     await second.core.suggestNext({
@@ -203,28 +194,6 @@ describe("“every Document” is the examples until the User has one, then thei
     expect(suggestionPrompts.length).toBeGreaterThan(0);
     expect(
       suggestionPrompts.some((prompt) => prompt.includes("up from 2.7 times at the half year")),
-    ).toBe(true);
-    const beforeResearch = researchCalls.length;
-    const plan: ResearchPlan = { title: "Northwind", steps: ["Search the Library"] };
-    const started = await second.core.startResearch({
-      mindId: note.id,
-      topic: "Northwind's leverage",
-      plan,
-      sources: { web: false, library: true },
-      writeInto: { mindId: note.id },
-      scope: NO_SCOPE,
-    });
-    if (!started.started) throw new Error(`Research didn't start: ${started.reason}`);
-    await vi.waitFor(() => expect(researchCalls.length).toBeGreaterThan(beforeResearch), {
-      timeout: 15_000,
-    });
-    await second.core.stopTask(started.task.id);
-    expect(
-      researchCalls
-        .slice(beforeResearch)
-        .some((call) =>
-          JSON.stringify(call.options.prompt).includes("Northwind Retail · Q3 2026 results"),
-        ),
     ).toBe(true);
     second.core.close();
   });
@@ -361,54 +330,6 @@ describe("“every Document” is the examples until the User has one, then thei
     for (const prompt of suggestionPrompts) {
       expect(prompt).not.toContain("Net debt to EBITDA");
       expect(prompt).not.toContain("Northwind Retail · Q3 2026 results");
-    }
-    core.close();
-  });
-
-  test("Research from the User's Note reads the User's Documents once she has one", async () => {
-    const calls: ModelCall[] = [];
-    const model = scriptedModel(
-      (call) => {
-        calls.push(call);
-        if (call.tools.includes("search_documents")) {
-          return { calls: [{ tool: "search_documents", input: { query: "Northwind Retail" } }] };
-        }
-        return { text: "Nothing in the User's Documents says so." };
-      },
-      {
-        generate: (call) =>
-          /Topic:/.test(call.prompt)
-            ? { text: "TITLE: Northwind\n1. Search the Library" }
-            : { text: "Sure." },
-      },
-    );
-    const { core } = await setUp({ model });
-    const mind = await core.createMind({ title: "My note" });
-    const plan: ResearchPlan = { title: "Northwind", steps: ["Search the Library"] };
-    const started = await core.startResearch({
-      mindId: mind.id,
-      topic: "Northwind's leverage",
-      plan,
-      sources: { web: false, library: true },
-      writeInto: { mindId: mind.id },
-      scope: NO_SCOPE,
-    });
-    if (!started.started) throw new Error(`Research didn't start: ${started.reason}`);
-    await vi.waitFor(() => expect(calls.length).toBeGreaterThan(0), { timeout: 15_000 });
-    // A hit on her own words, so the search is proven to have run.
-    await vi.waitFor(
-      () =>
-        expect(
-          calls.some((call) => JSON.stringify(call.options.prompt).includes("in my own words")),
-        ).toBe(true),
-      { timeout: 15_000 },
-    );
-    await core.stopTask(started.task.id);
-    for (const call of calls) {
-      expect(JSON.stringify(call.options.prompt)).not.toContain("Net debt to EBITDA");
-      expect(JSON.stringify(call.options.prompt)).not.toContain(
-        "Northwind Retail · Q3 2026 results",
-      );
     }
     core.close();
   });

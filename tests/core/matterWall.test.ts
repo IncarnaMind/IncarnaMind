@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import type { Core, Document, SearchScope } from "../../src/core";
 import { NO_SCOPE } from "../../src/shared/searchScope";
 import { askAssistant } from "../helpers/assistant";
@@ -341,74 +341,6 @@ describe("A Folder that keeps its work inside it", () => {
 
     expect(asked.leftOut).toBeUndefined();
     expect(searches.at(-1)).toEqual([documentA.name]);
-  });
-
-  test("refuses a Research target on the other side of a wall", async () => {
-    const { core, mind, clientA, noteB } = await setUp();
-    await core.updateLibraryGroup(clientA.id, {
-      name: clientA.name,
-      description: clientA.description,
-      keepInside: true,
-    });
-
-    await expect(
-      core.startResearch({
-        mindId: mind.id,
-        topic: "Lease terms",
-        plan: { title: "Lease terms", steps: ["Search the lease"] },
-        sources: { web: false, library: true },
-        writeInto: { mindId: noteB.id },
-        scope: NO_SCOPE,
-      }),
-    ).rejects.toThrow("This Folder keeps its work inside it.");
-  });
-
-  test("Research with no explicit scope reads only the target Note's wall", async () => {
-    const { core, mind, clientA, documentA, documentB, searches } = await setUp((call) => {
-      if (
-        call.tools.includes("search_documents") &&
-        !call.results.some((result) => result.tool === "search_documents")
-      ) {
-        return { calls: [{ tool: "search_documents", input: { query: "notice" } }] };
-      }
-      if (!call.results.some((result) => result.tool === "cite")) {
-        const passage = call.results.flatMap((result) => shownPassages(result.text))[0];
-        if (passage) {
-          return {
-            calls: [
-              {
-                tool: "cite",
-                input: { citations: [{ marker: 1, passage: passage.id, quote: passage.text }] },
-              },
-            ],
-          };
-        }
-      }
-      return { text: "Research notes [^1]." };
-    });
-    await core.updateLibraryGroup(clientA.id, {
-      name: clientA.name,
-      description: clientA.description,
-      keepInside: true,
-    });
-
-    const result = await core.startResearch({
-      mindId: mind.id,
-      topic: "Lease terms",
-      plan: { title: "Lease terms", steps: ["Search the lease"] },
-      sources: { web: false, library: true },
-      writeInto: { mindId: mind.id },
-      scope: NO_SCOPE,
-    });
-    if (!result.started) throw new Error("Research didn't start.");
-    await vi.waitFor(async () => {
-      expect((await core.listTasks()).find((task) => task.id === result.task.id)?.status).toBe(
-        "done",
-      );
-    });
-
-    expect(searches.flat()).toContain(documentA.name);
-    expect(searches.flat()).not.toContain(documentB.name);
   });
 
   test("leaves both walled Folders out of an outside Note's All Documents scope", async () => {

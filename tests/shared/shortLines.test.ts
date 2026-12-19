@@ -49,7 +49,6 @@ const EXCEPTIONS: readonly Exception[] = [
       "answer.error.window-too-small.assistant",
       "error.meeting.briefTooLong",
       "ai.jobs.checks.tip",
-      "error.research.plan.thoughtOnly",
       "answer.notCalculated.unavailable",
       "claim.reason.number-unquoted",
     ],

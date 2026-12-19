@@ -7,7 +7,7 @@ export const messages = {
   "tasks.group.needsYou": "需要你处理",
   "tasks.group.recent": "最近 7 天",
   "tasks.group.running": "进行中",
-  "tasks.popover.empty": "还没有任务。开始研究或对比后，任务会显示在这里。",
+  "tasks.popover.empty": "还没有任务。开始对比后，任务会显示在这里。",
   "tasks.popover.label": "任务",
   "tasks.row.recentTitle": "{task}：{mind}",
 } satisfies Record<keyof typeof english, string>;

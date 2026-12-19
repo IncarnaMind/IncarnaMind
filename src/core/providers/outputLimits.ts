@@ -50,9 +50,6 @@ export const OUTPUT_LIMITS = {
   // aside beside the batches still to come under the Answer's limit or the monthly cap, a batch has
   // this and an equal part of what those limits leave (#2962).
   "sentence-batch-records": { most: 2_400, each: 300 },
-  // Room for a model that thinks whatever it is asked, before its plan.
-  "research-plan": { most: 4_096 },
-  "research-tags": { most: 1_024 },
   "web-search": { most: 2_048 },
   suggestion: { most: 400 },
   "skill-draft": { most: 900 },

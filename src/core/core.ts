@@ -72,7 +72,6 @@ import {
 } from "../shared/proposals";
 import { readableQuoteText } from "../shared/readableQuote";
 import { isPaperOrBook, referenceFieldOrder } from "../shared/references";
-import { RESEARCH_TASK } from "../shared/research";
 import { withPageConfirmed } from "../shared/scanConfirmed";
 import { folderScope, hasSearchScope, NO_SCOPE, type ScopeKind } from "../shared/searchScope";
 import { SPEAKER_ME, SPEAKER_THEM } from "../shared/speakers";
@@ -504,7 +503,6 @@ import {
 import { parseReference } from "./references";
 import { createReframedResults } from "./reframedResults";
 import { BUILT_IN_RERANKING_MODEL, createRerankingModel } from "./reranking";
-import { createResearch } from "./research";
 import { createRepliesOut } from "./runs/replies";
 import { createTasks, type TaskKind, type TaskNotice } from "./runs/tasks";
 import { parseSearchScope } from "./scope";
@@ -2897,11 +2895,7 @@ export function createCore(adapters: CoreAdapters): Core {
   const taskName = (kind: string) =>
     translate(
       settings.get().language,
-      kind === COMPARISON_TASK
-        ? "task.kind.comparison"
-        : kind === RESEARCH_TASK
-          ? "task.kind.research"
-          : "task.kind.other",
+      kind === COMPARISON_TASK ? "task.kind.comparison" : "task.kind.other",
     );
   /** Whether a Mind is the tab shown in a group of one of these windows. */
   const mindShown = (mindId: string | null, windowIds: readonly string[]) =>
@@ -2938,86 +2932,20 @@ export function createCore(adapters: CoreAdapters): Core {
     } catch {
       mind = "";
     }
-    const body = [mind, what === "finished" ? task.summary : null].filter(Boolean).join(" · ");
     notifications.show(
-      { title, body: body || translate(language, "task.notify.body") },
+      { title, body: mind || translate(language, "task.notify.body") },
       (windowIds) => mindShown(task.mindId, windowIds),
       () =>
         events.emit("task.shown", { taskId: task.id, mindId: task.mindId, blockId: task.blockId }),
     );
   };
-  const research = createResearch({
-    requireMind: (mindId) => writableMind(mindId).id,
-    wall,
-    mindExists,
-    mindName: (mindId) => (mindExists(mindId) ? mindName(minds.get(mindId)) || null : null),
-    folderOfMind: (mindId) => (mindExists(mindId) ? minds.get(mindId).folderId : null),
-    createMind: (title, folderId, model) =>
-      makeMind({ title, kind: DEFAULT_MIND_KIND, folderId }, { model }).id,
-    moveMind: (mindId, folderId) => {
-      if (minds.move([mindId], folderId).some((item) => item.from !== folderId)) mindsChanged();
-    },
-    documents: {
-      webPagesSince: (ids, since) =>
-        documents
-          .getMany(ids)
-          .filter((document) => document.kind === "web" && document.createdAt >= since)
-          .map((document) => ({ id: document.id, name: document.name })),
-      live: (ids) => documents.getMany(ids).map((document) => document.id),
-    },
-    library: {
-      folderExists: (folderId) => library.folders().some((folder) => folder.id === folderId),
-      folderName: (folderId) =>
-        library.folders().find((folder) => folder.id === folderId)?.name ?? null,
-      folderNames: () => library.folders().map((folder) => folder.name),
-      createFolder: (name, description) => library.create({ name, description }).id,
-      file: (documentIds, folderId) => {
-        db.transaction(() => library.move(documentIds, folderId));
-        library.moved([...documentIds]);
-      },
-    },
-    tags: {
-      list: () => tags.list().map((tag) => ({ id: tag.id, name: tag.name })),
-      create: (name, description) => {
-        // Research makes this one, not the User: at 0 it waits in Manage Tags.
-        const tag = tags.create({ name, description }, false);
-        tagsChanged();
-        return tag.id;
-      },
-      apply: (documentId, tagIds) => {
-        if (tags.addAutomatic(documentId, tagIds)) announceTagged([documentId]);
-      },
-    },
-    notes: {
-      proposed: (mindId, request) => noteAdding.proposed(mindId, request),
-      propose: (mindId, blocks, request, made) => noteAdding.propose(mindId, blocks, request, made),
-    },
-    now: () => adapters.now?.() ?? new Date(),
-    reportError: (error) => console.error(error),
-    chat: {
-      providerExists: (providerId) => chat.exists(providerId),
-      readiness: (choice) => chat.readiness(choice),
-      prepareModel: (choice, thinking) => chat.prepareModel(choice, "chat", thinking),
-      runsLocally: (choice) => chat.metered(choice)?.billing === "free",
-    },
-    answers,
-    tasks: {
-      start: (kind, mindId, input) => tasks.start(kind, mindId, input),
-      get: (taskId) => tasks.record(taskId),
-      steps: (taskId) => tasks.steps(taskId),
-    },
-    say: (key, params) => translate(settings.get().language, key, params),
-  });
-  // Tasks (#126): their journal survives a force-quit; comparison tables fill as one, and Research is one.
-  const taskKinds: TaskKind[] = [
-    comparisons.taskKind,
-    research.taskKind,
-    ...(adapters.taskKinds ?? []),
-  ];
+  // Tasks (#126): their journal survives a force-quit; comparison tables fill as one.
+  const taskKinds: TaskKind[] = [comparisons.taskKind, ...(adapters.taskKinds ?? [])];
   const tasks = createTasks({
     db,
     now,
     kinds: taskKinds,
+    retired: ["research"],
     approvals: {
       decide: (call) => approvals.decide(call),
       request: (call, signal) => approvals.request(call, signal),
@@ -8945,11 +8873,6 @@ export function createCore(adapters: CoreAdapters): Core {
     stopTask: (taskId) => tasks.stop(taskId),
     answerTaskAsk: (taskId, answer) => tasks.answer(taskId, answer),
     listTaskSteps: async (taskId) => tasks.listSteps(taskId),
-    tellTask: async (taskId, text) => tasks.tell(taskId, text),
-    untellTask: async (taskId, messageId) => tasks.untell(taskId, messageId),
-    getResearchPlan: async (taskId) => research.planView(taskId),
-    planResearch: (input) => inFlow("research", () => research.plan(input)),
-    startResearch: (input) => inFlow("research", () => research.start(input)),
 
     askQuestion: async (input) => answers.ask(input),
     regenerateAnswer: async (input) =>

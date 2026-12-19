@@ -200,10 +200,10 @@ describe("a provider's error", () => {
   test("says its wording in the interface language, and its message when the core gave none", () => {
     const worded = {
       kind: "unknown",
-      message: "The model sent no steps.",
-      wording: { key: "error.research.plan.noSteps" },
+      message: "Enter a model name.",
+      wording: { key: "error.provider.modelMissing" },
     } as const;
-    expect(providerErrorText(worded, words("zh-CN"))).toBe("模型没有给出步骤。");
+    expect(providerErrorText(worded, words("zh-CN"))).toBe("输入模型名称。");
     expect(providerErrorText(worded, english)).toBe(worded.message);
     const plain = { kind: "rate-limit", message: "Too many requests" } as const;
     expect(providerErrorText(plain, words("zh-CN"))).toBe("Too many requests");

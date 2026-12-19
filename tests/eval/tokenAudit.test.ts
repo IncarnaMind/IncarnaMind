@@ -384,7 +384,7 @@ describe("a kind whose flows did not run", () => {
     expect(report).toContain("| Edits | edit-with-ai | not run (flow not selected) |");
     expect(report).toContain("| Checks | find-support, check-mind | not run (flow not selected) |");
     expect(report).toContain(
-      "| Other flows | suggestion, comparison, research | not run (flow not selected) |",
+      "| Other flows | suggestion, comparison | not run (flow not selected) |",
     );
     expect(report).not.toMatch(/\| Edits \| edit-with-ai \| 0 \|/);
     expect(report).not.toMatch(/\| Other flows \|[^|]*\| 0 \|/);
@@ -399,7 +399,7 @@ describe("a kind whose flows did not run", () => {
         requests: [],
       },
     ]);
-    expect(report).toContain("| Other flows | suggestion, comparison, research | 0 |");
+    expect(report).toContain("| Other flows | suggestion, comparison | 0 |");
     expect(report).toContain("| Answers | question | not run (flow not selected) |");
   });
 
@@ -436,7 +436,7 @@ describe("a kind whose flows did not run", () => {
     expect(report).toContain("| Answers | question | not run (flow not selected) |");
     expect(report).toContain("| Edits | edit-with-ai | not run (flow not selected) |");
     expect(report).toContain(
-      "| Other flows | suggestion, comparison, research | not run (flow not selected) |",
+      "| Other flows | suggestion, comparison | not run (flow not selected) |",
     );
   });
 });

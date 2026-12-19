@@ -6,7 +6,6 @@ import { messages as referenceMessages } from "./reference";
 import { messages as referencesMessages } from "./references";
 import { messages as remoteConnectorsMessages } from "./remoteConnectors";
 import { messages as rerankMessages } from "./rerank";
-import { messages as researchMessages } from "./research";
 import { messages as reviewMessages } from "./review";
 import { messages as runMessages } from "./run";
 import { messages as sandboxMessages } from "./sandbox";
@@ -67,7 +66,6 @@ export const messages = {
   ...referencesMessages,
   ...remoteConnectorsMessages,
   ...rerankMessages,
-  ...researchMessages,
   ...reviewMessages,
   ...runMessages,
   ...sandboxMessages,

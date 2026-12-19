@@ -75,7 +75,6 @@ import { paletteCommands } from "./palette";
 import { peekCommands } from "./peek";
 import { pictureCommands } from "./pictures";
 import { proposalCommands } from "./proposals";
-import { researchCommands } from "./research";
 import { reviewCommands } from "./review";
 import "./objectMenus";
 import { annotationCommands } from "./annotations";
@@ -203,7 +202,6 @@ const appCommands: readonly Command[] = [
   ...mindSourceCommands,
   ...comparisonCommands,
   ...commentCommands,
-  ...researchCommands,
   ...exportCommands,
   ...taskCommands,
   ...wordLookCommands,

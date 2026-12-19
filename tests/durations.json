@@ -495,7 +495,6 @@
   "tests/core/reprocessing.test.ts": 4.7,
   "tests/core/rerank.test.ts": 5.6,
   "tests/core/reranking.test.ts": 1.4,
-  "tests/core/research.test.ts": 8.1,
   "tests/core/restingMarkOlderVersion.test.ts": 0.2,
   "tests/core/retrieveFirst.test.ts": 5.2,
   "tests/core/revisedNewMind.test.ts": 5,

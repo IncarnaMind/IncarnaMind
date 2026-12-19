@@ -156,17 +156,6 @@ describe("Cost in words", () => {
     },
   );
 
-  test("the research plan says its estimate through the shared words", () => {
-    expect(
-      translate("en", "research.plan.estimate", {
-        cost: estimateText({ amount: 0.004, currency: "USD" }, null, t("en"), "en") ?? "",
-        from: 4,
-        to: 8,
-        model: "Claude Haiku 5.5",
-      }),
-    ).toBe("Under $0.01 · 4–8 min · Claude Haiku 5.5");
-  });
-
   test("what is set aside for running work is named apart from what was spent, and absent when nothing is", () => {
     const aside = [{ amount: 1.28, currency: "USD" as const }];
     expect(setAsideText(aside, t("en"), "en")).toBe("$1.28 set aside for work in progress");
