@@ -316,6 +316,13 @@ describe("the reference check sends what the model named an entry (#4382)", () =
     };
   }
 
+  // protects=a Block of several entries named whole, as an answer kept before entries were asked one by one, or one whose last entry ran on into the next paragraph, still sends each of its entries (#4244); fails_when=a whole Block's naming is read by its parts alone and its entries drop out of the lookup
+  test("a Block named whole sends each entry in it", () => {
+    const lines = [ALDRIDGE, `${BHATIA} ${COLE}`];
+    expect(sent("References", lines, [0, 1])).toEqual({ lines: [0, 1, 1], withheld: 0 });
+    expect(sent("References", lines, [0]).lines).toEqual([0]);
+  });
+
   // protects=an answer naming two entries, one of which was edited before the answer landed, still names the other: its number was asked by on that page; fails_when=the unchanged entry is kept as called a sentence and not looked up
   test("an answer about an edited entry still names the entry beside it", () => {
     const list = answering(WRAPPED);

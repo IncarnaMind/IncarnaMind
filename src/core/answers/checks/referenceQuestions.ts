@@ -15,9 +15,11 @@ import type { MindContent } from "../../mindContent";
 import type { CheckShare } from "./judgedOutside";
 import {
   answered,
+  askedOf,
   lookupBlock,
   lookupEntries,
   namedOf,
+  namedPiecesOf,
   numberedAsks,
   type OfferedBlock,
   type OfferedEntry,
@@ -152,6 +154,7 @@ function keepAnswer(
         parts(seen),
         new Set(namedParts.map(({ blockId }) => blockId)),
         proposal.texts,
+        namedPiecesOf(seen, answer),
       ),
     );
   }
@@ -186,7 +189,7 @@ export function referenceQuestionsOf<L extends ListLine>(
         for (const id of block.lines) share.held.set(id, task);
         share.left = Math.max(0, share.left - block.lines.length);
       }
-      return asks.map(({ b, text }) => ({ b, text }));
+      return asks.flatMap(askedOf);
     },
 
     lookupAsks(mindId, asked) {

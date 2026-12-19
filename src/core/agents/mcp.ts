@@ -175,7 +175,7 @@ const referenceBlocks = z
   .array(z.object({ b: z.number(), text: z.string() }))
   .optional()
   .describe(
-    "Paragraphs of the file's reference list to say which are entries of, in report_check.",
+    "Paragraphs of the file's reference list, one with several entries an entry at a time, to say which are entries of, in report_check.",
   );
 
 const GIVEN_PASSAGES =
