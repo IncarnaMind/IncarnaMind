@@ -54,6 +54,9 @@ export const listClass = "flex flex-col rounded-[10px] shadow-[inset_0_0_0_1px_v
 export const rowClass =
   "flex min-h-11 min-w-0 items-center gap-3 border-t border-rule px-3 py-2 first:border-t-0";
 
+export const appChoiceClass =
+  "-mx-2 -my-1 flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-1 hover:bg-hover";
+
 /** An app's mark in the list: its logo, else its name's first letters. */
 export function AppMark({ id, name }: { id: AgentClientId; name: string }) {
   const paths = PROVIDER_LOGOS[markOf(id) ?? ""];
@@ -241,7 +244,7 @@ export function FoundRow({
           </button>
         </div>
       ) : (
-        <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+        <label className={`${appChoiceClass} cursor-pointer has-checked:bg-frame`}>
           {words}
           <input
             type="checkbox"

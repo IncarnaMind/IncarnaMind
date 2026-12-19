@@ -119,7 +119,7 @@ export function WorkStep({
           return (
             <SetupChoice
               key={kind}
-              icon={<Icon className="size-[18px]" />}
+              icon={<Icon data-size="18" />}
               type="checkbox"
               name="work"
               value={kind}

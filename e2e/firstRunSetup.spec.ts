@@ -485,7 +485,7 @@ test("Settings › AI with nothing set: Your AI, and no way to set up a model in
   expect(await paletteOffers(window, "settings.addProvider", "Add an account or key")).toBe(0);
 });
 
-// protects=the setup holds its layout at 900 and 1,440 px, in English and Chinese, light and dark: one panel, no sideways scroll, the title where it was from step to step and the foot's buttons in view; fails_when=the panel overflows the window, the title moves between steps, or a button is cut off; no_claim=the steps' behaviour, tested above.
+// protects=the setup holds its layout at 900 and 1,440 px, in English and Chinese, light and dark: one panel, no sideways scroll, the title where it was from step to step and the foot's buttons in view; fails_when=the panel overflows the window, the foot covers the last choices, the title moves between steps, or a button is cut off; no_claim=the steps' behaviour, tested above.
 test("the setup holds at 900 and 1,440 px, in English and Chinese, light and dark", async () => {
   test.setTimeout(180_000);
   const window = await launch();
@@ -497,8 +497,12 @@ test("the setup holds at 900 and 1,440 px, in English and Chinese, light and dar
   ] as const) {
     await bridge(window).setLanguage(language);
     await bridge(window).setAppearance(appearance);
-    for (const width of [900, 1440]) {
-      await setWindowSize(app as ElectronApplication, window, width, 900);
+    for (const [width, height] of [
+      [900, 560],
+      [900, 900],
+      [1440, 900],
+    ] as const) {
+      await setWindowSize(app as ElectronApplication, window, width, height);
       const tops: number[] = [];
       for (const step of ["work", "ai", "meetings"]) {
         const panel = await atStep(window, step);
@@ -510,8 +514,17 @@ test("the setup holds at 900 and 1,440 px, in English and Chinese, light and dar
         const wayOn = panel.getByTestId(step === "ai" ? "setup-skip" : "setup-next");
         await expect(wayOn).toBeInViewport();
         tops.push((await panel.locator("#setup-title").boundingBox())?.y ?? -1);
-        await shot(window, `setup-${step}-${language}-${appearance}-${width}`);
-        if (step === "work") await chooseMeetings(window);
+        await shot(window, `setup-${step}-${language}-${appearance}-${width}x${height}`);
+        if (step === "work") {
+          const last = panel.getByTestId("setup-work").last();
+          await expect(last).toBeInViewport({ ratio: 1 });
+          const bottom = await last.evaluate((tile) => tile.getBoundingClientRect().bottom);
+          const foot = await panel
+            .getByTestId("setup-foot")
+            .evaluate((el) => el.getBoundingClientRect().top);
+          expect(bottom, `${language} ${appearance} ${width}x${height}`).toBeLessThanOrEqual(foot);
+          await chooseMeetings(window);
+        }
         if (step === "ai") await panel.getByTestId("setup-skip").click();
       }
       expect(new Set(tops).size, `${language} ${appearance} ${width}`).toBe(1);
