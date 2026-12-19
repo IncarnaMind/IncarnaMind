@@ -49,7 +49,6 @@ export function logActivity(
   /** What was last logged about each Document, Connector…, so only changes are logged. */
   const documents = new Map<string, string>();
   const files = new Map<string, string>();
-  const tagging = new Map<string, string>();
   const connectors = new Map<string, string>();
   const signIns = new Map<string, string>();
   const tasks = new Map<string, string>();
@@ -82,14 +81,6 @@ export function logActivity(
       bytes: first ? document.size : undefined,
       pages: document.pageCount ?? undefined,
     });
-  };
-
-  const onTagged = (list: Document[]) => {
-    for (const document of list) {
-      const error = document.tagging === "failed" ? (document.taggingError?.kind ?? "unknown") : "";
-      if (!changed(tagging, document.id, `${document.tagging}:${error}`)) continue;
-      if (error) log.warn("tagging.failed", { documentId: document.id, errorKind: error });
-    }
   };
 
   const onConnectors = (list: Connector[]) => {
@@ -142,7 +133,6 @@ export function logActivity(
   const stops = [
     events.on("document.status", onDocument),
     events.on("task.changed", onTask),
-    events.on("documents.tagged", onTagged),
     events.on("connectors.changed", onConnectors),
     events.on("answer.failed", ({ answerId, error }) =>
       log.warn("answer.failed", {
@@ -171,7 +161,6 @@ export function logActivity(
     documentDeleted(documentId) {
       documents.delete(documentId);
       files.delete(documentId);
-      tagging.delete(documentId);
       log.info("document.deleted", { documentId });
     },
     testFailed(what, errorKind) {

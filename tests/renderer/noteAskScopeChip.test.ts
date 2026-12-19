@@ -166,8 +166,6 @@ const makeDoc = (id: string, name: string, extra: Partial<Document> = {}): Docum
     readHiddenSheets: false,
     folderId: null,
     tags: [],
-    tagging: "tagged",
-    taggingError: null,
     creationDate: null,
     modifiedAt: null,
     fileCreatedAt: null,

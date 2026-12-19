@@ -1,7 +1,7 @@
 /**
  * Decision models on hosts other than TypeSafe's Jev (#1907): Decider, d1-ultra, Clef and the
  * rest, through OpenRouter, Perplexity, Liquid AI, Cloudflare Workers AI, OpenAI or Alibaba Cloud
- * (../providers/catalog/decisions.ts), each answering with the probability of a yes.
+ * (./catalog/decisions.ts), each answering with the probability of a yes.
  *
  * A host's own key lives in the keychain, never in SQLite; Cloudflare's account ID and the Model
  * Studio workspace are per device, like the key. A host that uses a chat provider's key reads it
@@ -9,8 +9,12 @@
  */
 import type { DataFlowId, DecisionHostStatus, ExternalService, SetDecisionKeyInput } from "../api";
 import type { Consent } from "../consent";
-import { InvalidInputError, isRecord, LocalModeError, TaggingNotReadyError } from "../errors";
-import { parseApiKey } from "../providers/apiKey";
+import { DecisionHostNotReadyError, InvalidInputError, isRecord, LocalModeError } from "../errors";
+import { redactMessage } from "../redact";
+import type { Secrets } from "../secrets";
+import { createSendGate, gateStop } from "../sendGate";
+import type { SettingsStore } from "../settings";
+import { parseApiKey } from "./apiKey";
 import {
   DECISION_HOST_ENTRIES,
   DECISION_HOSTS,
@@ -23,22 +27,14 @@ import {
   isDecisionHost,
   isDecisionModelId,
   validAccount,
-} from "../providers/catalog/decisions";
-import { type AskJevInput, askJev, JevRequestError } from "../providers/jev";
-import { classifyProviderError } from "../providers/providerErrors";
-import { redactMessage } from "../redact";
-import type { Secrets } from "../secrets";
-import { createSendGate, gateStop } from "../sendGate";
-import type { SettingsStore } from "../settings";
+} from "./catalog/decisions";
+import { createDecisionListings } from "./decisionListings";
+import { type AskJevInput, askJev, JevRequestError } from "./jev";
+import { classifyProviderError } from "./providerErrors";
 
 /** A per-device value, outside `DeviceSettings`: the accounts the hosts ask for, by host. */
 const ACCOUNTS_KEY = "decisionHosts";
 const keyName = (host: DecisionHost) => `decision:${host}:api-key`;
-
-/** How long a host's list of models is kept before it is asked again. */
-const MODEL_LIST_TTL_MS = 6 * 60 * 60 * 1000;
-const MODEL_LIST_TIMEOUT_MS = 15_000;
-const LIST_FAILURE_TTL_MS = 5 * 60 * 1000;
 
 const CHECK_TIMEOUT_MS = 30_000;
 
@@ -61,38 +57,11 @@ export interface DecisionHostsOptions {
   now?(): number;
 }
 
-/**
- * OpenRouter's listing of its decision models (`data[].id`, `name` as "Maker: Model",
- * `pricing.prompt` in dollars a token). A `:free` variant is left out: its daily cap would stop
- * tagging part way.
- */
-function listedModels(body: unknown): DecisionModel[] {
-  if (!isRecord(body) || !Array.isArray(body.data)) return [];
-  return body.data.flatMap((item: unknown): DecisionModel[] => {
-    if (!isRecord(item) || !isDecisionModelId(item.id) || item.id.endsWith(":free")) return [];
-    const label = typeof item.name === "string" ? item.name : item.id;
-    const [maker, name] = label.includes(": ") ? label.split(": ", 2) : ["", label];
-    const prompt = isRecord(item.pricing) ? Number(item.pricing.prompt) : Number.NaN;
-    return [
-      {
-        id: item.id,
-        name: name || item.id,
-        maker: maker || "",
-        inputPerMillion: Number.isFinite(prompt) ? prompt * 1e6 : null,
-      },
-    ];
-  });
-}
-
 export type DecisionHosts = ReturnType<typeof createDecisionHosts>;
 
 export function createDecisionHosts(options: DecisionHostsOptions) {
   const { settings, secrets, consent, signal } = options;
   const gate = createSendGate(consent, options.localOnly);
-  const now = options.now ?? Date.now;
-  /** A host's own listing as last read; null when that read failed. */
-  const listings = new Map<DecisionHost, { at: number; models: DecisionModel[] | null }>();
-  const reading = new Map<DecisionHost, Promise<DecisionModel[] | null>>();
 
   /** The account each host asks for, with the region its key was for when it was saved. */
   const saved = (): Partial<Record<DecisionHost, DecisionHostAddress>> => {
@@ -171,29 +140,11 @@ export function createDecisionHosts(options: DecisionHostsOptions) {
     }
   };
 
-  /** Reads a host's listing once for every view that asks meanwhile; null when it can't. */
-  async function readListing(host: DecisionHost): Promise<DecisionModel[] | null> {
-    const origin = options.origins?.[host] ?? decisionOrigin(host, addressOf(host));
-    try {
-      const response = await fetch(`${origin}/api/v1/models?output_modalities=decisions`, {
-        headers: { accept: "application/json" },
-        signal: AbortSignal.any([signal, AbortSignal.timeout(MODEL_LIST_TIMEOUT_MS)]),
-      });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const models = listedModels(await response.json());
-      listings.set(host, { at: now(), models });
-      return models;
-    } catch (error) {
-      if (signal.aborted) throw error;
-      console.error(
-        `${DECISION_HOST_ENTRIES[host].name.en}'s list of decision models couldn't be read.`,
-        error,
-      );
-      // Offline, Settings doesn't wait on it again for a while.
-      listings.set(host, { at: now(), models: null });
-      return null;
-    }
-  }
+  const listedBy = createDecisionListings({
+    originOf: (host) => options.origins?.[host] ?? decisionOrigin(host, addressOf(host)),
+    signal,
+    now: options.now ?? Date.now,
+  });
 
   /**
    * The models a host offers: the measured ones, best first, then any its own listing adds. The
@@ -205,17 +156,7 @@ export function createDecisionHosts(options: DecisionHostsOptions) {
     const entry = DECISION_HOST_ENTRIES[host];
     const service = savedService(host);
     if (!entry.listsModels || !key || !service || !listAllowed(service)) return [...entry.models];
-    const kept = listings.get(host);
-    const fresh = kept && now() - kept.at < (kept.models ? MODEL_LIST_TTL_MS : LIST_FAILURE_TTL_MS);
-    let listed = fresh ? kept.models : null;
-    if (!fresh) {
-      let asking = reading.get(host);
-      if (!asking) {
-        asking = readListing(host).finally(() => reading.delete(host));
-        reading.set(host, asking);
-      }
-      listed = await asking;
-    }
+    const listed = await listedBy(host);
     if (!listed) return [...entry.models];
     const measured = new Set(entry.models.map((model) => model.id));
     return [...entry.models, ...listed.filter((model) => !measured.has(model.id))];
@@ -247,21 +188,21 @@ export function createDecisionHosts(options: DecisionHostsOptions) {
     const entry = DECISION_HOST_ENTRIES[host];
     const key = await keyOf(host);
     if (!key) {
-      throw new TaggingNotReadyError({
-        key: "error.tagging.decisionKeyMissing",
+      throw new DecisionHostNotReadyError({
+        key: "error.check.decisionKeyMissing",
         values: { provider: entry.name.en },
       });
     }
     // Any model the host serves can be chosen by name; one it doesn't serve, it refuses in words.
     if (!isDecisionModelId(modelId)) {
-      throw new TaggingNotReadyError({ key: "error.library.classifierModel" });
+      throw new DecisionHostNotReadyError({ key: "error.check.decisionModel" });
     }
     const address = addressOf(host);
     const endpoint = endpointOf(host, modelId, address);
     const service = decisionService(host, address);
     if (!endpoint || !service || !keyFitsAccount(host, key)) {
-      throw new TaggingNotReadyError({
-        key: "error.tagging.decisionAccountMissing",
+      throw new DecisionHostNotReadyError({
+        key: "error.check.decisionAccountMissing",
         values: { provider: entry.name.en },
       });
     }
@@ -370,8 +311,8 @@ export function createDecisionHosts(options: DecisionHostsOptions) {
 
     /**
      * A model on a host to ask on `flow`, which the User allows where they choose the model.
-     * Throws TaggingNotReadyError while the host can't take a request; a request throws what the
-     * send gate does when the flow may not go to the host now.
+     * Throws DecisionHostNotReadyError while the host can't take a request; a request throws what
+     * the send gate does when the flow may not go to the host now.
      */
     async asker(
       host: DecisionHost,

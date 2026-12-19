@@ -69,11 +69,9 @@ export interface Endpoint {
  * - "answers": the default for Answers, the provider's cheaper capable model;
  * - "strongest": its strongest model for Answers, one click away from the default;
  * - "quickTasks": a small, cheap model for the calls that don't write the Answer;
- * - "images": the model that reads images and scanned pages;
- * - "tagging": the model that tags and organizes Documents, only where it isn't
- *   the quick-tasks model, which tags otherwise.
+ * - "images": the model that reads images and scanned pages.
  */
-export type Role = "answers" | "strongest" | "quickTasks" | "images" | "tagging";
+export type Role = "answers" | "strongest" | "quickTasks" | "images";
 
 /** What a provider does with the data it is sent through its API. */
 export interface DataUse {

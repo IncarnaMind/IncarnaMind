@@ -53,8 +53,6 @@ const doc = (id: string, name: string, status: DocumentStatus = "ready"): Docume
   convertedFrom: null,
   folderId: null,
   tags: [],
-  tagging: "off",
-  taggingError: null,
   creationDate: null,
   modifiedAt: null,
   fileCreatedAt: null,

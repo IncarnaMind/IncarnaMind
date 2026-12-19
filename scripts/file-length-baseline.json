@@ -192,7 +192,6 @@
   "src/core/sources/index.ts": 557,
   "src/core/storage/migrations.ts": 3809,
   "src/core/suggestions/index.ts": 351,
-  "src/core/tags/decisionHosts.ts": 314,
   "src/core/tags/index.ts": 631,
   "src/core/tools/commands/folders.ts": 340,
   "src/core/tools/commands/run.ts": 727,

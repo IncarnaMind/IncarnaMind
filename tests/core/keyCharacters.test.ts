@@ -43,7 +43,7 @@ describe("A key pasted now is refused on every route, with nothing stored", () =
         }),
     ],
     ["Ordering results", (core) => core.saveRerankSettings({ kind: "cohere", apiKey: BAD_KEY })],
-    ["Tagging with Jev", (core) => core.saveJevSettings({ apiKey: BAD_KEY })],
+    ["Jev", (core) => core.saveJevSettings({ apiKey: BAD_KEY })],
     [
       "Meeting transcription",
       (core) => core.setTranscriptionKey({ route: "soniox", apiKey: BAD_KEY }),

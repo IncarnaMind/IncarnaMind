@@ -73,7 +73,6 @@ import type {
   ScannedText,
   SearchMode,
   SkippedFile,
-  TaggingState,
   TranscriptSpeakers,
   UnreadFile,
 } from "../api";
@@ -214,10 +213,6 @@ interface DocumentRow {
   unread_parts: string | null;
   read_hidden_sheets: number;
   folder_id: string | null;
-  tagging_status: string;
-  tagging_error_kind: string | null;
-  tagging_error_message: string | null;
-  tagging_error_resets_at: string | null;
   embedding_model: string | null;
   path: string;
   linked_folder_id: string | null;
@@ -338,9 +333,8 @@ const versionMomentOf = (row: Pick<DocumentRow, "file_mtime_ms">, readAt: string
     : new Date(row.file_mtime_ms).toISOString();
 
 const COLUMNS = `id, content_hash, name, kind, size, page_count, status,
-  failure_reason, failure_message, unread_parts, read_hidden_sheets, folder_id, tagging_status,
-  tagging_error_kind,
-  tagging_error_message, tagging_error_resets_at, embedding_model, path, linked_folder_id, file_status,
+  failure_reason, failure_message, unread_parts, read_hidden_sheets, folder_id,
+  embedding_model, path, linked_folder_id, file_status,
   source_kind, creation_date, title, own_file, converted_from, your_note_mind_id, your_note_at,
   meeting_mind_id, counted_as_evidence, not_cited, cited_by, processing_version, keywords_version, file_mtime_ms,
   file_created_ns, file_properties, speakers, text_encoding, created_at,
@@ -422,18 +416,6 @@ export function parseListOptions(options: unknown): {
     throw new InvalidInputError("A Linked folder id must be a non-empty string, or null.");
   }
   return { folderId, includeSubfolders, tagId, linkedFolderId };
-}
-
-/** Tagging states as stored (`documents.tagging_status`); "skipped" is worked out from the status. */
-type StoredTaggingState = Exclude<TaggingState, "skipped">;
-
-/** Where automatic tagging is, from what is stored and the Document's processing status. */
-function taggingOf(status: string, stored: string): TaggingState {
-  if (stored === "tagged") return "tagged"; // kept while the Document is processed again
-  if (status === "ready" || status === "embedding" || status === "waiting-for-model")
-    return stored as StoredTaggingState;
-  if (status === "failed" || status === "no-text") return "skipped";
-  return "pending";
 }
 
 /**
@@ -784,7 +766,6 @@ export function createDocuments(options: DocumentsOptions) {
     log,
     parseUnreadParts,
     readStoredSpeakers,
-    taggingOf,
     statusOf,
     progressOf,
     scanProgressOf: (documentId) => scanProgress.get(documentId) ?? null,

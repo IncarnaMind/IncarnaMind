@@ -5,8 +5,6 @@ import type {
   DocumentFileStatus,
   DocumentKind,
   DocumentStatus,
-  ProviderErrorKind,
-  TaggingState,
   TranscriptSpeakers,
 } from "../api";
 import { referenceOf } from "../referenceRecords/store";
@@ -42,10 +40,6 @@ export interface DocumentMapperRow {
   unread_parts: string | null;
   read_hidden_sheets: number;
   folder_id: string | null;
-  tagging_status: string;
-  tagging_error_kind: string | null;
-  tagging_error_message: string | null;
-  tagging_error_resets_at: string | null;
   embedding_model: string | null;
   path: string;
   linked_folder_id: string | null;
@@ -77,7 +71,6 @@ export interface DocumentMapperDeps<TRow extends DocumentMapperRow> {
   log: Logger;
   parseUnreadParts(raw: string | null): Document["unreadParts"];
   readStoredSpeakers(raw: string | null): { speakers: TranscriptSpeakers | null; dropped: number };
-  taggingOf(status: string, taggingStatus: string): TaggingState;
   statusOf(row: TRow): DocumentStatus;
   progressOf(row: TRow): Document["progress"];
   scanProgressOf(documentId: string): Document["scan"];
@@ -125,7 +118,6 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
       loggedSpeakers.add(row.id);
       log.warn("documents.speakersUnreadable", { documentId: row.id, dropped: speakers.dropped });
     }
-    const tagging = deps.taggingOf(row.status, row.tagging_status);
     const status = deps.statusOf(row);
     const failed = status === "failed";
     const stillReading = deps.stillReadingOf(row);
@@ -168,17 +160,6 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
       readHiddenSheets: row.read_hidden_sheets === 1,
       folderId: row.folder_id,
       tags: sides ? (sides.tags.get(row.id) ?? []) : tagsOfDocument(db, row.id),
-      tagging,
-      taggingError:
-        tagging === "failed" || (tagging === "waiting-for-provider" && row.tagging_error_kind)
-          ? {
-              kind: (row.tagging_error_kind ?? "unknown") as ProviderErrorKind,
-              message: row.tagging_error_message ?? "",
-              ...(row.tagging_error_resets_at !== null && {
-                resetsAt: row.tagging_error_resets_at,
-              }),
-            }
-          : null,
       creationDate:
         row.creation_date && !isPlaceholderDate(row.creation_date) ? row.creation_date : null,
       modifiedAt: row.file_mtime_ms === null ? null : new Date(row.file_mtime_ms).toISOString(),
