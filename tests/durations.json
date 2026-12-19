@@ -1305,7 +1305,6 @@
   "tests/shared/figureWatts.test.ts": 0,
   "tests/shared/figures.test.ts": 0.4,
   "tests/shared/fileProperties.test.ts": 0,
-  "tests/shared/firstLineOfBlocks.test.ts": 0,
   "tests/shared/firstRunWords.test.ts": 0,
   "tests/shared/formula.test.ts": 3.6,
   "tests/shared/gap.test.ts": 0,

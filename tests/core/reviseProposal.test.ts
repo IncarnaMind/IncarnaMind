@@ -7,7 +7,7 @@ import {
 } from "../../src/core/agents/access";
 import { CONVERSATION_TOOLS, createAskedChecks } from "../../src/core/agents/askedChecks";
 import { createHandOverTurns } from "../../src/core/agents/handedFiles";
-import { parseReviseProposal, reviseRequestFor } from "../../src/core/agents/reviseProposal";
+import { parseReviseProposal, reviseTargetFor } from "../../src/core/agents/reviseProposal";
 import { createAgentWorkings } from "../../src/core/agents/workings";
 import {
   BLOCK_ID_ATTRIBUTE,
@@ -63,7 +63,7 @@ describe("Change Card follow-up revision helpers", () => {
     expect(() => parseReviseProposal("bad")).toThrow(InvalidInputError);
   });
 
-  test("extracts reviseProposal request only for a matching conversation grant and Note", () => {
+  test("finds the revision only for a matching conversation grant and Note", () => {
     const grant = {
       kind: "conversation" as const,
       tools: CONVERSATION_TOOLS,
@@ -72,10 +72,10 @@ describe("Change Card follow-up revision helpers", () => {
         reviseProposal: { request: "req-9", ids: ["p1"] },
       },
     };
-    expect(reviseRequestFor(grant, "mind-1")).toBe("req-9");
-    expect(reviseRequestFor(grant, "mind-other")).toBeUndefined();
-    expect(reviseRequestFor({ kind: "check" }, "mind-1")).toBeUndefined();
-    expect(reviseRequestFor(undefined, "mind-1")).toBeUndefined();
+    expect(reviseTargetFor(grant, "mind-1")).toEqual({ request: "req-9", ids: ["p1"] });
+    expect(reviseTargetFor(grant, "mind-other")).toBeUndefined();
+    expect(reviseTargetFor({ kind: "check" }, "mind-1")).toBeUndefined();
+    expect(reviseTargetFor(undefined, "mind-1")).toBeUndefined();
   });
 
   test("captures reviseProposal before async waits so taking a normal question mid-call cannot apply the revision without review", async () => {

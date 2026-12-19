@@ -19,10 +19,6 @@ import {
   workbookCellsOf,
 } from "../../src/core/answers/checks/standing";
 import { tableClaim, workbookCellHeadings } from "../../src/core/answers/checks/verifyTables";
-import {
-  MOST_TYPED_NUMBERS,
-  MOST_WORKBOOK_ITEMS,
-} from "../../src/core/answers/checks/verifyWorkbook";
 import { verificationOf } from "../../src/shared/verification";
 import { workbookItemKey } from "../../src/shared/workbookTable";
 import { connectLegacyAgent } from "../helpers/agents";
@@ -254,7 +250,7 @@ describe("Check a workbook", () => {
     ]);
     coreRef = core;
 
-    // 2 sheets × 600 typed numbers = 1,200 typed numbers (> MOST_TYPED_NUMBERS = 1,000).
+    // 2 sheets × 600 typed numbers = 1,200, more than the 1,000 one check once took.
     const large = new WorkbookBuilder();
     const first = large.sheet("First");
     first.text("A1", "Item").text("B1", "Value");
@@ -334,7 +330,7 @@ describe("Check a workbook", () => {
     expect(stopEvents).not.toContain("sort:Second");
     expect(stopEvents).not.toContain(`check:${SECOND_CLAIM}`);
 
-    // A wide workbook above MOST_WORKBOOK_ITEMS (4,000) is also admitted, never refused.
+    // A wide workbook of 4,200 items, more than the 4,000 one check once took, is also admitted.
     const wide = new WorkbookBuilder();
     const wideSheet = wide.sheet("Wide");
     for (let row = 1; row <= 600; row++) {
@@ -352,8 +348,6 @@ describe("Check a workbook", () => {
     if (!wideDoc) throw new Error("Wide.xlsx wasn't added.");
     const wideStart = await checkFile(core, wideDoc.id);
     expect(wideStart.start.kind).toBe("app");
-    expect(600 * 7).toBeGreaterThan(MOST_WORKBOOK_ITEMS);
-    expect(600 * 2).toBeGreaterThan(MOST_TYPED_NUMBERS);
   });
 
   test("a workbook with nothing to check says so", async () => {
