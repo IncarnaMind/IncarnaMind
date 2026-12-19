@@ -148,7 +148,7 @@
   "src/core/exports/xlsx.ts": 303,
   "src/core/figureSchedule.ts": 1284,
   "src/core/layout.ts": 1063,
-  "src/core/library/index.ts": 969,
+  "src/core/library/index.ts": 878,
   "src/core/meetings/candidateReviews.ts": 332,
   "src/core/meetings/echo.ts": 489,
   "src/core/meetings/factProtocol.ts": 410,

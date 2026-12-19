@@ -34,9 +34,6 @@ const filed = (documentId: string, groupId: string): DocumentGroupAssignment => 
   documentId,
   groupId,
   source: "user",
-  status: "classified",
-  error: null,
-  model: null,
 });
 const library = {
   groups,

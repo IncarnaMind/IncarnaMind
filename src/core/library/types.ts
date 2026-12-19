@@ -1,5 +1,3 @@
-import type { ProviderError } from "../api";
-
 /** An in-app folder. The legacy Group API name keeps saved assignments compatible. */
 export interface LibraryGroup {
   id: string;
@@ -23,23 +21,12 @@ export interface LibraryGroup {
   updatedAt: string;
 }
 
-export interface ClassificationModel {
-  id: string;
-  images: boolean;
-  reason: "text" | "visual" | "slow" | "memory" | "unavailable" | "selected";
-}
-
-export type ClassificationStatus = "pending" | "classifying" | "classified" | "waiting" | "failed";
-
 export interface DocumentGroupAssignment {
   documentId: string;
   groupId: string | null;
   /** When it joined this Folder (ISO 8601, UTC), kept by Undo; absent in older clients. */
   filedAt?: string;
   source: "automatic" | "user";
-  status: ClassificationStatus;
-  error: ProviderError | null;
-  model: ClassificationModel | null;
 }
 
 /** A Document's place as a change found or left it: its assignment, or none. */
