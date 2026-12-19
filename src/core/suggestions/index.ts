@@ -464,5 +464,3 @@ export function createSuggestions(options: SuggestionsOptions) {
     },
   };
 }
-
-export type Suggestions = ReturnType<typeof createSuggestions>;

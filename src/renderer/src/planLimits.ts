@@ -8,8 +8,6 @@ import { create } from "zustand";
 import type { ChatGptPlanStatus, ProviderErrorKind } from "../../core/api";
 import { useAnswers } from "./answers";
 import { core } from "./core";
-import { formatResetTime } from "./cost";
-import { useLanguage } from "./i18n";
 
 type PlanLimitsState = Pick<ChatGptPlanStatus, "models" | "limits">;
 
@@ -34,32 +32,6 @@ export function usePlanLimits(): PlanLimitsState | null {
     if (!asked) ask();
   }, []);
   return usePlanStatus((state) => state.plan);
-}
-
-/**
- * The plan's stand-in while it lasts, with when it ends as the User reads a
- * time (`untilTime`, null when the plan didn't say). At that time it ends,
- * and the chip shows the chosen model again.
- */
-export function usePlanStandIn(): {
-  insteadOf: string;
-  modelId: string;
-  untilTime: string | null;
-} | null {
-  const language = useLanguage();
-  const standIn = usePlanLimits()?.limits.standIn ?? null;
-  const until = standIn?.until ?? null;
-  useEffect(() => {
-    if (!until) return;
-    const timer = setTimeout(ask, Math.max(0, Date.parse(until) - Date.now()));
-    return () => clearTimeout(timer);
-  }, [until]);
-  if (!standIn || (until && Date.parse(until) <= Date.now())) return null;
-  return {
-    insteadOf: standIn.insteadOf,
-    modelId: standIn.modelId,
-    untilTime: until && formatResetTime(until, language),
-  };
 }
 
 /**

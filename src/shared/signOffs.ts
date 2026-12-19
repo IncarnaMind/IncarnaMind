@@ -329,12 +329,6 @@ const sourceOf = (citation: CitedSource) => ({
   quote: citation.quote ?? null,
 });
 
-/** Whether anyone marked the cell, before its content is worth reading. */
-export const comparisonCellMarked = (
-  records: readonly SignOffRecord[],
-  target: SignOffTarget,
-): boolean => records.some((record) => keyOf(record.target) === keyOf(target));
-
 /** Every person's mark on a cell, as each shows now: changed once its Answer or a source's version did. */
 export function comparisonCellMarksNow(
   records: readonly SignOffRecord[],
@@ -367,17 +361,6 @@ export function comparisonCellSignOff(
       )
     : null;
 }
-
-/** Whether a refill leaves a cell alone: someone's mark on it stands on its Answer as it is now. */
-export const comparisonCellChecked = (
-  records: readonly SignOffRecord[],
-  target: SignOffTarget,
-  content: ComparisonCellContent,
-  versions: ReadonlyMap<string, string> | null,
-): boolean =>
-  comparisonCellMarksNow(records, target, content, versions, null).some(
-    (now) => now.state === "checked",
-  );
 
 /** The mark on `target` to show: the User's own, else the newest of another person's. */
 export const signOffOn = (

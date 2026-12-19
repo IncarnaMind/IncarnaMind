@@ -490,17 +490,6 @@ export function parseFormula(formula: string): FormulaNode {
 /** A cell's A1 reference: "C12". */
 export const cellName = (row: number, column: number): string => `${columnName(column)}${row}`;
 
-/** A range as A1 text: "C12", "C3:C12", "C:C", "3:3". */
-export function rangeName(range: CellRange): string {
-  if (range.top === 1 && range.bottom === LAST_ROW)
-    return `${columnName(range.left)}:${columnName(range.right)}`;
-  if (range.left === 0 && range.right === LAST_COLUMN) return `${range.top}:${range.bottom}`;
-  const from = cellName(range.top, range.left);
-  return range.top === range.bottom && range.left === range.right
-    ? from
-    : `${from}:${cellName(range.bottom, range.right)}`;
-}
-
 function shiftedEnd(end: WrittenEnd, rows: number, columns: number): string | null {
   const column = end.column === null ? null : end.columnFixed ? end.column : end.column + columns;
   const row = end.row === null ? null : end.rowFixed ? end.row : end.row + rows;

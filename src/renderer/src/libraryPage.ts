@@ -18,12 +18,6 @@ type Translate = (key: MessageKey, params?: MessageParams) => string;
 /** Not in a Folder's section, as a key beside the Folders' ids. */
 export const NOT_IN_A_FOLDER = "not-in-a-folder";
 
-/** The Recently deleted section at the page's foot. */
-export const RECENTLY_DELETED = "recently-deleted";
-
-/** How many Documents a section lists before "Show all N". */
-export const FIRST_ROWS = 8;
-
 export interface LibrarySection {
   /** The Folder's id, or `NOT_IN_A_FOLDER`. */
   key: string;
@@ -37,14 +31,6 @@ export function rootFolders<T extends { id: string; parentId: string | null }>(
 ): T[] {
   const ids = new Set(folders.map((folder) => folder.id));
   return folders.filter((folder) => folder.parentId === null || !ids.has(folder.parentId));
-}
-
-/** The Folders directly inside a Folder (or the top level), in the order given. */
-export function childrenOf(
-  folders: readonly LibraryGroup[],
-  parentId: string | null,
-): LibraryGroup[] {
-  return folders.filter((folder) => folder.parentId === parentId);
 }
 
 /**
@@ -218,6 +204,3 @@ export function problemText(problem: LibraryProblem, t: Translate): string {
   const words = PROBLEM_WORDS[problem.kind];
   return t(problem.count === 1 ? words.one : words.many, { count: problem.count });
 }
-
-/** The Source location option for the Documents added on their own (CONTEXT.md: Other Documents). */
-export const OTHER_DOCUMENTS = "other";

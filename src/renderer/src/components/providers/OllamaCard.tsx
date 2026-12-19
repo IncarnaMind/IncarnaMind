@@ -1,11 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChatProvider, OllamaPullProgress, OllamaStatus } from "../../../../core/api";
+import type { OllamaStatus } from "../../../../core/api";
 import { core } from "../../core";
-import { errorMessage } from "../../errors";
-import { useT } from "../../i18n";
-import { localModeChosen } from "../../localMode";
 import { useAppStore } from "../../store";
-import { useKeepLocal } from "./KeepLocalChoice";
 
 /** `open` resolves null when Ollama's app couldn't be opened; that failure is already reported. */
 export function useOllamaStatus() {
@@ -66,56 +62,3 @@ export function useOllamaStatus() {
 
   return { status, opening, retryComing, detect, open };
 }
-
-/**
- * Local mode: whether Ollama runs on its default port, and, if it does, one
- * call that pulls the recommended model (with progress) and makes it the
- * default chat model, or, with `keepDefault`, leaves a default there is.
- * `localModeUnasked`: no "Also keep everything on this computer" box is
- * shown, so turning Local mode on is said with the model, and Change.
- */
-export function useOllama(
-  onSaved: (provider: ChatProvider) => void,
-  undoPlace?: string,
-  {
-    keepDefault = false,
-    localModeUnasked = false,
-  }: { keepDefault?: boolean; localModeUnasked?: boolean } = {},
-) {
-  const t = useT();
-  const { status, opening, retryComing, detect, open } = useOllamaStatus();
-  const [pulling, setPulling] = useState(false);
-  const [progress, setProgress] = useState<OllamaPullProgress | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => core.on("ollama.pullProgress", setProgress), []);
-
-  const keepLocal = useKeepLocal(status?.running === true);
-
-  const use = async () => {
-    setPulling(true);
-    setProgress(null);
-    setError(null);
-    try {
-      const wasOn = (await core.getEmbeddingSettings()).localOnly;
-      const provider = await core.selectOllama({
-        ...(keepLocal.setUp && { localOnly: keepLocal.checked }),
-        ...(keepDefault && { keepDefault }),
-      });
-      await localModeChosen(
-        wasOn,
-        undoPlace,
-        localModeUnasked ? status?.recommendedModel : undefined,
-      );
-      onSaved(provider);
-    } catch (failure) {
-      setError(errorMessage(failure, t));
-    } finally {
-      setPulling(false);
-    }
-  };
-
-  return { status, pulling, progress, error, keepLocal, opening, retryComing, detect, open, use };
-}
-
-export type Ollama = ReturnType<typeof useOllama>;
