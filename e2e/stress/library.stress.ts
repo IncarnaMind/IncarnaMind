@@ -1418,6 +1418,8 @@ test.describe("Library Stress Pass (#4226)", () => {
         .getByTestId("all-open")
         .click();
       const versionViewer = window.getByTestId("viewer").last();
+      const versionChip = versionViewer.getByTestId("version-chip");
+      await expect(versionChip).toHaveCount(1, { timeout: 15_000 });
       await openViewerVersions(window, versionViewer);
       const popover = window.getByTestId("version-list-popover");
       await expect(popover).toBeVisible();
@@ -1434,7 +1436,7 @@ test.describe("Library Stress Pass (#4226)", () => {
       });
       await popover.getByTestId("version-row").last().locator("button.version-row").click();
       await expect(versionViewer.getByTestId("version-top-bar")).toBeVisible();
-      await expect(versionViewer.getByTestId("version-chip")).toBeVisible();
+      await expect(versionChip).toBeVisible();
       await expect(versionViewer.getByTestId("version-text-readonly")).toContainText("Revision 1");
       await captureStill(window, {
         id: "viewer-version-readonly-1440-en-light",
