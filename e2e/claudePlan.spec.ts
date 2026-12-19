@@ -1,8 +1,11 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { ClaudeAccountStatus, CoreBridge } from "../src/core/api";
 import { createFakeAnthropic, type FakeAnthropic } from "../tests/helpers/fakeAnthropic";
 import {
   acceptPlainTextKeys,
+  addDocuments,
   closeSettings,
   createDataFolder,
   interceptOpenExternal,
@@ -25,14 +28,17 @@ import {
 const USAGE = "Answers count toward your Claude Pro, Max or Team limits.";
 
 let dataDir: string;
+let sources: string;
 let fake: FakeAnthropic;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
+  sources = await createDataFolder();
   fake = await createFakeAnthropic();
 });
 test.afterEach(async () => {
   await fake.close();
   await removeDataFolder(dataDir);
+  await removeDataFolder(sources);
 });
 
 const account = (window: Page): Promise<ClaudeAccountStatus> =>
@@ -151,10 +157,15 @@ test("Settings: Cancel keeps nothing; signed in, the row names the account and S
 
     fake.refuseRefresh = "invalid_grant";
     await closeSettings(window);
+    // A check with a Document to check against is a request on the plan: it fails on the refresh.
+    const ferry = join(sources, "Ferry.txt");
+    await writeFile(ferry, "The ferry runs hourly from the north pier.\n");
+    await addDocuments(window, [ferry]);
     await window.evaluate(async () => {
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      const result = await core.askInConversation({ text: "What is in my Documents?" });
-      if (!result.asked) throw new Error(`The Question wasn't asked: ${result.reason}`);
+      await core
+        .checkClaim({ claim: "The ferry runs twice a day from the north pier." })
+        .catch(() => undefined);
     });
     await expect.poll(async () => (await account(window)).account.state).toBe("expired");
 

@@ -152,7 +152,7 @@ test("a dialog that prevents Esc stays open, and the store still agrees", async 
   const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
-    // A provider chosen before choosing was the consent: the first Question asks.
+    // A provider chosen before choosing was the consent: the first check asks.
     await saveProviderUnasked(window, {
       kind: "openai-compatible",
       baseUrl: "https://llm.example.com/v1",
@@ -160,10 +160,10 @@ test("a dialog that prevents Esc stays open, and the store still agrees", async 
     });
     await newMindAndType(window, "Alpha");
     const consent = window.getByTestId("consent-dialog");
-    // Not awaited: the Question waits on the dialog's answer.
+    // Not awaited: the check waits on the dialog's answer.
     await window.evaluate(() => {
       const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-      void core.askInConversation({ text: "A first Question?" });
+      void core.checkClaim({ claim: "A first claim." });
     });
     await expect(consent).toBeVisible();
 
