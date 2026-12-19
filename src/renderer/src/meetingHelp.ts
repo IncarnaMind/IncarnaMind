@@ -25,14 +25,12 @@ import {
   type MeetingPanelBridge,
 } from "../../shared/meetingPanel";
 import { keysHere } from "./commands/keymap";
-import { useComposer } from "./composer";
-import { noMoveSinceAsked, openConversation, useConversations } from "./conversations";
+import { useConversations } from "./conversations";
 import { core, files } from "./core";
 import { errorMessage } from "./errors";
 import { helpToKeep } from "./helpReply";
 import { translateNow } from "./i18n";
 import { isLive, useMeetings } from "./meetings";
-import { hiddenForOwnAiNow } from "./ownAiPanel";
 import { useAppStore } from "./store";
 import { openTranscriptOfNote } from "./transcripts";
 import { windowKeysOf } from "./windowKeys";
@@ -198,20 +196,9 @@ export const liveMeetingNow = (): Meeting | undefined =>
 export async function askHelpInAssistant(kind: MeetingHelpKind): Promise<void> {
   const meeting = liveMeetingNow();
   if (!meeting) return;
-  const stayed = noMoveSinceAsked();
-  // With only their own AI, the help is read in the floating panel: the assistant isn't shown (#3612).
-  if (hiddenForOwnAiNow() && !useMeetingHelp.getState().panel.shown) files.showMeetingPanel(true);
-  const asked = await askHelp(meeting, kind, useConversations.getState().openId);
-  // Moved on while it was asked (another conversation, a New chat, a later ask): the help waits in
-  // History.
-  if (
-    asked &&
-    !hiddenForOwnAiNow() &&
-    stayed() &&
-    useConversations.getState().openId !== asked.conversationId
-  ) {
-    await openConversation(asked.conversationId);
-  }
+  // The help is read in the floating panel (#3612).
+  if (!useMeetingHelp.getState().panel.shown) files.showMeetingPanel(true);
+  await askHelp(meeting, kind, useConversations.getState().openId);
 }
 
 /**
@@ -312,12 +299,6 @@ export function revealHelpSource(at: ConversationAt) {
   else void openHelpSource(at);
 }
 
-/** Shows a conversation of the call's help in the assistant, its composer ready to go on (#2925). */
-export async function openHelpInAssistant(conversationId: string, answerId?: string) {
-  if (hiddenForOwnAiNow()) return;
-  if (await openConversation(conversationId, answerId)) useComposer.getState().requestFocus();
-}
-
 /**
  * In the app's window: a help shortcut pressed with no floating panel asks in the assistant;
  * the panel's Set up opens where a model is chosen, and its Open in assistant the conversation;
@@ -330,12 +311,9 @@ export function useMeetingHelpInWindow(): void {
       files.onMeetingHelp((kind) => void askHelpInAssistant(kind)),
       // With no model set up, this lands at Settings › AI's top, where the User's AI connects (#3767).
       files.onSetUpModel(() => useAppStore.getState().openSettings("ai", "model")),
-      files.onOpenConversation(
-        (at) =>
-          void (at.sourceMarker
-            ? openHelpSource(at)
-            : openHelpInAssistant(at.conversationId, at.answerId)),
-      ),
+      files.onOpenConversation((at) => {
+        if (at.sourceMarker) void openHelpSource(at);
+      }),
       files.onMeetingPanel((panel) => useMeetingHelp.setState({ panel })),
     ];
     files.windowKeys([...windowKeysOf(isMac)]);

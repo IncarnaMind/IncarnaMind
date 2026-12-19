@@ -893,21 +893,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       expect(shown.shown).toBe(true);
       if (shown.location) expect(shown.location.length).toBeLessThanOrEqual(200);
 
-      // 3. list_sorting & propose_sorting
-      const sortingBatch = structured<{
-        documents: { id: string; version: string }[];
-        next: string | null;
-      }>(await call("list_sorting", {}));
-      expect(sortingBatch.documents.length).toBeGreaterThan(0);
-      await call("propose_sorting", {
-        proposals: sortingBatch.documents.slice(0, 2).map((doc) => ({
-          documentId: doc.id,
-          version: doc.version,
-          folderId: folder.id,
-        })),
-      });
-
-      // 4. check_citations (chat draft 300 cites, wrong citation fixability, unknown written id)
+      // 3. check_citations (chat draft 300 cites, wrong citation fixability, unknown written id)
       const tokens = await citeTokens(agent, mdIds, 300);
       expect(tokens.length).toBe(300);
       const draft = noteText(language, tokens);
@@ -946,7 +932,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       expect(wrongMade.citations[0]?.check).toBe("not-found");
       expect((wrongMade.citations[0]?.text ?? "").length).toBeGreaterThan(30);
 
-      // 5. create_mind, propose_changes (0/1-in-3/all bad + waiting + size refusals), save_as_word
+      // 4. create_mind, propose_changes (0/1-in-3/all bad + waiting + size refusals), save_as_word
       for (const badEvery of [0, 3, 1]) {
         const markdown = noteText(language, tokens, badEvery);
         const made = structured<Told & { mindId: string }>(
@@ -1052,7 +1038,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       );
       expect(refTooLongSplit).toContain("version");
 
-      // 6. read_mind (60,000-char Note plain & named; also record ZH page count & elapsed ms)
+      // 5. read_mind (60,000-char Note plain & named; also record ZH page count & elapsed ms)
       const sentence =
         language === "en"
           ? "The depot figures moved as recorded in the minutes of the weekly meeting. "
@@ -1102,7 +1088,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         );
       }
 
-      // 7. check_mind_yourself & report_check (200-sentence Note, report each page before drawing next)
+      // 6. check_mind_yourself & report_check (200-sentence Note, report each page before drawing next)
       const twoHundred = Array.from({ length: 200 }, (_, i) =>
         language === "en"
           ? `Claim ${i + 1}: northern depot shipped ${4_800 + i} cartons in quarter three.`
@@ -1151,7 +1137,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       expect(seenTexts.size).toBe(200);
       expect(unconfirmedCount).toBeGreaterThan(0);
 
-      // 8. run_analysis (50k-char report paged by runId + offset, plus reach re-check)
+      // 7. run_analysis (50k-char report paged by runId + offset, plus reach re-check)
       const firstRun = structured<{
         id: string | null;
         report: string;
@@ -1188,7 +1174,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       expect(fullReport).toContain("Summary 12");
       expect(fullReport.length).toBeGreaterThan(25_000);
 
-      // 9. publish_canvas, update_canvas, read_canvas (minted tokens + 1,200 unknown + 60 refused)
+      // 8. publish_canvas, update_canvas, read_canvas (minted tokens + 1,200 unknown + 60 refused)
       const mintedForCanvas = Array.from({ length: 300 }, () => mintedToken);
       const canvasHtml = `<!doctype html><title>Page</title><body>${mintedForCanvas
         .map((token, i) => `<p>${language === "en" ? "Point" : "要点"} ${i} ${token}</p>`)
@@ -1261,7 +1247,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       );
       expect(canvasRest).toHaveLength(1_200);
 
-      // 10. hand_over_file (normal deck + >1,000 typed-in numbers workbook)
+      // 9. hand_over_file (normal deck + >1,000 typed-in numbers workbook)
       const handOverDir = await createTempDataFolder();
       const smallDeckPath = join(handOverDir, "Small.pptx");
       await writeFile(smallDeckPath, numberedDeck(3, language, 2));
@@ -1308,7 +1294,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       expect(brokenHand.formulas).toBeNull();
       expect(brokenHand.why).toBeTruthy();
 
-      // 11. read_deck (120 slides, dense 15 slides, 60-shape single slide, monster 1-shape slide) & propose_deck_changes
+      // 10. read_deck (120 slides, dense 15 slides, 60-shape single slide, monster 1-shape slide) & propose_deck_changes
       let remainingSlides: number[] | undefined;
       let totalSlidesRead = 0;
       let deckPages = 0;
@@ -1399,7 +1385,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       expect(ovProposed.status).toBe("waiting");
       expect(ovProposed.left).toBeTruthy();
 
-      // 12. read_request (20,000-char selection: whole in EN, paged to last char in ZH)
+      // 11. read_request (20,000-char selection: whole in EN, paged to last char in ZH)
       const hugeSelection = `${sentence.repeat(Math.ceil(19_980 / sentence.length)).slice(0, 19_980)}END_MARK`;
       await core.askAgent({
         pairingId: pairing.id,
@@ -1463,7 +1449,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         expect(reqDoc.request).toContain(hugeSelection);
       }
 
-      // 13. list_minds (300 Notes + Documents -> newest first, paged with after)
+      // 12. list_minds (300 Notes + Documents -> newest first, paged with after)
       const title =
         language === "en"
           ? "Weekly operations review for the northern depot and the southern yard"
@@ -3059,7 +3045,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     }
   });
 
-  // Ruling A: no Tool ever returns over the bound, whatever its fixed part (40,000-byte fixed fields on every Tool shape + live oversized Folders/Tags in list_sorting and oversized Note/Doc/Deck names).
+  // Ruling A: no Tool ever returns over the bound, whatever its fixed part (40,000-byte fixed fields on every Tool shape + live oversized Folders in list_minds and oversized Note/Doc/Deck names).
   it("never returns over the bound for any Tool when its fixed part exceeds the bound", {
     timeout: 120_000,
   }, async () => {
@@ -3163,7 +3149,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     expect(boundedReport.next).toContain("Shortened");
     expect(boundedReport.next).toContain("sheets");
 
-    // 2. Live list_sorting and list_minds with 100 long-named Chinese Folders (>35KB) and 220 Tags never overflow bound.
+    // 2. Live list_minds with 100 long-named Chinese Folders (>35KB) never overflows the bound.
     const sources = await createSourceFolder();
     const docPath = await writeSourceFile(sources, "Note.md", "Harbour cargo log.");
     const { core } = await startAgentsCore(replyingModel("ok"));
@@ -3174,9 +3160,6 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         description: "Ops",
       });
     }
-    for (let i = 0; i < 220; i++) {
-      await core.createTag({ name: `超长标签名称${String(i).padStart(3, "0")}${"乙".repeat(60)}` });
-    }
     await core.setAgentsEnabled(true);
     const { launch } = await core.connectAgent({
       name: "Claude Code",
@@ -3184,12 +3167,8 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
       propose: true,
     });
     const agent = await connectLegacyAgent(launch);
-    const sortingRes = await agent.callTool({ name: "list_sorting", arguments: {} });
-    expectWithinBound(sortingRes, "rulingA:list_sorting(220folders+220tags)");
-    const sortingData = structured<{ left?: string }>(sortingRes);
-    expect(sortingData.left).toContain("Shortened");
     const listMindsRes = await agent.callTool({ name: "list_minds", arguments: {} });
-    expectWithinBound(listMindsRes, "rulingA:list_minds(220folders)");
+    expectWithinBound(listMindsRes, "rulingA:list_minds(100folders)");
     await agent.close();
   });
 

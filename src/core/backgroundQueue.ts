@@ -1,8 +1,7 @@
 /**
  * The background model queue (docs/designs/library-structure-view.md, R4, R8
- * and O7): background work that calls a model, automatic tagging and
- * Organize's classification, runs here, one job at a time, in the order
- * queued, whatever its kind.
+ * and O7): background work that calls a model runs here, one job at a time,
+ * in the order queued, whatever its kind.
  *
  * Answers come first:
  * - While any Answer is being written, no job starts. Jobs queued meanwhile
@@ -27,7 +26,7 @@ import { outsideFlows } from "./timing/flows";
 
 /** One piece of background work: as a rule, one model call. */
 export interface BackgroundJob {
-  /** What kind of work it is, e.g. "tagging" or "classification". */
+  /** What kind of work it is, e.g. "cited-page". */
   readonly kind: string;
   /**
    * Does the work. A job that fails is reported, and the queue goes on.

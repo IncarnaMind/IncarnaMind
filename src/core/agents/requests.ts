@@ -48,7 +48,6 @@ export interface RequestFixQuote {
 }
 
 export interface RequestNamed {
-  organize?: "loose" | "selected" | "folder";
   open: string[];
   folders: string[];
   documents: string[];
@@ -184,9 +183,6 @@ function namedOf(json: string | null): RequestNamed | null {
     const fixQuotes = isRecord(value) ? fixQuotesOf(value.fixQuotes) : undefined;
     return isRecord(value)
       ? {
-          ...((value.organize === "loose" ||
-            value.organize === "selected" ||
-            value.organize === "folder") && { organize: value.organize }),
           open: idsOf(value.open),
           folders: idsOf(value.folders),
           documents: idsOf(value.documents),

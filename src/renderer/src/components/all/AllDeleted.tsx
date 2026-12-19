@@ -53,7 +53,6 @@ export function AllDeleted() {
 
   const wasIn = (item: DeletedItem): string => {
     if (item.kind === "folder") return t("deleted.wasIn.library");
-    if (item.kind === "tag") return t("deleted.wasIn.tags");
     // A Folder deleted too is still where it was, until it is deleted permanently.
     const folder =
       groups?.find((group) => group.id === item.groupId) ??

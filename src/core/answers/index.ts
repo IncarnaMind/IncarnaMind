@@ -80,7 +80,6 @@ import {
 } from "../../shared/locations";
 import { holdsNothing, madeByAnswer } from "../../shared/madeMind";
 import { linkTableSources } from "../../shared/markdownTables";
-import { escapeMarkdownText } from "../../shared/markdownText";
 import { type CallHelpKind, HELP_SHAPE, type MeetingHelpKind } from "../../shared/meetingHelp";
 import {
   MISSING_NUMBER_REFUSED,
@@ -247,11 +246,9 @@ import {
 import { askTool } from "../tools/asks";
 import type { Findable } from "../tools/commands/find";
 import type { CommandWindow } from "../tools/commands/offered";
-import { proposedText } from "../tools/commands/organize";
 import { type CommandRename, renamesIn } from "../tools/commands/policy";
 import type { CommandsHost } from "../tools/commands/run";
 import type { CommandSteps } from "../tools/commands/steps";
-import { proposedTagsText } from "../tools/commands/tagWithAi";
 import { commandTools } from "../tools/commands/tools";
 import {
   type MindsForTools,
@@ -436,9 +433,6 @@ export { createAiSdkAnswerEngine } from "./engine";
  * live, seldom enough not to store one Yjs update per token.
  */
 const ANSWER_WRITE_INTERVAL_MS = 50;
-
-/** The commands that only propose, whose reply the app writes (#1569, #2339). */
-const PROPOSES: ReadonlySet<string> = new Set(["documents.organize", "documents.tagWithAi"]);
 
 /** The Tools an Answer calls to work a figure out: once it calls one, its later steps think harder (#3462). */
 const WORKING_TOOLS: ReadonlySet<string> = new Set([
@@ -2483,10 +2477,6 @@ export function createAnswers(options: AnswersOptions) {
     const analysisCalls = new Map<string, AnalysisCall>();
     const commandsFound = new Map<string, CommandsFound>();
     const commandsDone = new Map<string, CommandDone>();
-    /** What else the User asked for beside an Organize or a Tag with AI that ran, as its call named it. */
-    const organizedAndAsked = () =>
-      [...commandsDone.values()].find((done) => PROPOSES.has(done.command) && done.alsoAsked)
-        ?.alsoAsked ?? null;
     const commandProblems = new Map<string, CommandProblem>();
     /** A command's approval as it first asked, for asking again when its files changed (#2514). */
     const commandApprovals = new Map<string, Extract<ToolCallToApprove, { tool: "run_command" }>>();
@@ -3959,18 +3949,6 @@ export function createAnswers(options: AnswersOptions) {
           },
         },
         {
-          // The Organize call said the User asked for more: an empty reply is asked once for it.
-          name: "organize-rest",
-          check: (text) => {
-            const asked = organizedAndAsked();
-            if (text.trim() !== "" || asked === null) return null;
-            return {
-              claims: [],
-              note: `Your reply is empty. The User also asked, as the call put it: “${asked}”. Answer that now, in the User's language, leaving organizing and tagging out.`,
-            };
-          },
-        },
-        {
           name: "claimed-fixes",
           check: (text) => {
             const unmade = minds
@@ -4269,44 +4247,9 @@ export function createAnswers(options: AnswersOptions) {
           const says = (line: string) => holds(line, false);
           const saysName = (name: string) => holds(name, true);
           // What a command did, in the app's own words, so the reply and the card agree
-          // (#2252): the Folders Organize proposed for the Documents, which the app alone says
-          // (#1569), and the Tags merged.
+          // (#2252): the Tags merged.
           const resultLines: ((each: Language) => string)[] = [];
           for (const done of commandsDone.values()) {
-            const folders = done.folders;
-            if (done.command === "documents.organize" && folders && folders.length > 0)
-              resultLines.push((each) => proposedText(each, folders));
-            const tags = done.tags;
-            const tagged = done.items.length;
-            if (done.command === "documents.tagWithAi" && tags && tags.length > 0)
-              resultLines.push((each) => proposedTagsText(each, tagged, tags));
-            if (done.command === "documents.organize" && done.untouched) {
-              const count = done.untouched;
-              resultLines.push((each) =>
-                translate(
-                  each,
-                  count === 1 ? "answer.commands.untouched.one" : "answer.commands.untouched",
-                  { count },
-                ),
-              );
-            }
-            if (done.command === "documents.organize" && done.unsorted) {
-              const count = done.unsorted;
-              resultLines.push((each) =>
-                translate(
-                  each,
-                  count === 1 ? "answer.commands.unsorted.one" : "answer.commands.unsorted",
-                  { count },
-                ),
-              );
-            }
-            // Asked again and still nothing: the reply says what wasn't done, never nothing.
-            if (PROPOSES.has(done.command) && done.alsoAsked && reply.trim() === "") {
-              const asked = done.alsoAsked;
-              resultLines.push((each) =>
-                translate(each, "answer.commands.notDone", { asked: escapeMarkdownText(asked) }),
-              );
-            }
             const merges = done.merges;
             if (
               done.command === "tag.merge" &&

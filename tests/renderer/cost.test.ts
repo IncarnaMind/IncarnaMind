@@ -6,7 +6,6 @@ import {
   formatMoney,
   formatSpent,
   formatTokens,
-  notCheckedKey,
   perHundredAnswers,
   reasonText,
   runStopParts,
@@ -102,7 +101,6 @@ describe("Cost in words", () => {
     expect(translate("zh-CN", "cost.provider.thisMonth", { spent: under })).toBe(
       "本月已花不到 $0.01",
     );
-    expect(translate("zh-CN", "task.details.cost", { cost: under })).toBe("目前已花费不到 $0.01");
     expect(setAsideText([{ amount: 0.004, currency: "USD" }], t("zh-CN"), "zh-CN")).toBe(
       "进行中的任务预留不到 $0.01",
     );
@@ -125,9 +123,6 @@ describe("Cost in words", () => {
   test("a line that begins with an amount under a cent begins with a capital", () => {
     const under = { amount: 0.004, currency: "USD" as const };
     expect(setAsideText([under], t("en"), "en")).toBe("Under $0.01 set aside for work in progress");
-    expect(
-      atLineStart(translate("en", "task.details.cost", { cost: formatMoney(under, "en") })),
-    ).toBe("Under $0.01 so far");
     expect(
       estimateLine(
         {
@@ -161,12 +156,7 @@ describe("Cost in words", () => {
     },
   );
 
-  test("Settings and the research plan say their estimates through the same words", () => {
-    expect(
-      translate("en", "tagging.cost.estimate", {
-        cost: estimateText({ amount: 0.004, currency: "USD" }, null, t("en"), "en") ?? "",
-      }),
-    ).toBe("Under $0.01 per 100 Documents");
+  test("the research plan says its estimate through the shared words", () => {
     expect(
       translate("en", "research.plan.estimate", {
         cost: estimateText({ amount: 0.004, currency: "USD" }, null, t("en"), "en") ?? "",
@@ -236,14 +226,6 @@ describe("Cost in words", () => {
     expect(runStopText({ reason: "plan-limit", resetsAt: tomorrow }, t("en"), "en", now)).toMatch(
       /^Plan limit reached · Try again after 13 Oct, (14:30|2:30 pm)$/,
     );
-  });
-
-  test("the items a stop left say they weren't checked, and why", () => {
-    expect(translate("en", notCheckedKey({ reason: "cost-cap" }))).toBe("not checked: cost cap");
-    expect(translate("en", notCheckedKey({ reason: "plan-limit", resetsAt: null }))).toBe(
-      "not checked: plan limit",
-    );
-    expect(translate("zh-CN", notCheckedKey({ reason: "cost-cap" }))).toBe("未核对：已达花费上限");
   });
 
   test("the estimate shows above a dollar or under a cap, with tokens and the month so far, never model calls; a plan or this computer shows none", () => {

@@ -362,9 +362,6 @@ const PROVIDERS = [
       strongest: "mistral-medium-2604",
       quickTasks: "ministral-8b-2512",
       images: "mistral-small-2603",
-      // Tagging's cost is nearly all input, which Mistral Small 4 prices as Ministral 8B does,
-      // and it is a much larger model.
-      tagging: "mistral-small-2603",
     },
     dataUse: {
       training: "opt-out",
@@ -762,11 +759,8 @@ export type CatalogProviderId = (typeof PROVIDERS)[number]["id"];
  * of its own (it serves OpenAI's models, see ../chatgpt), and the User picks
  * its Answers model from the plan's list.
  */
-export const CHATGPT_PLAN_ROLES: Readonly<
-  Pick<Partial<Record<Role, string>>, "quickTasks" | "tagging">
-> = {
+export const CHATGPT_PLAN_ROLES: Readonly<Pick<Partial<Record<Role, string>>, "quickTasks">> = {
   quickTasks: "gpt-6-luna",
-  tagging: "gpt-6-luna",
 };
 
 /** The providers, in the order the catalog lists them: the presets before a server the User gives. */
@@ -915,7 +909,7 @@ export const endpointOf = (
  */
 export const catalogRoleModel = (
   { kind, catalogId }: { kind: ChatProviderKind; catalogId: string | null },
-  role: "quickTasks" | "images" | "tagging",
+  role: "quickTasks" | "images",
 ): string | undefined =>
   kind === "chatgpt"
     ? role === "images"

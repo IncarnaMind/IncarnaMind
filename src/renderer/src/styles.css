@@ -297,16 +297,6 @@
   initial-value: 0px;
 }
 
-/*
- * The width the composer's text needs beside its controls: the row wraps below it. A length, so
- * Composer's measureLayout reads it in pixels whichever layout the row is in.
- */
-@property --composer-text-least {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-
 /* The space a Block keeps above it, which a paragraph's own space before adds to (src/shared/paragraphFormat.ts). Each Block's own. */
 @property --block-gap {
   syntax: "<length>";
@@ -649,53 +639,13 @@
     }
   }
 
-  /*
-   * Everything right of the sidebar (components/assistant/Workbench.tsx): the
-   * card, and the window's one assistant (#253) docked beside it, with the
-   * 8px line between them that resizes it, or floating over it. The card and
-   * the assistant keep their order in the page; only the direction changes,
-   * so nothing in them is remounted when the assistant moves.
-   */
+  /* Everything right of the sidebar (components/Workbench.tsx): the card. */
   .workbench {
     display: flex;
     flex: 1 1 0;
     min-width: 0;
     min-height: 0;
     padding: 8px 8px 8px 0;
-  }
-  .workbench[data-dock="left"] {
-    flex-direction: row-reverse;
-  }
-  .workbench[data-dock="bottom"] {
-    flex-direction: column;
-  }
-  /* Folded beside the card: the gap stays, with nothing to drag in it. */
-  .workbench-gap {
-    flex: none;
-    width: 4px;
-    height: 4px;
-  }
-  /*
-   * Beside the docked assistant the gap is 4px, not the sidebar's 8px (#1099); its strip to grab
-   * still reaches 2px past each edge, 8px in all.
-   */
-  .workbench > .pane-divider--gap {
-    width: 4px;
-  }
-  .workbench > .pane-divider--gap-y {
-    height: 4px;
-  }
-  /* The assistant docked on the right takes the window's top-right corner, and Windows' buttons with it. */
-  .app-card[data-assistant-right] {
-    --window-buttons-right: max(
-      0px,
-      calc(
-        100vw -
-        env(titlebar-area-x, 0px) -
-        env(titlebar-area-width, 100vw) -
-        var(--assistant-right, 0px)
-      )
-    );
   }
 
   /*
@@ -863,8 +813,7 @@
   :root[data-title-bar="inset"]:not([data-full-screen])
     .app-card[data-sidebar-hidden]
     .tab-strip[data-first-group] {
-    /* Less what the assistant takes on the window's left, when it is docked there. */
-    padding-left: max(0px, calc(var(--window-buttons-left) - 8px - var(--assistant-left, 0px)));
+    padding-left: max(0px, calc(var(--window-buttons-left) - 8px));
   }
   :root[data-title-bar="inset"] .app-card[data-sidebar-hidden] .tab-strip > .sidebar-toggle {
     margin-left: 0;
@@ -1414,7 +1363,6 @@
    * because Blink invalidates the entire `.mind-tab-sheet` subtree (including a 600-turn live
    * Transcript) whenever a descendant is inserted under a `:has()` subject (#3943, #4240).
    */
-  .ask-pill-fade[data-pill],
   .ask-pill-fade[data-foot-fade="foot"] {
     display: block;
     height: 116px;
@@ -1898,8 +1846,7 @@
       outline-offset: -2px;
     }
   }
-  .review-card-initials,
-  .review-card-mark {
+  .review-card-initials {
     display: flex;
     flex: none;
     align-items: center;
@@ -1916,9 +1863,6 @@
     line-height: 18px;
     color: var(--color-ink-secondary);
   }
-  .review-card-mark {
-    color: var(--color-ink-meta);
-  }
   .review-card-body {
     display: flex;
     flex-direction: column;
@@ -1934,8 +1878,7 @@
     font-size: var(--text-small);
     line-height: 16px;
   }
-  .review-card-clause,
-  .review-card-name {
+  .review-card-clause {
     min-width: 0;
     color: var(--color-ink-secondary);
     font-weight: 400;
@@ -2035,10 +1978,6 @@
       height: 100px;
       background: linear-gradient(to top, var(--color-sheet) 44px, transparent);
     }
-  }
-  /* Above the Ask pill's 20px and 40px, when it may stand at this group's foot. */
-  .mind-foot-slot--over-pill {
-    padding-bottom: 68px;
   }
   .mind-foot-count {
     position: relative;
@@ -2906,70 +2845,9 @@
       text-decoration-color: currentColor;
     }
   }
-
-  /*
-   * The composer (DESIGN.md, Composer), at the foot of the assistant (#253),
-   * its width: on the sheet with a 1px edge and radius 10, which turns accent
-   * while its text has the focus. One row: a Skill chip, the text (it grows a
-   * line at a time up to 8), then the model chip, the Search scope and the
-   * Ask button, which move under the text when the row has no room for them.
-   */
-  .composer {
-    position: relative;
-    border: 1px solid var(--color-rule);
-    border-radius: 10px;
-    background: var(--color-sheet);
-    font-family: var(--font-sans);
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-    transition: border-color 80ms ease-out;
-
-    /* A Document dragged over it, to join the Search scope. */
-    &[data-dropping] {
-      border-color: var(--color-accent);
-      background: var(--color-hover);
-    }
-    &:has(> .composer-row > .composer-input:focus) {
-      border-color: var(--color-accent);
-    }
-  }
   .composer-problem {
     padding: 8px 12px 0 11px;
     user-select: none;
-  }
-  .composer-model-removed {
-    padding: 0 12px 8px 11px;
-    user-select: none;
-  }
-  .composer-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
-    gap: 4px 8px;
-    min-height: 44px;
-    /* The text sits 12px inside the box: its 1px edge and 11px. */
-    padding: 8px 8px 8px 11px;
-  }
-  .composer-input {
-    --composer-text-least: 14rem;
-
-    flex: 1 1 var(--composer-text-least);
-    min-width: 8rem;
-    min-height: 28px;
-    /* Eight lines, then it scrolls. */
-    max-height: 168px;
-    padding: 4px 0;
-    border: 0;
-    outline: none;
-    resize: none;
-    field-sizing: content;
-    background: transparent;
-    font: inherit;
-    color: var(--color-ink);
-  }
-  .composer-row > .composer-input::placeholder {
-    color: var(--color-ink-placeholder);
   }
   /*
    * The Note's one input (#3627, #3677): one rounded box with its edges on the text's at the Note's
@@ -5835,24 +5713,6 @@
   .own-ask-card :is(code, pre, .own-ask-value) {
     font-variant-ligatures: none;
   }
-  /* "Show conversation", at the Note's top right beside its menu. */
-  .note-conversation-button {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 6px;
-    color: var(--color-ink-secondary);
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-    &[aria-expanded="true"] {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
   .note-column-accept {
     display: flex;
     flex-wrap: wrap;
@@ -5891,243 +5751,6 @@
     width: 14px;
     padding-top: 2px;
     color: var(--color-ink);
-  }
-  /*
-   * Once the text runs past one line it takes the full width, and the controls
-   * wrap to a row of their own under it, at the right (Final-54). Nothing is
-   * reserved beside the text.
-   */
-  .composer-row[data-stacked] > .composer-input {
-    flex: 1 1 100%;
-  }
-  /* The Expand button (↗) sits at the top right, clear of the text. */
-  .composer-row:has(> .composer-expand) > .composer-input {
-    padding-right: 28px;
-  }
-  .composer-expand {
-    position: absolute;
-    top: 8px;
-    right: 8px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    border-radius: 6px;
-    color: var(--color-ink-meta);
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  /* Expanded: a tall editor over the lower 60% of the column; Esc returns. */
-  .composer--expanded .composer-row > .composer-input {
-    min-height: calc(60vh - 128px);
-    max-height: none;
-    overflow-y: auto;
-  }
-  /* Long pastes: chips above the text. */
-  .composer-pastes {
-    order: -2;
-    display: flex;
-    flex: 1 1 100%;
-    flex-wrap: wrap;
-    gap: 6px;
-    min-width: 0;
-    padding-right: 28px;
-  }
-  .paste-chip {
-    display: inline-flex;
-    align-items: center;
-    max-width: 100%;
-    height: 24px;
-    padding-right: 2px;
-    border-radius: 6px;
-    background: var(--color-sheet);
-    box-shadow: inset 0 0 0 1px var(--color-rule);
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-secondary);
-    user-select: none;
-  }
-  .paste-chip-name {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    height: 100%;
-    padding: 0 4px 0 8px;
-    border-radius: 6px 0 0 6px;
-
-    &:hover,
-    &[aria-expanded="true"] {
-      color: var(--color-ink);
-    }
-  }
-  .paste-chip-icon {
-    flex-shrink: 0;
-    color: var(--color-ink-meta);
-  }
-  .paste-menu {
-    position: fixed;
-    inset: auto;
-    width: 320px;
-    max-width: calc(100vw - 16px);
-    margin: 0;
-    padding: 4px;
-    border: 0;
-    border-radius: 10px;
-    background: var(--color-sheet);
-    box-shadow: var(--shadow-popover);
-    font-family: var(--font-sans);
-    color: var(--color-ink);
-  }
-  .paste-menu-item {
-    display: flex;
-    width: 100%;
-    padding: 6px 8px;
-    border-radius: 6px;
-    text-align: left;
-    outline: none;
-
-    &:hover,
-    &:focus-visible {
-      background: var(--color-hover);
-    }
-  }
-  .paste-menu-name {
-    display: flex;
-    flex-direction: column;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-  }
-  .paste-menu-hint {
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .paste-menu-rule {
-    margin: 4px 8px;
-    border-top: 1px solid var(--color-rule);
-  }
-  /* View: the whole paste, read-only, above the composer. */
-  .composer-view {
-    position: absolute;
-    z-index: 20;
-    bottom: calc(100% + 8px);
-    left: 0;
-    width: 100%;
-    border-radius: 10px;
-    background: var(--color-sheet);
-    box-shadow: var(--shadow-popover);
-  }
-  .composer-view-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 8px 8px 0 16px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .composer-view-close {
-    flex-shrink: 0;
-    height: 24px;
-    padding: 0 8px;
-    border-radius: 6px;
-    color: var(--color-ink-secondary);
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .composer-view-text {
-    max-height: 40vh;
-    margin: 0;
-    padding: 8px 16px 12px;
-    overflow: auto;
-    font: inherit;
-    white-space: pre-wrap;
-    color: var(--color-ink);
-  }
-  .composer-controls {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    max-width: 100%;
-    height: 28px;
-    margin-left: auto;
-  }
-  /*
-   * The + (#2924) is the row's first item, level with Ask; once the text takes the full width it
-   * goes to the row under it, at the left, with the controls at the right.
-   */
-  .composer-plus {
-    order: -1;
-    display: flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    align-self: flex-end;
-    width: 24px;
-    height: 24px;
-    margin-bottom: 2px;
-    border-radius: 6px;
-    color: var(--color-ink-meta);
-
-    &:hover,
-    &[aria-expanded="true"] {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .composer-row[data-stacked] > .composer-plus {
-    order: 1;
-  }
-  .composer-row[data-stacked] > .composer-controls {
-    order: 2;
-    max-width: calc(100% - 32px);
-  }
-  .composer-row:has(.composer-controls [data-stand-in]) > .composer-plus {
-    align-self: center;
-  }
-  /*
-   * When the controls don't fit they give way in this order (`useRowGivesWay`): the "· empty" on a
-   * Folder's chip goes whole, never cut to a letter; a chip's name shortens to about six characters
-   * (its tooltip has the name whole), which `useChipFloors` holds each chip and the list to; chips
-   * that can't keep that fold into the count; only then the model's name is cut, which tells the
-   * User nothing once it is short. + and Ask never change, and "All Documents" is never cut.
-   */
-  .composer-controls > .composer-scope {
-    flex-shrink: 100;
-    min-width: 0;
-  }
-  .composer-scope > li {
-    min-width: 0;
-  }
-  .composer-scope .scope-chip {
-    overflow: hidden;
-  }
-  .composer-scope > .scope-chips-back {
-    min-width: 3.25rem;
-  }
-  .composer-scope > .scope-chips-back > .scope-chip {
-    max-width: 100%;
-  }
-  .composer-scope .scope-chip-empty {
-    flex-shrink: 0;
-  }
-  .composer-scope > .scope-chips-more {
-    flex: none;
-  }
-  .composer-controls[data-model-shrinks] > .composer-model-anchor,
-  .composer-controls:has([data-stand-in]) > .composer-model-anchor {
-    flex-shrink: 1;
   }
   /*
    * Starting a meeting, inline in its Mind under the title (the canvas board
@@ -6384,64 +6007,10 @@
     width: 28px;
     height: 28px;
   }
-  /* Notes | Transcript, at the bar's far end; the Transcript carries the level bars (#138). */
-  .meeting-views {
-    margin-left: auto;
-  }
-  .meeting-view {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
   .meeting-button-label {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  /*
-   * The meeting's Transcript in its Note's page, while it records: the bar stands where it stands
-   * over the notes, so switching moves nothing but the page under it.
-   */
-  .meeting-note-transcript-top {
-    flex-shrink: 0;
-    padding-bottom: 0;
-    overflow: hidden;
-    scrollbar-gutter: stable;
-  }
-  @media (max-height: 640px) {
-    .workbench[data-dock="bottom"] .meeting-note-transcript-top {
-      padding-top: 4px;
-    }
-    .workbench[data-dock="bottom"]
-      .meeting-note-transcript-top
-      .meeting-bar:not(:has(.meeting-line-over)) {
-      margin-bottom: 4px;
-    }
-    .workbench[data-dock="bottom"]
-      .meeting-note-transcript:has(.meeting-note-transcript-top)
-      :is(.viewer-text-backdrop, .transcript-page) {
-      padding-block: 4px;
-    }
-  }
-  .meeting-beside {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 4px;
-    height: 24px;
-    margin-left: auto;
-    padding: 0 6px;
-    border-radius: 6px;
-    white-space: nowrap;
-    color: var(--color-ink-secondary);
-
-    &:hover:not(:disabled) {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-    &:disabled {
-      color: var(--color-ink-placeholder);
-    }
   }
   .meeting-more {
     display: none;
@@ -6555,16 +6124,6 @@
       white-space: nowrap;
     }
   }
-  @container meeting-bar (width < 318px) {
-    :root:not(:lang(zh)) .meeting-views .level-meter {
-      display: none;
-    }
-  }
-  @container meeting-bar (width < 288px) {
-    :root:lang(zh) .meeting-views .level-meter {
-      display: none;
-    }
-  }
   /* A quiet 22px chip: no fill until pointed at (the model, "All Documents"). */
   .composer-chip {
     display: inline-flex;
@@ -6590,17 +6149,6 @@
       color: var(--color-ink);
     }
   }
-  .composer-scope-waiting {
-    visibility: hidden;
-  }
-  /* The Search scope is never cut short beside the model: the model's name gives way first. */
-  .composer-scope-all,
-  .composer-scope-waiting {
-    flex-shrink: 0;
-  }
-  .composer-chip-icon {
-    flex-shrink: 0;
-  }
   /*
    * Another model answers while the chosen one's plan limit is used up: filled, so it reads as a
    * state. "All Documents" beside it gives up its room first, down to its icon, so the time shows:
@@ -6609,25 +6157,6 @@
   .composer-model[data-stand-in]:not(:hover, [aria-expanded="true"]) {
     background: var(--color-hover);
     color: var(--color-ink-secondary);
-  }
-  .composer-controls:has([data-stand-in]) > :is(.composer-scope-all, .composer-scope-waiting) {
-    flex: 1 1 0;
-    min-width: 22px;
-    max-width: max-content;
-  }
-  /* The stand-in's words carry the reset time, longer than a model's name: the chip takes the room
-     the scope gave up and wraps to a second line rather than the cap cutting the time off, so the
-     row grows as it needs; the chip still shrinks last (#400). */
-  .composer-controls:has([data-stand-in]) {
-    height: auto;
-    min-height: 28px;
-  }
-  .composer-controls:has([data-stand-in]) .composer-model {
-    max-width: none;
-    height: auto;
-    min-height: 22px;
-    padding-block: 3px;
-    white-space: normal;
   }
   .composer-model-anchor {
     display: flex;
@@ -6677,13 +6206,6 @@
       radial-gradient(farthest-side at 50% 100%, var(--color-shadow-strong), transparent) 0 100% /
       100% 10px no-repeat scroll,
       var(--color-sheet);
-  }
-  /* The "@" and "/" pickers: above the composer, at its left edge. */
-  .composer-picker {
-    position: absolute;
-    z-index: 20;
-    bottom: calc(100% + 8px);
-    left: 0;
   }
 
   /* The model menu: over the composer, 336px, grouped by where models run. */
@@ -6767,36 +6289,6 @@
   }
   .model-menu-group-hint {
     padding: 0 8px 2px;
-  }
-  .choice-option {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    width: 100%;
-    min-width: 0;
-    padding: 6px 8px;
-    border-radius: 6px;
-    text-align: left;
-    color: var(--color-ink);
-
-    &:hover,
-    &:focus-visible,
-    &:focus-within {
-      background: var(--color-hover);
-    }
-    &[aria-checked="true"] {
-      background: var(--color-chip);
-    }
-  }
-  .choice-other input {
-    flex: 1;
-    min-width: 0;
-    border: 0;
-    background: none;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-    outline: none;
   }
   .model-menu-item {
     display: grid;
@@ -7583,18 +7075,8 @@
     color: var(--color-ink-placeholder);
     text-decoration: line-through;
   }
-  /* In the composer, level with the middle of its text's first line. */
-  .composer-row > .question-skill {
-    align-self: flex-start;
-    margin-top: 4px;
-  }
-  /*
-   * A Search scope as chips, 12/16 in ink-secondary, a 1px rule inside: on a
-   * Question's line (20px, in its meta) and in the composer (22px, each with
-   * its kind's icon and a name that opens the "@" picker).
-   */
-  .question-scope,
-  .composer-scope {
+  /* A Search scope as chips, 12/16 in ink-secondary, a 1px rule inside, on a Question's line (20px, in its meta). */
+  .question-scope {
     display: flex;
     flex-shrink: 0;
     align-items: center;
@@ -7618,11 +7100,6 @@
     box-shadow: inset 0 0 0 1px var(--color-rule);
     white-space: nowrap;
     color: var(--color-ink-secondary);
-  }
-  .composer-scope .scope-chip {
-    height: 22px;
-    max-width: 12rem;
-    padding-left: 0;
   }
   /* A Folder that keeps its Question inside it has neither the name button nor the ×, which give a chip its side room. */
   .scope-chip[data-walled] {
@@ -7659,9 +7136,6 @@
     &:focus-visible {
       outline: 2px solid var(--color-accent);
     }
-  }
-  .composer-scope .scope-chip-more {
-    padding: 0 6px;
   }
   /* Deleted since: struck through, and ignored by the search. */
   .scope-chip--deleted {
@@ -8254,150 +7728,6 @@
     line-height: var(--text-ui--line-height);
     color: var(--color-ink-secondary);
   }
-  .choice-options {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 6px 6px 8px;
-    border-top: 1px solid var(--color-rule);
-  }
-  .choice-key {
-    flex: none;
-    width: 16px;
-    height: 16px;
-    margin-top: 2px;
-    border-radius: 4px;
-    box-shadow: inset 0 0 0 1px var(--color-rule);
-    font-size: var(--text-small);
-    line-height: 16px;
-    text-align: center;
-    color: var(--color-ink-meta);
-  }
-  .choice-box,
-  .choice-radio {
-    flex: none;
-    width: 14px;
-    height: 14px;
-    margin-top: 3px;
-    box-shadow: inset 0 0 0 1.5px var(--color-ink-meta);
-  }
-  .choice-box {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 3px;
-    color: var(--color-on-primary);
-
-    &[data-on] {
-      background: var(--color-accent);
-      box-shadow: none;
-    }
-  }
-  .choice-radio {
-    border-radius: 9999px;
-
-    &[data-on] {
-      box-shadow: inset 0 0 0 4px var(--color-accent);
-    }
-  }
-  .choice-label {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-  .choice-label-line {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-  .choice-label-text {
-    min-width: 0;
-    overflow: hidden;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .choice-recommended {
-    flex: none;
-    padding: 0 6px;
-    border-radius: 4px;
-    background: var(--color-chip);
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-secondary);
-  }
-  .choice-description {
-    font-size: var(--text-small);
-    line-height: var(--text-small--line-height);
-    color: var(--color-ink-meta);
-  }
-  .choice-hint {
-    margin-left: auto;
-    font-size: var(--text-small);
-    color: var(--color-ink-meta);
-  }
-  /* A long question is cut short so its rows and buttons stay in reach (#1374); More reads it whole. */
-  .choice-card .approval-title {
-    align-items: flex-start;
-
-    .approval-dot {
-      margin-top: 7px;
-    }
-  }
-  .choice-card:not([data-open]) .choice-question {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-  }
-  .choice-card .choice-more {
-    flex: none;
-    margin-left: auto;
-    font-size: var(--text-small);
-    color: var(--color-ink-secondary);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-
-    &:hover {
-      color: var(--color-ink);
-    }
-  }
-  .task-ask .choice-card {
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-  }
-  .task-ask .choice-options {
-    flex: 1 1 auto;
-    min-height: 72px;
-    max-height: 40vh;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-  }
-  .answer-asked {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  /* The question the assistant asked, folded to its words in the Answer's ink (#2530); its options are gone. */
-  .answer-asked-question {
-    margin: 0;
-    font-size: var(--text-ui);
-    line-height: 22px;
-    color: var(--color-ink-answer);
-    white-space: pre-wrap;
-    overflow-wrap: break-word;
-  }
-  .answer-asked-turn .assistant-question {
-    margin-top: 0;
-  }
-  .answer-asked-line {
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-meta);
-  }
   .approval-buttons {
     display: flex;
     flex-wrap: wrap;
@@ -8981,20 +8311,6 @@
     color: var(--color-ink-meta);
     white-space: nowrap;
   }
-  .change-bar-row {
-    display: flex;
-    flex-wrap: nowrap;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-  }
-  .change-bar-notes {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    padding-inline-start: 6px;
-  }
   .change-bar-note {
     min-width: 0;
     overflow: hidden;
@@ -9215,121 +8531,6 @@
     background: var(--color-accent);
     vertical-align: 1px;
     animation: mind-pulse 1.6s ease-in-out infinite;
-  }
-  .composer-row > .composer-quote {
-    align-self: flex-start;
-    flex-shrink: 1;
-    max-width: 16rem;
-    margin-top: 4px;
-  }
-  /* A quote chip: “the words” · where they are from, a click shows the passage. */
-  .composer-quote--passage {
-    padding-left: 0;
-  }
-  .quote-chip-show {
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    gap: 4px;
-    height: 100%;
-    padding: 0 0 0 6px;
-    border-radius: 4px 0 0 4px;
-    text-align: start;
-
-    &:hover {
-      color: var(--color-ink);
-    }
-  }
-  .quote-chip-words {
-    flex: 0 1 auto;
-    color: var(--color-ink);
-  }
-  .quote-chip-from {
-    flex: 0 100 auto;
-    min-width: 0;
-    color: var(--color-ink-meta);
-  }
-  .quote-chip--where-first .quote-chip-words {
-    flex: 0 100 auto;
-    min-width: 4em;
-  }
-  .quote-chip--where-first .quote-chip-from {
-    flex: 0 1 auto;
-    min-width: 3em;
-  }
-  .quote-chip-where {
-    flex: 0 0 auto;
-    color: var(--color-ink-meta);
-  }
-  .composer-row > .quote-chip--where-first {
-    max-width: 100%;
-  }
-  /* A sheet range's chip: its preview, on hover, shows the cells with their header row (#118). */
-  .composer-quote--rows {
-    position: relative;
-    max-width: 100%;
-    padding-left: 4px;
-  }
-  .composer-table-preview {
-    display: none;
-    position: absolute;
-    bottom: calc(100% + 6px);
-    left: 0;
-    z-index: 30;
-    max-width: 340px;
-    max-height: 240px;
-    overflow: auto;
-    padding: 8px;
-    border-radius: 8px;
-    background: var(--color-sheet);
-    box-shadow: var(--shadow-popover);
-    color: var(--color-ink);
-    font-weight: 400;
-    font-variant-numeric: tabular-nums;
-
-    table {
-      border-collapse: collapse;
-      font-size: var(--text-small);
-    }
-    th,
-    td {
-      padding: 2px 6px;
-      border-bottom: 1px solid var(--color-rule);
-      text-align: left;
-      white-space: nowrap;
-    }
-    th {
-      background: var(--color-frame);
-      font-weight: 500;
-    }
-  }
-  .composer-quote--rows:hover .composer-table-preview,
-  .composer-quote--rows:focus-within .composer-table-preview {
-    display: block;
-  }
-  .composer-table-preview-title {
-    display: block;
-    margin-bottom: 4px;
-    color: var(--color-ink-meta);
-    font-size: var(--text-small);
-  }
-  /* An area of a page: its thumbnail, then "Figure · p. 7" (#118). */
-  .composer-quote--area {
-    height: 26px;
-    max-width: 100%;
-    padding-left: 3px;
-  }
-  .composer-quote-thumb {
-    display: block;
-    width: 32px;
-    height: 20px;
-    flex-shrink: 0;
-    border-radius: 3px;
-    object-fit: cover;
-  }
-  .composer-quote-thumb--none {
-    background: var(--color-frame);
-    box-shadow: inset 0 0 0 1px var(--color-rule);
   }
 
   /*
@@ -10676,22 +9877,6 @@
     line-height: 18px;
     color: var(--color-ink-meta);
   }
-  .claim-where-source {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 4px;
-    min-width: 0;
-    max-width: 100%;
-
-    /* The Citation's number right after the place, as the sentence shows it. */
-    .claim-card-cited {
-      display: inline-flex;
-      flex-shrink: 0;
-      width: auto;
-      margin: 0;
-      padding: 0;
-    }
-  }
   .claim-part-source {
     min-width: 0;
     color: var(--color-ink-meta);
@@ -10751,18 +9936,6 @@
   }
   .claim-sign {
     margin-inline-start: auto;
-  }
-  .claim-sign-toggle {
-    height: 24px;
-    padding: 0 8px;
-    border-radius: 6px;
-    box-shadow: inset 0 0 0 1px var(--color-rule);
-    font-size: var(--text-small);
-    color: var(--color-ink-secondary);
-
-    &:hover {
-      background: var(--color-frame);
-    }
   }
   /* About this check, at the foot of the card's ⋯: where it looked, the model and the time. */
   .claim-about {
@@ -12190,35 +11363,6 @@
     font-size: var(--text-small);
     color: var(--color-ink-meta);
   }
-  /* The composer's "/" picker: each Skill's name over what it is for, the User's and the built-in ones apart. */
-  .skill-choices {
-    width: min(340px, calc(100vw - 32px));
-    max-height: min(340px, 40vh);
-    overflow-y: auto;
-  }
-  .skill-choice {
-    flex-direction: column;
-    align-items: stretch;
-    justify-content: center;
-    gap: 0;
-    height: auto;
-    min-height: 44px;
-    padding-block: 4px;
-  }
-  .skill-choice-description {
-    font-size: var(--text-ui);
-    line-height: 18px;
-    color: var(--color-ink-secondary);
-  }
-  .skill-choice-manage {
-    margin-top: 4px;
-    border-top: 1px solid var(--color-rule);
-    border-radius: 0 0 6px 6px;
-    color: var(--color-ink-secondary);
-    &:hover {
-      background: var(--color-hover);
-    }
-  }
   .editor-menu-empty {
     padding: 4px 8px;
     font-size: var(--text-ui);
@@ -12443,320 +11587,6 @@
       }
     }
   }
-
-  /*
-   * Moving it: a short accent bar on each edge it can dock to; the zone the
-   * pointer is near fills and names itself. They fade in, as the stand-in
-   * does, with reduced motion too (a fade isn't movement).
-   */
-  .assistant-snap-zone {
-    position: fixed;
-    z-index: 50;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 10px;
-    pointer-events: none;
-    animation: assistant-fade-in 120ms ease-out both;
-
-    &::after {
-      content: "";
-      position: absolute;
-      border-radius: 2px;
-      background: var(--color-accent);
-      opacity: var(--zone-bar, 0.55);
-      transition: opacity 120ms ease-out;
-    }
-    &[data-zone="right"]::after,
-    &[data-zone="left"]::after {
-      top: 50%;
-      width: 4px;
-      height: 96px;
-      margin-top: -48px;
-    }
-    &[data-zone="right"]::after {
-      right: 3px;
-    }
-    &[data-zone="left"]::after {
-      left: 3px;
-    }
-    &[data-zone="bottom"]::after {
-      bottom: 3px;
-      left: 50%;
-      width: 96px;
-      height: 4px;
-      margin-left: -48px;
-    }
-    > span {
-      position: relative;
-      padding: 4px 10px;
-      border-radius: 6px;
-      background: var(--color-sheet);
-      box-shadow: var(--shadow-popover);
-      color: var(--color-accent);
-      font-size: var(--text-small);
-      line-height: 16px;
-      white-space: nowrap;
-      opacity: 0;
-      transition: opacity 120ms ease-out;
-    }
-    &[data-active] {
-      --zone-bar: 0;
-      background: color-mix(in srgb, var(--color-accent-wash) 78%, transparent);
-      box-shadow: inset 0 0 0 2px var(--color-accent);
-
-      > span {
-        opacity: 1;
-      }
-    }
-  }
-  .assistant-stand-in {
-    position: fixed;
-    top: 0;
-    left: 0;
-    z-index: 60;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    border-radius: 12px;
-    background: var(--color-sheet);
-    box-shadow:
-      0 0 0 2px var(--color-accent),
-      0 12px 32px var(--color-shadow);
-    opacity: 0.94;
-    pointer-events: none;
-    transition: opacity 80ms ease-out;
-    animation: assistant-fade-in 120ms ease-out both;
-
-    /* Over a zone it gives way, so the zone's name reads through it. */
-    &[data-over-zone] {
-      opacity: 0.4;
-    }
-  }
-  .assistant-stand-in-head {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 8px;
-    height: 36px;
-    padding: 0 12px;
-    border-bottom: 1px solid var(--color-rule);
-    font-size: var(--text-ui);
-    color: var(--color-ink);
-    white-space: nowrap;
-  }
-  .assistant-stand-in-body {
-    display: flex;
-    flex: 1 1 auto;
-    align-items: center;
-    justify-content: center;
-    font-size: var(--text-small);
-    color: var(--color-accent);
-  }
-  @keyframes assistant-fade-in {
-    from {
-      opacity: 0;
-    }
-  }
-
-  /*
-   * The assistant: a column on the sheet, radius 10 with a 1px rule edge, as
-   * the card is; floating, it has popover depth and radius 12. Its 36px header
-   * ends level with the card's tab strip, at y 44. Folded on a side, it is a
-   * 44px rail; at the bottom or floating, its header.
-   */
-  .assistant {
-    position: relative;
-    isolation: isolate;
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    min-width: 0;
-    min-height: 0;
-    /* Clip, not hidden: a picker wider than the composer mustn't scroll the panel sideways as it scrolls its choice into view. */
-    overflow: clip;
-    border-radius: 10px;
-    background: var(--color-sheet);
-    container: assistant / inline-size;
-    -webkit-app-region: no-drag;
-    /* The side inset of everything in it: the header's contents, the thread and the composer's box (#612). */
-    --edge: 16px;
-
-    &::after {
-      content: "";
-      position: absolute;
-      inset: 0;
-      z-index: 20;
-      border-radius: inherit;
-      box-shadow: inset 0 0 0 1px var(--color-rule);
-      pointer-events: none;
-    }
-  }
-  .assistant[data-dock="float"] {
-    position: fixed;
-    z-index: 28;
-    border-radius: 12px;
-    box-shadow: var(--shadow-popover);
-
-    &::after {
-      display: none;
-    }
-  }
-  .assistant-header {
-    /* Where its first button's box starts: its icon, 6px in, sits on the edge. */
-    --header-start: calc(var(--edge) - 6px);
-
-    position: relative;
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 2px;
-    height: 36px;
-    padding: 0 var(--header-start);
-    border-bottom: 1px solid var(--color-rule);
-    /* It looks movable: the move cursor, and a grip while pointed at. */
-    cursor: move;
-    user-select: none;
-    touch-action: none;
-  }
-  .assistant[data-folded] .assistant-header {
-    border-bottom: 0;
-  }
-  /* Its rule takes the band's last pixel; this one keeps the contents on the band's line, y 26 (#615). */
-  .assistant:not([data-folded]) .assistant-header {
-    padding-top: 1px;
-  }
-  /* In the margin left of the first button, so it takes no room from the edge. */
-  .assistant-grip {
-    position: absolute;
-    left: calc(var(--header-start) - 10px);
-    width: 10px;
-    height: 12px;
-    color: var(--color-ink-placeholder);
-    opacity: 0;
-    transition: opacity 80ms ease-out;
-  }
-  .assistant-header:hover .assistant-grip {
-    opacity: 1;
-  }
-  .assistant-header > .assistant-title {
-    display: flex;
-    flex: 0 1 auto;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    height: 28px;
-    padding: 0 6px;
-    border-radius: 6px;
-    font-size: var(--text-ui);
-    line-height: 20px;
-    color: var(--color-ink);
-    cursor: default;
-
-    &:hover,
-    &[aria-expanded="true"] {
-      background: var(--color-hover);
-    }
-  }
-  .assistant .assistant-button {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    border-radius: 6px;
-    color: var(--color-ink-meta);
-    cursor: default;
-
-    &:hover,
-    &[data-open] {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .assistant-rail {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    align-items: center;
-    gap: 4px;
-    padding: 4px 0;
-    cursor: move;
-    user-select: none;
-    touch-action: none;
-  }
-  /* At the window's top-right corner, clear of Windows' buttons; at its top-left, of macOS's traffic lights. */
-  .assistant[data-dock="right"] .assistant-header {
-    padding-right: max(var(--header-start), calc(var(--window-buttons-right) - 8px));
-  }
-  :root[data-title-bar="overlay"] .assistant[data-dock="right"] .assistant-rail {
-    padding-top: 40px;
-  }
-  :root[data-title-bar="inset"]:not([data-full-screen]) .assistant[data-at-window-left] {
-    .assistant-header {
-      padding-left: max(var(--header-start), calc(var(--window-buttons-left) + 6px));
-    }
-    .assistant-rail {
-      padding-top: 40px;
-    }
-  }
-
-  .assistant-main {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    min-height: 0;
-
-    &[hidden] {
-      display: none;
-    }
-  }
-  /* What the next Question reads and searches: one line, once, in an empty conversation (#391). */
-  .assistant-reads {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    margin: 0;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-meta);
-  }
-  .assistant-reads-icon {
-    flex-shrink: 0;
-  }
-  .assistant-reads-text {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  /*
-   * Its scrollbar is a fixed 8px that always has its room, so the 16px edge holds
-   * whatever the system's scrollbars are: the content ends where the composer's
-   * box does, and the scrollbar sits inside that edge (#612).
-   */
-  .assistant-thread {
-    --scrollbar: 8px;
-    --fade-bleed: 12px;
-
-    flex: 1 1 auto;
-    min-height: 0;
-    padding: 12px calc(var(--edge) - var(--scrollbar)) var(--fade-bleed) var(--edge);
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-gutter: stable;
-
-    &::-webkit-scrollbar {
-      width: var(--scrollbar);
-    }
-    &::-webkit-scrollbar-thumb {
-      border: 2px solid transparent;
-      border-radius: 4px;
-      background: var(--color-rule-strong) padding-box;
-    }
-  }
   /*
    * A line the foot of a scrolling frame cuts fades out whole instead of looking sliced (#614,
    * #2616). `lh` is the frame's line height, so the fade follows its text size.
@@ -12782,85 +11612,6 @@
    */
   .scroll-fade {
     scroll-padding-bottom: 1.5lh;
-  }
-  .assistant-empty {
-    margin: 0;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-meta);
-  }
-  /* Quick asks about the call, in a new conversation while its meeting records (#144). */
-  .assistant-starters {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .assistant-starter {
-    padding: 3px 10px;
-    border: 1px solid var(--color-rule);
-    border-radius: 999px;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-secondary);
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-
-  /*
-   * Help during a call (the canvas boards Meet-Help-*): the buttons at the top of the assistant
-   * as a strip (the floating panel has its ask bar, meetingPanel.css); then a suggestion: one or
-   * two options, the recommended first and starred, each with what it leads to, read in a second
-   * or two.
-   */
-  .help-strip {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 10px var(--edge);
-    border-bottom: 1px solid var(--color-rule);
-  }
-  .help-strip-label {
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .help-buttons {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .help-buttons .help-button {
-    padding: 3px 10px;
-    border: 1px solid var(--color-rule);
-    border-radius: 999px;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-secondary);
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-    &[data-general="false"] {
-      border-color: var(--color-rule-strong);
-    }
-    &[aria-pressed="true"] {
-      border-color: var(--color-accent);
-      background: var(--color-accent-wash);
-      color: var(--color-accent);
-    }
-  }
-  .help-button-name {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
   .help-suggestion {
     display: flex;
@@ -13187,20 +11938,6 @@
     align-items: center;
     color: var(--color-warning);
   }
-
-  /*
-   * The conversation (#201; DESIGN.md, Answer): Questions as
-   * bubbles at the right, Answers with no box, in one reading size (#391):
-   * 14px, Answers 14/22, the actions 13/18, Citation markers 10px; 8–12px
-   * between turns, so the note beside it stays the largest text on screen.
-   * Each Answer's checks sit in a margin at its right, as in a Mind.
-   */
-  /* Short, it starts at the top, so a Question holds its place while its Answer grows below it. */
-  .assistant-log {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
   .assistant-question {
     display: flex;
     justify-content: flex-end;
@@ -13265,13 +12002,6 @@
   .assistant-question[data-pending] .assistant-question-bubble {
     color: var(--color-ink-secondary);
   }
-  .assistant-question-skill {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    margin-right: 6px;
-    color: var(--color-ink-secondary);
-  }
   .assistant-answer {
     --answer-line: 22px;
 
@@ -13283,8 +12013,7 @@
 
     .answer-info,
     [data-testid="answer-error"],
-    [role="alert"],
-    [role="status"]:not(.assistant-answer-added) {
+    [role="alert"] {
       font-size: var(--text-ui);
       line-height: var(--text-ui--line-height);
     }
@@ -13296,9 +12025,6 @@
   /* A folder just linked is washed the same way, where it now shows in the sidebar. */
   [data-just-linked] {
     animation: block-just-added 1600ms ease-in both;
-  }
-  .assistant-answer-first-line {
-    height: var(--answer-line);
   }
   .mind-editor.assistant-answer-text {
     --editor-gutter: 0px;
@@ -13531,285 +12257,6 @@
       display: block;
     }
   }
-  /*
-   * The card of the Minds an Answer changed or made (#202; the board
-   * Asst-Changes): a head on the frame, a ruled row for each Mind, then
-   * Accept all · Reject all.
-   */
-  .mind-changes {
-    margin: 8px 0 2px;
-    overflow: hidden;
-    border: 1px solid var(--color-rule-strong);
-    border-radius: 8px;
-    background: var(--color-sheet);
-    font-family: var(--font-sans);
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-    user-select: none;
-  }
-  .mind-changes-head,
-  .mind-changes-row {
-    display: flex;
-    align-items: center;
-    min-height: 34px;
-    border-bottom: 1px solid var(--color-rule);
-  }
-  .mind-changes-head {
-    /* The icon stays beside the first line when the head wraps. */
-    align-items: flex-start;
-    gap: 6px;
-    padding: 7px 10px;
-    background: var(--color-frame);
-  }
-  .mind-changes-head:last-child {
-    border-bottom: 0;
-  }
-  .mind-changes-row {
-    gap: 8px;
-    padding: 4px 6px 4px 10px;
-  }
-  .mind-changes-icon {
-    width: 14px;
-    height: 14px;
-    flex-shrink: 0;
-    color: var(--color-ink-meta);
-  }
-  .mind-changes-head .mind-changes-icon {
-    margin-top: 3px;
-  }
-  .mind-changes-line {
-    flex: 1;
-    min-width: 0;
-    margin: 0;
-  }
-  /* The waiting row and the applied row in one cell: the head is as tall as the taller of the two,
-     and neither word change nor name can move what is under it. The one not shown is hidden from
-     sight and from the accessibility tree. */
-  .mind-changes-rows {
-    flex: 1;
-    min-width: 0;
-    display: grid;
-  }
-  .mind-changes-rows > .mind-changes-line {
-    grid-area: 1 / 1;
-  }
-  .mind-changes-rows > .mind-changes-line[data-shown="false"] {
-    visibility: hidden;
-  }
-  .mind-changes-name {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .mind-changes-dot,
-  .mind-changes-count {
-    flex-shrink: 0;
-    font-weight: 400;
-    color: var(--color-ink-meta);
-  }
-  .mind-changes-review {
-    flex-shrink: 0;
-    padding: 0 2px;
-    border-radius: 4px;
-    color: var(--color-accent);
-
-    &:hover {
-      color: var(--color-accent-strong);
-    }
-
-    /* Can't undo here, with its reason on hover. */
-    &[aria-disabled="true"] {
-      cursor: default;
-      color: var(--color-ink-meta);
-    }
-  }
-  .answer-coverage {
-    margin: 0;
-    font-family: var(--font-sans);
-    font-size: var(--text-ui);
-    line-height: 22px;
-    color: var(--color-ink);
-  }
-  .mind-changes-no-mind {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    margin: 8px 0 2px;
-    font-family: var(--font-sans);
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-secondary);
-  }
-  .mind-changes-foot {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    padding: 6px;
-  }
-  .mind-changes-action,
-  .mind-changes-accept {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    height: 24px;
-    padding: 0 8px;
-    border-radius: 6px;
-    font-size: var(--text-small);
-    color: var(--color-ink-secondary);
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .mind-changes-accept {
-    height: 26px;
-    padding: 0 10px;
-    background: var(--color-sheet);
-    box-shadow: inset 0 0 0 1px var(--color-rule-strong);
-    color: var(--color-ink);
-
-    &:hover {
-      background: var(--color-frame);
-    }
-  }
-  /*
-   * Under an Answer: Copy · Add to note ▾; on hover or focus, and always on
-   * the newest, while it is written (empty then) and once it is added. Hidden
-   * ones keep their room and their place in the Tab order.
-   */
-  .assistant-answer-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0 2px;
-    min-height: 24px;
-    margin-left: -6px;
-    font-size: var(--text-ui);
-    line-height: 18px;
-    white-space: nowrap;
-    color: var(--color-ink-meta);
-    user-select: none;
-    opacity: 0;
-    transition: opacity 80ms ease-out;
-  }
-  .assistant-answer:hover > .assistant-answer-actions,
-  .assistant-answer:focus-within > .assistant-answer-actions,
-  .assistant-answer[data-status="streaming"] > .assistant-answer-actions,
-  .assistant-answer:last-of-type > .assistant-answer-actions,
-  .assistant-answer-actions--added {
-    opacity: 1;
-  }
-  .assistant-answer .assistant-answer-action {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 5px;
-    height: 24px;
-    padding: 0 7px 0 6px;
-    border-radius: 6px;
-    font-weight: 400;
-    color: var(--color-ink-meta);
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .assistant-answer-add {
-    display: inline-flex;
-    flex-shrink: 0;
-  }
-  .assistant-answer .assistant-answer-add-main {
-    padding-right: 4px;
-    border-radius: 6px 0 0 6px;
-  }
-  .assistant-answer .assistant-answer-add-more {
-    justify-content: center;
-    width: 20px;
-    padding: 0;
-    border-radius: 0 6px 6px 0;
-  }
-  .assistant-answer-add:hover > .assistant-answer-action {
-    background: var(--color-hover);
-  }
-  /* Named, Add to note comes first and its Mind's title gives way, cut with "…", before Copy does. */
-  .assistant-answer-actions[data-named] {
-    flex-wrap: nowrap;
-
-    & > .assistant-answer-add {
-      flex-shrink: 1;
-      min-width: 0;
-    }
-    & .assistant-answer-add-main {
-      flex-shrink: 1;
-      min-width: 0;
-    }
-  }
-  .assistant-answer-add-label {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  /* A narrow assistant keeps the words of Write as a note and the named Add to note: Copy drops its words and keeps its icon and name. */
-  @container assistant (max-width: 320px) {
-    .assistant-answer .assistant-answer-action--collapses {
-      justify-content: center;
-      width: 24px;
-      padding: 0;
-    }
-    .assistant-answer-action--collapses > .assistant-answer-action-label {
-      display: none;
-    }
-  }
-  .assistant-answer-actions > .assistant-answer-status {
-    padding: 0 6px;
-    color: var(--color-ink-meta);
-  }
-
-  /*
-   * A Task's progress in the thread (#657; DESIGN.md, Task progress in the
-   * thread): its head (dot, name, how far), a 3px bar, its latest steps with
-   * their marks, then quiet text actions.
-   */
-  .task-progress {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    min-width: 0;
-    margin: 4px 0 8px;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-  }
-  .task-progress-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-  }
-  .task-progress-name {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .task-progress-meta {
-    flex-shrink: 0;
-    max-width: calc(100% - 6rem);
-    font-size: var(--text-small);
-    line-height: var(--text-small--line-height);
-    font-variant-numeric: tabular-nums;
-    color: var(--color-ink-meta);
-
-    .meta-part {
-      white-space: nowrap;
-    }
-  }
   .task-progress-bar {
     height: 3px;
     overflow: hidden;
@@ -13822,119 +12269,6 @@
       border-radius: 2px;
       background: var(--color-accent);
     }
-  }
-  .task-progress-more {
-    align-self: flex-start;
-    font-size: var(--text-ui);
-    line-height: 18px;
-    color: var(--color-ink-meta);
-
-    &:hover {
-      color: var(--color-ink);
-    }
-  }
-  .task-progress-steps {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .task-progress-step {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    min-width: 0;
-    overflow-wrap: anywhere;
-    word-break: normal;
-  }
-  .task-progress-mark,
-  .task-progress-check {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    justify-content: center;
-    width: 14px;
-    height: 20px;
-  }
-  .task-progress-check {
-    height: 14px;
-    margin-top: 3px;
-    color: var(--color-success);
-  }
-  .task-progress-mark--failed {
-    font-size: var(--text-small);
-    color: var(--color-warning);
-  }
-  .task-progress-details {
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .task-progress-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 2px 6px;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-secondary);
-
-    &:empty {
-      display: none;
-    }
-  }
-  .task-progress-action {
-    border-radius: 4px;
-    color: var(--color-ink-secondary);
-
-    &:hover {
-      color: var(--color-ink);
-    }
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-      outline-offset: 1px;
-    }
-  }
-  .task-progress-action--strong {
-    color: var(--color-accent);
-
-    &:hover {
-      color: var(--color-accent-strong);
-    }
-  }
-  .task-progress-dot {
-    color: var(--color-ink-placeholder);
-  }
-  /* Done, what it made, before Review: "1 source saved · 2 changes proposed". */
-  .task-progress-summary {
-    color: var(--color-ink);
-  }
-  /* Stopped at a limit, the steps it has still to do (#130). */
-  .task-progress-remaining {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    color: var(--color-ink-secondary);
-  }
-  .task-progress-remaining-label {
-    font-size: var(--text-small);
-    line-height: var(--text-small--line-height);
-    color: var(--color-ink-meta);
-  }
-
-  /*
-   * An Answer's steps (#391; DESIGN.md, Answer › In the assistant): one
-   * 14/20 line, folded; the live step with its dot while it is written; and,
-   * unfolded, a timeline whose 16px icons a 1px rule joins. Folding and the
-   * chevron turning are instant.
-   */
-  .answer-steps {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    min-width: 0;
   }
   .answer-steps-line {
     display: inline-flex;
@@ -13952,188 +12286,16 @@
     color: var(--color-ink-meta);
     user-select: none;
   }
-  .assistant-answer .answer-steps-toggle:hover {
-    background: var(--color-hover);
-  }
-  .assistant-answer .answer-steps-toggle[aria-expanded="true"] {
-    color: var(--color-ink-secondary);
-  }
   .answer-steps-icon {
     width: 14px;
     height: 14px;
     flex-shrink: 0;
-  }
-  /* A line that names the Mind: its words open and fold the steps, the name goes to the Mind. */
-  .assistant-answer .answer-steps-split {
-    gap: 0;
-
-    &:has(.answer-steps-part:hover) {
-      background: var(--color-hover);
-    }
-    &:has([aria-expanded="true"]) {
-      color: var(--color-ink-secondary);
-    }
-  }
-  .answer-steps-part {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    gap: 6px;
-    white-space: pre;
-  }
-  .answer-steps-part--end {
-    padding-left: 6px;
-  }
-  /* A Document named beside the Mind: a long name is cut, and the chevron stays. A count has no such class: it never shrinks, and the Mind's name gives way to it. */
-  .answer-steps-part--tail {
-    flex: 0 1 auto;
-    min-width: 0;
-  }
-  .answer-steps-tail {
-    min-width: 0;
-    overflow: hidden;
-    white-space: pre;
-    text-overflow: ellipsis;
-  }
-  /* The name gives way to the count, but never to nothing: “” says no Note was read (#3487). */
-  .answer-steps-mind {
-    min-width: 3ch;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
   }
   .answer-steps-text {
     min-width: 0;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-  }
-  /* The live line with a summary: the step keeps its words, the summary gives way to the line's end. */
-  .answer-steps-label {
-    flex-shrink: 0;
-    white-space: nowrap;
-  }
-  .answer-steps-summary {
-    flex: 0 1 auto;
-  }
-  /* Seconds a step has taken, once it takes over two, before the chevron. */
-  .answer-steps-elapsed {
-    flex-shrink: 0;
-    font-variant-numeric: tabular-nums;
-  }
-  /*
-   * The live line opens the steps from anywhere on it: the button covers the line. The line is the
-   * column's width and its chevron at the end, so the chevron stays where it is as the step's words
-   * change (a layout shift the feel check counts).
-   */
-  .answer-steps-live {
-    /* The wait takes the first form that fits (#2531): its own row when it cannot. */
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0;
-    position: relative;
-    align-self: stretch;
-  }
-  .answer-steps-live-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    min-width: 0;
-  }
-  /* A wait on a second row sits under the step's words, in the smaller ink of a note. */
-  .answer-steps-live-row--second {
-    padding-left: 20px;
-    font-size: var(--text-ui);
-    line-height: 18px;
-    color: var(--color-ink-meta);
-  }
-  .answer-steps-wait-measures {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 0;
-    height: 0;
-    overflow: hidden;
-    pointer-events: none;
-  }
-  .answer-steps-wait-measure {
-    position: absolute;
-    top: 0;
-    left: 0;
-    visibility: hidden;
-    white-space: nowrap;
-  }
-  .answer-steps-live-toggle {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    margin-left: auto;
-    border-radius: 6px;
-
-    &::after {
-      content: "";
-      position: absolute;
-      inset: 0;
-      border-radius: 6px;
-    }
-  }
-  /* The focus ring goes round the whole line, which the button covers. */
-  .answer-steps-live-toggle:focus-visible {
-    outline: none;
-  }
-  .answer-steps-live:has(.answer-steps-live-toggle:focus-visible) {
-    outline: 2px solid var(--color-accent);
-    outline-offset: 2px;
-  }
-  .assistant-answer .answer-steps-live:has(.answer-steps-live-toggle:hover) {
-    background: var(--color-hover);
-  }
-  .assistant-answer .answer-steps-live:has([aria-expanded="true"]) {
-    color: var(--color-ink-secondary);
-  }
-  .answer-steps-chevron {
-    width: 12px;
-    height: 12px;
-    flex-shrink: 0;
-
-    [aria-expanded="true"] > & {
-      transform: rotate(90deg);
-    }
-  }
-  .answer-steps-dot {
-    width: 6px;
-    height: 6px;
-    margin: 0 4px;
-    flex-shrink: 0;
-    border-radius: 9999px;
-    background: var(--color-accent);
-    animation: mind-pulse 1.6s ease-in-out infinite;
-  }
-  .answer-steps-dot--waiting {
-    background: var(--color-attention);
-    animation: none;
-  }
-  /*
-   * The wait that joins the live line after 15 seconds (#2530, #2531): never
-   * dropped; the form is measured so the step's own words stay whole.
-   */
-  .answer-steps-wait {
-    flex: none;
-    white-space: nowrap;
-  }
-  .answer-timeline {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    width: 100%;
-    margin: 6px 0 2px;
-    padding: 0;
-    list-style: none;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-secondary);
   }
   .answer-step {
     position: relative;
@@ -14151,167 +12313,6 @@
       width: 1px;
       background: var(--color-rule);
     }
-  }
-  .answer-step-icon {
-    display: flex;
-    width: 16px;
-    height: 20px;
-    align-items: center;
-    color: var(--color-ink-meta);
-
-    > svg {
-      width: 16px;
-      height: 16px;
-    }
-  }
-  .answer-step-body {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    min-width: 0;
-  }
-  .answer-step-title {
-    margin: 0;
-    overflow-wrap: break-word;
-  }
-  .answer-step-link {
-    text-align: left;
-    border-radius: 4px;
-  }
-  .assistant-answer .answer-step-link:hover {
-    color: var(--color-ink);
-    text-decoration: underline;
-    text-decoration-color: var(--color-rule-strong);
-    text-underline-offset: 3px;
-  }
-  .answer-step-detail {
-    margin: 0;
-    color: var(--color-ink-meta);
-  }
-  .answer-step-reasoning {
-    white-space: pre-wrap;
-    overflow-wrap: break-word;
-
-    &:not([data-whole]) {
-      display: -webkit-box;
-      overflow: hidden;
-      -webkit-box-orient: vertical;
-      -webkit-line-clamp: 3;
-    }
-  }
-  .answer-step-more {
-    margin-top: 4px;
-    border-radius: 4px;
-    color: var(--color-ink-secondary);
-    text-decoration: underline;
-    text-decoration-color: var(--color-rule-strong);
-    text-underline-offset: 3px;
-  }
-  .assistant-answer .answer-step-more:hover {
-    color: var(--color-ink);
-  }
-  .answer-step-queries {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .answer-step-sources {
-    width: 100%;
-    margin: 4px 0 0;
-    padding: 0;
-    list-style: none;
-  }
-  .answer-step-source {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    height: 28px;
-    margin-left: -6px;
-    padding: 0 6px;
-    border-radius: 6px;
-    text-align: left;
-    color: var(--color-ink-secondary);
-  }
-  .assistant-answer .answer-step-source:hover {
-    background: var(--color-hover);
-    color: var(--color-ink);
-  }
-  .answer-step-source-icon {
-    width: 14px;
-    height: 14px;
-    flex-shrink: 0;
-    color: var(--color-ink-meta);
-  }
-  .answer-step-source-name {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-  .answer-step-source-where {
-    flex-shrink: 0;
-  }
-  .answer-step-check[data-check="found"] {
-    color: var(--color-success);
-  }
-  .answer-step-check[data-check="not-found"],
-  .answer-step-check[data-check="unsupported"] {
-    color: var(--color-warning);
-  }
-  .answer-step-check[data-check="not-checked"] {
-    color: var(--color-ink-meta);
-  }
-  .answer-step-check[data-check="contradicted"] {
-    color: var(--color-danger);
-  }
-  .assistant-answer .answer-step-problem {
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-  }
-  /* A Connector's, a Skill's or a script's own row, its icon in the timeline's column. */
-  .answer-step--call {
-    > .answer-call {
-      grid-column: 1 / -1;
-      padding: 0;
-      border-top: 0;
-    }
-    .answer-call-summary {
-      gap: 10px;
-      margin-left: 0;
-      padding: 0;
-    }
-    .answer-call-details,
-    .answer-call-files {
-      margin-left: 26px;
-    }
-  }
-  .answer-steps-regenerate {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    height: 24px;
-    margin: 4px 0 0 20px;
-    padding: 0 7px 0 6px;
-    border-radius: 6px;
-    font-size: var(--text-ui);
-    line-height: 18px;
-    color: var(--color-ink-secondary);
-  }
-  .assistant-answer .answer-steps-regenerate:hover {
-    background: var(--color-hover);
-    color: var(--color-ink);
-  }
-  .assistant-answer-actions--added {
-    flex-wrap: nowrap;
-    gap: 4px;
-    margin-left: 0;
-  }
-  .assistant-answer-added {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    color: var(--color-ink);
   }
 
   /* The ▾ beside Add to note, as Notion's "Add to page". */
@@ -14431,130 +12432,6 @@
     font-size: var(--text-ui);
     color: var(--color-ink-meta);
   }
-  /* The composer is drawn here, the panel's width: the Mind's it reads, or the one with none in focus. */
-  .assistant-composer {
-    flex: none;
-    padding: 0 var(--edge) 10px;
-
-    /*
-     * The card keeps the height its step needs while the Answer above it grows, and scrolls past
-     * the room it leaves the thread (#2147, #2310).
-     */
-    &[data-setup] {
-      display: flex;
-      flex: none;
-      flex-direction: column;
-      min-height: 0;
-      max-height: max(60%, calc(100% - 10rem));
-    }
-
-    &:empty {
-      display: none;
-    }
-  }
-  /* A short Question leaves the first setup choices its spare room (#2270). */
-  .assistant-main:has(> .assistant-composer [data-setup-title]) {
-    > .assistant-thread {
-      flex: 1 0 0;
-      min-height: calc-size(max-content, min(size, 10rem, 40%));
-    }
-
-    > .assistant-composer {
-      flex: 0 1 auto;
-      max-height: none;
-    }
-  }
-
-  /*
-   * The title and a form's action row stay in view as the short setup card scrolls. Their
-   * margins undo their padding, so nothing moves until the card does, and the padding covers
-   * the card's own, so no content shows past them. A row's side padding holds a focus ring. The
-   * title is above the rows: a row that scrolled up to the top passes under it. A rule shows only
-   * while content is under a part.
-   */
-  .setup-card {
-    --pad: 10px;
-    padding-block: var(--pad);
-    /* A control scrolled to the edge can end a fraction of a pixel past it, as the scroll offset snaps to a device pixel. */
-    scroll-padding-bottom: 2px;
-
-    /* Room for the title and for the tallest action row (it wraps) with its focus ring, so Tab never lands a control under them. */
-    &:has([data-setup-title]) {
-      scroll-padding-top: 3rem;
-    }
-    &:has([data-setup-foot]) {
-      scroll-padding-bottom: 6rem;
-    }
-    [data-setup-title],
-    [data-setup-foot] {
-      position: sticky;
-      z-index: 1;
-      background: var(--color-sheet);
-      container-type: scroll-state;
-
-      &::before {
-        content: "";
-        position: absolute;
-        inset-inline: -16px;
-        height: 1px;
-        background: var(--color-rule);
-        display: none;
-      }
-    }
-    [data-setup-title] {
-      z-index: 2;
-      top: calc(-1 * var(--pad));
-      margin-block: calc(-1 * var(--pad)) -6px;
-      padding-block: var(--pad) 6px;
-
-      &::before {
-        bottom: 0;
-      }
-    }
-    [data-setup-foot] {
-      bottom: calc(-1 * var(--pad));
-      margin: -8px -4px calc(-1 * var(--pad));
-      padding: 8px 4px var(--pad);
-
-      &::before {
-        top: 0;
-        inset-inline: -12px;
-      }
-    }
-    @container scroll-state(stuck: top) {
-      [data-setup-title]::before {
-        display: block;
-      }
-    }
-    @container scroll-state(stuck: bottom) {
-      [data-setup-foot]::before {
-        display: block;
-      }
-    }
-  }
-  /*
-   * The Task tray (#126, narrowed by #657; DESIGN.md, Task tray): joined to
-   * the top of the composer, its width, sharing its edge: the plan card, the
-   * one ask, its buttons pinned at the bottom while the rest scrolls, and
-   * queued messages, each section ruled from the one above it.
-   */
-  .task-tray {
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    border: 1px solid var(--color-rule);
-    border-bottom: 0;
-    border-radius: 10px 10px 0 0;
-    background: var(--color-sheet);
-    font-family: var(--font-sans);
-    font-size: var(--text-ui);
-    line-height: 18px;
-    color: var(--color-ink);
-  }
-  .task-tray + .composer {
-    border-top-left-radius: 0;
-    border-top-right-radius: 0;
-  }
   .task-dot {
     width: 6px;
     height: 6px;
@@ -14638,113 +12515,6 @@
     margin-top: 2px;
     color: var(--color-success);
   }
-  /* The ask scrolls inside its card, so its buttons stay pinned at the card's foot. */
-  .task-ask {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    min-height: 0;
-    padding: 8px 8px 10px;
-
-    & + * {
-      border-top: 1px solid var(--color-rule);
-    }
-    .approval-card {
-      flex: 0 1 auto;
-      min-height: 0;
-      overflow-y: auto;
-      overscroll-behavior: contain;
-    }
-    /* What it asks stays in view above the scrolled details, as the buttons stay below (#678). */
-    .approval-head {
-      position: sticky;
-      top: 0;
-      z-index: 1;
-      padding: 10px;
-      background: var(--color-sheet);
-    }
-    .approval-title {
-      font-size: var(--text-ui);
-      line-height: var(--text-ui--line-height);
-    }
-    /* In the short tray of the bottom dock the head is the title's one line, and the details scroll between it and the buttons. */
-    .assistant[data-dock="bottom"] & {
-      padding-block: 4px 6px;
-
-      .approval-actions {
-        padding-block: 4px;
-      }
-      .approval-head {
-        padding-block: 8px 4px;
-      }
-      /* A question's own words and its line say what the ticked rows are: its options scroll instead. */
-      .approval-card:not(.choice-card) .approval-title {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-      }
-      .approval-card:not(.choice-card) .approval-explanation {
-        display: none;
-      }
-      /* Where even the grown dock is short (#1400), the tallest row keeps its room under the question. */
-      .approval-card.choice-card {
-        .approval-head {
-          flex: none;
-        }
-        .approval-explanation {
-          display: -webkit-box;
-          -webkit-box-orient: vertical;
-          -webkit-line-clamp: 1;
-          overflow: hidden;
-        }
-        .choice-options {
-          min-height: var(--choice-row, 36px);
-        }
-        &[data-open] {
-          .approval-head {
-            flex: 0 1 auto;
-            min-height: 0;
-            overflow-y: auto;
-          }
-          .approval-explanation {
-            display: block;
-            -webkit-line-clamp: none;
-            overflow: visible;
-          }
-          /* Short of room, the rows give way first, down to the tallest row, and only then the opened question scrolls. */
-          .choice-options {
-            flex-shrink: 100;
-          }
-        }
-      }
-    }
-    .approval-details {
-      padding: 10px;
-    }
-    .approval-explanation {
-      margin-left: 0;
-    }
-    .approval-actions {
-      position: sticky;
-      bottom: 0;
-      gap: 4px;
-      padding: 8px 10px;
-      border-radius: 0 0 8px 8px;
-      background: var(--color-sheet);
-    }
-    .approval-button {
-      padding: 0 8px;
-    }
-    .approval-button--primary {
-      padding: 0 10px;
-    }
-  }
-  /* A Research Task in the thread: its topic as the Question, its progress under it (#130). */
-  .assistant-task {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
   /*
    * Research's plan card (#130; DESIGN.md, Task tray › Plan card): the steps,
    * sources and where it writes scroll inside the tray; the estimate, Cancel
@@ -14760,390 +12530,11 @@
       border-top: 1px solid var(--color-rule);
     }
   }
-  .research-plan-body {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    gap: 8px;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    padding: 12px 12px 4px;
-  }
-  /* At the foot of the steps as they scroll, so Sources and Write into stay in view while there is room. */
-  .research-plan-settings {
-    position: sticky;
-    bottom: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin-top: auto;
-    padding-top: 4px;
-    background: var(--color-sheet);
-  }
-  .research-plan-kind {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin: 0;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .research-plan-title {
-    margin: 0;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    overflow-wrap: break-word;
-  }
-  .research-plan-planning {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 0;
-    color: var(--color-ink-meta);
-  }
-  .research-plan-steps {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .research-plan-step {
-    position: relative;
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    border-radius: 4px;
-
-    &:hover,
-    &:focus-within {
-      background: var(--color-frame);
-    }
-    &:hover .research-plan-remove,
-    &:focus-within .research-plan-remove {
-      opacity: 1;
-    }
-  }
-  .research-plan-step--fixed:hover {
-    background: none;
-  }
-  .research-plan-number {
-    flex: none;
-    min-width: 18px;
-    padding: 2px 0 2px 2px;
-    color: var(--color-ink-meta);
-    font-variant-numeric: tabular-nums;
-  }
-  .research-plan-field {
-    flex: 1 1 auto;
-    min-width: 0;
-    padding: 2px 0;
-    border: 0;
-    background: transparent;
-    resize: none;
-    field-sizing: content;
-    font: inherit;
-    color: var(--color-ink);
-    overflow-wrap: break-word;
-
-    &:focus {
-      outline: none;
-    }
-    &:disabled {
-      color: var(--color-ink-meta);
-    }
-  }
-  .research-plan-fixed {
-    flex: 1 1 auto;
-    min-width: 0;
-    padding: 2px 0;
-    color: var(--color-ink-meta);
-    overflow-wrap: break-word;
-  }
-  .research-plan-remove {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 20px;
-    height: 20px;
-    margin-top: -1px;
-    border-radius: 4px;
-    color: var(--color-ink-meta);
-    opacity: 0;
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-    &:focus-visible {
-      opacity: 1;
-    }
-  }
-  .research-plan-add {
-    display: inline-flex;
-    align-self: flex-start;
-    align-items: center;
-    gap: 6px;
-    height: 22px;
-    padding: 0 6px 0 2px;
-    border-radius: 4px;
-    color: var(--color-ink-meta);
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .research-plan-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 10px;
-    min-width: 0;
-  }
-  .research-plan-label {
-    flex: none;
-    min-width: 64px;
-    font-size: var(--text-small);
-    color: var(--color-ink-meta);
-  }
-  .research-plan-sources {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .research-plan-source {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    height: 24px;
-    padding: 0 8px;
-    border: 1px solid var(--color-rule);
-    border-radius: 6px;
-    background: var(--color-sheet);
-    font-size: var(--text-small);
-    color: var(--color-ink-secondary);
-
-    &[aria-pressed="true"] {
-      border-color: var(--color-rule-strong);
-      background: var(--color-frame);
-      color: var(--color-ink);
-    }
-    &:hover:not(:disabled) {
-      background: var(--color-hover);
-    }
-    &:disabled {
-      color: var(--color-ink-placeholder);
-    }
-  }
-  .research-plan-target {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    max-width: 100%;
-    height: 24px;
-    padding: 0 6px;
-    margin-left: -6px;
-    border-radius: 6px;
-
-    &:hover,
-    &[aria-expanded="true"] {
-      background: var(--color-hover);
-    }
-  }
-  .research-plan-note {
-    margin: -2px 0 0;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .research-plan-problem {
-    flex: none;
-    padding: 4px 12px 0;
-  }
-  .research-plan-foot {
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 8px 8px 12px;
-  }
-  .research-plan-estimate {
-    flex: 1 1 auto;
-    min-width: 0;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-    overflow-wrap: break-word;
-  }
-  /* A running plan's steps read as text, not as fields to edit. */
-  .research-plan-fixed--ink {
-    color: var(--color-ink);
-  }
-  .research-plan-view-mind {
-    min-width: 0;
-    overflow-wrap: break-word;
-  }
-  /*
-   * What the User told a Task that it hasn't read yet (#130; DESIGN.md, Task
-   * tray › Queued messages), nearest the composer, wrapping rather than cut.
-   */
-  .task-queued {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    margin: 0;
-    padding: 4px 4px 4px 10px;
-    list-style: none;
-
-    & + * {
-      border-top: 1px solid var(--color-rule);
-    }
-  }
-  .task-queued-message {
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    min-height: 24px;
-    padding: 3px 0;
-  }
-  .task-queued-arrow {
-    flex: none;
-    color: var(--color-ink-meta);
-  }
-  .task-queued-text {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow-wrap: anywhere;
-    word-break: normal;
-  }
-  .task-queued-when {
-    color: var(--color-ink-meta);
-  }
-  .task-queued-remove {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 20px;
-    height: 20px;
-    margin-top: -1px;
-    border-radius: 4px;
-    color: var(--color-ink-meta);
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .task-ask-count {
-    flex: none;
-    margin-bottom: 6px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
   .approval-keys {
     margin-left: 4px;
     font-size: var(--text-small);
     font-weight: 400;
     opacity: 0.75;
-  }
-  /* In a narrow assistant the buttons keep one row without the hint; the key stays in the button's tooltip and name. */
-  @container assistant (max-width: 360px) {
-    .approval-keys {
-      display: none;
-    }
-  }
-  .assistant-no-mind {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 8px;
-    margin: 0 var(--edge) 10px;
-    padding: 10px 12px;
-    border: 1px solid var(--color-rule);
-    border-radius: 10px;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-meta);
-  }
-  /* At the bottom, the conversation and the composer keep to the Mind's column, 832px, which gutters the text 40px: the edge is where it starts. */
-  .assistant[data-dock="bottom"] {
-    --edge: max(40px, calc((100cqw - 812px) / 2));
-  }
-
-  /* A floating box's edges and corners resize it; its bottom-right corner also takes the keys. */
-  .assistant-resize {
-    position: absolute;
-    z-index: 30;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    touch-action: none;
-
-    &[data-handle="n"],
-    &[data-handle="s"] {
-      inset-inline: 14px;
-      height: 6px;
-      cursor: ns-resize;
-    }
-    &[data-handle="n"] {
-      top: 0;
-    }
-    &[data-handle="s"] {
-      bottom: 0;
-    }
-    &[data-handle="e"],
-    &[data-handle="w"] {
-      inset-block: 14px;
-      width: 6px;
-      cursor: ew-resize;
-    }
-    &[data-handle="e"] {
-      right: 0;
-    }
-    &[data-handle="w"] {
-      left: 0;
-    }
-    &[data-handle="ne"],
-    &[data-handle="nw"],
-    &[data-handle="se"],
-    &[data-handle="sw"] {
-      width: 14px;
-      height: 14px;
-    }
-    &[data-handle="ne"] {
-      top: 0;
-      right: 0;
-      cursor: nesw-resize;
-    }
-    &[data-handle="sw"] {
-      bottom: 0;
-      left: 0;
-      cursor: nesw-resize;
-    }
-    &[data-handle="nw"] {
-      top: 0;
-      left: 0;
-      cursor: nwse-resize;
-    }
-    &[data-handle="se"] {
-      right: 0;
-      bottom: 0;
-      border-radius: 0 0 12px 0;
-      cursor: nwse-resize;
-
-      &:focus-visible {
-        outline-offset: -2px;
-      }
-    }
   }
 
   /* History: a popover under its clock or the title. */
@@ -15177,36 +12568,6 @@
     overflow-y: auto;
     @apply thin-scrollbar;
     list-style: none;
-  }
-  .assistant-history-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    width: 100%;
-    min-height: 28px;
-    padding: 4px 8px;
-    border: 0;
-    border-radius: 6px;
-    background: none;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-    text-align: left;
-
-    > time {
-      font-size: var(--text-small);
-    }
-
-    &:hover {
-      background: var(--color-hover);
-    }
-    &:focus-visible {
-      outline-offset: -2px;
-    }
-    &:disabled {
-      cursor: default;
-      opacity: 0.5;
-    }
   }
   .assistant-history-empty {
     margin: 0;
@@ -15396,309 +12757,6 @@
     }
     &::backdrop {
       background: transparent;
-    }
-  }
-  .history-icon {
-    width: 14px;
-    height: 14px;
-    flex-shrink: 0;
-    color: var(--color-ink-meta);
-  }
-  .history-meta {
-    color: var(--color-ink-meta);
-  }
-  .history-bar {
-    position: relative;
-    z-index: 2;
-    display: grid;
-    flex-shrink: 0;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: center;
-    height: 44px;
-    padding: 0 max(8px, var(--window-buttons-right)) 0 8px;
-  }
-  .history-bar-half {
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    gap: 8px;
-    padding-left: max(8px, calc(var(--window-buttons-left) - 8px));
-
-    &[data-side="right"] {
-      padding-left: 56px;
-    }
-  }
-  .history-title {
-    display: flex;
-    flex: 0 1 auto;
-    min-width: 0;
-    align-items: center;
-    gap: 8px;
-    margin: 0 4px 0 0;
-    font-size: var(--text-ui);
-    line-height: 20px;
-    color: var(--color-ink-secondary);
-
-    > .history-icon {
-      width: 16px;
-      height: 16px;
-    }
-  }
-  /* The chosen version's name (#1933), typed where it is shown; quiet until it has one. */
-  .history-name {
-    display: inline-flex;
-    flex: 0 1 auto;
-    min-width: 0;
-    max-width: 360px;
-    height: 28px;
-    align-items: center;
-    padding: 0 6px;
-    border-radius: 6px;
-    font-size: var(--text-ui);
-    color: var(--color-ink-meta);
-    white-space: nowrap;
-
-    &[data-named] {
-      color: var(--color-ink);
-    }
-    &:hover {
-      background: var(--color-hover);
-    }
-  }
-  .history-version-line {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 16px;
-    min-height: 36px;
-    /* Its words start where the notes under it do; the button's own padding is 6px. */
-    margin: 8px 24px 0 50px;
-  }
-  .history-undo {
-    min-width: 0;
-    font-size: var(--text-ui);
-  }
-  .history-name-input {
-    width: 280px;
-    min-width: 0;
-    height: 28px;
-    padding: 0 6px;
-    border: 1px solid var(--color-accent);
-    border-radius: 6px;
-    background: var(--color-sheet);
-    font-size: var(--text-ui);
-    color: var(--color-ink);
-  }
-  .history-picker {
-    display: inline-flex;
-    flex: 0 1 auto;
-    min-width: 0;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    padding: 0 6px 0 8px;
-    border: 1px solid var(--color-rule-strong);
-    border-radius: 6px;
-    background: var(--color-sheet);
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-    white-space: nowrap;
-
-    /* Only the left one waits for versions to choose from. */
-    &[data-side="left"]:enabled:hover {
-      background: var(--color-frame);
-    }
-    &[data-side="left"]:disabled {
-      opacity: 0.5;
-    }
-    /* The Mind now, or another version: quiet, a label until it is pointed at. */
-    &[data-side="right"] {
-      border-color: transparent;
-      background: transparent;
-      color: var(--color-ink-secondary);
-    }
-    &[data-side="right"]:hover {
-      background: var(--color-chip);
-    }
-  }
-  .history-menu {
-    width: 300px;
-    max-width: calc(100vw - 16px);
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-  }
-  .history-time {
-    font-variant-numeric: tabular-nums;
-  }
-  .history-option {
-    color: var(--color-ink-secondary);
-
-    &[aria-checked="true"] {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .history-card {
-    position: relative;
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    min-height: 0;
-    margin: 0 8px 8px;
-    overflow: hidden;
-    border: 1px solid var(--color-rule);
-    border-radius: 10px;
-    background: var(--color-sheet);
-  }
-  .history-note {
-    margin: 16px 56px 0;
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink-meta);
-  }
-  .history-scroller {
-    position: relative;
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    /* The rule between the columns, the scroller's whole height. */
-    background: linear-gradient(var(--color-rule), var(--color-rule)) no-repeat center / 1px 100%;
-    background-attachment: local;
-  }
-  .history-rows {
-    padding: 40px 0 48px;
-    font-family: var(--writing-font, var(--font-system));
-    font-size: var(--text-body);
-    line-height: var(--text-body--line-height);
-    color: var(--color-ink);
-    overflow-wrap: break-word;
-  }
-  .history-row {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .history-cell {
-    min-width: 0;
-    padding: 0 48px 16px 56px;
-  }
-  .history-block {
-    margin: 0;
-  }
-  .history-heading {
-    margin-top: 16px;
-    font-size: var(--text-heading);
-    font-weight: 600;
-    line-height: var(--text-heading--line-height);
-
-    &[data-level="2"] {
-      font-size: var(--text-heading);
-      line-height: 28px;
-    }
-    &:is([data-level="3"], [data-level="4"], [data-level="5"], [data-level="6"]) {
-      font-size: var(--text-body);
-      line-height: var(--text-body--line-height);
-    }
-  }
-  .history-question {
-    font-family: var(--font-sans);
-    font-size: var(--text-body);
-    line-height: var(--text-body--line-height);
-    color: var(--color-ink-secondary);
-  }
-  /* A list item's bullet or number hangs in the 24px its indent keeps for it. */
-  .history-marker {
-    display: inline-block;
-    width: 24px;
-    margin-left: -24px;
-    font-variant-numeric: tabular-nums;
-  }
-  .history-quote {
-    padding-left: 16px;
-    border-left: 2px solid var(--color-rule-strong);
-    color: var(--color-ink-secondary);
-  }
-  .history-code {
-    font-family: var(--font-mono);
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    white-space: pre-wrap;
-  }
-  .history-lines {
-    font-family: var(--font-sans);
-    font-size: var(--text-ui);
-    line-height: 22px;
-    white-space: pre-line;
-  }
-  .history-label {
-    color: var(--color-ink-meta);
-  }
-  .history-rule {
-    height: 0;
-    margin: 12px 0;
-    border: 0;
-    border-top: 1px solid var(--color-rule-strong);
-  }
-  .history-citation {
-    display: inline-flex;
-    min-width: 18px;
-    height: 18px;
-    align-items: center;
-    justify-content: center;
-    margin: 0 1px 0 4px;
-    padding: 0 4px;
-    border-radius: 4px;
-    background: var(--color-chip);
-    font-family: var(--font-sans);
-    font-size: var(--text-small);
-    line-height: 18px;
-    color: var(--color-ink-secondary);
-    vertical-align: 2px;
-  }
-  .history-rows del {
-    color: var(--color-ink-meta);
-    text-decoration: line-through 1px var(--color-ink-meta);
-  }
-  .history-rows ins {
-    padding: 2px 0;
-    border-radius: 2px;
-    background: var(--color-tab-strip);
-    color: var(--color-ink-answer);
-    text-decoration: underline 1px var(--color-ink-placeholder);
-    text-underline-offset: 4px;
-    box-decoration-break: clone;
-  }
-  @container history (width <= 900px) {
-    .history-bar {
-      grid-template-columns: minmax(0, 1fr);
-      row-gap: 8px;
-      height: auto;
-      padding-top: 8px;
-      padding-bottom: 8px;
-    }
-    .history-bar-half[data-side="right"] {
-      padding-left: 8px;
-    }
-    .history-scroller {
-      background: none;
-    }
-    .history-row {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .history-row:not([data-changed]) > [data-side="left"],
-    .history-cell:empty {
-      display: none;
-    }
-    .history-cell {
-      padding-right: 24px;
-      padding-left: 24px;
-    }
-    .history-note {
-      margin-right: 24px;
-      margin-left: 24px;
-    }
-    .history-version-line {
-      margin-left: 18px;
     }
   }
 
@@ -17191,7 +14249,6 @@
 :root:not([data-motion="on"]) .edit-pending-dot,
 :root:not([data-motion="on"]) .answer-writing::before,
 :root:not([data-motion="on"]) .comparison-cell-reading::before,
-:root:not([data-motion="on"]) .answer-steps-dot,
 :root:not([data-motion="on"]) .task-dot {
   animation: none;
 }
@@ -17207,13 +14264,6 @@
 /* macOS's traffic lights take the app mark's place in the sidebar's header (see "The title bar"). */
 :root[data-title-bar="inset"]:not([data-full-screen]) .app-mark {
   display: none;
-}
-
-/* While the assistant is dragged: no text is selected, and the pointer says so (last, so it wins). */
-body.assistant-dragging,
-body.assistant-dragging * {
-  cursor: grabbing;
-  user-select: none;
 }
 
 /*
@@ -17494,11 +14544,6 @@ svg.app-icon[data-size="18"] {
   width: 18px;
   height: 18px;
 }
-/* The answer's step line keeps its 12px chevron: at the default 320px assistant, the wait joins the step's words only with that room (#2531). */
-svg.app-icon.answer-steps-chevron {
-  width: 12px;
-  height: 12px;
-}
 /*
  * A chip's × keeps a 12px icon beside the chip's 12px words, in a chip 20px high; a highlight's note
  * mark keeps one in its 16px box in a Document's line; a table's Add row bar is 14px high, in the gap
@@ -17511,7 +14556,6 @@ svg.app-icon.answer-steps-chevron {
   height: 12px;
 }
 /* A Document's row in the sidebar ends with a small, faint page, as a chat app marks a chat that holds a file; Send and Stop sit in a 28px disk. */
-svg.app-icon.row-file-mark,
 svg.app-icon.note-column-saved-check-icon,
 .note-ask-round > svg.app-icon {
   width: 14px;

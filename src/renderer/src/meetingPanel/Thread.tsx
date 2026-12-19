@@ -16,7 +16,6 @@ import { helpItems, helpToKeep, piecesText } from "../helpReply";
 import { translateNow, useT } from "../i18n";
 import { addHelpToNotes, askHelp, askQuestion, helpAsked, useMeetingHelp } from "../meetingHelp";
 import { clockTime } from "../meetingTime";
-import { useOwnAiOnly } from "../ownAiPanel";
 import { useAppStore } from "../store";
 
 const bridge = () => window[MEETING_PANEL_BRIDGE_KEY];
@@ -387,8 +386,6 @@ function Suggestion({
   const t = useT();
   const usesExternalAI = useAppStore((state) => !!state.settings?.device.meetingCallHelpAgentId);
   const answer = useHelpAnswer(help);
-  // With the assistant panel retired (#3612, #4255), Open in assistant is hidden unless the test switch allows it.
-  const opens = useOwnAiOnly() === false;
   const [problem, setProblem] = useState<string | null>(null);
   const shown = useRef(true);
   useEffect(() => {
@@ -432,7 +429,6 @@ function Suggestion({
     );
   };
   const typed = help.kind === "question";
-  const openable = typed && opens;
   return (
     <div ref={holder} className="panel-suggestion" data-pinned={pinned}>
       <HelpSuggestion help={help} answer={answer} onRetry={() => retry(meeting, help)} />
@@ -454,7 +450,7 @@ function Suggestion({
             {t("meetings.screen.look")}
           </button>
         )}
-      {(keeps || pinned || openable) && answer.status !== "streaming" && (
+      {(keeps || pinned) && answer.status !== "streaming" && (
         <div className="panel-actions">
           {(keeps || pinned) && (
             <button
@@ -491,21 +487,6 @@ function Suggestion({
                 {t("meetings.help.addToNotes")}
               </button>
             ))}
-          {openable && (
-            <button
-              type="button"
-              data-testid="help-open-assistant"
-              onClick={() =>
-                bridge().openInAssistant({
-                  conversationId: help.conversationId,
-                  answerId: help.answerId,
-                })
-              }
-              className="panel-ghost panel-actions-end"
-            >
-              {t("meetings.help.openInAssistant")}
-            </button>
-          )}
         </div>
       )}
       {problem && (

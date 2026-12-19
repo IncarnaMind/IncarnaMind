@@ -339,13 +339,9 @@ describe("A provider's own words for what went wrong", () => {
     );
   });
 
-  test("an out-of-credit or region problem has a line in both languages, for the Answer, a test and tagging", () => {
+  test("an out-of-credit or region problem has a line in both languages, for the Answer and a test", () => {
     for (const kind of ["out-of-credit", "region"] as const) {
-      for (const key of [
-        `answer.error.${kind}`,
-        `providers.test.${kind}`,
-        `tagging.problem.${kind}`,
-      ] as const) {
+      for (const key of [`answer.error.${kind}`, `providers.test.${kind}`] as const) {
         expect(en[key], key).toBeTruthy();
         expect(zhCN[key], key).toBeTruthy();
       }

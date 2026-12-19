@@ -56,28 +56,3 @@ export function useHandedFile(mindId: string | null, doc: Y.Doc): HandedFileOfMi
   }, [mindId, version, checksFile, minds]);
   return checksFile ? handed : null;
 }
-
-/**
- * Shows another version's check of a handed-over file in place of the version shown, as a version
- * history does (#3493): the tab showing `from` takes `to`, so each version opened from the card
- * doesn't stay open as a tab of its own. A pinned tab stays, and `to` opens beside it.
- */
-export async function showVersion(from: string, to: string): Promise<void> {
-  const { layout, changeLayout } = useAppStore.getState();
-  const group = layout?.groups.find((each) => each.id === layout.focusedGroupId);
-  const shown = group?.tabs.find((tab) => tab.id === group.activeTabId);
-  const next = await changeLayout({
-    type: "open",
-    item: { kind: "mind", mindId: to },
-    where: { in: "place" },
-  });
-  if (!next || !shown || shown.pinned || shown.item.kind !== "mind" || shown.item.mindId !== from) {
-    return;
-  }
-  const opened = next.groups.some((each) =>
-    each.tabs.some(
-      (tab) => tab.id !== shown.id && tab.item.kind === "mind" && tab.item.mindId === to,
-    ),
-  );
-  if (opened) await changeLayout({ type: "close", tabId: shown.id });
-}

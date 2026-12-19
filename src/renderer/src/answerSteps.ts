@@ -1,5 +1,4 @@
 import type {
-  AnswerPhase,
   AnswerToolCall,
   AskedFrom,
   Citation,
@@ -167,29 +166,6 @@ const field = (call: AnswerToolCall, name: string): string => {
   const value: unknown = call.input?.[name];
   return typeof value === "string" ? value : "";
 };
-
-/** A summary's Markdown emphasis left out: providers set its headings in bold. */
-export const plainSummary = (summary: string) =>
-  summary.replace(/\*\*(.+?)\*\*/g, "$1").replace(/\*\*/g, "");
-
-/**
- * The latest of a reasoning summary, for the one live line: the last of its
- * headings (a provider titles each part in bold), else its last sentence,
- * which is the one still being written.
- */
-export function latestReasoning(summary: string | null | undefined): string {
-  const paragraphs = (summary ?? "")
-    .split(/\n\s*\n/)
-    .map((paragraph) => paragraph.trim())
-    .filter(Boolean);
-  const heading = paragraphs.findLast((paragraph) => /^\*\*[^*]+\*\*$/.test(paragraph));
-  if (heading) return plainSummary(heading);
-  const sentences = plainSummary(paragraphs.at(-1) ?? "")
-    .replace(/\s+/g, " ")
-    .split(/(?<=[.!?。！？][”"’')）」]*)(?![”"’')）」])\s*/)
-    .filter((sentence) => /[\p{L}\p{N}]/u.test(sentence));
-  return sentences.at(-1)?.trim() ?? "";
-}
 
 /** The Citations an Answer shows, one for each marker in its text that has one. */
 function shownCitations({ text, citations }: Pick<StepsInput["answer"], "text" | "citations">) {
@@ -557,67 +533,4 @@ export function foldedLine(input: StepsInput): FoldedLine | null {
   return (
     mindRow(input) ?? (answer.model ? { kind: "answered", model: answer.model.modelId } : null)
   );
-}
-
-/**
- * The step an Answer being written is on, from its phase, its calls, its
- * text and its Citations: waiting for the User first; then loading,
- * checking quotes or figures, searching or another call running; then a write being
- * checked after the reply streamed; then writing, which
- * becomes checking once every marker in the text has its Citation; before
- * any text, thinking once the model has been asked, else reading the Mind it
- * reads, else searching.
- */
-export function liveStep({
-  answer,
-  phase,
-  waitingForApproval,
-}: Pick<StepsInput, "answer"> & {
-  phase: AnswerPhase | undefined;
-  waitingForApproval: boolean;
-}): LiveStep {
-  if (waitingForApproval) return { kind: "waiting" };
-  if (phase === "waiting-for-consent") return { kind: "consent" };
-  if (phase === "listening") return { kind: "listening" };
-  if (phase === "loading") return { kind: "loading" };
-  if (phase === "checking-quotes") {
-    return { kind: "checking", count: shownCitations(answer).length };
-  }
-  if (phase === "checking-figures") return { kind: "checking-figures" };
-  if (phase === "checking-claims") return { kind: "checking-claims" };
-  const running = answer.toolCalls.filter(
-    (call) => call.status === "running" && !isCalculated(call),
-  );
-  if (phase === "searching" || running.some(isSearch)) return { kind: "searching" };
-  const call = running.find((each) => !isSearch(each));
-  if (call) return { kind: "call", call };
-  if (answer.text.trim()) {
-    const markers = markersIn(answer.text);
-    const cited = new Set(answer.citations.map((citation) => citation.marker));
-    return markers.length > 0 && markers.every((marker) => cited.has(marker))
-      ? { kind: "checking", count: markers.length }
-      : { kind: "writing" };
-  }
-  if (phase === "writing") {
-    return { kind: "thinking", summary: latestReasoning(answer.steps?.reasoning?.summary) };
-  }
-  if (answer.read && !answer.toolCalls.some(isSearch))
-    return { kind: "reading", mind: answer.read };
-  return { kind: "searching" };
-}
-
-/** Steps that stand for the same thing: a new count of Citations is the same step. */
-export const liveStepKey = (step: LiveStep): string =>
-  step.kind === "call" ? `call:${step.call.id}` : step.kind;
-
-/**
- * Whether the wait may take more of the line back: the step changed, or the step's own words did.
- * A thinking step's label only goes Thinking ↔ Thinking… with its summary, which is not a step
- * change (#2531).
- */
-export function stepWordsChanged(
-  before: { label: string; stepKey: string },
-  now: { label: string; stepKey: string; kind: LiveStep["kind"] },
-): boolean {
-  return before.stepKey !== now.stepKey || (now.kind !== "thinking" && before.label !== now.label);
 }

@@ -19,7 +19,7 @@ import type { WindowedPassage } from "../documents/search";
 import { LANGUAGE_NAMES, type Language } from "../language";
 import { estimateTokens } from "./context";
 import type { AnswerMessage } from "./engine";
-import { languageSpoken, questionLanguage } from "./prompt";
+import { questionLanguage } from "./prompt";
 
 export const TASKS: Readonly<Record<MeetingHelpKind, string>> = {
   say: "What could the User say next, given the last thing said?",
@@ -159,13 +159,6 @@ export function helpOwnLines(kind: CallHelpKind, text: string): { from: number; 
 /** The most of the User's Documents a button's Question takes, found ahead for the newest lines. */
 export const FOUND_TOKEN_LIMIT = 2_000;
 
-/** What the newest lines say, to search the Documents for: the last two Passages of the transcript. */
-export const newestSaid = (heard: readonly WindowedPassage[]): string =>
-  heard
-    .slice(-2)
-    .map((passage) => passage.text)
-    .join("\n");
-
 /** The most relevant Passages found that fit in `tokens`, in the order found. */
 export function foundWithin(found: readonly WindowedPassage[], tokens: number): WindowedPassage[] {
   const kept: WindowedPassage[] = [];
@@ -205,10 +198,6 @@ export function withHelp(
     { ...last, content: `${last.content}\n\n<help>\n${instructions}\n</help>` },
   ];
 }
-
-/** The language the newest lines of a live transcript are in, without their times and speakers. */
-export const languageSaid = (heard: readonly WindowedPassage[]): string | null =>
-  languageSpoken(heard.slice(-3));
 
 /** Whether a text is written in Chinese characters or Latin letters; null when it says too little. */
 function scriptOf(text: string): "han" | "latin" | null {

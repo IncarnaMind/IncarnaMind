@@ -34,8 +34,6 @@ interface NoteSteps {
 /** The most steps a Note keeps: each listens to every change of its Note while it is kept. */
 const MAX_STEPS = 50;
 
-export type OwnChanges = ReturnType<typeof createOwnChanges>;
-
 export function createOwnChanges(
   content: Pick<MindContent, "read" | "edit" | "isLoaded" | "requireWritable">,
   newId: () => string,

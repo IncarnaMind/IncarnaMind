@@ -264,9 +264,6 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
   await addDocuments(window, [join(sources, "Tides.pdf")]);
   await (await coreOf(window)).evaluate(async (core) => {
     await core.createLibraryGroup({ name: "Finance", description: "" });
-    const tag = await core.createTag({ name: "Tides" });
-    const [first] = await core.listDocuments();
-    if (first) await core.addDocumentTag(first.id, tag.id);
   });
 
   // A Mind written before Questions went to the assistant (#201), with a Question and its Answer;

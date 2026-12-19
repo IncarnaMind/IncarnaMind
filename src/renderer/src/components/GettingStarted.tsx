@@ -18,19 +18,6 @@ export const useIsExample = (mindId: string | undefined) =>
     (state) => mindId !== undefined && allExamples(state).some((each) => each.mindId === mindId),
   );
 
-/** "Example", after the example Mind's name and its Linked folder's. */
-export function ExampleChip() {
-  const t = useT();
-  return (
-    <span
-      data-testid="example-chip"
-      className="h-[18px] shrink-0 rounded-sm bg-chip px-1.5 text-small leading-[18px] text-ink-secondary"
-    >
-      {t("examples.chip")}
-    </span>
-  );
-}
-
 /** A step of the three, numbered: filled while it is the one to do, a green tick once done. */
 function GuideStep({
   number,

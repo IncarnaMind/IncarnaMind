@@ -1,12 +1,7 @@
 import type { Editor } from "@tiptap/core";
 import type * as Y from "yjs";
 import { create } from "zustand";
-import {
-  type AskedQuote,
-  MOST_ASKED_QUOTES,
-  type SearchScope,
-  type TurnPlace,
-} from "../../core/api";
+import type { AskedQuote, SearchScope, TurnPlace } from "../../core/api";
 import { quoteKey } from "../../shared/askedQuote";
 import { folderScope } from "../../shared/searchScope";
 
@@ -51,25 +46,7 @@ export { quoteKey };
 export const holdsQuote = (quotes: readonly AskedQuote[], quote: AskedQuote): boolean =>
   quotes.some((each) => quoteKey(each) === quoteKey(quote));
 
-/** The quotes of `first` and then `added`, each once, as many as a Question takes. */
-export function withQuotes(
-  first: readonly AskedQuote[],
-  added: readonly AskedQuote[],
-): AskedQuote[] {
-  const quotes: AskedQuote[] = [];
-  for (const quote of [...first, ...added]) {
-    if (!holdsQuote(quotes, quote)) quotes.push(quote);
-  }
-  return quotes.slice(0, MOST_ASKED_QUOTES);
-}
-
-/** A paste over this many characters, or lines, becomes a chip. */
-export const LONG_PASTE_CHARS = 2000;
-export const LONG_PASTE_LINES = 30;
-
 export const linesOf = (text: string) => text.split("\n").length;
-export const isLongPaste = (text: string) =>
-  text.length > LONG_PASTE_CHARS || linesOf(text) > LONG_PASTE_LINES;
 
 const EMPTY_DRAFT: Draft = { text: "", scope: null, skill: null, pastes: [] };
 
@@ -92,10 +69,6 @@ const isPaste = (value: unknown): value is Paste =>
   isObject(value.place) &&
   isIdOrNull(value.place.mindId) &&
   isIdOrNull(value.place.conversationId);
-
-/** The quotes in what a reload left, as far as they read. */
-export const quotesFrom = (value: unknown): AskedQuote[] =>
-  Array.isArray(value) ? value.filter(isQuote) : [];
 
 const isQuote = (value: unknown): value is AskedQuote =>
   isObject(value) &&

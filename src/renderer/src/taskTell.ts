@@ -38,22 +38,3 @@ export async function takeBack(task: Task, message: TaskMessage): Promise<void> 
     undo: () => tellTask(task.id, message.text),
   });
 }
-
-/**
- * ↑ in an empty composer: the last message the Mind's Task hasn't read comes
- * back into the composer, aimed at it, to be edited; with none queued, the
- * composer aims at the Task. Null when the Mind has no Task to tell.
- */
-export function takeBackLast(mindId: string): Promise<void> | null {
-  const tasks = tellableIn(mindId);
-  const task = tasks.find((each) => each.queued.length > 0) ?? tasks[0];
-  if (!task) return null;
-  const last = task.queued.at(-1);
-  const update = () =>
-    useComposer.getState().update(mindId, { tell: task.id, ...(last && { text: last.text }) });
-  if (!last) {
-    update();
-    return Promise.resolve();
-  }
-  return untellTask(task.id, last.id).then(update);
-}

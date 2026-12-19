@@ -47,7 +47,6 @@ import {
 } from "../../shared/meetingPanel";
 import { themeWindow, windowColour } from "../appearance";
 import { handle } from "../ipc";
-import { meetingPanelFileOptions, meetingPanelUrl } from "../testAssistantPanel";
 
 /** The panel's width before its page says its size, and its distance from the screen's top right corner. */
 const FIRST_WIDTH = 408;
@@ -354,8 +353,9 @@ export function serveMeetingPanel(core: Core, options: MeetingPanelOptions): voi
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", (event) => event.preventDefault());
     const page = join(__dirname, "../renderer/meetingPanel.html");
-    if (options.rendererUrl) void window.loadURL(meetingPanelUrl(options.rendererUrl));
-    else void window.loadFile(page, meetingPanelFileOptions());
+    if (options.rendererUrl) {
+      void window.loadURL(new URL("meetingPanel.html", `${options.rendererUrl}/`).href);
+    } else void window.loadFile(page);
     tellShown();
   }
 

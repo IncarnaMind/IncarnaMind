@@ -773,7 +773,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await signal("begin");
     await expect.poll(() => has("ready-prompt")).toBe(true);
     expect((await entries()).filter((entry) => entry.kind === "auto-quit-listener")).toEqual([
-      expect.objectContaining({ added: 1, autoDownload: true, autoInstallOnAppQuit: true }),
+      expect.objectContaining({ added: 1, autoDownload: false, autoInstallOnAppQuit: true }),
     ]);
     expect((await entries()).filter((entry) => entry.kind === "install-requested")).toEqual([]);
     await signal("ordinary-quit-reopen");
@@ -785,7 +785,7 @@ for (const language of ["en", "zh-CN"] as const) {
         pid: old.pid,
         isSilent: true,
         isForceRunAfter: false,
-        autoDownload: true,
+        autoDownload: false,
         autoInstallOnAppQuit: true,
         dataHeld: true,
       }),
@@ -836,12 +836,12 @@ for (const language of ["en", "zh-CN"] as const) {
     await signal("begin");
     await expect.poll(() => has("ready-prompt")).toBe(true);
     expect((await entries()).filter((entry) => entry.kind === "auto-quit-listener")).toEqual([
-      expect.objectContaining({ added: 1, autoDownload: true, autoInstallOnAppQuit: true }),
+      expect.objectContaining({ added: 1, autoDownload: false, autoInstallOnAppQuit: true }),
     ]);
     expect((await entries()).filter((entry) => entry.kind === "wrapper-downloaded")).toEqual([
       expect.objectContaining({
         version: apps.updatedVersion,
-        autoDownload: true,
+        autoDownload: false,
         autoInstallOnAppQuit: true,
       }),
     ]);
@@ -853,13 +853,13 @@ for (const language of ["en", "zh-CN"] as const) {
         pid: old.pid,
         isSilent: true,
         isForceRunAfter: false,
-        autoDownload: true,
+        autoDownload: false,
         autoInstallOnAppQuit: true,
         dataHeld: true,
       }),
     ]);
     expect(recorded.filter((entry) => entry.kind === "auto-install-failed")).toEqual([
-      expect.objectContaining({ pid: old.pid, autoDownload: true, autoInstallOnAppQuit: true }),
+      expect.objectContaining({ pid: old.pid, autoDownload: false, autoInstallOnAppQuit: true }),
     ]);
     expect(recorded.findIndex((entry) => entry.kind === "wrapper-downloaded")).toBeLessThan(
       recorded.findIndex((entry) => entry.kind === "auto-quit-listener"),

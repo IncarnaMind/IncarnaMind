@@ -19,14 +19,11 @@ export function SendsLine({
       testId={testId}
       className="text-small leading-5 text-ink-meta"
       details={
-        <div className="flex flex-col gap-1.5">
-          <ul className="list-disc pl-4">
-            {chosenFlowLines().map((item) => (
-              <li key={item}>{t(item)}</li>
-            ))}
-          </ul>
-          <p>{t("providers.sends.onRequest")}</p>
-        </div>
+        <ul className="list-disc pl-4">
+          {chosenFlowLines().map((item) => (
+            <li key={item}>{t(item)}</li>
+          ))}
+        </ul>
       }
     >
       {t("providers.sendsLine", { provider })}

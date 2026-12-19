@@ -1,12 +1,9 @@
 import { describe, expect, test } from "vitest";
-import type { ConversationAnswer, ConversationQuestion } from "../../src/core/api";
 import type { NoteHealth } from "../../src/renderer/src/editor/healthCounts";
 import {
   chooseHomeNextStep,
   type HomeFile,
   type HomeNote,
-  ownAnswer,
-  shownAnswer,
 } from "../../src/renderer/src/homeNextStep";
 import { noteStateOf } from "../../src/renderer/src/noteState";
 import { translate } from "../../src/shared/i18n";
@@ -66,12 +63,7 @@ const note = (
   };
 };
 
-const initial = { hasDocuments: false, answers: [], note: null, exported: false, saved: null };
-const answer = (id: string, updatedAt: string) => ({
-  id,
-  conversationId: "conversation",
-  updatedAt,
-});
+const initial = { hasDocuments: false, note: null, exported: false, saved: null };
 const choose = (over: Partial<Parameters<typeof chooseHomeNextStep>[0]>) =>
   chooseHomeNextStep({ ...initial, ...over });
 
@@ -81,25 +73,6 @@ describe("Home's next step", () => {
     expect(choose({ hasDocuments: true })).toEqual({ kind: "ask" });
     expect(choose({ exported: true })).toBeNull();
     expect(choose({ exported: true, hasDocuments: true })).toBeNull();
-  });
-
-  test("follows the newer of an unfiled Answer and the most recently updated note", () => {
-    const latest = answer("new", "2026-10-20T09:20:00.000Z");
-    expect(
-      choose({ answers: [latest, answer("old", "2026-10-20T09:00:00.000Z")], note: note() }),
-    ).toEqual({ kind: "write", answer: latest });
-    expect(
-      choose({
-        answers: [answer("old", "2026-10-20T09:05:00.000Z")],
-        note: note({ checkable: 1, toCheck: [2] }),
-      }),
-    ).toMatchObject({ kind: "check", count: 1 });
-    expect(
-      choose({
-        answers: [answer("same", "2026-10-20T09:10:00.000Z")],
-        note: note({ checkable: 1, toCheck: [2] }),
-      })?.kind,
-    ).toBe("check");
   });
 
   test("counts the claims the badge counts, table cells and duplicates included", () => {
@@ -163,16 +136,10 @@ describe("Home's next step", () => {
   });
 
   test("an own export ends the first path: only the latest note's check states, and none when it is done", () => {
-    expect(
-      choose({ exported: true, answers: [answer("new", "2026-10-20T09:20:00.000Z")] }),
-    ).toBeNull();
-    expect(
-      choose({
-        exported: true,
-        answers: [answer("new", "2026-10-20T09:20:00.000Z")],
-        note: note({ checkable: 1, toCheck: [2] }),
-      }),
-    ).toMatchObject({ kind: "check" });
+    expect(choose({ exported: true })).toBeNull();
+    expect(choose({ exported: true, note: note({ checkable: 1, toCheck: [2] }) })).toMatchObject({
+      kind: "check",
+    });
     expect(
       choose({ exported: true, note: note({ checkable: 1, unsupported: [2], lookClaims: [2] }) }),
     ).toMatchObject({
@@ -249,116 +216,6 @@ describe("Home's next step", () => {
   });
 });
 
-describe("An own Answer", () => {
-  const base = { id: "a", status: "done", steps: null } satisfies Pick<
-    ConversationAnswer,
-    "id" | "status" | "steps"
-  >;
-
-  test("is one that arrived, not the example's and not one that failed", () => {
-    expect(ownAnswer(base, new Set())).toBe(true);
-    expect(ownAnswer({ ...base, status: "failed" }, new Set())).toBe(false);
-    expect(ownAnswer({ ...base, status: "streaming" }, new Set())).toBe(false);
-    expect(ownAnswer(base, new Set(["a"]))).toBe(false);
-    expect(
-      ownAnswer(
-        {
-          ...base,
-          steps: { sentAt: null, finishedAt: null, phases: [], reasoning: null, example: true },
-        },
-        new Set(),
-      ),
-    ).toBe(false);
-  });
-});
-
-describe("The Answer Home offers to write", () => {
-  const question: ConversationQuestion = {
-    kind: "question",
-    id: "q1",
-    conversationId: "shown",
-    text: "What are the payment terms?",
-    askedFrom: null,
-    focus: null,
-    scope: null,
-    model: null,
-    forcedSkill: null,
-    analyse: false,
-    quotes: [],
-    createdAt: "2026-10-20T09:00:00.000Z",
-  };
-  const said = (
-    id: string,
-    updatedAt: string,
-    text = "Payment is due in 30 days.",
-  ): ConversationAnswer => ({
-    kind: "answer",
-    id,
-    conversationId: "shown",
-    questionId: "q1",
-    text,
-    citations: [],
-    figures: [],
-    analyses: [],
-    model: null,
-    status: "done",
-    errorKind: null,
-    errorMessage: null,
-    errorSignInRoute: null,
-    errorTooLong: null,
-    citationSupport: null,
-    toolCalls: [],
-    textOrigin: null,
-    read: null,
-    steps: null,
-    createdAt: updatedAt,
-    updatedAt,
-  });
-  const none = new Set<string>();
-  const older = said("older", "2026-10-20T09:20:00.000Z");
-  const newer = said("newer", "2026-10-20T09:30:00.000Z");
-  const thread = [question, older, question, newer];
-  const shown = { folded: false, onItsWay: false, examples: none, filed: none };
-
-  test("is the newest one in the conversation the assistant shows", () => {
-    expect(shownAnswer(thread, shown)).toEqual({
-      id: "newer",
-      conversationId: "shown",
-      updatedAt: "2026-10-20T09:30:00.000Z",
-    });
-    expect(shownAnswer(thread, { ...shown, filed: new Set(["newer"]) })?.id).toBe("older");
-    expect(shownAnswer([question, said("empty", newer.updatedAt, " "), older], shown)?.id).toBe(
-      "older",
-    );
-  });
-
-  test("is none in a new chat, as after a relaunch, so Home says to ask, in English and Chinese", () => {
-    const after = shownAnswer([], shown);
-    expect(after).toBeNull();
-    const step = choose({ hasDocuments: true, answers: after ? [after] : [] });
-    expect(step).toEqual({ kind: "ask" });
-    expect(translate("en", "home.next.ask")).toBe("Ask about your files");
-    expect(translate("zh-CN", "home.next.ask")).toBe("向你的文件提问");
-  });
-
-  test("is none while the assistant is folded, the example's, or filed", () => {
-    expect(shownAnswer(thread, { ...shown, folded: true })).toBeNull();
-    expect(shownAnswer(thread, { ...shown, examples: new Set(["older", "newer"]) })).toBeNull();
-    expect(shownAnswer(thread, { ...shown, filed: new Set(["older", "newer"]) })).toBeNull();
-  });
-
-  test("is none while a follow-up's Answer is on its way, then that new Answer once it is done", () => {
-    const followUp = said("follow-up", "2026-10-20T09:40:00.000Z", "Payment is due in 60 days.");
-    const asking = [question, older, question];
-    expect(shownAnswer(asking, { ...shown, onItsWay: true })).toBeNull();
-    const streaming = [...asking, { ...followUp, status: "streaming" as const }];
-    expect(shownAnswer(streaming, { ...shown, onItsWay: true })).toBeNull();
-    expect(shownAnswer([...asking, followUp], shown)?.id).toBe("follow-up");
-    expect(translate("en", "home.next.write")).toBe("Write the Answer as a note");
-    expect(translate("zh-CN", "home.next.write")).toBe("把回答写成笔记");
-  });
-});
-
 describe("A file the User's AI handed over (#4170)", () => {
   const handed = (
     state: Partial<HomeFile["state"]>,
@@ -381,7 +238,6 @@ describe("A file the User's AI handed over (#4170)", () => {
   const choose = (file: HomeFile, mine: HomeNote | null = note({ toCheck: [] })) =>
     chooseHomeNextStep({
       hasDocuments: true,
-      answers: [],
       note: mine,
       file,
       exported: false,

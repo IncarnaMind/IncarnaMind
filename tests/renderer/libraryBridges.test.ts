@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { bridgeFrom } from "../../src/renderer/src/libraryBridges";
-import { scopeAttributesOf, searchScopeOf } from "../../src/shared/searchScope";
+import { searchScopeOf } from "../../src/shared/searchScope";
 
 const folder = { kind: "folder", id: "folder-research", name: "Research" } as const;
 
@@ -46,12 +46,8 @@ describe("what a Question from the Library searches", () => {
   test("the scope is stored on the Question as the editor and the core read it", () => {
     const filtered = bridgeFrom(folder, ["b", "c"], true);
     if (!filtered) throw new Error("No bridge.");
-    const attributes = scopeAttributesOf(filtered.scope);
-    expect(attributes).toEqual({
-      scopeFolderIds: null,
-      scopeTagIds: null,
-      scopeDocumentIds: ["b", "c"],
-    });
-    expect(searchScopeOf(attributes)).toEqual(filtered.scope);
+    expect(
+      searchScopeOf({ scopeFolderIds: null, scopeTagIds: null, scopeDocumentIds: ["b", "c"] }),
+    ).toEqual(filtered.scope);
   });
 });

@@ -2,7 +2,7 @@ import { chmod, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:f
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
-import { GROUP_MIN_WIDTH } from "../src/renderer/src/assistantPlace";
+import { GROUP_MIN_WIDTH } from "../src/renderer/src/groupWidths";
 import type { TestHooks } from "../src/shared/testHooks";
 import { openFromAllByKey } from "./all";
 import {

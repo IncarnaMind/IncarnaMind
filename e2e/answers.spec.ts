@@ -1,14 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { openFirstNote, openFromAll } from "./all";
+import { openFromAll } from "./all";
 import {
-  assistantAnswers,
   createDataFolder,
   dismissChatSetup,
   dragBlock,
   launchApp,
   mindWrittenBefore,
   newMind,
-  openSteps,
   pointAndClick,
   pointAt,
   removeDataFolder,
@@ -24,75 +22,8 @@ test.afterEach(async () => {
   await removeDataFolder(dataDir);
 });
 
-test("a Question asked in the assistant gets an Answer that streams in there, and the conversation is still there after reopening the app", async () => {
-  const first = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  const { window } = first;
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  await expect(window.getByTestId("chat-readiness")).toBeHidden();
-  await newMind(window);
-  const editor = window.getByTestId("mind-editor");
-  await editor.click();
-
-  // Cmd/Ctrl+J focuses the composer; Enter asks, and the Question shows in the assistant.
-  await window.keyboard.press("ControlOrMeta+j");
-  await expect(window.getByTestId("composer-input")).toBeFocused();
-  await window.keyboard.type("What is IncarnaMind?");
-  await window.keyboard.press("Enter");
-  const assistant = window.getByTestId("assistant");
-  await expect(assistant.getByTestId("assistant-question")).toContainText("What is IncarnaMind?");
-
-  // The Answer streams in below the Question: part of it shows while the rest is still coming.
-  const answer = assistantAnswers(window).first();
-  await expect(answer).toHaveAttribute("data-status", "streaming");
-  await expect(window.getByTestId("composer-stop")).toBeVisible();
-  await expect(answer).toContainText("scripted");
-  expect(await answer.textContent()).not.toContain("That is all.");
-
-  await expect(answer).toHaveAttribute("data-status", "done", { timeout: 15_000 });
-  await expect(window.getByTestId("composer-stop")).toHaveCount(0);
-  await expect(answer).toContainText("That is all.");
-  await expect(answer).toContainText("What is IncarnaMind?");
-  // Its steps name the model that wrote it.
-  await expect(await openSteps(window, answer)).toContainText("Answered by fake-model");
-  // Rendered as rich text: bold, a list, a formula and code.
-  await expect(answer.locator("strong")).toHaveText("scripted");
-  await expect(answer.getByTestId("assistant-answer-text").locator("li")).toHaveCount(2);
-  await expect(answer.locator('[data-type="inline-math"] .katex')).toBeVisible();
-  await expect(answer.locator("pre code")).toContainText('console.log("IncarnaMind");');
-  // The Mind holds no Question and no Answer: asking never writes into it.
-  await expect(editor.getByTestId("question")).toHaveCount(0);
-  await expect(editor.getByTestId("answer")).toHaveCount(0);
-
-  // Kept in the Mind, with a link back to its conversation.
-  await pointAt(window, answer.getByTestId("assistant-answer-text"));
-  await pointAndClick(window, answer.getByTestId("answer-add"));
-  await expect(editor.locator("strong")).toHaveText("scripted");
-  await first.app.close();
-
-  // Reopened: the conversation it was in comes back (#258), and the Block menu opens it too.
-  const second = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  await openFirstNote(second.window);
-  await expect(second.window.getByTestId("assistant-question")).toContainText(
-    "What is IncarnaMind?",
-  );
-  const added = second.window
-    .getByTestId("mind-editor")
-    .locator(":scope > p", { hasText: "scripted" });
-  await (await slideToHandle(second.window, added.first())).click();
-  await pointAndClick(second.window, second.window.getByTestId("block.openSource"));
-  const restored = assistantAnswers(second.window).first();
-  await expect(restored).toHaveAttribute("data-status", "done");
-  await expect(restored).toContainText("That is all.");
-  await expect(restored.locator('[data-type="inline-math"] .katex')).toBeVisible();
-  await expect(second.window.getByTestId("assistant-question")).toContainText(
-    "What is IncarnaMind?",
-  );
-  await second.app.close();
-});
-
 test("a Note switched out of Question context looks muted, and asking with no AI says what it needs (#3767)", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await newMind(window);
   const editor = window.getByTestId("mind-editor");
@@ -122,7 +53,7 @@ test("a Note switched out of Question context looks muted, and asking with no AI
 });
 
 test("in a Mind written before the assistant, a Question and its Answer are dragged and deleted together", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await mindWrittenBefore(window, "Written before", [
     { note: "Intro" },
@@ -160,7 +91,7 @@ test("in a Mind written before the assistant, a Question and its Answer are drag
 });
 
 test("in a Mind written before the assistant, an Answer the User edited is written again as changes over their version, which stays until they accept them", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await mindWrittenBefore(window, "Written before", [

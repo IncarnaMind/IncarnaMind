@@ -108,6 +108,7 @@ import {
   type Step,
   splitWords,
 } from "./diff";
+import { keptComments, withoutProposals } from "./newWordMarks";
 import {
   CITING,
   type CitingNodes,
@@ -1818,16 +1819,6 @@ const refOf = ({ id, request, target }: ProposalRef): ProposalRef =>
 /** The marks of words a Proposal adds: always marked as AI text (`GENERATED_MARK`). */
 const asAiText = (marks: Attributes): Attributes => ({ ...marks, [GENERATED_MARK]: {} });
 
-/** Text a Proposal adds, and its marks, with no other Proposal's. */
-function withoutProposals(attributes: Attributes | undefined): Attributes {
-  const kept: Attributes = {};
-  for (const [key, value] of Object.entries(attributes ?? {})) {
-    const mark = keyedMarkOf(key);
-    if (mark !== PROPOSAL_INSERT_MARK && mark !== PROPOSAL_DELETE_MARK) kept[key] = value;
-  }
-  return kept;
-}
-
 /** The marks of the text next to where words are added: no link or code, which they aren't part of. */
 function besideMarks(segment: Segment, at: number): Attributes {
   const near =
@@ -2381,7 +2372,7 @@ function writeHunks(
     const end = removed.at(-1)?.to ?? segment.tokens[hunk.oldFrom]?.from ?? segment.end;
     const firstWords = removed.find((token) => token.text !== undefined);
     const marks = firstWords ? withoutProposals(firstWords.attributes) : besideMarks(segment, end);
-    insertTokens(segment.element, end, added, marks, ref, newId);
+    insertTokens(segment.element, end, ...keptComments(removed, added, marks), ref, newId);
     if (removed.length > 0) markRemoved(segment.element, removed[0]?.from ?? end, end, ref);
     for (const token of removed) noteCitation(notes.removed, token);
     for (const token of added) noteCitation(notes.added, token);

@@ -1,5 +1,4 @@
 export const messages = {
-  "editor.ai.addDocumentsToCheck": "Add Documents to check",
   "editor.ai.checkAgainstDocuments": "Check against Documents",
   "editor.ai.checkAgainstDocuments.keywords": "check find support",
   "editor.ai.edit": "Edit with AI…",

@@ -9,7 +9,6 @@ import {
 import {
   type AllKind,
   filterFolders,
-  filterTags,
   foldersWithin,
   isUnfiled,
   NO_FOLDER_FILTER,
@@ -22,6 +21,7 @@ import { useAllView } from "../../allView";
 import { useFindSources } from "../../findSources";
 import { useMindSnippets } from "../../home";
 import { useLanguage, useT } from "../../i18n";
+import { folderName } from "../../linkedFolders";
 import { useOpened } from "../../openedItems";
 import { useAppStore } from "../../store";
 import { useUnreadFiles } from "../../unreadFiles";
@@ -39,6 +39,7 @@ import { AllItems } from "./AllItems";
 import { AllLinkedLine } from "./AllLinkedLine";
 import { AllSelectionBar } from "./AllSelectionBar";
 import { kindWords } from "./itemWords";
+import { LinkedFolderNoAccess, UnreadableFoldersLine } from "./LinkedFolderAccess";
 import { LinkedFolderEmptyNotice, useLinkedFolderEmptyState } from "./LinkedFolderState";
 import { useFocusKept } from "./useFocusKept";
 
@@ -114,7 +115,6 @@ export function AllPage() {
   const unread = useUnreadFiles(null);
   const unbound = useUnboundLinked();
   const disk = useAppStore((state) => state.folders);
-  const allTags = useAppStore((state) => state.tags);
 
   const folders = useMemo(() => {
     const collator = new Intl.Collator(language, { numeric: true, sensitivity: "base" });
@@ -136,10 +136,6 @@ export function AllPage() {
       collator.compare(kindWords(a, false, t), kindWords(b, false, t)),
     );
   }, [items, language, t]);
-  const tags = useMemo(
-    () => filterTags(allTags, items, view.tagIds),
-    [allTags, items, view.tagIds],
-  );
   const within = useMemo(
     () => foldersWithin(view.folderIds, [...groups, ...disk]),
     [view.folderIds, groups, disk],
@@ -151,14 +147,13 @@ export function AllPage() {
           filter: view.filter,
           folderIds: within,
           kinds: view.kinds,
-          tagIds: view.tagIds,
           search: view.search,
         }),
         view.sort,
         opened,
         language,
       ),
-    [items, view.filter, within, view.kinds, view.tagIds, view.search, view.sort, opened, language],
+    [items, view.filter, within, view.kinds, view.search, view.sort, opened, language],
   );
   const hasUnfiled = useMemo(() => items.some(isUnfiled), [items]);
   const [onlyFolder] = view.folderIds.size === 1 ? view.folderIds : [];
@@ -170,15 +165,22 @@ export function AllPage() {
       ? state.linkedFolders.find((each) => each.folderId === folder.boundFolderId)
       : undefined,
   );
-  const emptyLinked = useLinkedFolderEmptyState(linkedShown?.linked ?? folderLinked);
-  const extraFilter =
-    view.filter !== "all" || view.search.trim() !== "" || view.kinds.size + view.tagIds.size > 0;
+  const shownLinked = linkedShown?.linked ?? folderLinked;
+  const emptyLinked = useLinkedFolderEmptyState(shownLinked);
+  const refused = useAppStore((state) =>
+    state.linkedFolders.find((each) => each.status === "unavailable" && each.noAccess),
+  );
+  const noAccess =
+    shownLinked?.status === "unavailable" && shownLinked.noAccess
+      ? { linked: shownLinked, name: linkedShown?.name ?? folder?.name ?? "" }
+      : items.length === 0 && refused
+        ? { linked: refused, name: folderName(refused.path) }
+        : null;
+  const extraFilter = view.filter !== "all" || view.search.trim() !== "" || view.kinds.size > 0;
   useForgetGoneFolders(folders);
   useFocusKept(shown, scroller);
   const narrowed =
-    view.filter !== "all" ||
-    view.search !== "" ||
-    view.folderIds.size + view.kinds.size + view.tagIds.size > 0;
+    view.filter !== "all" || view.search !== "" || view.folderIds.size + view.kinds.size > 0;
 
   return (
     <main
@@ -188,7 +190,7 @@ export function AllPage() {
       onPaste={(event) => pasteLinks(event, folder?.id ?? null)}
       className="@container/all flex min-h-0 min-w-0 flex-1 flex-col bg-sheet"
     >
-      <AllHeader folders={folders} hasUnfiled={hasUnfiled} kinds={kinds} tags={tags} />
+      <AllHeader folders={folders} hasUnfiled={hasUnfiled} kinds={kinds} />
       <div
         ref={setScroller}
         data-testid="all-scroller"
@@ -196,10 +198,14 @@ export function AllPage() {
       >
         {folder && <AllFolderLine folder={folder} />}
         {linkedShown && <AllLinkedLine linked={linkedShown} />}
+        {noAccess && <LinkedFolderNoAccess linked={noAccess.linked} name={noAccess.name} />}
+        {shownLinked && <UnreadableFoldersLine linked={shownLinked} />}
         <UnreadFilesLine files={unread} testId="all-unread" className="mb-3" />
         {findingSources && <FindSourcesPanel />}
         <ReferenceImportPanel />
-        {shown.length === 0 && !extraFilter && emptyLinked !== null ? (
+        {noAccess && shown.length === 0 ? null : shown.length === 0 &&
+          !extraFilter &&
+          emptyLinked !== null ? (
           <LinkedFolderEmptyNotice
             state={emptyLinked}
             name={linkedShown?.name ?? folder?.name ?? ""}

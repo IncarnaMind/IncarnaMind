@@ -320,12 +320,16 @@ export interface ScanJob {
   keep: { contentHash: string; units: TextUnit[] } | null;
   /**
    * How many of the first pages, and of their first Passages, to say as soon as they are read
-   * (`DocumentHead`), before the pages after them (#2308).
+   * (`DocumentHead`), before the pages after them (#2308). Past them a scan gives way to a scan
+   * whose first pages are unread (`processor.ts`).
    */
   head?: { pages: number; passages: number };
   /** A version already stored while its scanned pages are read: not stored early again (#3289). */
   earlyStored?: string;
 }
+
+/** A scan's first pages (`ScanJob.head`): a long scan takes turns with the others past them. */
+export const SCAN_HEAD = { pages: 12, passages: 6 } as const;
 
 /**
  * The start of a version whose scanned pages are still being read: its first pages and first

@@ -194,17 +194,6 @@ export function versionRowMetaParts(
   return { actor, time };
 }
 
-export function versionRowMeta(
-  version: ItemVersion,
-  list: ItemVersionList,
-  language: Language,
-  t: Translate,
-  now = new Date(),
-): string {
-  const { actor, time } = versionRowMetaParts(version, list, language, t, now);
-  return time ? `${actor} · ${time}` : actor;
-}
-
 /** Label and visual tone for a version's check state pill. */
 export function versionCheckBadge(
   check: VersionCheckState | null,

@@ -31,7 +31,6 @@ import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { answerText, question, writeMind } from "../helpers/minds";
-import { waitForTagging } from "../helpers/tags";
 
 const BASE_URL = (process.env.OLLAMA_URL ?? "http://127.0.0.1:11434").replace(/\/+$/, "");
 const CITING = process.env.INCARNAMIND_OLLAMA_CITING as CitationSupport | undefined;
@@ -179,15 +178,9 @@ describe.runIf(process.env.INCARNAMIND_REAL_OLLAMA === "1")(
         const paths = await Promise.all(
           Object.entries(DOCUMENTS).map(([name, text]) => writeSourceFile(sources, name, text)),
         );
-        const added = await addAndProcess(core, paths, 120_000);
-        await waitForTagging(
-          core,
-          added.map((document) => document.id),
-          (document) => document.tagging !== "pending" && document.tagging !== "tagging",
-          300_000,
-        );
+        await addAndProcess(core, paths, 120_000);
 
-        // Tagging loaded the model: unload it, so the first Answer shows it loading.
+        // Unloaded, so the first Answer shows it loading.
         await unload(modelId);
         const rows: Record<string, unknown>[] = [];
         for (const text of QUESTIONS) {

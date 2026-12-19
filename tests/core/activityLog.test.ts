@@ -1,14 +1,12 @@
 import { APICallError } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test, vi } from "vitest";
-import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
+import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { recordingLog } from "../helpers/log";
 import { connectToMind } from "../helpers/mindClient";
 import { note, question, writeMind } from "../helpers/minds";
 import { scriptedModels } from "../helpers/models";
-
-enableBackgroundTaggingForTests();
 
 // The User's content and secrets: none of it may reach the log.
 const DOCUMENT_NAME = "Merger plan for Northwind";
@@ -88,7 +86,6 @@ describe("the log the core writes", { timeout: 30_000 }, () => {
     await core.saveChatProvider({ kind: "openai", apiKey: API_KEY, modelId: "gpt-5" });
     await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
 
-    // A Document, which automatic tagging sends to the refusing model.
     const [document] = await addAndProcess(core, [
       await writeSourceFile(
         sources,
@@ -111,7 +108,6 @@ describe("the log the core writes", { timeout: 30_000 }, () => {
     await vi.waitFor(() => {
       const events = entries.map((entry) => entry.event);
       expect(events).toContain("answer.failed");
-      expect(events).toContain("tagging.failed");
     });
     // The provider's status and its words, without what they quote or the key.
     expect(entries).toContainEqual({
@@ -123,11 +119,6 @@ describe("the log the core writes", { timeout: 30_000 }, () => {
         status: 400,
         message: "Bad request [redacted] about [redacted] with key [redacted]",
       },
-    });
-    expect(entries).toContainEqual({
-      level: "warn",
-      event: "tagging.failed",
-      fields: { documentId: document.id, errorKind: "refused" },
     });
     const logged = JSON.stringify(entries);
     for (const secret of [...CONTENT, DOCUMENT_TEXT, MIND_TITLE, NOTE, QUESTION]) {

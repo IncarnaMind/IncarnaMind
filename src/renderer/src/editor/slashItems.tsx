@@ -1,9 +1,8 @@
 import type { Editor, Range } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import type { ReactNode } from "react";
-import { QUESTION_BLOCK, type Skill } from "../../../core/api";
 import type { MessageKey } from "../../../shared/i18n";
-import { ImageLineIcon, SkillIcon, TableLineIcon } from "../components/icons";
+import { ImageLineIcon, TableLineIcon } from "../components/icons";
 import { matchName, queryWords } from "../matcher";
 import { showBibliography } from "./bibliographyCommands";
 import { openDocumentPicker } from "./documentPicker";
@@ -230,25 +229,6 @@ export const noteSlashItems: readonly SlashItem[] = [
 ];
 
 /**
- * "Compare Documents…" (#98): the slash and what was typed after it go, and
- * the sheet opens at the foot of the Mind, its table to go where they were.
- */
-export function compareSlashItem(onCompare: (afterBlockId: string | null) => void): SlashItem {
-  return {
-    id: "compare",
-    label: "command.compareDocuments",
-    keywords: ["comparison", "table", "documents"],
-    icon: <TableLineIcon />,
-    run(editor, range) {
-      editor.commands.deleteRange(range);
-      const { $from } = editor.state.selection;
-      const block = $from.depth > 0 ? $from.node(1) : null;
-      onCompare(typeof block?.attrs.id === "string" ? block.attrs.id : null);
-    },
-  };
-}
-
-/**
  * The two things writing a Note does with its Documents (#281), first in its
  * "/" menu: Cite… opens a search for the sentence being written and puts a
  * checked Citation where the "/" was; Link a Document types the "@" that
@@ -281,42 +261,6 @@ export function citeWhileWritingItems(
       },
     },
   ];
-}
-
-/**
- * The slash menu's entries for the enabled Skills, labelled with their titles.
- * Choosing one forces the Skill on the Question the cursor is in; in a Note, it goes to the composer as a chip, for the Question asked
- * there next (`onComposer`), and the composer takes the focus.
- */
-export function skillSlashItems(
-  skills: readonly Skill[],
-  describe: (skill: Skill) => string = (skill) => skill.description,
-  onComposer: (skill: string) => void = () => undefined,
-  titleOf: (skill: Skill) => string = (skill) => skill.name,
-): SlashItem[] {
-  return skills
-    .filter((skill) => skill.enabled)
-    .map((skill) => ({
-      id: `skill-${skill.name}`,
-      label: { text: titleOf(skill) },
-      hint: describe(skill),
-      keywords: ["skill"],
-      icon: <SkillIcon />,
-      run(editor, range) {
-        const inQuestion = editor.state.selection.$from.parent.type.name === QUESTION_BLOCK;
-        if (!inQuestion) {
-          editor.commands.deleteRange(range);
-          onComposer(skill.name);
-          return;
-        }
-        editor
-          .chain()
-          .deleteRange(range)
-          .updateAttributes(QUESTION_BLOCK, { forcedSkill: skill.name })
-          .run();
-        focusNow(editor);
-      },
-    }));
 }
 
 /**

@@ -14,15 +14,12 @@ import { openDatabase } from "../../src/core/storage";
 import { migrations } from "../../src/core/storage/migrations";
 import { failedAnswerLine } from "../../src/renderer/src/problems";
 import { answerEnded } from "../helpers/citations";
-import { createTempDataFolder, enableBackgroundTaggingForTests, startCore } from "../helpers/core";
+import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { GIB, QWEN35_9B, TIDES } from "../helpers/localModels";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 import { startOllamaServer } from "../helpers/ollama";
-import { waitForTagging } from "../helpers/tags";
-
-enableBackgroundTaggingForTests();
 
 const upgrade = migrations.find((each) =>
   each.description.startsWith("A failed Answer keeps which part of it was too long"),
@@ -45,12 +42,7 @@ async function askedAboutSelection(words: number) {
   const core = coreOn(dataDir);
   await core.saveChatProvider({ kind: "ollama", baseUrl: ollama.baseUrl, modelId: QWEN35_9B.name });
   const sources = await createTempDataFolder();
-  const added = await addAndProcess(core, [await writeSourceFile(sources, "Tides.md", TIDES)]);
-  await waitForTagging(
-    core,
-    added.map((document) => document.id),
-    (document) => document.tagging !== "pending" && document.tagging !== "tagging",
-  );
+  await addAndProcess(core, [await writeSourceFile(sources, "Tides.md", TIDES)]);
   const mind = await core.createMind({ title: "Tides" });
   const client = await connectToMind(core, mind.id);
   const selection = Array.from({ length: words }, (_, at) => `berth${at % 9}`).join(" ");

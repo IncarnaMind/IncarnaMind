@@ -442,8 +442,7 @@ describe("The assistant's commands are the window's one list (#1421)", () => {
   test("keys, sign-ins, Local mode, consent and deleting for good are the User's alone", async () => {
     offerEverything();
     const yours = (id: string) => (isCommandId(id) ? registry.commands.get(id)?.assistant : null);
-    for (const id of ["settings.transcription", "answer.useAnotherKey"])
-      expect(yours(id), id).toEqual({ never: "keys" });
+    expect(yours("settings.transcription")).toEqual({ never: "keys" });
     for (const id of ["settings.localMode", "suggestions.toggle"])
       expect(yours(id), id).toEqual({ never: "privacy" });
     // Whatever deletes and can't be taken back deletes for good (ADR-0013).
@@ -595,7 +594,6 @@ describe("The assistant's commands are the window's one list (#1421)", () => {
         "document.delete",
         "document.moveTo",
         "document.rename",
-        "document.tags",
         "folder.delete",
         "folder.new",
         "folder.rename",
@@ -605,9 +603,6 @@ describe("The assistant's commands are the window's one list (#1421)", () => {
         "mind.moveTo",
         "mind.rename",
         "mind.style",
-        "tag.delete",
-        "tag.merge",
-        "tag.rename",
         "deleted.restore",
       ].sort(),
     );

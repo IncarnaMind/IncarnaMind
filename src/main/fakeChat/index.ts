@@ -17,11 +17,6 @@
  * as a provider refuses an account with nothing left (HTTP 402). A model whose id ends "-no-tools" refuses
  * Tools and structured output, as a small server model does, so its Answers have no Citations;
  * a test's hold stops every sentence judgement until it releases it.
- * A Document whose text says "slowly" takes a moment to tag or organize; one whose text says "unreachable"
- * can't reach the model the first time it is tagged or organized (nor on the retry that follows; one that
- * says "stays unreachable" never can), one that says
- * "rate-limited" meets its rate limit, and one that says "out of credit" meets an account with none
- * the first time it is tagged or organized.
  */
 
 import { APICallError, StreamProviderError } from "ai";
@@ -47,15 +42,7 @@ import {
 import { fakeResearchTags } from "./researchTags";
 import { fakeSkillDraft } from "./skillDraft";
 import { refusal, replyParts, streamedText } from "./stream";
-import {
-  fakeStructuredOutput,
-  SLOW_TAGGING_MS,
-  tagsOutOfCredit,
-  tagsRateLimited,
-  tagsRefused,
-  tagsSlowly,
-  tagsUnreachable,
-} from "./structured";
+import { fakeStructuredOutput } from "./structured";
 
 /** Time between two streamed words: slow enough for a test to watch the Answer grow. */
 const WORD_DELAY_MS = 60;
@@ -403,50 +390,6 @@ export const createFakeChatModel: ChatModelFactory = (spec) => {
         warnings: [],
       };
     }
-    if (tagsSlowly(options)) await new Promise((resolve) => setTimeout(resolve, SLOW_TAGGING_MS));
-    if (tagsUnreachable(options)) {
-      throw new APICallError({
-        message: "Cannot connect to API: fetch failed",
-        url: "https://fake.invalid/chat",
-        requestBodyValues: {},
-        isRetryable: false,
-      });
-    }
-    if (tagsRateLimited(options)) {
-      throw new APICallError({
-        message: "Rate limit reached for requests",
-        url: "https://fake.invalid/chat",
-        requestBodyValues: {},
-        statusCode: 429,
-        responseHeaders: { "retry-after": "600" },
-        isRetryable: true,
-      });
-    }
-    if (tagsRefused(options)) {
-      throw new APICallError({
-        message: "Invalid API key.",
-        url: "https://fake.invalid/chat",
-        requestBodyValues: {},
-        statusCode: 401,
-        isRetryable: false,
-      });
-    }
-    if (tagsOutOfCredit(options)) {
-      throw new APICallError({
-        message: "You exceeded your current quota, please check your plan and billing details.",
-        url: "https://fake.invalid/chat",
-        requestBodyValues: {},
-        statusCode: 429,
-        responseBody: JSON.stringify({
-          error: {
-            message: "You exceeded your current quota, please check your plan and billing details.",
-            type: "insufficient_quota",
-            code: "insufficient_quota",
-          },
-        }),
-        isRetryable: false,
-      });
-    }
     // A model id ending "-always-thinks" thinks through its whole reply to a plan, as one with no off switch may (#1369).
     if (spec.modelId.endsWith("-always-thinks") && asksForPlan(options)) {
       return {
@@ -487,8 +430,8 @@ export const createFakeChatModel: ChatModelFactory = (spec) => {
   return new MockLanguageModelV4({
     provider: "incarnamind-fake",
     modelId: spec.modelId,
-    // Structured output (automatic tagging) gets its Tags as JSON; Edit with AI its new text;
-    // anything else (a connection test) gets "OK".
+    // Structured output gets its JSON; Edit with AI its new text; anything else (a connection
+    // test) gets "OK".
     doGenerate: (options) => {
       sent();
       return generate(options);

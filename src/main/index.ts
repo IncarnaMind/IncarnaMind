@@ -23,8 +23,6 @@ import {
 import type { CallWatchProblem, SandboxProblem } from "../core/api";
 import { DataFromNewerVersionError } from "../core/errors";
 import type { Language } from "../core/language";
-import { defaultOllamaUrl } from "../core/providers/kinds";
-import { installedOllamaModels } from "../core/providers/ollama";
 import { APP_LINK_SCHEME, appLinkIn } from "../shared/appLinks";
 import { EVENT_CHANNEL, FILES_CHANNELS, SERVED_CHANNEL } from "../shared/bridge";
 import { translate } from "../shared/i18n";
@@ -100,7 +98,6 @@ import {
 } from "./startupError";
 import { DatabaseHeldError, migrateOffThread } from "./storageStart";
 import { showMessageBox } from "./systemDialogs";
-import { withTestAssistantPanel } from "./testAssistantPanel";
 import { applyNoFocusPolicy, isNoFocusTest } from "./testFocus";
 import { realHomeProblem } from "./testHome";
 import { reportFullScreen, titleBarOptions } from "./titleBar";
@@ -689,7 +686,7 @@ function createWindow(options?: {
   });
 
   // The window's name: the core keeps each window's tabs, groups and sidebar under it.
-  const query = withTestAssistantPanel({ window: id, ...(testHooks && { testHooks: "1" }) });
+  const query = { window: id, ...(testHooks && { testHooks: "1" }) };
   if (rendererUrl) {
     const url = new URL(rendererUrl);
     for (const [name, value] of Object.entries(query)) url.searchParams.set(name, value);
@@ -848,12 +845,6 @@ app.whenReady().then(async () => {
       ...(executor && { executor }),
       ...(sandboxProblem && { sandboxProblem }),
       ...(createChatModel && { createChatModel }),
-      // A smoke test never reaches an Ollama that happens to run on the computer: only a
-      // stand-in it starts at another address.
-      ...(testHooks && {
-        localModels: (baseUrl: string) =>
-          baseUrl === defaultOllamaUrl() ? Promise.resolve([]) : installedOllamaModels(baseUrl),
-      }),
       ...(taskKinds.length > 0 && { taskKinds }),
     });
     logger.info("app.startup.coreReady");

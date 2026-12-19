@@ -35,24 +35,11 @@ import type {
   AssignmentState,
   DocumentBatch,
   DocumentGroupAssignment,
-  LibraryClassifier,
   LibraryGroup,
   LibraryGroupInput,
-  LibrarySettings,
   LibrarySnapshot,
-  TaggingClassifier,
-  TaggingFlow,
-  TaggingModels,
-  TaggingRoute,
 } from "./library/types";
 import type { TranscriptProblem, TranscriptState } from "./meetings/transcriptState";
-import type {
-  OrganizeReview,
-  OrganizeReviewChange,
-  OrganizeReviewConfirmation,
-  OrganizeReviewEdit,
-  OrganizeReviewRow,
-} from "./organizeReview/types";
 import type { DecisionHost } from "./providers/catalog/decisions";
 import type { VersionsApi, VersionTarget } from "./versions/types";
 
@@ -86,41 +73,14 @@ export type {
 export type {
   AssignmentChange,
   AssignmentState,
-  AutomaticTaggingReason,
-  ClassificationStatus,
   DocumentBatch,
   DocumentGroupAssignment,
-  DocumentTagging,
   DocumentWall,
-  LibraryClassifier,
   LibraryGroup,
   LibraryGroupInput,
-  LibrarySettings,
   LibrarySnapshot,
-  TaggingClassifier,
-  TaggingCost,
-  TaggingDestination,
-  TaggingFlow,
-  TaggingModelGroup,
-  TaggingModelOption,
-  TaggingModels,
-  TaggingRoute,
 } from "./library/types";
 export type { TranscriptProblem, TranscriptState } from "./meetings/transcriptState";
-export type {
-  OrganizeReview,
-  OrganizeReviewChange,
-  OrganizeReviewConfirmation,
-  OrganizeReviewEdit,
-  OrganizeReviewFolder,
-  OrganizeReviewItem,
-  OrganizeReviewLeftOut,
-  OrganizeReviewOrigin,
-  OrganizeReviewPlacement,
-  OrganizeReviewRow,
-  OrganizeReviewTag,
-  OrganizeReviewTarget,
-} from "./organizeReview/types";
 export type { DecisionHost } from "./providers/catalog/decisions";
 
 import type { ConsentRequest, DataFlow, DataFlowStatus, RegisteredDataFlow } from "./dataFlowTypes";
@@ -669,7 +629,7 @@ export interface FolderMove {
   conversations: MovedItem[];
 }
 
-/** A Document a move moved, with its place and tagging before and after, for `restoreAssignment`. */
+/** A Document a move moved, with its place before and after, for `restoreAssignment`. */
 export interface MovedDocument extends MovedItem {
   change: AssignmentChange;
 }
@@ -1234,13 +1194,6 @@ export interface ComparisonTableAttributes {
   modelId: string | null;
   /** What else the User asked the table to show, for every cell; null for nothing. */
   instruction: string | null;
-}
-
-/** Attributes of a comparison table's row. */
-export interface ComparisonRowAttributes {
-  documentId: string;
-  /** The Document's name when the table was made: shown once the Document is deleted. */
-  documentName: string;
 }
 
 /**
@@ -3806,8 +3759,7 @@ export interface UserSettings extends CitationNumbersSetting {
   chatModel: ChatModelChoice | null;
   /**
    * The model for the calls that don't write the Answer: an Answer's
-   * search query and its translation, and automatic tagging where the
-   * provider names no tagging model. Null: the quick-tasks model of the
+   * search query and its translation. Null: the quick-tasks model of the
    * Answers model's provider, from the catalog, or the Answers model itself.
    */
   quickTasksModel: ChatModelChoice | null;
@@ -4206,7 +4158,7 @@ export interface TranscriptionServices {
   services: TranscriptionServiceStatus[];
 }
 
-/** A host of decision models other than TypeSafe's Jev, as Settings › Models and the sorting picker list it (#1907). */
+/** A host of decision models other than TypeSafe's Jev, as Settings › Models lists it (#1907). */
 export interface DecisionHostStatus {
   host: DecisionHost;
   name: Localized;
@@ -4918,44 +4870,6 @@ export interface DocumentScanProgress {
   of: "scanned-pages" | "pictures";
 }
 
-/**
- * Where automatic tagging is for a Document. It runs once the Document is
- * "ready", and never holds that up: a Document is searchable as soon as it is
- * embedded, tagged or not. The tagger is Jev when a Jev key is set up on this
- * device (see `getJevSettings`), otherwise the default chat model.
- * - "pending": tagged once processing finishes, or about to be.
- * - "waiting-for-provider": no tagger can be used yet (no chat model is set
- *   up, a key or sign-in is missing, or the User declined sending excerpts to
- *   the tagger's service). Tagging resumes by itself once one can.
- * - "tagging": the tagger is deciding the Document's Tags.
- * - "tagged": its automatic Tags are up to date. With none, the tagger asked
- *   and none fit.
- * - "no-tags": there were no Tags to choose from and the tagger only chooses
- *   (Jev, a decision model), so no model was asked. It is tagged once a Tag
- *   exists. The chat model names Tags of its own, so it is asked anyway; a
- *   Document it gives none is "no-tags" too.
- * - "failed": the tagger's provider failed (see `taggingError`); a re-tag, a
- *   change of model or a restart tries again.
- * - "skipped": the Document has no text to tag (processing failed, or found none).
- * - "stopped": Tagging with AI is stopped where it is, in its Folder or Not in
- *   a Folder (see `stopTagging`): nothing is sent until it is turned back on.
- * - "off": the Document came in while automatic tagging and sorting was off
- *   (`LibrarySettings.automatic`, off for a cloud model until the User turns
- *   it on): nothing is sent for it, and turning the switch on, or reading
- *   it again (a newer pipeline, its file changed), doesn't tag it. Organize,
- *   or a re-tag the User asks for, does.
- */
-export type TaggingState =
-  | "pending"
-  | "waiting-for-provider"
-  | "tagging"
-  | "tagged"
-  | "no-tags"
-  | "failed"
-  | "skipped"
-  | "stopped"
-  | "off";
-
 /** Who put a Tag on a Document: automatic tagging, or the User. */
 export type TagSource = "automatic" | "user";
 
@@ -5092,14 +5006,6 @@ export interface Document {
   folderId: string | null;
   /** The Tags on the Document, in Tag name order (ignoring case). */
   tags: DocumentTag[];
-  /** Where automatic tagging is, separately from `status`. */
-  tagging: TaggingState;
-  /**
-   * Set when `tagging` is "failed", and when it is "waiting-for-provider" for
-   * a reason worth saying, such as the ChatGPT plan's limit ("plan-limit") or
-   * a model's rate limit ("rate-limit", with `resetsAt`).
-   */
-  taggingError: ProviderError | null;
   /**
    * When the Document itself was created, as its file tells, for the
    * Library's year: the creation date in its metadata (a PDF's Info
@@ -6179,6 +6085,12 @@ export type LinkedFolderLayout = "tree" | "flat";
 export type LinkedFolderStatus = "scanning" | "watching" | "paused" | "unavailable";
 
 /**
+ * Why the system won't let IncarnaMind read a folder that is there: "system", a rule of the system's
+ * own (macOS privacy settings, Files and Folders); "permissions", the folder's own file permissions.
+ */
+export type LinkedFolderNoAccess = "system" | "permissions";
+
+/**
  * The groups that have an example Mind (onboarding, see src/core/examples.ts):
  * "credit", a credit committee paper, is the first-run default (#802); the
  * others are closer to a kind of work (papers, reports, contracts, meetings),
@@ -6250,6 +6162,10 @@ export interface LinkedFolder {
   /** Its own Folder, the root of its Folders. */
   folderId: string;
   status: LinkedFolderStatus;
+  /** While it is "unavailable" because IncarnaMind isn't allowed to read it: why. */
+  noAccess?: LinkedFolderNoAccess;
+  /** Folders inside it IncarnaMind isn't allowed to read: the first's path in it, and how many. */
+  unreadableFolders?: { first: string; count: number };
   layout: LinkedFolderLayout;
   progress: {
     /** Supported files in it that are or will be Documents (missing ones and online-only files not counted). */
@@ -7580,95 +7496,6 @@ export type RunEstimate =
       cap: MonthlyCap | null;
     }
   | { billing: "plan" | "free" };
-
-export interface OrganizeLibraryInput {
-  /** These Documents only; the Library's Documents in no Folder when left out. */
-  documentIds?: string[];
-  /** Organize This Folder: its own Documents, into subfolders inside it. */
-  folderId?: string;
-  /** The service the User allowed on the press: a run for another sends nothing (#2308). */
-  forService?: string;
-  /**
-   * With `forService`: the User allowed this run alone, under their earlier no to that service
-   * (#2252, ADR-0022). It sends there under a permit, on the model the Library offers when none
-   * is chosen, and keeps neither the consent nor the model.
-   */
-  once?: boolean;
-  /** The User saw the estimate and went on. */
-  costAccepted?: boolean;
-  /**
-   * Fewer Folders or More Folders in the Suggestions: plan again for fewer or more new Folders
-   * than the last plan proposed in the same place (subfolders when `folderId` is given), still
-   * 3 to 7.
-   */
-  folders?: FolderCountAim;
-}
-
-/** A Library Organize press: its loose Documents, a selection, or the Documents in one Folder. */
-export type OrganizeTarget = { ids: readonly string[] | null } | { folderId: string };
-
-export interface OrganizeAgents {
-  eligible: AgentPairing[];
-  connected: boolean;
-}
-
-/** How many new Folders a plan made again aims at, against how many the last plan proposed. */
-export type FolderCountAim = { fewerThan: number } | { moreThan: number };
-
-/**
- * What Organize needs before a run of the User's own (#1569, ADR-0022). `model`: the kind of model
- * it runs on, the chosen one or the one the Library offers.
- */
-export type OrganizeStart =
-  /** It runs now: its model is on this computer, or its service is allowed. */
-  | { ready: true; model: TaggingClassifier["kind"] }
-  /** No model can organize. `noProvider`: no AI model is set up at all. */
-  | { ready: false; needs: "model"; noProvider: boolean }
-  /**
-   * The first time this cloud service would read the Documents for Organize: the card says what
-   * goes there. `declined`: the User said no to it before, so its Allow covers one run (`once`).
-   */
-  | {
-      ready: false;
-      needs: "consent";
-      service: ExternalService;
-      declined: boolean;
-      model: TaggingClassifier["kind"];
-    };
-
-export type OrganizeLibraryResult =
-  /** Estimated at more than $1: nothing was sent, and the User is asked first. */
-  | { status: "estimate"; estimate: RunEstimate }
-  | {
-      status: "done";
-      runId: string;
-      /** The Documents planned, and the rows written to the Review. */
-      documents: number;
-      proposed: number;
-      /** The Documents the model was asked about one by one, past the sample. */
-      placedByModel: number;
-      requests: number;
-      /**
-       * Organize's tagging failed, in the provider's words: its Folders are proposed without
-       * Tags, and its Documents stay untagged for the next run (#2339).
-       */
-      taggingFailed?: string;
-    }
-  | { status: "stopped"; runId: string };
-
-/**
- * "Organizing 12 of 40…", or "Tagging 4 of 12…" for a run that only tags, or the Documents still
- * being read before it can start.
- */
-export interface OrganizeProgress {
-  runId: string;
-  /** The run only tags: Re-tag (#2339). */
-  tags?: true;
-  /** Documents still being read: the plan waits for them. */
-  waiting: number;
-  done: number;
-  total: number;
-}
 
 export type ConnectionTestResult = { ok: true } | { ok: false; error: ProviderError };
 
@@ -9182,19 +9009,6 @@ export interface MindCheckRun {
   uncheckedBlocks?: string[];
 }
 
-/** What a workbook's sheet holds, for choosing what to check (#3278). */
-export interface WorkbookSheetChoice {
-  name: string;
-  /** Rows with anything in them. */
-  rows: number;
-  /** Numbers typed into its cells. */
-  typed: number;
-  /** Its cells with a formula. */
-  formulas: number;
-  /** Rows of text (with no typed-in numbers or formulas) readable as table claims (#3575). */
-  textRows?: number;
-}
-
 export interface WaitingSentences {
   sentences: TextStretch[];
   changeIds: string[];
@@ -10569,10 +10383,6 @@ export const dataKinds = [
   "blocks",
   "passages",
   "tool-results",
-  "tags",
-  "groups",
-  "document-excerpts",
-  "page-images",
   "tool-arguments",
   "document-text",
   "queries",
@@ -10615,8 +10425,6 @@ export type DataKind = (typeof dataKinds)[number];
 /**
  * External data flows. The UI names each one (`consent.flow.<id>`). Later tickets add theirs.
  * - "chat": Questions, to the chat provider they are asked with.
- * - "tagging": automatic tagging, to Jev's service when a Jev key is set up,
- *   otherwise to the default chat model's provider.
  * - "connectors": the arguments of the Tool calls an Answer makes, to the
  *   Connector it calls: one service per local Connector (it runs on this
  *   computer but can reach the internet itself), and one per server origin
@@ -10668,12 +10476,6 @@ export type DataKind = (typeof dataKinds)[number];
  *   calendar event and Folder, and Words to know. Choosing it allows both; a
  *   route chosen before the words went sends them only once the User allows
  *   them. None in local mode.
- * - "scan-images": when Organize or the Library's automatic grouping meets a
- *   PDF with no text after reading and OCR (a scan), up to 3 of its page
- *   images, to the service of the model that reads them (the chosen model's,
- *   else the image model's). Not allowed by choosing the provider (#1613):
- *   the User allows it here, in Settings › Privacy, and without it the scan
- *   stays unsorted. A model on this computer needs no consent.
  * - "calendars": the User's sign-in and which of their calendars and days to read, to Google
  *   Calendar or Microsoft 365, every few minutes while the app runs (#190). The events come back
  *   and stay on this computer. Connecting the account allows it; background work, which never
@@ -10687,8 +10489,6 @@ export type DataKind = (typeof dataKinds)[number];
  */
 export const dataFlowIds = [
   "chat",
-  "tagging",
-  "classification",
   "connectors",
   "embeddings",
   "rerank",
@@ -10702,7 +10502,6 @@ export const dataFlowIds = [
   "web-search",
   "connector-registry",
   "transcription",
-  "scan-images",
   "calendars",
   "decision-checks",
   "hosted-agents",
@@ -10712,20 +10511,9 @@ export const dataFlowIds = [
 export type DataFlowId = (typeof dataFlowIds)[number];
 
 /**
- * Consent a command's Allow gives for one run only, to one service and flow; it is never stored
- * (#2252). Nothing else may send: the standing decision and the automatic switch stay as they are.
- */
-export interface CloudReadPermit {
-  flow: DataFlowId;
-  serviceId: string;
-}
-
-/**
  * The flows choosing the chat model's provider allows (ADR-0022): what runs
  * by itself, as the line above "Use this provider" says. That line is made from
- * this list, so a flow added here needs its words (`chosenFlowLines`). Tagging and
- * sorting Documents aren't in it: the User turns them on (Settings › Tagging) or
- * asks for them, and that is their consent (#1617).
+ * this list, so a flow added here needs its words (`chosenFlowLines`).
  */
 export const CHOSEN_PROVIDER_FLOWS = [
   "chat",
@@ -11092,24 +10880,19 @@ export interface JevReviewBand {
 export const JEV_DEFAULT_REVIEW_BAND: Readonly<JevReviewBand> = { low: 0.35, high: 0.65 };
 
 /**
- * TypeSafe Jev on this device: a hosted classifier that decides each Tag with
- * a probability, faster and cheaper than a chat model. Optional: without it,
- * the chat model tags Documents. Its settings and key stay on this device.
+ * TypeSafe Jev as set up on this device by an earlier version, which tagged Documents with it.
+ * Nothing sends to it now: its settings and key stay until the User removes them.
  */
 export interface JevSettings {
-  /** Jev is set up on this device: automatic tagging uses it instead of the chat model. */
   enabled: boolean;
-  /**
-   * Whether its key can be read on this device. Keys live in the keychain,
-   * never in the database. Enabled without a key, Documents wait for one.
-   */
+  /** Whether its key can be read on this device. Keys live in the keychain, never in the database. */
   hasApiKey: boolean;
   /** A Jev-compatible server's base URL, or null for TypeSafe's hosted Jev. */
   endpoint: string | null;
   /** The model each request names, e.g. "jev-latest". */
   model: string;
   reviewBand: JevReviewBand;
-  /** Where tagging requests go, or null when the server runs on this computer. */
+  /** The service its key was saved for, or null when the server runs on this computer. */
   service: ExternalService | null;
 }
 
@@ -11126,13 +10909,6 @@ export interface SaveJevSettingsInput {
   model?: string | null;
   /** Left out: unchanged (at first, `JEV_DEFAULT_REVIEW_BAND`). */
   reviewBand?: JevReviewBand;
-}
-
-/** Settings to test, which need not be saved; those left out are the saved ones. */
-export interface TestJevConnectionInput {
-  apiKey?: string;
-  endpoint?: string | null;
-  model?: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -11710,7 +11486,7 @@ export interface ToolApprovalRequest extends ApprovalRequestBase {
  * files what the User asked to have sorted (#2252); or a Tag merge is proposed, every merge in
  * the one call.
  */
-export type CommandAskReason = "many" | "delete" | "organize" | "merge";
+export type CommandAskReason = "many" | "delete" | "merge";
 
 /** How many things one Answer's commands may change before the next change asks the User first (#1110). */
 export const COMMAND_AT_ONCE = 20;
@@ -11924,14 +11700,6 @@ export interface FolderDeletion {
   assignments: DocumentGroupAssignment[];
   mindIds: string[];
   conversationIds: string[];
-}
-
-/** A link automatic tagging changed, before and after, so a command can take it back (#2252). */
-export interface TagLinkChange {
-  documentId: string;
-  tagId: string;
-  before: Pick<DocumentTag, "source" | "confidence" | "needsReview"> | null;
-  after: Pick<DocumentTag, "source" | "confidence" | "needsReview"> | null;
 }
 
 /** How a Document carried a Tag before a change, for `revertDocumentTags`. */
@@ -13318,7 +13086,11 @@ export interface ConnectedAgent {
   launch: AgentLaunch;
 }
 
-/** The Tools an outside agent can call (see src/core/agents/mcp.ts). */
+/**
+ * The Tools an outside agent can call (see src/core/agents/mcp.ts). `list_sorting`,
+ * `propose_sorting` and `calculate` are no longer served: their names stay so the steps and
+ * activity of earlier conversations still read.
+ */
 export const AGENT_TOOLS = [
   "search",
   "read_passages",
@@ -13562,7 +13334,6 @@ export interface AskedSelection {
  * none, for one the User types in their AI about the Documents named (#3612).
  */
 export type AgentAsk =
-  | { kind: "organize"; target: OrganizeTarget }
   | { kind: "meeting"; meetingId: string; templateId?: string | null }
   | { kind: "fix"; sentences: AskedSentence[] }
   | { kind: "question"; text: string }
@@ -13640,6 +13411,8 @@ export type OwnAiCheckProblem =
   | "unreadable"
   /** Its service ended the request with an error it didn't name: a sign-in or a plan's limit, say. */
   | "service"
+  /** It couldn't connect: its program said so, or named no cause while the computer was offline. */
+  | "offline"
   /** A check report was refused twice for the same reason and stopped (#3961). */
   | "refused"
   /** Evidence for one or more sentences couldn't be kept while the other marks stood (#3961). */
@@ -14792,74 +14565,14 @@ export interface CoreApi extends VersionsApi {
   deleteLibraryGroup(groupId: string): Promise<FolderDeletion>;
   addLibraryStarterGroups(keys: string[]): Promise<void>;
   /**
-   * Saves the Tagging setting: the model for automatic tagging and Organize,
-   * and whether new and changed Documents are organized automatically. A
-   * classifier of null is Automatic. A model lent to a run (`organizeWith`) is never saved.
-   * `automatic` is the switch as shown, and a save can only turn it off.
-   * `turnOn` is the User's own answer: true turns it on, and records when,
-   * as the consent for the services it sends to now (ADR-0022), only where
-   * the line says what goes, as Settings › AI's Organize and Tags switch and
-   * the sidebar row's Allow do; false, with `automatic` false, is their no,
-   * kept also while it asks before the first Document goes (#3353).
-   * Turned on for one service, it reads off for another until it is turned
-   * on there (#2308).
-   */
-  saveLibrarySettings(
-    settings: Omit<LibrarySettings, "classifier" | "organizeWith" | "taggingStopped"> & {
-      classifier: LibraryClassifier | null;
-      turnOn?: boolean;
-    },
-  ): Promise<void>;
-  /**
-   * What the Tagging section shows: what Automatic tags with now and
-   * why, and the models the User can choose instead, grouped by where they
-   * run, with what each costs. Asks Ollama on this computer which decision
-   * models it has; sends nothing anywhere else.
-   */
-  getTaggingModels(): Promise<TaggingModels>;
-  /**
-   * The current model's destination, automatic tagging by default; classification
-   * reads Organize's text model, scan-images its image reader. The flows say
-   * whether the User allowed the service.
-   */
-  getTaggingRoute(flow?: TaggingFlow): Promise<TaggingRoute>;
-  /**
-   * Queues selected documents, or all. Organize proposes a Folder for each in Suggestions, where
-   * it waits for the User, and its Tags; nothing is filed (#1569). A Document the User filed is
-   * proposed a move only in a run on its `folderId`. With `forService`, a continuation of a
-   * press authorized for that service: a different destination queues and clears nothing, and a
-   * change while the run waits sends nothing there. With `once` too, the User allowed this run
-   * alone under their earlier no (see `OrganizeLibraryInput.once`): it sorts them before it
-   * returns, and throws what stopped it.
-   */
-  classifyDocuments(
-    documentIds?: string[],
-    options?: { forService?: string; folderId?: string; once?: boolean },
-  ): Promise<void>;
-  /**
-   * Stops automatic Tagging with AI where the Documents waiting to be
-   * tagged, or being tagged, are: each of their Folders, and Not in a Folder
-   * (null). Nothing more from there is sent to tag, by automatic tagging or by
-   * Organize on its own, until `setTaggingWithAi` turns it back on; a re-tag
-   * or Organize the User asks for still goes. Kept across restarts. Returns
-   * the places it stopped.
-   */
-  stopTagging(): Promise<(string | null)[]>;
-  /** Turns automatic Tagging with AI on, or stops it, in a Folder or Not in a Folder (null). */
-  setTaggingWithAi(folderId: string | null, on: boolean): Promise<void>;
-  /** The Review was opened: the Library's top line says what waits in its usual words from now on (`LibrarySnapshot.reviewMoved`). */
-  reviewMovedSeen(): Promise<void>;
-  /**
-   * A manual choice, including Not in a Folder (null), wins over in-flight classification.
-   * Returns the change it made, its place and tagging before and after, for `restoreAssignment`.
+   * Files a Document in a Folder, or in none (null), as the User's choice.
+   * Returns the change it made, its place before and after, for `restoreAssignment`.
    */
   assignDocumentGroup(documentId: string, groupId: string | null): Promise<AssignmentChange>;
   /**
-   * Puts a Document's place and tagging back as `before` had them, with who chose it, so an
-   * automatic choice stays automatic and Organize may propose for it again. Each row goes back
-   * only while it still equals what the change left there (`after`); a later move, run or re-tag
-   * wins and that row is left alone. Returns the change it made, its real rows before and after,
-   * or null when it moved neither row.
+   * Puts a Document's place back as `before` had it, with who chose it. It goes back only while
+   * it still equals what the change left there (`after`); a later move wins and it is left alone.
+   * Returns the change it made, its real row before and after, or null when it moved nothing.
    */
   restoreAssignment(
     documentId: string,
@@ -14869,97 +14582,12 @@ export interface CoreApi extends VersionsApi {
   /**
    * Moves Minds, Documents and conversations into a Folder, or out of every Folder
    * (null), all or none: an unknown Mind, Document, conversation or Folder changes
-   * nothing and throws. A Document's move is a manual choice, which Organize keeps.
+   * nothing and throws. A Document's move is the User's choice.
    * Returns where each was, for Undo: each Mind and conversation moved back to its
    * `from`, and each Document's `change` put back with `restoreAssignment`.
    * "minds.changed", "library.assignments" and "conversations.changed" follow, once each.
    */
   moveToFolder(move: FolderMoveInput): Promise<FolderMove>;
-
-  /**
-   * Suggestions (CONTEXT.md): what Organize and tagging proposed that the User hasn't confirmed,
-   * each Document's row once, with the Folders proposed by name and how many wait. Nothing in it
-   * is in the Library yet (#1569).
-   */
-  getOrganizeReview(): Promise<OrganizeReview>;
-  /**
-   * One change the User makes to the Suggestions. Returns the rows it touched, before and after,
-   * for `restoreOrganizeReview`; none when nothing changed, as for a row confirmed meanwhile.
-   */
-  editOrganizeReview(edit: OrganizeReviewEdit): Promise<OrganizeReviewChange>;
-  /**
-   * Puts rows back as `before` has them, each only while it is still as `after` left it: a later
-   * run or edit wins. Returns the change it made, or null when it made none.
-   */
-  restoreOrganizeReview(
-    before: OrganizeReviewRow[],
-    after: OrganizeReviewRow[],
-  ): Promise<OrganizeReviewChange | null>;
-  /**
-   * Confirms the rows the User saw, all or none: makes the proposed Folders that a ticked row
-   * waits in (a live Folder of the same name is used instead), files each ticked Document there
-   * as the User's own choice, and adds its Tags as the User's, skipping a Tag the User took off
-   * it. Every row given closes, unticked ones too; one added since keeps waiting. Returns what
-   * it did, or null when none of them waits any more.
-   */
-  confirmOrganizeReview(itemIds: string[]): Promise<OrganizeReviewConfirmation | null>;
-  /**
-   * Takes a Confirm back: each filing and Tag still as it left them goes back, the Folders and
-   * Tags it made that hold nothing else go to Recently deleted, and its rows wait again. A kind's
-   * Tag it made goes without a trace, the kind still proposed, and a Tag of the User's it made a
-   * kind's is theirs again as it was (#2339).
-   */
-  undoOrganizeReviewConfirmation(confirmationId: string): Promise<void>;
-  /** Confirms again what its Undo put back. Null when nothing of it waits. */
-  redoOrganizeReviewConfirmation(
-    confirmationId: string,
-  ): Promise<OrganizeReviewConfirmation | null>;
-  /**
-   * Sets these rows aside. What the User unticked or took off stays declined. Returns the id
-   * `restoreDiscardedOrganizeReview` takes, or null when none of them waited.
-   */
-  discardOrganizeReview(itemIds: string[]): Promise<string | null>;
-  /** Brings back what a Discard set aside, but for a Document proposed again since. */
-  restoreDiscardedOrganizeReview(discardId: string): Promise<void>;
-
-  /**
-   * Organize, planned from the whole set at any size, with the User's Organize model through the
-   * classification flow's consent: the Library's Documents in no Folder, `documentIds`, or with
-   * `folderId` Organize This Folder, which sorts that Folder's own Documents into subfolders
-   * inside it and moves nothing out. It waits for Documents still being read ("organize.progress"
-   * says how many), then proposes Folders, subfolders and each Document's place, or why it is
-   * left out, and returns once that is in the Review. A run estimated at more than $1 sends
-   * nothing and returns its estimate, until it is asked again with `costAccepted`. A new run
-   * stops the one under way. Throws InvalidInputError when Organize has no model, or a model
-   * that can't name Folders.
-   */
-  organizeLibrary(input?: OrganizeLibraryInput): Promise<OrganizeLibraryResult>;
-  /** Stops the Organize or Re-tag under way; nothing it planned goes into the Review. */
-  stopOrganizeLibrary(): Promise<void>;
-  /**
-   * Re-tag (#2339): these Documents, or every one, tagged through the tagging flow as one run
-   * ("organize.progress" with `tags`), each given one kind from a fixed list, the User's own Tags
-   * it is about, and a new topic only where 3 or more of them share it. The Tags wait in the
-   * Review, replacing what waits there unedited for them, until the User confirms them; a
-   * Document that gets nothing waits in Left out with why. Returns once that is in the Review. A
-   * new run stops the one under way. Throws what keeps tagging from running: no tagging model,
-   * its consent not given for its service, Local mode.
-   */
-  tagDocuments(input?: { documentIds?: string[] }): Promise<OrganizeLibraryResult>;
-  /**
-   * Organize's first step on the User's press (#1569, ADR-0022): what it needs before it runs.
-   * A model the Library offers that may run without asking (one on this computer, or one whose
-   * service the User allowed) is kept as Organize's. In Local mode nothing asks: a cloud model
-   * throws TaggingNotReadyError, as its run would.
-   */
-  startOrganize(): Promise<OrganizeStart>;
-  /**
-   * The card's "Allow and organize": Organize may send to `serviceId` from now on, through the
-   * classification flow's consent, on the model the Library offers when none is chosen, which is
-   * kept. Records nothing when that isn't what Organize asks now, or under the User's earlier no,
-   * whose Allow covers one run (`OrganizeLibraryInput.once`). Returns what Organize needs now.
-   */
-  allowOrganize(serviceId: string): Promise<OrganizeStart>;
 
   /**
    * Brings back deleted Minds with their content, conversations with their messages,
@@ -16528,36 +16156,13 @@ export interface CoreApi extends VersionsApi {
    * changed, which `restore` undoes.
    */
   mergeTags(tagId: string, intoTagId: string): Promise<TagMerge>;
-  /**
-   * Recomputes the automatic Tags of these Documents, or of every Document,
-   * e.g. after Tag definitions changed. Tags the User added or removed are
-   * kept as they are. Returns once the Documents are queued; "documents.tagged"
-   * events report progress. Documents still being processed are tagged when they finish.
-   */
-  retagDocuments(documentIds?: string[]): Promise<void>;
-  /**
-   * The computer is back online: the Documents whose tagging couldn't reach
-   * the AI model are tagged again, once however often it is said.
-   */
-  backOnline(): Promise<void>;
 
-  /** TypeSafe Jev, the optional tagger: whether it is set up on this device, and how. */
+  /** TypeSafe Jev: whether it is set up on this device, and how. */
   getJevSettings(): Promise<JevSettings>;
-  /**
-   * Sets up Jev on this device, or changes its settings. From then on
-   * automatic tagging uses Jev instead of the chat model; Documents already
-   * tagged keep their Tags until re-tagged. The key goes to the keychain,
-   * never the database.
-   */
+  /** Saves Jev's settings on this device. The key goes to the keychain, never the database. */
   saveJevSettings(input: SaveJevSettingsInput): Promise<JevSettings>;
-  /** Removes Jev's key and settings from this device: automatic tagging uses the chat model again. */
+  /** Removes Jev's key and settings from this device. */
   removeJevSettings(): Promise<JevSettings>;
-  /**
-   * Asks Jev one question about a fixed text, nothing of the User's. Like a
-   * chat provider's test, a cloud service's flow (here "tagging") needs
-   * consent first.
-   */
-  testJevConnection(input?: TestJevConnectionInput): Promise<ConnectionTestResult>;
 
   /** The hosts of decision models other than Jev (#1907), and whether each can be used here. */
   listDecisionHosts(): Promise<DecisionHostStatus[]>;
@@ -17303,8 +16908,6 @@ export interface CoreApi extends VersionsApi {
    * unticked programs excluded).
    */
   listNoteAgents(mindId: string | null): Promise<AgentPairing[]>;
-  /** With no Organize model, the connected agents that can read the whole target the User chose. */
-  agentsForOrganize(target: OrganizeTarget): Promise<OrganizeAgents>;
   /**
    * Ask your AI (#3373): one line in the interface language, in the User's words, for them to send
    * in their own AI. Its app opens with the line typed where it documents a link for that;
@@ -17701,21 +17304,17 @@ export interface CoreEvents {
    */
   "library.changed": null;
   /**
-   * Documents' Library assignments changed: Organize queued, started,
-   * finished or failed on them, or the User put one in a Folder. Carries each
+   * Documents' Library assignments changed: the User put one in a Folder or
+   * took it out, or a Folder bound to a folder on disk filed it. Carries each
    * one's assignment whole, as `getLibrary` lists it, so the snapshot needn't
    * be read again.
    */
   "library.assignments": DocumentGroupAssignment[];
   /**
-   * A batch of Documents added together moved on: one joined it, was read
-   * or sorted, or its Suggested Folders changed. Carries the batch whole.
+   * A batch of Documents added together moved on: one joined it or was read. Carries the batch
+   * whole.
    */
   "documents.batch": DocumentBatch;
-  /** The Suggestions changed: how many Documents wait with something to confirm. */
-  "organizeReview.changed": { count: number };
-  /** An Organize run's progress: Documents still being read, then "Organizing 12 of 40…". */
-  "organize.progress": OrganizeProgress;
   /**
    * Documents' Tags changed, or where automatic tagging is for them: the User
    * added or removed a Tag, automatic tagging started, waited, finished or
@@ -18168,29 +17767,9 @@ const methods: Record<CoreApiMethod, true> = {
   moveLibraryGroups: true,
   deleteLibraryGroup: true,
   addLibraryStarterGroups: true,
-  saveLibrarySettings: true,
-  getTaggingModels: true,
-  getTaggingRoute: true,
-  classifyDocuments: true,
-  stopTagging: true,
-  setTaggingWithAi: true,
-  reviewMovedSeen: true,
   assignDocumentGroup: true,
   moveToFolder: true,
   restoreAssignment: true,
-  getOrganizeReview: true,
-  editOrganizeReview: true,
-  restoreOrganizeReview: true,
-  confirmOrganizeReview: true,
-  undoOrganizeReviewConfirmation: true,
-  redoOrganizeReviewConfirmation: true,
-  discardOrganizeReview: true,
-  restoreDiscardedOrganizeReview: true,
-  organizeLibrary: true,
-  stopOrganizeLibrary: true,
-  tagDocuments: true,
-  startOrganize: true,
-  allowOrganize: true,
   restore: true,
   deleteAgain: true,
   undoCommands: true,
@@ -18208,12 +17787,9 @@ const methods: Record<CoreApiMethod, true> = {
   revertDocumentTags: true,
   listDocumentTagDecisions: true,
   mergeTags: true,
-  retagDocuments: true,
-  backOnline: true,
   getJevSettings: true,
   saveJevSettings: true,
   removeJevSettings: true,
-  testJevConnection: true,
   listDecisionHosts: true,
   setDecisionKey: true,
   removeDecisionKey: true,
@@ -18399,7 +17975,6 @@ const methods: Record<CoreApiMethod, true> = {
   undoAgentSetup: true,
   copyAgentSetup: true,
   openAgentInstallAgain: true,
-  agentsForOrganize: true,
   listAgentsToAsk: true,
   listNoteAgents: true,
   askAgent: true,

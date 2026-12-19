@@ -154,7 +154,8 @@ test("typing after a picture inserted above another keeps both pictures", async 
 
     await pointAndClick(window, editor.locator("p").first());
     await window.keyboard.type("/picture");
-    await expect(window.getByTestId("slash-item-picture")).toBeVisible();
+    // Enter runs the item the menu shows as chosen, and Picture is in sight from the first "/".
+    await expect(window.getByTestId("slash-item-picture")).toHaveAttribute("aria-selected", "true");
     const chooser = window.waitForEvent("filechooser");
     await window.keyboard.press("Enter");
     await (await chooser).setFiles(png);

@@ -385,5 +385,3 @@ export function createAgentWordFiles(deps: AgentWordFilesDeps) {
     },
   };
 }
-
-export type AgentWordFiles = ReturnType<typeof createAgentWordFiles>;

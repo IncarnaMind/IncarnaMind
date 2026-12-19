@@ -3,7 +3,6 @@ import { useConnectedAgentsRead, useReadAgentsToAsk } from "../../askYourAi";
 import { useExports } from "../../exports";
 import { useHomeView, useMindNoteStates, useOwnMinds } from "../../home";
 import { useMinuteClock } from "../../minuteClock";
-import { useOwnAiOnly } from "../../ownAiPanel";
 import { rowsIn, useSelectionOrder } from "../../selection";
 import { useAppStore } from "../../store";
 import { useHomeNextStep } from "../../useHomeNextStep";
@@ -31,8 +30,6 @@ export function HomePane() {
   const next = useHomeNextStep(minds, notes, exported, saved);
   useReadAgentsToAsk(null);
   const agents = useConnectedAgentsRead(null);
-  const ownAiOnly = useOwnAiOnly() === true;
-  const asksHere = (agents?.length ?? 0) > 0 || ownAiOnly;
   // Nothing of their own yet: Home's next step is adding files, or asking about them (#3767).
   const starting = next?.kind === "add" || next?.kind === "ask";
   const scroller = useRef<HTMLDivElement>(null);
@@ -71,7 +68,7 @@ export function HomePane() {
           <HomeAsk starting={starting} empty={next?.kind === "add"} />
           {/* Adding files is the buttons above, and asking is their input or its line, unless a
               model in IncarnaMind is the way to ask (#3791). */}
-          {next && next.kind !== "add" && !(next.kind === "ask" && asksHere) && (
+          {next && next.kind !== "add" && next.kind !== "ask" && (
             <div className="mb-6 text-ui leading-5">
               <HomeNextStep step={next} />
             </div>

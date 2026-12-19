@@ -26,7 +26,6 @@ const GROUP_NAMES: Record<DirectoryGroup, MessageKey> = {
   popular: "ai.add.group.popular",
   local: "ai.add.group.local",
   meetings: "ai.add.group.meetings",
-  organize: "ai.add.group.organize",
   more: "ai.add.group.more",
 };
 
@@ -34,8 +33,6 @@ const JOB_NAMES: Record<ServiceJob, MessageKey> = {
   answers: "ai.add.job.answers",
   transcription: "ai.add.job.transcription",
   search: "ai.add.job.search",
-  organize: "ai.add.job.organize",
-  hints: "ai.add.job.hints",
 };
 
 const PLAN_NAMES: Record<PlanId, { name: MessageKey; line: MessageKey }> = {
@@ -179,11 +176,9 @@ function Entry({
       ? PLAN_LOGOS[entry.plan]
       : entry.kind === "provider"
         ? entry.provider.id
-        : entry.kind === "decision"
-          ? entry.host
-          : entry.kind === "rerank"
-            ? entry.service
-            : null;
+        : entry.kind === "rerank"
+          ? entry.service
+          : null;
   return (
     <button
       type="button"

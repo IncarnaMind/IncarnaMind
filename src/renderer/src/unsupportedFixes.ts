@@ -20,7 +20,7 @@ import {
   type ClaimCalculation,
   type ClaimCheckPart,
 } from "../../core/api";
-import { checkedScope, saysNotFound } from "../../shared/claimChecks";
+import { checkedScope } from "../../shared/claimChecks";
 import { keepCheckAsView } from "../../shared/claimParts";
 import { claimHeadStateKey } from "../../shared/claimReason";
 import { readFigures } from "../../shared/figures";
@@ -98,10 +98,6 @@ export function offersNotFound(editor: Editor, claim: ShownClaim): boolean {
     citationsOf(editor.state, claim).length === 0
   );
 }
-
-/** Whether nothing in its scope was about the sentence (`saysNotFound`), with its Citations as the Mind has them now. */
-export const notFoundIn = (editor: Editor, claim: ShownClaim): boolean =>
-  saysNotFound(claim.shown, claim.check, citationsOf(editor.state, claim).length);
 
 /**
  * Whether the card offers Find sources: an unsupported sentence it can quote nothing for, with no

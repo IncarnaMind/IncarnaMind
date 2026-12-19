@@ -50,7 +50,6 @@ export const messages = {
   "agents.programs.notFoundCount.other": "{count} 个程序",
   "agents.programs.notFoundDetail": "未在这台电脑上找到。",
   "agents.programs.notFoundTitle": "可安装",
-  "agents.programs.otherAppsTitle": "其他 AI 应用",
   "agents.programs.refresh": "刷新",
   "agents.programs.refreshing": "正在刷新…",
   "agents.programs.toggleAria": "在 IncarnaMind 中使用 {agent}",

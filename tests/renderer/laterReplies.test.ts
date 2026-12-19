@@ -5,7 +5,6 @@ import type {
   CoreEvents,
   Meeting,
   ReferenceImportResult,
-  ResearchPlanResult,
   Settings,
 } from "../../src/core/api";
 
@@ -122,42 +121,6 @@ describe("Importing references", () => {
     await useReferenceImport.getState().addFiles();
 
     expect(useReferenceImport.getState().result).toEqual(imported("first", 0));
-  });
-});
-
-describe("Research", () => {
-  test("a cancelled plan's failure doesn't write over the card asked again", async () => {
-    vi.useFakeTimers();
-    try {
-      const research = await import("../../src/renderer/src/research");
-      const first = Promise.withResolvers<ResearchPlanResult>();
-      const second = Promise.withResolvers<ResearchPlanResult>();
-      method("planResearch").mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
-
-      research.openResearch("mind", "Tide tables", null, false);
-      research.cancelResearch("mind");
-      // Asked again within the same millisecond: the two cards are told apart all the same.
-      research.openResearch("mind", "Tide tables in winter", null, false);
-      first.reject(new Error("The model couldn't be reached."));
-      await settle();
-
-      expect(research.useResearch.getState().plans.mind).toMatchObject({
-        topic: "Tide tables in winter",
-        planning: true,
-        steps: [],
-      });
-      second.resolve({
-        planned: true,
-        plan: { title: "Winter tides", steps: ["Read the tables"] },
-      });
-      await settle();
-      expect(research.useResearch.getState().plans.mind).toMatchObject({
-        planning: false,
-        steps: ["Read the tables"],
-      });
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });
 

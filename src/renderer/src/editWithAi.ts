@@ -30,7 +30,6 @@ import { offerEditorUndo } from "./editor/editorUndo";
 import { type EditSelection, quoteOf, selectionForEdit } from "./editor/editSelection";
 import {
   editorDoc,
-  editTarget,
   outsideAgentOf,
   type PendingProposal,
   pendingIn,
@@ -49,7 +48,7 @@ import { modelInUseOf } from "./modelInUse";
 import { shownModelNow } from "./modelNames";
 import { refuseLongSelection, selectionEditRequest } from "./noteAskSelection";
 import { askFromSelection, focusNoteAsk, noteAskShownNow } from "./ownAiInNote";
-import { ownAiNotReady, ownAiOnlyNow } from "./ownAiPanel";
+import { ownAiNotReady } from "./ownAiPanel";
 import { useAppStore } from "./store";
 
 /** The languages Translate… offers: each in its own name, and as the model is told it. */
@@ -211,7 +210,6 @@ export const noteBusy = (mindId: string, menu?: MenuEdit) =>
  */
 export function needsAnAi(mindId: string, selection: EditSelection, from?: "menu"): void {
   const readiness = ownAiNotReady(useAppStore.getState().chatReadiness);
-  if (!readiness) return;
   set("problems", mindId, {
     kind: "not-ready",
     readiness,
@@ -317,8 +315,7 @@ export async function requestEdit(
   again?: () => Promise<unknown>,
 ): Promise<boolean> {
   const ownAi = OWN_AI_ACTIONS[action];
-  // By the User's setup, not by whether the panel shows: one read in it still edits through their AI.
-  if (ownAi && ownAiOnlyNow()) {
+  if (ownAi) {
     // An agent that runs in the background changes the Note in place, from its input (#3627).
     if (noteAskShownNow(mindId) && !range) {
       const { words, composed } = selectionEditRequest(ownAi, instruction, languageNow());
@@ -574,28 +571,6 @@ export function stopEditing(editor: Editor, mindId: string): void {
   if (!useEdits.getState().editing[mindId]) return;
   set("editing", mindId, null);
   if (!useEdits.getState().pending[mindId]) setEditTarget(editor, null);
-}
-
-/** What the User said to change, from the composer, for the text it is editing. */
-export function editFromComposer(
-  editor: Editor,
-  mindId: string,
-  doc: Y.Doc,
-  instruction: string,
-): boolean {
-  if (editor.isDestroyed || !editor.isEditable) return false;
-  if (useEdits.getState().pending[mindId]) {
-    noteBusy(mindId);
-    return false;
-  }
-  const target = editTarget(editor.state);
-  set("editing", mindId, null);
-  if (!target || instruction.trim() === "") {
-    setEditTarget(editor, null);
-    return false;
-  }
-  void requestEdit(editor, mindId, doc, "instruction", instruction.trim(), target);
-  return true;
 }
 
 /**

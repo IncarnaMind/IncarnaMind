@@ -1,0 +1,49 @@
+/**
+ * A connected AI asked to organize Documents is offered neither sorting Tool and the Skill names
+ * neither (#4649), so it never tells the User to confirm Suggestions on a screen the app no longer
+ * has.
+ */
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { beforeAll, describe, expect, it } from "vitest";
+import { SKILL_MARKDOWN } from "../../src/core/agents/skill";
+import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import { replyingModel } from "../helpers/models";
+
+const SORTING = ["list_sorting", "propose_sorting"];
+
+async function listedTools() {
+  const { core } = await startAgentsCore(replyingModel());
+  await core.setAgentsEnabled(true);
+  const { launch } = await core.connectAgent({
+    name: "Claude Code",
+    folderIds: ["all"],
+    propose: true,
+  });
+  const agent = await connectLegacyAgent(launch);
+  const { tools } = await agent.listTools();
+  return tools.map((tool) => tool.name);
+}
+
+describe("a connected AI is offered no sorting (#4649)", () => {
+  beforeAll(async () => {
+    await buildAgentShim();
+  }, 60_000);
+
+  // protects=a connected AI asked to organize Documents is offered no sorting Tool; fails_when=list_sorting or propose_sorting is listed
+  it("offers no sorting Tool", async () => {
+    const names = await listedTools();
+    expect(names).toContain("search");
+    for (const tool of SORTING) expect(names).not.toContain(tool);
+  });
+
+  // protects=the Skill an agent installs neither names the sorting Tools nor tells it to send the User to Suggestions; fails_when=its text, or the copy shipped in skills/, names list_sorting, propose_sorting, Organize Documents or Suggestions
+  it("the Skill names no sorting Tool and no Suggestions", async () => {
+    const shipped = await readFile(join(__dirname, "../../skills/incarnamind/SKILL.md"), "utf8");
+    for (const text of [SKILL_MARKDOWN, shipped]) {
+      for (const words of [...SORTING, "Organize Documents", "Suggestions"]) {
+        expect(text).not.toContain(words);
+      }
+    }
+  });
+});

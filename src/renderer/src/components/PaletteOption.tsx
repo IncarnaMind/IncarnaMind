@@ -8,7 +8,6 @@ import {
   DocumentLineIcon,
   MindLineIcon,
   NoteLineIcon,
-  SparkLineIcon,
 } from "./icons";
 import { Marked } from "./Marked";
 
@@ -37,8 +36,6 @@ function ItemIcon({ item }: { item: PaletteItem }) {
       return <NoteLineIcon className={className} />;
     case "said":
       return <ConversationLineIcon className={className} />;
-    case "ask":
-      return <SparkLineIcon className={className} />;
     case "command": {
       const command = commands.get(item.id);
       const Icon = command && commandIcon(command);

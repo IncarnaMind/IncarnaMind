@@ -54,9 +54,6 @@ const filed: DocumentGroupAssignment = {
   documentId: "export",
   groupId: "drafts",
   source: "user",
-  status: "classified",
-  error: null,
-  model: null,
 };
 
 const exported = (counted = false): { id: string; ownFile: OwnFile } => ({

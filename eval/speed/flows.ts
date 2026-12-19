@@ -17,7 +17,6 @@ import { pageBlocks } from "../../src/shared/answerBlocks";
 import { connectToMind } from "../../tests/helpers/mindClient";
 import { note, readMind, writeMind } from "../../tests/helpers/minds";
 import { ask } from "../everyday/asking";
-import { LIBRARY_FLOWS } from "./libraryFlows";
 import { type Flow, type FlowContext, type Language, timed, wordsAtEnd } from "./signs";
 
 export { type Flow, type FlowContext, type FlowSigns, type Language, SIGNS, timed } from "./signs";
@@ -507,5 +506,4 @@ export const FLOWS: readonly Flow[] = [
       );
     },
   },
-  ...LIBRARY_FLOWS,
 ];

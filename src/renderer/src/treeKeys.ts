@@ -1,4 +1,4 @@
-import { createContext, type KeyboardEvent, useContext } from "react";
+import type { KeyboardEvent } from "react";
 import { pressed } from "./commands/keys";
 
 /*
@@ -20,11 +20,6 @@ export const isMoveToKey = (event: KeyboardEvent) =>
 /** A Library row's "Tags…", besides T alone. */
 export const TAGS_KEYS = "CmdOrCtrl+Alt+T";
 
-/** Whether a key is a Library row's "Tags…": T, or ⌥⌘T (Ctrl+Alt+T). */
-export const isTagsKey = (event: KeyboardEvent) =>
-  !event.nativeEvent.isComposing &&
-  (pressed("T", event, isMac) || pressed(TAGS_KEYS, event, isMac));
-
 /** A Library row's Delete, as Finder's Move to Trash. */
 export const DELETE_KEYS = "CmdOrCtrl+Backspace";
 
@@ -36,9 +31,6 @@ export const isTreeDeleteKey = (event: KeyboardEvent) =>
 
 /** Marks a row's main button as a stop for the arrow keys (`moveThroughRows`). */
 export const TREE_ROW = { "data-tree-row": "" } as const;
-
-/** Sent from a row's main button: it is what the User is looking at, so Tab and the arrows start there. */
-export const SHOWN_ROW_EVENT = "incarnamind-shown-row";
 
 /**
  * ↑ and ↓ (and Home, End) on a row move to the row above or below, through
@@ -62,40 +54,3 @@ export function moveThroughRows(event: KeyboardEvent<HTMLElement>): boolean {
   next.focus();
   return true;
 }
-
-/** How many levels deeper a row is than its place says: those listed under a group's heading. */
-export const TreeLevelOffset = createContext(0);
-
-/**
- * What a sidebar row's main button says to a screen reader and to the tree's
- * keys: a tree item at its level (`depth` 0 is the top), open or closed if it
- * holds anything, selected or not if it can be, and a stop for the arrow keys.
- * `useTreeKeyboard` keeps one of them in the Tab order.
- */
-export function useTreeItem({
-  depth,
-  expanded,
-  selected,
-}: {
-  depth: number;
-  expanded?: boolean;
-  selected?: boolean;
-}) {
-  const offset = useContext(TreeLevelOffset);
-  return {
-    role: "treeitem",
-    "aria-level": depth + 1 + offset,
-    "aria-expanded": expanded,
-    "aria-selected": selected,
-    ...TREE_ROW,
-  } as const;
-}
-
-/** → opens a closed row and ← closes an open one; stepping in and out is `useTreeKeyboard`'s. */
-export const foldKeys = (expanded: boolean, toggle: () => void) => (event: KeyboardEvent) => {
-  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-  if ((event.key === "ArrowRight" && !expanded) || (event.key === "ArrowLeft" && expanded)) {
-    event.preventDefault();
-    toggle();
-  }
-};

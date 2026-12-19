@@ -487,13 +487,6 @@ export function parseFormula(formula: string): FormulaNode {
   }
 }
 
-/** A sheet's name as a formula writes it: quoted when it has to be. */
-export function sheetPrefix(sheet: string): string {
-  return /^[\p{L}_][\p{L}\p{N}_.]*$/u.test(sheet) && !/^[A-Za-z]{1,3}\d+$/.test(sheet)
-    ? `${sheet}!`
-    : `'${sheet.replaceAll("'", "''")}'!`;
-}
-
 /** A cell's A1 reference: "C12". */
 export const cellName = (row: number, column: number): string => `${columnName(column)}${row}`;
 

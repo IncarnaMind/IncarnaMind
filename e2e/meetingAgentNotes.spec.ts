@@ -105,7 +105,7 @@ for (const language of ["en", "zh-CN"] as const) {
       // VS Code can't read the Note yet: nothing goes to it, and the window says why.
       await pointAndClick(window, write);
       await expect(write).toBeVisible();
-      await expect(window.getByRole("alert").filter({ hasText: "VS Code" })).toBeVisible();
+      await expect(window.getByRole("status").filter({ hasText: "VS Code" })).toBeVisible();
       expect(await copied(window)).toBe("");
       await moveNoteInto(window, "Shipping");
       expect(await copied(window)).toBe("");

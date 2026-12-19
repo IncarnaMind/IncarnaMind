@@ -22,21 +22,17 @@ import { missingFonts, useFontLoads } from "../editor/wordFonts";
 import { addedDate, documentSummary, showFileLabelKey, userFile } from "../fileInfo";
 import { useLanguage, useT } from "../i18n";
 import { useInfo } from "../info";
-import { folderCounts, organizeModel, organizeState } from "../libraryPage";
+import { folderCounts } from "../libraryPage";
 import { folderName, formatCount, linkedFolderRowState, rowStateLabel } from "../linkedFolders";
 import { noteOf } from "../meetingTranscript";
 import { type Box, enterFrom, useExitToward } from "../motion";
 import { useNotices } from "../notices";
-import { reviewProblemKind, reviewReason } from "../reviewProblems";
 import { scanWords } from "../scanStatus";
 import { useAppStore } from "../store";
-import { chipsOf } from "../tagEditing";
 import { DocumentStatusLines } from "./DocumentStatusLines";
 import { DocumentLineIcon, FolderLineIcon } from "./icons";
-import { TagDot } from "./TagColour";
 import { buttonClass } from "./ui";
 import { useFocusReturn } from "./useFocusReturn";
-import { useTaggingService } from "./useTaggingService";
 
 const WIDTH_PX = 340;
 const EDGE_PX = 8;
@@ -290,22 +286,6 @@ function FileDate({ value, from }: { value: string; from: FileDates["from"] }) {
 function DocumentInfo({ document }: { document: Document }) {
   const t = useT();
   const language = useLanguage();
-  const tags = useAppStore((state) => state.tags);
-  const assignment = useAppStore((state) =>
-    state.library?.assignments.find((each) => each.documentId === document.id),
-  );
-  const scanImages = useTaggingService(
-    "scan-images",
-    assignment?.error?.wording?.key === "error.library.scanImagesOff",
-  );
-  const organizeService = useTaggingService("classification", Boolean(assignment?.error));
-  const organizeServiceName =
-    organizeService.route.where === "cloud" ? organizeService.route.service.name : null;
-  const scanImagesToAllow =
-    scanImages.route.where === "cloud" && scanImages.allowed === false
-      ? scanImages.route.service
-      : null;
-  const organizeRow = useRef<HTMLElement>(null);
   const folder = useDocumentFolder(document.id);
   const linkedName = useAppStore((state) => {
     const linked = state.linkedFolders.find((each) => each.id === document.linkedFolderId);
@@ -317,7 +297,6 @@ function DocumentInfo({ document }: { document: Document }) {
   const meetingNote = useAppStore((state) => noteOf(document, state.minds));
   const units = useUnitCount(document);
   const missing = useMissingFonts(importedAs?.id);
-  const chips = chipsOf(document.tags, tags);
   const file = userFile(document);
   const scanning = scanWords(document, t)?.full ?? null;
   const status = documentStatusText(document, t, language, scanning);
@@ -400,18 +379,6 @@ function DocumentInfo({ document }: { document: Document }) {
             <span className="block text-ink-meta">{missing.join(t("look.fonts.separator"))}</span>
           </Row>
         )}
-        {chips.length > 0 && (
-          <Row label={t("info.tags")} testId="info-tags">
-            <span className="flex flex-wrap gap-x-3 gap-y-0.5">
-              {chips.map(({ tag }) => (
-                <span key={tag.id} className="inline-flex items-center gap-1.5">
-                  <TagDot colour={tag.colour} />
-                  {tag.name}
-                </span>
-              ))}
-            </span>
-          </Row>
-        )}
         {dates?.created && (
           <Row label={t("info.created")} testId="info-created">
             <FileDate value={dates.created} from={dates.from} />
@@ -428,38 +395,6 @@ function DocumentInfo({ document }: { document: Document }) {
         <Row label={t("info.status")} testId="info-status">
           <DocumentStatusLines document={document} status={status} />
         </Row>
-        {/* Organize never files a meeting's Transcript: its Note is its place (#2528). */}
-        {!meetingNote && (
-          <Row label={t("info.organize")} testId="info-organize" focusRef={organizeRow}>
-            {t(organizeState(document, assignment))}
-            {assignment?.model && (
-              <span className="block text-ink-meta">{organizeModel(assignment.model, t)}</span>
-            )}
-            {assignment?.error && (
-              <span className="block text-ink-meta">
-                {assignment.error.wording
-                  ? t(assignment.error.wording.key, assignment.error.wording.values)
-                  : reviewReason(reviewProblemKind(assignment.error.kind), organizeServiceName, t)
-                      .title}
-              </span>
-            )}
-            {scanImagesToAllow && (
-              <button
-                type="button"
-                data-testid="info-allow-page-images"
-                onClick={() =>
-                  void core
-                    .allowDataFlow("scan-images", scanImagesToAllow.id)
-                    .then(() => organizeRow.current?.focus())
-                    .catch((error: unknown) => useAppStore.getState().reportError(error))
-                }
-                className={`${buttonClass} mt-1.5`}
-              >
-                {t("scan.images.allow")}
-              </button>
-            )}
-          </Row>
-        )}
       </Rows>
       {file && (
         <Actions

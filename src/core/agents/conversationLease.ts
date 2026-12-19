@@ -133,6 +133,8 @@ export interface ConversationLeaseDeps {
   tools(pairingId: string): readonly AgentToolName[];
   conversationFiles?: boolean;
   withheldToolRefusal?: (name: string) => string | null;
+  /** False while Organize is frozen (#4649). */
+  organizes?: boolean;
   acceptsDiscover?: boolean;
   prepareCheckTask(
     access: AgentAccess,
@@ -180,12 +182,13 @@ export function createConversationLease(
     deps.resultBound(pairingId),
     deps.partBound(pairingId),
     leaseTools,
-    deps.conversationFiles
-      ? {
-          conversationFiles: true,
-          ...(deps.withheldToolRefusal && { withheldToolRefusal: deps.withheldToolRefusal }),
-        }
-      : undefined,
+    {
+      ...(deps.conversationFiles && {
+        conversationFiles: true,
+        ...(deps.withheldToolRefusal && { withheldToolRefusal: deps.withheldToolRefusal }),
+      }),
+      ...(deps.organizes === false && { organizes: false }),
+    },
   );
   deps.grants.set(key, {
     pairingId,

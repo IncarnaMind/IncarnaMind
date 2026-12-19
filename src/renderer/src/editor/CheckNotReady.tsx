@@ -8,7 +8,7 @@ import {
   useClaudeCodeInstallAvailability,
 } from "../claudeCodeInstall";
 import { AskAgentLine } from "../components/AskAgentLine";
-import { NoteCantReadLine } from "../components/assistant/NoteCantReadLine";
+import { NoteCantReadLine } from "../components/noteAsk/NoteCantReadLine";
 import { ProblemLine } from "../components/ProblemLine";
 import {
   ReadinessExplanation,
@@ -215,6 +215,7 @@ export function AskedCheckLine({ mindId }: { mindId: string }) {
                   "settings-invalid",
                   "settings-unreadable",
                   "unreachable",
+                  "offline",
                 ].includes(asked.asked.problem?.problem ?? "")
               ? t("agents.asked.tryAgain")
               : t(background ? "agents.asked.checkAgain" : "agents.asked.again")

@@ -1,13 +1,8 @@
 import { describe, expect, test } from "vitest";
-import type { DocumentGroupAssignment, LibraryGroup, SearchScope } from "../../src/core/api";
+import type { DocumentGroupAssignment, LibraryGroup } from "../../src/core/api";
 import { keptFrom } from "../../src/renderer/src/components/documentOrFolder";
 import type { ScopeLibrary } from "../../src/renderer/src/scope";
-import {
-  documentWalls,
-  keptInsideName,
-  scopeOutsideWalls,
-  type WallLibrary,
-} from "../../src/renderer/src/walls";
+import { documentWalls, keptInsideName, type WallLibrary } from "../../src/renderer/src/walls";
 
 /**
  * A Folder that keeps its work inside it covers the Folders inside it (#246): a Document in a
@@ -39,9 +34,6 @@ const filed = (documentId: string, groupId: string): DocumentGroupAssignment => 
   documentId,
   groupId,
   source: "user",
-  status: "classified",
-  error: null,
-  model: null,
 });
 const library = {
   groups,
@@ -55,11 +47,6 @@ const scopeLibrary: ScopeLibrary = {
   assignments: [filed("lease", "sub"), filed("notice", "other")],
   documentWalls: library.documentWalls,
 };
-const scope = (folderIds: string[], documentIds: string[] = []): SearchScope => ({
-  folderIds,
-  tagIds: [],
-  documentIds,
-});
 
 describe("a wall around Folders inside a Folder", () => {
   test("a Document in a sub-Folder is behind the wall, and a Note in the sub-Folder is inside it", () => {
@@ -67,13 +54,6 @@ describe("a wall around Folders inside a Folder", () => {
     expect(keptInsideName(library, "lease", "other")).toBe("Client A");
     expect(keptInsideName(library, "lease", "wall")).toBeNull();
     expect(keptInsideName(library, "lease", "sub")).toBeNull();
-  });
-
-  test("a scope outside the wall leaves out a sub-Folder of it, and a scope inside keeps its own", () => {
-    expect(scopeOutsideWalls(library, scope(["sub"], ["lease"]), null)).toEqual(scope([], []));
-    expect(scopeOutsideWalls(library, scope(["sub"], ["lease"]), "sub")).toEqual(
-      scope(["sub"], ["lease"]),
-    );
   });
 
   test("the @ picker says a sub-Folder of a wall is kept inside it", () => {

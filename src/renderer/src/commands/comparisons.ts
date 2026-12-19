@@ -47,7 +47,6 @@ import { comparisonRowCount, comparisonRowHere } from "../editor/comparisonRowCo
 import { shownDocumentIds } from "../editor/comparisonRowCounts";
 import { exportComparison, exportComparisonCsv } from "../exports";
 import { currentMindIdOf } from "../layoutSlice";
-import { ownAiOnlyNow } from "../ownAiPanel";
 import { useAppStore } from "../store";
 import { noteHandle } from "./handles";
 import type { Command, CommandContext } from "./registry";
@@ -221,21 +220,6 @@ const moveEnabled = (direction: -1 | 1) => (ctx: CommandContext) => {
 };
 
 export const comparisonCommands: readonly Command[] = [
-  {
-    // Compare Documents (#98): the sheet at the foot of the Mind in front, or of a new Mind. Only
-    // a model in IncarnaMind fills it, and none is set up here (#3767).
-    id: "comparison.start",
-    label: "command.compareDocuments",
-    keywords: ["command.compareDocuments.keywords"],
-    group: "main",
-    when: () => !ownAiOnlyNow(),
-    // Opening the sheet changes nothing; the table it makes is a change to accept.
-    reversible: true,
-    run: () => {
-      const mindId = currentMindIdOf(useAppStore.getState().layout);
-      return startCompareDocuments(mindId, cursorBlockIn(mindId));
-    },
-  },
   {
     id: "comparison.exportExcel",
     label: "export.excel.command",

@@ -49,8 +49,6 @@ import { messages as mindStyleMessages } from "./mindStyle";
 import { messages as noteAskMessages } from "./noteAsk";
 import { messages as olderKeyMessages } from "./olderKey";
 import { messages as openAtLoginMessages } from "./openAtLogin";
-import { messages as organizeMessages } from "./organize";
-import { messages as organizeReviewMessages } from "./organizeReview";
 import { messages as pasteMessages } from "./paste";
 import { messages as pathMessages } from "./path";
 import { messages as pdfMessages } from "./pdf";
@@ -71,7 +69,6 @@ import { messages as sourcesMessages } from "./sources";
 import { messages as startupMessages } from "./startup";
 import { messages as systemMessages } from "./system";
 import { messages as tagMessages } from "./tag";
-import { messages as taggingMessages } from "./tagging";
 import { messages as taskMessages } from "./task";
 import { messages as transcriptMessages } from "./transcript";
 import { messages as transcriptionMessages } from "./transcription";
@@ -131,8 +128,6 @@ export const messages = {
   ...noteAskMessages,
   ...olderKeyMessages,
   ...openAtLoginMessages,
-  ...organizeMessages,
-  ...organizeReviewMessages,
   ...pasteMessages,
   ...pathMessages,
   ...pdfMessages,
@@ -153,7 +148,6 @@ export const messages = {
   ...startupMessages,
   ...systemMessages,
   ...tagMessages,
-  ...taggingMessages,
   ...taskMessages,
   ...transcriptMessages,
   ...transcriptionMessages,

@@ -86,11 +86,7 @@ export const messages = {
   "providers.local.runningAway": "{provider} answers at {address}.",
   "providers.ollama.checkAgain": "Check again",
 
-  "providers.ollama.checking": "Looking for Ollama on this computer…",
-  "providers.ollama.detected": "Ollama is running. Questions and Documents stay on this computer.",
   "providers.ollama.get": "Get Ollama",
-  "providers.ollama.noAnswer": "Ollama didn’t answer · Check again",
-  "providers.ollama.notDetected": "Install and start Ollama from ollama.com to run models here.",
   "providers.ollama.pulling": "Downloading {model} (3.3 GB)… This can take a while.",
   "providers.ollama.use": "Use local models ({model}, 3.3 GB)",
   "providers.readiness.api-key-unreadable":
@@ -120,8 +116,6 @@ export const messages = {
     "each sentence you check, with its paragraph, the lines of the note above it that say what it is about (the headings it is under and its section so far, up to about 2,000 characters, never text you excluded) and its figures, and for a figure an Answer worked out, how it was worked out: its label, formula and inputs with their quotes and Document names (for a workbook’s figure, the cells and formulas it was worked out through), or an Analysis’s label and unit, the columns and rows it read and the heading above it; the passages it’s checked against with their Document names, pages or locations and which of a workbook’s rows hold values its formulas worked out; for a figure a check you start works out again over a sheet or a CSV file, the capped report of the code that worked it out (the file’s name and size, the figures and table rows it gave, what it printed, its warnings and errors); for a sentence about your Library itself, which a check you start, or the one on what the assistant writes, counts on this computer from IncarnaMind’s own lists, only the numbers its code gives, never the lists; every sentence of a note or file you check whole, to find its claims; the claims of a document you verify, once more with their numbers and pages, to write what it concludes; the heading above a sentence the assistant wrote; and after a new version of a Document, the cited sentences of the notes in its Folder, without how their figures were worked out",
   "providers.sends.edits":
     "the text you ask the assistant to change, the paragraphs it is in and, when the change rewrites or removes cited text, that Citation’s quote",
-  "providers.sends.onRequest":
-    "Tagging and organizing your Documents send each Document’s name, kind and page count, the start of its text and its slide titles or sheet names, with your Folders’ names and descriptions, the kinds of Document, your own Tags’ names and descriptions and your interface language, only when you turn them on or ask for them. Page images of scans go only if you allow them in Settings → Privacy.",
   "providers.sends.suggestions":
     "the paragraph you pause on and up to 8 matching passages, each with its Document name and location, for writing suggestions",
   "providers.sendsLine":

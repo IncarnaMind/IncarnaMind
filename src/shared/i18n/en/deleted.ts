@@ -27,9 +27,8 @@ export const messages = {
   "deleted.lost.canvas.one": "“{name}” and all its versions are gone.",
   "deleted.lost.conversation": "The messages in {count} conversations are gone.",
   "deleted.lost.conversation.one": "The messages in “{name}” are gone.",
-  "deleted.lost.document":
-    "IncarnaMind forgets the text it read from {count} Documents and their Tags.",
-  "deleted.lost.document.one": "IncarnaMind forgets the text it read from “{name}” and its Tags.",
+  "deleted.lost.document": "IncarnaMind forgets the text it read from {count} Documents.",
+  "deleted.lost.document.one": "IncarnaMind forgets the text it read from “{name}”.",
   "deleted.lost.folder": "{count} Folders are gone. Their Documents and notes stay, in no Folder.",
   "deleted.lost.folder.one": "“{name}” is gone. Its Documents and notes stay, in no Folder.",
   "deleted.lost.meeting": "Their meetings’ recordings and Transcripts are deleted too.",
@@ -38,8 +37,6 @@ export const messages = {
   "deleted.lost.mind.one": "Your text in “{name}” is gone.",
   "deleted.lost.recording": "Their meetings’ recordings are deleted too.",
   "deleted.lost.recording.one": "Its recording is deleted too.",
-  "deleted.lost.tag": "{count} Tags and where they were used are gone.",
-  "deleted.lost.tag.one": "The Tag “{name}” and where it was used are gone.",
   "deleted.lost.transcript": "Their meetings’ Transcripts are deleted too.",
   "deleted.lost.transcript.one": "Its Transcript is deleted too.",
   "deleted.more": "More for {name}",
@@ -52,5 +49,4 @@ export const messages = {
   "deleted.wasIn.chats": "Chats",
   "deleted.wasIn.library": "Library",
   "deleted.wasIn.none": "Not in a Folder",
-  "deleted.wasIn.tags": "Tags",
 } as const satisfies Record<string, string>;

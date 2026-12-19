@@ -50,7 +50,6 @@ describe("Many Documents renamed in one session", () => {
       tag.id,
     );
     expect(tagged.every((each) => each.tags.some((on) => on.tagId === tag.id))).toBe(true);
-    await core.setTaggingWithAi(null, false);
     core.close();
   });
 

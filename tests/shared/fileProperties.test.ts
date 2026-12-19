@@ -3,13 +3,7 @@ import type { FileProperties } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import { formatBytes } from "../../src/shared/bytes";
 import { formatDate } from "../../src/shared/dates";
-import {
-  fileDate,
-  fileDates,
-  onThisClock,
-  propertyRow,
-  shownFileDate,
-} from "../../src/shared/fileProperties";
+import { fileDate, fileDates, propertyRow, shownFileDate } from "../../src/shared/fileProperties";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 
 const t = (language: Language) => (key: MessageKey, params?: MessageParams) =>
@@ -115,7 +109,6 @@ test.each([
     value: "2026-11-02T23:30:00Z",
     en: "3 Nov 2026",
     zh: "2026年11月3日",
-    clock: "3 Nov 2026 07:30",
   },
   {
     zone: "Asia/Shanghai",
@@ -123,7 +116,6 @@ test.each([
     value: "2026-11-02T15:00:00Z",
     en: "2 Nov 2026",
     zh: "2026年11月2日",
-    clock: "2 Nov 2026 23:00",
   },
   {
     zone: "America/New_York",
@@ -131,7 +123,6 @@ test.each([
     value: "2026-11-03T11:00:00Z",
     en: "3 Nov 2026",
     zh: "2026年11月3日",
-    clock: "3 Nov 2026 06:00",
   },
   {
     zone: "America/New_York",
@@ -139,11 +130,10 @@ test.each([
     value: "2026-11-03T01:00:00Z",
     en: "2 Nov 2026",
     zh: "2026年11月2日",
-    clock: "2 Nov 2026 20:00",
   },
 ])(
   "a UTC date saved $saved in $zone is the day this computer's clock gives",
-  ({ zone, value, en, zh, clock }) => {
+  ({ zone, value, en, zh }) => {
     const here = { timeZone: zone };
     const modified = { kind: "properties", property: "modified", value } as const;
     expect(fileDate(value, "en", here)).toBe(en);
@@ -154,7 +144,6 @@ test.each([
     expect(propertyRow(modified, "Lease", t("zh-CN"), "zh-CN", here)).toBe(
       `“Lease”的文件属性：修改时间 ${zh}（文件本身的日期）`,
     );
-    expect(onThisClock(value, here)).toBe(clock);
   },
 );
 
@@ -162,9 +151,6 @@ test("a date written with another offset, or with no time, is the day it names, 
   const shanghai = { timeZone: "Asia/Shanghai" };
   expect(fileDate("2026-11-02T23:30:00-08:00", "en", shanghai)).toBe("2 Nov 2026");
   expect(fileDate("2026-11-02", "en", shanghai)).toBe("2 Nov 2026");
-  expect(onThisClock("2026-11-02T23:30:00-08:00", shanghai)).toBeNull();
-  expect(onThisClock("2026-11-02", shanghai)).toBeNull();
-  expect(onThisClock("2026-11-02T23:30:00+00:00", shanghai)).toBe("3 Nov 2026 07:30");
 });
 
 test("a size reads in decimal units, and in the binary ones Windows shows", () => {

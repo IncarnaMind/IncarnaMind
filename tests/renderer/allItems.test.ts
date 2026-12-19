@@ -337,7 +337,6 @@ describe("All's filters and sort", () => {
     filter: "all",
     folderIds: new Set(),
     kinds: new Set(),
-    tagIds: new Set(),
     search: "",
   };
 
@@ -586,7 +585,6 @@ describe("an item's Check state from core.checkStates (#4169, #4170)", () => {
       filter: "all",
       folderIds: new Set([NO_FOLDER_FILTER]),
       kinds: new Set(),
-      tagIds: new Set(),
       search: "",
     });
     expect(onlyLoose.map((each) => each.name).sort()).toEqual(["Loose", "Loose note"]);
@@ -595,7 +593,6 @@ describe("an item's Check state from core.checkStates (#4169, #4170)", () => {
       filter: "all",
       folderIds: new Set([NO_FOLDER_FILTER, "sub"]),
       kinds: new Set(),
-      tagIds: new Set(),
       search: "",
     });
     expect(looseOrSub.map((each) => each.name).sort()).toEqual(["Filed", "Loose", "Loose note"]);

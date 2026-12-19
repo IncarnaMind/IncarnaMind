@@ -42,7 +42,12 @@ import {
   createSharedCheckFeedback,
   startOwnCheckFeedback,
 } from "./ownCheckFeedback";
-import { checkCameBack, PROBLEM_OF, resolveOwnCheckOutcome } from "./ownCheckProblems";
+import {
+  checkCameBack,
+  lostConnection,
+  PROBLEM_OF,
+  resolveOwnCheckOutcome,
+} from "./ownCheckProblems";
 import {
   type CheckAttempt,
   type CheckTarget,
@@ -580,6 +585,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
           sharedStillHeld,
           judgedAll: judgedAll(),
           failed,
+          offline: failed !== null && lostConnection(failed, options.runner),
           anyRefused,
           refusedProblem,
           unkept,

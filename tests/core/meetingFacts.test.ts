@@ -184,7 +184,6 @@ async function capture(
     model,
     engine: { lines: [words.purpose, words.decision, words.first, words.second] },
   });
-  await core.saveLibrarySettings({ ...(await core.getLibrary()).settings, automatic: false });
   await core.updateSettings({ user: { language } });
   await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
   const meeting = await core.createMeeting();

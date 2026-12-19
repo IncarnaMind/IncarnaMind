@@ -92,7 +92,6 @@ test("a second saved provider has its own page: it tests, its models go in and o
     await expect(quick).toHaveValue("");
     await expect(quick.locator("option:checked")).toHaveText("Follows Answers · first-model");
     await expect(settings.getByTestId("model-default-row-transcription")).toBeVisible();
-    await expect(settings.getByTestId("model-default-row-sorting")).toBeVisible();
     await screenshot(window, "models-1100-en");
 
     // A second provider saved through the bridge (#3767) is a row of its own, and the default

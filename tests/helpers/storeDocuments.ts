@@ -22,8 +22,6 @@ export const documentOf = (id: string, over: Partial<Document> = {}): Document =
   convertedFrom: null,
   folderId: null,
   tags: [],
-  tagging: "off",
-  taggingError: null,
   creationDate: null,
   modifiedAt: null,
   fileCreatedAt: null,

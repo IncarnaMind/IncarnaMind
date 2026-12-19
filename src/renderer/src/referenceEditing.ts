@@ -12,13 +12,7 @@ import type {
 } from "../../core/api";
 import type { Language } from "../../core/language";
 import { type MessageKey, translate } from "../../shared/i18n";
-import {
-  formatNames,
-  missingDetails,
-  normalizeDoi,
-  parseIssued,
-  parseTypedNames,
-} from "../../shared/references";
+import { formatNames, normalizeDoi, parseIssued, parseTypedNames } from "../../shared/references";
 
 /** A field's label, which for some fields depends on the record's type: a journal's "Journal". */
 export function fieldLabel(language: Language, field: ReferenceField, type: ReferenceType): string {
@@ -89,20 +83,6 @@ export function readTyped(field: Exclude<ReferenceField, "type">, text: string):
     return doi ? { ok: true, value: doi } : { ok: false, problem: "reference.doi.invalid" };
   }
   return { ok: true, value: typed };
-}
-
-/** The fields a record still needs before it can be cited, as one list in words: "title and date". */
-export function missingList(
-  language: Language,
-  record: Pick<ReferenceRecord, "fields">,
-): string | null {
-  const missing = missingDetails(record);
-  if (missing.length === 0) return null;
-  const labels = missing.map((field) => {
-    const label = fieldLabel(language, field, record.fields.type);
-    return language === "en" ? label.toLocaleLowerCase() : label;
-  });
-  return new Intl.ListFormat(language, { type: "conjunction" }).format(labels);
 }
 
 /** Where a field's value came from, in words, for its tooltip. */

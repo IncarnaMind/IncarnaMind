@@ -6,8 +6,7 @@ import { type AppState, allExamples, isOwnDocument, useAppStore } from "./store"
  * own yet, the sidebar's status line, the Library row, the Documents section and the example's
  * count stay quiet; its Check button shows from the start (#3794). It ends with the User's first ask of any AI, the built-in
  * assistant's or their own, and while a file of their own is there (taken back with Undo, the
- * shell is quiet again); a Mind deleted on its own can't leave it quiet. The assistant comes on by
- * its own trigger (`useQuietAssistant`).
+ * shell is quiet again); a Mind deleted on its own can't leave it quiet.
  */
 export const firstOpenNow = (
   state: Pick<AppState, "examples" | "otherExamples" | "settings" | "documents">,

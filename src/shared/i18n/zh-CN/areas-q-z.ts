@@ -15,7 +15,6 @@ import { messages as scopeMessages } from "./scope";
 import { messages as scriptsMessages } from "./scripts";
 import { messages as searchMessages } from "./search";
 import { messages as selectionMessages } from "./selection";
-import { messages as selfCheckMessages } from "./selfCheck";
 import { messages as settingsMessages } from "./settings";
 import { messages as setupMessages } from "./setup";
 import { messages as setupPageMessages } from "./setupPage";
@@ -26,7 +25,6 @@ import { messages as signInRouteMessages } from "./signInRoute";
 import { messages as signOffMessages } from "./signOff";
 import { messages as skillsMessages } from "./skills";
 import { messages as skippedMessages } from "./skipped";
-import { messages as sortMessages } from "./sort";
 import { messages as sourcesMessages } from "./sources";
 import { messages as startGuideMessages } from "./startGuide";
 import { messages as statusMessages } from "./status";
@@ -35,7 +33,6 @@ import { messages as suggestionMessages } from "./suggestion";
 import { messages as suggestionsMessages } from "./suggestions";
 import { messages as tabsMessages } from "./tabs";
 import { messages as tagMessages } from "./tag";
-import { messages as taggingMessages } from "./tagging";
 import { messages as tagsMessages } from "./tags";
 import { messages as taskMessages } from "./task";
 import { messages as tasksMessages } from "./tasks";
@@ -79,7 +76,6 @@ export const messages = {
   ...scriptsMessages,
   ...searchMessages,
   ...selectionMessages,
-  ...selfCheckMessages,
   ...settingsMessages,
   ...setupMessages,
   ...setupPageMessages,
@@ -90,7 +86,6 @@ export const messages = {
   ...signOffMessages,
   ...skillsMessages,
   ...skippedMessages,
-  ...sortMessages,
   ...sourcesMessages,
   ...startGuideMessages,
   ...statusMessages,
@@ -99,7 +94,6 @@ export const messages = {
   ...suggestionsMessages,
   ...tabsMessages,
   ...tagMessages,
-  ...taggingMessages,
   ...tagsMessages,
   ...taskMessages,
   ...tasksMessages,
