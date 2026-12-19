@@ -76,12 +76,15 @@ import {
 import { createFolderAccess } from "./folderAccess";
 import {
   closeInSize,
+  emptyRequest,
   FORGET_FILE_IDENTITY,
   fileMetadataChanged,
+  fileTimeMoved,
   IDENTITY_COLUMNS,
   identityValues,
   isRacilyClean,
   isRecoveredFromFailure,
+  type PassRequest,
   PLACE_COLUMNS,
   type Place,
   placeDiffers,
@@ -156,8 +159,8 @@ export interface LibraryHooks {
    * A job still queued, waiting its turn in the scan lane or under way keeps its place.
    */
   stillQueued(documentId: string, contentHash?: string): void;
-  /** Push a Document's current state. */
-  announce(documentId: string): void;
+  /** Push a Document's current state; `unchanged` when what it says is as it was. */
+  announce(documentId: string, unchanged?: boolean): void;
   /** A new Document was stored and announced; its processing isn't queued yet. */
   added(documentId: string): void;
   /**
@@ -211,18 +214,6 @@ export interface LibraryOptions {
    */
   readsTimedByWriter(path: string): boolean;
 }
-
-/** What one pass looks at. */
-interface PassRequest {
-  /** Every Linked folder, whole, and every single file. */
-  all: boolean;
-  /** These Linked folders, whole. */
-  folders: Set<string>;
-  /** These paths, and everything below them. */
-  paths: Set<string>;
-}
-
-const emptyRequest = (): PassRequest => ({ all: false, folders: new Set(), paths: new Set() });
 
 /** A file found on disk, with the Linked folder it is in. */
 interface Found extends FoundFile {
@@ -693,11 +684,10 @@ export function createLibrary(options: LibraryOptions) {
         [row.id],
       );
     }
-    // Only what the UI shows is announced: a modified time alone isn't. (A new
-    // version is announced as it is queued.)
-    if (placeChanged || recovered || current.file_status !== "available") {
-      changes.announced.add(row.id);
-    }
+    // A new version is announced as it is queued; a modified time that moved alone, as it was.
+    const shown = placeChanged || recovered || current.file_status !== "available";
+    if (shown) changes.announced.add(row.id);
+    else if (!newVersion && fileTimeMoved(current, file)) hooks.announce(row.id, true);
     if (placeChanged) noteMoved(row, place, changes);
     // A new version is processed; its text replaces the old one's in search once indexed.
     if (newVersion) hooks.process(row.id, true, hashed.contentHash);
