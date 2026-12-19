@@ -3,7 +3,7 @@ export const messages = {
   "agents.customAcp.change": "Change command",
   "agents.customAcp.checking": "Checking…",
   "agents.customAcp.commandLabel": "Command that starts it in ACP mode",
-  "agents.customAcp.detail": "Use any command-line AI that speaks ACP.",
+  "agents.customAcp.detail": "Enter the command that starts your AI.",
   "agents.customAcp.placeholder": "mytool acp",
   "agents.customAcp.problem.empty": "Enter the command to start the program.",
   "agents.customAcp.problem.failed": "Couldn’t start this program to check it.",
