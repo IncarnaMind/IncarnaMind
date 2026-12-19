@@ -188,6 +188,7 @@ const {
   }>;
 } = await import(cardFollowUpRowPath);
 
+const { setHomeAskScope, useHomeView } = await import("../../src/renderer/src/home");
 const homeAskPath = "../../src/renderer/src/components/home/HomeAsk.tsx";
 const { HomeAsk }: { HomeAsk: ComponentType<{ starting: boolean; empty: boolean }> } = await import(
   homeAskPath
@@ -244,7 +245,7 @@ function setLanguage(lang: "en" | "zh-CN") {
 }
 
 async function mount(element: ReturnType<typeof createElement>) {
-  const container = page.createElement("div", {});
+  const container: HTMLDivElement = page.createElement("div", {});
   page.body.appendChild(container);
   const root = createRoot(container);
   await act(async () => {
@@ -287,6 +288,7 @@ function ipcWrap(error: InvalidInputError): Error {
 }
 
 beforeEach(async () => {
+  useHomeView.setState(useHomeView.getInitialState());
   bridge.asked = [];
   bridge.createdMinds = 0;
   bridge.askInNote.mockReset().mockImplementation(async (input: NoteRequestInput) => {
@@ -468,6 +470,76 @@ describe("Typed limit of 20,000 sends whole; 20,001 warns inline and keeps the t
       expect(onSend).toHaveBeenCalledTimes(1);
     } finally {
       await mounted.unmount();
+    }
+  });
+
+  test("Home waits for a deleted selection without creating a Note or asking for more access", async () => {
+    setHomeAskScope({ documentIds: ["removed"], folderIds: [], tagIds: [] });
+    const mounted = await mount(createElement(HomeAsk, { starting: false, empty: false }));
+    try {
+      const input = mounted.container.querySelector('[data-testid="home-ask-input"]');
+      if (!input) throw new Error("Missing Home input");
+      await act(async () => setControlValue(input, "Check the ferry times"));
+      await act(async () => pressEnter(input));
+      expect(bridge.createMind).not.toHaveBeenCalled();
+      expect(bridge.askInNote).not.toHaveBeenCalled();
+      const restricted = { ...claude, folderIds: ["harbour"] };
+      bridge.listAgentsToAsk.mockResolvedValue([restricted]);
+      bridge.listNoteAgents.mockResolvedValue([restricted]);
+      await act(async () => preloadAgentsToAsk(null));
+      expect(mounted.container.querySelector('[data-testid="home-ask-input"]')).toBeNull();
+      expect(mounted.container.querySelector('[data-testid="home-ask-settings"]')).toBeNull();
+      expect(mounted.container.textContent).toContain(tEn("scope.chip.restore"));
+      bridge.listAgentsToAsk.mockResolvedValue([claude]);
+      bridge.listNoteAgents.mockResolvedValue([claude]);
+      await act(async () => preloadAgentsToAsk(null));
+      const remove = mounted.container.querySelector('[data-testid="home-ask-scope-remove"]');
+      if (!remove) throw new Error("Missing remove action");
+      await act(async () => {
+        remove.dispatchEvent(new view.Event("click", { bubbles: true }));
+      });
+      expect(mounted.container.textContent).not.toContain(tEn("scope.chip.restore"));
+      const restored = mounted.container.querySelector<HTMLTextAreaElement>(
+        '[data-testid="home-ask-input"]',
+      );
+      expect(restored?.value).toBe("Check the ferry times");
+      expect(
+        mounted.container.querySelector<HTMLButtonElement>('[data-testid="home-ask-send"]')
+          ?.disabled,
+      ).toBe(false);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  test("an earlier Home send cannot erase a newer draft when the tab reopens", async () => {
+    const pending = Promise.withResolvers<{ id: string; title: string; autoTitle: string }>();
+    bridge.createMind.mockReturnValueOnce(pending.promise);
+    const renderHome = () => mount(createElement(HomeAsk, { starting: false, empty: false }));
+    const first = await renderHome();
+    const field = '[data-testid="home-ask-input"]';
+    try {
+      const input = first.container.querySelector(field);
+      if (!input) throw new Error("Missing Home input");
+      await act(async () => setControlValue(input, "Check the timetable"));
+      await act(async () => pressEnter(input));
+    } finally {
+      await first.unmount();
+    }
+    const second = await renderHome();
+    try {
+      const input = second.container.querySelector<HTMLTextAreaElement>(field);
+      if (!input) throw new Error("Missing Home input");
+      expect(input.value).toBe("Check the timetable");
+      await act(async () => pressEnter(input));
+      expect(bridge.createMind).toHaveBeenCalledTimes(1);
+      await act(async () => setControlValue(input, "Check the price"));
+      await act(async () => pending.resolve({ id: "new-mind", title: "", autoTitle: "" }));
+      expect(input.value).toBe("Check the price");
+      expect(bridge.askInNote).toHaveBeenCalledTimes(1);
+      expect(bridge.asked[0]?.words).toBe("Check the timetable");
+    } finally {
+      await second.unmount();
     }
   });
 

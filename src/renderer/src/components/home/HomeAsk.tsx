@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { MAX_NOTE_ASK_CHARS } from "../../../../shared/noteAsk";
-import { hasSearchScope } from "../../../../shared/searchScope";
+import { hasSearchScope, NO_SCOPE } from "../../../../shared/searchScope";
 import {
   agentReachesScopeForNote,
   agentReachesScopeItems,
@@ -24,7 +24,7 @@ import { useLanguage, useT } from "../../i18n";
 import { askInNote } from "../../ownAiInNote";
 import { runsInBackground } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
-import { AskScopeChips } from "../AskScopeChips";
+import { AskScopeChips, useResolvedScopeItems } from "../AskScopeChips";
 import { AskArrowIcon } from "../icons";
 import { NewMenu } from "../NewMenu";
 import { NoAiLine } from "../NoAiLine";
@@ -54,6 +54,7 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
   const t = useT();
   const language = useLanguage();
   const limitId = useId();
+  const deletedId = useId();
   useReadAgentsToAsk(null);
   const agents = useConnectedAgentsRead(null);
   const runsHere = useOwnAiRunsHere();
@@ -64,8 +65,8 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
   const askScope = useHomeView((state) => state.askScope);
   const askFocusSeq = useHomeView((state) => state.askFocusSeq);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const [words, setWords] = useState("");
-  const [sending, setSending] = useState(false);
+  const words = useHomeView((state) => state.askWords);
+  const sending = useHomeView((state) => state.askSending);
   // An ask the core found no AI to read, though one seemed to: said as when none may, the words kept.
   const [refused, setRefused] = useState(false);
   const newMind = commands.get("mind.new");
@@ -73,6 +74,8 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
   const groups = library?.groups ?? [];
   const folderByDoc = folderByDocumentMap(library?.assignments);
   const activeScope = askScope && hasSearchScope(askScope) ? askScope : null;
+  const items = useResolvedScopeItems(activeScope ?? NO_SCOPE);
+  const allDeleted = items.length > 0 && items.every((item) => item.deleted);
   const readers = agents
     ? agents.filter((each) => agentReachesScopeForNote(each, activeScope, groups, folderByDoc))
     : null;
@@ -82,6 +85,7 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
     (noteAgentsNow(null).some((each) => each.id === agent.id) || runsInBackground(agent, runsHere));
   const trimmedLength = words.trim().length;
   const tooLong = agentRunsInNote && trimmedLength > MAX_NOTE_ASK_CHARS;
+  const blocked = trimmedLength === 0 || tooLong || allDeleted || sending;
   const cantRead = agents !== null && agents.length > 0 && (refused || agent === null);
   // The one Document asked about is the AI's to read; a new note in no Folder isn't (#4292).
   const readsDocument =
@@ -99,13 +103,13 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
   }, [askFocusSeq, agent]);
 
   const send = async () => {
+    if (blocked || !agent) return;
     const typed = words.trim();
-    if (typed === "" || sending || !agent) return;
     const runsInNote =
       noteAgentsNow(null).some((each) => each.id === agent.id) ||
       runsInBackground(agent, ownAiRunsHereNow());
     if (runsInNote && typed.length > MAX_NOTE_ASK_CHARS) return;
-    setSending(true);
+    useHomeView.setState({ askSending: true });
     const store = useAppStore.getState();
     let mindId: string | null = null;
     try {
@@ -141,13 +145,16 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
         return;
       }
       store.openMind(mindId);
-      setWords("");
-      if (activeScope) setHomeAskScope(null);
+      useHomeView.setState((state) =>
+        state.askWords === words && state.askScope === askScope
+          ? { askWords: "", askScope: null }
+          : state,
+      );
     } catch (error) {
       if (mindId) await discardNote(mindId).catch(store.reportError);
       store.reportError(error);
     } finally {
-      setSending(false);
+      useHomeView.setState({ askSending: false });
     }
   };
 
@@ -157,6 +164,30 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
     void send();
   };
 
+  const selection = activeScope && (
+    <div data-testid="home-ask-scope" className={agent ? "px-3.5 pt-0.5 pb-2.5" : "px-1"}>
+      {allDeleted && (
+        <p
+          id={deletedId}
+          role="alert"
+          data-testid="home-ask-deleted"
+          className="mb-2 text-small text-ink-secondary"
+        >
+          <ProblemMark />
+          {t("scope.chip.restore")}
+        </p>
+      )}
+      <AskScopeChips
+        items={items}
+        scope={activeScope}
+        onChange={(next) => {
+          setHomeAskScope(next);
+          setRefused(false);
+        }}
+        testIdPrefix="home-ask-scope"
+      />
+    </div>
+  );
   return (
     <section data-testid="home-ask" className="mb-8 flex flex-col gap-3">
       {agent && (
@@ -170,12 +201,14 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
               data-testid="home-ask-input"
               aria-label={placeholder}
               aria-invalid={tooLong || undefined}
-              aria-describedby={tooLong ? limitId : undefined}
+              aria-describedby={
+                [tooLong && limitId, allDeleted && deletedId].filter(Boolean).join(" ") || undefined
+              }
               placeholder={placeholder}
               rows={1}
               value={words}
               onChange={(event) => {
-                setWords(event.target.value);
+                useHomeView.setState({ askWords: event.target.value });
                 setRefused(false);
               }}
               onKeyDown={onKeyDown}
@@ -186,7 +219,7 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
               data-testid="home-ask-send"
               aria-label={t("noteAsk.send")}
               title={t("noteAsk.send")}
-              disabled={trimmedLength === 0 || tooLong || sending}
+              disabled={blocked}
               onClick={() => void send()}
               className="note-ask-round mb-0 size-8"
             >
@@ -207,33 +240,11 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
               })}
             </p>
           )}
-          {activeScope && (
-            <div data-testid="home-ask-scope" className="px-3.5 pt-0.5 pb-2.5">
-              <AskScopeChips
-                scope={activeScope}
-                onChange={(next) => {
-                  setHomeAskScope(next);
-                  setRefused(false);
-                }}
-                testIdPrefix="home-ask-scope"
-              />
-            </div>
-          )}
+          {selection}
         </div>
       )}
-      {!agent && activeScope && (
-        <div data-testid="home-ask-scope" className="px-1">
-          <AskScopeChips
-            scope={activeScope}
-            onChange={(next) => {
-              setHomeAskScope(next);
-              setRefused(false);
-            }}
-            testIdPrefix="home-ask-scope"
-          />
-        </div>
-      )}
-      {cantRead && agents && (
+      {!agent && selection}
+      {cantRead && agents && !allDeleted && (
         <ProblemLine
           role="status"
           testId="home-ask-cant-read"

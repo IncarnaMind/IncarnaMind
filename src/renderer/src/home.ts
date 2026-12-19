@@ -12,16 +12,19 @@ import { type AppState, exampleMindIds, useAppStore } from "./store";
 
 const NO_MINDS: readonly Mind[] = [];
 
-// Home's tab unmounts while another is shown: what the User unfolded, where they scrolled, and any
-// pending Search scope from "Ask about" wait here for when they come back.
+// Switching tabs unmounts Home. Its draft and selection stay in this window until sent.
 export const useHomeView = create<{
   all: boolean;
   scrollTop: number;
+  askWords: string;
+  askSending: boolean;
   askScope: SearchScope | null;
   askFocusSeq: number;
 }>()(() => ({
   all: false,
   scrollTop: 0,
+  askWords: "",
+  askSending: false,
   askScope: null,
   askFocusSeq: 0,
 }));

@@ -22,6 +22,7 @@ export const messages = {
   "scope.chip.more": "还有 {count} 个",
   "scope.chip.moreLabel": "显示搜索范围中的另外 {count} 个文档",
   "scope.chip.remove": "从搜索范围中移除 {name}",
+  "scope.chip.restore": "恢复已删除的内容，或从问题中移除。",
   "scope.chip.tag": "带有标签“{name}”的文档",
   "scope.chip.wall": "“{name}”只在本文件夹内工作",
   "scope.openNote": "在其中新建笔记",
