@@ -1,6 +1,5 @@
 export const messages = {
   "answer.add": "Add to note",
-  "answer.addTo": "Add to another note or a new note",
   "answer.addTo.atCursor": "“{mind}” · at the cursor",
   "answer.addTo.atEnd": "“{mind}” · at the end",
   "answer.addTo.enter": "Enter",

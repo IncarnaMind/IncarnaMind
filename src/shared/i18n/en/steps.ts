@@ -45,7 +45,6 @@ export const messages = {
   "steps.readNoneMatched": "Read {passages} · no sentence matched them",
   "steps.scope.all": "All Documents",
   "steps.scope.more": "{scope} +{count}",
-  "steps.search": "Searched {scope} for “{query}”",
   "steps.search.found": "{found} passages found, {used} used",
   // An Answer's steps (#391): the folded line, the live step and the timeline.
   "steps.searched": "Searched {scope} · {sources}",

@@ -1197,13 +1197,6 @@ export interface ComparisonTableAttributes {
   instruction: string | null;
 }
 
-/** Attributes of a comparison table's row. */
-export interface ComparisonRowAttributes {
-  documentId: string;
-  /** The Document's name when the table was made: shown once the Document is deleted. */
-  documentName: string;
-}
-
 /**
  * Where a cell is: waiting for its turn, being written, written (its content
  * is its Answer), or without an Answer (`problem` says why). A cell left

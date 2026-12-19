@@ -46,7 +46,6 @@ export const messages = {
   "steps.readNoneMatched": "读取了 {passages} · 没有句子与之对应",
   "steps.scope.all": "全部文档",
   "steps.scope.more": "{scope}等 {total} 项",
-  "steps.search": "在{scope}中搜索“{query}”",
   "steps.search.found": "找到 {found} 段，用了 {used} 段",
   "steps.searched": "已搜索{scope} · {sources}",
   "steps.searchedWeb": "已联网搜索 · {sources}",

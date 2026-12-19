@@ -5,7 +5,6 @@ export const messages = {
   "health.keptCharts": "{count} charts kept as your view",
   "health.keptCharts.one": "1 chart kept as your view",
   "health.label": "Checks",
-  "health.look": "{count} sentences need a look: {reasons}",
   "health.next": "{part}: go to the next",
   "health.state.canBeCited": "{count} can be cited",
   "health.state.canBeCited.one": "1 can be cited",

@@ -2,7 +2,6 @@ import type { messages as english } from "../en/answer";
 
 export const messages = {
   "answer.add": "添加到笔记",
-  "answer.addTo": "添加到其他笔记或新建笔记",
   "answer.addTo.atCursor": "“{mind}” · 光标处",
   "answer.addTo.atEnd": "“{mind}” · 末尾",
   "answer.addTo.enter": "Enter",
