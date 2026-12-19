@@ -18,7 +18,6 @@ import { useAppStore } from "../../store";
 import { undoBandFor, useUndoPillBands } from "../../undoPill";
 import { useGroupsMerged } from "../../useWindowWidth";
 import { useWordImport } from "../../wordImport";
-import { ExampleLine } from "../ExampleLine";
 import { ExportResultLine } from "../ExportResultLine";
 import { useIsExample } from "../GettingStarted";
 import { MoveDownIcon, PlusLineIcon } from "../icons";
@@ -53,6 +52,7 @@ export function MindTab({ mindId }: { mindId: string }) {
   const [top, setTop] = useState<HTMLElement | null>(null);
   const [count, setCount] = useState<HTMLElement | null>(null);
   const [badge, setBadge] = useState<HTMLElement | null>(null);
+  const [example, setExample] = useState<HTMLElement | null>(null);
   const [ask, setAsk] = useState<HTMLElement | null>(null);
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const [foot, setFoot] = useState<HTMLDivElement | null>(null);
@@ -195,6 +195,7 @@ export function MindTab({ mindId }: { mindId: string }) {
                       reviewShown,
                       outlineButton,
                       outline,
+                      example,
                       ask,
                       suspended: viewingThis,
                       front: read,
@@ -239,7 +240,9 @@ export function MindTab({ mindId }: { mindId: string }) {
             className={`note-ask-foot ${meetingFoot ? "note-ask-foot--meeting" : ""}`}
             style={{ paddingRight: scrollbar }}
           >
-            {isExample && <ExampleLine mindId={mind.id} />}
+            {isExample && (
+              <div ref={setExample} data-mind-id={mind.id} className="mind-measure example-line" />
+            )}
             {meetingFoot ? (
               <div className="mind-measure meeting-foot-row">
                 <MeetingFoot mindId={mind.id} />

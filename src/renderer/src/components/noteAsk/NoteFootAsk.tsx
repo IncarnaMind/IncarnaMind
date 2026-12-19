@@ -10,8 +10,7 @@ import { useConnectedAgentsRead, useReadAgentsToAsk } from "../../askYourAi";
 import { useT } from "../../i18n";
 import { useNoAiForNote, useOwnAiPillAt } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
-import { noAiFor } from "../ExampleLine";
-import { NoAiLine } from "../NoAiLine";
+import { NoAiLine, noAiFor } from "../NoAiLine";
 import { NoteCantReadLine } from "./NoteCantReadLine";
 import { OwnAiPill } from "./OwnAiPill";
 

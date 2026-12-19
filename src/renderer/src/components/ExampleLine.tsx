@@ -1,9 +1,14 @@
+import type { Editor } from "@tiptap/core";
+import { useEditorState } from "@tiptap/react";
 import { useEffect } from "react";
 import { useConnectedAgentsRead, useReadAgentsToAsk } from "../askYourAi";
+import { shownClaims } from "../editor/claimChecks";
+import { scrollMindTo } from "../editor/reviewPick";
+import { showClaimCard } from "../editor/showClaimCard";
 import { useGap, useT } from "../i18n";
-import { allExamples, useAppStore } from "../store";
+import { useAppStore } from "../store";
 import { useAddYourDocuments } from "./AddYourDocuments";
-import { useNoAiDecision } from "./NoAiLine";
+import { noAiFor, useNoAiDecision } from "./NoAiLine";
 import { ProblemLine } from "./ProblemLine";
 
 /**
@@ -12,14 +17,22 @@ import { ProblemLine } from "./ProblemLine";
  * connected and no model set up, the input can't show, and the same block says to connect one, or
  * why the one connected is paused (#4292), on the same edge, line under line.
  */
-export function ExampleLine({ mindId }: { mindId: string }) {
+export function ExampleLine({ place, editor }: { place: string; editor: Editor }) {
   const t = useT();
   const gap = useGap();
   const addMenu = useAddYourDocuments("example-add");
-  const hasCheck = useAppStore((state) => {
-    const group = allExamples(state).find((each) => each.mindId === mindId)?.group;
-    return group !== undefined && group !== "tea";
+  const mismatch = (current: Editor) =>
+    shownClaims(current.state).find((claim) => claim.shown.state === "contradicted");
+  const hasCheck = useEditorState({
+    editor,
+    selector: ({ editor: current }) => Boolean(mismatch(current)),
   });
+  const reveal = () => {
+    const claim = mismatch(editor);
+    if (!claim) return;
+    scrollMindTo(editor, claim.sentence.from, claim.sentence.to);
+    showClaimCard({ editor, place, claim });
+  };
   const unseen = useAppStore((state) => state.settings?.device.gettingStarted.seen === false);
   const updateGettingStarted = useAppStore((state) => state.updateGettingStarted);
   const openSettings = useAppStore((state) => state.openSettings);
@@ -31,17 +44,29 @@ export function ExampleLine({ mindId }: { mindId: string }) {
   useEffect(() => {
     if (unseen) updateGettingStarted({ seen: true });
   }, [unseen, updateGettingStarted]);
-  const said = t(hasCheck ? "examples.line.credit" : "examples.line");
+  const said = t("examples.line");
+  const link =
+    "rounded-sm text-accent-strong underline-offset-2 hover:underline focus-visible:outline-offset-0";
   return (
-    <div data-mind-id={mindId} className="mind-measure example-line">
+    <>
       <p data-testid="example-line">
         {said}
-        {gap(said, t("examples.line.add"))}
+        {gap(said, t(hasCheck ? "examples.line.credit" : "examples.line.add"))}
+        {hasCheck && (
+          <button
+            type="button"
+            data-testid="example-show-mismatch"
+            className={`${link} me-3`}
+            onClick={reveal}
+          >
+            {t("examples.line.credit")}
+          </button>
+        )}
         <button
           {...addMenu.buttonProps}
           type="button"
           data-testid="example-add-own"
-          className="rounded-sm text-accent-strong underline-offset-2 hover:underline focus-visible:outline-offset-0"
+          className={link}
         >
           {t("examples.line.add")}
         </button>
@@ -73,10 +98,6 @@ export function ExampleLine({ mindId }: { mindId: string }) {
         </ProblemLine>
       )}
       {addMenu.menu}
-    </div>
+    </>
   );
 }
-
-/** No way to ask in the example: no AI app connected (once that is read). */
-export const noAiFor = (connected: readonly unknown[] | null): boolean =>
-  connected !== null && connected.length === 0;
