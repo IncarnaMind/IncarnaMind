@@ -1,9 +1,9 @@
 /**
- * Asking during a call (#144), through the core's public interface as the
- * assistant asks: a Question from the meeting's Mind while it records goes with
- * the live transcript, indexed up to that moment, which the Answer cites by
- * time without searching; the Mind's note is untouched; a Question from
- * another Mind, or after Stop, goes without it.
+ * Asking during a call (#144), through the core's public interface: a question
+ * typed in the call's panel while it records goes with the live transcript,
+ * indexed up to that moment, which the Answer cites by time without searching;
+ * the Note is untouched. A Question from a Note's conversation, from another
+ * Note or after Stop, goes without it.
  */
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test, vi } from "vitest";
@@ -204,8 +204,8 @@ describe("Asking during a call", { timeout: 60_000 }, () => {
       .findLast((text) => text.includes("And what did I write in my note?"));
     if (sent === undefined) throw new Error("The follow-up Question wasn't sent.");
     const count = (part: string) => sent.split(part).length - 1;
-    // The block's own tag, the call note's words and the typed question's rule name it; the speech and
-    // the Note may add none, nor a block of the app's own such as <help>.
+    // <live-transcript>: the block's own tag, the call note's words and the typed question's rule.
+    // <help> is the typed question's own block. The speech and the Note add none of them.
     expect(count("<live-transcript>")).toBe(3);
     expect(count("</live-transcript>")).toBe(1);
     expect(count("<call>")).toBe(1);
