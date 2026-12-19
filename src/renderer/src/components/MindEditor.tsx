@@ -1346,7 +1346,7 @@ function MindEditorView({
           !(firstOpen && isExample) &&
           createPortal(<WordCount editor={editor} doc={doc} />, slots.count)}
         {slots.example &&
-          createPortal(<ExampleLine mindId={mindId} editor={editor} />, slots.example)}
+          createPortal(<ExampleLine place={place} editor={editor} />, slots.example)}
         {!readOnly &&
           slots.ask &&
           createPortal(<NoteAsk mindId={mindId} editor={editor} doc={doc} />, slots.ask)}

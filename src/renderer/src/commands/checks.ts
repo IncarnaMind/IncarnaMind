@@ -12,10 +12,10 @@ import {
 } from "../checks";
 import { chooseCitationIn, requestCitationPicker } from "../citationPick";
 import { applyCorrection, correctionAt } from "../correctionFixes";
-import { showClaimCard } from "../editor/checkPlace";
 import { type ShownClaim, shownClaims } from "../editor/claimChecks";
 import { selectionForEdit } from "../editor/editSelection";
 import { checkOpinion, opinionAt } from "../editor/opinionChecks";
+import { showClaimCard } from "../editor/showClaimCard";
 import { useFindSources } from "../findSources";
 import { fixableAt, fixSentence } from "../fixSentence";
 import { startMindCheck } from "../mindCheck";

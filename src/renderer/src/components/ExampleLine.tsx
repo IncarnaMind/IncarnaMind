@@ -2,13 +2,13 @@ import type { Editor } from "@tiptap/core";
 import { useEditorState } from "@tiptap/react";
 import { useEffect } from "react";
 import { useConnectedAgentsRead, useReadAgentsToAsk } from "../askYourAi";
-import { showClaimCard, useCardPlace } from "../editor/checkPlace";
 import { shownClaims } from "../editor/claimChecks";
 import { scrollMindTo } from "../editor/reviewPick";
+import { showClaimCard } from "../editor/showClaimCard";
 import { useGap, useT } from "../i18n";
 import { useAppStore } from "../store";
 import { useAddYourDocuments } from "./AddYourDocuments";
-import { useNoAiDecision } from "./NoAiLine";
+import { noAiFor, useNoAiDecision } from "./NoAiLine";
 import { ProblemLine } from "./ProblemLine";
 
 /**
@@ -17,11 +17,10 @@ import { ProblemLine } from "./ProblemLine";
  * connected and no model set up, the input can't show, and the same block says to connect one, or
  * why the one connected is paused (#4292), on the same edge, line under line.
  */
-export function ExampleLine({ mindId, editor }: { mindId: string; editor: Editor }) {
+export function ExampleLine({ place, editor }: { place: string; editor: Editor }) {
   const t = useT();
   const gap = useGap();
   const addMenu = useAddYourDocuments("example-add");
-  const place = useCardPlace(mindId);
   const mismatch = (current: Editor) =>
     shownClaims(current.state).find((claim) => claim.shown.state === "contradicted");
   const hasCheck = useEditorState({
@@ -102,7 +101,3 @@ export function ExampleLine({ mindId, editor }: { mindId: string; editor: Editor
     </>
   );
 }
-
-/** No way to ask in the example: no AI app connected (once that is read). */
-export const noAiFor = (connected: readonly unknown[] | null): boolean =>
-  connected !== null && connected.length === 0;
