@@ -37,7 +37,6 @@ export const messages = {
   "mindChanges.left": "· {count} changes waiting",
   "mindChanges.left.none": "· none waiting",
   "mindChanges.left.one": "· 1 change waiting",
-  "mindChanges.minds": "{count} notes changed",
   "mindChanges.missingNumberRefused":
     "· {count} changes weren’t made: they left out [number missing] without calculating the figure",
   "mindChanges.missingNumberRefused.one":
@@ -57,7 +56,6 @@ export const messages = {
   "mindChanges.tables": "Added {tables} to “{mind}”",
   "mindChanges.unlinked": "· {count} sources shown as text, not linked",
   "mindChanges.unlinked.one": "· 1 source shown as text, not linked",
-  "mindChanges.waiting": "{count} changes are waiting in “{mind}”. Accept or reject them first?",
   "mindChanges.wrote": "Wrote {count} paragraphs in “{mind}”",
   "mindChanges.wrote.one": "Wrote 1 paragraph in “{mind}”",
   "mindChanges.wrote.tables": "Wrote {paragraphs} and {tables} in “{mind}”",

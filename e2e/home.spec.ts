@@ -112,7 +112,6 @@ for (const [language, width] of [
       await expect(sidebar.getByTestId("sidebar-home")).toHaveText(t("home.title"));
       await expect(sidebar.getByTestId("sidebar-search")).toContainText(t("sidebar.search"));
       await expect(sidebar.getByTestId("sidebar-all")).toBeVisible();
-      await expect(sidebar.getByRole("button", { name: t("assistant.newChat") })).toHaveCount(0);
       const settings = sidebar
         .getByTestId("sidebar-footer")
         .getByRole("button", { name: t("sidebar.settings") });

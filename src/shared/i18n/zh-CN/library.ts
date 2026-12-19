@@ -57,7 +57,6 @@ export const messages = {
   "library.format.xlsx": "Excel",
   "library.groups": "文件夹",
   "library.name": "文件夹名称",
-  "library.none": "还没有文档",
   "library.open": "打开资料库",
   "library.preset.contracts": "合同与协议",
   "library.preset.contracts.description": "合同、协议和法律条款。",

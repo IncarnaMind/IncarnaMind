@@ -324,10 +324,9 @@ for (const [language, width] of [
     await expect(card.getByTestId("claim-parts-folded")).toHaveText(
       `${t("claim.parts.folded.one")} · ${t("opinions.show")}`,
     );
-    // No status line: how it was checked is under ⋯, and "Already cited" is a number.
+    // No status line: how it was checked is under ⋯.
     for (const line of ["claim-checked-in", "claim-checked-by", "claim-limit"])
       await expect(card.getByTestId(line)).toHaveCount(0);
-    await expect(card.getByText(t("claim.alreadyCited"), { exact: true })).toHaveCount(0);
     await nothingClipped(window, card);
     await screenshot(window, `simpler-two-parts-${language}-${width}`);
 

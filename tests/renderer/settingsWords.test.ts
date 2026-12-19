@@ -114,7 +114,6 @@ const CONSENT_FACTS = [
   "connectors.import.sends",
   "connectors.import.placeholder",
   "embeddingProviders.confirm.cloud",
-  "embeddingProviders.settings.sendsTo",
   "privacy.flows.intro",
   // What a Meeting's summary and transcriber send (ADR-0022).
   "meetings.summary.disclosure",

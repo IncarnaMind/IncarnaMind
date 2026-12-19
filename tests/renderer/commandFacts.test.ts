@@ -396,8 +396,6 @@ describe("What the assistant's commands did, in words (#1421)", () => {
       "Deleting for good is yours to do, not mine. It’s in Recently deleted.",
     );
     expect(yoursWordsOf("permanent").opens).toBe("recentlyDeleted");
-    expect(en("commands.yours.openDeleted")).toBe("Open Recently deleted");
-    expect(zh("commands.yours.openDeleted")).toBe("打开回收站");
   });
 
   // protects=a setting changed names the setting and its value as Settings shows them; fails_when=it shows the raw names; no_claim=every setting.

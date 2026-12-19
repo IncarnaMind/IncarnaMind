@@ -6,7 +6,6 @@ export const messages = {
   "command.annotations.highlight": "高亮所选文字",
   "command.annotations.highlightArea": "高亮一块区域…",
   "command.annotations.list": "显示这个文档的高亮和批注",
-  "command.answer.addToNote": "将回答添加到笔记",
   "command.appearance.dark": "切换到深色",
   "command.appearance.keywords":
     "waiguan zhuti shense qianse 外观 主题 深色模式 深色 浅色 夜间 模式 theme dark light",
@@ -14,7 +13,6 @@ export const messages = {
   "command.citation.nextQuote": "此引用的下一处引文",
   "command.citation.open": "打开引用页面",
   "command.citation.previousQuote": "此引用的上一处引文",
-  "command.compareDocuments": "对比文档…",
   "command.composer.focus": "提问",
   "command.edit.removeKept": "删除这次修改漏掉的内容",
   "command.edit.undoApplied": "撤销 AI 编辑",

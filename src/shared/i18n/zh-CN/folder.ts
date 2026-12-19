@@ -34,7 +34,6 @@ export const messages = {
   "folder.refuse.inside": "文件夹不能放进它自己或其子文件夹中",
   "folder.rename": "重命名",
   "folder.renameLabel": "“{name}”的新名称",
-  "folder.tagWithAi": "用 AI 打标签",
   "folder.topLevel": "顶层",
   "folder.untitled": "未命名文件夹",
   "folder.untitled.numbered": "未命名文件夹 {number}",

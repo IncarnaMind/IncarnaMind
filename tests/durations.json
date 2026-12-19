@@ -1283,7 +1283,6 @@
   "tests/shared/claimParts.test.ts": 0.1,
   "tests/shared/closeTitles.test.ts": 0,
   "tests/shared/courtDecisionStrings.test.ts": 0,
-  "tests/shared/coverageStrings.test.ts": 0,
   "tests/shared/dates.test.ts": 0.1,
   "tests/shared/deepgram.test.ts": 0,
   "tests/shared/docsPages.test.ts": 0,

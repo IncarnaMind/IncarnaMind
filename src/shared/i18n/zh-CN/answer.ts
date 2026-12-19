@@ -1,7 +1,6 @@
 import type { messages as english } from "../en/answer";
 
 export const messages = {
-  "answer.add": "添加到笔记",
   "answer.addTo.atCursor": "“{mind}” · 光标处",
   "answer.addTo.atEnd": "“{mind}” · 末尾",
   "answer.addTo.enter": "Enter",
@@ -125,8 +124,6 @@ export const messages = {
   "answer.stop": "停止",
   "answer.table.label": "表格",
   "answer.table.open": "以表格打开",
-  "answer.uncitedReply": "这条回答没有引用，未与文档核对",
-  "answer.uncitedWrite": "“{mind}”中写入的内容没有引用，未核对",
   "answer.undoKept": "保留了 {count} 个你编辑过的块",
   "answer.undoKept.one": "保留了 1 个你编辑过的块",
 } satisfies Record<keyof typeof english, string>;

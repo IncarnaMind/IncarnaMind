@@ -4,7 +4,6 @@ export const messages = {
   "assistant.fold": "Fold the assistant",
   "assistant.log": "Conversation “{title}”",
   "assistant.narrow": "Narrow window: the assistant moved to the bottom.",
-  "assistant.newChat": "New chat",
   "assistant.place.number": "number {n}",
   "assistant.place.under": "under “{heading}”",
   "assistant.question.quote": "About:",
