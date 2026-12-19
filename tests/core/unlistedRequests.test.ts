@@ -7,9 +7,7 @@
  * change meant for every model, a prompt's or a Tool description's, records them again in the
  * same pull request: `npx vitest run tests/core/unlistedRequests.test.ts -u`.
  */
-import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test, vi } from "vitest";
-import type { Core } from "../../src/core";
 import { EDIT_INSTRUCTIONS, EDIT_INSTRUCTIONS_NAMED } from "../../src/core/edits/prompt";
 import { DRAFT_INSTRUCTIONS } from "../../src/core/skills/draft";
 import { askAssistant } from "../helpers/assistant";
@@ -29,6 +27,7 @@ import {
   type ScriptedReply,
   scriptedModel,
 } from "../helpers/models";
+import { normalised, requestsSent, withHaiku } from "../helpers/sentRequests";
 import { transcribingCore } from "../helpers/transcription";
 
 const SPRING = "Spring tides happen just after a new moon or a full moon.";
@@ -83,17 +82,6 @@ const fixingModel = (first: string, then: string) =>
     { judgesItsAnswers: true },
   );
 
-/** Claude Haiku 5.5, saved as the User saves it, its service allowed. */
-async function withHaiku(core: Core) {
-  core.on("consent.requested", (asked) => void core.respondToConsent(asked.requestId, true));
-  const saved = await core.saveChatProvider({
-    kind: "anthropic",
-    apiKey: "sk-test",
-    modelId: "claude-haiku-5-5",
-  });
-  if (saved.service) await core.allowDataFlow("chat", saved.service.id);
-}
-
 const PRICE = "We agreed the enterprise price is 45 dollars a seat";
 
 /** A Meeting's notes, one line under one heading, filled in by Claude Haiku 5.5 after Stop: every request it made. */
@@ -147,22 +135,8 @@ async function notesFilled() {
     timeout: 20_000,
   });
   core.close();
-  return requests(model);
+  return requestsSent(model);
 }
-
-const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
-
-/** The requests from the `from`th on, without what changes from run to run: ids, hashes and file dates. */
-const requests = (model: MockLanguageModelV4, from = 0) =>
-  model.doStreamCalls
-    .slice(from)
-    .map(({ prompt, tools, toolChoice, temperature, providerOptions }) => ({
-      prompt,
-      tools,
-      toolChoice,
-      temperature,
-      providerOptions,
-    }));
 
 /**
  * What the interface calls a Note was once a Mind in what the model reads (#2312); the Chinese
@@ -232,12 +206,6 @@ const ASKED = {
   },
 } as const;
 
-const normalised = (value: unknown) =>
-  `${JSON.stringify(value, null, 1)
-    .replace(UUID, "<id>")
-    .replace(/("promptCacheKey": )"[0-9a-f]+"/g, '$1"<hash>"')
-    .replace(/(file-(?:created|modified)=\\")\d{4}-\d{2}-\d{2}/g, "$1<date>")}\n`;
-
 describe("A model no list names, or one in a flow no list admits it to", {
   timeout: 60_000,
 }, () => {
@@ -290,12 +258,12 @@ describe("A model no list names, or one in a flow no list admits it to", {
 
     await expect(
       normalised({
-        question: requests(asked),
-        followUp: requests(followed, before),
-        assistant: requests(inAssistant).slice(0, turn),
-        assistantFollowUp: requests(inAssistant, turn),
-        fixedThenWritten: requests(fixed),
-        checkFixedThenVerdict: requests(checked),
+        question: requestsSent(asked),
+        followUp: requestsSent(followed, before),
+        assistant: requestsSent(inAssistant).slice(0, turn),
+        assistantFollowUp: requestsSent(inAssistant, turn),
+        fixedThenWritten: requestsSent(fixed),
+        checkFixedThenVerdict: requestsSent(checked),
         haikuMeetingNotes: await notesFilled(),
       }),
     ).toMatchFileSnapshot("../fixtures/answers/unlisted-requests.json.snap");
@@ -408,7 +376,7 @@ describe("A model no list names, or one in a flow no list admits it to", {
       );
       expect(checked.some(({ place }) => place.includes(" › responseFormat › "))).toBe(true);
       // The request that asks again must carry every phrase, so a judge that names nothing can't pass.
-      const again = requests(reasked).find((request) =>
+      const again = requestsSent(reasked).find((request) =>
         JSON.stringify(request).includes("but no Tool did that"),
       );
       expect(again).toBeDefined();
