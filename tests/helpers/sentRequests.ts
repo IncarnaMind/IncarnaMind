@@ -26,10 +26,14 @@ export const requestsSent = (model: MockLanguageModelV4, from = 0) =>
       providerOptions,
     }));
 
-/** A recording as its snapshot file holds it, without what changes from run to run: ids, hashes and file dates. */
+/**
+ * A recording as its snapshot file holds it, without what changes from run to run or with the
+ * computer's time zone: ids, hashes, file dates and the hour a call began.
+ */
 export const normalised = (value: unknown) =>
   `${JSON.stringify(value, null, 1)
     .replace(UUID, "<id>")
     .replace(/("promptCacheKey": )"[0-9a-f]+"/g, '$1"<hash>"')
     .replace(/(file-(?:created|modified)=\\")\d{4}-\d{2}-\d{2}/g, "$1<date>")
-    .replace(/(file (?:created|modified) )\d{4}-\d{2}-\d{2}/g, "$1<date>")}\n`;
+    .replace(/(file (?:created|modified) )\d{4}-\d{2}-\d{2}/g, "$1<date>")
+    .replace(/(started=\\"\d+ \w+ \d{4}, )\d{1,2}:\d{2} [ap]m/g, "$1<time>")}\n`;
