@@ -43,6 +43,8 @@ export const messages = {
   "all.sort.changed": "Changed",
   "all.sort.name": "Name",
   "all.sort.opened": "Last opened",
+  "all.added": "Just added",
+  "all.showAll": "Show all",
   "all.title": "All",
   "all.view.grid": "Show as grid",
   "all.view.list": "Show as list",

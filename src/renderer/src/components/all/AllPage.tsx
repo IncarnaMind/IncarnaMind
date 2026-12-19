@@ -17,7 +17,7 @@ import {
 } from "../../allItems";
 import { useUnboundLinked } from "../../allLinked";
 import { withSubfolders } from "../../allPlaces";
-import { useAllView } from "../../allView";
+import { showAllOf, useAllView } from "../../allView";
 import { useFindSources } from "../../findSources";
 import { useMindSnippets } from "../../home";
 import { useLanguage, useT } from "../../i18n";
@@ -145,6 +145,7 @@ export function AllPage() {
       sortedItems(
         shownItems(items, {
           filter: view.filter,
+          batchIds: view.batchIds,
           folderIds: within,
           kinds: view.kinds,
           search: view.search,
@@ -153,7 +154,17 @@ export function AllPage() {
         opened,
         language,
       ),
-    [items, view.filter, within, view.kinds, view.search, view.sort, opened, language],
+    [
+      items,
+      view.filter,
+      view.batchIds,
+      within,
+      view.kinds,
+      view.search,
+      view.sort,
+      opened,
+      language,
+    ],
   );
   const hasUnfiled = useMemo(() => items.some(isUnfiled), [items]);
   const [onlyFolder] = view.folderIds.size === 1 ? view.folderIds : [];
@@ -180,7 +191,10 @@ export function AllPage() {
   useForgetGoneFolders(folders);
   useFocusKept(shown, scroller);
   const narrowed =
-    view.filter !== "all" || view.search !== "" || view.folderIds.size + view.kinds.size > 0;
+    view.batchIds !== null ||
+    view.filter !== "all" ||
+    view.search !== "" ||
+    view.folderIds.size + view.kinds.size > 0;
 
   return (
     <main
@@ -191,6 +205,19 @@ export function AllPage() {
       className="@container/all flex min-h-0 min-w-0 flex-1 flex-col bg-sheet"
     >
       <AllHeader folders={folders} hasUnfiled={hasUnfiled} kinds={kinds} />
+      {view.batchIds && (
+        <div className="flex items-center gap-2 px-8 pt-2 text-ui text-ink-secondary @max-[640px]/all:px-4">
+          {t("all.added")}
+          <button
+            type="button"
+            data-testid="all-show-all"
+            className={buttonStyle("ghost", "sm")}
+            onClick={() => showAllOf(null)}
+          >
+            {t("all.showAll")}
+          </button>
+        </div>
+      )}
       <div
         ref={setScroller}
         data-testid="all-scroller"

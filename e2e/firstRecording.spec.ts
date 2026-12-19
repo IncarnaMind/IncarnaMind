@@ -19,6 +19,7 @@ import {
   setWindowSize,
   stopMeeting,
 } from "./app";
+import { skipFirstRunSetup } from "./firstRunSetup";
 
 /*
  * The first Record on a device (#1252): one sheet says to tell everyone, that the Meeting is
@@ -90,14 +91,16 @@ async function modelServer(mode: "failing" | "holding" | "serving") {
   };
 }
 
-const launch = async (dataDir: string, url: string, language: Language) => {
+const launch = async (dataDir: string, url: string, language: Language, firstRunSetup = false) => {
   const { app, window } = await launchApp(dataDir, {
+    firstRunSetup,
     modelDownloads: {
       source: { baseUrl: "http://127.0.0.1:9/", files: [] },
       copies: {},
       speech: { model: { baseUrl: url, files: [FILE] }, vad: { baseUrl: url, files: [] } },
     },
   });
+  if (firstRunSetup) await skipFirstRunSetup(window);
   await dismissChatSetup(window);
   await setLanguage(window, language);
   await setWindowSize(app, window, 1100, 760);
@@ -161,8 +164,10 @@ test.afterEach(async () => {
 for (const language of ["en", "zh-CN"] as const) {
   test(`the first Record's sheet starts the speech model's download; Esc makes no Meeting and the download goes on in Settings and the next Record; Start records at once, and once the model is here the bar says what it captures (${language})`, async () => {
     const server = await modelServer("holding");
-    const { app, window } = await launch(dataDir, server.url, language);
+    const { app, window } = await launch(dataDir, server.url, language, true);
     try {
+      const before = await minds(window);
+      expect(server.requests()).toBe(0);
       await pressRecord(window);
       await expect(sheet(window)).toContainText(say(language, "meetings.first.title"));
       await expect(sheet(window)).toContainText(say(language, "meetings.foot.tell"));
@@ -176,7 +181,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await window.keyboard.press("Escape");
       await expect(sheet(window)).toBeHidden();
       expect(await meetings(window)).toEqual([]);
-      expect(await minds(window)).toEqual([]);
+      expect((await minds(window)).map((mind) => mind.id)).toEqual(before.map((mind) => mind.id));
 
       await runCommandNamed(window, "settings.speechModel", "meetings.model.label");
       const settings = window.getByTestId("settings");

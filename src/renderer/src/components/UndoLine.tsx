@@ -1,5 +1,7 @@
 import { type ReactNode, type RefObject, useContext, useEffect, useRef } from "react";
+import { useAllView } from "../allView";
 import { shortcutLabel } from "../commands/keymap";
+import { commands } from "../commands/registry";
 import { registerDismissable, useDismissOnEscape } from "../escapeDismiss";
 import { useT } from "../i18n";
 import { type Said, saidInLine } from "../lineNames";
@@ -162,7 +164,7 @@ export function UndoLineBody({
 
   const said = saidInLine(t, line.change.said);
   const { message, fullMessage } = said;
-  const { also } = line.change;
+  const { also, addedDocuments } = line.change;
   const undo = (
     <button
       type="button"
@@ -175,22 +177,24 @@ export function UndoLineBody({
       {t("move.undo")}
     </button>
   );
-  if (also) {
-    // A longer line, said for the User rather than by them: all of it, its actions under it.
+  if (also || addedDocuments) {
     return (
       <div ref={shown} className={`${lineClass(inPill)} flex-col`}>
         <span data-testid="undo-message" className="min-w-0 break-words text-balance">
           {message}
         </span>
         <span className="-ml-1 flex items-center gap-1">
-          <button
-            type="button"
-            data-testid={also.testId}
-            onClick={() => also.run()}
-            className={actionClass}
-          >
-            {also.label(t)}
-          </button>
+          {addedDocuments && <AddedFileActions ids={addedDocuments} />}
+          {also && (
+            <button
+              type="button"
+              data-testid={also.testId}
+              onClick={() => also.run()}
+              className={actionClass}
+            >
+              {also.label(t)}
+            </button>
+          )}
           <span aria-hidden="true">·</span>
           {undo}
         </span>
@@ -231,6 +235,52 @@ function ChangeLine({
         <span className="-my-1 inline-block align-baseline">{undo}</span>
       </span>
     </div>
+  );
+}
+
+function AddedFileActions({ ids }: { ids: ReadonlySet<string> }) {
+  const t = useT();
+  const file = useAppStore((state) =>
+    ids.size === 1 ? state.documents.find((doc) => ids.has(doc.id)) : undefined,
+  );
+  const label = file ? t("undo.openAdded", { name: file.name }) : t("undo.showAdded");
+  const open = () => {
+    const store = useAppStore.getState();
+    if (file) {
+      void store.openDocument({ documentId: file.id }, { as: "list", focus: true });
+    } else {
+      store.openLibrary("all");
+      useAllView.setState({ batchIds: ids });
+    }
+  };
+  const ask = () => {
+    const selection = Array.from(ids, (id) => ({ kind: "document" as const, id }));
+    commands
+      .run("document.ask", { surface: "library", selection, focus: selection[0] ?? null })
+      .catch(report);
+  };
+  return (
+    <>
+      <button
+        type="button"
+        title={label}
+        data-testid="open-added-documents"
+        className={`${actionClass} min-w-0 shrink! truncate`}
+        onClick={open}
+      >
+        {label}
+      </button>
+      <span aria-hidden="true">·</span>
+      <button
+        type="button"
+        data-testid="ask-added-documents"
+        aria-label={file ? t("documents.ask") : t("library.ask.documents", { count: ids.size })}
+        className={actionClass}
+        onClick={ask}
+      >
+        {t("undo.askAdded")}
+      </button>
+    </>
   );
 }
 

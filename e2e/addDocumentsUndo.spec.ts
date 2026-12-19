@@ -1,18 +1,21 @@
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { expectDocumentCount } from "./all";
+import { allItem, allItems, expectDocumentCount } from "./all";
 import {
+  capture,
   coreOf,
   createDataFolder,
   dismissChatSetup,
   launchApp,
   leaveText,
+  newMind,
   removeDataFolder,
   setLanguage,
   setWindowSize,
   undoMenuItem,
 } from "./app";
+import { connectOwnAiStandIn, launchWithOwnAi } from "./ownAiStandIn";
 
 /*
  * Adding Documents is a step of its own on the undo stack (#1390): Undo takes out the Documents
@@ -237,6 +240,76 @@ test("Undo leaves a Document a Linked folder has taken over since: it is no long
 });
 
 for (const language of ["en", "zh-CN"] as const) {
+  test(`open one added file or show just the new batch and keep Undo (${language})`, async () => {
+    const { app, window } = await launchApp(dataDir);
+    try {
+      await setWindowSize(app, window, 900, 560);
+      await dismissChatSetup(window);
+      await setLanguage(window, language);
+      await newMind(window);
+      const single = await textFiles("Harbour");
+      await pick(window, single);
+      const action = window.getByTestId("open-added-documents");
+      await expect(action).toContainText(language === "en" ? "Open Harbour" : "打开「Harbour");
+      await expect(window.getByTestId("mind-editor")).toBeVisible();
+      await capture(window, `added-single-${language}`);
+      await action.click();
+      await expect(window.getByTestId("viewer")).toContainText("Harbour notes.");
+      await capture(window, `added-open-${language}`);
+      await pick(window, [...single, ...(await textFiles("Tides", "Moons"))]);
+      await expect(action).toHaveText(language === "en" ? "Show added files" : "查看刚添加的文件");
+      await action.click();
+      await expect(allItems(window)).toHaveCount(2);
+      await expect(allItem(window, /Tides/)).toBeVisible();
+      await expect(allItem(window, /Moons/)).toBeVisible();
+      await capture(window, `added-batch-${language}`);
+      await window.getByTestId("all-show-all").click();
+      await expect(allItem(window, /Harbour/)).toBeVisible();
+      await action.click();
+      await window.getByTestId("undo-action").click();
+      await expect(window.getByTestId("all-show-all")).toHaveCount(0);
+      await expect(allItem(window, /Harbour/)).toBeVisible();
+      await expect.poll(async () => (await library(window)).length).toBe(1);
+    } finally {
+      await app.close();
+    }
+  });
+
+  test(`Ask uses the added file, then just the new batch (${language})`, async () => {
+    const { app, window } = await launchWithOwnAi(dataDir, { home: sources });
+    try {
+      await setWindowSize(app, window, 900, 560);
+      await dismissChatSetup(window);
+      await connectOwnAiStandIn(window);
+      await setLanguage(window, language);
+      const single = await textFiles("Harbour times and ferry fares for the summer season");
+      await pick(window, single);
+      const ask = window.getByTestId("ask-added-documents");
+      const undo = window.getByTestId("undo-action");
+      await expect(undo).toBeInViewport({ ratio: 1 });
+      await expect(ask).toBeInViewport({ ratio: 1 });
+      await capture(window, `added-long-${language}`);
+      await window.getByTestId("open-added-documents").click();
+      await expect(window.getByTestId("viewer")).toContainText("Harbour times");
+      await ask.click();
+      const chips = window.getByTestId("home-ask-scope-chip");
+      await expect(chips).toHaveCount(1);
+      await expect(chips).toContainText("Harbour");
+      await expect(window.getByTestId("home-ask-input")).toBeFocused();
+      await capture(window, `added-ask-${language}`);
+      await pick(window, [...single, ...(await textFiles("Tides", "Moons"))]);
+      await expect(window.getByTestId("open-added-documents")).toHaveText(
+        language === "en" ? "Show added files" : "查看刚添加的文件",
+      );
+      await ask.click();
+      await expect(chips).toHaveCount(2);
+      await expect(chips.filter({ hasText: "Harbour" })).toHaveCount(0);
+      await expect(window.getByTestId("home-ask-input")).toBeFocused();
+    } finally {
+      await app.close();
+    }
+  });
+
   test(`the line is at most two lines at the narrowest window (${language})`, async () => {
     const { app, window } = await launchApp(dataDir);
     try {

@@ -5,6 +5,7 @@
  * line, and what it was, for the Edit menu.
  */
 import type { ExpiredAudio, RestoreRef, RestoreResult } from "../../core/api";
+import { useAllView } from "./allView";
 import { core } from "./core";
 import { languageNow } from "./i18n";
 import type { Words } from "./lineNames";
@@ -104,15 +105,21 @@ export function deleted(
  * Documents added: undone by moving to Recently deleted those of the ones this add brought in that
  * are still its own, done again by bringing back exactly those. `take` says which it took.
  */
-export function documentsAdded(count: number, take: () => Promise<RestoreRef[]>): Undoable {
+export function documentsAdded(
+  ids: readonly string[],
+  take: () => Promise<RestoreRef[]>,
+): Undoable {
   let taken: RestoreRef[] = [];
-  let added = count;
+  let added = new Set(ids);
   return {
     said: (t) =>
-      t(added === 1 ? "undo.documentAdded.one" : "undo.documentsAdded", {
-        count: formatCount(added, languageNow()),
+      t(added.size === 1 ? "undo.documentAdded.one" : "undo.documentsAdded", {
+        count: formatCount(added.size, languageNow()),
       }),
     name: (t) => t("undo.name.addDocuments"),
+    get addedDocuments() {
+      return added;
+    },
     takenBack: () =>
       taken.length === 0
         ? null
@@ -122,11 +129,12 @@ export function documentsAdded(count: number, take: () => Promise<RestoreRef[]>)
             }),
     undo: async () => {
       taken = await take();
+      if (useAllView.getState().batchIds === added) useAllView.setState({ batchIds: null });
     },
     redo: async () => {
       await core.restore(taken);
       // Some may have been deleted before the Undo: it brought back only the others.
-      added = taken.length;
+      added = new Set(taken.map((ref) => ref.id));
     },
   };
 }
