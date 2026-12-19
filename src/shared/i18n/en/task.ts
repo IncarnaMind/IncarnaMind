@@ -3,7 +3,6 @@ export const messages = {
   "task.comparison.cells.other": "{count} cells",
   "task.comparison.filling": "Filling cell {current} of {total}",
   "task.comparison.starting": "Starting…",
-  "task.details.cost": "{cost} so far",
   "task.kind.comparison": "Compare Documents",
   "task.kind.other": "Task",
   "task.kind.research": "Research",

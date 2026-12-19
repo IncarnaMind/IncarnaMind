@@ -1,5 +1,4 @@
 export const messages = {
-  "answer.add": "Add to note",
   "answer.addTo.atCursor": "“{mind}” · at the cursor",
   "answer.addTo.atEnd": "“{mind}” · at the end",
   "answer.addTo.enter": "Enter",
@@ -135,9 +134,6 @@ export const messages = {
   "answer.stop": "Stop",
   "answer.table.label": "Table",
   "answer.table.open": "Open as a table",
-  "answer.uncitedReply":
-    "This reply has no Citations, so none of it was checked against your Documents",
-  "answer.uncitedWrite": "What was written in “{mind}” has no Citations, so it wasn’t checked",
   "answer.undoKept": "Kept {count} Blocks you edited",
   "answer.undoKept.one": "Kept the Block you edited",
 } as const satisfies Record<string, string>;

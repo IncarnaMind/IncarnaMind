@@ -5,7 +5,6 @@ export const messages = {
   "task.comparison.cells.other": "{count} 个单元格",
   "task.comparison.filling": "正在填写第 {current} 个单元格，共 {total} 个",
   "task.comparison.starting": "正在开始…",
-  "task.details.cost": "目前已花费{cost}",
   "task.kind.comparison": "对比文档",
   "task.kind.other": "任务",
   "task.kind.research": "研究",

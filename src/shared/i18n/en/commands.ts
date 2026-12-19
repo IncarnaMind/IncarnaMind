@@ -185,7 +185,6 @@ export const messages = {
     "Only you can mark text as yours. Select it and choose “Mark as mine”.",
   "commands.yours.keys":
     "Keys and sign-ins are yours to change, not mine. They’re in Settings › AI.",
-  "commands.yours.openDeleted": "Open Recently deleted",
   "commands.yours.permanent":
     "Deleting for good is yours to do, not mine. It’s in Recently deleted.",
   "commands.yours.privacy":

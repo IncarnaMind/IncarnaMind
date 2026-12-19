@@ -100,8 +100,7 @@ describe("Reading a comparison table", () => {
     );
   });
 
-  test("the interface says Compare Documents and comparison table, never Matrix", () => {
-    expect(en["command.compareDocuments"]).toBe("Compare Documents…");
+  test("the interface says comparison table, never Matrix", () => {
     expect(en["comparison.title"]).toBe("Comparison table");
     for (const text of [...Object.values(en), ...Object.values(zhCN)]) {
       expect(text).not.toMatch(/matrix/i);

@@ -101,7 +101,6 @@ describe("Cost in words", () => {
     expect(translate("zh-CN", "cost.provider.thisMonth", { spent: under })).toBe(
       "本月已花不到 $0.01",
     );
-    expect(translate("zh-CN", "task.details.cost", { cost: under })).toBe("目前已花费不到 $0.01");
     expect(setAsideText([{ amount: 0.004, currency: "USD" }], t("zh-CN"), "zh-CN")).toBe(
       "进行中的任务预留不到 $0.01",
     );
@@ -124,9 +123,6 @@ describe("Cost in words", () => {
   test("a line that begins with an amount under a cent begins with a capital", () => {
     const under = { amount: 0.004, currency: "USD" as const };
     expect(setAsideText([under], t("en"), "en")).toBe("Under $0.01 set aside for work in progress");
-    expect(
-      atLineStart(translate("en", "task.details.cost", { cost: formatMoney(under, "en") })),
-    ).toBe("Under $0.01 so far");
     expect(
       estimateLine(
         {

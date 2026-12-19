@@ -179,7 +179,6 @@ export const messages = {
   "commands.yours.approvals": "我不经询问能做什么，由你来改，我不能改。在“设置 › 隐私”里。",
   "commands.yours.authorship": "只有你能把文字标为你写的。选中文字后选择“标为我写的”。",
   "commands.yours.keys": "密钥和登录由你来改，我不能改。在“设置 › AI”里。",
-  "commands.yours.openDeleted": "打开回收站",
   "commands.yours.permanent": "彻底删除只能由你来做，我不能做。在“回收站”里。",
   "commands.yours.privacy":
     "哪些内容离开这台电脑，由你来改，我不能改。在“设置 › AI”和“设置 › 隐私”里。",

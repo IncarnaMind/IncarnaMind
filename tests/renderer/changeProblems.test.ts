@@ -104,10 +104,6 @@ describe("The line under a reply with no Citation though it was asked for them (
     expect(uncitedReply({ steps, citations: [citation] })).toBe(false);
     expect(uncitedReply({ steps: {}, citations: [] })).toBe(false);
     expect(uncitedReply({ steps: null, citations: [] })).toBe(false);
-    expect(en("answer.uncitedReply")).toBe(
-      "This reply has no Citations, so none of it was checked against your Documents",
-    );
-    expect(zh("answer.uncitedReply")).toBe("这条回答没有引用，未与文档核对");
   });
 });
 
@@ -186,9 +182,6 @@ describe("Why a call changed nothing, on its row", () => {
     );
     expect(problemText(zh, waiting, "Q3 review")).toBe(
       "无法修改“Q3 review”：其中有 12 处修订待确认",
-    );
-    expect(en("mindChanges.waiting", { mind: "Q3 review", count: 12 })).toBe(
-      "12 changes are waiting in “Q3 review”. Accept or reject them first?",
     );
   });
 

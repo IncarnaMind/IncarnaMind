@@ -59,7 +59,6 @@ export const messages = {
   "library.format.xlsx": "Excel",
   "library.groups": "Folders",
   "library.name": "Folder name",
-  "library.none": "No Documents yet",
   "library.open": "Open the Library",
   "library.preset.contracts": "Contracts & agreements",
   "library.preset.contracts.description": "Contracts, agreements and legal terms.",

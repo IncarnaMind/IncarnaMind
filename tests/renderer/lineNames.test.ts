@@ -73,7 +73,7 @@ describe("a name in a line", () => {
 
   test("a name made part of a bigger value goes through `cut`", () => {
     const { message, fullMessage } = saidInLine(en, (t, cut) =>
-      t("coverage.main", { documents: `“${cut(LONG)}” and “Report”` }),
+      t("meetings.words.renamed", { from: cut(LONG), to: "Report" }),
     );
     expect(message).toContain("…");
     expect(message).toContain("“Report”");

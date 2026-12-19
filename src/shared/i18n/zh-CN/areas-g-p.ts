@@ -1,6 +1,5 @@
 import { messages as gettingStartedMessages } from "./gettingStarted";
 import { messages as healthMessages } from "./health";
-import { messages as historyMessages } from "./history";
 import { messages as homeMessages } from "./home";
 import { messages as infoMessages } from "./info";
 import { messages as jevMessages } from "./jev";
@@ -52,7 +51,6 @@ import { messages as providersMessages } from "./providers";
 export const messages = {
   ...gettingStartedMessages,
   ...healthMessages,
-  ...historyMessages,
   ...homeMessages,
   ...infoMessages,
   ...jevMessages,
