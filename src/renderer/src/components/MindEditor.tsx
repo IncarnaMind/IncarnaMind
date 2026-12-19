@@ -224,6 +224,7 @@ import { resumeTabCloseFocus, takeContentFocus } from "../tabFocus";
 import { useWalls } from "../turnWall";
 import { useUndo } from "../undo";
 import { hasWallOutsideFolder, keptInsideName, type WallLibrary, wallsOf } from "../walls";
+import { ExampleLine } from "./ExampleLine";
 import { StartGuide, useIsExample } from "./GettingStarted";
 import { MeetingFillAt } from "./MeetingFillAt";
 import { MindNotice } from "./MindNotice";
@@ -1344,6 +1345,8 @@ function MindEditorView({
           countShown &&
           !(firstOpen && isExample) &&
           createPortal(<WordCount editor={editor} doc={doc} />, slots.count)}
+        {slots.example &&
+          createPortal(<ExampleLine mindId={mindId} editor={editor} />, slots.example)}
         {!readOnly &&
           slots.ask &&
           createPortal(<NoteAsk mindId={mindId} editor={editor} doc={doc} />, slots.ask)}

@@ -83,6 +83,7 @@ export const PageSlotsContext = createContext<{
   reviewShown: ReviewShown;
   outlineButton: HTMLElement | null;
   outline: HTMLElement | null;
+  example?: HTMLElement | null;
   ask: HTMLElement | null;
   /** True while the tab hides this editor behind a read-only historical version view. */
   suspended?: boolean;

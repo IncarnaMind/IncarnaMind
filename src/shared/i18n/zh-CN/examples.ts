@@ -12,5 +12,5 @@ export const messages = {
   "examples.group.reports": "报告",
   "examples.line": "这是一个示例。",
   "examples.line.add": "添加你自己的文件",
-  "examples.line.credit": "这是一个示例，其中有一个数字和来源对不上。",
+  "examples.line.credit": "查看和来源对不上的数字",
 } satisfies Record<keyof typeof english, string>;

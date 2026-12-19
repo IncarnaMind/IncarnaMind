@@ -1560,6 +1560,7 @@ test("W5a-W5b & W6a: Settings every page, persistence, copy dump, Privacy networ
       await firstRun.window.getByTestId("setup-skip").click();
     }
     await expect(panel).toHaveAttribute("data-step", "ai");
+    await expect(panel.getByTestId("setup-progress-step")).toHaveCount(2);
     const moreBtn = panel.getByTestId("setup-apps-more");
     await expect(moreBtn).toBeVisible();
     await moreBtn.click();

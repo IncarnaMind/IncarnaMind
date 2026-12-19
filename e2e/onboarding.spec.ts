@@ -122,8 +122,9 @@ test("a first run's example, opened from its row, is the credit paper with no mo
     "Draft: credit committee paper",
   );
   // One line above the foot says it is an example, with its one wrong figure (#3791).
-  await expect(window.getByTestId("example-line")).toContainText(
-    "An example with one figure that doesn’t match its source.",
+  await expect(window.getByTestId("example-line")).toContainText("An example.");
+  await expect(window.getByTestId("example-show-mismatch")).toHaveText(
+    "Show the figure that doesn’t match",
   );
   await expectReadyDocuments(window, 2);
   // No model needed: no setup over it, and no "set up a chat model" notice in it.

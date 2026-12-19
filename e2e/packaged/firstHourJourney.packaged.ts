@@ -391,8 +391,10 @@ async function runFullJourney(
     await expect(panel).toHaveAttribute("data-step", "work");
     await captureStill(app, window, runTag, "01a-setup-work", width, height, captureBothWidths);
 
-    // Choose "Reports" and continue without sending usage data when the build has PostHog configured.
+    // Choose Reports and Meetings and continue without sending usage data when the build has PostHog configured.
     await panel.locator('[data-testid="setup-work"][data-value="reports"]').click();
+    press();
+    await panel.locator('[data-testid="setup-work"][data-value="meetings"]').click();
     press();
     const dontSend = panel.getByTestId("setup-work-dont-send");
     if (await dontSend.isVisible()) {
@@ -1171,8 +1173,6 @@ for (const [language, width, height] of [
     await panel.getByTestId("setup-skip").click();
     await expect(panel).toHaveAttribute("data-step", "ai");
     await panel.getByTestId("setup-skip").click();
-    await expect(panel).toHaveAttribute("data-step", "meetings");
-    await panel.getByTestId("setup-next").click();
     await expect(panel).toHaveCount(0, { timeout: 30_000 });
     await expect(window.getByTestId("note-ask-no-ai")).toBeVisible({ timeout: 20_000 });
 
