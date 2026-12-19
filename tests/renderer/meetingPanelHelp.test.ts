@@ -119,7 +119,6 @@ vi.mock("../../src/renderer/src/store", async () => {
 vi.mock("../../src/renderer/src/conversations", async () => {
   const { create } = await import("zustand");
   return {
-    noMoveSinceAsked: () => () => true,
     openConversation: () => Promise.resolve(),
     useConversations: create(() => ({ openId: null })),
   };

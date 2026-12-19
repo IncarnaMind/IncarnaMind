@@ -156,16 +156,6 @@ export function noMoveSince(): () => boolean {
   return () => move === moves;
 }
 
-/**
- * For an ask from the assistant (a Question, help during a call): in a new chat it makes the
- * conversation the assistant shows, so it counts as a move, and a reply still on its way from
- * before doesn't take the User from it. Whether the User hasn't moved the assistant since.
- */
-export function noMoveSinceAsked(): () => boolean {
-  if (useConversations.getState().openId === null) moves += 1;
-  return noMoveSince();
-}
-
 /** Keeps the conversation the assistant shows with the window's layout, so it comes back (#258). */
 const keepShown = (conversationId: string | null) =>
   void core.changeLayout(WINDOW_ID, { type: "conversation", conversationId }).catch(report);

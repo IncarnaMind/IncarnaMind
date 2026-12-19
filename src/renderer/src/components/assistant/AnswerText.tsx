@@ -5,7 +5,6 @@ import * as Y from "yjs";
 import type { RetainedFigureAnalysis, UncitedCheck } from "../../../../core/api";
 import type { NodeJSON } from "../../../../shared/blockJson";
 import { installFigureRuns, readFigureRunClosure } from "../../../../shared/figureRuns";
-import { lendAnswerEditor } from "../../answerEditors";
 import { AnalysisTableView } from "../../editor/AnalysisTableView";
 import { AnswerTableSlots } from "../../editor/answerTables";
 import { CalculatedFigureView } from "../../editor/CalculatedFigureView";
@@ -57,13 +56,12 @@ const editorPropsFor = (label: string) => ({
 /**
  * An Answer's text in the assistant (#201): its Blocks drawn by the note's own
  * schema and node views, read only, with its Citations numbered from 1, each
- * badge holding its check in the line. Text can be selected in it, to copy or
- * add just that part (`selectedNotes`). While the Answer is written its Blocks
+ * badge holding its check in the line. Text can be selected in it, to copy.
+ * While the Answer is written its Blocks
  * are drawn again as they change, and only then. A table wider than the Answer
  * has "Open as a table" as an icon on its corner, greyed out until the Answer is written.
  */
 export function AnswerText({
-  answerId,
   blocks,
   figureRuns = [],
   label,
@@ -73,7 +71,6 @@ export function AnswerText({
   onOpenTable = null,
   uncited = NONE,
 }: {
-  answerId: string;
   blocks: readonly NodeJSON[];
   figureRuns?: readonly RetainedFigureAnalysis[];
   label: string;
@@ -141,8 +138,6 @@ export function AnswerText({
 
   const frame = useRef<HTMLDivElement>(null);
   useTableFades(frame, t("answer.table.label"));
-
-  useEffect(() => lendAnswerEditor(answerId, editor), [answerId, editor]);
 
   useEffect(() => {
     const next = JSON.stringify(blocks);

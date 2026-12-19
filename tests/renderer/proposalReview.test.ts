@@ -8,7 +8,6 @@ import { selectionForEdit } from "../../src/renderer/src/editor/editSelection";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import {
   acceptedSlice,
-  editTarget,
   ProposalReview,
   pendingAtSelection,
   pendingIn,
@@ -262,24 +261,6 @@ describe("Proposals in the editor", () => {
     ]);
     const drawn = proposalReviewKey.getState(note.state)?.decorations.find().map(classOf);
     expect(drawn).toEqual(["proposal-node proposal-node--insert proposal-theirs"]);
-  });
-
-  test("text the AI is working on stays marked as the User writes before it", () => {
-    const note = noteWith([
-      { type: "paragraph", attrs: { id: "p1" }, content: [text("Spring tides are high.")] },
-    ]);
-    note.apply((tr) =>
-      tr.setMeta(proposalReviewKey, {
-        target: { from: note.after("Spring "), to: note.after("high") },
-      }),
-    );
-    note.apply((tr) => tr.insertText("Big ", 1));
-
-    const target = editTarget(note.state);
-    expect(note.state.doc.textBetween(target?.from ?? 0, target?.to ?? 0)).toBe("tides are high");
-    const [wash] = proposalReviewKey.getState(note.state)?.decorations.find() ?? [];
-    expect(wash).toMatchObject({ from: target?.from, to: target?.to });
-    expect(classOf(wash)).toBe("proposal-target");
   });
 });
 
