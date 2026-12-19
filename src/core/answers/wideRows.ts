@@ -7,9 +7,11 @@
  * cells left out, and the repeated header goes: about what repeating it cost. The labels are
  * marks, never a quote's: a quote copied with them is found without them (`withoutCellLabels`).
  */
+import { cleanQuote } from "../../shared/quotedSpans";
 import type { UnitText } from "../../shared/units";
 import { laidOut } from "../documents/passages";
 import { withSheetRowMarks } from "./sheetRows";
+import { workedValuesIn } from "./workedCells";
 
 /** A label as a mark gives it: its brackets made round, so the mark ends where it should. */
 const asMark = (cell: string) => cell.replace(/\[/g, "(").replace(/\]/g, ")").trim();
@@ -118,15 +120,28 @@ function wideLines(units: readonly UnitText[]): Map<number, WideLine> {
 
 /** Stands in for a repeated header's line until the rows' other marks are placed, then goes. */
 const DROPPED = "\u0000";
-const PREFIX = /^(…?)((?:\[[^\]\n]*\] +)*)/;
+const PREFIX = /^(…?)((?:\[[^\]\n\t]*\] +)*)/;
 
 /**
  * `shown`, a part of a sheet's Passage `text` from `start` on as an agent reads it, with each of
  * its wide rows given out labelled; a cell the part cuts keeps its piece, "…" where it goes on, so
  * a figure cut short doesn't read as whole and a cell longer than a Passage is read in pieces.
  * Then each row the file sets aside or keeps out of view is marked (`withSheetRowMarks`).
+ * Before all that, its blank formula cells are filled (`workedValuesIn`).
  */
 export function sheetRowsGivenOut(
+  shown: string,
+  text: string,
+  units: readonly UnitText[],
+  start: number,
+  focus?: number,
+): string {
+  const worked = workedValuesIn(shown, text, units, start);
+  const given = labelledAndMarked(worked.shown, text, units, start, focus);
+  return worked.lead ? `${worked.lead}\n${given}` : given;
+}
+
+function labelledAndMarked(
   shown: string,
   text: string,
   units: readonly UnitText[],
@@ -190,12 +205,17 @@ export function sheetRowsGivenOut(
     .join("\n");
 }
 
-/** `quote` without the labels its sheet's wide rows were given out with; the quote itself when it has none. */
+/**
+ * `quote` without the labels its sheet's wide rows were given out with, cleaned as a quote without
+ * labels is (an ellipsis a label stood before is the quote's); the quote itself when it has none.
+ */
 export function withoutCellLabels(quote: string, units: readonly UnitText[]): string {
   const labels = new Set(units.flatMap((unit) => wideRowLabels(unit) ?? []));
   labels.delete("");
   if (labels.size === 0) return quote;
-  return quote
-    .replace(/\[([^[\]\n]+)\] ?/g, (mark: string, name: string) => (labels.has(name) ? "" : mark))
-    .trim();
+  return cleanQuote(
+    quote.replace(/\[([^[\]\n]+)\] ?/g, (mark: string, name: string) =>
+      labels.has(name) ? "" : mark,
+    ),
+  );
 }

@@ -1,7 +1,7 @@
 import { type AnalysisInput, noAnalysisOutput } from "../../shared/analysis";
 import { DOCUMENT_KINDS } from "../../shared/libraryFacts";
 import type { UnitText } from "../../shared/units";
-import { sheetRowsUnread } from "../../shared/unreadFiles";
+import { requiredSheetsOf, sheetRowsUnread } from "../../shared/unreadFiles";
 import type { AnalysisRuntime } from "../adapters";
 import { setAsideRowsOf } from "../answers/sheetRows";
 import type {
@@ -728,10 +728,7 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
               ];
             }
             const sheetKey = read.workbook.sheetRead ?? "";
-            const requiredSheets =
-              read.workbook.sheets.length > 0
-                ? read.workbook.sheets.filter((each) => !each.empty).map((each) => each.name)
-                : [""];
+            const requiredSheets = requiredSheetsOf(read.workbook.sheets, read.workbook.unread);
             const sheetRowsCut = read.record.cut || sheetRowsUnread(read.workbook.unread, sheetKey);
             const wholeSheet =
               usable &&

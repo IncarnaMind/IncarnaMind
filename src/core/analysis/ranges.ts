@@ -1,5 +1,7 @@
 import type { AnalysisCell } from "../../shared/analysis";
 import { cellNumber, columnName, parseCellRef, type UnitText } from "../../shared/units";
+import { isWorkbookTextFigure } from "../../shared/workbookTable";
+import { NO_SAVED_VALUE } from "../answers/workedCells";
 import { MAX_CELLS, MAX_ROWS } from "../documents/formats/grid";
 import { readNumbers } from "./columnNumbers";
 
@@ -104,6 +106,29 @@ export function shownSheetRows(
   return rows;
 }
 
+const notWorkedSets = new WeakMap<object, ReadonlySet<string>>();
+const notWorkedIn = (label: NonNullable<UnitText["label"]>): ReadonlySet<string> => {
+  let set = notWorkedSets.get(label);
+  if (!set) {
+    set = new Set(label.notWorked ?? []);
+    notWorkedSets.set(label, set);
+  }
+  return set;
+};
+
+/**
+ * What a formula the file saved no result for worked out to (#3963): its number where it is one,
+ * as a stored cell gives its own; otherwise its text, never read as a number. One that couldn't
+ * be worked out says so, so a figure over it isn't taken for one over an empty cell.
+ */
+function workedCell(label: UnitText["label"], ref: string): AnalysisCell {
+  const number = label?.workedNumbers?.[ref];
+  if (number !== undefined) return number;
+  if (label && notWorkedIn(label).has(ref)) return NO_SAVED_VALUE;
+  const text = label?.worked?.[ref];
+  return text === undefined || text === "" ? null : text;
+}
+
 /** Each row of a sheet (or of a CSV, `sheet` null) in a Document version's Units, by its number, cells from column A. */
 export function sheetRows(
   units: readonly UnitText[],
@@ -113,9 +138,26 @@ export function sheetRows(
   for (const [row, { first, shown, label }] of shownSheetRows(units, sheet)) {
     const cells: AnalysisCell[] = new Array<AnalysisCell>(first).fill(null);
     shown.forEach((text, offset) => {
-      cells.push(cellOf(text, label, `${columnName(first + offset)}${row}`));
+      const ref = `${columnName(first + offset)}${row}`;
+      cells.push(cellOf(text, label, ref) ?? workedCell(label, ref));
     });
     rows.set(row, cells);
+  }
+  // A formula with no saved result holds nothing stored, so its row or column may be in no line.
+  for (const unit of units) {
+    if (unit.kind !== "rows" || (unit.label?.sheet ?? null) !== sheet) continue;
+    for (const ref of [
+      ...Object.keys(unit.label?.worked ?? {}),
+      ...(unit.label?.notWorked ?? []),
+    ]) {
+      const at = parseCellRef(ref);
+      if (!at) continue;
+      const cells = rows.get(at.row) ?? [];
+      if ((cells[at.column] ?? null) !== null) continue;
+      while (cells.length < at.column) cells.push(null);
+      cells[at.column] = workedCell(unit.label, ref);
+      rows.set(at.row, cells);
+    }
   }
   return rows;
 }
@@ -150,7 +192,72 @@ export interface ReadRange {
   cut: boolean;
 }
 
-/** The range of a sheet's rows, its first row the headings; null when it holds none. */
+const isWhole = (bounds: RangeBounds) =>
+  bounds.firstRow === WHOLE.firstRow &&
+  bounds.lastRow === null &&
+  bounds.firstColumn === WHOLE.firstColumn &&
+  bounds.lastColumn === null;
+
+const filledIn = (row: readonly AnalysisCell[] | undefined) =>
+  (row ?? []).flatMap((cell, column) => (cell === null || cell === "" ? [] : [{ cell, column }]));
+
+const YEAR = /^(?:19|20)\d\d$/;
+const yearOf = (cell: AnalysisCell): number | null =>
+  (typeof cell === "number" || typeof cell === "string") && YEAR.test(String(cell).trim())
+    ? Number(String(cell).trim())
+    : null;
+const isFigure = (cell: AnalysisCell) =>
+  typeof cell === "number" || (typeof cell === "string" && isWorkbookTextFigure(cell));
+
+/** Two or more headings: words, or words and years in order ("Region, 2024, 2025"). */
+function readsAsHeadings(row: readonly AnalysisCell[] | undefined): boolean {
+  const cells = filledIn(row);
+  const years = cells.map(({ cell }) => yearOf(cell)).filter((year) => year !== null);
+  return (
+    cells.length >= 2 &&
+    cells.every(({ cell }) => yearOf(cell) !== null || !isFigure(cell)) &&
+    years.length !== 1 &&
+    years.every((year, at) => at === 0 || year > (years[at - 1] ?? year))
+  );
+}
+
+/**
+ * How many rows open a whole sheet as its titles: each one cell of words in the first column the
+ * sheet uses, over a row that reads as headings with figures under them. Where that isn't clear,
+ * none: an odd heading can be seen, a row taken for a title is lost (#3963).
+ */
+function titleRows(
+  rows: ReadonlyMap<number, readonly AnalysisCell[]>,
+  numbers: readonly number[],
+): number {
+  const at = (index: number) => rows.get(numbers[index] ?? 0);
+  const firstColumn = numbers.reduce(
+    (least, row) => Math.min(least, filledIn(rows.get(row))[0]?.column ?? least),
+    Number.POSITIVE_INFINITY,
+  );
+  let count = 0;
+  for (; count < numbers.length - 1; count++) {
+    const cells = filledIn(at(count));
+    const only = cells.length === 1 ? cells[0] : undefined;
+    if (!only || only.column !== firstColumn || isFigure(only.cell) || yearOf(only.cell) !== null)
+      break;
+  }
+  const headings = at(count);
+  if (count === 0 || !readsAsHeadings(headings)) return 0;
+  const headed = new Set(filledIn(headings).map(({ column }) => column));
+  headed.delete(firstColumn);
+  const figuresUnder = numbers
+    .slice(count + 1)
+    .some((row) =>
+      filledIn(rows.get(row)).some(({ cell, column }) => headed.has(column) && isFigure(cell)),
+    );
+  return figuresUnder ? count : 0;
+}
+
+/**
+ * The range of a sheet's rows, its first row the headings; null when it holds none. A whole
+ * sheet's headings are the first row under its titles.
+ */
 export function readRange(
   rows: ReadonlyMap<number, readonly AnalysisCell[]>,
   bounds: RangeBounds,
@@ -160,6 +267,7 @@ export function readRange(
   const numbers = [...rows.keys()]
     .filter((row) => row >= bounds.firstRow && (bounds.lastRow === null || row <= bounds.lastRow))
     .sort((a, b) => a - b);
+  if (isWhole(bounds)) numbers.splice(0, titleRows(rows, numbers));
   const [headingRow, ...dataRows] = numbers;
   if (headingRow === undefined) return null;
   const widest = numbers.reduce((most, row) => Math.max(most, rows.get(row)?.length ?? 0), 0);

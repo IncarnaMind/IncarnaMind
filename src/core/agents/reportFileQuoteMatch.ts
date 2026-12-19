@@ -1,9 +1,10 @@
 import { joinUnits, numbersIn } from "../../shared/locations";
 import { cleanQuote } from "../../shared/quotedSpans";
 import { lostLigatures, type MatchOptions, type TextRange } from "../../shared/quoteMatch";
-import { findQuoteInWindows, runSteps } from "../../shared/quoteWindows";
+import { findQuoteInWindows, foundOnce, runSteps } from "../../shared/quoteWindows";
 import { sameRun } from "../../shared/units";
 import { withoutCellLabels } from "../answers/wideRows";
+import { findFilledQuoteInWindows } from "../answers/workedQuotes";
 import { MAX_CITED_PAGES } from "../api";
 import type { PageText } from "../documents/passages";
 import { fromData } from "../promptData";
@@ -138,7 +139,8 @@ export interface QuoteFound {
 
 /**
  * `findQuoteOnce` a window of the text at a time, yielding between windows (#4392); last, without
- * the labels the wide rows of `units`, the text's, were given out with (#3963).
+ * the labels the wide rows of `units`, the text's, were given out with, then in the text with the
+ * formula results IncarnaMind filled in, read back as the text holds it (#3963).
  */
 export function* findQuoteOnceInWindows(
   text: string,
@@ -162,16 +164,21 @@ export function* findQuoteOnceInWindows(
     if (fallback) return { quote: unescaped, ranges: fallback };
   }
   const unlabelled = withoutCellLabels(cleaned, units);
-  if (unlabelled === cleaned || unlabelled === "") return null;
-  const found = yield* findQuoteInWindows(text, unlabelled, matchOpts);
-  if (!found) return null;
-  // Without its labels the quote names no column: found in a second place, it may be another row's.
-  const first = found[0]?.start;
-  const again = yield* findQuoteInWindows(text, unlabelled, {
-    ...options,
-    acceptMatch: (ranges) => ranges[0]?.start !== first,
-  });
-  return again ? null : { quote: unlabelled, ranges: found };
+  if (unlabelled !== cleaned && unlabelled !== "") {
+    const found = yield* findQuoteInWindows(text, unlabelled, matchOpts);
+    // Without its labels the quote names no column: found in a second place, it may be another row's.
+    if (found)
+      return (yield* foundOnce(text, unlabelled, found, options))
+        ? { quote: unlabelled, ranges: found }
+        : null;
+  }
+  return yield* findFilledQuoteInWindows(
+    text,
+    units,
+    [{ quote: cleaned }, { quote: unlabelled, once: true }],
+    options,
+    rejectedStarts,
+  );
 }
 
 const coversPage = (passage: ReportFilePassage, page: number | null): boolean =>
