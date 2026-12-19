@@ -1010,7 +1010,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     offerLinks(linkable);
     const ids = result.documents.map((item) => item.id);
     if (result.added.length === 0) return ids;
-    push(documentsAdded(result.added.length, () => removeOwn(result.added)));
+    push(documentsAdded(result.added, () => removeOwn(result.added)));
     return ids;
   };
 

@@ -32,6 +32,7 @@ function save(saved: Saved): void {
 
 interface AllView extends Saved {
   filter: AllFilter;
+  batchIds: ReadonlySet<string> | null;
   search: string;
   folderIds: ReadonlySet<string>;
   kinds: ReadonlySet<AllKind>;
@@ -58,6 +59,7 @@ const toggled = <T>(set: ReadonlySet<T>, value: T): ReadonlySet<T> => {
 export const useAllView = create<AllView>()((set, get) => ({
   ...read(),
   filter: "all",
+  batchIds: null,
   search: "",
   folderIds: NONE,
   kinds: NONE,
@@ -73,13 +75,14 @@ export const useAllView = create<AllView>()((set, get) => ({
   },
   toggleFolder: (folderId) => set({ folderIds: toggled(get().folderIds, folderId) }),
   toggleKind: (kind) => set({ kinds: toggled(get().kinds, kind) }),
-  clearFilters: () => set({ folderIds: NONE, kinds: NONE }),
+  clearFilters: () => set({ folderIds: NONE, kinds: NONE, batchIds: null }),
 }));
 
 /** All, showing one Folder (a Folder's Open, Home's Folder cards) or everything (null). */
 export function showAllOf(folderId: string | null): void {
   useAllView.setState({
     filter: "all",
+    batchIds: null,
     search: "",
     folderIds: folderId === null ? NONE : new Set([folderId]),
     kinds: NONE,

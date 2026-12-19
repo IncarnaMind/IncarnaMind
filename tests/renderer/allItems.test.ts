@@ -349,6 +349,9 @@ describe("All's filters and sort", () => {
     expect(meetingKeys).toEqual(["mind:m"]);
     expect([...addedKeys, ...aiKeys, ...meetingKeys].sort()).toEqual(keys(items));
     expect(shownItems(items, query)).toHaveLength(items.length);
+    expect(keys(shownItems(items, { ...query, batchIds: new Set(["a", "edited"]) }))).toEqual([
+      "document:a",
+    ]);
   });
 
   test("the format filter shows only items matching the chosen formats", () => {
