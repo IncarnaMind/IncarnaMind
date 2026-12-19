@@ -2,31 +2,31 @@ import "katex/dist/katex.min.css";
 import { EditorContent, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
 import { useEffect, useRef, useState } from "react";
 import * as Y from "yjs";
-import type { RetainedFigureAnalysis, UncitedCheck } from "../../../../core/api";
-import type { NodeJSON } from "../../../../shared/blockJson";
-import { installFigureRuns, readFigureRunClosure } from "../../../../shared/figureRuns";
-import { AnalysisTableView } from "../../editor/AnalysisTableView";
-import { AnswerTableSlots } from "../../editor/answerTables";
-import { CalculatedFigureView } from "../../editor/CalculatedFigureView";
-import { CitationView } from "../../editor/CitationView";
-import { checklistLabel } from "../../editor/checklistLabel";
-import { CitationGlue, withCitationGlue } from "../../editor/citationGlue";
-import { CitationNumbers } from "../../editor/citationNumbers";
-import { CopyCitations } from "../../editor/copyCitations";
-import { MissingNumberView, missingNumberWordsNow } from "../../editor/MissingNumberView";
+import type { RetainedFigureAnalysis, UncitedCheck } from "../../../core/api";
+import type { NodeJSON } from "../../../shared/blockJson";
+import { installFigureRuns, readFigureRunClosure } from "../../../shared/figureRuns";
+import { useTableFades } from "../components/useTableFades";
+import { useT } from "../i18n";
+import { AnalysisTableView } from "./AnalysisTableView";
+import { AnswerTableSlots } from "./answerTables";
+import { CalculatedFigureView } from "./CalculatedFigureView";
+import { CitationView } from "./CitationView";
+import { checklistLabel } from "./checklistLabel";
+import { CitationGlue, withCitationGlue } from "./citationGlue";
+import { CitationNumbers } from "./citationNumbers";
+import { CopyCitations } from "./copyCitations";
+import { MissingNumberView, missingNumberWordsNow } from "./MissingNumberView";
 import {
   type JudgedAnswer,
   JudgedAnswerContext,
   PictureSurfaceContext,
   RegenerateAnswerContext,
-} from "../../editor/mindContext";
-import { noteExtensions } from "../../editor/noteSchema";
-import { PictureView } from "../../editor/PictureView";
-import { UncheckedFigures } from "../../editor/uncheckedFigures";
-import { setUncitedChecks, UncitedChecks } from "../../editor/uncitedChecks";
-import { useT } from "../../i18n";
-import { useTableFades } from "../useTableFades";
+} from "./mindContext";
+import { noteExtensions } from "./noteSchema";
 import { OpenAsTable } from "./OpenAsTable";
+import { PictureView } from "./PictureView";
+import { UncheckedFigures } from "./uncheckedFigures";
+import { setUncitedChecks, UncitedChecks } from "./uncitedChecks";
 
 /** A Citation redraws when it changes, and when its number does (as in a Mind). */
 const citationView = ReactNodeViewRenderer(CitationView, {

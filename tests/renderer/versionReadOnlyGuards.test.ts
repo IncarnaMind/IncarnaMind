@@ -113,7 +113,7 @@ vi.mock("../../src/renderer/src/components/ExportResultLine", () => ({
 vi.mock("../../src/renderer/src/components/GettingStarted", () => ({
   useIsExample: () => false,
 }));
-vi.mock("../../src/renderer/src/components/assistant/NoteFootAsk", () => ({
+vi.mock("../../src/renderer/src/components/noteAsk/NoteFootAsk", () => ({
   NoteFootAsk: () => null,
 }));
 vi.mock("../../src/renderer/src/components/providers/ChatReadinessNotice", () => ({

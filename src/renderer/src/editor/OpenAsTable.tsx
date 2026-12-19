@@ -1,11 +1,11 @@
 import type { Editor } from "@tiptap/react";
 import { type RefObject, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import type { NodeJSON } from "../../../../shared/blockJson";
-import { TABLE_SLOT_CLASS, TABLE_SLOT_INDEX, tablesOf } from "../../editor/answerTables";
-import { useT } from "../../i18n";
-import { ExpandIcon } from "../icons";
-import { scrollsSideways } from "../useTableFades";
+import type { NodeJSON } from "../../../shared/blockJson";
+import { ExpandIcon } from "../components/icons";
+import { scrollsSideways } from "../components/useTableFades";
+import { useT } from "../i18n";
+import { TABLE_SLOT_CLASS, TABLE_SLOT_INDEX, tablesOf } from "./answerTables";
 
 interface TableSlot {
   slot: HTMLElement;

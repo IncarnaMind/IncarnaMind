@@ -1,9 +1,8 @@
 import type { ComponentType } from "react";
-import type { AnswerToolCall } from "../../../../core/api";
-import { isCommandId } from "../../../../shared/commands";
-import { commandCallText } from "../../commandFacts";
-import { commands } from "../../commands/registry";
-import { useT } from "../../i18n";
+import type { AnswerToolCall } from "../../../core/api";
+import { isCommandId } from "../../../shared/commands";
+import { commandCallText } from "../commandFacts";
+import { commands } from "../commands/registry";
 import {
   CheckLineIcon,
   ExportLineIcon,
@@ -19,7 +18,8 @@ import {
   SortLineIcon,
   TagLineIcon,
   TrashLineIcon,
-} from "../icons";
+} from "../components/icons";
+import { useT } from "../i18n";
 
 const ICONS: Readonly<Record<string, ComponentType<{ className?: string }>>> = {
   "document.rename": PencilLineIcon,

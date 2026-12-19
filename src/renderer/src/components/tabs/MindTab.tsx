@@ -23,7 +23,6 @@ import { useAppStore } from "../../store";
 import { undoBandFor, useUndoPillBands } from "../../undoPill";
 import { useGroupsMerged } from "../../useWindowWidth";
 import { useWordImport } from "../../wordImport";
-import { NoteFootAsk } from "../assistant/NoteFootAsk";
 import { ExampleLine } from "../ExampleLine";
 import { ExportResultLine } from "../ExportResultLine";
 import { useIsExample } from "../GettingStarted";
@@ -38,6 +37,7 @@ import {
   useMeetingFootShown,
   useSheetOpen,
 } from "../meetings/MeetingFoot";
+import { NoteFootAsk } from "../noteAsk/NoteFootAsk";
 import { dropIntoClass } from "../sidebarRows";
 import { buttonStyle } from "../ui";
 import { ReadOnlyVersionView } from "../versions/ReadOnlyVersionView";
