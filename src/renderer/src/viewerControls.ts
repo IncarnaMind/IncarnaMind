@@ -11,7 +11,6 @@
  * picker's list of every style, or a deck's hand edits before they reach the core.
  */
 import type { TestHooks } from "../../shared/testHooks";
-import { setSilentWaitMs } from "./answerWaitWords";
 import { holdStyleCatalogue } from "./citationStylePicker";
 import { showComingUp } from "./comingUp";
 import { menuEntries, menuGroupOf, menuKinds } from "./commands/menus";
@@ -76,7 +75,6 @@ export function installTestHooks(): void {
       ),
       found: findable.all().map((kind) => kind.kind),
     }),
-    setSilentWaitMs,
     setViewerOpenLimitMs,
     setComingUp: showComingUp,
     holdDeckWrites,

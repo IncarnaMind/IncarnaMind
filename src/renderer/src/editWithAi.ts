@@ -30,7 +30,6 @@ import { offerEditorUndo } from "./editor/editorUndo";
 import { type EditSelection, quoteOf, selectionForEdit } from "./editor/editSelection";
 import {
   editorDoc,
-  editTarget,
   outsideAgentOf,
   type PendingProposal,
   pendingIn,
@@ -572,28 +571,6 @@ export function stopEditing(editor: Editor, mindId: string): void {
   if (!useEdits.getState().editing[mindId]) return;
   set("editing", mindId, null);
   if (!useEdits.getState().pending[mindId]) setEditTarget(editor, null);
-}
-
-/** What the User said to change, from the composer, for the text it is editing. */
-export function editFromComposer(
-  editor: Editor,
-  mindId: string,
-  doc: Y.Doc,
-  instruction: string,
-): boolean {
-  if (editor.isDestroyed || !editor.isEditable) return false;
-  if (useEdits.getState().pending[mindId]) {
-    noteBusy(mindId);
-    return false;
-  }
-  const target = editTarget(editor.state);
-  set("editing", mindId, null);
-  if (!target || instruction.trim() === "") {
-    setEditTarget(editor, null);
-    return false;
-  }
-  void requestEdit(editor, mindId, doc, "instruction", instruction.trim(), target);
-  return true;
 }
 
 /**

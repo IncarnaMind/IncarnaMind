@@ -7,7 +7,6 @@ export const messages = {
   "health.keptCharts": "{count} 张图表已保留为你的观点",
   "health.keptCharts.one": "1 张图表已保留为你的观点",
   "health.label": "核对结果",
-  "health.look": "{count} 句需要留意：{reasons}",
   "health.next": "{part}：转到下一处",
   "health.state.canBeCited": "{count} 句可添加引用",
   "health.state.canBeCited.one": "1 句可添加引用",

@@ -3,11 +3,7 @@
  * padding and padded 8px, so an icon sits at x 16 and its text at x 40. As a
  * chat app lists its chats, only the fixed places and Folders carry an icon: a
  * Note's or a Document's row is its name, at x 16, or under its Folder's name.
- * A row one level deeper (a Folder's child) moves by `INDENT_PX`.
  */
-
-/** One level deeper: a child's icon goes under its parent's text. */
-export const INDENT_PX = 24;
 
 /** The text of a row: the app's own rows, a Document's or Folder's name, or one still being processed. */
 type RowTone = "app" | "item" | "muted";

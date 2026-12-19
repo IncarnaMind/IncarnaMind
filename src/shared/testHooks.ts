@@ -48,11 +48,6 @@ export interface TestHooks {
     found: readonly string[];
   };
   /**
-   * How long an Answer may have no words before its line says how long it
-   * usually takes (15 seconds), so a test needn't wait for it.
-   */
-  setSilentWaitMs(ms: number): void;
-  /**
    * Shortens how long a Document may take to open before the viewer says it couldn't (15
    * seconds), so a test needn't wait for it.
    */

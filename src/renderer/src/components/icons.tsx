@@ -33,7 +33,6 @@ import {
   CircleMinus,
   ClipboardPaste,
   Clock,
-  Cloud,
   Code,
   Columns2,
   Columns3,
@@ -234,7 +233,6 @@ export const ChevronRightLineIcon = line(ChevronRight);
 export const ChevronUpDownLineIcon = line(ChevronsUpDown);
 export const ChevronUpLineIcon = line(ChevronUp);
 export const CloseLineIcon = line(X);
-export const CloudLineIcon = line(Cloud);
 export const CollapseIcon = line(Minimize2);
 export const CommentLineIcon = line(MessageSquareText);
 export const ComputerLineIcon = line(Laptop);

@@ -1,14 +1,10 @@
 import { describe, expect, test } from "vitest";
-import type { AnswerToolCall, ApprovalReadText, CommandDone } from "../../src/core/api";
+import type { ApprovalReadText, CommandDone } from "../../src/core/api";
 import {
-  checkWaiting,
   commandCallText,
   doneText,
   readTextLine,
-  refusalsOf,
-  repliesOnlyRefusals,
   runText,
-  saidInReply,
   undoable,
 } from "../../src/renderer/src/commandFacts";
 import { commands } from "../../src/renderer/src/commands/registry";
@@ -384,25 +380,6 @@ describe("What the assistant's commands did, in words (#1421)", () => {
     expect(commandCallText(zh, ended("mindCheck.closed"))).toBe("核对未开始：笔记里的提问已关闭。");
   });
 
-  // protects=a running Check whose Note still shows its question keeps the waiting line, and a finished Check on that Note, another Note, or none does not (#2252); fails_when=it says Running while the User is still deciding, or an older finished Check flips to waiting; no_claim=when the question shows.
-  test("a Check waits only while its own running one is on a Note that asks", () => {
-    const checking = done({
-      command: "mind.check",
-      mindId: "mind-1",
-      window: { changed: false, running: true },
-    });
-    expect(checkWaiting([checking], { "mind-1": {} })).toBe(true);
-    expect(checkWaiting([{ ...checking, window: { changed: false } }], { "mind-1": {} })).toBe(
-      false,
-    );
-    expect(checkWaiting([checking], { "mind-2": {} })).toBe(false);
-    expect(checkWaiting([checking], {})).toBe(false);
-    expect(checkWaiting([{ ...checking, mindId: undefined }], { "mind-1": {} })).toBe(false);
-    expect(
-      checkWaiting([done({ command: "document.rename", mindId: "mind-1" })], { "mind-1": {} }),
-    ).toBe(false);
-  });
-
   // protects=what came back from Recently deleted says so, in both languages, and Undo can take it back; fails_when=it reads as a delete or offers no Undo; no_claim=which items.
   test("what came back from Recently deleted says so", () => {
     const restored = done({
@@ -431,56 +408,5 @@ describe("What the assistant's commands did, in words (#1421)", () => {
     });
     expect(doneText(en, motion)).toBe("Changed “Motion” to “Reduced”");
     expect(undoable([motion])).toBe(true);
-  });
-});
-
-describe("A refusal the reply says is said once (#2252)", () => {
-  const refusal = (yours: CommandDone["yours"], folder?: CommandDone["folder"]) =>
-    ({
-      id: `call-${yours}`,
-      tool: "run_command",
-      source: "commands",
-      input: { command: "settings.change" },
-      status: "done",
-      command: done({ command: "settings.change", yours, ...(folder && { folder }) }),
-    }) as unknown as AnswerToolCall;
-  const opened = {
-    id: "call-open",
-    tool: "run_command",
-    source: "commands",
-    input: { command: "document.openBeside" },
-    status: "done",
-    command: done({ command: "document.openBeside", window: { changed: false } }),
-  } as unknown as AnswerToolCall;
-  const privacy = en("commands.yours.privacy");
-  const spending = zh("commands.yours.spending");
-
-  // protects=the reply the core writes for a refusal, in either language, is known as said, so the card shows only its button; and a reply that is only refusals has nothing to keep as a note, while one with more words does; fails_when=the card would repeat the sentence, or "Write as a note" shows under a reply that only refuses; no_claim=a model's own wording of a refusal.
-  test("the reply's own refusal sentence, in either language, is known as said", () => {
-    const toolCalls = [refusal("privacy"), refusal("spending"), refusal("privacy"), opened];
-    expect(refusalsOf({ toolCalls }).map((each) => each.what)).toEqual(["privacy", "spending"]);
-    expect(saidInReply(privacy, "privacy", undefined)).toBe(true);
-    expect(saidInReply(zh("commands.yours.privacy"), "privacy", undefined)).toBe(true);
-    expect(saidInReply("I can't change that.", "privacy", undefined)).toBe(false);
-    expect(repliesOnlyRefusals({ text: `${privacy} ${spending}`, toolCalls })).toBe(true);
-    expect(repliesOnlyRefusals({ text: `${spending}${privacy}`, toolCalls })).toBe(true);
-    expect(repliesOnlyRefusals({ text: `${privacy} I opened the lease.`, toolCalls })).toBe(false);
-    expect(repliesOnlyRefusals({ text: "Opened it.", toolCalls: [opened] })).toBe(false);
-    // A model may straighten the sentence's quotes when copying it (#2252).
-    const straight = privacy.replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
-    expect(saidInReply(straight, "privacy", undefined)).toBe(true);
-    expect(repliesOnlyRefusals({ text: straight, toolCalls: [refusal("privacy")] })).toBe(true);
-    // A near miss isn't the sentence, so the card says it.
-    expect(
-      saidInReply(straight.replace("this computer", "your computer"), "privacy", undefined),
-    ).toBe(false);
-  });
-
-  // protects=a Folder's wall refusal names its Folder in the reply as on the card; fails_when=the named sentence isn't known as said; no_claim=the Folder menu.
-  test("a wall's refusal is known by its Folder's name", () => {
-    const folder = { id: "f1", name: "Deals" };
-    const said = en("commands.yours.wall.named", { folder: "Deals" });
-    expect(saidInReply(said, "wall", folder)).toBe(true);
-    expect(repliesOnlyRefusals({ text: said, toolCalls: [refusal("wall", folder)] })).toBe(true);
   });
 });

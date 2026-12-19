@@ -12,7 +12,6 @@ export const messages = {
   "claim.unsupported.notFound": "未在“{scope}”中找到。",
   "claim.unsupported.ownWorkings": "只有你自己的工作文件这样写。",
   "claim.unsupported.signDiffers": "文档与本句对这一数字是正数还是负数的说法不一致。",
-  "claim.unsupported.unit": "文档写的是{amount}，不是{figure}。",
   "claim.unsupported.unitsDiffer": "引文对这一数字给出了不同的币种、单位或量级。",
   "claim.unsupported.unitsNotGiven": "引文未注明这一数字的币种、单位或量级。",
 } satisfies Record<keyof typeof english, string>;

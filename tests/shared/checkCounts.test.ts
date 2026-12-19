@@ -109,10 +109,6 @@ describe("The one count of sentences to check (#1909)", () => {
       "health.state.needsCheck",
       "health.state.needsCheck.short.one",
       "health.state.needsCheck.short",
-      "selfCheck.stopped.one",
-      "selfCheck.stopped",
-      "selfCheck.leftPart.one",
-      "selfCheck.leftPart",
     ] as const) {
       expect(en[key].toLowerCase(), key).toContain("not checked yet");
       expect(en[key].toLowerCase(), key).not.toMatch(/\b(?:to check|needs a check)\b/);
