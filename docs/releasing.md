@@ -29,7 +29,9 @@ npm run dist         # the installers for the current system; never published
 
 ## macOS signing and notarization
 
-The workflow signs and notarizes the macOS app when these repository secrets exist. Without `CSC_LINK`, it builds an unsigned (ad-hoc signed) app and still succeeds; that build can't update itself, so IncarnaMind tells the user a new version is out and offers its download page.
+Set the certificate secrets and one of the two notarization options below. The workflow signs both the macOS app and its disk image with Developer ID. It checks each signature, stapled notarization ticket and Gatekeeper assessment before uploading the files to the draft.
+
+With no Mac signing secrets the workflow still builds an ad-hoc app. That build can't update itself, so IncarnaMind offers the download page when a new version is out. If signing is partly configured or a check fails, the Mac job stops before upload.
 
 | Secret | Value |
 | --- | --- |
