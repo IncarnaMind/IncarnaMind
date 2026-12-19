@@ -196,7 +196,7 @@ describe("Help during a call and a call's notes", { timeout: 120_000 }, () => {
     await found.type(withDocument.meeting, "And what is the Enterprise price?");
     found.close();
 
-    const sales = await inCall();
+    const sales = await inCall({ before: addPriceSheet });
     await sales.core.setMeetingTemplate({ meetingId: sales.meeting.id, template: "sales" });
     const selling = recorder(sales.core, sales.model);
     await selling.press(sales.meeting, "objection");
