@@ -5,13 +5,14 @@
  */
 import type { LanguageModelV4Prompt } from "@ai-sdk/provider";
 import { describe, expect, test } from "vitest";
-import { ask, judgedAnswer } from "../../eval/everyday/asking";
+import { ask, judgedAnswer, runCase } from "../../eval/everyday/asking";
 import { heardChecks } from "../../eval/everyday/checkRequests";
 import { checkCitedSentences } from "../../eval/everyday/support";
 import { watchTokens } from "../../eval/lib/tokens";
 import { checkGenerate, checkingModel, checkReply, isCheckRun, type Plan } from "../helpers/checks";
 import { type SourceFile, setUpWithDocuments, shownPassages } from "../helpers/citations";
-import { scriptedModel } from "../helpers/models";
+import { replyingModel, scriptedModel } from "../helpers/models";
+import { buildPdf } from "../helpers/pdf";
 
 const asked = (sentence: string): LanguageModelV4Prompt[number] => ({
   role: "user",
@@ -266,5 +267,27 @@ describe("The Answer panel's own check, read from the Answer the assistant gave"
     expect(runs.map((run) => run.claim).filter((claim) => claim !== null)).toEqual([TURNS, CLOSES]);
     // Only the panel's check says this: none of its replies is heard as a sentence's check.
     expect(runs.flatMap((run) => run.replies).some((reply) => reply.includes(CLOSED))).toBe(false);
+  });
+
+  test("a selected Passage is scored after the Answer panel checks its first Citation", async () => {
+    const { model } = answeringModel();
+    const library = await setUpWithDocuments(model, [
+      { name: "Tides.pdf", contents: buildPdf([{ lines: [TURNS, CLOSES] }]) },
+    ]);
+    const result = await runCase(
+      library,
+      library.documents,
+      replyingModel('{"unbacked":[]}'),
+      "scripted",
+      {
+        id: "selected-tides",
+        language: "en",
+        mind: null,
+        quote: { document: "Tides", page: 1, words: TURNS },
+        request: "When does the tide turn, and when does the harbour close?",
+        expected: { write: false, cite: true, coverAll: false },
+      },
+    );
+    expect(result.failures).toEqual([]);
   });
 });
