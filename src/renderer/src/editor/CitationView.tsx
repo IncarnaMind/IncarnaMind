@@ -386,7 +386,14 @@ export function CitationView({
   };
 
   const opening = (at: CitationLook | null = null) =>
-    citationOpening(editor.state, getPos(), attributes, shownCheck, groupLooks, at);
+    citationOpening(
+      editor.state,
+      mindId === null ? undefined : getPos(),
+      attributes,
+      shownCheck,
+      groupLooks,
+      at,
+    );
 
   /**
    * Opens the cited place, or the Document; amber when opened anyway after "not found".
