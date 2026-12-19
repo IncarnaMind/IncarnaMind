@@ -47,12 +47,12 @@ When the `SIGNPATH_API_TOKEN` secret exists, the Release workflow has [SignPath]
 1. electron-builder packages the app and an installer, as it does without signing. The workflow uploads the app, `dist/win-unpacked`, as a workflow artifact and sends it to SignPath, which signs `IncarnaMind.exe` (artifact configuration `windows-app`). The first installer is built only because electron-builder writes the app's update settings (`resources/app-update.yml`) when it builds an installer, and not with `--dir`.
 2. electron-builder builds the NSIS installer again from the signed app (`--prepackaged`), and SignPath signs that installer (`windows-installer`).
 3. `scripts/signedInstaller.ts` puts the signed installer in `dist/` and redoes the blockmap, and the sha512 and size in `latest.yml`: auto-update refuses an installer whose hash doesn't match.
-4. A step checks both files with `Get-AuthenticodeSignature` and fails the job if either isn't signed and timestamped. The job's summary lists each file's signer.
+4. A step checks both files with `Get-AuthenticodeSignature`. Each signature needs a timestamp, and the app, installer and any call watcher must use the same certificate. Only `test-signing` allows a self-signed test certificate. The job's summary lists the app and installer signers.
 
 - The artifact configurations in `.signpath/artifact-configurations/` list exactly what SignPath signs. SignPath refuses a file whose product name isn't IncarnaMind or whose product version isn't the tag's.
 - Electron's and the native modules' libraries are third-party and ship as their authors published them. The uninstaller isn't signed either: electron-builder generates it while it builds the installer, after SignPath has signed the app.
 - SignPath signs only what this workflow built on GitHub's own runners, which it checks with GitHub. The workflow waits up to two hours for each signing request. With the `release-signing` policy an approver approves each request in SignPath, so a release asks twice: for the app, then a few minutes later for the installer. If a wait runs out, re-run the Windows job.
-- Without the `SIGNPATH_API_TOKEN` secret, the workflow builds an unsigned installer, warns and still succeeds. With the secret but a variable missing, the job fails and names the variable.
+- With no SignPath settings, the workflow warns and builds an unsigned installer. A partial setup stops the Windows job and lists the missing settings.
 
 ### Setting it up
 
