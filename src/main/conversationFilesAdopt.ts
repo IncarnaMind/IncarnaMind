@@ -1,4 +1,4 @@
-import { lstat, readdir, realpath, rmdir, unlink } from "node:fs/promises";
+import { lstat, readdir, rmdir, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Logger } from "../core/adapters";
 import { UnverifiedConversationFolderError } from "../core/agents/conversationFilesAdapter";
@@ -7,7 +7,6 @@ import {
   errorCode,
   fileMatchesManifest,
   isCandidateMirroredDir,
-  isStrictlyInside,
   MANIFEST_FILE,
   type ManifestData,
   type ManifestEntry,
@@ -15,8 +14,8 @@ import {
   toSafeSegments,
 } from "./conversationFilesIo";
 import { type RecordedConversationDir, writeOwnerFileAtomic } from "./conversationFilesState";
-import { verifyFileForOwnership } from "./conversationFilesVerifiedRemove";
-import { isListedCopyTemp } from "./conversationFilesWritePieces";
+import { isSameRealDir, verifyFileForOwnership } from "./conversationFilesVerifiedRemove";
+import { isCopyTemp, isListedCopyTemp } from "./conversationFilesWritePieces";
 
 function listedPaths(manifest: ManifestData): Map<string, ManifestEntry> {
   const listed = new Map<string, ManifestEntry>();
@@ -100,20 +99,38 @@ function expectedGone(error: unknown, also: readonly string[] = []): void {
 export async function removeOurCopies(folder: string, manifest: ManifestData): Promise<boolean> {
   if (!isCandidateMirroredDir(manifest.libraryDir)) return false;
   const library = join(folder, manifest.libraryDir);
-  const realFolder = await realpath(folder).catch(() => null);
-  const libraryInfo = await lstat(library).catch(() => null);
-  if (!realFolder || !libraryInfo) return false;
+  const folderInfo = await lstat(folder, { bigint: true });
+  const libraryInfo = await lstat(library, { bigint: true }).catch((error: unknown) =>
+    expectedGone(error, ["ENOTDIR"]),
+  );
+  if (!libraryInfo) return false;
   // Copies reached through a library that is a link stay readable from the folder, so it is named.
   if (libraryInfo.isSymbolicLink()) return true;
+  if (!libraryInfo.isDirectory()) return false;
   const listed = listedPaths(manifest);
   const dirs = listedDirs(listed);
   const gone = new Set<string>();
   let kept = false;
-  // Checked again just before each removal: the folder, or the library above it, may have become a
-  // link to somewhere outside since the walk entered it.
-  const stillInside = async (dir: string) => {
-    const real = await realpath(dir).catch(() => null);
-    return real !== null && isStrictlyInside(realFolder, real);
+  // A moved library reached through a link can still resolve inside the conversation folder.
+  const ancestors = new Map([
+    [folder, folderInfo],
+    [library, libraryInfo],
+  ]);
+  const unchanged = async () => {
+    for (const [path, info] of ancestors) {
+      if (!(await isSameRealDir(path, info.dev, info.ino))) {
+        kept = true;
+        return false;
+      }
+    }
+    return true;
+  };
+  const removeEmpty = async (dir: string) => {
+    if (await unchanged()) {
+      await rmdir(dir).catch((error: unknown) =>
+        expectedGone(error, ["ENOTEMPTY", "EEXIST", "ENOTDIR"]),
+      );
+    }
   };
   const removeIfOurs = async (dir: string, rel: string, name: string) => {
     const abs = join(dir, name);
@@ -124,7 +141,7 @@ export async function removeOurCopies(folder: string, manifest: ManifestData): P
     const ours =
       isListedCopyTemp(listed, dirname(rel) === "." ? "" : dirname(rel), name) ||
       (verified !== null && (await fileMatchesManifest(abs, verified.contentKey, verified)));
-    if (!ours || !(await stillInside(dir))) {
+    if (!ours || !(await unchanged())) {
       kept = true;
       return;
     }
@@ -132,18 +149,23 @@ export async function removeOurCopies(folder: string, manifest: ManifestData): P
     gone.add(rel);
   };
   const walk = async (dir: string, rel: string): Promise<void> => {
-    const info = await lstat(dir).catch(() => null);
-    if (!info || info.isSymbolicLink() || !info.isDirectory()) return;
-    const real = await realpath(dir).catch(() => null);
-    if (!real || !isStrictlyInside(realFolder, real)) return;
-    for (const entry of await readdir(dir, { withFileTypes: true })) {
+    if (!(await unchanged())) return;
+    const entries = await readdir(dir, { withFileTypes: true });
+    // A temporary needs its target in the manifest until its own unlink succeeds.
+    entries.sort((a, b) => Number(isCopyTemp(b.name)) - Number(isCopyTemp(a.name)));
+    for (const entry of entries) {
       const childRel = rel === "" ? entry.name : `${rel}/${entry.name}`;
       if (entry.isDirectory()) {
         if (!dirs.has(childRel)) continue;
-        await walk(join(dir, entry.name), childRel);
-        await rmdir(join(dir, entry.name)).catch((error: unknown) =>
-          expectedGone(error, ["ENOTEMPTY", "EEXIST", "ENOTDIR"]),
+        const child = join(dir, entry.name);
+        const info = await lstat(child, { bigint: true }).catch((error: unknown) =>
+          expectedGone(error, ["ENOTDIR"]),
         );
+        if (!info) continue;
+        ancestors.set(child, info);
+        await walk(child, childRel);
+        await removeEmpty(child);
+        ancestors.delete(child);
       } else if (
         entry.isFile() &&
         childRel !== CONVERSATION_INDEX_FILE &&
@@ -155,6 +177,7 @@ export async function removeOurCopies(folder: string, manifest: ManifestData): P
   };
   try {
     await walk(library, "");
+    if (!(await unchanged())) return true;
     // The index goes last, once every copy that verifies is gone: a copy that couldn't be removed
     // throws before it, so the index still shows the next layout or Clear that copy is ours. A
     // copy changed since it was written is the person's now and doesn't hold it back (#4553).
@@ -166,19 +189,21 @@ export async function removeOurCopies(folder: string, manifest: ManifestData): P
       },
     );
     if (indexLeft) await removeIfOurs(library, CONVERSATION_INDEX_FILE, CONVERSATION_INDEX_FILE);
-    await rmdir(library).catch((error: unknown) =>
-      expectedGone(error, ["ENOTEMPTY", "EEXIST", "ENOTDIR"]),
-    );
+    await removeEmpty(library);
   } finally {
-    const left = Object.fromEntries(
-      Object.entries(manifest.files).filter(([rel]) => !gone.has(rel)),
-    );
-    const { index: _index, ...rest } = manifest;
-    const named = gone.has(CONVERSATION_INDEX_FILE) ? rest : manifest;
-    await writeOwnerFileAtomic(
-      join(folder, MANIFEST_FILE),
-      JSON.stringify(mergeManifest(manifest, { ...named, files: left })),
-    );
+    if (await isSameRealDir(folder, folderInfo.dev, folderInfo.ino)) {
+      const left = Object.fromEntries(
+        Object.entries(manifest.files).filter(([rel]) => !gone.has(rel)),
+      );
+      const { index: _index, ...rest } = manifest;
+      const named = gone.has(CONVERSATION_INDEX_FILE) ? rest : manifest;
+      await writeOwnerFileAtomic(
+        join(folder, MANIFEST_FILE),
+        JSON.stringify(mergeManifest(manifest, { ...named, files: left })),
+      );
+    } else {
+      kept = true;
+    }
   }
   return kept;
 }

@@ -221,7 +221,7 @@ export async function verifyManifestOwnsDirWithIds(
   };
 }
 
-async function isSameRealDir(path: string, dev: bigint, ino: bigint): Promise<boolean> {
+export async function isSameRealDir(path: string, dev: bigint, ino: bigint): Promise<boolean> {
   try {
     const info = await lstat(path, { bigint: true });
     return !info.isSymbolicLink() && info.isDirectory() && info.dev === dev && info.ino === ino;
