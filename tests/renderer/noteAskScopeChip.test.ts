@@ -188,9 +188,6 @@ const makeAssignment = (documentId: string, groupId: string): DocumentGroupAssig
   documentId,
   groupId,
   source: "user",
-  status: "classified",
-  error: null,
-  model: null,
 });
 
 function BoxHarness({

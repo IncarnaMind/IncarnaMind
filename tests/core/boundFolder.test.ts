@@ -517,9 +517,6 @@ describe("filing as one Folder, turned off and on (#3613)", () => {
         assignment: {
           groupId: null,
           source: "automatic",
-          status: "classified",
-          error: null,
-          model: null,
         },
       },
       { assignment: null },
@@ -672,7 +669,7 @@ describe("a folder linked before (#3613)", () => {
   });
 
   // protects=a folder linked before is filed as linking files one now: with sorting by itself off, a Document Organize had left waiting, with an error, is filed as classified with the error gone (#3613); fails_when=it keeps waiting, is queued again at every start, or shows its old error
-  it("leaves each Document as linking would: no old waiting state or error", async () => {
+  it("leaves each Document filed as linking would, whatever sorting had left on it", async () => {
     const set = await unsorted();
     const plan = (await set.core.listDocuments()).find((each) => each.name === "Quay plan");
     const core = await migratedAgain(set, (db) => {
@@ -684,7 +681,7 @@ describe("a folder linked before (#3613)", () => {
       );
     });
     const row = (await core.getLibrary()).assignments.find((each) => each.documentId === plan?.id);
-    expect(row).toMatchObject({ source: "user", status: "classified", error: null });
+    expect(row?.source).toBe("user");
     expect(row?.groupId).not.toBeNull();
   });
 

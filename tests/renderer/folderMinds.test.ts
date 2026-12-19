@@ -57,9 +57,6 @@ const assignment = (documentId: string, groupId: string | null): DocumentGroupAs
   documentId,
   groupId,
   source: "automatic",
-  status: "classified",
-  error: null,
-  model: null,
 });
 
 const t = (key: MessageKey, params?: MessageParams) => translate("en", key, params);

@@ -126,9 +126,42 @@ test("what an earlier version's sorting stored is kept, and the Library opens wi
 
   // A hand filing still works on a Document sorting never finished.
   await core.moveToFolder({ documentIds: [waiting.id], folderId: folder.id });
-  expect(
-    (await core.getLibrary()).assignments.find((each) => each.documentId === waiting.id),
-  ).toMatchObject({ groupId: folder.id, source: "user" });
+  const placeOf = async (documentId: string) => {
+    const found = (await core.getLibrary()).assignments.find(
+      (each) => each.documentId === documentId,
+    );
+    return found && { groupId: found.groupId, source: found.source };
+  };
+  expect(await placeOf(waiting.id)).toEqual({ groupId: folder.id, source: "user" });
+
+  // Undo puts a Document back where sorting had left it, one that sorting failed on too.
+  const moved = await core.moveToFolder({ documentIds: [failed.id], folderId: folder.id });
+  const change = moved.documents[0]?.change;
+  expect(change?.before.assignment).toMatchObject({ groupId: null, source: "automatic" });
+  await core.restoreAssignment(failed.id, change?.before as never, change?.after as never);
+  expect(await placeOf(failed.id)).toEqual({ groupId: null, source: "automatic" });
+
+  // So does a change an earlier version kept, which still names sorting's state of the row.
+  const again = await core.moveToFolder({ documentIds: [failed.id], folderId: folder.id });
+  const kept = again.documents[0]?.change;
+  const withSortingState = (
+    assignment: object | null | undefined,
+    state: { status: string; error: object | null; model: object | null },
+  ) => ({ assignment: assignment && { ...assignment, ...state } });
+  await core.restoreAssignment(
+    failed.id,
+    withSortingState(kept?.before.assignment, {
+      status: "failed",
+      error: { kind: "rate-limit", message: "Too many requests" },
+      model: { id: "claude-haiku-5-5", images: false, reason: "text" },
+    }) as never,
+    withSortingState(kept?.after.assignment, {
+      status: "classified",
+      error: null,
+      model: null,
+    }) as never,
+  );
+  expect(await placeOf(failed.id)).toEqual({ groupId: null, source: "automatic" });
   core.close();
 
   const count = (sql: string) => queryDatabase<{ n: number }>(dataDir, sql)[0]?.n;
