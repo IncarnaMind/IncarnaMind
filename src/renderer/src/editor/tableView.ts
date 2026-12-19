@@ -6,8 +6,6 @@ import type { EditorView, NodeView, ViewMutationRecord } from "@tiptap/pm/view";
 import { WORD_LOOK_ATTRIBUTE } from "../../../core/api";
 import { roundPx } from "../../../shared/lengthUnits";
 
-export type TableHorizontalAlign = "left" | "center" | "right";
-
 function parseFloatColwidth(element: HTMLElement): number[] | null {
   const attr = element.getAttribute("colwidth");
   if (attr) {

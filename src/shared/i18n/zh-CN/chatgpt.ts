@@ -15,7 +15,6 @@ export const messages = {
   "chatgpt.inUse": "正在使用 ChatGPT 订阅",
   "chatgpt.late": "没有完成？请重新打开登录页面。",
   "chatgpt.manageUsage": "管理用量",
-  "chatgpt.menu.hint": "使用 Plus 或 Pro 订阅",
   "chatgpt.nothingExtra": "OpenAI 可能会请你允许 IncarnaMind。",
   "chatgpt.page.failure.body": "请关闭此标签页，然后在 IncarnaMind 中重试。",
   "chatgpt.page.failure.title": "未能使用 ChatGPT 登录",

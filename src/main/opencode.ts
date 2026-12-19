@@ -27,7 +27,6 @@ import {
   opencodeAsksNothing,
   parseOpenCodeAgents,
   readAllOpenCodePermissionStates,
-  readAllOpenCodePermissions,
   readOpenCodePermissionState,
   readOpenCodePermissions,
 } from "./opencodePermissions";
@@ -44,7 +43,6 @@ export {
   opencodeAsksNothing,
   parseOpenCodeAgents,
   readAllOpenCodePermissionStates,
-  readAllOpenCodePermissions,
   readOpenCodePermissionState,
   readOpenCodePermissions,
 };

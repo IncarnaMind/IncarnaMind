@@ -132,10 +132,6 @@ export function givenList(value: unknown): unknown[] {
   return Object.keys(fields(value)).length > 0 ? [value] : [];
 }
 
-/** `value` times 10^`exponent`, without the noise of the multiplication. */
-export const shifted = (value: number, exponent: number) =>
-  exponent === 0 ? value : Number((value * 10 ** exponent).toPrecision(15));
-
 /** A figure given in structured output that couldn't be worked out: what its one request to fix it shows. */
 export interface FigureProblem {
   marker: number;
