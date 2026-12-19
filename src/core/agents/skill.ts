@@ -61,6 +61,7 @@ export const EARLIER_SKILL_HASHES: readonly string[] = [
   "45dfa0b5961c6174b2d215d02fdafd9c2c2f4a3093a42207e7f0f53eb24e91bc",
   "371aa9c1230c6bc219d2055c19e0dcf619966130f4d662daa94d206ceb04fb42",
   "5b523498aa2e1f2e2dc3a67ef100bbece5de7aad18586aad4d46e49ea51f8556",
+  "2a1a9f24a44e572e485827c87399a4f10746d4343a0db2e3b08694a24f669030",
 ];
 
 export const SKILL_MARKDOWN = `---
