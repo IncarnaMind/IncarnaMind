@@ -2,7 +2,6 @@ import { describe, expect, test } from "vitest";
 import type { ComparisonProblem } from "../../src/core";
 import {
   cellProblemMessage,
-  cellToFill,
   comparisonCellOf,
   comparisonQuestionsOf,
   comparisonRowMatchesFilter,
@@ -51,17 +50,6 @@ describe("Reading a comparison table", () => {
       edited: false,
       reviewed: false,
     });
-  });
-
-  test("filling again writes cells with no Answer, but not those whose Document can't answer", () => {
-    expect(cellToFill({ status: "waiting", problem: null })).toBe(true);
-    expect(cellToFill({ status: "done", problem: null })).toBe(false);
-    for (const problem of ["cost-cap", "plan-limit", "network", "rate-limit"] as const) {
-      expect(cellToFill({ status: "failed", problem })).toBe(true);
-    }
-    for (const problem of ["not-found", "nothing-to-search", "source-removed"] as const) {
-      expect(cellToFill({ status: "failed", problem })).toBe(false);
-    }
   });
 
   test("every cell without an Answer says why, in English and Chinese", () => {

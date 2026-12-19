@@ -5,12 +5,7 @@ import { isWordFile, isWordType } from "../../../../shared/wordFileTypes";
 import { useAskedState } from "../../askedChanges";
 import { files } from "../../core";
 import { useDropTarget } from "../../dragDrop";
-import {
-  CompareSheetSlotContext,
-  PageSlotsContext,
-  type ReviewShown,
-  WordPageContext,
-} from "../../editor/mindContext";
+import { PageSlotsContext, type ReviewShown, WordPageContext } from "../../editor/mindContext";
 import { mindEditor } from "../../editor/openEditors";
 import { useDraftScrollFollow } from "../../editor/useDraftScrollFollow";
 import { stopEditing } from "../../editWithAi";
@@ -59,7 +54,6 @@ export function MindTab({ mindId }: { mindId: string }) {
   const [count, setCount] = useState<HTMLElement | null>(null);
   const [badge, setBadge] = useState<HTMLElement | null>(null);
   const [ask, setAsk] = useState<HTMLElement | null>(null);
-  const [sheetSlot, setSheetSlot] = useState<HTMLElement | null>(null);
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const [foot, setFoot] = useState<HTMLDivElement | null>(null);
   const [fade, setFade] = useState<HTMLDivElement | null>(null);
@@ -206,11 +200,9 @@ export function MindTab({ mindId }: { mindId: string }) {
                       front: read,
                     }}
                   >
-                    <CompareSheetSlotContext.Provider value={sheetSlot}>
-                      <WordPageContext.Provider value={setOnPaper}>
-                        <MindEditor mindId={mind.id} />
-                      </WordPageContext.Provider>
-                    </CompareSheetSlotContext.Provider>
+                    <WordPageContext.Provider value={setOnPaper}>
+                      <MindEditor mindId={mind.id} />
+                    </WordPageContext.Provider>
                   </PageSlotsContext.Provider>
                   <MakeSkillCard mindId={mind.id} />
                 </div>
@@ -261,8 +253,6 @@ export function MindTab({ mindId }: { mindId: string }) {
         </div>
         <div ref={review.setSlot} data-shown={reviewShown} className="review-slot" />
       </div>
-      {/* The Compare Documents sheet docks here, in the column's measure, below the note. */}
-      <div ref={setSheetSlot} className="compare-sheet-dock" />
       <ExportResultLine mindId={mind.id} />
     </div>
   );

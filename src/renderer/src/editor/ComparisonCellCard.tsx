@@ -10,30 +10,21 @@ import {
   comparisonCellLocation,
   comparisonCellsSelected,
   comparisonCellText,
-  refillComparisonCells,
   startComparisonCellEdit,
   toggleComparisonCellsReviewed,
 } from "../comparisonCells";
-import { useComparisons } from "../comparisons";
 import { useTabPlace } from "../components/tabs/tabItems";
 import { buttonStyle } from "../components/ui";
 import { useT } from "../i18n";
 import { openCited, quoteSaysSo } from "../openCited";
 import { useAppStore } from "../store";
-import { ComparisonRefillEstimate } from "./ComparisonRefillEstimate";
 import { citationsIn } from "./copyNotes";
 import { useCitedOrigin } from "./mindContext";
 import { Popover } from "./Popover";
 import { SignOffLine } from "./SignOff";
 import { useComparisonCellSignOff } from "./signOffActions";
 
-export function ComparisonCellCard({
-  handle,
-  replace,
-}: {
-  handle: ComparisonCellHandle;
-  replace: boolean;
-}) {
+export function ComparisonCellCard({ handle }: { handle: ComparisonCellHandle }) {
   const origin = useCitedOrigin();
   const t = useT();
   const place = useTabPlace();
@@ -43,7 +34,6 @@ export function ComparisonCellCard({
   const location = comparisonCellLocation(handle);
   const documents = useAppStore((state) => state.documents);
   const kept = useAppStore((state) => state.keptCitationTexts);
-  const filling = useComparisons((state) => state.filling.has(handle.tableId));
   const checking = useComparisonCells((state) => state.checking[key] === true);
   const problem = useComparisonCells((state) => state.checkProblems[key]);
   const signOff = useComparisonCellSignOff(
@@ -65,31 +55,20 @@ export function ComparisonCellCard({
     if (row.attrs.documentId === handle.documentId)
       rowName = String(row.attrs.documentName ?? documentName);
   });
-  const active = filling && (cell.status === "waiting" || cell.status === "writing");
   const close = () => useComparisonCells.getState().closeCard();
-  const refill = () => {
-    if (cell.edited && !replace) {
-      useComparisonCells.getState().openCard(ref, true);
-      return;
-    }
-    refillComparisonCells(handle);
-    close();
-  };
   const verdict = checking
     ? t("comparison.cell.checking")
-    : active
-      ? t(cell.status === "writing" ? "comparison.cell.writing" : "comparison.cell.waiting")
-      : cell.status === "waiting"
-        ? t("comparison.cell.stopped")
-        : cell.status === "failed"
-          ? (() => {
-              if (!cell.problem) return t("comparison.cell.failed");
-              const message = cellProblemMessage(cell.problem, cell.message);
-              return t(message.key, message.params);
-            })()
-          : cell.edited
-            ? t("comparison.cell.edited")
-            : t("comparison.cell.answer");
+    : cell.status === "waiting" || cell.status === "writing"
+      ? t("comparison.cell.stopped")
+      : cell.status === "failed"
+        ? (() => {
+            if (!cell.problem) return t("comparison.cell.failed");
+            const message = cellProblemMessage(cell.problem, cell.message);
+            return t(message.key, message.params);
+          })()
+        : cell.edited
+          ? t("comparison.cell.edited")
+          : t("comparison.cell.answer");
   const openSource = (citation: Partial<CitationAttributes>, index: number) => {
     const state = citationState(citation, documents, kept);
     if (!state.documentId) return;
@@ -182,67 +161,31 @@ export function ComparisonCellCard({
             </div>
           );
         })}
-        {handle.editor.isEditable && !replace && (
-          <ComparisonRefillEstimate handle={handle} mode="refill" requested={[ref]} />
-        )}
         <div className="comparison-cell-card-actions">
-          {replace ? (
-            <>
-              <span>{t("comparison.cell.replaceAsk")}</span>
-              <button
-                ref={first}
-                type="button"
-                className={buttonStyle("primary", "sm")}
-                onClick={refill}
-              >
-                {t("comparison.cell.replace")}
-              </button>
-              <button
-                type="button"
-                className={buttonStyle("ghost", "sm")}
-                onClick={() => useComparisonCells.getState().openCard(ref, false)}
-              >
-                {t("comparison.cell.cancel")}
-              </button>
-            </>
-          ) : (
-            <>
-              {handle.editor.isEditable && (
-                <button
-                  ref={first}
-                  type="button"
-                  className={buttonStyle("secondary", "sm")}
-                  disabled={active}
-                  onClick={refill}
-                >
-                  {t("comparison.cell.fillAgain")}
-                </button>
-              )}
-              {handle.editor.isEditable && (
-                <button
-                  type="button"
-                  className={buttonStyle("secondary", "sm")}
-                  disabled={active || checking}
-                  onClick={() => startComparisonCellEdit(handle)}
-                >
-                  {t("comparison.cell.edit")}
-                </button>
-              )}
-              {handle.editor.isEditable && (
-                <button
-                  type="button"
-                  className={buttonStyle("ghost", "sm")}
-                  aria-pressed={mine}
-                  disabled={cell.status !== "done" || checking}
-                  onClick={() => {
-                    toggleComparisonCellsReviewed(handle, comparisonCellsSelected(handle));
-                    close();
-                  }}
-                >
-                  {t(mine ? "comparison.cell.unmarkReviewed" : "comparison.cell.markReviewed")}
-                </button>
-              )}
-            </>
+          {handle.editor.isEditable && (
+            <button
+              ref={first}
+              type="button"
+              className={buttonStyle("secondary", "sm")}
+              disabled={checking}
+              onClick={() => startComparisonCellEdit(handle)}
+            >
+              {t("comparison.cell.edit")}
+            </button>
+          )}
+          {handle.editor.isEditable && (
+            <button
+              type="button"
+              className={buttonStyle("ghost", "sm")}
+              aria-pressed={mine}
+              disabled={cell.status !== "done" || checking}
+              onClick={() => {
+                toggleComparisonCellsReviewed(handle, comparisonCellsSelected(handle));
+                close();
+              }}
+            >
+              {t(mine ? "comparison.cell.unmarkReviewed" : "comparison.cell.markReviewed")}
+            </button>
           )}
         </div>
       </section>

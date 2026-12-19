@@ -252,7 +252,6 @@ export function citeWhileWritingItems(
     {
       id: "link-document",
       label: "editor.slash.linkDocument",
-      // "document" stays Compare Documents…'s, which it finds, as before #281.
       keywords: ["link", "file", "mention", "lianjie", "wendang", "文档"],
       icon: "@",
       run(editor, range) {

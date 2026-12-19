@@ -18,8 +18,6 @@ export const OBJECT_KINDS = [
   "citation",
   "chart",
   "comparisonTable",
-  "comparisonRow",
-  "comparisonColumn",
   "comparisonCell",
   "answer",
   "check",

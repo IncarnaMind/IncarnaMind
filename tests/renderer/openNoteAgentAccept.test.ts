@@ -90,8 +90,6 @@ const bridge = new Proxy(
       access: "edit" as const,
     })),
     closeMind: vi.fn(async () => undefined),
-    watchComparisonMind: vi.fn(async () => undefined),
-    unwatchComparisonMind: vi.fn(async () => undefined),
   },
   {
     get(target, prop: string) {

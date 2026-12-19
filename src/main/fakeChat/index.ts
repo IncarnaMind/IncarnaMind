@@ -23,7 +23,6 @@ import { APICallError, StreamProviderError } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import type { ChatModelFactory, MeetingSummaryItem } from "../../core";
 import { searchParts } from "./answers";
-import { isCell } from "./cells";
 import { CHECK_RUN, fakeRestate, fakeSentenceBatch, thinksPastItsRoom } from "./checks";
 import { fakeClaims, findsClaims } from "./claims";
 import { fakeRecordJudgement } from "./confirm";
@@ -70,8 +69,6 @@ const QUESTION_FAILURES: readonly {
   { when: /\bno connection\b/i, message: "Cannot connect to API: fetch failed" },
 ];
 
-/** The cells whose provider has refused them once already ("busy" in the Question). */
-const refusedOnce = new Set<string>();
 const offline = new Set<string>();
 const overloadedOnce = new Set<string>();
 /** The Questions a provider has told to "slow down" once already (#2944). */
@@ -283,8 +280,6 @@ const slowCheck = {
   holdSort: false,
   holdCite: false,
   holdAsked: false,
-  holdCellStart: false,
-  holdCellFinish: false,
   waiting: [] as (() => void)[],
   /** What each step in `waiting` is: a step of a sentence's check Run, or another. */
   kinds: [] as ("check-run" | "other")[],
@@ -448,19 +443,6 @@ export const createFakeChatModel: ChatModelFactory = (spec) => {
           statusCode: 404,
         });
       }
-      // A busy provider refuses each "busy" cell's first request once, as an HTTP 429.
-      const cell =
-        isCell(prompt) && /\bbusy\b/i.test(lastQuestion(prompt)) ? lastUserText(prompt) : null;
-      if (cell && !refusedOnce.has(cell)) {
-        refusedOnce.add(cell);
-        throw new APICallError({
-          message: "Too Many Requests",
-          url: "http://127.0.0.1/v1/chat/completions",
-          requestBodyValues: {},
-          statusCode: 429,
-          isRetryable: false,
-        });
-      }
       const question = lastQuestion(prompt);
       if (/refused request/i.test(question)) {
         throw new APICallError({
@@ -554,20 +536,7 @@ export const createFakeChatModel: ChatModelFactory = (spec) => {
             if (headings >= 2) await holdUntilStopped();
             if (part.delta.includes("##")) headings++;
           }
-          if (slow && part.type === "stream-start") {
-            if (slowCheck.holdCellStart && isCell(prompt)) await held("other");
-            else await wait(SLOW_STEP_MS);
-          }
-          // A slow cell's words stand a moment before its Answer ends, for a test to see them.
-          if (
-            slow &&
-            part.type === "finish" &&
-            part.finishReason.unified === "stop" &&
-            isCell(prompt)
-          ) {
-            if (slowCheck.holdCellFinish) await held("other");
-            else await wait(SLOW_STEP_MS);
-          }
+          if (slow && part.type === "stream-start") await wait(SLOW_STEP_MS);
           if (part.type === "text-delta" || part.type === "tool-input-delta") {
             await wait(slow ? SLOW_WORD_MS : edit ? EDIT_WORD_MS : WORD_DELAY_MS);
           }

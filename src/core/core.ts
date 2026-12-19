@@ -276,7 +276,6 @@ import { markReadSet } from "./checkRecord/markReadSet";
 import { createWallGate, NO_READING_REASONS, withheldDocumentLabel } from "./checkRecord/wallGate";
 import { createCitationStyles } from "./citationStyles";
 import { type CitedPages, type CitedPlace, createCitedPages } from "./citedPages";
-import { COMPARISON_TASK, createComparisons } from "./comparisons";
 import { createConnectors } from "./connectors";
 import { connectorDirectory } from "./connectors/directory";
 import { createConnectorRegistry, REGISTRY, REGISTRY_SENDS } from "./connectors/registry";
@@ -704,7 +703,6 @@ export interface Core extends CoreApi, CoreEventSource {
   citedPageImage(citation: CitedPlace): Promise<DrawnPage | null>;
   /**
    * Starts a Task of a kind the host registered (`CoreAdapters.taskKinds`).
-   * Comparison tables start theirs through `compareDocuments`.
    */
   startTask(kind: string, mindId: string | null, input: unknown): Task;
   /**
@@ -1108,7 +1106,6 @@ export function createCore(adapters: CoreAdapters): Core {
       aiUse.contentStored(mindId);
       checkpoints.edited(mindId);
       mindIndex.contentStored(mindId);
-      comparisons.mindChanged(mindId);
       checks.mindChanged(mindId);
       noteConversations.changed(mindId);
       syncMeetingTemplate?.(mindId);
@@ -2856,47 +2853,8 @@ export function createCore(adapters: CoreAdapters): Core {
     reportError: (error) => console.error(error),
   });
 
-  // Compare Documents (#98): each cell an Answer from one Document, its evidence as a check's.
-  const comparisons = createComparisons({
-    content,
-    requireMind: (mindId) => writableMind(mindId).id,
-    mindExists,
-    answers,
-    chat: {
-      providerExists: (providerId) => chat.exists(providerId),
-      readiness: (choice) => chat.readiness(choice),
-      prepareModel: (choice) => chat.prepareModel(choice),
-      runsLocally: (choice) => chat.metered(choice)?.billing === "free",
-    },
-    documents: {
-      live: (ids) => documents.getMany(ids),
-      searchableCount: (ids) => documents.searchableCount(ids),
-    },
-    evidence: (ids, mindId) => {
-      const allowed =
-        resolveScope({ folderIds: [], tagIds: [], documentIds: [...ids] }, mindId) ?? [];
-      const permitted = ids.filter((id) => allowed.includes(id));
-      return evidence.scope(mindId, permitted).documentIds ?? [...permitted];
-    },
-    changes,
-    tasks: {
-      start: (kind, mindId, input) => tasks.start(kind, mindId, input),
-      unfinished: () => tasks.unfinished(),
-      isLive: (taskId) => tasks.isLive(taskId),
-      updateInput: (taskId, input) => tasks.updateInput(taskId, input),
-      resume: (taskId) => tasks.resume(taskId),
-      stop: (taskId) => tasks.stop(taskId),
-    },
-    emit: (event, payload) => events.emit(event, payload),
-    reportError: (error) => console.error(error),
-  });
-
   /** A Task's name, as its notification says it. */
-  const taskName = (kind: string) =>
-    translate(
-      settings.get().language,
-      kind === COMPARISON_TASK ? "task.kind.comparison" : "task.kind.other",
-    );
+  const taskName = (kind: string) => translate(settings.get().language, "task.kind.other");
   /** Whether a Mind is the tab shown in a group of one of these windows. */
   const mindShown = (mindId: string | null, windowIds: readonly string[]) =>
     mindId !== null &&
@@ -2939,13 +2897,13 @@ export function createCore(adapters: CoreAdapters): Core {
         events.emit("task.shown", { taskId: task.id, mindId: task.mindId, blockId: task.blockId }),
     );
   };
-  // Tasks (#126): their journal survives a force-quit; comparison tables fill as one.
-  const taskKinds: TaskKind[] = [comparisons.taskKind, ...(adapters.taskKinds ?? [])];
+  // Tasks (#126): their journal survives a force-quit.
+  const taskKinds: TaskKind[] = [...(adapters.taskKinds ?? [])];
   const tasks = createTasks({
     db,
     now,
     kinds: taskKinds,
-    retired: ["research"],
+    retired: ["research", "comparison"],
     approvals: {
       decide: (call) => approvals.decide(call),
       request: (call, signal) => approvals.request(call, signal),
@@ -3589,8 +3547,6 @@ export function createCore(adapters: CoreAdapters): Core {
         gone: (clientId) => checks.forgetCheckWindow(clientId),
         reloaded: (clientId) => checks.forgetCheckWindow(clientId),
       },
-      // A reloaded page keeps its id and its Notes open, so a column change still waits for it.
-      { calls: ["watchComparisonMind"], gone: (clientId) => comparisons.forgetWindow(clientId) },
       // A reloaded page shows no editor open, so its held messages wait for none (#3765), and has
       // forgotten the requests it asked, whose changes it would apply once they end (#3901).
       {
@@ -8838,35 +8794,6 @@ export function createCore(adapters: CoreAdapters): Core {
       if (!metered) throw new InvalidInputError("There is no model to estimate for.");
       return meter.estimate(metered, items, searches, each);
     },
-    compareDocuments: (input) => inFlow("comparison", () => comparisons.compareDocuments(input)),
-    fillComparisonTable: (input) =>
-      inFlow("comparison", () => comparisons.fillComparisonTable(input)),
-    moveComparisonColumn: (input) =>
-      inFlow("comparison", async () => comparisons.moveColumn(input)),
-    editComparisonColumn: (input) =>
-      inFlow("comparison", async () => comparisons.editColumn(input)),
-    insertComparisonColumn: (input) =>
-      inFlow("comparison", async () => comparisons.insertColumn(input)),
-    duplicateComparisonColumn: (input) =>
-      inFlow("comparison", async () => comparisons.duplicateColumn(input)),
-    removeComparisonColumn: (input) =>
-      inFlow("comparison", async () => comparisons.removeColumn(input)),
-    resizeComparisonColumn: (input) =>
-      inFlow("comparison", async () => comparisons.resizeColumn(input)),
-    setComparisonColumnHidden: (input) =>
-      inFlow("comparison", async () => comparisons.hideColumn(input)),
-    addComparisonRows: (input) => inFlow("comparison", async () => comparisons.addRows(input)),
-    removeComparisonRow: (input) => inFlow("comparison", async () => comparisons.removeRow(input)),
-    moveComparisonRow: (input) => inFlow("comparison", async () => comparisons.moveRow(input)),
-    undoComparisonStructure: (input) =>
-      inFlow("comparison", () => comparisons.undoStructure(input)),
-    redoComparisonStructure: (input) =>
-      inFlow("comparison", () => comparisons.redoStructure(input)),
-    watchComparisonMind: (input) => comparisons.watchMind(input),
-    unwatchComparisonMind: (input) => comparisons.unwatchMind(input),
-    acknowledgeComparisonStructure: (input) => comparisons.acknowledge(input),
-    stopComparisonTable: (input) => comparisons.stop(input),
-    listFillingComparisons: async () => comparisons.filling(),
     listTasks: async () => tasks.list(),
     pauseTask: (taskId) => tasks.pause(taskId),
     resumeTask: (taskId) => tasks.resume(taskId),

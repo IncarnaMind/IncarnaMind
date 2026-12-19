@@ -86,12 +86,6 @@ vi.mock("../../src/renderer/src/core", () => ({
     saveCheckpoint: async (mindId: string, reason: string) => {
       bridge.calls.push(`saveCheckpoint:${mindId}:${reason}`);
     },
-    undoComparisonStructure: async ({ step }: { step: string }) => {
-      bridge.calls.push(`undoComparisonStructure:${step}`);
-      return { moved: true };
-    },
-    watchComparisonMind: async () => undefined,
-    unwatchComparisonMind: async () => undefined,
   },
 }));
 
@@ -101,9 +95,6 @@ const { drawHistory, keptHistory } = await import("../../src/renderer/src/editor
 const { followSteps, offerEditorUndo } = await import("../../src/renderer/src/editor/editorUndo");
 const { cursorAtLeaving, cursorToKeep, shownSelection } = await import(
   "../../src/renderer/src/editor/shownSelection"
-);
-const { offerStructureUndo, reserveStructureStep, undoNoteHistory } = await import(
-  "../../src/renderer/src/editor/comparisonStructureUndo"
 );
 const { useUndo, nextToUndo } = await import("../../src/renderer/src/undo");
 const { redoInNote, undoInNote } = await import("../../src/renderer/src/editor/noteUndoKeys");
@@ -1030,36 +1021,6 @@ describe("the place a tab keeps", () => {
     shown.editor.commands.setTextSelection(2);
     expect(cursorToKeep(shown.editor, left)).toEqual({ anchor: 2, head: 2 });
     expect(cursorToKeep(shown.editor, null)).toEqual({ anchor: 2, head: 2 });
-  });
-});
-
-describe("an edit that ends with nothing to keep", () => {
-  // protects=the steps a failed edit wrote leave the Note's history the way every step does, so what orders the Note's steps with a Comparison's column changes hears it: ⌘Z after an edit that failed takes back the column change made before it, not the typing before that (#3115); fails_when=a failed edit's steps go without a word, and ⌘Z then skips the column change; no_claim=why the edit failed, the core's.
-  test("a failed edit's steps leave the history, and ⌘Z takes back the column change before it", async () => {
-    serverWith([ORIGINAL]);
-    const shown = await showInTab("tab-1", true);
-    typeIn(shown.editor, "Original", " typed");
-    shown.history.stopCapturing();
-    const seq = reserveStructureStep(shown.editor);
-    offerStructureUndo(
-      shown.editor,
-      { mindId: MIND, tableId: "table", step: "column", said: (t) => t("aiText.markedAsMine") },
-      seq,
-    );
-    const edit = startApplying(shown.editor, MIND, "req-1");
-    if (!edit) throw new Error("The edit didn't start.");
-    fromCore(
-      (note) => writeAs(note, [{ ...ORIGINAL, content: [made("Original typed")] }, PROPOSED]),
-      {
-        requestId: "req-1",
-        request: "request",
-        apply: true,
-      },
-    );
-    expect(await finishApplying(edit, { kind: "cancelled" })).toBeNull();
-    expect(undoNoteHistory(shown.editor)).toBe(true);
-    await vi.waitFor(() => expect(bridge.calls).toContain("undoComparisonStructure:column"));
-    expect(linesOf(shown.editor)[0]).toBe("Original typed");
   });
 });
 

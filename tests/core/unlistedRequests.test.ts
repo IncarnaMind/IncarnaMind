@@ -2,8 +2,7 @@
  * A model the lists beside the catalog don't name, and a listed one in a flow they don't admit it
  * to, is sent what main sends it, word for word (#489): every request of a Question, a follow-up
  * that keeps a Citation, an assistant turn, an assistant follow-up, and a Question and a check
- * whose record is fixed before the model writes on; and Claude Haiku 5.5's in a comparison
- * table's cell and a Meeting's notes. Each with its system prompt, messages, Tool definitions and
+ * whose record is fixed before the model writes on; and Claude Haiku 5.5's in a Meeting's notes. Each with its system prompt, messages, Tool definitions and
  * Tool results, against the requests recorded on main: so its Runs also end where main's do. A
  * change meant for every model, a prompt's or a Tool description's, records them again in the
  * same pull request: `npx vitest run tests/core/unlistedRequests.test.ts -u`.
@@ -21,9 +20,7 @@ import {
   shownPassages,
   transcriptCitations,
 } from "../helpers/citations";
-import { cellModel, compare } from "../helpers/comparisons";
-import { createTempDataFolder, startCore } from "../helpers/core";
-import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { createTempDataFolder } from "../helpers/core";
 import { connectToMind } from "../helpers/mindClient";
 import { heading, note, question, readMind, writeMind } from "../helpers/minds";
 import {
@@ -31,7 +28,6 @@ import {
   type ModelCall,
   type ScriptedReply,
   scriptedModel,
-  scriptedModels,
 } from "../helpers/models";
 import { transcribingCore } from "../helpers/transcription";
 
@@ -96,33 +92,6 @@ async function withHaiku(core: Core) {
     modelId: "claude-haiku-5-5",
   });
   if (saved.service) await core.allowDataFlow("chat", saved.service.id);
-}
-
-/** One cell of a comparison table, filled by Claude Haiku 5.5: every request it made. */
-async function cellFilled() {
-  const model = cellModel();
-  const core = startCore(await createTempDataFolder(), {
-    createChatModel: scriptedModels(model).createChatModel,
-  });
-  await withHaiku(core);
-  const sources = await createSourceFolder();
-  const [corvane] = await addAndProcess(core, [
-    await writeSourceFile(
-      sources,
-      "Corvane.txt",
-      "Corvane Agreement.\nTermination notice: 90 days.",
-    ),
-  ]);
-  if (!corvane) throw new Error("The Document wasn't added.");
-  const mind = await core.createMind({ title: "Shortlist" });
-  const client = await connectToMind(core, mind.id);
-  await compare(core, client, {
-    mindId: mind.id,
-    documentIds: [corvane.id],
-    questions: ["Termination notice"],
-  });
-  core.close();
-  return requests(model);
 }
 
 const PRICE = "We agreed the enterprise price is 45 dollars a seat";
@@ -272,7 +241,7 @@ const normalised = (value: unknown) =>
 describe("A model no list names, or one in a flow no list admits it to", {
   timeout: 60_000,
 }, () => {
-  test("is sent main's requests, word for word, for Questions, follow-ups, fixes and checks, as is Claude Haiku 5.5 for a cell and a Meeting's notes", async () => {
+  test("is sent main's requests, word for word, for Questions, follow-ups, fixes and checks, as is Claude Haiku 5.5 for a Meeting's notes", async () => {
     const asked = tidesModel();
     const inMind = await setUpWithDocuments(asked, [TIDES]);
     await askAndFinish(inMind.core, inMind.client, inMind.mind.id, FIRST);
@@ -327,7 +296,6 @@ describe("A model no list names, or one in a flow no list admits it to", {
         assistantFollowUp: requests(inAssistant, turn),
         fixedThenWritten: requests(fixed),
         checkFixedThenVerdict: requests(checked),
-        haikuComparisonCell: await cellFilled(),
         haikuMeetingNotes: await notesFilled(),
       }),
     ).toMatchFileSnapshot("../fixtures/answers/unlisted-requests.json.snap");

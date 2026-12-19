@@ -344,7 +344,7 @@ describe("A Folder that keeps its work inside it", () => {
   });
 
   test("leaves both walled Folders out of an outside Note's All Documents scope", async () => {
-    const { core, looseMind, clientA, clientB, otherDocument } = await setUp();
+    const { core, clientA, clientB } = await setUp();
     for (const folder of [clientA, clientB]) {
       await core.updateLibraryGroup(folder.id, {
         name: folder.name,
@@ -354,13 +354,6 @@ describe("A Folder that keeps its work inside it", () => {
     }
 
     expect(await core.countScopeDocuments(NO_SCOPE)).toBe(1);
-    await expect(
-      core.compareDocuments({
-        mindId: looseMind.id,
-        documentIds: [otherDocument.id],
-        questions: ["What is the notice?"],
-      }),
-    ).resolves.toMatchObject({ started: true });
   });
 
   test("does not turn a Note that exists nowhere into a wall refusal", async () => {
@@ -379,23 +372,6 @@ describe("A Folder that keeps its work inside it", () => {
     const answer = await askAssistant(core, { text: "Read No such note", mindId: mind.id });
     expect(answer.text).toContain("Good answer");
     expect(answer.text).not.toContain("This Folder keeps its work inside it.");
-  });
-
-  test("Compare cannot bring another Folder's Document into a walled Note", async () => {
-    const { core, mind, clientA, documentB } = await setUp();
-    await core.updateLibraryGroup(clientA.id, {
-      name: clientA.name,
-      description: clientA.description,
-      keepInside: true,
-    });
-
-    await expect(
-      core.compareDocuments({
-        mindId: mind.id,
-        documentIds: [documentB.id],
-        questions: ["What is the termination notice?"],
-      }),
-    ).rejects.toThrow();
   });
 
   test("keeps walled Notes out of an outside assistant and check", async () => {

@@ -26,15 +26,6 @@ function put(task: Task): void {
   useTasks.setState((state) => ({ tasks: { ...state.tasks, [task.id]: task } }));
 }
 
-/** The unfinished Task filling a comparison table, if any. */
-export function tableTask(state: TasksState, tableId: string): Task | null {
-  return (
-    Object.values(state.tasks).find(
-      (task) => task.blockId === tableId && task.finishedAt === null,
-    ) ?? null
-  );
-}
-
 export const pauseTask = (taskId: string) => core.pauseTask(taskId).then(put, report);
 export const resumeTask = (taskId: string) => core.resumeTask(taskId).then(put, report);
 export const stopTask = (taskId: string) => core.stopTask(taskId).then(put, report);

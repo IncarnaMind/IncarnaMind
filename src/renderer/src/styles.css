@@ -13335,18 +13335,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     color: var(--color-ink);
-    cursor: text;
-  }
-  .comparison-name-field {
-    min-width: 120px;
-    max-width: 340px;
-    padding: 1px 6px;
-    border: 1px solid var(--color-accent);
-    border-radius: 4px;
-    background: var(--color-sheet);
-    font: inherit;
-    color: var(--color-ink);
-    outline: none;
   }
   .comparison-sep {
     flex: none;
@@ -13377,7 +13365,6 @@
       text-decoration: none;
     }
   }
-  .comparison-progress,
   .comparison-proposal {
     display: inline-flex;
     flex: none;
@@ -13393,8 +13380,7 @@
   }
   .comparison-action,
   .comparison-back,
-  .comparison-export,
-  .comparison-add-question {
+  .comparison-export {
     display: inline-flex;
     flex: none;
     align-items: center;
@@ -13438,32 +13424,8 @@
       color: var(--color-ink);
     }
   }
-  .comparison-problem {
-    margin: -2px 0 6px;
-  }
   .comparison-frame {
     position: relative;
-  }
-  /*
-   * "+ Question" stands beside the heading row, outside the table, where the card leaves
-   * the margin room for it; otherwise, and expanded, in the title line.
-   */
-  .comparison-add-question--side {
-    position: absolute;
-    top: 6px;
-    left: calc(100% + 8px);
-    display: none;
-    color: var(--color-ink-meta);
-  }
-  @container mind (width >= 1240px) {
-    .comparison-table:not([data-expanded]) {
-      .comparison-add-question--side {
-        display: inline-flex;
-      }
-      .comparison-add-question--head {
-        display: none;
-      }
-    }
   }
   .comparison-scroll {
     display: grid;
@@ -13506,103 +13468,12 @@
     gap: 4px;
     user-select: none;
   }
-  .comparison-question[tabindex] {
-    cursor: grab;
-  }
-  .comparison-question[data-dragging] {
-    cursor: grabbing;
-    opacity: 0.6;
-  }
-  /* Where a dragged column would land: a rule at the edge it lands against. */
-  .comparison-question[data-drop="before"]::before,
-  .comparison-question[data-drop="after"]::after {
-    content: "";
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    z-index: 4;
-    width: 2px;
-    background: var(--color-accent);
-  }
-  .comparison-question[data-drop="before"]::before {
-    left: -1px;
-  }
-  .comparison-question[data-drop="after"]::after {
-    right: -1px;
-  }
-  /* The shared pane divider, on the heading's edge: its rule and grip show while it is used. */
-  .comparison-column-resize {
-    position: absolute;
-    top: 0;
-    right: -4px;
-    bottom: 0;
-    z-index: 3;
-    display: flex;
-    justify-content: center;
-    width: 9px;
-    pointer-events: none;
-  }
-  .comparison-column-resize > .pane-divider {
-    height: 100%;
-    background: transparent;
-    pointer-events: auto;
-  }
-  .comparison-column-resize > .pane-divider:hover,
-  .comparison-column-resize > .pane-divider:active,
-  .comparison-column-resize > .pane-divider:focus-visible {
-    background: var(--color-accent);
-  }
-  html[data-comparison-column-drag] {
-    cursor: grabbing;
-    user-select: none;
-  }
-  .comparison-question:focus-visible {
-    outline: 2px solid var(--color-accent);
-    outline-offset: -2px;
-  }
   .comparison-question-label {
     flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-  .comparison-question-menu {
-    flex: none;
-    margin: -2px -4px -2px 0;
-    padding: 1px;
-    border-radius: 4px;
-    color: var(--color-ink-meta);
-    opacity: 0;
-  }
-  .comparison-question:hover .comparison-question-menu,
-  .comparison-question:focus-within .comparison-question-menu,
-  .comparison-question-menu:focus-visible {
-    opacity: 1;
-  }
-  .comparison-question-menu:hover {
-    background: var(--color-hover);
-    color: var(--color-ink);
-  }
-  .comparison-question-fields,
-  .comparison-question-new {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 0;
-    width: 100%;
-  }
-  .comparison-question-fields input,
-  .comparison-question-new input {
-    width: 100%;
-    padding: 2px 6px;
-    border: 1px solid var(--color-accent);
-    border-radius: 4px;
-    background: var(--color-sheet);
-    font: inherit;
-    color: var(--color-ink);
-    outline: none;
   }
   /* The Document column stays as the table scrolls sideways. */
   .comparison-corner,
@@ -13644,8 +13515,7 @@
     gap: 1px;
     margin-left: auto;
   }
-  .comparison-row-open,
-  .comparison-row-menu {
+  .comparison-row-open {
     display: inline-flex;
     flex: none;
     align-items: center;
@@ -13662,29 +13532,12 @@
     }
   }
   .comparison-document:hover .comparison-row-open,
-  .comparison-document:hover .comparison-row-menu,
   .comparison-document:focus-within .comparison-row-open,
-  .comparison-document:focus-within .comparison-row-menu,
-  .comparison-row-open:focus-visible,
-  .comparison-row-menu:focus-visible {
+  .comparison-row-open:focus-visible {
     opacity: 1;
   }
   .comparison-row[hidden] {
     display: none;
-  }
-  .comparison-row[data-dragging="true"] > .comparison-document {
-    opacity: 0.55;
-  }
-  .comparison-row[data-drop="before"] > .comparison-document,
-  .comparison-row[data-drop="before"] > .comparison-row-cells > .comparison-cell {
-    box-shadow: inset 0 2px 0 var(--color-accent);
-  }
-  .comparison-row[data-drop="after"] > .comparison-document,
-  .comparison-row[data-drop="after"] > .comparison-row-cells > .comparison-cell {
-    box-shadow: inset 0 -2px 0 var(--color-accent);
-  }
-  html[data-comparison-row-drag] {
-    cursor: grabbing;
   }
   .comparison-document-removed {
     font-weight: 400;
@@ -13721,8 +13574,6 @@
     }
   }
   /* Its text, or what it says in its place: never an empty cell. */
-  .comparison-cell-running,
-  .comparison-cell-reading,
   .comparison-cell-stopped,
   .comparison-cell-problem {
     display: none;
@@ -13734,54 +13585,11 @@
   .comparison-cell:not([data-status="done"]) > .comparison-cell-content {
     display: none;
   }
-  /* Words arriving, while the table fills: a table that is not filling hides what a quit left half written. */
-  .comparison-table[data-filling]
-    .comparison-cell[data-status="writing"][data-streaming]
-    > .comparison-cell-content {
-    display: block;
-  }
-  .comparison-table[data-filling]
-    .comparison-cell[data-status="waiting"]
-    > .comparison-cell-running,
-  .comparison-table[data-waiting]
-    .comparison-cell:is([data-status="waiting"], [data-status="writing"])
-    > .comparison-cell-running,
-  .comparison-table[data-filling]
-    .comparison-cell[data-status="writing"]:not([data-streaming])
-    > .comparison-cell-reading,
-  .comparison-table:not([data-filling], [data-waiting])
-    .comparison-cell:is([data-status="waiting"], [data-status="writing"])
-    > .comparison-cell-stopped,
+  .comparison-cell:is([data-status="waiting"], [data-status="writing"]) > .comparison-cell-stopped,
   .comparison-cell[data-status="failed"] > .comparison-cell-problem {
     display: flex;
     align-items: flex-start;
     gap: 6px;
-  }
-  /* A reworded column's old Answer, greyed until its new one arrives. */
-  .comparison-cell-stale {
-    display: none;
-    white-space: pre-wrap;
-    color: var(--color-ink-meta);
-  }
-  .comparison-cell[data-stale="true"] > .comparison-cell-stale {
-    display: block;
-  }
-  .comparison-cell[data-stale="true"] > .comparison-cell-content,
-  .comparison-cell[data-stale="true"] > .comparison-cell-running,
-  .comparison-cell[data-stale="true"] > .comparison-cell-reading,
-  .comparison-cell[data-stale="true"] > .comparison-cell-stopped,
-  .comparison-cell[data-stale="true"] > .comparison-cell-problem {
-    display: none;
-  }
-  .comparison-cell-reading::before {
-    content: "";
-    flex: none;
-    margin-top: 9px;
-    width: 6px;
-    height: 6px;
-    border-radius: 9999px;
-    background: var(--color-accent);
-    animation: mind-pulse 1.6s ease-in-out infinite;
   }
   /* On the reason's first line, however many it takes. */
   .comparison-cell-mark {
@@ -13854,311 +13662,6 @@
     .comparison-corner {
       z-index: 3;
     }
-  }
-
-  /* The Compare Documents sheet, docked at the foot of the Mind in its column's measure. */
-  /* Its gutter as the note's, which keeps room for a scrollbar, so the two measures line up. */
-  .compare-sheet-dock {
-    container: mind / inline-size;
-    flex: none;
-    overflow: hidden;
-    scrollbar-gutter: stable;
-  }
-  .compare-sheet-dock:empty {
-    display: none;
-  }
-  .compare-sheet {
-    margin-bottom: 16px;
-    border: 1px solid var(--color-rule-strong);
-    border-radius: 12px;
-    background: var(--color-sheet);
-    font-family: var(--font-sans);
-    font-size: var(--text-ui);
-    line-height: var(--text-ui--line-height);
-    color: var(--color-ink);
-  }
-  .compare-sheet-body {
-    display: grid;
-    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-    gap: 24px;
-    padding: 14px 16px 12px;
-    border-bottom: 1px solid var(--color-rule);
-  }
-  .compare-sheet-documents {
-    /* Drawn first, though after the Questions in the Tab order: Tab from a Question reaches select all. */
-    order: -1;
-  }
-  .compare-sheet-heading {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    min-height: 24px;
-    margin-bottom: 6px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-secondary);
-  }
-  .compare-sheet-count {
-    flex: none;
-    font-weight: 400;
-    color: var(--color-ink-meta);
-  }
-  .compare-sheet-scope {
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    gap: 8px;
-  }
-  .compare-sheet-select-all {
-    flex: none;
-    width: 15px;
-    height: 15px;
-    accent-color: var(--color-ink);
-  }
-  .compare-sheet-hint {
-    margin-top: 6px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
-  }
-  .compare-sheet-source {
-    display: inline-flex;
-    min-width: 0;
-    align-items: center;
-    gap: 4px;
-    margin-left: -4px;
-    padding: 2px 4px;
-    border-radius: 4px;
-
-    &:hover,
-    &[aria-expanded="true"] {
-      background: var(--color-hover);
-    }
-  }
-  .compare-sheet-list {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0 16px;
-    max-height: 168px;
-    overflow-y: auto;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .compare-sheet-document {
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    gap: 8px;
-    height: 28px;
-    cursor: default;
-
-    input {
-      flex: none;
-      width: 15px;
-      height: 15px;
-      accent-color: var(--color-ink);
-    }
-  }
-  .compare-sheet-question-list {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .compare-sheet-question {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    height: 28px;
-    border-bottom: 1px solid var(--color-rule);
-
-    input {
-      flex: 1 1 auto;
-      min-width: 0;
-      border: 0;
-      background: transparent;
-      font: inherit;
-      color: var(--color-ink);
-      outline: none;
-    }
-    input::placeholder {
-      color: var(--color-ink-placeholder);
-    }
-    &:focus-within {
-      border-bottom-color: var(--color-accent);
-    }
-  }
-  .compare-sheet-number {
-    flex: none;
-    width: 12px;
-    font-size: var(--text-small);
-    color: var(--color-ink-meta);
-  }
-  .compare-sheet-remove {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: 20px;
-    height: 20px;
-    border-radius: 4px;
-    color: var(--color-ink-meta);
-    opacity: 0;
-
-    .compare-sheet-question:is(:hover, :focus-within) > & {
-      opacity: 1;
-    }
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .compare-sheet-add {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    margin-left: -4px;
-    padding: 0 4px;
-    border-radius: 4px;
-    font-size: var(--text-ui);
-    color: var(--color-ink-secondary);
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  .compare-sheet-instruction {
-    display: block;
-    width: 100%;
-    height: 40px;
-    padding: 0 16px;
-    border: 0;
-    background: transparent;
-    font: inherit;
-    color: var(--color-ink);
-    outline: none;
-
-    &::placeholder {
-      color: var(--color-ink-placeholder);
-    }
-  }
-  .compare-sheet-problem {
-    padding: 0 16px 4px;
-  }
-  .compare-sheet-estimate {
-    padding: 0 16px 8px;
-    text-align: end;
-    font-size: var(--text-ui);
-    line-height: 18px;
-    color: var(--color-ink);
-
-    &[aria-hidden="true"] {
-      visibility: hidden;
-    }
-  }
-  .compare-sheet-foot {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 0 8px 8px 12px;
-  }
-  .compare-sheet-ask {
-    padding: 0 8px 8px;
-  }
-  .compare-sheet-chip {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    gap: 6px;
-    margin-right: auto;
-    height: 26px;
-    padding: 0 4px 0 8px;
-    border: 1px solid var(--color-rule);
-    border-radius: 6px;
-    background: var(--color-frame);
-    font-size: var(--text-ui);
-
-    button {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 18px;
-      height: 18px;
-      border-radius: 4px;
-      color: var(--color-ink-meta);
-    }
-    button:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-  }
-  @container mind (width < 760px) {
-    .compare-sheet-body {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 14px;
-    }
-    .compare-sheet-list {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-  /* "Add Documents…" (#1837): the sheet's Document list, in a picker beside the table. */
-  .comparison-add-documents {
-    display: flex;
-    flex-direction: column;
-    width: 360px;
-    max-width: calc(100vw - 16px);
-    padding: 10px 12px 8px;
-    border: 1px solid var(--color-rule);
-    border-radius: 10px;
-    background: var(--color-sheet);
-    box-shadow: var(--shadow-popover);
-
-    .compare-sheet-list {
-      grid-template-columns: minmax(0, 1fr);
-      max-height: 248px;
-      margin: 4px 0 6px;
-    }
-    .compare-sheet-document input:disabled + span {
-      color: var(--color-ink-meta);
-    }
-  }
-  .comparison-add-heading {
-    padding: 0 2px 4px;
-    font-size: var(--text-ui);
-    line-height: 18px;
-    color: var(--color-ink);
-    outline: none;
-  }
-  .comparison-add-empty {
-    padding: 6px 2px;
-    font-size: var(--text-ui);
-    line-height: 18px;
-    color: var(--color-ink-meta);
-  }
-  .comparison-add-hint {
-    padding: 2px 2px 4px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-warning);
-  }
-  .comparison-add-estimate {
-    padding: 0 2px 6px;
-    font-size: var(--text-ui);
-    line-height: 18px;
-    color: var(--color-ink);
-    text-align: end;
-
-    &[hidden] {
-      display: none;
-    }
-  }
-  .comparison-add-foot {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
   }
 }
 
@@ -14233,7 +13736,6 @@
 :root:not([data-motion="on"]) :is(.margin-check-icon, .margin-check--reveal),
 :root:not([data-motion="on"]) .edit-pending-dot,
 :root:not([data-motion="on"]) .answer-writing::before,
-:root:not([data-motion="on"]) .comparison-cell-reading::before,
 :root:not([data-motion="on"]) .task-dot {
   animation: none;
 }

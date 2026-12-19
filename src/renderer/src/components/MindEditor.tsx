@@ -56,7 +56,6 @@ import { shortcutLabel } from "../commands/keymap";
 import { citationNumbersShown } from "../commands/page";
 import { commands } from "../commands/registry";
 import { commentIdsOf, commentOnSelection } from "../comments";
-import { useComparisons } from "../comparisons";
 import { useConversations } from "../conversations";
 import { core } from "../core";
 import { AnalysisTableView } from "../editor/AnalysisTableView";
@@ -122,7 +121,6 @@ import type { MathVisit } from "../editor/mathVisit";
 import { MeetingFillPlace } from "../editor/meetingFillPlace";
 import { MeetingNotes } from "../editor/meetingNotes";
 import {
-  CompareSheetSlotContext,
   MindIdContext,
   PageSlotsContext,
   SignOffsContext,
@@ -226,7 +224,6 @@ import { resumeTabCloseFocus, takeContentFocus } from "../tabFocus";
 import { useWalls } from "../turnWall";
 import { useUndo } from "../undo";
 import { hasWallOutsideFolder, keptInsideName, type WallLibrary, wallsOf } from "../walls";
-import { CompareSheet } from "./CompareSheet";
 import { StartGuide, useIsExample } from "./GettingStarted";
 import { MeetingFillAt } from "./MeetingFillAt";
 import { MindNotice } from "./MindNotice";
@@ -720,8 +717,6 @@ function MindEditorView({
   // The check badge stands with the Note's own controls at its top right (#3677).
   const [headSlot, setHeadSlot] = useState<HTMLElement | null>(null);
   const badgeTarget = headSlot ?? slots.badge ?? null;
-  const sheetSlot = useContext(CompareSheetSlotContext);
-  const comparing = useComparisons((state) => state.sheets[mindId] !== undefined);
   /**
    * Whether the Mind's cursor is where Add to note puts an Answer (#201): since
    * the editor last had the focus, only the assistant (its composer, its
@@ -1405,10 +1400,6 @@ function MindEditorView({
             )}
         </div>
         {guide && <StartGuide mindId={mindId} />}
-        {sheetSlot &&
-          comparing &&
-          !readOnly &&
-          createPortal(<CompareSheet mindId={mindId} doc={doc} editor={editor} />, sheetSlot)}
         {!readOnly && (
           <SelectionMenu
             editor={editor}

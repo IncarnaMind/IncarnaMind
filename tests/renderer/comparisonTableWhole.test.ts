@@ -4,17 +4,17 @@ import * as Y from "yjs";
 import { MIND_CONTENT_FIELD } from "../../src/core";
 import { createElement, type NodeJSON } from "../../src/core/answers/blocks";
 import {
-  duplicateComparisonTable,
   plainComparisonTable,
   removeComparisonTable,
+  showComparisonColumn,
 } from "../../src/renderer/src/comparisonTableWhole";
 import { useUndo } from "../../src/renderer/src/undo";
-import { comparisonQuestionsOf, comparisonTitleOf } from "../../src/shared/comparisons";
+import { comparisonQuestionsOf } from "../../src/shared/comparisons";
 import { translate } from "../../src/shared/i18n";
 import { boundEditorTo } from "../helpers/editor";
 
 vi.mock("../../src/renderer/src/core", () => ({
-  core: { on: () => () => undefined, fillComparisonTable: async () => ({ started: false }) },
+  core: { on: () => () => undefined },
   files: {},
 }));
 
@@ -63,11 +63,11 @@ const TABLE: NodeJSON = {
 };
 
 /** A note of a line and the table, and the editor bound to it as the window's is. */
-function boundNote(): Editor {
+function boundNote(table: NodeJSON = TABLE): Editor {
   const doc = new Y.Doc();
   doc
     .getXmlFragment(MIND_CONTENT_FIELD)
-    .push([createElement(paragraph("Shortlist")), createElement(TABLE)]);
+    .push([createElement(paragraph("Shortlist")), createElement(table)]);
   return boundEditorTo(doc);
 }
 
@@ -101,31 +101,6 @@ const undo = (editor: Editor) => {
 };
 
 describe("A comparison table's whole-table actions", () => {
-  test("a copy goes below it with its words, its own ids and a name that says it is a copy", async () => {
-    const editor = boundNote();
-    duplicateComparisonTable({ editor, mindId: "mind-1", tableId: "table-1" });
-    await vi.waitFor(() => expect(tables(editor)).toHaveLength(2));
-    const [original, copy] = tables(editor);
-    const questions = comparisonQuestionsOf(copy?.attrs ?? {});
-    expect(questions.map((question) => question.text)).toEqual([
-      "Termination notice",
-      "Governing law",
-    ]);
-    expect(questions[0]?.label).toBe("Notice");
-    expect(questions.map((question) => question.id)).not.toEqual(["q1", "q2"]);
-    expect(comparisonTitleOf(copy?.attrs ?? {})).toBe("Comparison table (copy)");
-    expect(copy?.textContent).toBe(original?.textContent);
-    expect(copy?.attrs.id).not.toBe("table-1");
-  });
-
-  test("one ⌘Z takes the copy out again", async () => {
-    const editor = boundNote();
-    duplicateComparisonTable({ editor, mindId: "mind-1", tableId: "table-1" });
-    await vi.waitFor(() => expect(tables(editor)).toHaveLength(2));
-    undo(editor);
-    await vi.waitFor(() => expect(tables(editor)).toHaveLength(1));
-  });
-
   test("delete takes the table out whole, and one ⌘Z puts it back with its Answers", async () => {
     const editor = boundNote();
     const before = tables(editor)[0]?.textContent;
@@ -163,14 +138,29 @@ describe("A comparison table's whole-table actions", () => {
     await vi.waitFor(() => expect(tables(editor)).toHaveLength(1));
   });
 
-  test("each action says what it did on the undo line, in both languages", async () => {
-    const duplicating = boundNote();
-    duplicateComparisonTable({ editor: duplicating, mindId: "mind-1", tableId: "table-1" });
-    await vi.waitFor(() => expect(tables(duplicating)).toHaveLength(2));
-    const copied = lineNow();
-    expect(said(copied, "en")).toBe("Duplicated “Comparison table”");
-    expect(said(copied, "zh-CN")).toBe("已复制“Comparison table”");
+  // protects=a column an earlier version hid is shown again from the table's menu, its Answers as they were, and one Undo hides it again (#4689); fails_when=the column stays hidden, another column changes, or Undo takes more than the one change; no_claim=the menu's own rows.
+  test("a hidden column is shown again with its Answers, and one ⌘Z hides it again", async () => {
+    const hidden = (editor: Editor) =>
+      comparisonQuestionsOf(tables(editor)[0]?.attrs ?? {}).map((question) => !!question.hidden);
+    const editor = boundNote({
+      ...TABLE,
+      attrs: {
+        id: "table-1",
+        questions: [
+          { id: "q1", text: "Termination notice", label: "Notice" },
+          { id: "q2", text: "Governing law", hidden: true },
+        ],
+      },
+    });
+    const before = tables(editor)[0]?.textContent;
+    showComparisonColumn({ editor, mindId: "mind-1", tableId: "table-1" }, "q2");
+    await vi.waitFor(() => expect(hidden(editor)).toEqual([false, false]));
+    expect(tables(editor)[0]?.textContent).toBe(before);
+    undo(editor);
+    await vi.waitFor(() => expect(hidden(editor)).toEqual([false, true]));
+  });
 
+  test("each action says what it did on the undo line, in both languages", async () => {
     const deleting = boundNote();
     removeComparisonTable({ editor: deleting, mindId: "mind-1", tableId: "table-1" });
     await vi.waitFor(() => expect(tables(deleting)).toHaveLength(0));

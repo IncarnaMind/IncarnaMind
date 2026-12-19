@@ -112,12 +112,6 @@ export const WordPageContext = createContext<(onPaper: boolean) => void>(() => {
 export type ReviewShown = "beside" | "over" | "folded" | "closed";
 
 /**
- * Where a Mind's Compare Documents sheet is drawn: at the foot of its tab,
- * below the note, which scrolls above it (see `MindTab`). Null until it is there.
- */
-export const CompareSheetSlotContext = createContext<HTMLElement | null>(null);
-
-/**
  * The footnote a node view is drawn in (`FootnoteText`), by its id, where a
  * Citation is part of the footnote and has no number of its own; null in the text.
  */

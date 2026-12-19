@@ -20,13 +20,13 @@ export interface ComparisonCheckProblem {
 interface ComparisonCellState {
   current: CellRef | null;
   selected: Readonly<Record<string, { anchor: ComparisonCellRef; cells: ComparisonCellRef[] }>>;
-  card: (CellRef & { replace?: boolean }) | null;
+  card: CellRef | null;
   editing: (CellRef & { first?: string }) | null;
   checkProblems: Readonly<Record<string, ComparisonCheckProblem>>;
   checking: Readonly<Record<string, boolean>>;
   select(handle: ComparisonCellHandle, mode?: "single" | "range" | "toggle"): void;
   selectAll(handle: ComparisonCellHandle): void;
-  openCard(ref: CellRef, replace?: boolean): void;
+  openCard(ref: CellRef): void;
   closeCard(): void;
   startEdit(ref: CellRef, first?: string): void;
   finishEdit(): void;
@@ -130,11 +130,11 @@ export const useComparisonCells = create<ComparisonCellState>()((set, get) => ({
       },
     }));
   },
-  openCard(ref, replace = false) {
+  openCard(ref) {
     cancelCellCardOpen();
     set((state) => ({
       current: ref,
-      card: { ...ref, replace },
+      card: ref,
       selected: { ...state.selected, [ref.tableId]: { anchor: ref, cells: [ref] } },
     }));
   },
