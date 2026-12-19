@@ -85,9 +85,7 @@ test("a Mind written before opens with its Questions and Answers in the new styl
   const question = editor.getByTestId("question");
   await expect(question.locator(".question-text")).toHaveText("What did the tide tables say?");
   await expect(question.locator(".question-text")).toHaveCSS("font-size", "14px");
-  await expect(question.getByTestId("question-model")).toHaveText("an-older-model");
-  const chip = question.getByTestId("scope-chip");
-  await expect(chip).toHaveAttribute("data-deleted", "true");
+  await expect(question.getByTestId("question-meta")).toHaveCount(0);
   const answer = editor.getByTestId("answer");
   await expect(answer).toHaveAttribute("data-status", "done");
   await expect(answer).toContainText("They said high water comes later each day.");

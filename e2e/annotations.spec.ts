@@ -942,13 +942,24 @@ test("two viewers of one Document keep their own lists, in English and Chinese",
     await expect(window.getByTestId("annotations-panel")).toHaveCount(1);
     await expect(right.getByTestId("annotations-panel")).toBeVisible();
     await expect(left.getByTestId("annotations-panel")).toHaveCount(0);
-    await pointAndClick(window, window.getByTestId("annotations-close"));
+    // Move to the other viewer before the next frame, while the old list is returning focus.
+    const menu = left.getByTestId("document-file-menu").first();
+    await right.getByTestId("annotations-close").evaluate(
+      (close: HTMLButtonElement, target) => {
+        close.click();
+        target.focus();
+        return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      },
+      await menu.elementHandle(),
+    );
     await expect(window.getByTestId("annotations-panel")).toHaveCount(0);
+    await expect(menu).toBeFocused();
     await openPanel(window, left);
     await expect(window.getByTestId("annotations-panel")).toHaveCount(1);
     await expect(left.getByTestId("annotations-panel")).toBeVisible();
     await expect(right.getByTestId("annotations-panel")).toHaveCount(0);
     await pointAndClick(window, window.getByTestId("annotations-close"));
+    await expect(menu).toBeFocused();
 
     // A narrow copy never disables or closes the wide viewer's list.
     await viewerWidth(window, 405);

@@ -6795,9 +6795,7 @@
   /*
    * A Question (DESIGN.md, Question): one quiet line in the system's font 14/20,
    * ink-meta, at the Mind's text edge. No band and no box: its spark and fold
-   * chevron sit in the left margin, and its meta (model, Search scope, a
-   * Skill) fills the rest of the line, shown on hover or focus. The meta never
-   * makes the line taller: it is cut where the line ends.
+   * chevron sit in the left margin.
    */
   .question-block {
     position: relative;
@@ -6871,139 +6869,7 @@
     line-height: var(--text-ui--line-height);
     color: var(--color-ink-meta);
   }
-  .question-placeholder {
-    position: absolute;
-    top: 0;
-    left: 0;
-    color: var(--color-ink-placeholder);
-    pointer-events: none;
-    user-select: none;
-  }
-  .question-meta {
-    display: flex;
-    flex: 1 1 0;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-    height: 20px;
-    overflow: hidden;
-    font-size: var(--text-small);
-    line-height: var(--text-small--line-height);
-    white-space: nowrap;
-    color: var(--color-ink-meta);
-    user-select: none;
-    opacity: 0;
-    transition: opacity 80ms ease-out;
-  }
-  .question-block:hover .question-meta,
-  .question-block:focus-within .question-meta,
-  .has-focus > .question-block .question-meta {
-    opacity: 1;
-  }
-  .question-meta-model {
-    flex-shrink: 0;
-    max-width: 14rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .question-problem {
-    user-select: none;
-  }
-  /* The Skill forced on a Question: a chip like the Search scope's, that takes it off again. */
-  .question-skill {
-    display: inline-flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 6px;
-    max-width: 180px;
-    height: 20px;
-    padding: 0 4px 0 6px;
-    border-radius: 4px;
-    background: var(--color-sheet);
-    box-shadow: inset 0 0 0 1px var(--color-rule);
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-secondary);
-    user-select: none;
-  }
-  .question-skill-icon {
-    flex-shrink: 0;
-    color: var(--color-ink-meta);
-  }
-  .question-skill--unavailable {
-    color: var(--color-ink-placeholder);
-    text-decoration: line-through;
-  }
-  /* A Search scope as chips, 12/16 in ink-secondary, a 1px rule inside, on a Question's line (20px, in its meta). */
-  .question-scope {
-    display: flex;
-    flex-shrink: 0;
-    align-items: center;
-    gap: 6px;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    font-size: var(--text-small);
-    line-height: 16px;
-    user-select: none;
-  }
-  .scope-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    max-width: 14rem;
-    height: 20px;
-    padding: 0 2px 0 6px;
-    border-radius: 4px;
-    background: var(--color-sheet);
-    box-shadow: inset 0 0 0 1px var(--color-rule);
-    white-space: nowrap;
-    color: var(--color-ink-secondary);
-  }
-  /* A Folder that keeps its Question inside it has neither the name button nor the ×, which give a chip its side room. */
-  .scope-chip[data-walled] {
-    padding-inline: 6px;
-  }
-  /* A composer chip's name: its icon and words, a button that opens the "@" picker. */
-  .scope-chip-name {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    height: 100%;
-    padding: 0 2px 0 6px;
-    border-radius: 4px 0 0 4px;
-    color: inherit;
-
-    &:hover {
-      color: var(--color-ink);
-    }
-  }
-  .scope-chip-icon {
-    flex-shrink: 0;
-    color: var(--color-ink-meta);
-  }
-  /* "+N more" after the first chips of a long Search scope, and "Show fewer". */
-  .scope-chip-more {
-    padding: 0 8px;
-    color: var(--color-ink-meta);
-
-    &:hover {
-      background: var(--color-hover);
-      color: var(--color-ink);
-    }
-    &:focus-visible {
-      outline: 2px solid var(--color-accent);
-    }
-  }
-  /* Deleted since: struck through, and ignored by the search. */
-  .scope-chip--deleted {
-    background: transparent;
-    box-shadow: none;
-    outline: 1px dashed var(--color-rule-strong);
-    outline-offset: -1px;
-    color: var(--color-ink-placeholder);
-  }
+  /* The × that takes a chip off a Search scope. */
   .scope-chip-remove {
     display: flex;
     flex-shrink: 0;
@@ -7019,10 +6885,10 @@
 
   /*
    * An Answer: no box, no label. Its text keeps the Mind's edge in ink-answer,
-   * one step softer than your writing. Its meta line (model, searches,
-   * Regenerate) in 12/20 ink-meta sits just under its last line, in the room
-   * before the next Block, so showing it moves nothing: on hover or focus,
-   * and always while it is being written (with Stop) or once stopped.
+   * one step softer than your writing. Its meta line (model, searches) in
+   * 12/20 ink-meta sits just under its last line, in the room before the
+   * next Block, so showing it moves nothing: on hover or focus, and always
+   * while it is being written or once stopped.
    */
   .answer-block {
     position: relative;
@@ -11227,7 +11093,7 @@
     font-size: var(--text-ui);
     color: var(--color-ink-meta);
   }
-  /* The "@" picker of a Question's Search scope: Folders, Tags and Documents, under labels. */
+  /* The "@" picker of Documents in a Note, under its label. */
   .scope-picker {
     width: 300px;
     max-height: 320px;
@@ -11260,10 +11126,6 @@
   }
   /* An empty Folder or Tag stays pickable but reads as empty: its name greys, its hint says so. */
   .scope-picker-item--empty .truncate {
-    color: var(--color-ink-meta);
-  }
-  .scope-chip-empty {
-    flex-shrink: 0;
     color: var(--color-ink-meta);
   }
   .scope-picker-empty {

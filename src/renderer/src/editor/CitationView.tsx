@@ -13,14 +13,12 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import {
-  ANSWER_BLOCK,
-  BLOCK_ID_ATTRIBUTE,
-  type CitationAttributes,
-  type CitationCheck,
-  type CitationRecheck,
-  type SignOffNow,
-  type StyledRun,
+import type {
+  CitationAttributes,
+  CitationCheck,
+  CitationRecheck,
+  SignOffNow,
+  StyledRun,
 } from "../../../core/api";
 import {
   badgeMessage,
@@ -107,7 +105,6 @@ import {
 } from "./citationScan";
 import { citedWordsOf, drawnRange, pressesWords, underlineFocused } from "./citedWords";
 import { badgeCorner, citedRangeAnchor, claimCardPlace } from "./claimCardPlace";
-import { resolveDocPos } from "./docPos";
 import { asOneStep, offerEditorUndo } from "./editorUndo";
 import {
   AssistantFoldedContext,
@@ -171,25 +168,6 @@ const checkKeyOf = (attributes: Partial<CitationAttributes>) =>
     attributes.pageTo ?? "",
     attributes.quote ?? "",
   ].join("\u0000");
-
-/** The Answer a Citation sits in, if it does (it may have been copied into a Note). */
-function answerAround(
-  editor: ReactNodeViewProps["editor"],
-  pos: number | undefined,
-): { answerId: string; questionId: string } | null {
-  const resolved = resolveDocPos(editor.state.doc, pos);
-  if (!resolved) return null;
-  for (let depth = resolved.depth; depth > 0; depth--) {
-    const node = resolved.node(depth);
-    if (node.type.name !== ANSWER_BLOCK) continue;
-    const answerId = node.attrs[BLOCK_ID_ATTRIBUTE];
-    const questionId = node.attrs.questionId;
-    return typeof answerId === "string" && typeof questionId === "string"
-      ? { answerId, questionId }
-      : null;
-  }
-  return null;
-}
 
 /**
  * A Citation in the text: in the Mind's citation style (#289), a chip in the
@@ -693,9 +671,7 @@ export function CitationView({
   const menuId = useId();
   const objectMenu = useObjectMenu({ kind: "citation", id: menuId });
   const canOpen = Boolean(state.documentId ?? attributes.documentId) && !onScreen;
-  const canRegenerate =
-    state.check === "not-found" &&
-    (regenerateHere !== null || (mindId !== null && answerAround(editor, getPos()) !== null));
+  const canRegenerate = state.check === "not-found" && regenerateHere !== null;
   const webDocument = documents?.find((each) => each.id === state.documentId && each.web);
   const here = {
     ...(canOpen && {
@@ -710,10 +686,7 @@ export function CitationView({
     ...(canRegenerate && {
       "answer.regenerate": () => {
         dismiss();
-        if (regenerateHere) return regenerateHere();
-        const answer = answerAround(editor, getPos());
-        if (answer && mindId)
-          void useAnswers.getState().regenerate(mindId, answer.answerId, answer.questionId);
+        regenerateHere();
       },
     }),
     ...(webDocument && {
