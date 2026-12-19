@@ -1204,10 +1204,14 @@ describe("AI writes into a kept tab history (#3839)", () => {
         });
       }
     });
+    const snapshots: string[] = [];
+    server.on("update", () => snapshots.push(server.getXmlFragment(MIND_CONTENT_FIELD).toString()));
     bridge.calls.length = 0;
     expect(
       applyArrivedInHistory(first.doc, first.history, MIND, new Set(["request"]), WROTE_ONE),
     ).toBe("applied");
+    expect(snapshots.length).toBeGreaterThan(0);
+    for (const text of snapshots) expect(text).toContain("AI text");
     expect(bridge.calls).not.toContain(`saveCheckpoint:${MIND}:accept`);
   });
 

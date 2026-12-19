@@ -183,6 +183,23 @@ async function waitTurnSettled(window: Page, mindId: string, prevCount: number, 
     .toBe(true);
 }
 
+async function waitForLandedRequests(
+  window: Page,
+  mindId: string,
+  from: number,
+  requests: readonly string[],
+) {
+  await expect
+    .poll(
+      async () =>
+        (await turnsOf(window, mindId))
+          .slice(from)
+          .map(({ request, outcome }) => ({ request, outcome })),
+      { timeout: 60_000 },
+    )
+    .toEqual(requests.map((request) => ({ request, outcome: "landed" })));
+}
+
 async function sendInNote(window: Page, words: string, now = false): Promise<void> {
   const group = window.locator('[data-testid="tab-group"][data-focused]');
   const input = group.getByTestId("note-ask-input");
@@ -971,18 +988,7 @@ test("N7 & N8: Queued messages while running + mid-run steer (EN & ZH)", async (
 
       // Release gate and wait for turn 1 and queued turn 2 to settle
       await setGate(`n7-${lang}`, 1);
-      await expect
-        .poll(
-          async () => {
-            const turns = await turnsOf(window, mindId);
-            return turns.length >= beforeN7 + 2 && turns.every((t) => t.outcome !== "working");
-          },
-          { timeout: 60_000 },
-        )
-        .toBe(true);
-
-      const settledN7 = (await turnsOf(window, mindId)).slice(beforeN7);
-      expect(settledN7.map((t) => t.request)).toEqual([req1, req2]);
+      await waitForLandedRequests(window, mindId, beforeN7, [req1, req2]);
 
       fpQ = await readSavedNoteFingerprint(window, mindId);
       const n7Expected = readExpectedManifest<ExpectedNoteManifest>(scenarioDir, `n7-${lang}`);
@@ -1017,10 +1023,8 @@ test("N7 & N8: Queued messages while running + mid-run steer (EN & ZH)", async (
       await setScenario({ key: `n8-${lang}`, mode: "steer-mid-run", lang });
       const beforeN8 = (await turnsOf(window, steerMindId)).length;
 
-      await sendInNote(
-        window,
-        lang === "zh" ? "请汇总西雅图枢纽情况" : "Summarize Seattle Hub operations",
-      );
+      const original = lang === "zh" ? "请汇总西雅图枢纽情况" : "Summarize Seattle Hub operations";
+      await sendInNote(window, original);
       await waitForStage(`n8-${lang}`, "before-steer");
 
       const steerWords =
@@ -1031,7 +1035,7 @@ test("N7 & N8: Queued messages while running + mid-run steer (EN & ZH)", async (
       await waitForStage(`n8-${lang}`, "steer-queued");
       await setGate(`n8-${lang}`, 1);
 
-      await waitTurnSettled(window, steerMindId, beforeN8);
+      await waitForLandedRequests(window, steerMindId, beforeN8, [original, steerWords]);
       await expect
         .poll(async () => (await readSavedNoteFingerprint(window, steerMindId)).fullText, {
           timeout: 20_000,
