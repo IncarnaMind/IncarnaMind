@@ -1,5 +1,6 @@
 import { sep } from "node:path";
 import type { LinkedFolderLayout } from "../api";
+import { InvalidInputError } from "../errors";
 import type { Database } from "../storage";
 import { pathKey } from "./batchFound";
 import { type FileIdentity, parentOf } from "./files";
@@ -84,6 +85,24 @@ export const fileMetadataChanged = (
   row.file_device !== (identity?.device ?? null) ||
   row.file_number !== (identity?.number ?? null) ||
   row.file_created_ns !== (identity?.createdNs ?? null);
+
+/**
+ * Whether a file's modified time moved from the one the app knew: a Citation's card says the day
+ * its Document changed from it, so the window hears of the move. A time first learnt, as for a
+ * Document an older version of the app added, isn't a move.
+ */
+export const fileTimeMoved = (
+  row: { file_mtime_ms: number | null },
+  file: { mtimeMs: number },
+): boolean => row.file_mtime_ms !== null && row.file_mtime_ms !== file.mtimeMs;
+
+/** A Linked folder's id, as the API takes it. */
+export function parseLinkedFolderId(idInput: unknown): string {
+  if (typeof idInput !== "string" || idInput === "") {
+    throw new InvalidInputError("A Linked folder id is required.");
+  }
+  return idInput;
+}
 
 /** Where a Document's file belongs (`documents.source_kind`). */
 export type SourceKind = "linked-folder" | "data-folder" | "file";
