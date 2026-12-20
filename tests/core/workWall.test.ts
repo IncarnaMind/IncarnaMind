@@ -5,6 +5,7 @@ import {
   type SearchScope,
   type TurnPlace,
 } from "../../src/core/api";
+import type { RecordedQuestionPlace } from "../../src/core/conversations/questionPlace";
 import { NotFoundError } from "../../src/core/errors";
 import { createWorkWall } from "../../src/core/workWall";
 
@@ -47,6 +48,14 @@ const NOTES: Record<string, string | null> = {
 };
 
 const CONVERSATIONS: Record<string, string | null> = { convA: "clientA", convNone: null };
+
+const QUESTIONS: Record<string, RecordedQuestionPlace> = {
+  qNoteA: { askedFrom: { mindId: "noteA", deleted: false }, folderAskedIn: "open" },
+  qDeletedNoFolder: { askedFrom: { mindId: "noteA", deleted: true } },
+  qDeletedInA: { askedFrom: { mindId: "noteA", deleted: true }, folderAskedIn: "clientA" },
+  qWallA: { askedFrom: null, folderAskedIn: "clientA" },
+  qOpen: { askedFrom: null, folderAskedIn: "" },
+};
 
 const gone = () => new NotFoundError({ key: "error.folder.notFound" });
 
@@ -102,6 +111,7 @@ function wallOver(
     },
     unscopedDocuments: unscoped,
     readableNote: (mindId) => mindId in NOTES,
+    askedQuestion: (questionId) => QUESTIONS[questionId] ?? null,
   });
   return { wall, filed };
 }
@@ -203,39 +213,75 @@ describe("what a place reads", () => {
     expect(wall.searchedScope(null, "noteNone")).toBeNull();
   });
 
-  test.each<[string, PassageSearchPlace, string[]]>([
+  test.each<[string, PassageSearchPlace, SearchScope | null, string[]]>([
     [
       "a turn in a walled Note",
       { kind: "turn", mindId: "noteA", conversationId: null },
+      null,
+      ["a1", "a2"],
+    ],
+    [
+      "a turn in a walled Note, narrowed to a sub-Folder inside the wall",
+      { kind: "turn", mindId: "noteA", conversationId: null },
+      scope({ folderIds: ["drafts"] }),
+      ["a2"],
+    ],
+    [
+      "a turn in a walled Note, scope naming another wall stays in its own",
+      { kind: "turn", mindId: "noteA", conversationId: null },
+      scope({ folderIds: ["clientB"] }),
       ["a1", "a2"],
     ],
     [
       "a turn in an open Note",
       { kind: "turn", mindId: "noteOpen", conversationId: null },
+      null,
       ["free", "o1", "o2"],
     ],
     [
       "asked from a Note still readable",
-      { kind: "asked", askedFrom: { mindId: "noteA" }, folderAskedIn: "open" },
+      { kind: "asked", questionId: "qNoteA" },
+      null,
       ["a1", "a2"],
     ],
     [
       "asked from a deleted Note, no Folder recorded",
-      { kind: "asked", askedFrom: { mindId: "noteA", deleted: true } },
+      { kind: "asked", questionId: "qDeletedNoFolder" },
+      null,
       [],
     ],
     [
+      "asked from a deleted Note, Folder recorded in a wall",
+      { kind: "asked", questionId: "qDeletedInA" },
+      null,
+      ["a1", "a2"],
+    ],
+    [
       "asked with no Note, in a walled Folder",
-      { kind: "asked", askedFrom: null, folderAskedIn: "clientA" },
+      { kind: "asked", questionId: "qWallA" },
+      null,
       ["a1", "a2"],
     ],
     [
       "asked with no Note, in no Folder",
-      { kind: "asked", askedFrom: null, folderAskedIn: "" },
+      { kind: "asked", questionId: "qOpen" },
+      null,
       ["free", "o1", "o2"],
     ],
-  ])("a local search reads, %s", (_name, place, expected) => {
-    expect(sorted(wallOver().wall.documentsToSearch(null, place))).toEqual(expected);
+    [
+      "asked with no Note, in no Folder, scope naming a wall reads nothing",
+      { kind: "asked", questionId: "qOpen" },
+      scope({ folderIds: ["clientB"] }),
+      [],
+    ],
+    [
+      "asked with an unknown Question id reads nothing",
+      { kind: "asked", questionId: "missing" },
+      null,
+      [],
+    ],
+  ])("a local search reads, %s", (_name, place, wanted, expected) => {
+    expect(sorted(wallOver().wall.documentsToSearch(wanted, place))).toEqual(expected);
   });
 });
 
