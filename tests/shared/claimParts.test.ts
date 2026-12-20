@@ -23,11 +23,7 @@ import {
   readPartPlans,
   resultFromParts,
 } from "../../src/shared/claimParts";
-import {
-  beginFigureCheck,
-  emptyFigureFinding,
-  settleFigureCheck,
-} from "../../src/shared/figureChecks";
+import { emptyFigureFinding, settleFigureCheck } from "../../src/shared/figureChecks";
 import { readFigures } from "../../src/shared/figures";
 import { projectInlineText } from "../../src/shared/inlineText";
 
@@ -1172,25 +1168,37 @@ describe.each(["Revenue 10. Profit 10. We should wait.", "收入10。利润10。
           }),
         })) ?? [];
       const kept = checkWithParts(prior, priorParts);
-      const basis = {
-        ...kept,
-        request: "next",
-        checkedAt: "2026-10-29T00:00:00.000Z",
-        providerId: "next-provider",
-        modelId: "next-model",
-        action: "find-support" as const,
-        scope: {
-          folderId: "next-folder",
-          widened: false,
-          chosen: { folderIds: ["next-folder"], tagIds: [], documentIds: [] },
+      const pending = checkWithParts(
+        {
+          ...kept,
+          request: "next",
+          checkedAt: "2026-10-29T00:00:00.000Z",
+          providerId: "next-provider",
+          modelId: "next-model",
+          action: "find-support" as const,
+          scope: {
+            folderId: "next-folder",
+            widened: false,
+            chosen: { folderIds: ["next-folder"], tagIds: [], documentIds: [] },
+          },
+          state: "checking" as const,
         },
-        state: "checking" as const,
-        parts: kept.parts?.map((part) => ({
-          ...part,
-          ...(part.kind === "fact" && { verdict: "checking" as const }),
-        })),
-      };
-      const pending = beginFigureCheck(kept, basis, [a, b], new Set(["second"]), projection);
+        (kept.parts ?? []).map((part) =>
+          part.figures?.some(({ id }) => id === "second")
+            ? {
+                ...pendingPart(part),
+                verdict: "checking" as const,
+                figures: [
+                  {
+                    ...emptyFigureFinding(b),
+                    result: { verdict: "checking" as const, versions: [], excluded: [] },
+                  },
+                ],
+                ...(part.remainder !== undefined && { remainder: part.remainder }),
+              }
+            : part,
+        ),
+      );
       expect(pending.figures?.find(({ id }) => id === "first")?.kept).toBe(true);
       expect(pending.figures?.find(({ id }) => id === "first")).toMatchObject({
         request: "request",

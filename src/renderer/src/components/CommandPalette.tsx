@@ -308,7 +308,7 @@ function Palette() {
             setQuery(event.target.value);
             setActiveKey(null);
           }}
-          className="h-full min-w-0 flex-1 bg-transparent text-ui text-ink outline-none placeholder:text-ink-placeholder"
+          className="h-full min-w-0 flex-1 bg-transparent text-ui text-ink outline-none placeholder:text-ink-meta"
         />
         <Key>esc</Key>
         {showPending && (
@@ -351,7 +351,7 @@ function Palette() {
               id={`${id}-status`}
               role="status"
               data-testid={waiting ? "palette-searching" : "palette-empty"}
-              className="px-2 pt-4 pb-2 text-ui leading-5 text-ink-meta"
+              className="px-2 pt-6 pb-4 text-center text-ui leading-5 text-ink-secondary"
             >
               {t(
                 waiting
@@ -423,7 +423,9 @@ function Group({
 function Hint({ keys, label }: { keys: string; label: string }) {
   return (
     <span>
-      <span aria-hidden="true">{keys} </span>
+      <span aria-hidden="true">
+        <Key>{keys}</Key>{" "}
+      </span>
       {label}
     </span>
   );

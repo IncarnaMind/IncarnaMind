@@ -5981,55 +5981,12 @@
     width: 28px;
     height: 28px;
   }
-  .meeting-more {
-    display: none;
-  }
   /*
    * As the bar narrows its buttons give up their words and keep their icons (their names and
-   * keys are in their tooltips), then Mark and Call help, then the details button fold into the
-   * ⋯; then "Recording" leaves the dot and the timer, and the Transcript its level bars. The
-   * state and timer, Pause my mic, Pause, Stop and Notes | Transcript stay. By the bar's own
-   * width, so nothing is measured and nothing moves while the window is dragged. A row needs, in
-   * English: 585px with words, 439px with icons, 413px without Mark and Call help (the ⋯ takes
-   * Mark's place), 387px without details, 317px without "Recording" and 291px without the level
-   * bars; in Chinese, whose words are shorter, 395px, 369px, 343px, 287px and 261px. Each query
-   * is the width that still fits.
+   * keys are in their tooltips), then Call help and the details button hide, then "Recording"
+   * leaves the dot and the timer. By the bar's own width, so nothing is measured and nothing
+   * moves while the window is dragged.
    */
-  @container meeting-bar (586px <= width < 746px) {
-    .meeting-controls:has([data-fold="template"])
-      .meeting-button--words:not([data-fold="template"]) {
-      justify-content: center;
-      width: 24px;
-      padding: 0;
-    }
-    .meeting-controls:has([data-fold="template"])
-      .meeting-button--words:not([data-fold="template"])
-      .meeting-button-word {
-      display: none;
-    }
-  }
-  @container meeting-bar (586px <= width < 610px) {
-    [data-fold="template"] {
-      max-width: 128px;
-    }
-  }
-  /* A folded template adds the 24px More button and its 2px gap before any command folds. */
-  @container meeting-bar (width < 466px) {
-    [data-fold="template"] {
-      display: none;
-    }
-    .meeting-controls:has([data-fold="template"]) .meeting-more {
-      display: inline-flex;
-    }
-    :root:not(:lang(zh)) .meeting-controls:has([data-fold="template"]) [data-fold="mark"] {
-      display: none;
-    }
-  }
-  @container meeting-bar (width < 422px) {
-    :root:lang(zh) .meeting-controls:has([data-fold="template"]) [data-fold="mark"] {
-      display: none;
-    }
-  }
   @container meeting-bar (width < 586px) {
     .meeting-button--words {
       justify-content: center;
@@ -6041,25 +5998,13 @@
     }
   }
   @container meeting-bar (width < 440px) {
-    :root:not(:lang(zh)) {
-      & .meeting-more {
-        display: inline-flex;
-      }
-      & [data-fold="mark"],
-      & [data-fold="help"] {
-        display: none;
-      }
+    :root:not(:lang(zh)) [data-fold="help"] {
+      display: none;
     }
   }
   @container meeting-bar (width < 396px) {
-    :root:lang(zh) {
-      & .meeting-more {
-        display: inline-flex;
-      }
-      & [data-fold="mark"],
-      & [data-fold="help"] {
-        display: none;
-      }
+    :root:lang(zh) [data-fold="help"] {
+      display: none;
     }
   }
   @container meeting-bar (width < 414px) {
@@ -9658,9 +9603,6 @@
   .claim-fold-what--before {
     font-weight: 400;
     color: var(--color-ink-meta);
-  }
-  .claim-sign {
-    margin-inline-start: auto;
   }
   /* About this check, at the foot of the card's ⋯: where it looked, the model and the time. */
   .claim-about {

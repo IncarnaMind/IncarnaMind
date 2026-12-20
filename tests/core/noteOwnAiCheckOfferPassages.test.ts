@@ -903,7 +903,6 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
           throw new Error("unused");
         },
         notesWrittenSince: () => 0,
-        answer: async () => ({ asked: false, reason: "not-ready" }),
         checkNote: () => {
           throw new Error("unused");
         },

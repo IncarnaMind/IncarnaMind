@@ -244,8 +244,8 @@ describe("A recording call's Transcript is read at its own spacing (#3055)", {
     await until(calls.core, live.id, (transcript) => transcript.lines >= 6);
     let newest = lastLineOf(calls.vttOf(live.id));
     let from = calls.calls.length;
-    const asked = await calls.core.askInConversation({
-      mindId: live.mindId,
+    const asked = await calls.core.askMeetingQuestion({
+      meetingId: live.id,
       text: "What did they just say?",
     });
     if (!asked.asked) throw new Error("Not asked.");

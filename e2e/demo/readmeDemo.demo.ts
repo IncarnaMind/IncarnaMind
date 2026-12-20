@@ -162,7 +162,6 @@ async function record(script: DemoScript): Promise<void> {
       script,
       app,
       output,
-      workspace,
       call: { samples, voices: script.call.voices },
       async still(name, targets) {
         if (!SCENE_TABLE.some((row) => row.still === name)) {

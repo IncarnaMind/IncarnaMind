@@ -5,6 +5,7 @@ import { errorMessage } from "../errors";
 import { exportMind, exportPreferences } from "../exports";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
+import { ExportSheetBody } from "./ExportSheet";
 import { CloseLineIcon } from "./icons";
 import { ProblemLine } from "./ProblemLine";
 import { SharePageContents } from "./SharePageContents";
@@ -14,7 +15,6 @@ import {
   dialogActionsClass,
   dialogTitleClass,
   primaryButtonClass,
-  ruledListClass,
   tabSheetClass,
 } from "./ui";
 import { useModal } from "./useModal";
@@ -121,10 +121,7 @@ function SharePageForm({ mind, onDone }: { mind: Mind; onDone(): void }) {
         </button>
       </header>
 
-      <div
-        data-testid="share-dialog-body"
-        className={`mx-6 min-h-0 overflow-y-auto ${ruledListClass}`}
-      >
+      <ExportSheetBody testId="share-dialog-body">
         <SwitchRow
           label={t("export.share.cards")}
           hint={t("export.share.cards.hint")}
@@ -135,7 +132,7 @@ function SharePageForm({ mind, onDone }: { mind: Mind; onDone(): void }) {
         {draft.citationCards && shared && textOnly && (
           <SharePageContents preview={shared} textOnly={textOnly} onChange={setTextOnly} />
         )}
-      </div>
+      </ExportSheetBody>
 
       {problem && (
         <ProblemLine testId="share-problem" className="mx-6 mt-3 shrink-0">

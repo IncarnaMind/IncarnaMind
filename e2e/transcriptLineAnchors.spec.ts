@@ -79,8 +79,8 @@ async function installReaders(window: Page): Promise<void> {
         ?.getBoundingClientRect();
       const centre = (box: DOMRect | undefined) => (box ? box.top + box.height / 2 : Number.NaN);
       return {
-        found: connectedWithBox("transcript-find"),
-        current: connectedWithBox("transcript-find-current"),
+        found: connectedWithBox("viewer-find"),
+        current: connectedWithBox("viewer-find-current"),
         quoteText: marks.map((mark) => mark.textContent ?? "").join(""),
         marginAligned: Math.abs(centre(first) - centre(margin)) <= 2,
       };

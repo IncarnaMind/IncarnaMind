@@ -1,6 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Document, DocumentVersionText } from "../../../core/api";
-import { type DrawnPage, quoteBoxes } from "../../../shared/citedPage";
+import type { DrawnPage } from "../../../shared/citedPage";
 import { formatDate } from "../../../shared/dates";
 import { formatLocation, joinUnits, quoteInUnits, unitLocation } from "../../../shared/locations";
 import { lostLigatures } from "../../../shared/quoteMatch";
@@ -11,6 +11,7 @@ import { core } from "../core";
 import { useLanguage, useT } from "../i18n";
 import { openCurrentVersionOf } from "../openCited";
 import { useAppStore, type ViewerTarget } from "../store";
+import { CitedPagePicture } from "./CitedPagePicture";
 import { quotesOf } from "./citedPlace";
 import { DocumentView } from "./DocumentView";
 import { HighlightedText } from "./highlightedText";
@@ -20,11 +21,10 @@ import {
   type QuoteRange,
   QuoteStepContext,
   QuoteStepsLine,
-  quoteClass,
-  quoteIndexProps,
   quotesIn,
   useQuoteSteps,
 } from "./quoteSteps";
+import { type DomFind, useDomFind } from "./useDomFind";
 import { ViewerFrameContext, ViewerHeader } from "./ViewerHeader";
 import { OpeningDocument, ViewerMessage } from "./ViewerMessage";
 
@@ -35,16 +35,6 @@ type Loaded =
   /** That version's text isn't kept: the Document is shown as it is now, as before #2159. */
   | { kind: "none" }
   | { kind: "failed"; message: string };
-
-/** A picture as a data URL the image shows. */
-function dataUrlOf(page: DrawnPage): string {
-  let binary = "";
-  const chunk = 0x8000;
-  for (let at = 0; at < page.data.length; at += chunk) {
-    binary += String.fromCharCode(...page.data.subarray(at, at + chunk));
-  }
-  return `data:${page.type};base64,${btoa(binary)}`;
-}
 
 /**
  * The version a Citation was made from (#2159): after its Document changed,
@@ -72,6 +62,7 @@ export function CitedVersionView({
   const location = cited?.location ?? null;
   const { tabId } = useContext(ViewerFrameContext);
   const openCurrent = useOpenCurrent(target);
+  const find = useDomFind({ active: loaded.kind === "ready" });
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again at Try again, or when the Document changes again.
   useEffect(() => {
@@ -152,7 +143,11 @@ export function CitedVersionView({
   }
   return (
     <>
-      <ViewerHeader openable={false} showingCited />
+      <ViewerHeader
+        openable={false}
+        showingCited
+        find={loaded.kind === "ready" ? find : undefined}
+      />
       {loaded.kind === "loading" ? (
         <OpeningDocument
           key={attempt}
@@ -166,6 +161,7 @@ export function CitedVersionView({
           version={loaded.version}
           page={loaded.page}
           openCurrent={openCurrent}
+          find={find}
         />
       )}
     </>
@@ -232,18 +228,20 @@ function CitedVersionContent({
   version,
   page,
   openCurrent,
+  find,
 }: {
   document: Document;
   target: ViewerTarget;
   version: DocumentVersionText;
   page: DrawnPage | null;
   openCurrent: () => void;
+  find: DomFind;
 }) {
   const t = useT();
   // The Document itself, whose who's who is as the User left it now (#138).
   const speakers = target.citation?.location?.kind === "time" ? document.speakers : null;
   const units = version.pages;
-  const scroller = useRef<HTMLDivElement>(null);
+  const scroller = find.scroller;
   const column = useRef<HTMLDivElement>(null);
   const [markTop, setMarkTop] = useState<number | null>(null);
   const [markRoom, setMarkRoom] = useState(0);
@@ -341,116 +339,71 @@ function CitedVersionContent({
         openCurrent={openCurrent}
       />
       <QuoteStepsLine stepper={stepper} />
-      <div
-        ref={scroller}
-        data-testid="viewer-cited"
-        data-quote-tone={quoteTone(target.citation)}
-        className="viewer-backdrop viewer-text-backdrop min-h-0 min-w-0 flex-1 overflow-auto select-text"
-      >
-        <article className="viewer-page viewer-text-page">
-          <div ref={column} className="relative space-y-6">
-            {page ? (
-              <section>
-                {picturePlace && (
-                  <p
-                    data-testid="viewer-cited-place"
-                    className="mb-2 font-sans text-small text-ink-meta"
-                  >
-                    {picturePlace}
-                  </p>
-                )}
-                <CitedPagePicture page={page} target={target} name={document.name} />
-                <p data-testid="viewer-cited-says" className="sr-only">
-                  {units.map((unit) => unit.text).join("\n")}
-                </p>
-              </section>
-            ) : (
-              shown.map(({ unit, label, ranges }, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: a version's Units have no identity but their place.
-                <section key={index} data-unit={unit.page}>
-                  {(place ?? label) && (
+      <div className="relative flex min-h-0 flex-1">
+        {find.bar}
+        <div
+          ref={scroller}
+          data-testid="viewer-cited"
+          data-quote-tone={quoteTone(target.citation)}
+          className="viewer-backdrop viewer-text-backdrop min-h-0 min-w-0 flex-1 overflow-auto select-text"
+        >
+          <article className="viewer-page viewer-text-page">
+            <div
+              ref={(element) => {
+                column.current = element;
+                if (!page) find.root.current = element;
+              }}
+              className="relative space-y-6"
+            >
+              {page ? (
+                <section>
+                  {picturePlace && (
                     <p
                       data-testid="viewer-cited-place"
                       className="mb-2 font-sans text-small text-ink-meta"
                     >
-                      {place ?? label}
+                      {picturePlace}
                     </p>
                   )}
-                  <pre className="document-plain">
-                    <HighlightedText text={unit.text} ranges={ranges} />
-                  </pre>
+                  <CitedPagePicture
+                    page={page}
+                    target={target}
+                    name={document.name}
+                    textLayer={find.root}
+                  />
+                  <p data-testid="viewer-cited-says" className="sr-only">
+                    {units.map((unit) => unit.text).join("\n")}
+                  </p>
                 </section>
-              ))
-            )}
-            {mark && markTop !== null && (
-              <CitationMark
-                mark={mark}
-                room={markRoom}
-                style={{ top: markTop, left: "calc(100% + 12px)" }}
-              />
-            )}
-          </div>
-        </article>
+              ) : (
+                shown.map(({ unit, label, ranges }, index) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: a version's Units have no identity but their place.
+                  <section key={index} data-unit={unit.page}>
+                    {(place ?? label) && (
+                      <p
+                        data-testid="viewer-cited-place"
+                        className="mb-2 font-sans text-small text-ink-meta"
+                      >
+                        {place ?? label}
+                      </p>
+                    )}
+                    <pre className="document-plain">
+                      <HighlightedText text={unit.text} ranges={ranges} />
+                    </pre>
+                  </section>
+                ))
+              )}
+              {mark && markTop !== null && (
+                <CitationMark
+                  mark={mark}
+                  room={markRoom}
+                  style={{ top: markTop, left: "calc(100% + 12px)" }}
+                />
+              )}
+            </div>
+          </article>
+        </div>
       </div>
     </QuoteStepContext.Provider>
-  );
-}
-
-/**
- * The page saved when the Citation was made (#133), as it looked in the version
- * it quotes, with its quote washed where it was drawn. Its words are beside the
- * picture for a reader who can't see it (see `viewer-cited-says`).
- */
-function CitedPagePicture({
-  page,
-  target,
-  name,
-}: {
-  page: DrawnPage;
-  target: ViewerTarget;
-  name: string;
-}) {
-  const t = useT();
-  const step = useContext(QuoteStepContext);
-  const boxes = useMemo(() => {
-    const quotes = quotesOf({ quote: target.quote, quotes: target.quotes });
-    return quotes.flatMap((quote, index) =>
-      (quoteBoxes(page, quote, target.citation?.location ?? null) ?? []).map((box) => ({
-        ...box,
-        quote: quotes.length > 1 ? index : undefined,
-      })),
-    );
-  }, [page, target.quote, target.quotes, target.citation?.location]);
-  const source = useMemo(() => dataUrlOf(page), [page]);
-  return (
-    <div
-      data-testid="viewer-cited-picture"
-      className="relative w-full"
-      style={{ maxWidth: `${page.width}px` }}
-    >
-      <img
-        data-testid="viewer-cited-page"
-        src={source}
-        alt={t("viewer.cited.picture", { name })}
-        className="block h-auto w-full"
-        draggable={false}
-      />
-      {boxes.map((box, index) => (
-        <span
-          // biome-ignore lint/suspicious/noArrayIndexKey: one box for each line of the quote, in order.
-          key={index}
-          data-quote-highlight=""
-          {...quoteIndexProps(box.quote)}
-          aria-hidden
-          className={`quote-highlight quote-highlight--picture${quoteClass(box.quote, step)}`}
-          style={{
-            left: `${(box.x / page.width) * 100}%`,
-            top: `${(box.y / page.height) * 100}%`,
-            width: `${(box.width / page.width) * 100}%`,
-            height: `${(box.height / page.height) * 100}%`,
-          }}
-        />
-      ))}
-    </div>
   );
 }

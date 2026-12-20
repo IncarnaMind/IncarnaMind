@@ -28,6 +28,7 @@ import { useUnreadFiles } from "../../unreadFiles";
 import { useAllItems } from "../../useAllItems";
 import { linksIn, useWebPages } from "../../webPages";
 import { FindSourcesPanel } from "../FindSourcesPanel";
+import { SearchLineIcon } from "../icons";
 import { ReferenceImportPanel } from "../ReferenceImportPanel";
 import { UnreadFilesLine } from "../UnreadFilesLine";
 import { buttonStyle } from "../ui";
@@ -241,7 +242,8 @@ export function AllPage() {
           <AllEmpty />
         ) : shown.length === 0 ? (
           <div data-testid="all-no-matches" className="flex flex-col items-center gap-2 py-16">
-            <p className="text-ui text-ink-meta">{t("all.noMatches")}</p>
+            <SearchLineIcon aria-hidden="true" data-size="18" className="text-ink-meta" />
+            <p className="text-ui text-ink">{t("all.noMatches")}</p>
             {narrowed && (
               <button
                 type="button"
@@ -250,7 +252,7 @@ export function AllPage() {
                   view.clearFilters();
                   useAllView.setState({ filter: "all", search: "" });
                 }}
-                className={buttonStyle("ghost", "sm")}
+                className={buttonStyle("secondary", "sm")}
               >
                 {t("all.filterSort.clear")}
               </button>

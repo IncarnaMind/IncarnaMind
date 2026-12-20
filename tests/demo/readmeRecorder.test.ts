@@ -1,6 +1,6 @@
 /**
  * The README recording's plan (e2e/demo): the scenes the take runs, what each shows in both
- * languages, the captions, and the eight feature pictures. The take runs the table and writes the
+ * languages, the captions, and the seven feature pictures. The take runs the table and writes the
  * pictures the table names, so a scene that loses its picture or its words fails here or in the
  * take, never silently in the README.
  */
@@ -38,7 +38,6 @@ describe("The README recorder's plan", () => {
     }
     expect(FILMED_SCENES).toEqual([
       "hook",
-      "organize",
       "add to note",
       "analyse",
       "check",
@@ -49,7 +48,8 @@ describe("The README recorder's plan", () => {
     ]);
   });
 
-  test("gives each of the eight pictures one scene, and no scene a picture the list lacks", () => {
+  test("gives each of the seven pictures one scene, and no scene a picture the list lacks", () => {
+    expect(FEATURES).toHaveLength(7);
     const stills = SCENE_TABLE.flatMap((row) => (row.still ? [row.still] : []));
     expect(stills.toSorted()).toEqual([...FEATURES].toSorted());
     expect(new Set(stills).size).toBe(stills.length);
