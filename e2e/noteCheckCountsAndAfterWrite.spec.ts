@@ -154,6 +154,9 @@ for (const language of ["en", "zh-CN"] as const) {
       await expect(done.getByTestId("health-table-cells")).toHaveCount(0);
       await expect(done.getByTestId("health-found")).toHaveCount(0);
       await expect(done.getByTestId("health-look")).toContainText(words.look);
+      await expect(done.getByTestId("found-passages-add")).toBeVisible({ timeout: 30_000 });
+      await done.getByTestId("found-passages-add").click();
+      await expect(done.getByTestId("health-notYetCited")).toHaveCount(0, { timeout: 15_000 });
       await expect(done.getByTestId("health-supported")).toContainText(words.supported);
       await expect(done.getByTestId("check-card-head")).toHaveAttribute("data-stage", "done");
       await expect(button).toHaveAttribute("title", new RegExp(`^${words.afterWords}(?: · |$)`));

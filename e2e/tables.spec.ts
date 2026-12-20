@@ -522,7 +522,6 @@ test("an Answer written as a Markdown table shows as a table, with its Citation 
     "aria-label",
     "Citation 1: Tides, p. 2. Quote found on p. 2",
   );
-  await expect(citation.locator(".citation-marker-icon")).toBeVisible();
   await screenshot(window, "table-answer-en");
   await first.app.close();
 

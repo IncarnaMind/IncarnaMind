@@ -898,9 +898,18 @@ async function run(message) {
     sayText("Finding the ferry interviews.");
     const files = laidOutFiles(process.cwd()).slice(0, 5);
     let step = 3;
-    for (let i = 0; i < files.length; i++) {
+    if (files.length >= 2) {
       await gate(step++);
-      emitMirroredRead(`read-long-${i}`, files[i]);
+      emitMirroredRead("read-long-0", files[0]);
+      emitMirroredRead("read-long-1", files[1]);
+      for (let i = 2; i < files.length; i++) {
+        emitMirroredRead(`read-long-${i}`, files[i]);
+      }
+    } else {
+      for (let i = 0; i < files.length; i++) {
+        await gate(step++);
+        emitMirroredRead(`read-long-${i}`, files[i]);
+      }
     }
     await gate(step++);
     sayText("Comparing what the crew and the passengers said.");
@@ -988,13 +997,14 @@ async function run(message) {
     if (firstFile) {
       index += 1;
       const readId = `read-page-${index}`;
-      part({
-        type: "content_block_start",
-        index,
-        content_block: { type: "tool_use", id: readId, name: "Read", input: {} },
+      say({
+        type: "assistant",
+        message: {
+          content: [
+            { type: "tool_use", id: readId, name: "Read", input: { file_path: firstFile.path } },
+          ],
+        },
       });
-      write(index, JSON.stringify({ file_path: firstFile.path }));
-      stop(index);
       await gate(3);
       say({
         type: "user",

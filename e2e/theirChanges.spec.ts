@@ -100,7 +100,7 @@ test("the User's own AI reads someone's changes as changes and cites the contrac
       via: "files",
       entries: [
         {
-          text: "The Customer may terminate for convenience on ninety days notice.",
+          text: "Fees paid are not refunded.",
         },
       ],
       reply: "{{MIND}}\n\nThe contract clause was changed.",

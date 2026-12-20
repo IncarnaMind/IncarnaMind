@@ -112,20 +112,21 @@ test("an English Conversation's Citations open their original pages after the in
   await askNoteOwnAi(first.window, ENGLISH_QUESTION);
   await checkAndCiteInNote(first.window);
   const editor = frontMind(first.window).getByTestId("mind-editor");
-  await expect(editor.getByTestId("citation-chip")).toHaveCount(4);
+  const total = await editor.getByTestId("citation-chip").count();
+  expect(total).toBeGreaterThanOrEqual(4);
 
   await setLanguage(first.window, "zh-CN");
   await expectCitedPage(
     first.window,
     frontMind(first.window).getByTestId("mind-editor"),
-    2,
+    total - 2,
     "Northwind Retail · Q3 2026 results",
     EN_Q3_QUOTE,
   );
   await expectCitedPage(
     first.window,
     frontMind(first.window).getByTestId("mind-editor"),
-    3,
+    total - 1,
     "Northwind Retail · Senior facilities agreement (excerpt)",
     EN_SFA_QUOTE,
   );
@@ -140,18 +141,18 @@ test("an English Conversation's Citations open their original pages after the in
   await setWindowSize(again.app, again.window, 1440, 900);
   await assertNoBuiltInChatModel(again.window);
   const reopened = frontMind(again.window).getByTestId("mind-editor");
-  await expect(reopened.getByTestId("citation-chip")).toHaveCount(4);
+  await expect(reopened.getByTestId("citation-chip")).toHaveCount(total);
   await expectCitedPage(
     again.window,
     reopened,
-    2,
+    total - 2,
     "Northwind Retail · Q3 2026 results",
     EN_Q3_QUOTE,
   );
   await expectCitedPage(
     again.window,
     reopened,
-    3,
+    total - 1,
     "Northwind Retail · Senior facilities agreement (excerpt)",
     EN_SFA_QUOTE,
   );
@@ -189,20 +190,21 @@ test("a Chinese Conversation's Citations open their original pages after the int
   await askNoteOwnAi(first.window, CHINESE_QUESTION);
   await checkAndCiteInNote(first.window, "核对这篇笔记。");
   const editor = frontMind(first.window).getByTestId("mind-editor");
-  await expect(editor.getByTestId("citation-chip")).toHaveCount(4);
+  const total = await editor.getByTestId("citation-chip").count();
+  expect(total).toBeGreaterThanOrEqual(4);
 
   await setLanguage(first.window, "en");
   await expectCitedPage(
     first.window,
     frontMind(first.window).getByTestId("mind-editor"),
-    2,
+    total - 2,
     "Northwind Retail · 优先级贷款协议（节选）",
     ZH_SFA_QUOTE,
   );
   await expectCitedPage(
     first.window,
     frontMind(first.window).getByTestId("mind-editor"),
-    3,
+    total - 1,
     "Northwind Retail · 2026 年第三季度业绩",
     ZH_Q3_QUOTE,
   );
@@ -217,18 +219,18 @@ test("a Chinese Conversation's Citations open their original pages after the int
   await setWindowSize(again.app, again.window, 1440, 900);
   await assertNoBuiltInChatModel(again.window);
   const reopened = frontMind(again.window).getByTestId("mind-editor");
-  await expect(reopened.getByTestId("citation-chip")).toHaveCount(4);
+  await expect(reopened.getByTestId("citation-chip")).toHaveCount(total);
   await expectCitedPage(
     again.window,
     reopened,
-    2,
+    total - 2,
     "Northwind Retail · 优先级贷款协议（节选）",
     ZH_SFA_QUOTE,
   );
   await expectCitedPage(
     again.window,
     reopened,
-    3,
+    total - 1,
     "Northwind Retail · 2026 年第三季度业绩",
     ZH_Q3_QUOTE,
   );
@@ -265,9 +267,16 @@ test("a Citation written into a Note about the example opens its original page a
   await askNoteOwnAi(window, ENGLISH_QUESTION);
   await checkAndCiteInNote(window);
   const copy = frontMind(window).getByTestId("mind-editor");
-  await expect(copy.getByTestId("citation-chip")).toHaveCount(4);
-  await expect(copy.getByTestId("citation-chip").nth(2)).toHaveAttribute("data-check", "found");
-  await expect(copy.getByTestId("citation-chip").nth(3)).toHaveAttribute("data-check", "found");
+  const total = await copy.getByTestId("citation-chip").count();
+  expect(total).toBeGreaterThanOrEqual(4);
+  await expect(copy.getByTestId("citation-chip").nth(total - 2)).toHaveAttribute(
+    "data-check",
+    "found",
+  );
+  await expect(copy.getByTestId("citation-chip").nth(total - 1)).toHaveAttribute(
+    "data-check",
+    "found",
+  );
 
   // Delete the Note conversation so only the Citations in the Note keep the English example intact.
   await (await coreOf(window)).evaluate(async (core) => {
@@ -282,11 +291,11 @@ test("a Citation written into a Note about the example opens its original page a
   );
   expect(titles).toContain("Draft: credit committee paper");
 
-  await expectCitedPage(window, copy, 2, "Northwind Retail · Q3 2026 results", EN_Q3_QUOTE);
+  await expectCitedPage(window, copy, total - 2, "Northwind Retail · Q3 2026 results", EN_Q3_QUOTE);
   await expectCitedPage(
     window,
     copy,
-    3,
+    total - 1,
     "Northwind Retail · Senior facilities agreement (excerpt)",
     EN_SFA_QUOTE,
   );

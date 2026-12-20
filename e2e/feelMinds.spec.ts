@@ -119,8 +119,8 @@ test("first open, a Question, its Citation, and the Mind checked", async () => {
     await window.keyboard.press("Escape");
     await expect(window.getByTestId("citation-card")).toBeHidden();
   });
-  // A clicked chip leaves focus where it was (CitationView), so closing finds it there still.
-  await feel.expectFocus("close the Citation", window.getByTestId("note-ask-input"));
+  // Clicking a chip in the Note leaves focus in the editor, so closing finds it there still.
+  await feel.expectFocus("close the Citation", editorOf(window));
 
   await writeOwnAiCheckConfig(scenarioDir, {
     truth: [

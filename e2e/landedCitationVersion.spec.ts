@@ -836,7 +836,7 @@ for (const language of ["en", "zh-CN"] as const) {
       const pipeCard = await showCitationCard(window, chip);
       await pointAndClick(window, pipeCard.getByTestId("citation-update"));
       expect(await waitForLatestNoteTurn(window, turnsBeforePipe)).toBe("landed");
-      await expect(chip).not.toHaveAttribute("data-recheck", "true");
+      await expect(chip).toHaveCount(0);
       const rewrittenPipe = await editor.evaluate((dom) => {
         const first = (dom as unknown as { editor: Editor }).editor.state.doc.firstChild;
         return first
@@ -1242,7 +1242,7 @@ for (const language of ["en", "zh-CN"] as const) {
       await pointAndClick(window, stopButton);
       expect(await waitForLatestNoteTurn(window, turnsBefore)).toBe("stopped");
       await expect(editor).toContainText("forty-five (45)");
-      await expect(chip).not.toHaveAttribute("data-recheck", "true");
+      await expect(chip).toHaveCount(0);
       // The no-notice rule when a stopped turn already changed the sentence (`changed > 0`)
       // is pinned in tests/renderer/citationUpdate.test.ts.
 

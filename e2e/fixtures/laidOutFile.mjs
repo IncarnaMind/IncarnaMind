@@ -7,9 +7,10 @@ export function laidOutFiles(folder) {
   const index = join(folder, "library", "INDEX.txt");
   if (!existsSync(index)) return [];
   const raw = readFileSync(index, "utf8");
-  const docsSection = raw.match(/^Documents \(\d+\):\n([\s\S]*?)(?:\n\n|$)/m)?.[1] ?? "";
+  const docsBlock = raw.split(/\n\n+/).find((block) => /^Documents \(\d+\):/.test(block));
+  if (!docsBlock) return [];
   const results = [];
-  for (const match of docsSection.matchAll(/^- ([^|\n]+?) \| ([^|\n]+?) \|/gm)) {
+  for (const match of docsBlock.matchAll(/^- ([^|\n]+?) \| ([^|\n]+?) \|/gm)) {
     const listed = match[1].trim();
     const name = match[2].trim();
     const path = join(folder, listed.startsWith("library/") ? listed : join("library", listed));

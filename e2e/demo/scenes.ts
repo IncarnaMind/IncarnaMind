@@ -10,6 +10,7 @@ import type { CoreBridge } from "../../src/core/api";
 import { markShownFor, noteCheck, openDocumentAt, panelOf, pointAndClick, pressHelp } from "../app";
 import {
   askNoteOwnAi,
+  checkAndCiteInNote,
   ensureReplyOpen,
   writeOwnAiCheckConfig,
   writeOwnAiScenario,
@@ -524,6 +525,7 @@ async function call(take: Take): Promise<void> {
   await hand.click(writeNotes);
   await hand.cut(async () => {
     await expect(window.getByTestId("note-ask-undo")).toBeVisible({ timeout: 120_000 });
+    await checkAndCiteInNote(window);
     await expect(window.getByTestId("mind-editor").getByTestId("citation").first()).toBeVisible({
       timeout: 60_000,
     });

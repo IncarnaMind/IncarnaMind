@@ -29,8 +29,12 @@ function closestLine(text, sentence) {
   };
   const words = tokensOf(sentence);
   let best = null;
-  for (const line of text.split("\n").map((each) => each.trim())) {
-    if (line === "" || line.startsWith("#") || line.startsWith("[")) continue;
+  for (const rawLine of text.split("\n").map((each) => each.trim())) {
+    if (rawLine === "" || rawLine.startsWith("#") || /^\[[^\]]+\]$/.test(rawLine)) continue;
+    const line = rawLine
+      .replace(/^(?:\[\d+:\d+(?::\d+)?\]\s*)?(?:Me|Them|Speaker \d+|我|对方)\s*[:：]\s*/iu, "")
+      .trim();
+    if (line === "") continue;
     let score = 0;
     for (const token of tokensOf(line)) {
       if (words.has(token)) score += token.length >= 2 ? 2 : 1;
@@ -1195,10 +1199,13 @@ async function runTurn(message) {
     let matchedPara = null;
     let matchedBody = "";
     const parsedLines = [];
+    const statusPrefix =
+      /^(?:✓\s+|✗\s+)?(?:\((?:the User (?:wrote|changed) this|another request wrote this|changes waiting|用户(?:写的|改过)|其他请求写的|有待审阅修订)\)\s+)*/u;
     for (const line of lines) {
       const m = line.match(/^(¶\d+)\s+(.*)$/);
       if (!m) continue;
-      parsedLines.push({ para: m[1], body: m[2], bodyNorm: norm(m[2]) });
+      const cleanBody = m[2].replace(statusPrefix, "");
+      parsedLines.push({ para: m[1], body: cleanBody, bodyNorm: norm(cleanBody) });
     }
     const exactHit = wantedNorm
       ? parsedLines.find((entry) => entry.bodyNorm.includes(wantedNorm))

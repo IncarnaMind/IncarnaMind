@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, type Page } from "@playwright/test";
+import type { Editor } from "@tiptap/core";
 import { ALL_SHARED_ID, type CoreBridge } from "../src/core/api";
 import { checkCard, type LaunchOptions, launchApp, noteCheck, type RunningApp } from "./app";
 
@@ -66,6 +67,7 @@ export async function connectOwnAiStandIn(
   window: Page,
   folderIds: readonly string[] = [ALL_SHARED_ID],
 ): Promise<string> {
+  pendingCiteScripts.clear();
   await assertNoBuiltInChatModel(window);
   return window.evaluate(
     async ({ ids }) => {
@@ -100,6 +102,7 @@ export async function launchWithOwnAi(
   dataDir: string,
   options: Omit<LaunchOptions, "fakeChat"> = {},
 ): Promise<RunningApp> {
+  pendingCiteScripts.clear();
   const binDir = await mkdtemp(join(tmpdir(), "incarnamind-own-ai-bin-"));
   let running: RunningApp;
   try {
@@ -309,7 +312,7 @@ export async function seedCitedNoteFromOutside(
     const handleRe = /\[:\d+\.\d+[a-z]{2}\]/g;
     const stripHandles = (line: string) => line.replace(/\[:\d+\.\d+[a-z]{2}\]\s*/g, "").trim();
     const readAllPassages = async (docId: string) => {
-      const out: Array<{ passageId?: string; text?: string }> = [];
+      const out: Array<{ passageId?: string; text?: string; page?: number; place?: string }> = [];
       let from: number | undefined;
       for (let page = 0; page < 40; page += 1) {
         const read = await callOutsideTool(agent, "read_passages", {
@@ -318,7 +321,12 @@ export async function seedCitedNoteFromOutside(
           ...(from !== undefined ? { from } : {}),
         });
         const passages = Array.isArray(read.passages)
-          ? (read.passages as Array<{ passageId?: string; text?: string }>)
+          ? (read.passages as Array<{
+              passageId?: string;
+              text?: string;
+              page?: number;
+              place?: string;
+            }>)
           : [];
         out.push(...passages);
         if (typeof read.next !== "number" || passages.length === 0) break;
@@ -333,8 +341,23 @@ export async function seedCitedNoteFromOutside(
       ? String((await callOutsideTool(agent, "read_mind", { mindId })).markdown ?? "")
       : "";
     const parts: string[] = [];
+    const directItems: Array<{
+      text: string;
+      docId?: string;
+      passageId?: string;
+      page?: number;
+      quote?: string;
+      rawMisquote?: boolean;
+      attrs?: Record<string, unknown>;
+    }> = [];
+    let needsDirectEditorInsert = false;
     for (const entry of scenario.entries) {
       let token = "";
+      let directAttrs: Record<string, unknown> | undefined;
+      let directPassageId: string | undefined;
+      let directPage: number | undefined;
+      let directQuote: string | undefined;
+      let isRawMisquote = false;
       if (entry.docId) {
         const passages = await readAllPassages(entry.docId);
         const passage =
@@ -364,7 +387,17 @@ export async function seedCitedNoteFromOutside(
             : [];
           token = list[0]?.cite ? String(list[0].cite) : "";
         } else if (passage && entry.rawPassageQuote) {
-          token = `[cite:${passage.passageId ?? ""}: ${entry.rawPassageQuote}]`;
+          needsDirectEditorInsert = true;
+          isRawMisquote = true;
+          directPassageId = passage.passageId;
+          const placeMatch = String(passage.place ?? "").match(/(\d+)/);
+          directPage =
+            typeof passage.page === "number"
+              ? passage.page
+              : placeMatch
+                ? Number(placeMatch[1])
+                : 1;
+          directQuote = entry.rawPassageQuote;
         } else if (passage) {
           const text = String(passage.text ?? "");
           if (entry.quoteMatch && text.includes(entry.quoteMatch)) {
@@ -376,18 +409,101 @@ export async function seedCitedNoteFromOutside(
             const match = text.match(handleRe);
             token = match?.[0] ?? "";
           }
+          if (passage.passageId) {
+            const probed = await window.evaluate(
+              async ({ pid, q }) => {
+                const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+                const res = await core.citePassage({ passageId: pid, text: q });
+                return res && res.check === "cant-check"
+                  ? (res as unknown as Record<string, unknown>)
+                  : null;
+              },
+              { pid: passage.passageId, q: entry.quoteMatch ?? stripHandles(text) },
+            );
+            if (probed) {
+              needsDirectEditorInsert = true;
+              directAttrs = probed;
+            }
+          }
         }
       }
-      if (typeof entry.text === "string") {
-        parts.push(entry.text.replaceAll("{{H}}", token).replaceAll("{{MIND}}", mindMarkdown));
-      } else {
-        parts.push(`${entry.before ?? "Source note"} ${token}${entry.after ?? "."}`);
-      }
+      const template =
+        typeof entry.text === "string"
+          ? entry.text.replaceAll("{{MIND}}", mindMarkdown)
+          : `${entry.before ?? "Source note"} {{H}}${entry.after ?? "."}`;
+      parts.push(template.replaceAll("{{H}}", token));
+      directItems.push({
+        text: template,
+        docId: entry.docId,
+        passageId: directPassageId,
+        page: directPage,
+        quote: directQuote,
+        rawMisquote: isRawMisquote,
+        attrs: directAttrs,
+      });
+    }
+    const read = await callOutsideTool(agent, "read_mind", { mindId, named: true });
+    const hasContent = typeof read.markdown === "string" && read.markdown.trim().length > 0;
+    if (needsDirectEditorInsert) {
+      await window.evaluate(
+        async ({ items, joinMode }) => {
+          const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          const docs = await core.listDocuments();
+          const editorEl = document.querySelector<HTMLElement>(
+            '[data-testid="tab-group"][data-focused] [data-testid="mind-editor"], [data-testid="mind-editor"]',
+          );
+          const editor = (editorEl as unknown as { editor?: Editor } | null)?.editor;
+          if (!editor) throw new Error("No active mind-editor for direct citation seed.");
+          const buildNodes = (item: (typeof items)[number]) => {
+            let attrs = item.attrs ?? null;
+            if (!attrs && item.rawMisquote && item.docId && item.passageId) {
+              const doc = docs.find((d) => d.id === item.docId);
+              if (doc) {
+                attrs = {
+                  passageId: item.passageId,
+                  documentId: doc.id,
+                  documentName: doc.name,
+                  contentHash: doc.contentHash,
+                  page: item.page ?? 1,
+                  quote: item.quote ?? "",
+                };
+              }
+            }
+            const segments = item.text.split("{{H}}");
+            const out: Array<Record<string, unknown>> = [];
+            for (let idx = 0; idx < segments.length; idx += 1) {
+              const seg = segments[idx];
+              if (seg) out.push({ type: "text", text: seg });
+              if (idx < segments.length - 1 && attrs) {
+                out.push({ type: "citation", attrs });
+              }
+            }
+            return out;
+          };
+          const content =
+            joinMode === "inline"
+              ? [{ type: "paragraph", content: items.flatMap(buildNodes) }]
+              : items.map((item) => ({ type: "paragraph", content: buildNodes(item) }));
+          const docSize = editor.state.doc.content.size;
+          const isEmpty = editor.state.doc.textContent.trim().length === 0;
+          if (isEmpty) {
+            editor.commands.setContent({ type: "doc", content });
+          } else {
+            editor.commands.insertContentAt(docSize, content);
+          }
+        },
+        { items: directItems, joinMode: scenario.join ?? "paragraphs" },
+      );
+      await window.evaluate(
+        () =>
+          new Promise<void>((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => done())),
+          ),
+      );
+      return;
     }
     const sep = scenario.join === "inline" ? "" : "\n\n";
     const assembled = parts.join(sep);
-    const read = await callOutsideTool(agent, "read_mind", { mindId, named: true });
-    const hasContent = Array.isArray(read.paragraphs) && read.paragraphs.length > 0;
     const proposed = await callOutsideTool(agent, "propose_changes", {
       mindId,
       ...(typeof read.version === "string" ? { version: read.version } : {}),
