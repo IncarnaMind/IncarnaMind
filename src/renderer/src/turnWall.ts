@@ -4,7 +4,7 @@
  * never works it out itself, so its chip, its scope and where a saved paste goes follow what
  * Answers search.
  */
-import { useCallback, useContext, useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import type { TurnPlace } from "../../core/api";
 import { useConversations, useOpenConversation } from "./conversations";
 import { core } from "./core";
@@ -105,6 +105,29 @@ export function useWalls(): ReturnType<typeof wallsOf> {
   return useAppStore((state) => wallsOf(state));
 }
 
+const keptInsideCache = new WeakMap<
+  NonNullable<ReturnType<typeof wallsOf>>,
+  Map<string | null, (documentId: string | null) => string | null>
+>();
+const NO_WALLS_KEPT = new Map<string | null, (documentId: string | null) => string | null>();
+
+function keptInsideFn(
+  library: ReturnType<typeof wallsOf>,
+  folderId: string | null,
+): (documentId: string | null) => string | null {
+  let byFolder = library ? keptInsideCache.get(library) : NO_WALLS_KEPT;
+  if (library && !byFolder) {
+    byFolder = new Map();
+    keptInsideCache.set(library, byFolder);
+  }
+  const map = byFolder ?? NO_WALLS_KEPT;
+  const cached = map.get(folderId);
+  if (cached) return cached;
+  const fn = (documentId: string | null) => keptInsideName(library, documentId, folderId);
+  map.set(folderId, fn);
+  return fn;
+}
+
 /**
  * `useKeptInside` for every Document at once, as an Analysis's table and chart need it (#2378): the
  * walled Folder that keeps each inside it, seen from where they are shown; null when it may be read.
@@ -118,8 +141,5 @@ export function useKeptInsideOf(): (documentId: string | null) => string | null 
       ? (state.minds.find((mind) => mind.id === mindId)?.folderId ?? null)
       : conversationFolderId,
   );
-  return useCallback(
-    (documentId) => keptInsideName(library, documentId, folderId),
-    [library, folderId],
-  );
+  return keptInsideFn(library, folderId);
 }

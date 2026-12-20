@@ -117,9 +117,10 @@ export function useRoomBeside(row: HTMLElement | null): boolean {
   const [beside, setBeside] = useState(true);
   useEffect(() => {
     if (!row) return;
-    const measure = () => setBeside(!mindFolded(row.clientWidth));
-    measure();
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentBoxSize?.[0]?.inlineSize ?? row.clientWidth;
+      setBeside(!mindFolded(width));
+    });
     observer.observe(row);
     return () => observer.disconnect();
   }, [row]);

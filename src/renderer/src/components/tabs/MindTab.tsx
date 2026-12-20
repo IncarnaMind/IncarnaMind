@@ -272,15 +272,21 @@ export function saidInConversation(turnId: string): string {
 
 /**
  * The room the Note's scrollbar keeps at its right, where scrollbars take room: the input at the
- * Note's foot keeps it too, so it stands on the text's edges.
+ * Note's foot keeps it too, so it stands on the text's edges. Measured by ResizeObserver (which
+ * fires before paint) so mounting a long Note never forces an extra synchronous layout (#3188).
  */
 function useScrollbarRoom(scroller: HTMLElement | null): number {
   const [room, setRoom] = useState(0);
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!scroller) return;
     const measure = () => setRoom(scroller.offsetWidth - scroller.clientWidth);
-    measure();
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      const border = entry?.borderBoxSize?.[0]?.inlineSize;
+      const content = entry?.contentBoxSize?.[0]?.inlineSize;
+      if (border !== undefined && content !== undefined) setRoom(Math.round(border - content));
+      else measure();
+    });
     observer.observe(scroller);
     return () => observer.disconnect();
   }, [scroller]);
