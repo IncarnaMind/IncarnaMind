@@ -1594,6 +1594,7 @@ export function createConnectors(options: ConnectorsOptions) {
       if (options.localOnly()) {
         for (const row of liveRows()) {
           if (row.enabled !== 1) continue;
+          if (runtimes.get(row.id)?.error?.kind === "key-refused") continue;
           if (awayFromHere(row)) stop(row.id);
         }
       }
