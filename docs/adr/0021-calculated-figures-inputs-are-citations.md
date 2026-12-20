@@ -1,3 +1,7 @@
+---
+status: narrowed by #4689 (#4723, #4741) — the built-in assistant's Answer calculation path and workbook Tools (trace_formulas, what_if) were removed; the calculated-figure model, Figure schedule, workbook recalculation, and calculate in Checks and Call help stay
+---
+
 # Calculated figures: inputs are Citations, a program does the arithmetic, and the check never says "correct"
 
 When an Answer says "revenue grew 25%", the 25% used to be the model's own arithmetic. Neither the User nor IncarnaMind could see how it was worked out, and a wrong input or a slip in the sum looked exactly like a right one. Models are least reliable exactly there: percentages, changes in percentage points, and scales such as 万, 亿, millions and billions.

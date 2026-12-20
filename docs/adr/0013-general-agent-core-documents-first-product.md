@@ -1,3 +1,7 @@
+---
+status: narrowed by #4689 (#4690, #4693, #4697, #4723, #4724, #4741, #4747, #4777; see also #4672) — the built-in assistant's general Answer loop, Tasks, in-app Connectors, in-app Skills and Skill scripts, Effect-based approvals, assistant web search, Note Tools, app commands and run_code were removed; the MCP server for outside agents, hosted command-line AIs, Checks, Meeting calls/notes, Pyodide and the OS sandbox Executor stay
+---
+
 # The agent core is general; the product stays documents-first
 
 ## Context
