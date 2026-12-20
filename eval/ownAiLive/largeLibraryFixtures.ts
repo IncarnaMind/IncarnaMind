@@ -98,6 +98,15 @@ export interface LargeLibraryFixtureSet {
   readonly requests: readonly LargeLibraryRequestSpec[];
 }
 
+export interface BuildLargeLibraryOptions {
+  /**
+   * Test-only floor on Documents per Folder (`1..LARGE_LIBRARY_DOCS_PER_FOLDER`). Every Folder
+   * keeps all of its planted special slots plus enough background Documents to reach at least
+   * `docsPerFolder`. Real runs omit this option and build the full 2,000-Document Library.
+   */
+  readonly docsPerFolder?: number;
+}
+
 interface SpecialSlotSpec {
   readonly subjectId: string;
   readonly title: string;
@@ -969,10 +978,23 @@ function formatDocumentBody(input: {
 }
 
 /**
- * Generates the full 2,000-Document bilingual Library from a numeric seed.
+ * Generates the deterministic bilingual Library from a numeric seed (2,000 Documents by default).
  * Deterministic across machines and operating systems (LF newlines, pure 32-bit PRNG).
  */
-export function buildLargeLibrarySet(seed = DEFAULT_LARGE_LIBRARY_SEED): LargeLibraryFixtureSet {
+export function buildLargeLibrarySet(
+  seed = DEFAULT_LARGE_LIBRARY_SEED,
+  options?: BuildLargeLibraryOptions,
+): LargeLibraryFixtureSet {
+  const minPerFolder = options?.docsPerFolder ?? LARGE_LIBRARY_DOCS_PER_FOLDER;
+  if (
+    !Number.isInteger(minPerFolder) ||
+    minPerFolder < 1 ||
+    minPerFolder > LARGE_LIBRARY_DOCS_PER_FOLDER
+  ) {
+    throw new Error(
+      `docsPerFolder must be an integer between 1 and ${LARGE_LIBRARY_DOCS_PER_FOLDER} (got ${String(minPerFolder)}).`,
+    );
+  }
   const rng = createRng(seed);
   const documents: LargeLibraryDocument[] = [];
   const folders = LARGE_LIBRARY_SUBJECTS.map((s) => ({
@@ -996,9 +1018,10 @@ export function buildLargeLibrarySet(seed = DEFAULT_LARGE_LIBRARY_SEED): LargeLi
     const usedBigrams = new Set<string>();
     const bgTitles = buildBackgroundTitles(spec, rng);
     const specials = specialsBySubject.get(spec.id) ?? [];
+    const folderDocCount = Math.max(minPerFolder, specials.length);
     let bgTitleCursor = 0;
 
-    for (let slotIdx = 0; slotIdx < LARGE_LIBRARY_DOCS_PER_FOLDER; slotIdx += 1) {
+    for (let slotIdx = 0; slotIdx < folderDocCount; slotIdx += 1) {
       globalSeq += 1;
       const special = specials[slotIdx];
       const role: LargeLibraryDocument["role"] = special ? special.role : "background";
