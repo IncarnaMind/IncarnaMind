@@ -9,9 +9,9 @@ import { describe, expect, test } from "vitest";
 import { extractXlsx } from "../../src/core/documents/formats/xlsx";
 import {
   CAPTURE_GAP_WIDTH,
-  CAPTURE_ROW_HEADER_WIDTH,
   citedAreaCells,
   planSheetCapture,
+  SHEET_ROW_HEADER_WIDTH,
 } from "../../src/renderer/src/viewer/sheetCaptureSlice";
 import { Axis } from "../../src/renderer/src/viewer/sheetGeometry";
 import { CITED_PAGE_WIDTH, pageAreaOf, parsePageArea } from "../../src/shared/citedPage";
@@ -37,7 +37,7 @@ function wideSheet(frozen: boolean): Uint8Array {
 
 function sliceWidth(plan: ReturnType<typeof planSheetCapture>, columns: Axis): number {
   return (
-    CAPTURE_ROW_HEADER_WIDTH +
+    SHEET_ROW_HEADER_WIDTH +
     plan.gapBefore.length * CAPTURE_GAP_WIDTH +
     plan.shownColumns.reduce(
       (sum, col) => sum + (plan.columnWidths.get(col) ?? columns.size(col)),
@@ -51,9 +51,9 @@ describe("wide sheet cited-page capture (#3963)", () => {
   const rows10 = new Axis(1, 10, 20, new Map());
 
   test("reproduction: BE (56) and BZ (77) sit past 1,000 px while C (2) is inside, and locationOf records columns", async () => {
-    expect(CAPTURE_ROW_HEADER_WIDTH + columns80.start(2)).toBe(173);
-    expect(CAPTURE_ROW_HEADER_WIDTH + columns80.start(56)).toBe(3629);
-    expect(CAPTURE_ROW_HEADER_WIDTH + columns80.start(77)).toBe(4973);
+    expect(SHEET_ROW_HEADER_WIDTH + columns80.start(2)).toBe(176);
+    expect(SHEET_ROW_HEADER_WIDTH + columns80.start(56)).toBe(3632);
+    expect(SHEET_ROW_HEADER_WIDTH + columns80.start(77)).toBe(4976);
 
     for (const frozen of [false, true]) {
       const { units } = await extractXlsx(wideSheet(frozen));
@@ -255,7 +255,7 @@ describe("wide sheet cited-page capture (#3963)", () => {
     expect(onA.sliced).toBe(true);
     expect(onA.gapBefore).toEqual([]);
     expect(onA.shownColumns).toEqual([0]);
-    expect(onA.columnWidths.get(0)).toBe(CITED_PAGE_WIDTH - CAPTURE_ROW_HEADER_WIDTH);
+    expect(onA.columnWidths.get(0)).toBe(CITED_PAGE_WIDTH - SHEET_ROW_HEADER_WIDTH);
     expect(sliceWidth(onA, wideA)).toBe(CITED_PAGE_WIDTH);
 
     // Wide col BE (1,400 px) quoted directly
@@ -273,7 +273,7 @@ describe("wide sheet cited-page capture (#3963)", () => {
     expect(onBE.gapBefore).toEqual([0]);
     expect(onBE.shownColumns).toEqual([56]);
     expect(onBE.columnWidths.get(56)).toBe(
-      CITED_PAGE_WIDTH - CAPTURE_ROW_HEADER_WIDTH - CAPTURE_GAP_WIDTH,
+      CITED_PAGE_WIDTH - SHEET_ROW_HEADER_WIDTH - CAPTURE_GAP_WIDTH,
     );
     expect(sliceWidth(onBE, wideBE)).toBe(CITED_PAGE_WIDTH);
 

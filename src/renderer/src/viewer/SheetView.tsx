@@ -66,6 +66,8 @@ import {
   citedAreaCells,
   planSheetCapture,
   runBounds,
+  SHEET_HEADER_HEIGHT,
+  SHEET_ROW_HEADER_WIDTH,
 } from "./sheetCaptureSlice";
 import { useSheetFind } from "./sheetFind";
 import {
@@ -90,8 +92,8 @@ import { officeFontName } from "./officeFontNames";
 import { useWorkedValues, WorkedValuesNotice } from "./WorkedValues";
 
 /** The header row's height and the row numbers' width, in CSS pixels; rows and columns drawn past the view. */
-const HEADER_HEIGHT = 24;
-const ROW_HEADER_WIDTH = 48;
+const HEADER_HEIGHT = SHEET_HEADER_HEIGHT;
+const ROW_HEADER_WIDTH = SHEET_ROW_HEADER_WIDTH;
 const OVERSCAN = 12;
 const COLUMN_OVERSCAN = 4;
 /** The most columns drawn. */

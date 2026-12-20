@@ -12,7 +12,9 @@ import type { Axis } from "./sheetGeometry";
 /** Width of the visual ellipsis column inserted where columns are skipped during capture. */
 export const CAPTURE_GAP_WIDTH = 28;
 /** Width of the sheet's row-number header column in `SheetView`. */
-export const CAPTURE_ROW_HEADER_WIDTH = 45;
+export const SHEET_ROW_HEADER_WIDTH = 48;
+/** Height of the sheet's column-letter header row in `SheetView`. */
+export const SHEET_HEADER_HEIGHT = 24;
 /** At most this fraction of content width goes to frozen columns when quoting unfrozen columns. */
 const MAX_FROZEN_FRACTION = 0.35;
 
@@ -100,7 +102,7 @@ function appendRun(
 export function planSheetCapture(input: SheetCapturePlanInput): SheetCapturePlan {
   const { columns, rows, frozen, pinned, headerRow, citedRows, citedColumns } = input;
   const viewportWidth = input.viewportWidth ?? CITED_PAGE_WIDTH;
-  const rowHeaderWidth = input.rowHeaderWidth ?? CAPTURE_ROW_HEADER_WIDTH;
+  const rowHeaderWidth = input.rowHeaderWidth ?? SHEET_ROW_HEADER_WIDTH;
   const contentBudget = Math.max(1, viewportWidth - rowHeaderWidth);
   const bodyRows = rows.visible(citedRows.from, citedRows.to);
   const clampCol = (col: number) => Math.max(columns.first, Math.min(col, columns.last));

@@ -2,11 +2,16 @@ import type { CSSProperties } from "react";
 import type { SheetDrawing } from "../../../core/documents/formats/sheetLayout";
 import { columnName } from "../../../shared/units";
 import type { useT } from "../i18n";
-import { CAPTURE_GAP_WIDTH, type SheetCapturePlan } from "./sheetCaptureSlice";
+import {
+  CAPTURE_GAP_WIDTH,
+  SHEET_HEADER_HEIGHT,
+  SHEET_ROW_HEADER_WIDTH,
+  type SheetCapturePlan,
+} from "./sheetCaptureSlice";
 import type { Axis } from "./sheetGeometry";
 
-const HEADER_HEIGHT = 24;
-const ROW_HEADER_WIDTH = 45;
+const HEADER_HEIGHT = SHEET_HEADER_HEIGHT;
+const ROW_HEADER_WIDTH = SHEET_ROW_HEADER_WIDTH;
 
 /** Rows not drawn, above or below the view: one empty row of their height. */
 export function Spacer({ height, columns }: { height: number; columns: number }) {
@@ -78,15 +83,19 @@ export function SheetTableHead({
         {activeColumns.flatMap((column, index) => [
           ...(gapIndices.has(index)
             ? [
-                <th
-                  key={`gap-${column}`}
-                  scope="col"
-                  aria-hidden
-                  data-quote-skip=""
-                  className={capturePlan ? "viewer-grid-gap" : "viewer-grid-spacer"}
-                >
-                  {capturePlan ? "…" : null}
-                </th>,
+                capturePlan ? (
+                  <th
+                    key={`gap-${column}`}
+                    scope="col"
+                    aria-hidden
+                    data-quote-skip=""
+                    className="viewer-grid-gap"
+                  >
+                    …
+                  </th>
+                ) : (
+                  <td key={`gap-${column}`} aria-hidden className="viewer-grid-spacer" />
+                ),
               ]
             : []),
           <th
