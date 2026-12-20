@@ -745,19 +745,19 @@ async function check(take: Take): Promise<void> {
       }
       await markShownFor(window, mark);
       await mark.click();
-      if (
-        await claimCard
-          .getByTestId("claim-working")
-          .isVisible()
-          .catch(() => false)
-      )
-        return;
+      const worked = claimCard
+        .getByTestId("claim-worked-out")
+        .or(claimCard.getByTestId("claim-working"))
+        .first();
+      if (await worked.isVisible().catch(() => false)) return;
       await window.keyboard.press("Escape");
     }
     throw new Error("The calculated figure's card is not beside its sentence.");
   });
   const working = window.getByTestId("claim-card");
-  await expect(working.getByTestId("claim-working")).toBeVisible();
+  await expect(
+    working.getByTestId("claim-worked-out").or(working.getByTestId("claim-working")).first(),
+  ).toBeVisible();
   await hand.hold(200);
   await hand.zoomOn(working, 1.5);
   await hand.hold(800);
