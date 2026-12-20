@@ -7581,3 +7581,110 @@ describe("Held-out shapes for a new line between two the reply keeps (#2333, #23
     }
   });
 });
+
+describe("Unnamed structured blocks, stored proposal requests, and removal-only replies (#4689)", () => {
+  test("adds an unnamed table after a named paragraph in an instruction edit (createRewriteStream)", async () => {
+    const { core, mind, client } = await noteOf(
+      plain(["Rent is 1,200 a month.", "Water is 30 a month."]),
+      () =>
+        [
+          "¶1 Rent is 1,200 a month.",
+          "",
+          "| Item | Monthly |",
+          "| --- | --- |",
+          "| Rent | 1,200 |",
+          "| Water | 30 |",
+        ].join("\n"),
+    );
+
+    const result = await core.editWithAi(wholeMind(client, mind.id, "Add a table"));
+    expect(result).toMatchObject({ kind: "proposed" });
+    await resolveChanges(client, "accept");
+    expect(shownWithChanges(client)).toEqual([
+      "Rent is 1,200 a month.",
+      "Item",
+      "Monthly",
+      "Rent",
+      "1,200",
+      "Water",
+      "30",
+      "Water is 30 a month.",
+    ]);
+  });
+
+  test("reads stored earlier-version answer and answer-added proposal requests and treats conversational replies over removesOnly regenerations as unchanged", async () => {
+    const { core, mind, client } = await noteOf(
+      plain(["Rent is 1,200 a month.", "Water is 30 a month."]),
+      () => "That sentence is not present in the passage.",
+    );
+
+    // Seed stored proposal request metadata as an earlier version wrote it (`source: "answer"`, `source: "answer-added"`, and a `removesOnly` edit-with-ai proposal)
+    const reqEdit = "req-removes-only";
+    client.doc.transact(() => {
+      const requests = client.doc.getMap<unknown>(MIND_PROPOSAL_REQUESTS_FIELD);
+      requests.set("req-answer", {
+        source: "answer",
+        answerId: "ans-1",
+        providerId: "prov-1",
+        modelId: "local-model",
+        createdAt: "2026-03-01T10:00:00.000Z",
+      });
+      requests.set("req-added", {
+        source: "answer-added",
+        providerId: "prov-1",
+        modelId: "local-model",
+        createdAt: "2026-03-01T10:00:00.000Z",
+        requested: "edit",
+        action: "instruction",
+        instruction: "Remove the note",
+        removesOnly: true,
+      });
+      requests.set(reqEdit, {
+        source: "edit-with-ai",
+        providerId: "prov-1",
+        modelId: "local-model",
+        createdAt: "2026-03-01T10:00:00.000Z",
+        action: "instruction",
+        instruction: "Remove the mention of electricity",
+        removesOnly: true,
+      });
+      const first = client.blocks.get(0);
+      if (first instanceof Y.XmlElement) {
+        first.setAttribute(PROPOSAL_ATTRIBUTE, {
+          id: "prop-rem-1",
+          request: reqEdit,
+          kind: "delete",
+        } as unknown as string);
+      }
+    });
+    await client.settled();
+
+    expect(proposalRequestOf(client.doc, "req-answer")).toEqual({
+      source: "answer",
+      answerId: "ans-1",
+      providerId: "prov-1",
+      modelId: "local-model",
+      createdAt: "2026-03-01T10:00:00.000Z",
+    });
+    expect(proposalRequestOf(client.doc, "req-added")).toEqual({
+      source: "answer-added",
+      providerId: "prov-1",
+      modelId: "local-model",
+      createdAt: "2026-03-01T10:00:00.000Z",
+      requested: "edit",
+      action: "instruction",
+      instruction: "Remove the note",
+      removesOnly: true,
+    });
+
+    const regenerated = await core.regenerateProposal({
+      requestId: "regen-1",
+      mindId: mind.id,
+      proposalId: "prop-rem-1",
+    });
+    expect(regenerated).toMatchObject({
+      kind: "unchanged",
+      said: "That sentence is not present in the passage.",
+    });
+  });
+});
