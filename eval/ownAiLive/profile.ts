@@ -30,8 +30,8 @@ import type {
   NoteQuestion,
   NoteTurnEvent,
 } from "../../src/core/api";
-import { antigravityReplyError } from "../../src/main/antigravityAcp";
 import { openAppHost } from "./appHost";
+import { detectWireProgramError, formatProgramError } from "./everydayScoring";
 import {
   type LiveProgramId,
   type LiveShapeCase,
@@ -1455,26 +1455,17 @@ async function runStandaloneRepeat(options: {
         const turnReply = activeTurn.reply;
         activeTurn = null;
 
+        let promptResult: Record<string, unknown> | null = null;
+        let promptRejectError: string | null = null;
+        let promptTimedOut = false;
         if (outcome.status === "resolved") {
-          const result = outcome.value;
-          if (result.stopReason === "cancelled") {
-            errors.push("Standalone turn returned stopReason=cancelled");
-          }
-          if (options.programId === "antigravity" && antigravityReplyError(turnReply)) {
-            errors.push("Antigravity plan-limit");
-          }
-          if (turnReply.trim().length === 0) {
-            errors.push("Standalone turn produced empty reply");
-          }
-          if (testCase.writesNote === true) {
-            summarySucceeded = errors.length === 0;
-          }
+          promptResult = outcome.value;
         } else if (outcome.status === "rejected") {
-          errors.push(
-            outcome.error instanceof Error ? outcome.error.message : String(outcome.error),
-          );
+          promptRejectError =
+            outcome.error instanceof Error ? outcome.error.message : String(outcome.error);
           if (testCase.writesNote === true) summarySucceeded = false;
         } else {
+          promptTimedOut = true;
           errors.push(
             `Timeout after ${Math.round(options.timeoutMs / 1000)}s waiting for session/prompt`,
           );
@@ -1500,6 +1491,23 @@ async function runStandaloneRepeat(options: {
         const turnWire = allWire
           .slice(turnWireStartIdx)
           .filter((ev) => ev.mode === "standalone" && ev.tsMs <= finishedAtMs + 50);
+
+        const wireError = detectWireProgramError({
+          wireEvents: turnWire,
+          reply: turnReply,
+          programId: options.programId,
+          promptResult,
+        });
+        if (wireError) {
+          errors.push(formatProgramError(wireError));
+        } else if (promptRejectError) {
+          errors.push(`program error: ${promptRejectError}`);
+        } else if (!promptTimedOut && errors.length === 0 && turnReply.trim().length === 0) {
+          errors.push("Standalone turn produced empty reply");
+        }
+        if (testCase.writesNote === true) {
+          summarySucceeded = errors.length === 0;
+        }
 
         profiles.push(
           buildRequestProfile({

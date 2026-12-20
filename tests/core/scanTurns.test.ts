@@ -6,12 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Document, TextRecognizer } from "../../src/core";
-import {
-  type DocumentHead,
-  type ReadingChannel,
-  runJob,
-  SCAN_HEAD,
-} from "../../src/core/documents/processing";
+import { type ReadingChannel, runJob, SCAN_HEAD } from "../../src/core/documents/processing";
 import { createFakeTextRecognizer } from "../../src/core/documents/scan/fake";
 import { createTempDataFolder, NO_MODEL_FILES, startCore } from "../helpers/core";
 import { createSourceFolder, waitForProcessing, writeSourceFile } from "../helpers/documents";
@@ -90,13 +85,13 @@ describe("A scan says its first pages only when pages follow them", { timeout: 1
     const fake = reader(pages);
     // The fake reads no model files.
     await fake.load({ detector: "", recognizer: "" });
-    const said: { head: DocumentHead; after: number }[] = [];
+    const said: number[] = [];
     let read = 0;
     const channel: ReadingChannel = {
       signal: new AbortController().signal,
       progress: () => undefined,
       log: () => undefined,
-      head: (head) => said.push({ head, after: read }),
+      head: () => said.push(read),
       read: (page, pagePicture) => {
         read++;
         return fake.read(pagePicture, page);
@@ -114,8 +109,6 @@ describe("A scan says its first pages only when pages follow them", { timeout: 1
       channel,
     );
     expect(result.outcome).toBe("ready");
-    expect(said.map(({ head, after }) => [head.units.length, after])).toEqual(
-      Array(times).fill([12, 12]),
-    );
+    expect(said).toEqual(Array(times).fill(12));
   });
 });

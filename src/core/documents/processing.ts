@@ -43,7 +43,7 @@ import { extractCsv } from "./formats/csv";
 import { htmlTitleOf } from "./formats/html";
 import { readWebPage, SAVED_PICTURE } from "./formats/web";
 import { readWorkbook, workbookSheets } from "./formats/xlsx";
-import { headOf, ownText, processedOf } from "./laidOut";
+import { ownText, processedOf } from "./laidOut";
 import { keywordRows } from "./ownText";
 import type { BuiltPassage } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
@@ -325,30 +325,16 @@ export interface ScanJob {
    */
   keep: { contentHash: string; units: TextUnit[] } | null;
   /**
-   * How many of the first pages, and of their first Passages, to say as soon as they are read
-   * (`DocumentHead`), before the pages after them (#2308). Past them a scan gives way to a scan
-   * whose first pages are unread (`processor.ts`).
+   * How many of the first pages to read before giving way to a scan whose first pages are unread
+   * (`processor.ts`, #2308).
    */
-  head?: { pages: number; passages: number };
+  head?: { pages: number };
   /** A version already stored while its scanned pages are read: not stored early again (#3289). */
   earlyStored?: string;
 }
 
 /** A scan's first pages (`ScanJob.head`): a long scan takes turns with the others past them. */
-export const SCAN_HEAD = { pages: 12, passages: 6 } as const;
-
-/**
- * The start of a version whose scanned pages are still being read: its first pages and first
- * Passages, built as the whole read builds them, so the Library classifies it once from what
- * it would read of the finished Document (#2308). `passages` is empty when the first pages
- * don't hold all of them yet (blank or near-blank pages), and the Document waits to be read.
- */
-export interface DocumentHead {
-  contentHash: string;
-  pageCount: number;
-  passages: string[];
-  units: { page: number; kind: TextUnit["kind"]; label: TextUnit["label"]; text: string }[];
-}
+export const SCAN_HEAD = { pages: 12 } as const;
 
 /** Reads only a Document's metadata (its creation date): nothing is extracted or embedded. */
 export interface MetadataJob {
@@ -541,7 +527,7 @@ export interface ReadingChannel {
   /** `read` of `of` scanned pages of version `contentHash` are read; `unit` is the one just read. */
   progress(contentHash: string, read: number, of: number, unit: TextUnit | null): void;
   /** The version's first pages are read (`ScanJob.head`). */
-  head(head: DocumentHead): void;
+  head(): void;
   /** The version as it can be used while its scanned pages are read (`PageReading.early`). */
   early?(result: ProcessingResult): void;
   signal: AbortSignal;
@@ -575,7 +561,7 @@ export type WorkerResponse =
       id: number;
       progress: { contentHash: string; read: number; of: number; unit: TextUnit | null };
     }
-  | { id: number; head: DocumentHead }
+  | { id: number; head: true }
   | { id: number; early: ProcessingResult }
   | { id: number; request: number; page: number; picture: PagePicture }
   | { id: number; request: number; page: number; file: Uint8Array }
@@ -725,10 +711,7 @@ export async function processFile(
             job.kind === "pdf" && {
               head: {
                 pages: head.pages,
-                read: (units, keptBreaks, pageCount) =>
-                  channel.head(
-                    headOf(version.contentHash, units, keptBreaks, head.passages, pageCount),
-                  ),
+                read: () => channel.head(),
               },
             }),
         }

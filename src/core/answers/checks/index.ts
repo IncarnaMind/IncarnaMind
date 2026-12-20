@@ -42,6 +42,7 @@ import { readRecordCiteChoices, writeRecordCiteChoice } from "../../../shared/re
 import { folderScope, oneFolderOf } from "../../../shared/searchScope";
 import { namePartCitations } from "../../../shared/signOffs";
 import { judgesUnreliably } from "../../../shared/smallModel";
+import { verificationOf } from "../../../shared/verification";
 import { replyTurnIdOf } from "../../agents/askedChecks";
 import {
   type ChatModelChoice,
@@ -1709,6 +1710,7 @@ export function createChecks(given: ChecksOptions) {
         () => scopeOf(id, false).check.scope.excluded,
         () => scopeOf(id, check.scope.widened).check.scope.documentIds,
         options.documents,
+        blocks.doc ? (verificationOf(blocks.doc)?.documentId ?? null) : null,
       );
       const ran = { from: from ?? SEARCHED_BEFORE_START, reach };
       return noteResult(check, next, at, blocks, id, text, undefined, null, undefined, false, ran);

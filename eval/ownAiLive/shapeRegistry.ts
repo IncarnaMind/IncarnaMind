@@ -126,6 +126,7 @@ export interface DryRunSession {
   cwd: string;
   mcp: DryRunMcpClient | null;
   lastMindId: string;
+  stopReason?: string;
 }
 
 export interface DryRunExtractedHandle {
