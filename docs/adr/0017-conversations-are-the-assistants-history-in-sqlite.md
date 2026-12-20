@@ -1,3 +1,7 @@
+---
+status: partly retired by #4689 (#4257, #4723, #4741) — the built-in assistant panel and asking in assistant Conversations were removed; the SQLite tables stay so earlier Conversations remain readable, and Call help during a Meeting stays (#4705, #4718)
+---
+
 # Conversations are the assistant's own history, kept in SQLite
 
 Questions are asked in the assistant, one per window (#253), not in a Mind. Its history has to follow the User from one Mind to the next, be listed per Folder, be searched across every Folder, and be linked to from the Notes an Answer was added to (#300). So the core keeps **conversations** itself, in two SQLite tables beside the Minds (ADR-0008): `conversations`, one row each, and `conversation_messages`, one row per Question and per Answer, in order. A conversation is not a Mind: it is never in the sidebar, a tab or `listMinds`. The assistant's History is the only place that lists conversations.

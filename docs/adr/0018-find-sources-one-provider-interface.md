@@ -1,3 +1,7 @@
+---
+status: narrowed by #4689 (#4741) — the built-in assistant's find_sources Answer Tool was removed; Find sources in the Library and the SourceProvider framework stay
+---
+
 # Find sources: one Source provider interface, asked with consent, adding only open copies
 
 ## Context
