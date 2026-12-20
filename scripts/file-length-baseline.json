@@ -60,7 +60,6 @@
   "src/core/answers/prompt.ts": 610,
   "src/core/answers/unmarkedQuotes.ts": 559,
   "src/core/answers/window.ts": 327,
-  "src/core/api.ts": 7309,
   "src/core/calendars/index.ts": 1076,
   "src/core/canvases/index.ts": 531,
   "src/core/checkRecord/html.ts": 346,
