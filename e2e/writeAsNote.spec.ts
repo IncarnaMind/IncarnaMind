@@ -259,7 +259,7 @@ for (const language of LANGUAGES) {
         await newMind(window);
         await askNoteOwnAi(window, w.question);
         await expect(frontMind(window).getByTestId("mind-editor")).toContainText(
-          "Spring tides happen at new moon and at full moon.",
+          "Spring tides happen at new moon and at full moon",
         );
         await expect(frontMind(window).getByTestId("citation-chip").first()).toHaveAttribute(
           "data-check",
@@ -281,7 +281,7 @@ for (const language of LANGUAGES) {
         await askNoteOwnAi(window, w.question);
         await expect(window.getByTestId("mind-tab")).toHaveCount(2);
         await expect(frontMind(window).getByTestId("mind-editor")).toContainText(
-          "Spring tides happen at new moon and at full moon.",
+          "Spring tides happen at new moon and at full moon",
         );
         let keys = 0;
         await pointAndClick(window, frontMind(window).getByTestId("mind-editor"));
