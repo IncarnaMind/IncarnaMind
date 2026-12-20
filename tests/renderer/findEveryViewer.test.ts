@@ -1,9 +1,12 @@
 import { DOMParser } from "linkedom";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Sheet } from "../../src/core/documents/formats/grid";
+import { cellIndex } from "../../src/core/documents/formats/sheetLayout";
+import { readWorkbook } from "../../src/core/documents/formats/xlsx";
 import { drawnText, placesOf } from "../../src/renderer/src/viewer/drawnText";
 import { findInText, foldText } from "../../src/renderer/src/viewer/findText";
 import { foldWorkbook, sheetMatches } from "../../src/renderer/src/viewer/sheetMatches";
+import { xlsxPackage } from "../helpers/office";
 
 describe("Find in Document matches as the User reads (#1464)", () => {
   test("case and full- or half-width forms are ignored, in English and Chinese", () => {
@@ -143,5 +146,48 @@ describe("Find in a spreadsheet searches its sheets, not the cells drawn (#1464)
     ];
     expect(sheetMatches(foldWorkbook(book), "tide")).toEqual([]);
     expect(sheetMatches(foldWorkbook(book), "ti de")).toEqual([]);
+  });
+
+  test("searches the text the grid draws, falling back to cell.value when none is shown", async () => {
+    const styles = [
+      `<numFmts count="1"><numFmt numFmtId="164" formatCode="d-mmm-yy"/></numFmts>`,
+      `<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>`,
+      `<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>`,
+      `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>`,
+      `<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" applyNumberFormat="1"/></cellXfs>`,
+    ].join("");
+    // Column A is 40 px wide (5.71 * 7), so General 1234.5678 draws as "1235".
+    const xml =
+      `<cols><col min="1" max="1" width="5.71" customWidth="1"/></cols>` +
+      `<sheetData>` +
+      `<row r="1"><c r="A1"><v>1234.5678</v></c><c r="B1" t="inlineStr"><is><t>tide</t></is></c></row>` +
+      `<row r="2"><c r="B2" s="1"><v>46114</v></c></row>` +
+      `</sheetData>`;
+    const bytes = xlsxPackage({ sheets: [{ name: "Narrow", xml }], styles });
+    const withLayout = await readWorkbook(bytes, undefined, {});
+    const plain = await readWorkbook(bytes);
+
+    const a1 = withLayout.sheets[0]?.cells.find((cell) => cell.row === 1 && cell.column === 0);
+    expect(a1?.value).toBe("1234.5678");
+    expect(withLayout.sheets[0]?.layout?.shown.get(cellIndex(1, 0))?.text).toBe("1235");
+    expect(withLayout.sheets[0]?.layout?.shown.get(cellIndex(1, 1))).toBeUndefined();
+    expect(withLayout.sheets[0]?.layout?.shown.get(cellIndex(2, 1))?.text).toBe("2-Apr-26");
+
+    const folded = foldWorkbook(withLayout.sheets);
+    expect(sheetMatches(folded, "1235")).toEqual([{ sheet: 0, row: 1, column: 0, nth: 0 }]);
+    expect(sheetMatches(folded, "1234")).toEqual([]);
+    expect(sheetMatches(folded, "tide")).toEqual([{ sheet: 0, row: 1, column: 1, nth: 0 }]);
+    expect(sheetMatches(folded, "2-Apr-26")).toEqual([{ sheet: 0, row: 2, column: 1, nth: 0 }]);
+    expect(sheetMatches(folded, "2026-04-02")).toEqual([]);
+    expect(sheetMatches(foldWorkbook(plain.sheets), "1234")).toEqual([
+      { sheet: 0, row: 1, column: 0, nth: 0 },
+    ]);
+
+    // A cell whose layout explicitly displays empty text does not fall back to cell.value.
+    const hiddenSheet = sheet("Hidden", [[1, 0, "secret"]]);
+    hiddenSheet.layout = {
+      shown: new Map([[cellIndex(1, 0), { text: "" }]]),
+    } as Sheet["layout"];
+    expect(sheetMatches(foldWorkbook([hiddenSheet]), "secret")).toEqual([]);
   });
 });

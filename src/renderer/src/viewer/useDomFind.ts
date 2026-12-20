@@ -131,18 +131,19 @@ export function useDomFind(
     };
   }, [open, body]);
 
-  // A new query starts at the first match in view; words drawn again keep the place. The words
-  // are read again at each opening: while the bar is closed, nothing watches them change.
+  // A new query or a replaced root starts at the first match in view; words drawn again keep the
+  // place. Closing drops the cached text, since nothing watches it while the bar is closed.
   useLayoutEffect(() => {
-    const asked = open ? searched : null;
-    const isNew = asked !== lastAsked.current;
+    const asked = open && body ? searched : null;
+    const replaced = drawn.current !== null && drawn.current.body !== body;
+    const isNew = asked !== lastAsked.current || replaced;
     lastAsked.current = asked;
-    if (!open) drawn.current = null;
+    if (!open || !body || replaced) drawn.current = null;
     if (!open || !body || searched.trim() === "") {
       setFound([]);
       return;
     }
-    if (drawn.current?.seq !== drawnSeq || drawn.current.body !== body) {
+    if (drawn.current?.seq !== drawnSeq) {
       drawn.current = { seq: drawnSeq, body, text: drawnText(body) };
     }
     const ranges = rangesOf(drawn.current.text, searched);

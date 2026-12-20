@@ -1,4 +1,5 @@
 import type { Sheet } from "../../../core/documents/formats/grid";
+import { cellIndex } from "../../../core/documents/formats/sheetLayout";
 import { BLOCK_BREAK, findNeedle, foldText, spansOf } from "./findText";
 
 /** One place a query is in a cell's shown value: the `nth` in that cell. */
@@ -17,13 +18,15 @@ interface FoldedSheet {
 
 function foldSheet(sheet: Sheet): FoldedSheet {
   const ordered = [...sheet.cells].sort((a, b) => a.row - b.row || a.column - b.column);
+  const shown = sheet.layout?.shown;
   const cells: FoldedSheet["cells"] = [];
   let text = "";
   for (const cell of ordered) {
-    if (cell.value === "") continue;
+    const displayed = shown?.get(cellIndex(cell.row, cell.column))?.text ?? cell.value;
+    if (displayed === "") continue;
     if (text !== "") text += BLOCK_BREAK;
     cells.push({ row: cell.row, column: cell.column, start: text.length });
-    text += foldText(cell.value);
+    text += foldText(displayed);
   }
   return { text, cells };
 }
