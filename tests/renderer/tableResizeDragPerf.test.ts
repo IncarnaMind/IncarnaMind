@@ -39,6 +39,7 @@ import {
   type TableResizeGuide,
 } from "../../src/renderer/src/editor/tableResizeDrag";
 import { tableNodeColumnWidths } from "../../src/renderer/src/editor/tableView";
+import { setWritingPlace, WritingPlace } from "../../src/renderer/src/editor/writingPlace";
 import { stubEditorDom } from "../helpers/editorDom";
 
 const editors: Editor[] = [];
@@ -429,18 +430,112 @@ describe("tableResizeDrag performance and geometry (#1741)", () => {
     expect(mergedNode && tableNodeColumnWidths(mergedNode)).toEqual([90, 110, 150]);
   });
 
-  // protects=tableHandles.css avoids universal body * and descendant :is(td, th, td *, th *) invalidation during hover and resize drags (#1741); fails_when=universal resize selectors return and stall 300-row tables on pointerdown
-  test("tableHandles.css uses a fixed ::after shield instead of universal descendant selectors", () => {
-    const css = readFileSync(
+  // protects=tableHandles.css and styles.css avoid universal/descendant and :has() invalidations across 300-row tables on hover and resize frames (#1741); fails_when=universal resize selectors, .ProseMirror cursor inheritance, .mind-editor-frame/.mind-editor :has() selectors, or table[data-col-widths="true"] :where(th, td) rules return
+  test("tableHandles.css and styles.css avoid full-table invalidation selectors during hover and drag", () => {
+    const handlesCss = readFileSync(
       resolve(process.cwd(), "src/renderer/src/editor/tableHandles.css"),
       "utf8",
     );
-    expect(css).not.toMatch(/body\[data-table-resizing[^\]]*\]\s*\*/);
-    expect(css).not.toMatch(/data-table-resize-cursor[^\]]*\]\s*:is\(/);
-    expect(css).toContain("body[data-table-resizing]::after");
-    expect(css).toContain('body[data-table-resizing="col"]::after');
-    expect(css).toContain('body[data-table-resizing="row"]::after');
-    expect(css).toContain('body[data-table-resizing="corner"]::after');
+    expect(handlesCss).not.toMatch(/body\[data-table-resizing[^\]]*\]\s*\*/);
+    expect(handlesCss).not.toMatch(/data-table-resize-cursor[^\]]*\]\s*:is\(/);
+    expect(handlesCss).not.toMatch(/\.ProseMirror\[data-table-resize-cursor/);
+    expect(handlesCss).toContain("body[data-table-resizing]::after");
+    expect(handlesCss).toContain('body[data-table-resizing="col"]::after');
+    expect(handlesCss).toContain('body[data-table-resizing="row"]::after');
+    expect(handlesCss).toContain('body[data-table-resizing="corner"]::after');
+    expect(handlesCss).toMatch(/\.table-resize-guide--col\s*\{[^}]*cursor:\s*col-resize/s);
+    expect(handlesCss).toMatch(/\.table-resize-guide--row\s*\{[^}]*cursor:\s*row-resize/s);
+
+    const stylesCss = readFileSync(resolve(process.cwd(), "src/renderer/src/styles.css"), "utf8");
+    expect(stylesCss).not.toMatch(/\.mind-editor(?:-frame)?:has\(/);
+    expect(stylesCss).toContain('.mind-editor-frame[data-streamed-draft="true"] .end-hint');
+    expect(stylesCss).toContain('.mind-editor[data-writing="true"] .applied-line--band');
+    const colWidthsRule = stylesCss.match(/table\[data-col-widths="true"\]\s*\{[^}]*\}/);
+    expect(colWidthsRule?.[0]).toBeDefined();
+    expect(colWidthsRule?.[0]).not.toContain(":where(th, td)");
+  });
+
+  // protects=hovering a column edge routes pointerdown drag and dblclick auto-fit through the hover guide while keeping the guide alive across pointerleave onto itself and sub-threshold clicks (#1741); fails_when=pointerleave onto the guide drops hover, sub-threshold click clears the guide before dblclick, or hover guide drag/auto-fit fails
+  test("hover guide handles drag, sub-threshold click + double-click auto-fit, and leave without mutating cells", () => {
+    const ctx = createInteractiveTableEditor([40, 140, 160]);
+    const { editor, cellAt, guides, docWidths } = ctx;
+    const cell0 = cellAt(0, 0);
+
+    // Hovering cell 0's right edge sets data-table-resize-cursor on editor without mutating the cell.
+    dispatchTargetEvent(cell0, "pointermove", { clientX: 140, clientY: 100 });
+    expect(editor.view.dom.dataset.tableResizeCursor).toBe("col");
+    expect(cell0.dataset.tableResizeCursor).toBeUndefined();
+    expect(guides.at(-1)).toMatchObject({ kind: "col", dragging: false });
+
+    // Moving from .ProseMirror onto the mounted .table-resize-guide must not clear the hover state.
+    const guideEl = document.createElement("div");
+    guideEl.className = "table-resize-guide table-resize-guide--col";
+    document.body.append(guideEl);
+    try {
+      dispatchTargetEvent(editor.view.dom, "pointerleave", { relatedTarget: guideEl });
+      expect(editor.view.dom.dataset.tableResizeCursor).toBe("col");
+      expect(guides.at(-1)).toMatchObject({ kind: "col", dragging: false });
+
+      // A sub-threshold click (< 4 px) on the hover guide keeps the guide mounted for click 2.
+      const click1 = new window.Event("pointerdown", { bubbles: true, cancelable: true });
+      Object.assign(click1, { button: 0, pointerId: 1, clientX: 140, clientY: 100 });
+      editor.storage.tableResize.startHoverDrag?.(click1 as PointerEvent);
+      dispatchWindowEvent("pointermove", { pointerId: 1, clientX: 141, clientY: 100 });
+      dispatchWindowEvent("pointerup", { pointerId: 1 });
+      expect(editor.view.dom.dataset.tableResizeCursor).toBe("col");
+      expect(guides.at(-1)).toMatchObject({ kind: "col", dragging: false });
+
+      // Double-click on the hover guide auto-fits the column and clears the hover guide.
+      const dbl = new window.Event("dblclick", { bubbles: true, cancelable: true });
+      Object.assign(dbl, { clientX: 140, clientY: 100 });
+      editor.storage.tableResize.autoFitHover?.(dbl as MouseEvent);
+      expect(editor.view.dom.dataset.tableResizeCursor).toBeUndefined();
+      expect(guides.at(-1)).toBeNull();
+
+      // Re-hover and drag through startHoverDrag commits the new width.
+      const beforeDrag = docWidths();
+      const edgeX = 100 + (beforeDrag?.[0] ?? 40);
+      dispatchTargetEvent(cellAt(0, 0), "pointermove", { clientX: edgeX, clientY: 100 });
+      const dragDown = new window.Event("pointerdown", { bubbles: true, cancelable: true });
+      Object.assign(dragDown, { button: 0, pointerId: 2, clientX: edgeX, clientY: 100 });
+      editor.storage.tableResize.startHoverDrag?.(dragDown as PointerEvent);
+      dispatchWindowEvent("pointermove", { pointerId: 2, clientX: edgeX + 40, clientY: 100 });
+      flushFrames();
+      dispatchWindowEvent("pointerup", { pointerId: 2 });
+      expect(docWidths()?.[0]).toBe((beforeDrag?.[0] ?? 0) + 40);
+
+      // Re-hover and leaveHover clears cursor and guide.
+      dispatchTargetEvent(cellAt(0, 0), "pointermove", {
+        clientX: 100 + (docWidths()?.[0] ?? 40),
+        clientY: 100,
+      });
+      expect(editor.view.dom.dataset.tableResizeCursor).toBe("col");
+      editor.storage.tableResize.leaveHover?.();
+      expect(editor.view.dom.dataset.tableResizeCursor).toBeUndefined();
+      expect(guides.at(-1)).toBeNull();
+    } finally {
+      guideEl.remove();
+    }
+  });
+
+  // protects=WritingPlace toggles data-writing on .mind-editor directly instead of relying on :has(.mind-writing) (#1741); fails_when=data-writing is missing while writing or sticks after clearing
+  test("WritingPlace toggles data-writing on .mind-editor when active and clears it on null", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const editor = new Editor({
+      element: host,
+      extensions: [...noteExtensions(), WritingPlace],
+      content: {
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text: "Hello" }] }],
+      },
+    });
+    editors.push(editor);
+    expect(editor.view.dom.getAttribute("data-writing")).toBeNull();
+    setWritingPlace(editor, { after: null }, "Writing…");
+    expect(editor.view.dom.getAttribute("data-writing")).toBe("true");
+    setWritingPlace(editor, null);
+    expect(editor.view.dom.getAttribute("data-writing")).toBeNull();
   });
 
   // protects=bare clicks and jittered double-clicks (< 4 px movement) on column or row borders never mount body[data-table-resizing]::after or commit a stray 1 px resize, so dblclick auto-fit still lands on the table edge (#1741); fails_when=sub-threshold movement mounts the viewport shield or commits a resize

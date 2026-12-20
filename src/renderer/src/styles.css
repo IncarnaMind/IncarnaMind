@@ -6580,11 +6580,6 @@
     table[data-col-widths="true"] {
       max-width: none;
       table-layout: fixed;
-
-      :where(th, td) {
-        min-width: 0;
-        overflow-wrap: break-word;
-      }
     }
     table[data-table-align="center"] {
       margin-left: auto;
@@ -6596,6 +6591,7 @@
     :where(th, td) {
       position: relative;
       min-width: 6rem;
+      overflow-wrap: break-word;
       padding: 6px 12px;
       border-right: 1px solid var(--color-rule);
       border-bottom: 1px solid var(--color-rule);
@@ -6936,8 +6932,8 @@
     + * {
     margin-top: 0;
   }
-  /* One line at a time in the band; the applied line comes back once the writing is over. */
-  .mind-editor:has(.mind-writing) .applied-line--band {
+  /* One line at a time in the band; driven by data-writing rather than :has() on .mind-editor (#1741). */
+  .mind-editor[data-writing="true"] .applied-line--band {
     visibility: hidden;
   }
   /* The paragraph the assistant is writing anew, until its change is in (#202). */
@@ -6997,8 +6993,10 @@
   .mind-editor > .mind-streamed-draft.proposal-node--insert.mind-streamed-draft--waiting {
     color: var(--color-ink-meta);
   }
-  .mind-editor-frame:has(.mind-streamed-draft) .end-hint,
-  .mind-editor:has(> .mind-streamed-draft) > :is(p, h1).is-empty::before {
+  /* Driven by data-streamed-draft rather than :has() on .mind-editor-frame / .mind-editor,
+   * which would force full-subtree style invalidation whenever an overlay mounts (#1741, #4240). */
+  .mind-editor-frame[data-streamed-draft="true"] .end-hint,
+  .mind-editor[data-streamed-draft="true"] > :is(p, h1).is-empty::before {
     display: none;
   }
   /* Being written: a pulsing accent dot. Waiting for approval: an attention dot. */
