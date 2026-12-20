@@ -117,10 +117,21 @@ export class Film {
   private readonly marks = new Map<string, number>();
 
   private constructor(
-    private readonly session: Awaited<ReturnType<ReturnType<Page["context"]>["newCDPSession"]>>,
+    private readonly session: Awaited<
+      ReturnType<ReturnType<Page["context"]>["newCDPSession"]>
+    > | null,
     readonly folder: string,
     private readonly pills: ReadonlyMap<string, string>,
   ) {}
+
+  /** A no-capture film for running scenes end to end without recording video or screenshots. */
+  static dryRun(): Film {
+    return new Film(null, "", new Map());
+  }
+
+  get isDryRun(): boolean {
+    return this.session === null;
+  }
 
   static async start(
     page: Page,
@@ -161,6 +172,7 @@ export class Film {
 
   /** Resolves once the page has painted a frame after this call, or after `timeoutMs`. */
   async nextFrame(timeoutMs: number): Promise<void> {
+    if (this.isDryRun) return;
     const seen = this.arrived;
     const until = Date.now() + timeoutMs;
     while (this.arrived === seen && Date.now() < until) await sleep(15);
@@ -256,6 +268,7 @@ export class Film {
   async stop(): Promise<void> {
     this.keep(false);
     this.zoomOut();
+    if (!this.session) return;
     await this.session.send("Page.stopScreencast").catch(() => undefined);
     await this.session.detach().catch(() => undefined);
     await Promise.all(this.pending);
@@ -677,6 +690,10 @@ export class Hand {
   }
 
   async glide(x: number, y: number): Promise<void> {
+    if (this.film.isDryRun) {
+      await this.place(x, y);
+      return;
+    }
     const dx = x - this.x;
     const dy = y - this.y;
     const distance = Math.hypot(dx, dy);
@@ -727,6 +744,11 @@ export class Hand {
 
   /** Clicks where the pointer is, as a hand does: a pause, the button down and up. */
   async press(clicks = 1): Promise<void> {
+    if (this.film.isDryRun) {
+      await this.window.mouse.down({ clickCount: clicks });
+      await this.window.mouse.up({ clickCount: clicks });
+      return;
+    }
     await sleep(180);
     await this.window.mouse.down({ clickCount: clicks });
     await sleep(70);
@@ -743,7 +765,7 @@ export class Hand {
 
   /** Types as a hand does: this many milliseconds a character, never quicker than twice a typist's pace. */
   async type(text: string, perCharacterMs = 70): Promise<void> {
-    await this.window.keyboard.type(text, { delay: perCharacterMs });
+    await this.window.keyboard.type(text, { delay: this.film.isDryRun ? 0 : perCharacterMs });
   }
 
   /**
@@ -764,6 +786,7 @@ export class Hand {
 
   /** Starts keeping frames from what the page shows now, not from the last frame it painted. */
   async begin(): Promise<void> {
+    if (this.film.isDryRun) return;
     const painted = this.film.nextFrame(800);
     await this.window.evaluate(() =>
       (globalThis as unknown as { demoOverlay: OverlayApi }).demoOverlay.nudge(),
@@ -775,6 +798,7 @@ export class Hand {
 
   /** Holds the last frame of a scene, as the recording needs. */
   async hold(ms: number): Promise<void> {
+    if (this.film.isDryRun) return;
     await sleep(ms);
   }
 
@@ -800,6 +824,7 @@ export class Hand {
   async zoomOnRect(rect: Rect, factor = 1.5): Promise<void> {
     const shown = this.film.zoomIn(rect, factor);
     this.zoomed = true;
+    if (this.film.isDryRun) return;
     await this.window.evaluate(
       ([to, ms]) => (globalThis as unknown as { demoOverlay: OverlayApi }).demoOverlay.zoom(to, ms),
       [shown, ZOOM.seconds * 1000] as const,
@@ -811,6 +836,7 @@ export class Hand {
   async zoomOut(): Promise<void> {
     this.zoomed = false;
     this.film.zoomOut();
+    if (this.film.isDryRun) return;
     await this.window.evaluate(
       ([to, ms]) => (globalThis as unknown as { demoOverlay: OverlayApi }).demoOverlay.zoom(to, ms),
       [1, ZOOM.seconds * 1000] as const,

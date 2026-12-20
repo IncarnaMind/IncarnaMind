@@ -225,11 +225,37 @@ function judgeWithEntries(
     if (!cite && (verdict === "supported" || verdict === "contradicted")) {
       cite = bestMatchFor(text, entries)?.handle ?? entries[0]?.handle ?? null;
     }
+    let working;
+    const workingCites = [];
+    if (rule.working && Array.isArray(rule.working.inputs)) {
+      const inputs = [];
+      for (const input of rule.working.inputs) {
+        const hit = input.sourceQuote
+          ? entries.find(
+              (e) => e.line.includes(input.sourceQuote) || input.sourceQuote.includes(e.line),
+            )
+          : null;
+        const handle = hit?.handle ?? cite;
+        if (handle) {
+          inputs.push({ name: input.name, value: input.value, cite: handle });
+          if (!workingCites.includes(handle)) workingCites.push(handle);
+        }
+      }
+      if (inputs.length === rule.working.inputs.length) {
+        working = {
+          inputs,
+          expression: rule.working.expression,
+          figure: rule.working.figure,
+        };
+      }
+    }
+    const cites = workingCites.length > 0 ? workingCites : cite ? [cite] : [];
     const out = {
       n: sentence.n,
       verdict,
-      ...(cite ? { cites: [cite] } : {}),
+      ...(cites.length > 0 ? { cites } : {}),
       ...(verdict === "contradicted" && cite ? { otherwise: [cite] } : {}),
+      ...(working ? { working } : {}),
       ...(rule.explanation ? { explanation: rule.explanation } : {}),
       ...(rule.change ? { change: rule.change } : {}),
     };
@@ -520,6 +546,23 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
       const rule = truth.find((r) => text.includes(r.match) || r.match.includes(text));
       const includeReplacedInCites = sentences.length > 1;
       let entries = linesWithHandles(batch.passages, sentence.passages);
+      if (rule) {
+        const neededQuotes = [
+          ...(rule.sourceQuote ? [rule.sourceQuote] : []),
+          ...(Array.isArray(rule.working?.inputs)
+            ? rule.working.inputs.map((input) => input.sourceQuote).filter(Boolean)
+            : []),
+        ];
+        for (const quote of neededQuotes) {
+          if (entries.some((e) => e.line.includes(quote) || quote.includes(e.line))) continue;
+          const searched = await callTool("search", {
+            query: String(quote).slice(0, 120),
+            cited: true,
+          });
+          const foundEntries = linesWithHandles(searched?.passages ?? [], []);
+          if (foundEntries.length > 0) entries = [...entries, ...foundEntries];
+        }
+      }
       let result = judgeWithEntries(
         sentence,
         entries,
