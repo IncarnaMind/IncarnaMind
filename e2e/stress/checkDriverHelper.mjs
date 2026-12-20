@@ -555,7 +555,10 @@ export async function runSealedCheck({ prompt, scenario, scenarioDir, callTool, 
         ];
         for (const quote of neededQuotes) {
           if (entries.some((e) => e.line.includes(quote) || quote.includes(e.line))) continue;
-          const searched = await callTool("search", { query: String(quote).slice(0, 120), cited: true });
+          const searched = await callTool("search", {
+            query: String(quote).slice(0, 120),
+            cited: true,
+          });
           const foundEntries = linesWithHandles(searched?.passages ?? [], []);
           if (foundEntries.length > 0) entries = [...entries, ...foundEntries];
         }

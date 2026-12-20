@@ -7,14 +7,7 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page } from "@playwright/test";
 import type { CoreBridge } from "../../src/core/api";
-import {
-  markShownFor,
-  noteCheck,
-  openDocumentAt,
-  panelOf,
-  pointAndClick,
-  pressHelp,
-} from "../app";
+import { markShownFor, noteCheck, openDocumentAt, panelOf, pointAndClick, pressHelp } from "../app";
 import {
   askNoteOwnAi,
   ensureReplyOpen,
@@ -647,7 +640,7 @@ async function check(take: Take): Promise<void> {
     ],
     "bottom",
   );
-  await hand.click(card.getByTestId("claim-open"));
+  await hand.click(card.getByTestId("claim-open-place").or(card.getByTestId("claim-open")).first());
   await expect(highlighted(window)).toBeVisible({ timeout: 60_000 });
   await hand.hold(800);
 

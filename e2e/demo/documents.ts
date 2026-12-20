@@ -154,7 +154,10 @@ export async function renderHtmlPdfs(
     const page = await browser.newPage();
     for (const item of pages) {
       await page.setContent(item.html);
-      await writeFile(item.path, await page.pdf({ preferCSSPageSize: true, printBackground: true }));
+      await writeFile(
+        item.path,
+        await page.pdf({ preferCSSPageSize: true, printBackground: true }),
+      );
     }
     return pages.map((item) => item.path);
   } finally {

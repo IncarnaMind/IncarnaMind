@@ -11,11 +11,7 @@ import {
   setWindowSize,
   urlsOpened,
 } from "../app";
-import {
-  assertNoBuiltInChatModel,
-  launchWithOwnAi,
-  writeOwnAiScenario,
-} from "../ownAiStandIn";
+import { assertNoBuiltInChatModel, launchWithOwnAi, writeOwnAiScenario } from "../ownAiStandIn";
 import { writeNorthwindPapers } from "./agentDocuments";
 import { atSurface, type Box, claudeCode, film, pointer, SURFACE, sleep } from "./agentTake";
 import { connectCall, learnLines, sayLine, speech } from "./call";

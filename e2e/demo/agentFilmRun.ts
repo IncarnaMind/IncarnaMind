@@ -12,11 +12,7 @@ import {
   setWindowSize,
   urlsOpened,
 } from "../app";
-import {
-  assertNoBuiltInChatModel,
-  launchWithOwnAi,
-  writeOwnAiScenario,
-} from "../ownAiStandIn";
+import { assertNoBuiltInChatModel, launchWithOwnAi, writeOwnAiScenario } from "../ownAiStandIn";
 import { writeNorthwindPapers } from "./agentDocuments";
 import {
   atSurface,
@@ -348,8 +344,7 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
     take.labelsBefore = before;
     take.noteBefore = (await window.getByTestId("mind-editor").textContent())?.slice(0, 4000);
     const ownCheck =
-      rehearse ||
-      first.events.some((each) => each.kind === "tool" && each.text === "report_check");
+      rehearse || first.events.some((each) => each.kind === "tool" && each.text === "report_check");
     const marked = before.flatMap((label, index) => (MARKED.test(label) ? [index] : []));
     take.marked = marked.map((index) => before[index]);
     if (!ownCheck || marked.length === 0) {
