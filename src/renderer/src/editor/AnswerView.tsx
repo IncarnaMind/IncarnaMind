@@ -10,7 +10,6 @@ import {
   QUESTION_BLOCK,
   type SearchScope,
   type SignInRouteProblem,
-  SKILL_SCRIPT_LIMITS,
   type SkillScriptApprovalRequest,
   SOURCE_KIND_PROVIDERS,
   type TooLongPart,
@@ -890,7 +889,7 @@ function ScriptCall({ call }: { call: AnswerToolCall }) {
                 : run && run.exitCode !== null
                   ? t("scripts.call.exited", { ...params, code: run.exitCode })
                   : t("scripts.call.stopped", params);
-  const limit = SKILL_SCRIPT_LIMITS.maxOutputBytes;
+  const limit = 20_000;
   return (
     <div
       contentEditable={false}
