@@ -585,7 +585,7 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
           arguments: { mindId, paragraph: "¶1+", version: read.version },
         }),
       );
-      request.progress?.({ kind: "said", text: "Unplaced draft paragraph." });
+      request.progress?.({ kind: "said", text: "Unplaced draft paragraph.\n" });
       mid.reached();
       await bumped.shut;
       refusal(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
@@ -638,7 +638,7 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
             arguments: { mindId, paragraph: "¶0+" },
           }),
         );
-        request.progress?.({ kind: "said", text: "Landed harbour overview paragraph." });
+        request.progress?.({ kind: "said", text: "Landed harbour overview paragraph.\n" });
         structured(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
         request.progress?.({ kind: "said", text: "Moving on to check the second table." });
         afterPost.reached();
@@ -686,7 +686,7 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
           arguments: { mindId, paragraph: "¶1+", version: read.version },
         }),
       );
-      request.progress?.({ kind: "said", text: "Draft that clashes." });
+      request.progress?.({ kind: "said", text: "Draft that clashes.\n" });
       mid.reached();
       await edited.shut;
       toolRefusalEn = refusal(
@@ -737,7 +737,7 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
             arguments: { mindId, paragraph: "¶0+" },
           }),
         );
-        request.progress?.({ kind: "said", text: "Only this paragraph belongs in the note." });
+        request.progress?.({ kind: "said", text: "Only this paragraph belongs in the note.\n" });
         try {
           await agent.callTool({ name: unofferedTool, arguments: {} });
         } catch {
@@ -856,7 +856,8 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
   it("Box 10: streaming with delta stays linear across concatenated 30,000-char vs 4x7,500-char writings", async () => {
     const unit = "Ferries carried 212,000 passengers across the harbour in May. ";
     const makeText = (length: number) =>
-      `${unit.repeat(Math.ceil(length / unit.length)).slice(0, length - 1)}.`;
+      `${unit.slice(0, -1)}\n${unit.repeat(Math.ceil(length / unit.length))}`.slice(0, length - 1) +
+      ".";
     const smallText = makeText(7_500);
     const largeText = makeText(30_000);
     const chunkSize = 24;
@@ -930,8 +931,8 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
     const small = await runSize(7_500, 4);
     const large = await runSize(30_000, 1);
 
-    expect(small.landedChars).toBe(smallText.length * 4);
-    expect(large.landedChars).toBe(largeText.length);
+    expect(small.landedChars).toBe(smallText.replace(/\n/g, "").length * 4);
+    expect(large.landedChars).toBe(largeText.replace(/\n/g, "").length);
     expect(small.emittedDraftChars).toBe(smallText.length * 4);
     expect(large.emittedDraftChars).toBe(largeText.length);
     // Counted work must stay within 1.5x (a quadratic scan over 1x30k vs 4x7.5k is ~4x).
@@ -961,7 +962,7 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
             arguments: { mindId, paragraph: "¶1+", version: read.version },
           }),
         );
-        request.progress?.({ kind: "said", text: "Clashing draft paragraph." });
+        request.progress?.({ kind: "said", text: "Clashing draft paragraph.\n" });
         mid.reached();
         await edited.shut;
         refusal(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
@@ -1007,7 +1008,7 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
             arguments: { mindId, paragraph: "¶1+", version: read.version },
           }),
         );
-        request.progress?.({ kind: "said", text: "Second clashing draft." });
+        request.progress?.({ kind: "said", text: "Second clashing draft.\n" });
         mid.reached();
         await edited.shut;
         refusal(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
@@ -1058,7 +1059,7 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
               arguments: { mindId, paragraph: "¶1+", version: read.version },
             }),
           );
-          request.progress?.({ kind: "said", text: "Third clashing draft." });
+          request.progress?.({ kind: "said", text: "Third clashing draft.\n" });
           mid.reached();
           await edited.shut;
           request.progress?.({
@@ -1127,7 +1128,7 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
               arguments: { mindId, paragraph: "¶1+", version: read.version },
             }),
           );
-          request.progress?.({ kind: "said", text: "Clashing harbour summary." });
+          request.progress?.({ kind: "said", text: "Clashing harbour summary.\n" });
           mid.reached();
           await edited.shut;
           if (kind === "unoffered-answer") {

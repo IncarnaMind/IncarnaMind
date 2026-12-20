@@ -311,10 +311,12 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     expect(ended.applied.length).toBeGreaterThan(0);
     expect(await env.core.noteDrafts()).toEqual([]);
 
-    // Draft events arrived chunk by chunk (one delta per chunk) and ended with an atomic landing swap.
+    // Draft events draw from the first line break (chunk 0 + chunk 1 together, then one delta per
+    // remaining chunk) and end with an atomic landing swap.
     const deltas = env.drafts.filter((d) => d.kind === "delta");
-    expect(deltas).toHaveLength(chunks.length);
-    expect(deltas.map((d) => d.parts[0]?.textDelta)).toEqual(chunks);
+    const expectedDeltas = [`${chunks[0]}${chunks[1]}`, ...chunks.slice(2)];
+    expect(deltas).toHaveLength(expectedDeltas.length);
+    expect(deltas.map((d) => d.parts[0]?.textDelta)).toEqual(expectedDeltas);
     expect(env.drafts.some((d) => d.kind === "landing" && d.mindId === mind.id)).toBe(true);
 
     // Compare landed Note block-for-block, pending count, and one-request grouping against a
@@ -527,7 +529,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
           arguments: { mindId: id, paragraph: "¶end+", version: read.version },
         }),
       );
-      const written = "Appended beyond selection.";
+      const written = "Appended beyond selection.\n";
       request.progress?.({ kind: "said", text: written });
       return { kind: "finished", reply: written };
     });
@@ -564,7 +566,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
       structured(
         await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
       );
-      request.progress?.({ kind: "said", text: "Half-written draft that must not land" });
+      request.progress?.({ kind: "said", text: "Half-written draft that must not land\n" });
       hold.reached();
       await new Promise<void>((resolve) => {
         if (request.signal.aborted) resolve();
@@ -679,7 +681,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
       structured(
         await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
       );
-      const written = "First drafted section.";
+      const written = "First drafted section.\n";
       request.progress?.({ kind: "said", text: written });
       const readBack = structured<{ markdown: string }>(
         await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
@@ -759,7 +761,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
       structured(
         await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
       );
-      const written = "Draft text that must not become the reply.";
+      const written = "Draft text that must not become the reply.\n";
       request.progress?.({ kind: "said", text: written });
       structured(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
       // Simulates ACP where `reply` still holds the last message segment when no text follows the tool call.
@@ -796,7 +798,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
           arguments: { mindId, paragraph: "¶1+", version: read.version },
         }),
       );
-      request.progress?.({ kind: "said", text: "First writing lands before user edits." });
+      request.progress?.({ kind: "said", text: "First writing lands before user edits.\n" });
       // Land Writing 1 first via read_mind, then pause for the User edit.
       const reread = structured<{ version: string }>(
         await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
@@ -845,7 +847,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
       structured(
         await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
       );
-      request.progress?.({ kind: "said", text: "Draft written before own tool." });
+      request.progress?.({ kind: "said", text: "Draft written before own tool.\n" });
       request.progress?.({
         kind: "own",
         id: "own-after-write",
@@ -884,7 +886,8 @@ describe("Live Note writing from the reply stream (#4392)", () => {
   it("streams a 30,000-character writing linearly compared to four 7,500-character writings", async () => {
     const unit = "Ferries carried 212,000 passengers across the harbour in May. ";
     const makeText = (length: number) =>
-      `${unit.repeat(Math.ceil(length / unit.length)).slice(0, length - 1)}.`;
+      `${unit.slice(0, -1)}\n${unit.repeat(Math.ceil(length / unit.length))}`.slice(0, length - 1) +
+      ".";
     const smallText = makeText(7_500);
     const largeText = makeText(30_000);
     const chunkSize = 24;
@@ -960,8 +963,8 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     const small = await measureRun(7_500, 4);
     const large = await measureRun(30_000, 1);
 
-    expect(small.landedLen).toBe(smallText.length * 4);
-    expect(large.landedLen).toBe(largeText.length);
+    expect(small.landedLen).toBe(smallText.replace(/\n/g, "").length * 4);
+    expect(large.landedLen).toBe(largeText.replace(/\n/g, "").length);
     expect(small.emittedDraftChars).toBe(smallText.length * 4);
     expect(large.emittedDraftChars).toBe(largeText.length);
     // Counted work must stay within 1.5x (a quadratic scan over 1x30k vs 4x7.5k is ~4x).
@@ -1205,7 +1208,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
               arguments: { mindId, paragraph: "¶0+" },
             }),
           );
-          request.progress?.({ kind: "said", text: "First request streamed paragraph." });
+          request.progress?.({ kind: "said", text: "First request streamed paragraph.\n" });
           midWrite.reached();
           await gotFollowup.at;
           // Steer directly via `taken` with no preceding `answered` event.
@@ -1220,8 +1223,8 @@ describe("Live Note writing from the reply stream (#4392)", () => {
                 arguments: { mindId, paragraph: "¶end+", version: read.version },
               }),
             );
-            request.progress?.({ kind: "said", text: "Second request streamed paragraph." });
-            return { kind: "finished", reply: "Second request streamed paragraph." };
+            request.progress?.({ kind: "said", text: "Second request streamed paragraph.\n" });
+            return { kind: "finished", reply: "Second request streamed paragraph.\n" };
           }
           return { kind: "finished", reply: "Follow-up answered without writing." };
         },
@@ -1636,7 +1639,9 @@ describe("Live Note writing from the reply stream (#4392)", () => {
               arguments: { mindId, paragraph: "¶0+" },
             }),
           );
-          request.progress?.({ kind: "said", text: tc.written });
+          const written =
+            tc.postTool && !tc.written.includes("\n") ? `${tc.written}\n` : tc.written;
+          request.progress?.({ kind: "said", text: written });
           if (tc.postTool) {
             await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } });
           }
@@ -1768,7 +1773,7 @@ describe("start_writing tool-progress notice ordering (#4392)", () => {
       );
       request.progress?.({ kind: "tool", name: "start_writing", id: "call-write-1" });
       request.progress?.({ kind: "tool", name: "start_writing", id: "call-write-1", done: true });
-      request.progress?.({ kind: "said", text: noteText });
+      request.progress?.({ kind: "said", text: `${noteText}\n` });
       request.progress?.({
         kind: "own",
         id: "read-1",
@@ -1950,14 +1955,16 @@ describe("start_writing tool-progress notice ordering (#4392)", () => {
       (await readNoteText(previewThenToolEnv.core, previewMind.id)).blocks.map((b) => b.text),
     ).toEqual([summary]);
 
-    // A real shell command whose text mentions start_writing must still end writing.
+    // A real shell command whose text mentions start_writing must still end a drawn writing.
     for (const command of ["rg start_writing src/", "./start_writing"]) {
+      const drawn = "Line one.\n\nLine two.";
       const replyAfter = "Ran the command instead.";
       const cmdEnv = await setupEnv(async (agent, request) => {
         const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
         structured(
           await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
         );
+        request.progress?.({ kind: "said", text: drawn });
         request.progress?.({
           kind: "own",
           id: "cmd-1",
@@ -1989,7 +1996,7 @@ describe("start_writing tool-progress notice ordering (#4392)", () => {
       expect(
         (await readNoteText(cmdEnv.core, cmdMind.id)).blocks.map((b) => b.text),
         command,
-      ).toEqual([]);
+      ).toEqual(["Line one.", "Line two."]);
     }
 
     // A second distinct late start_writing own id before text ends writing rather than chaining.

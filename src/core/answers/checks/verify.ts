@@ -56,7 +56,6 @@ import {
   type ClaimCheckPart,
   type ClaimCheckResult,
   type Document,
-  type FileCheckMade,
   type FindClaimsResult,
   MIND_COMMENTS_FIELD,
   MIND_SETTINGS_FIELD,
@@ -100,12 +99,17 @@ import {
 import { slideBlocks, slideText } from "./verifySlides";
 import { createTableCache, documentBlocks } from "./verifyTables";
 import {
+  adoptedCheck,
+  checkTextReadOrRefuse,
+  createMakeCheckGate,
   type MakeFileCheckInput,
+  type MakeFileCheckResult,
+  makeCheckKey,
   pagesOf,
   readUnitsInParts,
   scannedOf,
+  VERSION_CHANGED_UNREADABLE,
   type VerifyUnitsOptions,
-  waitForTextRead,
 } from "./verifyUnits";
 import {
   cellBlockId,
@@ -121,7 +125,7 @@ import {
   workbookOf,
 } from "./verifyWorkbook";
 
-export type { MakeFileCheckInput } from "./verifyUnits";
+export type { MakeFileCheckInput, MakeFileCheckResult } from "./verifyUnits";
 
 /** A result a check landed, which a later version of the file may keep. */
 const LANDED = new Set(["supported", "unsupported", "contradicted"]);
@@ -175,6 +179,8 @@ export interface VerifyOptions extends CheckRuns, VerifyUnitsOptions {
   readSlides(documentId: string): Promise<SlideOutline[] | null>;
   /** A Word file's Blocks as Word import reads them; null for another kind of file, or when it can't be read again. */
   readWordBlocks(documentId: string): Promise<WordCheckSource | null>;
+  /** An existing saved check target for this Document version, if one is already live (#4392). */
+  existingCheck?(documentId: string, contentHash: string): string | null;
   /** A new, empty check document for this version of the Document: its target id (./fileChecks). */
   createCheck(documentId: string, contentHash: string): string;
   defaultModel(): ChatModelChoice | null;
@@ -250,8 +256,7 @@ export function createVerify(options: VerifyOptions) {
   const { content } = options;
   /** The verify run going now: one at a time. */
   let current: { requestId: string; mindId: string } | null = null;
-
-  const textRead = (documentId: string) => waitForTextRead(options, documentId);
+  const dedupeMake = createMakeCheckGate();
 
   const verificationOf = (mindId: string): Verification => {
     const verification = content.readSettings(mindId, readVerification);
@@ -730,13 +735,15 @@ export function createVerify(options: VerifyOptions) {
     document: Document,
     expectedHash: string,
     asked: { sheet: unknown; range: unknown; allSheets: boolean },
-  ): Promise<FileCheckMade> {
-    if (!(await textRead(document.id))) {
-      const now = options.document(document.id);
-      return { ok: false, reason: now.status === "no-text" ? "no-text" : "unreadable" };
-    }
+  ): Promise<MakeFileCheckResult> {
+    const refused = await checkTextReadOrRefuse(options, document.id, expectedHash, false);
+    if (refused) return refused;
     const read = await readUnits(document.id, expectedHash);
-    if (!read) return { ok: false, reason: "unreadable" };
+    if (!read) {
+      return options.lifetime?.aborted
+        ? { ok: false, reason: "unreadable" }
+        : VERSION_CHANGED_UNREADABLE;
+    }
     const { name } = options.document(document.id);
     const { contentHash, units } = read;
     const model = workbookOf(document.id, contentHash, units);
@@ -763,8 +770,10 @@ export function createVerify(options: VerifyOptions) {
       checked.push({ sheet, formulas, table: sheetTable(sheet, range, formulas.worked) });
     }
     if (options.document(document.id).contentHash !== expectedHash) {
-      return { ok: false, reason: "unreadable" };
+      return VERSION_CHANGED_UNREADABLE;
     }
+    const existing = adoptedCheck(options.existingCheck, document.id, expectedHash);
+    if (existing) return existing;
     const targetId = options.createCheck(document.id, expectedHash);
     content.edit(targetId, (blocks) => {
       const doc = blocks.doc;
@@ -969,23 +978,24 @@ export function createVerify(options: VerifyOptions) {
    * A file read as pages or slides, each block of its check recording the page it is on. A Word
    * file is read as the Library reads it, its sections its pages.
    */
-  async function makePagesCheck(document: Document, expectedHash: string): Promise<FileCheckMade> {
-    if (!(await textRead(document.id))) {
-      const now = options.document(document.id);
-      if (now.status === "no-text") return { ok: false, reason: "no-text" };
-      const locked = now.failure?.reason === "password-protected";
-      return { ok: false, reason: locked ? "password-protected" : "unreadable" };
-    }
-    const current = options.document(document.id);
-    if (current.contentHash !== expectedHash) return { ok: false, reason: "unreadable" };
-    const { name, kind } = current;
+  async function makePagesCheck(
+    document: Document,
+    expectedHash: string,
+  ): Promise<MakeFileCheckResult> {
+    const refused = await checkTextReadOrRefuse(options, document.id, expectedHash, true);
+    if (refused) return refused;
+    const { name, kind } = options.document(document.id);
     // A Markdown file keeps its own shape: its headings are headings, not "#" in a paragraph (#2771).
     const markdown = kind === "markdown";
     const slides = markdown ? null : await options.readSlides(document.id);
     // A Word file keeps its headings, lists and tables, as its import did (#110); it has no pages.
     const word = markdown || slides ? null : await options.readWordBlocks(document.id);
     const read = slides || word ? null : await readUnits(document.id, expectedHash);
-    if (!slides && !word && !read) return { ok: false, reason: "unreadable" };
+    if (!slides && !word && !read) {
+      return options.lifetime?.aborted
+        ? { ok: false, reason: "unreadable" }
+        : VERSION_CHANGED_UNREADABLE;
+    }
     const pages = read ? pagesOf(read.units) : [];
     const found = markdown
       ? []
@@ -1002,9 +1012,10 @@ export function createVerify(options: VerifyOptions) {
       if (!pages.some((each) => each.text.trim() !== "")) return { ok: false, reason: "no-text" };
     } else if (found.length === 0) return { ok: false, reason: "no-text" };
     if (options.document(document.id).contentHash !== expectedHash) {
-      return { ok: false, reason: "unreadable" };
+      return VERSION_CHANGED_UNREADABLE;
     }
-
+    const existing = adoptedCheck(options.existingCheck, document.id, expectedHash);
+    if (existing) return existing;
     const targetId = options.createCheck(document.id, expectedHash);
     content.edit(targetId, (blocks) => {
       const doc = blocks.doc;
@@ -1104,16 +1115,21 @@ export function createVerify(options: VerifyOptions) {
      * The check document of the Document's version now, its lines written in (#4170): a workbook
      * a sheet at a time, every other file read as pages.
      */
-    async makeCheck(input: MakeFileCheckInput): Promise<FileCheckMade> {
+    async makeCheck(input: MakeFileCheckInput): Promise<MakeFileCheckResult> {
       const document = options.document(input.documentId);
       const expectedHash = input.contentHash ?? document.contentHash;
-      if (document.contentHash !== expectedHash) return { ok: false, reason: "unreadable" };
-      if (document.kind !== "xlsx") return makePagesCheck(document, expectedHash);
-      return makeWorkbookCheck(document, expectedHash, {
-        sheet: input.sheet,
-        range: input.range,
-        allSheets: input.allSheets === true,
-      });
+      const existing = adoptedCheck(options.existingCheck, document.id, expectedHash);
+      if (existing) return existing;
+      if (document.contentHash !== expectedHash) return VERSION_CHANGED_UNREADABLE;
+      return dedupeMake(makeCheckKey(document, expectedHash, input), () =>
+        document.kind !== "xlsx"
+          ? makePagesCheck(document, expectedHash)
+          : makeWorkbookCheck(document, expectedHash, {
+              sheet: input.sheet,
+              range: input.range,
+              allSheets: input.allSheets === true,
+            }),
+      );
     },
 
     /**

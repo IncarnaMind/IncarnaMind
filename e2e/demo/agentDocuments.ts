@@ -6,10 +6,10 @@
  * reported figures, a quarter beside the year to date, and guidance that moved between two dated
  * papers. Test data only: no company, bank or figure here is real.
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { chromium } from "@playwright/test";
-import type { DemoLanguage } from "./documents";
+import type { ElectronApplication } from "@playwright/test";
+import { type DemoLanguage, renderHtmlPdfs } from "./documents";
 
 const STYLE = `
   @page { size: A4; margin: 20mm 18mm; }
@@ -247,20 +247,12 @@ const CHINESE: readonly Paper[] = [
 export async function writeNorthwindPapers(
   folder: string,
   language: DemoLanguage,
+  app?: ElectronApplication,
 ): Promise<string[]> {
   await mkdir(folder, { recursive: true });
-  const browser = await chromium.launch();
-  try {
-    const tab = await browser.newPage();
-    const paths: string[] = [];
-    for (const paper of language === "en" ? ENGLISH : CHINESE) {
-      await tab.setContent(paper.html);
-      const path = join(folder, `${paper.name}.pdf`);
-      await writeFile(path, await tab.pdf({ preferCSSPageSize: true, printBackground: true }));
-      paths.push(path);
-    }
-    return paths;
-  } finally {
-    await browser.close();
-  }
+  const pages = (language === "en" ? ENGLISH : CHINESE).map((paper) => ({
+    path: join(folder, `${paper.name}.pdf`),
+    html: paper.html,
+  }));
+  return renderHtmlPdfs(pages, app);
 }

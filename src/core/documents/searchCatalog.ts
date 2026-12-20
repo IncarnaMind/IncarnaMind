@@ -41,7 +41,7 @@ const WATCHED_TABLES = [
 ] as const;
 
 const WATCHED_DOCUMENT_UPDATE_COLS =
-  "id, content_hash, name, title, kind, path, page_count, unread_parts, speakers, read_hidden_sheets, text_encoding, deleted_at, file_status, status, failure_reason, keywords_version, cited_by, not_cited, own_file, own_file_folder_id, counted_as_evidence, your_note_mind_id, meeting_mind_id, folder_id, linked_folder_id, created_at";
+  "id, content_hash, name, title, kind, path, page_count, unread_parts, speakers, read_hidden_sheets, text_encoding, deleted_at, file_status, status, processing_version, failure_reason, keywords_version, cited_by, not_cited, own_file, own_file_folder_id, counted_as_evidence, your_note_mind_id, meeting_mind_id, folder_id, linked_folder_id, created_at";
 const WATCHED_MIND_UPDATE_COLS =
   "id, title, auto_title, kind, folder_id, deleted_at, purged_at, discarded_at, duplicated_from_mind_id";
 const DENSE_LOOKUP_FLOOR = 500_000;
@@ -109,6 +109,25 @@ function ensureWatchTriggers(db: Database): void {
 }
 
 /**
+ * Pauses the per-row `_sdv_ins_passages` TEMP trigger during a bulk Passage insert so thousands of
+ * inserted rows do not execute thousands of `_search_doc_ver` updates, then restores the trigger
+ * and bumps `_search_doc_ver` once (#231).
+ */
+export function withBulkPassageInsert<T>(db: Database, run: () => T): T {
+  if (!watchedDbs.has(db)) return run();
+  db.exec("DROP TRIGGER IF EXISTS temp._sdv_ins_passages;");
+  try {
+    return run();
+  } finally {
+    db.exec(
+      `CREATE TEMP TRIGGER IF NOT EXISTS _sdv_ins_passages AFTER INSERT ON main.passages
+       BEGIN UPDATE _search_doc_ver SET v = v + 1; END;
+       UPDATE temp._search_doc_ver SET v = v + 1;`,
+    );
+  }
+}
+
+/**
  * Changes whenever any Document, Passage, Folder, Wall or Transcript table changes on `db`,
  * or another connection commits (`PRAGMA data_version`). Unrelated writes such as agent activity
  * or usage events do not advance it (#3989).
@@ -150,14 +169,16 @@ function buildCatalog(db: Database): PassageCatalog {
     content_hash: string | null;
     read_hidden_sheets: number;
     text_encoding: string | null;
+    processing_version: number;
   }>(
-    `SELECT id, content_hash, read_hidden_sheets, text_encoding FROM documents
+    `SELECT id, content_hash, read_hidden_sheets, text_encoding, processing_version FROM documents
      WHERE deleted_at IS NULL
      ORDER BY file_status <> 'available', created_at, rowid`,
   );
   const docCount = docRows.length;
   const docIds: string[] = new Array(docCount);
   const docIndex = new Map<string, number>();
+  const stagedDoc = new Uint8Array(docCount);
   const canonicalOfDoc = new Int32Array(docCount);
   const firstByText = new Map<string, number>();
   let hasDuplicates = false;
@@ -166,7 +187,9 @@ function buildCatalog(db: Database): PassageCatalog {
     if (!row) continue;
     docIds[i] = row.id;
     docIndex.set(row.id, i);
-    const key = indexedTextKey(row);
+    const staging = row.processing_version === 0;
+    if (staging) stagedDoc[i] = 1;
+    const key = staging ? null : indexedTextKey(row);
     if (key !== null) {
       const canonical = firstByText.get(key);
       if (canonical === undefined) {
@@ -202,7 +225,7 @@ function buildCatalog(db: Database): PassageCatalog {
 
   for (const row of passageRows) {
     const d = docIndex.get(row.document_id);
-    if (d === undefined) continue;
+    if (d === undefined || stagedDoc[d] === 1) continue;
     if (docOfSeqArr && posOfSeqArr) {
       docOfSeqArr[row.seq] = d;
       posOfSeqArr[row.seq] = row.position;

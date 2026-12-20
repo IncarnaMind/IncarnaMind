@@ -124,7 +124,10 @@ export function createDocumentReadCache(
          THEN 1 ELSE 0 END AS unreadable
        FROM documents d
        WHERE d.deleted_at IS NULL AND ${isSource("d")}
-         AND NOT EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL)`,
+         AND (
+           d.processing_version = 0
+           OR NOT EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL)
+         )`,
     );
     const reading = new Set<string>();
     const unreadable = new Set<string>();

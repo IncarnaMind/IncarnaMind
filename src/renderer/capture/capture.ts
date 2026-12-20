@@ -138,7 +138,9 @@ async function openMicrophone(stillWanted: () => boolean): Promise<void> {
   try {
     stream = await navigator.mediaDevices.getUserMedia({
       // No echo cancellation: the others' voices come from another app, which it can't see.
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true },
+      // No browser auto-gain: Chromium's AGC pumps the opening 0.5–3 s by 4–5× and crushes
+      // trailing speech before our own leveler runs, causing Qwen3-ASR to drop words (#1741).
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
   } catch (error) {
     report("microphone", stateOf(error));

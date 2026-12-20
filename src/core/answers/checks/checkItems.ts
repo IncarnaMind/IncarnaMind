@@ -19,7 +19,6 @@ import type {
   CheckItemStart,
   CheckItemState,
   Document,
-  FileCheckMade,
   FileCheckResult,
   OwnAiCheckStart,
   RunningNoteCheck,
@@ -29,7 +28,8 @@ import { makeCanvasCheck, parseCanvasPage } from "./canvasCheck";
 import { optionalText, parseItem, parseModel } from "./checkItemInput";
 import type { FileChecks } from "./fileChecks";
 import type { ConversationChecks, OwnAiNoteCheckStart } from "./itemTypes";
-import type { FileCheckRequest, MakeFileCheckInput } from "./verify";
+import type { FileCheckRequest, MakeFileCheckInput, MakeFileCheckResult } from "./verify";
+import { publicFileCheckMade } from "./verifyUnits";
 
 /** What the marks of a check's document count. */
 export interface CheckMarks {
@@ -43,7 +43,7 @@ export interface CheckMarks {
 export interface CheckItemsOptions {
   fileChecks: Pick<FileChecks, "find" | "ofTarget" | "state" | "create" | "content">;
   document(documentId: string): Document;
-  makeCheck(input: MakeFileCheckInput): Promise<FileCheckMade>;
+  makeCheck(input: MakeFileCheckInput): Promise<MakeFileCheckResult>;
   /** A Canvas's title and newest version; null once it is removed. */
   canvas(canvasId: string): { title: string; version: number } | null;
   /** The file's check, one press, on IncarnaMind's own model. */
@@ -80,7 +80,6 @@ export function createCheckItems(options: CheckItemsOptions) {
    * (while its check document is made, or its model asked about) still stops it.
    */
   const presses = new Map<string, { key: string; stop: AbortController }>();
-  const making = new Map<string, Promise<FileCheckMade>>();
 
   const versionOf = (item: Extract<CheckItem, { kind: "file" }>) =>
     item.contentHash ?? options.document(item.documentId).contentHash;
@@ -117,22 +116,12 @@ export function createCheckItems(options: CheckItemsOptions) {
       if (hash !== document.contentHash) {
         return { kind: "refused", made: { ok: false, reason: "unreadable" } };
       }
-      const key = `${document.id}:${hash}`;
-      let pending = making.get(key);
-      if (!pending) {
-        pending = options
-          .makeCheck({
-            documentId: document.id,
-            contentHash: hash,
-            ...(document.kind === "xlsx" && { allSheets: true }),
-          })
-          .finally(() => {
-            if (making.get(key) === pending) making.delete(key);
-          });
-        making.set(key, pending);
-      }
-      const made = await pending;
-      if (!made.ok) return { kind: "refused", made };
+      const made = await options.makeCheck({
+        documentId: document.id,
+        contentHash: hash,
+        ...(document.kind === "xlsx" && { allSheets: true }),
+      });
+      if (!made.ok) return { kind: "refused", made: publicFileCheckMade(made) };
       targetId = made.targetId;
     }
     return checkWhole(targetId, input, pairingId, stop);

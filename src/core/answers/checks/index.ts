@@ -237,6 +237,7 @@ export interface ChecksOptions
     | "readTables"
     | "readSlides"
     | "readWordBlocks"
+    | "existingCheck"
     | "createCheck"
     | "recordAiUse"
     | "unread"

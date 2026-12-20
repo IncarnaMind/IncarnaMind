@@ -21,7 +21,6 @@ import type { EmbeddingModelSource, SystemCalendarEvent } from "../src/core/adap
 import { AGENT_CLIENT_DEFINITIONS } from "../src/core/agents/clients";
 import {
   type AgentLaunch,
-  type AssistantPlace,
   CHOSEN_PROVIDER_FLOWS,
   type CoreBridge,
   type ExampleGroup,
@@ -2063,24 +2062,6 @@ export async function setGroupBeside(window: Page, open: boolean): Promise<void>
 }
 
 /**
- * Places the window's assistant (#253) through the core's bridge, as its ⋯
- * menu does: for a spec about something else that needs the card's room, such
- * as two groups side by side in a narrow window (docked at the bottom).
- */
-export async function placeAssistant(window: Page, place: Partial<AssistantPlace>): Promise<void> {
-  await window.evaluate(async (given) => {
-    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    await bridge.changeLayout("main", { type: "assistant", place: given });
-  }, place);
-  const assistant = window.getByTestId("assistant");
-  if (place.dock) await expect(assistant).toHaveAttribute("data-chosen-dock", place.dock);
-  if (place.folded !== undefined) {
-    if (place.folded) await expect(assistant).toHaveAttribute("data-folded", "true");
-    else await expect(assistant).not.toHaveAttribute("data-folded");
-  }
-}
-
-/**
  * Opens a Document at a location as a Citation does, through the test hook: as a
  * preview in the group right of the Mind the User is in (made if needed); with
  * no Mind in front, as from the sidebar.
@@ -2832,7 +2813,7 @@ export async function openConversationMenu(window: Page, scope: Locator): Promis
       await pointAndClick(window, scope.getByTestId("conversation-name").first());
     }
     await expect(menu.getByRole("menuitem").first()).toBeVisible({ timeout: 2000 });
-  }).toPass();
+  }).toPass({ timeout: 20_000 });
   return menu;
 }
 
@@ -3066,6 +3047,8 @@ function shownMiddle(target: Locator): Promise<{ x: number; y: number; whole: bo
         });
         watch.observe(element);
       }),
+    undefined,
+    { timeout: 5_000 },
   );
 }
 
@@ -3098,62 +3081,85 @@ export async function pointAndClick(
       // under it would carry its anchor, and the menu with it, so there is nothing to bring in.
       const inSelectionMenu = await target.evaluate(
         (element) => element.closest(".viewer-selection-menu") !== null,
+        undefined,
+        { timeout: 5_000 },
       );
-      if (!inSelectionMenu) await target.scrollIntoViewIfNeeded();
+      if (!inSelectionMenu) await target.scrollIntoViewIfNeeded({ timeout: 5_000 });
       scrolled = true;
     }
-    const held = await target.evaluate(async (element) => {
-      const at = element.getBoundingClientRect();
-      const off = at.right <= 0 || at.bottom <= 0 || at.left >= innerWidth || at.top >= innerHeight;
-      if (off) return "off";
-      const read = () => {
+    const held = await target.evaluate(
+      async (element) => {
         const at = element.getBoundingClientRect();
-        return `${Math.round(at.left)} ${Math.round(at.top)} ${Math.round(at.width)} ${Math.round(at.height)}`;
-      };
-      const first = read();
-      for (let frame = 0; frame < 3; frame++) {
-        await new Promise((next) => requestAnimationFrame(next));
-        if (read() !== first) return false;
-      }
-      return true;
-    });
+        const off =
+          at.right <= 0 || at.bottom <= 0 || at.left >= innerWidth || at.top >= innerHeight;
+        if (off) return "off";
+        const read = () => {
+          const at = element.getBoundingClientRect();
+          return `${Math.round(at.left)} ${Math.round(at.top)} ${Math.round(at.width)} ${Math.round(at.height)}`;
+        };
+        const first = read();
+        for (let frame = 0; frame < 3; frame++) {
+          await new Promise((next) => requestAnimationFrame(next));
+          if (read() !== first) return false;
+        }
+        return true;
+      },
+      undefined,
+      { timeout: 5_000 },
+    );
     if (held === "off") {
       // Drawn again somewhere out of the window: the next look brings it back.
       scrolled = false;
-      throw new Error("The element is out of the window.");
+      throw new Error(`The element is out of the window: ${target}`);
     }
-    if (!held) throw new Error("The element is still moving.");
+    if (!held) throw new Error(`The element is still moving: ${target}`);
     // A card of the User's AI takes no press for a moment after it shows (#3942): a person reads it first.
-    if (await target.evaluate((element) => element.closest("[data-answers-wait]") !== null))
-      throw new Error("The card's answers don't take a press yet.");
+    if (
+      await target.evaluate(
+        (element) => element.closest("[data-answers-wait]") !== null,
+        undefined,
+        { timeout: 5_000 },
+      )
+    )
+      throw new Error(`The card's answers don't take a press yet: ${target}`);
     // What scrolls it can cut most of it away, as the tab strip, resting on whole tabs, can undo
     // the scroll that brought a tab in (#1741): a person brings it in again, and presses what shows.
     const shown = await shownMiddle(target);
     if (!shown || (!shown.whole && !scrolledAgain)) {
       if (shown) scrolledAgain = true;
       scrolled = false;
-      throw new Error("What scrolls the element cuts it: it is brought into view again.");
+      throw new Error(
+        `What scrolls the element cuts it: it is brought into view again (${target}).`,
+      );
     }
     aim = shown;
     // Scrolled only just into view, it may lie under what floats at the view's edge, such as the
     // check's badge at a page's foot: a person scrolls it out from under that, once, before pressing.
     const covered =
       !centered &&
-      (await target.evaluate((element, aim) => {
-        if (element.closest(".viewer-selection-menu")) return false;
-        const at = element.getBoundingClientRect();
-        const hit = document.elementFromPoint(at.left + aim.x, at.top + aim.y);
-        return hit !== null && !element.contains(hit) && !hit.contains(element);
-      }, aim));
+      (await target.evaluate(
+        (element, aim) => {
+          if (element.closest(".viewer-selection-menu")) return false;
+          const at = element.getBoundingClientRect();
+          const hit = document.elementFromPoint(at.left + aim.x, at.top + aim.y);
+          return hit !== null && !element.contains(hit) && !hit.contains(element);
+        },
+        aim,
+        { timeout: 5_000 },
+      ));
     if (covered) {
       centered = true;
-      await target.evaluate((element) => element.scrollIntoView({ block: "center" }));
-      throw new Error("Something lies over the element: it is brought to the middle of its view.");
+      await target.evaluate((element) => element.scrollIntoView({ block: "center" }), undefined, {
+        timeout: 5_000,
+      });
+      throw new Error(
+        `Something lies over the element: it is brought to the middle of its view (${target}).`,
+      );
     }
-    box = await target.boundingBox();
-    if (!box) throw new Error("The element isn't visible.");
-  }).toPass();
-  if (!box) throw new Error("The element isn't visible.");
+    box = await target.boundingBox({ timeout: 5_000 });
+    if (!box) throw new Error(`The element isn't visible: ${target}`);
+  }).toPass({ timeout: 20_000 });
+  if (!box) throw new Error(`The element isn't visible: ${target}`);
   const { x: left, y: top } = box;
   let x = left + aim.x;
   let y = top + aim.y;
@@ -3585,7 +3591,7 @@ export async function slideSelect(
     // mouse comes up; a key pressed before that task runs is undone by it. This waits for it.
     await window.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
     if (!to) expect(await window.evaluate(() => getSelection()?.toString())).toBe(words);
-  }).toPass();
+  }).toPass({ timeout: 20_000 });
 }
 
 /**
@@ -4151,95 +4157,6 @@ export const footFadeOf = (frame: Locator, text: string): Promise<FootFade> =>
     };
   }, text);
 
-/** The assistant's Answers (#201), in the conversation it shows. */
-export const assistantAnswers = (window: Page) =>
-  window.getByTestId("assistant").getByTestId("assistant-answer");
-
-/**
- * The assistant's own word that the next Answer in a conversation has stopped streaming: the
- * core's `answer.finished` (done or stopped) or `answer.failed`, with the Answer's id, for one
- * that wasn't there before (`known`), not one in a Mind (#1741). A rendered status can lag the
- * stream on a loaded runner, so a spec waits for this, and names the Answer by the id it gives.
- */
-const answerEnded = (window: Page, known: readonly string[]) =>
-  window.evaluate(
-    (before) =>
-      new Promise<{ answerId: string; status: string }>((ended) => {
-        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        const stops: (() => void)[] = [];
-        const end = (answerId: string, status: string) => {
-          for (const stop of stops) stop();
-          ended({ answerId, status });
-        };
-        stops.push(
-          bridge.on("answer.finished", ({ answerId, mindId, status }) => {
-            if (mindId === null && !before.includes(answerId)) end(answerId, status);
-          }),
-          bridge.on("answer.failed", ({ answerId, mindId }) => {
-            if (mindId === null && !before.includes(answerId)) end(answerId, "failed");
-          }),
-        );
-      }),
-    known,
-  );
-
-/**
- * Asks a Question as a person does: ⌘J, the words, Enter. It is asked in the
- * assistant's conversation (#201); resolves with its Answer there once the assistant says its
- * stream ended, the page shows it done, and its sentences are judged (#2311). The scripted model streams a word every
- * 60 ms, so a wide table takes about 7 s on a quiet computer, and a loaded runner took more than
- * twice the old 15 s ceiling (#1651).
- */
-export async function askInAssistant(
-  window: Page,
-  question: string,
-  { timeout = 45_000 }: { timeout?: number } = {},
-): Promise<Locator> {
-  const answers = assistantAnswers(window);
-  const before = await answers.evaluateAll((all) =>
-    all.map((element) => element.getAttribute("data-answer-id") ?? ""),
-  );
-  const ended = answerEnded(window, before).catch(() => ({ answerId: "", status: "closed" }));
-  await window.keyboard.press("ControlOrMeta+j");
-  await expect(window.getByTestId("composer-input")).toBeFocused();
-  await window.keyboard.type(question);
-  await window.keyboard.press("Enter");
-  const questions = window.getByTestId("assistant").getByTestId("assistant-question");
-  await expect(questions.last()).toContainText(question);
-  await expect(answers).toHaveCount(before.length + 1);
-  const answer = answers.last();
-  // The assistant's own word that the stream ended, not the page's, which can lag it on a
-  // loaded runner (#1741), and the Answer that word names, by its id: a re-render, another
-  // Answer or a placeholder can't stand in for it.
-  const end = await ended;
-  const endedHere = end.answerId
-    ? window
-        .getByTestId("assistant")
-        .locator(`[data-testid="assistant-answer"][data-answer-id="${end.answerId}"]`)
-    : answer;
-  await expect(endedHere).toHaveAttribute(
-    "data-status",
-    end.status === "closed" ? "done" : end.status,
-    { timeout },
-  );
-  await expect(endedHere.locator('[data-testid="citation"][data-check="checking"]')).toHaveCount(
-    0,
-    { timeout },
-  );
-  return answer;
-}
-
-/** Gives the Citations of an Answer in the assistant a check (#96 will produce them for real). */
-export const setCheck = (answer: Locator, patch: { check: string; verdict?: string | null }) =>
-  answer.getByTestId("assistant-answer-text").evaluate((dom, attributes) => {
-    const { view } = (dom as unknown as { editor: Editor }).editor;
-    view.state.doc.descendants((node, pos) => {
-      if (node.type.name !== "citation") return true;
-      view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...attributes }));
-      return false;
-    });
-  }, patch);
-
 /**
  * Saves a chat provider through the core's bridge as it was left when
  * choosing it wasn't yet the consent (ADR-0022): nothing allowed, so the
@@ -4260,37 +4177,6 @@ export async function saveProviderUnasked(
     },
     { provider: input, flows: CHOSEN_PROVIDER_FLOWS },
   );
-}
-
-/**
- * Unfolds an Answer's steps in the assistant (#391) with the mouse, unless
- * they are open, and returns their timeline: the reasoning, the searches,
- * the Skills and Connector calls it made, and the check.
- */
-export async function openSteps(window: Page, answer: Locator): Promise<Locator> {
-  const toggle = answer.getByTestId("answer-steps");
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") await pointAndClick(window, toggle);
-  const timeline = answer.getByTestId("answer-timeline");
-  await expect(timeline).toBeVisible();
-  return timeline;
-}
-
-/**
- * Adds an Answer in the assistant to the Mind in focus, at its cursor (or
- * end), with the mouse, as a person keeps one (#201), and waits until it is in
- * and its wash has ended: the redraw that ends it undoes a key or click that
- * moved the selection a moment before, as ProseMirror rewrites the page's
- * selection from its own.
- */
-export async function addToNote(window: Page, answer: Locator): Promise<void> {
-  await pointAt(window, answer.getByTestId("assistant-answer-text"));
-  // A Citation marker under the pointer opens its card over the Answer's foot: let it close
-  // before aiming at the button, as a person does, or the card takes the click.
-  await window.mouse.move(0, 0);
-  await expect(window.getByTestId("citation-card")).toHaveCount(0);
-  await pointAndClick(window, answer.getByTestId("answer-add"));
-  await expect(answer.getByTestId("answer-added")).toBeVisible();
-  await expect(window.locator(".block-just-added")).toHaveCount(0);
 }
 
 export type MindChild = Y.XmlElement | Y.XmlText | string;

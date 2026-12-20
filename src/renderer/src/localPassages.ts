@@ -9,20 +9,6 @@ const FOUND_PASSAGES = 4;
 
 const NONE: Found = { passages: [], failed: false };
 
-/** Where a Question already asked stands: its Note now, else the Folder recorded with it. */
-export function useQuestionPlace(
-  question: {
-    askedFrom?: { mindId: string | null; deleted?: boolean } | null;
-    folderAskedIn?: string;
-  } | null,
-): PassageSearchPlace {
-  return {
-    kind: "asked",
-    askedFrom: question?.askedFrom ?? null,
-    ...(question?.folderAskedIn !== undefined && { folderAskedIn: question.folderAskedIn }),
-  };
-}
-
 /** A search on this computer for a Question: keyword only, so it works with no model and offline. */
 export function searchLocally(
   text: string,
@@ -46,7 +32,7 @@ interface Found {
 export function useFoundPassages(
   text: string | null,
   scope: SearchScope | null,
-  place: PassageSearchPlace,
+  place: PassageSearchPlace | null,
 ): Found {
   const [found, setFound] = useState<Found>(NONE);
   // A Document, Folder, Tag or wall added, read, moved or changed changes what a search can find.
@@ -58,10 +44,10 @@ export function useFoundPassages(
   const minds = useAppStore((state) => state.minds);
   const conversations = useConversations((state) => state.list);
   // Small, and only a Question has one: its scope and its place, never the Documents it reads.
-  const asked = text === null ? "" : JSON.stringify([scope ?? null, place]);
+  const asked = text === null || place === null ? "" : JSON.stringify([scope ?? null, place]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `asked` holds the words, the scope and the place; the Library's state says when to look again.
   useEffect(() => {
-    if (text === null) return;
+    if (text === null || place === null) return;
     let current = true;
     searchLocally(text, scope, place).then(
       (passages) => {
@@ -76,5 +62,5 @@ export function useFoundPassages(
       current = false;
     };
   }, [asked, documents, library, tags, folders, minds, conversations]);
-  return text === null ? NONE : found;
+  return text === null || place === null ? NONE : found;
 }

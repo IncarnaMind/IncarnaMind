@@ -102,7 +102,10 @@ test("a distant Citation waits for paint for up to 300 ms", async () => {
         ).jumpWrites.writes,
     );
     expect(writes.length).toBeGreaterThan(0);
-    expect(writes.every((write) => write.painted || write.elapsed >= 300)).toBe(true);
+    expect(
+      writes.every((write) => write.painted || write.elapsed >= 300),
+      JSON.stringify(writes),
+    ).toBe(true);
   } finally {
     await app.close();
   }
@@ -133,13 +136,17 @@ test("two quick Citations land on the last page", async () => {
       return { writes: state.writes, firstTop: first.offsetTop, firstHeight: first.offsetHeight };
     });
     expect(result.writes.length).toBeGreaterThan(0);
-    expect(result.writes.every((write) => write.painted || write.elapsed >= 300)).toBe(true);
+    expect(
+      result.writes.every((write) => write.painted || write.elapsed >= 300),
+      JSON.stringify(result.writes),
+    ).toBe(true);
     expect(
       result.writes.every(
         (write) =>
           write.top < result.firstTop - result.firstHeight ||
           write.top > result.firstTop + result.firstHeight,
       ),
+      JSON.stringify(result),
     ).toBe(true);
   } finally {
     await app.close();

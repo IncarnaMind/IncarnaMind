@@ -414,9 +414,10 @@ describe("Same sentence said before start_writing and then written (#4392 box 6)
         }),
       );
       for (const w of tc.writingSaid) {
+        const text = tc.toolAfter && !w.text.includes("\n") ? `${w.text}\n` : w.text;
         request.progress?.({
           kind: "said",
-          text: w.text,
+          text,
           ...(w.partId && { partId: w.partId }),
         });
       }

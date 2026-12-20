@@ -14,7 +14,7 @@ const indexedDocument = indexedTextSql("d", "coalesce(d.content_hash, 'id:' || d
 export const hasLegacyOwn = (db: Database): boolean =>
   db.get(
     `SELECT 1 FROM documents d
-     WHERE d.deleted_at IS NULL AND d.keywords_version < ?
+     WHERE d.deleted_at IS NULL AND d.processing_version != 0 AND d.keywords_version < ?
        AND EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL)
      LIMIT 1`,
     [BigInt(OWN_INDEX_CURRENT_SINCE)],
@@ -27,19 +27,20 @@ export const rankedTextsSql = (legacy: boolean, scoped: (column: string) => stri
          SELECT p.seq, p.document_id, p.position, bm25(passages_own_fts) AS score
          FROM passages_own_fts JOIN passages p ON p.seq = passages_own_fts.rowid
          JOIN documents d ON d.id = p.document_id
-         WHERE passages_own_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL
+         WHERE passages_own_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0
            AND d.keywords_version >= ?7 ${scoped("p.document_id")}
          UNION ALL
          SELECT p.seq, p.document_id, p.position, bm25(passages_fts) AS score
          FROM passages_fts JOIN passages p ON p.seq = passages_fts.rowid
          JOIN documents d ON d.id = p.document_id
-         WHERE passages_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL
+         WHERE passages_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0
            AND d.keywords_version < ?7 ${scoped("p.document_id")}
        )`
     : `texts AS (
          SELECT p.seq, p.document_id, p.position, bm25(passages_own_fts) AS score
          FROM passages_own_fts JOIN passages p ON p.seq = passages_own_fts.rowid
-         WHERE passages_own_fts MATCH ?1 AND p.deleted_at IS NULL ${scoped("p.document_id")}
+         JOIN documents d ON d.id = p.document_id
+         WHERE passages_own_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0 ${scoped("p.document_id")}
        )`;
 
 /** `rankedPage`'s `best`, `docs` and `results`, a Document once or every matching Passage. */
@@ -73,7 +74,7 @@ export const rankedResultsSql = (byDocument: boolean): string =>
                PARTITION BY ${indexedDocument}
                ORDER BY d.file_status <> 'available', d.created_at, d.rowid
              ) AS copy
-           FROM best b JOIN documents d ON d.id = b.document_id WHERE d.deleted_at IS NULL
+           FROM best b JOIN documents d ON d.id = b.document_id WHERE d.deleted_at IS NULL AND d.processing_version != 0
          ) WHERE copy = 1
        ),
        results AS (
@@ -102,7 +103,7 @@ export const rankedResultsSql = (byDocument: boolean): string =>
                PARTITION BY ${indexedDocument}
                ORDER BY d.file_status <> 'available', d.created_at, d.rowid
              ) AS copy
-           FROM best b JOIN documents d ON d.id = b.document_id WHERE d.deleted_at IS NULL
+           FROM best b JOIN documents d ON d.id = b.document_id WHERE d.deleted_at IS NULL AND d.processing_version != 0
          ) WHERE copy = 1
        ),
        results AS (
@@ -133,11 +134,12 @@ export function bestPassagesSql(legacy: boolean) {
          max(CASE WHEN d.keywords_version >= ?4 THEN 1 ELSE 0 END) AS own
        FROM passages p JOIN documents d ON d.id = p.document_id
        WHERE p.document_id IN (SELECT value FROM json_each(?2))
-         AND p.deleted_at IS NULL AND d.deleted_at IS NULL
+         AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0
        GROUP BY p.document_id`
-    : `SELECT document_id, min(seq) AS low, max(seq) AS high FROM passages
-       WHERE document_id IN (SELECT value FROM json_each(?2)) AND deleted_at IS NULL
-       GROUP BY document_id`;
+    : `SELECT p.document_id, min(p.seq) AS low, max(p.seq) AS high
+       FROM passages p JOIN documents d ON d.id = p.document_id
+       WHERE p.document_id IN (SELECT value FROM json_each(?2)) AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0
+       GROUP BY p.document_id`;
   return { scoredSql, rangesSql };
 }
 
@@ -164,7 +166,7 @@ export function passagesHoldingOwn(
       .all<{ seq: number }>(
         `SELECT p.seq FROM passages p JOIN documents d ON d.id = p.document_id
          WHERE p.seq IN (SELECT value FROM json_each(?2))
-           AND p.deleted_at IS NULL AND d.deleted_at IS NULL
+           AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0
            AND (
              (d.keywords_version >= ?3 AND EXISTS (
                SELECT 1 FROM passages_own_fts WHERE passages_own_fts MATCH ?1 AND passages_own_fts.rowid = p.seq
@@ -190,13 +192,13 @@ export function ownWordCounts(
            SELECT p.document_id AS id
            FROM passages_own_fts JOIN passages p ON p.seq = passages_own_fts.rowid
            JOIN documents d ON d.id = p.document_id
-           WHERE passages_own_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL
+           WHERE passages_own_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0
              AND d.keywords_version >= ?3 AND p.document_id IN (SELECT value FROM json_each(?2))
            UNION ALL
            SELECT p.document_id AS id
            FROM passages_fts JOIN passages p ON p.seq = passages_fts.rowid
            JOIN documents d ON d.id = p.document_id
-           WHERE passages_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL
+           WHERE passages_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0
              AND d.keywords_version < ?3 AND p.document_id IN (SELECT value FROM json_each(?2))
          ) GROUP BY id`,
         [...params, BigInt(OWN_INDEX_CURRENT_SINCE)],
@@ -204,7 +206,8 @@ export function ownWordCounts(
     : db.all<{ id: string; count: number }>(
         `SELECT p.document_id AS id, count(*) AS count
          FROM passages_own_fts JOIN passages p ON p.seq = passages_own_fts.rowid
-         WHERE passages_own_fts MATCH ?1 AND p.deleted_at IS NULL
+         JOIN documents d ON d.id = p.document_id
+         WHERE passages_own_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0
            AND p.document_id IN (SELECT value FROM json_each(?2))
          GROUP BY p.document_id`,
         params,

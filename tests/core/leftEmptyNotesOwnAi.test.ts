@@ -137,10 +137,10 @@ describe("A New note the User's own AI works in is kept when its tab closes (#13
     const { core, pairingId } = await ownAiCore(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
       await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } });
-      request.progress?.({ kind: "said", text: "High water ", delta: "High water " });
+      request.progress?.({ kind: "said", text: "High water\n", delta: "High water\n" });
       writing.reached();
       await writing.shut;
-      return { kind: "finished", reply: "High water at noon." };
+      return { kind: "finished", reply: "High water\nat noon." };
     });
     const { mindId, tabId } = await newNote(core);
     await core.askInNote({ mindId, pairingId, words: "Write the tide times." });

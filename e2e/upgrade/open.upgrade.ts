@@ -12,7 +12,7 @@ import { type ElectronApplication, expect, type Page, test } from "@playwright/t
 import { SKILL_MARKDOWN } from "../../src/core/agents/skill";
 import type { Document } from "../../src/core/api";
 import { forceQuit, launchApp } from "../app";
-import { askedInNote, openNote, standIns } from "./agents";
+import { appendFileCheckMark, askedInNote, openNote, standIns } from "./agents";
 import {
   countUnfinishedTaskRuns,
   killDuringMigration,
@@ -175,6 +175,30 @@ function differences(
     if (!beforeNoteIds.has(note.id)) out.push(`Extra Note: ${note.title} (${note.id})`);
   }
 
+  const beforeFileChecks = new Map(before.fileChecks.map((check) => [check.documentId, check]));
+  const afterFileChecks = new Map(after.fileChecks.map((check) => [check.documentId, check]));
+  for (const check of before.fileChecks) {
+    const now = afterFileChecks.get(check.documentId);
+    if (!now) {
+      out.push(`File check gone: ${check.documentId} (${check.targetId})`);
+      continue;
+    }
+    if (now.contentHash !== check.contentHash) {
+      out.push(
+        `File check ${check.documentId}: contentHash ${check.contentHash} → ${now.contentHash}`,
+      );
+    }
+    if (now.targetId !== check.targetId) {
+      out.push(`File check ${check.documentId}: targetId ${check.targetId} → ${now.targetId}`);
+    }
+    noteReadDifferences(`File check ${check.documentId}`, check.read, now.read, out);
+  }
+  for (const check of after.fileChecks) {
+    if (!beforeFileChecks.has(check.documentId)) {
+      out.push(`Extra file check: ${check.documentId} (${check.targetId})`);
+    }
+  }
+
   for (const key of [
     "tags",
     "folders",
@@ -309,12 +333,17 @@ async function agentsGoOn(window: Page, home: string, manifest: Manifest) {
     mcpServers?: Record<string, unknown>;
   };
   const codex = (await readIfThere(join(home, ".codex", "config.toml"))) ?? "";
+  const firstFileCheck = manifest.fileChecks[0];
+  const fileCheckAppend = firstFileCheck
+    ? await appendFileCheckMark(window, firstFileCheck.documentId, firstFileCheck.targetId)
+    : null;
   return {
     conversations,
     audioSamples: playing,
     skills,
     claudeServers: Object.keys(claude.mcpServers ?? {}),
     codexNamesIncarnaMind: /incarnamind/i.test(codex),
+    fileCheckAppend,
   };
 }
 
@@ -491,6 +520,13 @@ for (const profile of Object.keys(PROFILES) as ProfileName[]) {
         expect(skill).toMatchObject({ there: true, current: true });
       expect(agents.claudeServers.length).toBeGreaterThan(0);
       expect(agents.codexNamesIncarnaMind).toBe(true);
+      if (profile === "en") {
+        expect(agents.fileCheckAppend).not.toBeNull();
+        expect(agents.fileCheckAppend?.beforeMarks).toBeGreaterThanOrEqual(2);
+        expect(agents.fileCheckAppend?.afterMarks).toBe(
+          (agents.fileCheckAppend?.beforeMarks ?? 0) + 1,
+        );
+      }
     }
   });
 }

@@ -135,6 +135,11 @@ export interface OwnAiCheckConfig {
     sourceQuote?: string;
     explanation?: string;
     change?: { replace: string; with: string };
+    working?: {
+      inputs: Array<{ name: string; value: number; sourceQuote: string }>;
+      expression: string;
+      figure: string;
+    };
   }>;
 }
 

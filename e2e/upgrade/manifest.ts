@@ -55,6 +55,12 @@ export interface Manifest {
   skills: string[];
   canvases: string[];
   annotations: { documentId: string; quote: string; note: string | null }[];
+  fileChecks: {
+    documentId: string;
+    contentHash: string;
+    targetId: string;
+    read: NoteRead;
+  }[];
 }
 
 /** The settings a person changes, by where they are kept: what the newer version must still show. */
@@ -144,6 +150,26 @@ export async function takeManifest(window: Page): Promise<Manifest> {
           });
         }
       }
+      const states = await core.checkStates(
+        documents.map((document) => ({ kind: "file" as const, documentId: document.id })),
+      );
+      const fileChecks: {
+        documentId: string;
+        contentHash: string;
+        targetId: string;
+        state: number[];
+      }[] = [];
+      for (const state of states) {
+        if (state.targetId === null || state.item.kind !== "file") continue;
+        const doc = await core.readCheckDoc({ kind: "file", documentId: state.item.documentId });
+        if (doc?.of.kind !== "file") continue;
+        fileChecks.push({
+          documentId: doc.of.documentId,
+          contentHash: doc.of.contentHash,
+          targetId: doc.targetId,
+          state: Array.from(doc.state),
+        });
+      }
       return {
         documents,
         notes,
@@ -156,6 +182,7 @@ export async function takeManifest(window: Page): Promise<Manifest> {
         conversations: turns,
         canvases,
         annotations,
+        fileChecks,
       };
     },
     null,
@@ -226,6 +253,14 @@ export async function takeManifest(window: Page): Promise<Manifest> {
         `${b.documentId}:${b.quote}:${b.note ?? ""}`,
       ),
     ),
+    fileChecks: raw.fileChecks
+      .map((check) => ({
+        documentId: check.documentId,
+        contentHash: check.contentHash,
+        targetId: check.targetId,
+        read: readNote(new Uint8Array(check.state)),
+      }))
+      .sort((a, b) => a.documentId.localeCompare(b.documentId)),
   };
 }
 
@@ -320,5 +355,10 @@ export function countsOf(manifest: Manifest) {
     pictures,
     skills: manifest.skills.length,
     canvases: manifest.canvases.length,
+    fileChecks: manifest.fileChecks.length,
+    fileCheckMarks: manifest.fileChecks.reduce(
+      (sum, check) => sum + check.read.marks.filter((m) => m.name === "claimCheck").length,
+      0,
+    ),
   };
 }

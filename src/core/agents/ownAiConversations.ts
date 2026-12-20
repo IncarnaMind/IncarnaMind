@@ -1888,12 +1888,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     };
     const passagesIn = (documentId: string) =>
       db.get<{ count: number }>(
-        "SELECT COUNT(*) AS count FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+        "SELECT COUNT(*) AS count FROM passages p JOIN documents d ON d.id = p.document_id WHERE p.document_id = ? AND p.deleted_at IS NULL AND d.processing_version != 0",
         [documentId],
       )?.count ?? 0;
     const firstPassageOf = (documentId: string) =>
       db.get<{ id: string }>(
-        "SELECT id FROM passages WHERE document_id = ? AND deleted_at IS NULL ORDER BY position LIMIT 1",
+        "SELECT p.id FROM passages p JOIN documents d ON d.id = p.document_id WHERE p.document_id = ? AND p.deleted_at IS NULL AND d.processing_version != 0 ORDER BY p.position LIMIT 1",
         [documentId],
       )?.id;
     const previewOf = (of: Taken): { reply: string; citations: NoteCitation[] } => {
@@ -2974,7 +2974,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           otherGoing = true;
         }
       }
-      if (drafts.hasActiveFor(conversation.id, front.mindId) || replyWriting.isActive(of)) {
+      if (drafts.hasActiveFor(conversation.id, front.mindId) || replyWriting.isDrawing(of)) {
         return { kind: "writing", tool: "propose_changes", text: "" };
       }
       return (

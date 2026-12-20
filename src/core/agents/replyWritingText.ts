@@ -1,4 +1,5 @@
 import { markdownBlockRanges } from "../answers/markdown";
+import { hasWritingLineBreak } from "./replyWritingOpen";
 import {
   type ActiveReplyWriting,
   nextCleanDelta,
@@ -10,14 +11,7 @@ import {
 } from "./replyWritingTypes";
 import type { DraftTargetResolver, StreamedDrafts } from "./streamedDrafts";
 
-/** O(1) non-whitespace check for typical text without flattening/copying long streaming strings. */
-export function hasNonWhitespace(text: string): boolean {
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code > 32 && code !== 0xa0 && code !== 0xfeff && code !== 0x3000) return true;
-  }
-  return /\S/.test(text);
-}
+export { hasNonWhitespace } from "./replyWritingOpen";
 
 export function createActiveReplyWriting<TTurn extends ReplyWritingTurn>(
   of: TTurn,
@@ -53,6 +47,8 @@ export function createActiveReplyWriting<TTurn extends ReplyWritingTurn>(
     chunks: [],
     emittedText: "",
     receivedSaid: false,
+    seenText: false,
+    hasLineBreak: false,
     started: false,
     toldWriting: false,
   };
@@ -288,6 +284,7 @@ export function applyReplyWritingDelta<TTurn extends ReplyWritingTurn>(
 ): void {
   if (delta === "") return;
   entry.chunks.push(delta);
+  if (!hasWritingLineBreak(entry, delta)) return;
   if (deps.isStopped()) return;
   const emit = nextCleanDelta(entry, delta, deps.cleanText);
   if (emit === "") return;

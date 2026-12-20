@@ -204,7 +204,7 @@ export function createEvidence(deps: EvidenceDependencies) {
       .all<{ document_id: string; content_hash: string }>(
         `SELECT MIN(p.document_id) AS document_id, p.content_hash FROM document_pages p
          JOIN documents d ON d.id = p.document_id
-         WHERE p.deleted_at IS NULL AND d.deleted_at IS NULL AND p.content_hash IS NOT NULL
+         WHERE p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0 AND p.content_hash IS NOT NULL
            AND (${inList("p.document_id")} OR ${inList("p.content_hash")})
          GROUP BY p.content_hash`,
         [JSON.stringify(ids), JSON.stringify(fingerprints)],
@@ -215,7 +215,7 @@ export function createEvidence(deps: EvidenceDependencies) {
   const textStored = (sha256: string) =>
     db.get(
       `SELECT 1 FROM document_pages p JOIN documents d ON d.id = p.document_id
-       WHERE p.content_hash = ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL LIMIT 1`,
+       WHERE p.content_hash = ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0 LIMIT 1`,
       [sha256],
     ) !== undefined;
 
@@ -460,7 +460,7 @@ export function createEvidence(deps: EvidenceDependencies) {
         `SELECT p.id AS passage_id, p.document_id, d.name AS document_name, p.page_from,
            p.page_to, p.position, p.text
          FROM passages p JOIN documents d ON d.id = p.document_id
-         WHERE d.deleted_at IS NULL AND p.deleted_at IS NULL AND ${inList("d.id")}
+         WHERE d.deleted_at IS NULL AND d.processing_version != 0 AND p.deleted_at IS NULL AND ${inList("d.id")}
            AND d.content_hash = (SELECT content_hash FROM documents WHERE id = ?)
            AND p.content_hash = d.content_hash AND ${inList("p.position")}
          ORDER BY d.created_at, d.rowid, p.position`,

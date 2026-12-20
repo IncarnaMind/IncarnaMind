@@ -6,10 +6,12 @@ test("a default input change during microphone permission is applied to the gran
   const firstRequest = Promise.withResolvers<void>();
   const opened: string[] = [];
   const closed: string[] = [];
+  const constraints: MediaStreamConstraints[] = [];
   let defaultInput = "laptop";
   const devices = Object.assign(new EventTarget(), {
     enumerateDevices: async () => [{ kind: "audioinput", deviceId: defaultInput }],
-    async getUserMedia() {
+    async getUserMedia(requested: MediaStreamConstraints) {
+      constraints.push(requested);
       const deviceId = defaultInput;
       opened.push(deviceId);
       if (opened.length === 1) {
@@ -59,6 +61,10 @@ test("a default input change during microphone permission is applied to the gran
     devices.dispatchEvent(new Event("devicechange"));
     permission.resolve();
     await vi.waitFor(() => expect(opened).toEqual(["laptop", "headset"]));
+    expect(constraints).toEqual([
+      { audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } },
+      { audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } },
+    ]);
     expect(closed).toEqual(["laptop"]);
     stop();
     await stopped.promise;

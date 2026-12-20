@@ -426,3 +426,73 @@ test("metadataCache hasText matches failedNow on failed re-reads and fileNames i
     db.close();
   }
 });
+
+test("documentDataStamp watches processing_version and readCache excludes staged Documents from searchable while counting them as reading", async () => {
+  const { documentDataStamp } = await import("../../src/core/documents/searchCatalog");
+  const { createDocumentReadCache } = await import("../../src/core/documents/searchableCache");
+  const { checkKeywordSearch } = await import("../../src/core/documents/checkSearch");
+  const { isSource } = await import("../../src/core/documents/sources");
+  const dir = await createTempDataFolder();
+  const folder = await createSourceFolder();
+  const fileA = await writeSourceFile(folder, "ReadyA.txt", "Token StagingCacheCheck991 in A.");
+  const fileB = await writeSourceFile(folder, "StagedB.txt", "Token StagingCacheCheck991 in B.");
+
+  const core = startCore(dir);
+  try {
+    const [docA, docB] = await addAndProcess(core, [fileA, fileB]);
+    expect(docA).toBeDefined();
+    expect(docB).toBeDefined();
+    if (!docA || !docB) return;
+
+    const db = openDatabase(join(dir, "incarnamind.db"));
+    try {
+      const readCache = createDocumentReadCache(db, {
+        searchable: (ids) => ({
+          where: `d.deleted_at IS NULL AND d.file_status <> 'missing' AND ${isSource("d")}
+            AND d.processing_version != 0
+            AND EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL)
+            ${ids ? "AND d.id IN (SELECT value FROM json_each(?))" : ""}`,
+          params: ids ? [JSON.stringify(ids)] : [],
+        }),
+        readSpeakers: () => null,
+      });
+
+      const stampBefore = documentDataStamp(db);
+      expect(readCache.searchableCount()).toBe(2);
+      expect(readCache.unsearchable()).toEqual({ reading: 0, unreadable: 0 });
+
+      // Transition docB into mid-staging (processing_version = 0) while its Passages exist.
+      db.run("UPDATE documents SET status = 'extracting', processing_version = 0 WHERE id = ?", [
+        docB.id,
+      ]);
+      const stampStaged = documentDataStamp(db);
+      expect(stampStaged).not.toBe(stampBefore);
+
+      // Caches must invalidate immediately: docB excluded from searchable, counted as reading in unsearchable.
+      expect(readCache.searchableCount()).toBe(1);
+      expect(readCache.searchableIds(undefined)).toEqual([docA.id]);
+      expect(readCache.searchableBySize(undefined).map((row) => row.id)).toEqual([docA.id]);
+      expect(readCache.unsearchable()).toEqual({ reading: 1, unreadable: 0 });
+      expect(readCache.unsearchable([docB.id])).toEqual({ reading: 1, unreadable: 0 });
+      const hitSeqs = checkKeywordSearch(db, "StagingCacheCheck991", 10);
+      expect(hitSeqs).toHaveLength(1);
+      const hitDoc = db.get<{ document_id: string }>(
+        "SELECT document_id FROM passages WHERE seq = ?",
+        [hitSeqs[0] as number],
+      );
+      expect(hitDoc?.document_id).toBe(docA.id);
+
+      // Transition docB back to finalized (processing_version = 1): stamp advances again and docB is searchable.
+      db.run("UPDATE documents SET status = 'ready', processing_version = 1 WHERE id = ?", [
+        docB.id,
+      ]);
+      expect(documentDataStamp(db)).not.toBe(stampStaged);
+      expect(readCache.searchableCount()).toBe(2);
+      expect(readCache.unsearchable()).toEqual({ reading: 0, unreadable: 0 });
+    } finally {
+      db.close();
+    }
+  } finally {
+    await core.close();
+  }
+});

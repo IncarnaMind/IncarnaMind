@@ -68,11 +68,20 @@ export async function readUnitsInPages(
     throw new RangeError(`A part of a Document's text takes at least one byte, not ${most}.`);
   }
   if (pace.stopped?.()) return { kind: "stopped" };
-  const contentHash = versionNow(db, documentId);
-  if (contentHash === null) throw new NotFoundError({ key: "error.document.notFound" });
+  const state = db.get<{ content_hash: string; processing_version: number }>(
+    "SELECT content_hash, processing_version FROM documents WHERE id = ? AND deleted_at IS NULL",
+    [documentId],
+  );
+  if (!state) throw new NotFoundError({ key: "error.document.notFound" });
+  const contentHash = state.content_hash;
+  if (state.processing_version === 0) return { kind: "read", contentHash, units: [] };
   const whole = readWhole(db, documentId, contentHash, most);
   if (whole) return { kind: "read", contentHash, units: whole.map(toUnit) };
-  const current = () => versionNow(db, documentId) === contentHash;
+  const current = () =>
+    db.get<{ content_hash: string; processing_version: number }>(
+      "SELECT content_hash, processing_version FROM documents WHERE id = ? AND deleted_at IS NULL AND processing_version != 0",
+      [documentId],
+    )?.content_hash === contentHash;
   await pace.yieldNow();
   if (pace.stopped?.()) return { kind: "stopped" };
   if (!current()) return { kind: "changed" };

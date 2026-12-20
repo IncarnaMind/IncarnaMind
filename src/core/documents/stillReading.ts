@@ -41,7 +41,7 @@ export function createStillReading(db: Database): StillReading {
     for (const row of db.all<{ document_id: string; content_hash: string; page: number }>(
       `SELECT dp.document_id, dp.content_hash, dp.page FROM document_pages dp
        JOIN documents d ON d.id = dp.document_id AND d.content_hash = dp.content_hash
-       WHERE dp.deleted_at IS NULL AND d.deleted_at IS NULL AND json_extract(dp.label, '$.pending') = 1
+       WHERE dp.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0 AND json_extract(dp.label, '$.pending') = 1
          AND d.status IN ('ready', 'embedding', 'waiting-for-model') AND (? IS NULL OR d.id = ?)
        ORDER BY dp.page`,
       [documentId, documentId],

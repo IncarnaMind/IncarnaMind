@@ -19,6 +19,7 @@ import {
 } from "../app";
 import {
   askedInNote,
+  seedSavedFileCheck,
   setUpAgents,
   setUpCodex,
   standIns,
@@ -191,6 +192,7 @@ async function withAgents(
   notes: { title: string }[],
   mindIds: string[],
   citations: Citation[],
+  documents: readonly Document[],
 ): Promise<void> {
   await setUpAgents(window, home);
   const [, first, second, third] = mindIds;
@@ -206,7 +208,18 @@ async function withAgents(
       pairingId: codexPairingId,
     }),
   ).toMatchObject({ outcome: "landed", client: "codex" });
+  const citedIds = new Set(citations.map((citation) => citation.documentId));
+  const evidenceDocumentId = citations[0]?.documentId;
+  const checkedDoc = documents.find(
+    (doc) =>
+      doc.status === "ready" &&
+      citedIds.has(doc.id) &&
+      doc.id !== evidenceDocumentId &&
+      (doc.kind === "pdf" || doc.kind === "markdown" || doc.kind === "text"),
+  );
+  if (!checkedDoc) throw new Error("No suitable Document for a saved file check.");
   await waitingChangeAndCanvas(window, citations[0]?.quote ?? "");
+  await seedSavedFileCheck(window, checkedDoc.id, citations[0]?.quote ?? "");
   const picture = Array.from(
     noteUpdate([
       {
@@ -314,7 +327,7 @@ async function fillProfile(profile: ProfileName): Promise<void> {
       );
     }
 
-    if (!zh) await withAgents(window, dirs.home, notes, mindIds, citations);
+    if (!zh) await withAgents(window, dirs.home, notes, mindIds, citations, documents);
 
     // Tags, Folders and highlights a month of use leaves.
     await viaCore(
@@ -379,6 +392,10 @@ async function fillProfile(profile: ProfileName): Promise<void> {
       expect(manifest.conversations.length).toBe(2);
       expect(manifest.meetings.length).toBe(3);
       expect(manifest.canvases.length).toBe(1);
+      expect(manifest.fileChecks.length).toBeGreaterThanOrEqual(1);
+      expect(
+        manifest.fileChecks[0]?.read.marks.filter((m) => m.name === "claimCheck").length,
+      ).toBeGreaterThanOrEqual(2);
     }
     await app.close();
   } catch (error) {
