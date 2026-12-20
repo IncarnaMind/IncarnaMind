@@ -232,6 +232,47 @@ export const nextReadSeq = (key: string): number => {
 
 export const isLatestRead = (key: string, seq: number): boolean => readSeqByKey.get(key) === seq;
 
+/** Waits at most `ms` for optional preload work so slow PATH scans never stall opening a Note. */
+export function settleWithin(work: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    void work.then(done, done);
+  });
+}
+
+/** Seeds a key's agents before a tab opens, optionally returning after `maxWaitMs` while finishing in the background. */
+export function runPreloadAgents(
+  key: string,
+  read: () => Promise<[readonly AgentPairing[], readonly AgentPairing[] | undefined]>,
+  readRunsHere: () => Promise<readonly string[]>,
+  reportError: (error: unknown) => void,
+  maxWaitMs?: number,
+): Promise<void> {
+  const seq = nextReadSeq(key);
+  const work = (async () => {
+    try {
+      const [agents, noteAgents] = await read();
+      if (!isLatestRead(key, seq) || !Array.isArray(agents)) return;
+      const anyFound = agents.length > 0 || (noteAgents?.length ?? 0) > 0;
+      if (!anyFound || useAskable.getState().runsHereRead) {
+        putAgentsPair(key, agents, Array.isArray(noteAgents) ? noteAgents : undefined);
+        return;
+      }
+      const runsHere = await readRunsHere();
+      if (isLatestRead(key, seq) && Array.isArray(runsHere)) {
+        putAgentsAndRunsHere(key, agents, runsHere, noteAgents);
+      }
+    } catch (error) {
+      reportError(error);
+    }
+  })();
+  return maxWaitMs === undefined ? work : settleWithin(work, maxWaitMs);
+}
+
 /** Whether an agent given `chosen` can read `folderId` (using `foldersReached` when groups are loaded). */
 export const folderReachable = (
   groups: readonly Pick<LibraryGroup, "id" | "parentId" | "keepInside">[],

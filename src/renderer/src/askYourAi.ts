@@ -24,6 +24,7 @@ import {
   putAgentsPair,
   putNoteAgents,
   putRunsHere,
+  runPreloadAgents,
   sameAsHeld,
   useAskable,
 } from "./askYourAiStore";
@@ -83,32 +84,25 @@ export function refreshRunsHere(): void {
  * frame 0 (#1741). Never waits behind `ownAiRunsHere` when no agent reads the Note or when
  * `ownAiRunsHere` has already resolved once.
  */
-export async function preloadAgentsToAsk(
+export function preloadAgentsToAsk(
   mindId: string | null,
   documentId?: string,
+  maxWaitMs?: number,
 ): Promise<void> {
-  if (typeof core.listAgentsToAsk !== "function") return;
-  const key = keyOf(mindId, documentId);
-  const seq = nextReadSeq(key);
-  try {
-    const readHosted = documentId === undefined && hasNoteAgentsApi();
-    const [agents, noteAgents] = await Promise.all([
-      core.listAgentsToAsk(mindId, documentId),
-      readHosted ? core.listNoteAgents(mindId) : Promise.resolve(undefined),
-    ]);
-    if (!isLatestRead(key, seq) || !Array.isArray(agents)) return;
-    const anyFound = agents.length > 0 || (noteAgents?.length ?? 0) > 0;
-    if (!anyFound || useAskable.getState().runsHereRead) {
-      putAgentsPair(key, agents, Array.isArray(noteAgents) ? noteAgents : undefined);
-      return;
-    }
-    const runsHere = await readRunsHere();
-    if (isLatestRead(key, seq) && Array.isArray(runsHere)) {
-      putAgentsAndRunsHere(key, agents, runsHere, noteAgents);
-    }
-  } catch (error) {
-    useAppStore.getState().reportError(error);
-  }
+  if (typeof core.listAgentsToAsk !== "function") return Promise.resolve();
+  return runPreloadAgents(
+    keyOf(mindId, documentId),
+    () =>
+      Promise.all([
+        core.listAgentsToAsk(mindId, documentId),
+        documentId === undefined && hasNoteAgentsApi()
+          ? core.listNoteAgents(mindId)
+          : Promise.resolve(undefined),
+      ]),
+    readRunsHere,
+    useAppStore.getState().reportError,
+    maxWaitMs,
+  );
 }
 
 /** The clients a Note's own input can run here (ADR-0034), as last read. */

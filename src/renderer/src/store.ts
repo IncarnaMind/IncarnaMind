@@ -1288,7 +1288,7 @@ export const useAppStore = create<AppState>()((set, get) => {
     showNewMind: async (mind, groupId) => {
       // The "minds.changed" event may have listed it already.
       set((state) => ({ minds: [mind, ...state.minds.filter((each) => each.id !== mind.id)] }));
-      await preloadAgentsToAsk(mind.id);
+      await preloadAgentsToAsk(mind.id, undefined, 150);
       return (
         (await get().changeLayout({
           type: "open",
