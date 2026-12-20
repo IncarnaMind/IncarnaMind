@@ -32,6 +32,18 @@ import type {
 } from "../../src/core/api";
 import { openAppHost } from "./appHost";
 import {
+  buildCustomRequestSchedule,
+  type CustomRequestCase,
+  type CustomRequestRunResult,
+  type CustomRequestsReport,
+  isCustomRunFailed,
+  loadCustomRequests,
+  renderCustomRequestsMarkdown,
+  resolveCustomNoteSeed,
+  summarizeCustomOurTools,
+  toCustomStandaloneCase,
+} from "./customRequests";
+import {
   type LiveProgramId,
   type LiveShapeCase,
   PROGRAM_SPECS,
@@ -79,15 +91,6 @@ const WIRE_TAP = join(HERE, "wireTap.mjs");
 const DRY_RUN_FAKE = join(HERE, "dryRunFake.mjs");
 const OWN_AI_CHECK_DRIVER = resolve(HERE, "../../e2e/stress/noteOwnAiDriver.mjs");
 
-interface CustomRequestCase {
-  id: string;
-  lang: PromptLang;
-  label: string;
-  notePrompt: string;
-  noteText?: string;
-  standalonePrompt?: string;
-}
-
 interface ProfileArgs {
   program: LiveProgramId;
   home?: string;
@@ -118,85 +121,6 @@ interface ProfileArgs {
   dryRun: boolean;
   keepData: boolean;
   help: boolean;
-}
-
-const DEFAULT_CUSTOM_NOTE_EN = [
-  "Northwind Logistics reported Q3 2026 revenue of $48.2 million.",
-  "Operating margin improved to 18.4% as route density rose across the network.",
-  "The company now operates 1,420 delivery vehicles across twelve hubs.",
-].join("\n");
-
-const DEFAULT_CUSTOM_NOTE_ZH = [
-  "Northwind Logistics 2026 年第三季度营收为 4820 万美元。",
-  "随着配送网络密度提升，营业利润率升至 18.4%。",
-  "公司目前在 12 个枢纽运营 1420 辆配送车辆。",
-].join("\n");
-
-async function loadCustomRequests(filePath: string): Promise<CustomRequestCase[]> {
-  const raw = (await readFile(filePath, "utf8")).trim();
-  if (!raw) throw new Error(`--requests file is empty: ${filePath}`);
-  if (raw.startsWith("[") || raw.startsWith("{")) {
-    const parsed = JSON.parse(raw) as unknown;
-    const list = Array.isArray(parsed)
-      ? parsed
-      : parsed &&
-          typeof parsed === "object" &&
-          Array.isArray((parsed as { requests?: unknown }).requests)
-        ? (parsed as { requests: unknown[] }).requests
-        : null;
-    if (!list) throw new Error(`--requests JSON must be an array or { "requests": [...] }`);
-    return list.map((item, idx) => {
-      if (typeof item === "string") {
-        const lang: PromptLang = /[\u4e00-\u9fff]/.test(item) ? "zh" : "en";
-        return {
-          id: `req-${idx + 1}`,
-          lang,
-          label: `req-${idx + 1}: ${item.slice(0, 48)}`,
-          notePrompt: item,
-        };
-      }
-      if (!item || typeof item !== "object") {
-        throw new Error(`--requests entry #${idx + 1} must be a string or object`);
-      }
-      const obj = item as Record<string, unknown>;
-      const prompt = String(obj.prompt ?? obj.notePrompt ?? "").trim();
-      if (!prompt) throw new Error(`--requests entry #${idx + 1} is missing prompt`);
-      const lang: PromptLang =
-        obj.lang === "zh" || obj.lang === "en"
-          ? obj.lang
-          : /[\u4e00-\u9fff]/.test(prompt)
-            ? "zh"
-            : "en";
-      const id = typeof obj.id === "string" && obj.id.trim() ? obj.id.trim() : `req-${idx + 1}`;
-      const label =
-        typeof obj.label === "string" && obj.label.trim()
-          ? obj.label.trim()
-          : `${id}: ${prompt.slice(0, 48)}`;
-      return {
-        id,
-        lang,
-        label,
-        notePrompt: prompt,
-        ...(typeof obj.noteText === "string" ? { noteText: obj.noteText } : {}),
-        ...(typeof obj.standalonePrompt === "string" && obj.standalonePrompt.trim()
-          ? { standalonePrompt: obj.standalonePrompt.trim() }
-          : {}),
-      };
-    });
-  }
-  return raw
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !line.startsWith("#"))
-    .map((prompt, idx) => {
-      const lang: PromptLang = /[\u4e00-\u9fff]/.test(prompt) ? "zh" : "en";
-      return {
-        id: `req-${idx + 1}`,
-        lang,
-        label: `req-${idx + 1}: ${prompt.slice(0, 48)}`,
-        notePrompt: prompt,
-      };
-    });
 }
 
 function parseArgs(argv: readonly string[], registeredShapes: readonly LiveShape[]): ProfileArgs {
@@ -626,7 +550,14 @@ async function copyDocsDirAsBytes(sourceDir: string, targetDir: string): Promise
   return outPaths;
 }
 
-async function runNoteRepeat(options: {
+interface NoteTurnOutcome {
+  profile: RequestProfile;
+  reply: string;
+  noteText: string;
+  traceEvents: TraceEvent[];
+}
+
+async function openNoteRepeatSession(options: {
   repeat: number;
   host: LiveCoreHost;
   runDataDir: string;
@@ -638,17 +569,11 @@ async function runNoteRepeat(options: {
   repliesFile?: string;
   extraInFolderDocPaths?: readonly string[];
   extraOutsideDocPaths?: readonly string[];
-  langs: readonly PromptLang[];
-  selectedShapes: readonly LiveShape[];
-  customRequests?: readonly CustomRequestCase[];
+  isCustom?: boolean;
   model?: string;
   mode?: LiveConversationMode;
   timeoutMs: number;
-}): Promise<{
-  profiles: RequestProfile[];
-  noteModelApplied: boolean;
-  noteModelUsed: string | null;
-}> {
+}) {
   const {
     host,
     runDataDir,
@@ -660,9 +585,7 @@ async function runNoteRepeat(options: {
     repliesFile,
     extraInFolderDocPaths,
     extraOutsideDocPaths,
-    langs,
-    selectedShapes,
-    customRequests,
+    isCustom,
     mode,
     timeoutMs,
   } = options;
@@ -706,7 +629,8 @@ async function runNoteRepeat(options: {
     mindId: string,
     lang: PromptLang,
     cases: readonly NoteSequenceCase[],
-  ) => {
+  ): Promise<NoteTurnOutcome[]> => {
+    const outcomes: NoteTurnOutcome[] = [];
     const noteAgents = await host.listNoteAgents(mindId);
     const pairing = noteAgents.find((agent) => String(agent.client) === programId);
     if (!pairing) throw new Error(`Program "${programId}" unavailable in listNoteAgents.`);
@@ -904,11 +828,6 @@ async function runNoteRepeat(options: {
           } else if (waited.status === "resolved") {
             settledEvent = waited.value;
             if (waited.value.model) noteModelUsed = waited.value.model;
-            if (waited.value.state !== "landed") {
-              errors.push(
-                `state=${waited.value.state}${waited.value.problem ? ` (${waited.value.problem})` : ""}`,
-              );
-            }
           } else {
             errors.push(
               waited.error instanceof Error ? waited.error.message : String(waited.error),
@@ -931,18 +850,13 @@ async function runNoteRepeat(options: {
       let inspected: InspectedNote | null = null;
       const wroteNoteApplied = (settledEvent?.applied ?? []).some((c) => c.mindId === mindId);
       const allDocuments =
-        isWriter ||
-        isChecker ||
-        customRequests ||
-        wroteNoteApplied ||
-        testCase.scopeTarget ||
-        repliesFile
+        isWriter || isChecker || isCustom || wroteNoteApplied || testCase.scopeTarget || repliesFile
           ? await host.listDocuments()
           : [];
-      if (isWriter || isChecker || customRequests || wroteNoteApplied || repliesFile) {
+      if (isWriter || isChecker || isCustom || wroteNoteApplied || repliesFile) {
         let snapshot = await host.readMindSnapshot(mindId);
         let acceptedProposals = false;
-        if ((isWriter || wroteNoteApplied) && snapshot) {
+        if ((isWriter || wroteNoteApplied || isCustom) && snapshot) {
           const acceptUpdate = buildAcceptProposalsUpdate(snapshot);
           if (acceptUpdate) {
             const a0 = Date.now();
@@ -960,7 +874,7 @@ async function runNoteRepeat(options: {
             summarySucceeded = noteSummary === "yes";
           } else if (wroteNoteApplied || acceptedProposals) {
             noteSummary = inspected.text.trim().length > 0 ? "yes" : "no";
-          } else if (isChecker || customRequests) {
+          } else if (isChecker || isCustom) {
             checkCounts = inspected.checkCounts as CheckCounts;
           }
         } else if (isWriter) {
@@ -977,6 +891,19 @@ async function runNoteRepeat(options: {
       const turnWire = allWire
         .slice(wireStartIdx)
         .filter((ev) => ev.mode === "note" && ev.tsMs <= finishedAtMs + 50);
+
+      const wireError = detectWireProgramError({
+        wireEvents: turnWire,
+        reply: settledEvent?.reply ?? "",
+        programId,
+      });
+      if (wireError) {
+        errors.push(formatProgramError(wireError));
+      } else if (settledEvent && settledEvent.state !== "landed") {
+        errors.push(
+          `state=${settledEvent.state}${settledEvent.problem ? ` (${settledEvent.problem})` : ""}`,
+        );
+      }
 
       if (settledEvent?.model) noteModelUsed = settledEvent.model;
 
@@ -1093,27 +1020,29 @@ async function runNoteRepeat(options: {
         }
       }
 
-      profiles.push(
-        buildRequestProfile({
-          repeat: options.repeat,
-          mode: "note",
-          lang,
-          shape: testCase.shape,
-          label: testCase.label,
-          startedAtMs,
-          finishedAtMs,
-          firstWordsMs,
-          firstDraftMs,
-          landedResultMs,
-          wireEvents: turnWire,
-          traceEvents,
-          ...(noteAcceptMs !== undefined && { noteAcceptMs }),
-          noteSummary,
-          checkCounts,
-          ...(scopeReport ? { scopeReport } : {}),
-          errors,
-        }),
-      );
+      const profile = buildRequestProfile({
+        repeat: options.repeat,
+        mode: "note",
+        lang,
+        shape: testCase.shape,
+        label: testCase.label,
+        startedAtMs,
+        finishedAtMs,
+        firstWordsMs,
+        firstDraftMs,
+        landedResultMs,
+        wireEvents: turnWire,
+        traceEvents,
+        ...(noteAcceptMs !== undefined && { noteAcceptMs }),
+        noteSummary,
+        checkCounts,
+        ...(scopeReport ? { scopeReport } : {}),
+        errors,
+      });
+      profiles.push(profile);
+      const reply = settledEvent?.reply ?? "";
+      const noteText = inspected?.text ?? "";
+      outcomes.push({ profile, reply, noteText, traceEvents });
       if (repliesFile) {
         await appendReplyJsonl(repliesFile, {
           at: new Date().toISOString(),
@@ -1123,68 +1052,135 @@ async function runNoteRepeat(options: {
           shape: testCase.shape,
           label: testCase.label,
           prompt: testCase.notePrompt,
-          reply: settledEvent?.reply ?? "",
-          noteText: inspected?.text ?? "",
+          reply,
+          noteText,
           errors,
         });
       }
     }
+    return outcomes;
   };
 
-  if (customRequests && customRequests.length > 0) {
-    for (const req of customRequests) {
-      const title =
-        req.lang === "en" ? `Northwind Custom (${req.id})` : `Northwind 自定义（${req.id}）`;
-      const mindId = await host.createMind(title, folderId);
-      const seedText =
-        req.noteText ?? (req.lang === "en" ? DEFAULT_CUSTOM_NOTE_EN : DEFAULT_CUSTOM_NOTE_ZH);
-      if (seedText.trim().length > 0) {
-        const baseSnap = await host.readMindSnapshot(mindId);
-        await host.applyMindUpdate(mindId, buildSeedNoteUpdate(seedText, baseSnap));
-        const deadline = Date.now() + 5_000;
-        let readable = 0;
-        while (Date.now() < deadline) {
-          const seededSnap = await host.readMindSnapshot(mindId);
-          if (seededSnap) {
-            readable = countReadableSentences(seededSnap);
-            if (readable > 0) break;
-          }
-          await delay(50);
+  const runCustomRequest = async (req: CustomRequestCase): Promise<CustomRequestRunResult> => {
+    const title = req.lang === "en" ? `${folderName} (${req.id})` : `${folderName}（${req.id}）`;
+    const mindId = await host.createMind(title, folderId, {
+      folderIds: [folderId],
+      tagIds: [],
+      documentIds: [],
+    });
+    const seedText = resolveCustomNoteSeed(req);
+    if (seedText.trim().length > 0) {
+      const baseSnap = await host.readMindSnapshot(mindId);
+      await host.applyMindUpdate(mindId, buildSeedNoteUpdate(seedText, baseSnap));
+      const deadline = Date.now() + 5_000;
+      let readable = 0;
+      while (Date.now() < deadline) {
+        const seededSnap = await host.readMindSnapshot(mindId);
+        if (seededSnap) {
+          readable = countReadableSentences(seededSnap);
+          if (readable > 0) break;
         }
-        if (readable === 0) {
-          throw new Error(`Seeded Note ${mindId} for "${req.id}" is still unreadable by the core.`);
-        }
+        await delay(50);
       }
-      await runSequenceFor(mindId, req.lang, [
-        { shape: req.id, label: req.label, notePrompt: req.notePrompt },
-      ]);
+      if (readable === 0) {
+        throw new Error(`Seeded Note ${mindId} for "${req.id}" is still unreadable by the core.`);
+      }
     }
-  } else {
-    const standardShapes = selectedShapes.filter((each) => (each.cases?.length ?? 0) > 0);
-    const sequenceShapes = selectedShapes.filter((each) => each.runInNoteRepeat !== undefined);
-    for (const lang of langs) {
-      if (standardShapes.length > 0) {
-        const title = lang === "en" ? "Northwind Q3 2026 Note" : "Northwind 2026 Q3 笔记";
-        const mindId = await host.createMind(title, folderId);
-        const cases = standardShapes.flatMap((each) =>
-          (each.cases ?? []).filter((c) => c.lang === lang),
-        );
-        await runSequenceFor(mindId, lang, cases);
-      }
-      for (const seqShape of sequenceShapes) {
-        await seqShape.runInNoteRepeat?.({
-          lang,
-          host,
-          folderId,
-          coreDocIds,
-          folderDocIds,
-          runSequenceFor,
-        });
-      }
+    const beforeSnap = await host.readMindSnapshot(mindId);
+    const docs = await host.listDocuments();
+    const beforeText = beforeSnap ? inspectNoteSnapshot(beforeSnap, docs, folderId).text : "";
+    const [outcome] = await runSequenceFor(mindId, req.lang, [
+      { shape: req.id, label: req.label, notePrompt: req.notePrompt },
+    ]);
+    if (!outcome) {
+      throw new Error(`Custom Note request "${req.id}" returned no outcome.`);
+    }
+    const ourTools = summarizeCustomOurTools(outcome.traceEvents);
+    const failed = outcome.profile.errors.length > 0 || outcome.profile.skipped === true;
+    const afterText = outcome.noteText;
+    return {
+      repeat: options.repeat,
+      requestId: req.id,
+      label: req.label,
+      lang: req.lang,
+      arm: "note",
+      prompt: req.notePrompt,
+      failed,
+      firstOnScreenMs: failed ? null : outcome.profile.resultOnScreenMs,
+      doneMs: failed ? null : outcome.profile.totalMs,
+      modelTurns: outcome.profile.totals.modelTurns,
+      ourToolsCount: ourTools.count,
+      ourToolsByName: ourTools.byName,
+      ourHandlingMs: ourTools.handlingMs,
+      errors: [...outcome.profile.errors],
+      reply: outcome.reply,
+      noteChanged: afterText !== beforeText,
+      noteChars: afterText.length,
+      noteText: afterText,
+      profile: outcome.profile,
+    };
+  };
+
+  return {
+    folderId,
+    coreDocIds,
+    folderDocIds,
+    profiles,
+    runSequenceFor,
+    runCustomRequest,
+    getModelState: () => ({ noteModelApplied, noteModelUsed }),
+  };
+}
+
+async function runNoteRepeat(options: {
+  repeat: number;
+  host: LiveCoreHost;
+  runDataDir: string;
+  wireOut: string;
+  programId: LiveProgramId;
+  customAcpCommand?: string;
+  docPaths: readonly string[];
+  docsFolderName?: string;
+  repliesFile?: string;
+  extraInFolderDocPaths?: readonly string[];
+  extraOutsideDocPaths?: readonly string[];
+  langs: readonly PromptLang[];
+  selectedShapes: readonly LiveShape[];
+  model?: string;
+  mode?: LiveConversationMode;
+  timeoutMs: number;
+}): Promise<{
+  profiles: RequestProfile[];
+  noteModelApplied: boolean;
+  noteModelUsed: string | null;
+}> {
+  const session = await openNoteRepeatSession(options);
+  const { langs, selectedShapes, host } = options;
+  const standardShapes = selectedShapes.filter((each) => (each.cases?.length ?? 0) > 0);
+  const sequenceShapes = selectedShapes.filter((each) => each.runInNoteRepeat !== undefined);
+  for (const lang of langs) {
+    if (standardShapes.length > 0) {
+      const title = lang === "en" ? "Northwind Q3 2026 Note" : "Northwind 2026 Q3 笔记";
+      const mindId = await host.createMind(title, session.folderId);
+      const cases = standardShapes.flatMap((each) =>
+        (each.cases ?? []).filter((c) => c.lang === lang),
+      );
+      await session.runSequenceFor(mindId, lang, cases);
+    }
+    for (const seqShape of sequenceShapes) {
+      await seqShape.runInNoteRepeat?.({
+        lang,
+        host,
+        folderId: session.folderId,
+        coreDocIds: session.coreDocIds,
+        folderDocIds: session.folderDocIds,
+        runSequenceFor: async (mindId, seqLang, cases) => {
+          await session.runSequenceFor(mindId, seqLang, cases);
+        },
+      });
     }
   }
-
-  return { profiles, noteModelApplied, noteModelUsed };
+  return { profiles: session.profiles, ...session.getModelState() };
 }
 
 const CANCEL_GRACE_MS = 10_000;
@@ -1222,13 +1218,16 @@ async function runStandaloneRepeat(options: {
   repliesFile?: string;
   langs: readonly PromptLang[];
   selectedShapes: readonly LiveShape[];
+  cases?: readonly LiveShapeCase[];
   timeoutMs: number;
 }): Promise<{
   profiles: RequestProfile[];
+  replies: string[];
   standaloneModel: string | null;
   modelApplied: boolean;
 }> {
   const profiles: RequestProfile[] = [];
+  const replies: string[] = [];
   const standaloneSessionModels = new Map<string, string>();
   let anyStandaloneModelFailed = false;
   let anyStandaloneModelAttempted = false;
@@ -1237,9 +1236,11 @@ async function runStandaloneRepeat(options: {
   }
 
   for (const lang of options.langs) {
-    const cases: LiveShapeCase[] = options.selectedShapes.flatMap((each) =>
-      each.supportsStandalone ? (each.cases ?? []).filter((c) => c.lang === lang) : [],
-    );
+    const cases: LiveShapeCase[] = options.cases
+      ? options.cases.filter((c) => c.lang === lang)
+      : options.selectedShapes.flatMap((each) =>
+          each.supportsStandalone ? (each.cases ?? []).filter((c) => c.lang === lang) : [],
+        );
     if (cases.length === 0) continue;
 
     const procWireStartIdx = (await readJsonl<WireEvent>(options.wireOut)).length;
@@ -1437,6 +1438,7 @@ async function runStandaloneRepeat(options: {
               errors: [`Skipped: ${skipReason}`],
             }),
           );
+          replies.push("");
           continue;
         }
         // Include process startup + initialize + session/new on turn 1 so Note turn 1 and Alone turn 1 compare like-for-like.
@@ -1526,6 +1528,7 @@ async function runStandaloneRepeat(options: {
             errors,
           }),
         );
+        replies.push(turnReply);
         if (options.repliesFile) {
           await appendReplyJsonl(options.repliesFile, {
             at: new Date().toISOString(),
@@ -1568,13 +1571,21 @@ async function runStandaloneRepeat(options: {
     !options.model || options.programId === "goose"
       ? true
       : anyStandaloneModelAttempted && !anyStandaloneModelFailed;
-  return { profiles, standaloneModel, modelApplied };
+  return { profiles, replies, standaloneModel, modelApplied };
 }
 
-async function main() {
+export interface RunProfileCliOptions {
+  readonly env?: Readonly<Record<string, string>>;
+  readonly quiet?: boolean;
+}
+
+export async function runProfileCli(
+  argv: readonly string[] = process.argv.slice(2),
+  options?: RunProfileCliOptions,
+): Promise<number> {
   const registeredShapes = await loadRegisteredShapes();
   const shapeByName = new Map(registeredShapes.map((each) => [each.name, each]));
-  const args = parseArgs(process.argv.slice(2), registeredShapes);
+  const args = parseArgs(argv, registeredShapes);
   if (args.help) {
     const allShapeNames = registeredShapes.map((each) => each.name).join(",");
     const defaultShapeNames = registeredShapes
@@ -1593,7 +1604,7 @@ async function main() {
         "  --home <dir>        HOME passed ONLY to the target program env (required unless --dry-run)",
         "  --model <name>      Model override (for Goose, sets GOOSE_MODEL in both Note and standalone)",
         "  --mode <asks|acts>  Conversation permission mode before turn 1 (Note only: asks=Asks first, acts=On its own)",
-        "  --requests <file>   Custom request file (JSON array or newline-delimited prompts) to run against Note",
+        '  --requests <file>   Custom request file (JSON array or newline prompts; entries may set "arms": ["note","standalone"] and "note": "empty")',
         "  --docs-dir <dir>    Use files from this folder (read as raw bytes) instead of the built-in two",
         "  --docs-folder-name <name>  Folder name in the Library for the Documents (default: folder basename or Northwind Profile)",
         "  --replies <file>    Append one JSON line per request with its reply and the Note text after it",
@@ -1617,7 +1628,7 @@ async function main() {
         "  --cols <n>          Numeric columns per row for workbook tables (default: 4)",
       ].join("\n")}\n`,
     );
-    return;
+    return 0;
   }
 
   const customRequests = args.requestsFile
@@ -1745,6 +1756,9 @@ async function main() {
     if (args.model && spec.id === "goose") {
       envOverrides.GOOSE_MODEL = args.model;
     }
+    if (options?.env) {
+      Object.assign(envOverrides, options.env);
+    }
 
     const tapConfigPath = join(workspaceDir, "tap-config.json");
     await writeFile(
@@ -1856,15 +1870,156 @@ async function main() {
         docPaths,
         tapShim,
         wireOut,
+        ...(options?.env ? { env: options.env } : {}),
         openHost,
       });
       await writeFile(outPath, result.markdown, "utf8");
       await writeFile(outJsonPath, `${JSON.stringify(result.json, null, 2)}\n`, "utf8");
-      process.stdout.write(`\n${result.markdown}\nReport written to: ${outPath}\n`);
-      if (result.failed) {
-        process.exitCode = 1;
+      if (!options?.quiet) {
+        process.stdout.write(`\n${result.markdown}\nReport written to: ${outPath}\n`);
       }
-      return;
+      return result.failed ? 1 : 0;
+    }
+
+    const supportsStandaloneAcp = spec.id === "custom-acp" || spec.acpArgs.length > 0;
+
+    if (customRequests && customRequests.length > 0) {
+      const schedule = buildCustomRequestSchedule(customRequests, args.repeats, {
+        standaloneSupported: supportsStandaloneAcp,
+      });
+      const results: CustomRequestRunResult[] = [];
+      let customNoteModelUsed: string | null = spec.id === "goose" ? (args.model ?? null) : null;
+      let customAllNoteApplied = true;
+      let customStandaloneModel: string | null = spec.id === "goose" ? (args.model ?? null) : null;
+      let customAllStandaloneApplied = true;
+      let ranAnyStandalone = false;
+
+      for (let repeat = 1; repeat <= args.repeats; repeat += 1) {
+        const repeatSteps = schedule.filter((step) => step.repeat === repeat);
+        if (repeatSteps.length === 0) continue;
+        const needsNoteHost = repeatSteps.some((step) => step.arm === "note");
+        let host: LiveCoreHost | null = null;
+        let noteSession: Awaited<ReturnType<typeof openNoteRepeatSession>> | null = null;
+        try {
+          if (needsNoteHost) {
+            const runDataDir = join(workspaceDir, `data-r${repeat}`);
+            const runAppHome = join(workspaceDir, `app-home-r${repeat}`);
+            host = await openHost({ dataDir: runDataDir, appHome: runAppHome });
+            noteSession = await openNoteRepeatSession({
+              repeat,
+              host,
+              runDataDir,
+              wireOut,
+              programId: spec.id,
+              ...(spec.id === "custom-acp" ? { customAcpCommand: tapShim } : {}),
+              docPaths,
+              ...(effectiveDocsFolderName ? { docsFolderName: effectiveDocsFolderName } : {}),
+              ...(args.repliesFile ? { repliesFile: args.repliesFile } : {}),
+              isCustom: true,
+              ...(args.model ? { model: args.model } : {}),
+              ...(args.mode ? { mode: args.mode } : {}),
+              timeoutMs,
+            });
+          }
+
+          for (const step of repeatSteps) {
+            if (step.arm === "note") {
+              if (!noteSession) throw new Error("Note session was not initialized.");
+              results.push(await noteSession.runCustomRequest(step.request));
+            } else {
+              ranAnyStandalone = true;
+              const standaloneCase = toCustomStandaloneCase(step.request);
+              const standaloneRun = await runStandaloneRepeat({
+                repeat,
+                programId: spec.id,
+                ...(args.model ? { model: args.model } : {}),
+                tapCommand: tapShim,
+                acpArgs: standaloneArgs,
+                docsDir,
+                wireOut,
+                ...(args.repliesFile ? { repliesFile: args.repliesFile } : {}),
+                langs: [step.request.lang],
+                selectedShapes: [],
+                cases: [standaloneCase],
+                timeoutMs,
+              });
+              if (standaloneRun.standaloneModel) {
+                customStandaloneModel = standaloneRun.standaloneModel;
+              }
+              if (!standaloneRun.modelApplied) customAllStandaloneApplied = false;
+              const profile = standaloneRun.profiles[0];
+              if (!profile) {
+                throw new Error(
+                  `Standalone custom request "${step.request.id}" produced no profile.`,
+                );
+              }
+              const reply = standaloneRun.replies[0] ?? "";
+              const failed = profile.errors.length > 0 || profile.skipped === true;
+              results.push({
+                repeat,
+                requestId: step.request.id,
+                label: step.request.label,
+                lang: step.request.lang,
+                arm: "standalone",
+                prompt: standaloneCase.standalonePrompt,
+                failed,
+                firstOnScreenMs: failed ? null : profile.resultOnScreenMs,
+                doneMs: failed ? null : profile.totalMs,
+                modelTurns: profile.totals.modelTurns,
+                ourToolsCount: 0,
+                ourToolsByName: {},
+                ourHandlingMs: 0,
+                errors: [...profile.errors],
+                reply,
+                noteChanged: null,
+                noteChars: null,
+                noteText: null,
+                profile,
+              });
+            }
+          }
+
+          if (noteSession) {
+            const state = noteSession.getModelState();
+            if (state.noteModelUsed) customNoteModelUsed = state.noteModelUsed;
+            if (!state.noteModelApplied) customAllNoteApplied = false;
+          }
+        } finally {
+          if (host) await host.close().catch(() => {});
+        }
+      }
+
+      const customModelScope: "both" | "note-only" | null = args.model
+        ? customAllNoteApplied && (!ranAnyStandalone || customAllStandaloneApplied)
+          ? "both"
+          : "note-only"
+        : null;
+      const customReport: CustomRequestsReport = {
+        program: spec.id,
+        title: spec.title,
+        host: args.appPath ? "app" : "source",
+        dryRun: args.dryRun,
+        conversationFiles: args.conversationFiles === true,
+        standaloneSupported: supportsStandaloneAcp,
+        docsFolderName: effectiveDocsFolderName ?? null,
+        docCount: docPaths.length,
+        mode: args.mode ?? null,
+        model: customNoteModelUsed ?? args.model ?? null,
+        standaloneModel: customStandaloneModel,
+        modelScope: customModelScope,
+        repeats: args.repeats,
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        requests: customRequests,
+        results,
+      };
+      const markdown = renderCustomRequestsMarkdown(customReport);
+      await writeFile(outPath, markdown, "utf8");
+      await writeFile(outJsonPath, `${JSON.stringify(customReport, null, 2)}\n`, "utf8");
+      if (!options?.quiet) {
+        process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
+      }
+      return results.some((r) => isCustomRunFailed(r)) ? 1 : 0;
     }
 
     const profiles: RequestProfile[] = [];
@@ -1892,7 +2047,6 @@ async function main() {
           ...(extraOutsideDocPaths.length > 0 ? { extraOutsideDocPaths } : {}),
           langs: args.langs,
           selectedShapes,
-          ...(customRequests ? { customRequests } : {}),
           ...(args.model ? { model: args.model } : {}),
           ...(args.mode ? { mode: args.mode } : {}),
           timeoutMs,
@@ -1904,9 +2058,8 @@ async function main() {
         await host.close().catch(() => {});
       }
 
-      const supportsStandaloneAcp = spec.id === "custom-acp" || spec.acpArgs.length > 0;
       const standaloneShapes = selectedShapes.filter((each) => each.supportsStandalone);
-      if (!customRequests && supportsStandaloneAcp && standaloneShapes.length > 0) {
+      if (supportsStandaloneAcp && standaloneShapes.length > 0) {
         const standaloneRun = await runStandaloneRepeat({
           repeat,
           programId: spec.id,
@@ -1972,10 +2125,10 @@ async function main() {
       )}\n`,
       "utf8",
     );
-    process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
-    if (profiles.some((p) => p.scopeReport !== undefined && p.errors.length > 0)) {
-      process.exitCode = 1;
+    if (!options?.quiet) {
+      process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
     }
+    return profiles.some((p) => p.scopeReport !== undefined && p.errors.length > 0) ? 1 : 0;
   } finally {
     if (!args.keepData) {
       await rm(workspaceDir, { recursive: true, force: true });
@@ -1983,4 +2136,7 @@ async function main() {
   }
 }
 
-await main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const code = await runProfileCli(process.argv.slice(2));
+  if (code !== 0) process.exitCode = code;
+}
