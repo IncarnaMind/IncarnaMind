@@ -131,6 +131,29 @@ export function paperCheckTruth(script: DemoScript) {
       verdict: "supported",
       sourceQuote: zh ? "3.5" : "3.5:1",
     },
+    {
+      match: "3.1",
+      verdict: "supported",
+      sourceQuote: zh ? "3.1" : "Net debt to EBITDA was 3.1 times",
+    },
+    {
+      match: "32.1%",
+      verdict: "supported",
+      sourceQuote: zh ? "32.1%" : "Online gross margin fell to 32.1%",
+    },
+    ...(zh
+      ? [
+          { match: "6,277,915", verdict: "supported", sourceQuote: "北区" },
+          { match: "7,282,374", verdict: "supported", sourceQuote: "南区" },
+          { match: "8,286,842", verdict: "supported", sourceQuote: "东区" },
+          { match: "9,291,303", verdict: "supported", sourceQuote: "西区" },
+        ]
+      : [
+          { match: "6,277,915", verdict: "supported", sourceQuote: "North" },
+          { match: "7,282,374", verdict: "supported", sourceQuote: "South" },
+          { match: "8,286,842", verdict: "supported", sourceQuote: "East" },
+          { match: "9,291,303", verdict: "supported", sourceQuote: "West" },
+        ]),
   ];
 }
 
