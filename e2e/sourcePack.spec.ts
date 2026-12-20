@@ -126,7 +126,11 @@ function savedPageNames(): string[] {
     return db
       .all<{ name: string }>(
         `SELECT d.name FROM cited_pages p JOIN documents d ON d.id = p.document_id
-         WHERE p.deleted_at IS NULL AND p.image_type IS NOT NULL ORDER BY d.name`,
+         WHERE p.deleted_at IS NULL AND p.image_type IS NOT NULL
+         UNION ALL
+         SELECT d.name FROM cited_page_slices p JOIN documents d ON d.id = p.document_id
+         WHERE p.deleted_at IS NULL AND p.image_type IS NOT NULL
+         ORDER BY name`,
       )
       .map((row) => row.name);
   } finally {

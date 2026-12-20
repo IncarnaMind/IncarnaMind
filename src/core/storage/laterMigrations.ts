@@ -1,3 +1,4 @@
+import { citedPageMigrations } from "./citedPageMigrations";
 import { indexMigrations } from "./indexMigrations";
 import type { Migration } from "./migrations";
 import { noteMigrations } from "./noteMigrations";
@@ -9,4 +10,5 @@ export const laterMigrations: readonly Migration[] = [
   ...ownAiMigrations,
   ...noteMigrations,
   ...taskMigrations,
+  ...citedPageMigrations,
 ];

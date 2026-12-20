@@ -92,7 +92,7 @@ export type {
 } from "./adapters";
 export { MEETING_SAMPLE_RATE, SCREEN_THUMBNAIL_WIDTH, ScreenCaptureError } from "./adapters";
 export * from "./api";
-export { CITED_PAGES_FOLDER, type CitedPlace } from "./citedPages";
+export { CITED_PAGE_SLICES_FOLDER, CITED_PAGES_FOLDER, type CitedPlace } from "./citedPages";
 export { type Core, createCore, DATABASE_FILE } from "./core";
 export type { DocumentFile, DocumentImage } from "./documents";
 export { ExtractionError } from "./documents/formats/errors";

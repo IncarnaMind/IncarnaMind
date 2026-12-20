@@ -66,6 +66,7 @@ interface SavedPage {
   width: number;
   height: number;
   text: string;
+  folder: string;
 }
 
 /** The cited pages saved, with their Documents' names, as the data folder's database has them. */
@@ -73,9 +74,14 @@ function savedPages(): SavedPage[] {
   const db = openDatabase(join(dataDir, "incarnamind.db"));
   try {
     return db.all<SavedPage>(
-      `SELECT p.id, d.name, p.image_type, p.width, p.height, p.text FROM cited_pages p
-       JOIN documents d ON d.id = p.document_id
-       WHERE p.deleted_at IS NULL AND p.image_type IS NOT NULL ORDER BY d.name`,
+      `SELECT p.id, d.name, p.image_type, p.width, p.height, p.text, 'Cited pages' AS folder
+       FROM cited_pages p JOIN documents d ON d.id = p.document_id
+       WHERE p.deleted_at IS NULL AND p.image_type IS NOT NULL
+       UNION ALL
+       SELECT p.id, d.name, p.image_type, p.width, p.height, p.text, 'Cited page slices' AS folder
+       FROM cited_page_slices p JOIN documents d ON d.id = p.document_id
+       WHERE p.deleted_at IS NULL AND p.image_type IS NOT NULL
+       ORDER BY name`,
     );
   } finally {
     db.close();
@@ -83,7 +89,7 @@ function savedPages(): SavedPage[] {
 }
 
 const pictureFile = (page: SavedPage) =>
-  join(dataDir, "Cited pages", `${page.id}.${page.image_type === "image/png" ? "png" : "jpg"}`);
+  join(dataDir, page.folder, `${page.id}.${page.image_type === "image/png" ? "png" : "jpg"}`);
 
 /** A saved picture's size, and how many of its pixels are dark: some, once something is drawn. */
 function pictureOf(app: ElectronApplication, file: string) {
@@ -242,6 +248,11 @@ test("each cited page is saved as drawn, kept after its file is deleted, and goe
   ({ app, window } = await launchApp(dataDir));
   expect(savedPages()).toEqual([]);
   expect(readdirSync(join(dataDir, "Cited pages"))).toEqual([]);
+  expect(
+    existsSync(join(dataDir, "Cited page slices"))
+      ? readdirSync(join(dataDir, "Cited page slices"))
+      : [],
+  ).toEqual([]);
   await app.close();
 });
 
