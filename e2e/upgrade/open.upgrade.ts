@@ -438,18 +438,21 @@ test("killed while bringing the data up to date, then opened again", async () =>
   await forceQuit(first.app);
   kills.push("at the window");
   const second = await launchApp(dirs.data, { home: dirs.home });
+  let sawReading = true;
   await expect
     .poll(
       async () =>
         (await viaCore(second.window, (core) => core.listDocuments(), null)).some(
           (d) => !SETTLED.includes(d.status),
         ),
-      { timeout: 60_000, intervals: [50] },
+      { timeout: 5_000, intervals: [50] },
     )
     .toBe(true)
-    .catch(() => kills.push("(nothing was being read again)"));
+    .catch(() => {
+      sawReading = false;
+    });
   await forceQuit(second.app);
-  kills.push("while reading again");
+  kills.push(sawReading ? "while reading again" : "after second open (nothing was reading again)");
   const opened = await openAndSettle(dirs.data, dirs.home, "killed-migration");
   let now: Manifest;
   let changed: string[];

@@ -1,6 +1,6 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ElectronApplication, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import type { CoreBridge } from "../../src/core/api";
 
 export const DATABASE_FILE = "incarnamind.db";
@@ -62,6 +62,3 @@ export const viaCore = async <T, A>(
   );
   return core.evaluate(run as (core: CoreBridge, arg: unknown) => Promise<T>, arg);
 };
-
-/** The main process's id, for killing the app at a chosen moment as a crash or a forced quit would. */
-export const mainPid = (app: ElectronApplication) => app.evaluate(() => process.pid);

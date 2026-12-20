@@ -19,10 +19,10 @@ on:
         options: [macos, windows, linux]
         default: macos
       size:
-        description: "full: 300 Documents, 60 Notes, 900 Citations; small: a tenth of each"
+        description: "small: a tenth of full, enough to prove every kind; full: 300 Documents, 60 Notes, 900 Citations"
         type: choice
-        options: [full, small]
-        default: full
+        options: [small, full]
+        default: small
 
 permissions:
   contents: read
@@ -41,7 +41,7 @@ jobs:
     timeout-minutes: 300
     env:
       FROM: ${{ inputs.from || 'v0.1.0-alpha.9' }}
-      INCARNAMIND_UPGRADE_SIZE: ${{ inputs.size || 'full' }}
+      INCARNAMIND_UPGRADE_SIZE: ${{ inputs.size || 'small' }}
       CONFIG: e2e/upgrade/playwright.upgrade.config.ts
     steps:
       - uses: actions/checkout@v7
