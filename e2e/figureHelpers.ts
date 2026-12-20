@@ -9,10 +9,13 @@ import type { Editor } from "@tiptap/core";
 import type { CalculatedFigure, Citation, CoreBridge, FigureInput } from "../src/core/api";
 import { extractXlsx } from "../src/core/documents/formats/xlsx";
 import type { Language } from "../src/core/language";
-import { workbookTools } from "../src/core/workbooks/tool";
+import { nameFormula, type WorkbookModel, workbookModel } from "../src/core/workbooks/model";
+import { placeKey, WorkbookEngine } from "../src/core/workbooks/recalculate";
+import { type ChainCell, traceChain, whatIf } from "../src/core/workbooks/trace";
 import { calculatedFigureNode } from "../src/shared/calculatedFigures";
 import { FORMULA_VERSION } from "../src/shared/formula";
 import { plainNumber } from "../src/shared/plainFigures";
+import { parseCellRef } from "../src/shared/units";
 import { WorkbookBuilder } from "../tests/helpers/financeWorkbooks";
 import { xlsxOf } from "../tests/helpers/office";
 import { buildPdf } from "../tests/helpers/pdf";
@@ -546,9 +549,57 @@ export type WorkbookToolCall =
       changes: { input: string; value: string }[];
     };
 
+function resolveWorkbookCell(model: WorkbookModel, ref: string): number {
+  const bang = ref.indexOf("!");
+  if (bang > 0) {
+    const sheetName = ref.slice(0, bang).replace(/^'|'$/g, "");
+    const parsed = parseCellRef(ref.slice(bang + 1));
+    const sheet = model.byName.get(sheetName.toUpperCase());
+    if (sheet && parsed) return placeKey(sheet, parsed.row, parsed.column);
+  }
+  const named = model.names.find((each) => each.name.toUpperCase() === ref.toUpperCase());
+  if (named) {
+    const parsed = nameFormula(named);
+    if (parsed.kind === "reference") {
+      const sheetName = parsed.sheet ?? named.sheet ?? "";
+      const sheet = model.byName.get(sheetName.toUpperCase());
+      if (sheet) return placeKey(sheet, parsed.range.top, parsed.range.left);
+    }
+  }
+  throw new Error(`Workbook cell or name not found: ${ref}`);
+}
+
+function parseWhatIfValue(raw: string): { value: number; shown: string } {
+  const trimmed = raw.trim();
+  if (trimmed.endsWith("%")) {
+    const num = Number(trimmed.slice(0, -1));
+    if (!Number.isFinite(num)) throw new Error(`Invalid percent value: ${raw}`);
+    return { value: num / 100, shown: `${num.toFixed(1)}%` };
+  }
+  const num = Number(trimmed.replace(/,/g, ""));
+  if (!Number.isFinite(num)) throw new Error(`Invalid numeric value: ${raw}`);
+  return { value: num, shown: trimmed };
+}
+
+function rowQuoteForCell(model: WorkbookModel, cell: ChainCell): string {
+  const unit = cell.cell.unit;
+  const sheet = model.byName.get(cell.sheet.toUpperCase());
+  const firstInRow = sheet?.rowCells.get(cell.row)?.[0]?.shown ?? "";
+  if (unit) {
+    const lines = unit.text.split("\n");
+    const exact =
+      lines.find(
+        (line) => line.includes(cell.shown) && (!firstInRow || line.includes(firstInRow)),
+      ) ?? lines.find((line) => line.includes(cell.shown));
+    if (exact) return exact;
+  }
+  return cell.shown;
+}
+
 /**
- * Runs IncarnaMind's real `workbookTools` (`trace_formulas`, `what_if`) on an added workbook using
- * its live Document metadata and Passage IDs, returning authentic `CalculatedFigure` objects.
+ * Runs IncarnaMind's real workbook formula engine (`workbookModel`, `traceChain`, `whatIf`) on an
+ * added workbook using its live Document metadata and Citations, returning authentic
+ * `CalculatedFigure` objects for Note insertion.
  */
 export async function traceWorkbookFigures(
   window: Page,
@@ -598,49 +649,160 @@ export async function traceWorkbookFigures(
 
   const firstPassageId = Object.values(live.pageToPassage)[0];
   if (!firstPassageId) throw new Error(`No passages found for ${docName}`);
-  const recorded: CalculatedFigure[] = [];
-  const tools = workbookTools({
-    language,
-    passage: (id) =>
-      id === "P1"
-        ? {
-            source: {
-              passageId: firstPassageId,
-              text: units[0]?.text ?? "",
-              documentId: live.documentId,
-              documentName: live.documentName,
-              documentKind: "xlsx",
-              contentHash: live.contentHash,
-              pageFrom: 1,
-              pageTo: units.length,
-              documentDeleted: false,
-              notCited: false,
-              citedBy: null,
-              yourNoteAt: null,
-            },
-            units,
-          }
-        : null,
-    passageOf: (_docId, page) => live.pageToPassage[page] ?? firstPassageId,
-    figure: (figure) => {
-      recorded.push(figure);
-      return recorded.length;
-    },
-  });
+  const model = workbookModel(live.documentId, live.contentHash, units);
+  if (!model) throw new Error(`Workbook kept no formulas: ${docName}`);
+  const engine = new WorkbookEngine(model);
 
-  const controller = new AbortController();
-  for (const [index, call] of calls.entries()) {
-    const tool = tools.find((t) => t.name === call.tool);
-    if (!tool) throw new Error(`Workbook tool not found: ${call.tool}`);
-    const reply = await tool.call(
-      call.tool === "trace_formulas"
-        ? { passage: "P1", cell: call.cell, label: call.label }
-        : { passage: "P1", cell: call.cell, label: call.label, changes: call.changes },
-      { toolCallId: `wb-${index}`, signal: controller.signal },
-    );
-    if (!reply.startsWith("Recorded ")) {
-      throw new Error(`${call.tool}(${call.cell}) refused: ${reply}`);
-    }
-  }
-  return recorded;
+  const citeRequests = new Map<string, { passageId: string; text: string }>();
+  const citeKeyOf = (cell: ChainCell) => `${cell.sheet}!${cell.ref}`;
+  const queueCite = (cell: ChainCell) => {
+    const key = citeKeyOf(cell);
+    if (citeRequests.has(key)) return;
+    const page = cell.cell.unit?.page ?? 1;
+    const passageId = live.pageToPassage[page] ?? firstPassageId;
+    citeRequests.set(key, { passageId, text: rowQuoteForCell(model, cell) });
+  };
+
+  const tracedCalls = await Promise.all(
+    calls.map(async (call) => {
+      const targetKey = resolveWorkbookCell(model, call.cell);
+      const chain = await traceChain(engine, targetKey);
+      queueCite(chain.target);
+      for (const input of chain.inputs) queueCite(input);
+      if (call.tool === "trace_formulas") return { call, chain, whatIfResult: null };
+      const parsedChanges = call.changes.map((change) => {
+        const inputKey = resolveWorkbookCell(model, change.input);
+        const parsed = parseWhatIfValue(change.value);
+        return { inputKey, ...parsed };
+      });
+      const outcome = await whatIf(
+        engine,
+        targetKey,
+        parsedChanges.map((c) => ({ input: c.inputKey, value: c.value })),
+      );
+      if (!outcome.ok) {
+        throw new Error(`what_if(${call.cell}) refused: ${outcome.why.kind}`);
+      }
+      return { call, chain, whatIfResult: { outcome, parsedChanges } };
+    }),
+  );
+
+  const citationsByKey = await window.evaluate(
+    async (entries) => {
+      const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      const out: Record<string, Citation> = {};
+      for (const [key, req] of entries) {
+        const cited = await core.citePassage(req);
+        if (!cited) throw new Error(`Failed to cite workbook cell ${key} (${req.text})`);
+        out[key] = cited;
+      }
+      return out;
+    },
+    [...citeRequests.entries()],
+  );
+
+  const labelFor = (cell: ChainCell) =>
+    cell.names.length > 0 ? `${cell.label} (${cell.names[0]})` : cell.label;
+
+  const toFigureInput = (cell: ChainCell): FigureInput => {
+    const key = citeKeyOf(cell);
+    const citation = citationsByKey[key];
+    if (!citation) throw new Error(`Missing citation for ${key}`);
+    const isPercent = cell.shown.includes("%");
+    const numValue = typeof cell.saved === "number" ? cell.saved : Number(cell.shown);
+    const at = citation.quote.lastIndexOf(cell.shown);
+    return {
+      name: `${cell.sheet}_${cell.ref}`,
+      label: labelFor(cell),
+      citation,
+      number: {
+        chars: cell.shown,
+        at: at >= 0 ? at : 0,
+        value: numValue,
+        scale: 1,
+        scaleWord: null,
+        unit: isPercent ? { kind: "percent" } : { kind: "plain" },
+        decimals: cell.shown.includes(".")
+          ? (cell.shown.split(".")[1]?.replace(/\D/g, "").length ?? 0)
+          : 0,
+        approximate: false,
+        reading: null,
+      },
+      cell: { sheet: cell.sheet, ref: cell.ref, stored: numValue },
+      unitStatement: null,
+    };
+  };
+
+  return tracedCalls.map(({ call, chain, whatIfResult }): CalculatedFigure => {
+    const target = chain.target;
+    const isText = typeof target.value === "string";
+    const targetKey = citeKeyOf(target);
+    const targetCitation = citationsByKey[targetKey];
+    if (!targetCitation) throw new Error(`Missing citation for target ${targetKey}`);
+    const inputs = chain.inputs.map(toFigureInput);
+    const steps = chain.steps
+      .filter((s): s is ChainCell & { formula: string } => s.formula !== null)
+      .map((s) => ({
+        sheet: s.sheet,
+        ref: s.ref,
+        label: s.label,
+        formula: s.formula,
+        value: typeof s.value === "number" || typeof s.value === "string" ? s.value : s.shown,
+      }));
+    const changes = whatIfResult
+      ? whatIfResult.parsedChanges.map((c) => {
+          const matched = chain.inputs.find((i) => {
+            const sheet = model.byName.get(i.sheet.toUpperCase());
+            return sheet !== undefined && placeKey(sheet, i.row, i.column) === c.inputKey;
+          });
+          if (!matched) throw new Error(`Changed input not in traced inputs for ${call.cell}`);
+          return {
+            input: `${matched.sheet}_${matched.ref}`,
+            value: c.value,
+            shown: c.shown,
+          };
+        })
+      : [];
+    const value = whatIfResult
+      ? whatIfResult.outcome.after
+      : typeof target.value === "number" || typeof target.value === "string"
+        ? target.value
+        : target.shown;
+    const shown = whatIfResult ? whatIfResult.outcome.after.toFixed(1) : target.shown;
+    return {
+      label: call.label,
+      formula: "",
+      inputs,
+      value,
+      unit: { kind: "plain" },
+      approximate: false,
+      shown,
+      show: { language, as: null, decimals: 1, scale: null },
+      literals: [],
+      engine: FORMULA_VERSION,
+      written: null,
+      workbook: {
+        cell: {
+          sheet: target.sheet,
+          ref: target.ref,
+          label: target.label,
+          formula: target.formula ?? "",
+          value,
+          input: isText ? null : toFigureInput(target),
+        },
+        steps,
+        formulaCells: whatIfResult ? whatIfResult.outcome.formulaCells : chain.formulaCells,
+        moreInputs: chain.moreInputs,
+        saved:
+          typeof target.saved === "number" || typeof target.saved === "string"
+            ? target.saved
+            : target.shown,
+        savedShown: target.shown,
+        text: isText ? { value: String(target.value), citation: targetCitation } : null,
+        changes,
+        kept: [],
+        engine: 1,
+      },
+    };
+  });
 }
