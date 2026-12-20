@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   type CloudTranscriptionRoute,
+  type SettingsPatch,
   TRANSCRIPTION_ROUTES,
   type TranscriptionRoute,
 } from "../../../../core/api";
@@ -43,6 +44,7 @@ export function TranscriptionRouteSelect({
   setUp = null,
   onAddKey,
   onChosen,
+  onSave,
   onBlur,
   onEscape,
 }: {
@@ -65,6 +67,7 @@ export function TranscriptionRouteSelect({
   /** "Add a key…": a company's key the cloud services use, added where keys are (Settings › AI). */
   onAddKey?(): void;
   onChosen?(chosen: TranscriptionRoute): void;
+  onSave?(patch: SettingsPatch, onFailed?: () => void): Promise<boolean>;
   onBlur?(): void;
   onEscape?(): void;
 }) {
@@ -118,8 +121,17 @@ export function TranscriptionRouteSelect({
         const chosen = TRANSCRIPTION_ROUTES.find((each) => each === event.target.value);
         if (!chosen) return;
         setValue(chosen);
-        void updateSettings({ device: { transcriptionRoute: chosen } });
-        onChosen?.(chosen);
+        const patch: SettingsPatch = { device: { transcriptionRoute: chosen } };
+        if (onSave) {
+          void onSave(patch, () =>
+            setValue(useAppStore.getState().settings?.device.transcriptionRoute ?? null),
+          ).then((ok) => {
+            if (ok) onChosen?.(chosen);
+          });
+        } else {
+          void updateSettings(patch);
+          onChosen?.(chosen);
+        }
       }}
       className={className}
     >
