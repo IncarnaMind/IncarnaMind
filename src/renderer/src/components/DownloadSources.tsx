@@ -95,7 +95,7 @@ export function useDownloadSources(
           ))}
         </select>
       </label>
-      <SettingSaveProblem failed={failed} className="mt-1" />
+      <SettingSaveProblem failed={failed} setting={t("modelSource.setting")} className="mt-1" />
     </div>
   );
   return { toggle, panel };

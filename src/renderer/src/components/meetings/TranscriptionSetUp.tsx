@@ -109,6 +109,7 @@ export function TranscriptionSetUp({
         service={service}
         choosing={{
           consent,
+          setting: t("ai.jobs.transcription"),
           choose: async () => {
             await saveSettings({ device: { transcriptionRoute: service.route } });
             return useAppStore.getState().settings?.device.transcriptionRoute === service.route;

@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import type { OpenAtLogin } from "../../../core/api";
 import { core } from "../core";
-import { errorMessage } from "../errors";
 import { useT } from "../i18n";
 import { onMac } from "../platformOffers";
 import { useSettingsTarget } from "../settingsTarget";
@@ -70,11 +69,11 @@ export function BackgroundSettings() {
             onChange={setOpenAtLogin}
             switchTestId="open-at-login-switch"
           >
-            {failed && (
-              <ProblemLine testId="open-at-login-problem">
-                {errorMessage(failed.error, t)}
-              </ProblemLine>
-            )}
+            <SettingSaveProblem
+              failed={failed}
+              setting={t("settings.openAtLogin")}
+              testId="open-at-login-problem"
+            />
             {login.on && login.needsApproval && (
               <ProblemLine
                 role="status"
@@ -101,7 +100,10 @@ export function BackgroundSettings() {
           }}
           switchTestId="keep-running-switch"
         >
-          <SettingSaveProblem failed={keepRunningSave.failed} />
+          <SettingSaveProblem
+            failed={keepRunningSave.failed}
+            setting={t(mac ? "settings.keepRunning.mac" : "settings.keepRunning.other")}
+          />
         </SettingsSwitchRow>
       </SettingsGroup>
     </SettingsSection>

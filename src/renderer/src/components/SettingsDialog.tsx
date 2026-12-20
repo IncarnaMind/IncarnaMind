@@ -228,7 +228,7 @@ function LanguageRow() {
         if (value !== language) void save({ user: { language: value } });
       }}
     >
-      <SettingSaveProblem failed={failed} />
+      <SettingSaveProblem failed={failed} setting={t("settings.language")} />
     </SettingsPopUpRow>
   );
 }

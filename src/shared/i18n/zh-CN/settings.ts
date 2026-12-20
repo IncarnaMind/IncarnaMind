@@ -48,6 +48,16 @@ export const messages = {
   "settings.openAtLogin.openSettings": "打开系统设置",
   "settings.pages.ai": "AI",
   "settings.pages.meetings": "会议",
+  "settings.saveFailed.busy": "未能保存“{setting}”：另一个程序正在使用 {path}。",
+  "settings.saveFailed.corrupt": "未能保存“{setting}”：{path} 已损坏。",
+  "settings.saveFailed.dataFolder": "未能保存“{setting}”：IncarnaMind 无法打开 {path}。",
+  "settings.saveFailed.diskError": "未能保存“{setting}”：无法写入 {path}。",
+  "settings.saveFailed.full": "未能保存“{setting}”：{path} 所在的磁盘已满。",
+  "settings.saveFailed.gone": "未能保存“{setting}”：{path} 已不存在。",
+  "settings.saveFailed.notAllowed": "未能保存“{setting}”：IncarnaMind 没有权限修改 {path}。",
+  "settings.saveFailed.path": "未能保存“{setting}”：IncarnaMind 无法修改 {path}。",
+  "settings.saveFailed.plain": "未能保存“{setting}”。",
+  "settings.saveFailed.reason": "未能保存“{setting}”。{reason}",
 
   "settings.title": "设置",
 } satisfies Record<keyof typeof english, string>;

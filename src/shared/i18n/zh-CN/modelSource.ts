@@ -9,5 +9,6 @@ export const messages = {
   "modelSource.huggingface": "Hugging Face",
   "modelSource.label": "下载来源：",
   "modelSource.modelscope": "魔搭社区",
+  "modelSource.setting": "下载来源",
   "modelSource.tryAgain": "重试",
 } satisfies Record<keyof typeof english, string>;

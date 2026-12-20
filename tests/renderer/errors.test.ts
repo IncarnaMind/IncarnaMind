@@ -1,11 +1,17 @@
 import { describe, expect, test } from "vitest";
-import { InvalidInputError, NotFoundError, TranslatableError } from "../../src/core/errors";
+import {
+  InvalidInputError,
+  NotFoundError,
+  SecretsFileDamagedError,
+  TranslatableError,
+} from "../../src/core/errors";
 import type { Language } from "../../src/core/language";
 import {
   describeError,
   errorMessage,
   providerErrorText,
   saveErrorMessage,
+  settingSaveMessage,
 } from "../../src/renderer/src/errors";
 import { errorForWindow } from "../../src/shared/errorWording";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
@@ -253,5 +259,90 @@ describe("a provider's error", () => {
     expect(providerErrorText(worded, english)).toBe(worded.message);
     const plain = { kind: "rate-limit", message: "Too many requests" } as const;
     expect(providerErrorText(plain, words("zh-CN"))).toBe("Too many requests");
+  });
+});
+
+describe("settingSaveMessage (#2008)", () => {
+  test("carries a real path across IPC without leaking tags into the log", () => {
+    const dbPath = "/Users/alice/IncarnaMind/incarnamind.db";
+    const sqlite = Object.assign(new Error("attempt to write a readonly database"), {
+      path: dbPath,
+    });
+    const ipcError = crossed("core:updateSettings", sqlite);
+    const described = describeError(ipcError);
+    expect(described.path).toBe(dbPath);
+    expect(described.message).toBe("attempt to write a readonly database");
+    expect(described.log).toBe("core:updateSettings\nError: attempt to write a readonly database");
+    expect(settingSaveMessage(ipcError, "Keep pages as they look", english)).toBe(
+      `Couldn’t save “Keep pages as they look”: IncarnaMind isn’t allowed to change ${dbPath}.`,
+    );
+    expect(settingSaveMessage(ipcError, "保留网页原貌", words("zh-CN"))).toBe(
+      `未能保存“保留网页原貌”：IncarnaMind 没有权限修改 ${dbPath}。`,
+    );
+  });
+
+  test("extracts the real path (or rename destination) from Node fs errors and SecretsFileDamagedError", () => {
+    const openErr = ipc(
+      "core:setLocalOnly",
+      "Error",
+      "EACCES: permission denied, open '/tmp/O'Brien/secrets.json.tmp'",
+    );
+    expect(describeError(openErr).path).toBe("/tmp/O'Brien/secrets.json.tmp");
+    expect(settingSaveMessage(openErr, "Keep everything on this computer", english)).toBe(
+      "Couldn’t save “Keep everything on this computer”: IncarnaMind isn’t allowed to change /tmp/O'Brien/secrets.json.tmp.",
+    );
+
+    const renameErr = ipc(
+      "core:setLocalOnly",
+      "Error",
+      "EACCES: permission denied, rename '/tmp/a/secrets.json.tmp' -> '/tmp/a/secrets.json'",
+    );
+    expect(describeError(renameErr).path).toBe("/tmp/a/secrets.json");
+
+    const damaged = crossed(
+      "core:setLocalOnly",
+      new SecretsFileDamagedError("/tmp/a/secrets.json"),
+    );
+    expect(describeError(damaged).path).toBe("/tmp/a/secrets.json");
+    expect(settingSaveMessage(damaged, "Keep everything on this computer", english)).toBe(
+      "Couldn’t save “Keep everything on this computer”: /tmp/a/secrets.json is damaged.",
+    );
+    expect(settingSaveMessage(damaged, "所有内容都留在这台电脑上", words("zh-CN"))).toBe(
+      "未能保存“所有内容都留在这台电脑上”：/tmp/a/secrets.json 已损坏。",
+    );
+  });
+
+  test("names the setting only when the error carries no path", () => {
+    const noPath = new Error("SQLITE_READONLY: attempt to write a readonly database");
+    expect(describeError(noPath).path).toBeNull();
+    expect(settingSaveMessage(noPath, "Appearance", english)).toBe(
+      "Couldn’t save “Appearance”. IncarnaMind isn’t allowed to change that file or folder.",
+    );
+    expect(settingSaveMessage(noPath, "外观", words("zh-CN"))).toBe(
+      "未能保存“外观”。IncarnaMind 没有权限修改这个文件或文件夹。",
+    );
+
+    const noPathFull = new Error("ENOSPC: no space left on device, write");
+    expect(describeError(noPathFull).path).toBeNull();
+    expect(settingSaveMessage(noPathFull, "Your name", english)).toBe(
+      "Couldn’t save “Your name”. The disk is full.",
+    );
+
+    const empty = new Error("");
+    expect(settingSaveMessage(empty, "Motion", english)).toBe("Couldn’t save “Motion”.");
+    expect(settingSaveMessage(empty, "动效", words("zh-CN"))).toBe("未能保存“动效”。");
+  });
+
+  test("keeps TranslatableError wording as-is when the core already worded the problem", () => {
+    const openAtLogin = crossed(
+      "core:setOpenAtLogin",
+      new TranslatableError({
+        key: "error.openAtLogin.notWritten",
+        values: { path: "/tmp/login-item.json" },
+      }),
+    );
+    expect(settingSaveMessage(openAtLogin, "Open at login", english)).toBe(
+      "Couldn’t change /tmp/login-item.json, which opens IncarnaMind at login. Check its permissions or remove it.",
+    );
   });
 });

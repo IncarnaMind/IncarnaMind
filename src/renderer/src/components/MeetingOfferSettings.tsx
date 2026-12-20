@@ -61,7 +61,7 @@ export function MeetingOfferSettings() {
           onChange={(on) => void calendarSave.save({ device: { calendarOffers: on } })}
           switchTestId="calendar-offers-switch"
         >
-          <SettingSaveProblem failed={calendarSave.failed} />
+          <SettingSaveProblem failed={calendarSave.failed} setting={t("settings.calendarOffers")} />
         </SettingsSwitchRow>
       )}
       <SettingsRow
@@ -98,7 +98,7 @@ export function MeetingOfferSettings() {
           </>
         }
       >
-        <SettingSaveProblem failed={callSave.failed} />
+        <SettingSaveProblem failed={callSave.failed} setting={t("settings.callOffers")} />
         {problem && (
           <ProblemLine role="status" testId="call-offers-problem">
             {t(PROBLEM_LINES[problem])}

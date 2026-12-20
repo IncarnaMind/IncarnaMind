@@ -191,7 +191,7 @@ function ModelRow({
       }
     >
       {children}
-      <SettingSaveProblem failed={failed} />
+      <SettingSaveProblem failed={failed} setting={label} />
     </SettingsRow>
   );
 }
@@ -237,7 +237,7 @@ function TranscriptionRow({ id, services }: { id: string; services: ServicesView
       }
     >
       {setUp.panel}
-      <SettingSaveProblem failed={failed} />
+      <SettingSaveProblem failed={failed} setting={t("ai.jobs.transcription")} />
     </SettingsRow>
   );
 }
@@ -295,7 +295,7 @@ function WebSearchRow({ id }: { id: string }) {
         />
       }
     >
-      <SettingSaveProblem failed={failed} />
+      <SettingSaveProblem failed={failed} setting={t("ai.jobs.web")} />
     </SettingsRow>
   );
 }
