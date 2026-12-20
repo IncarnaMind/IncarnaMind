@@ -4,7 +4,13 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../src/core/api";
-import { allItem, openAll, openAllItemMenu, openFolderInAll } from "./all";
+import {
+  allItem,
+  openAll,
+  openAllItemMenu,
+  openFolderInAll,
+  watchFolderAnnouncements,
+} from "./all";
 import {
   createDataFolder,
   dismissChatSetup,
@@ -202,6 +208,7 @@ test("a link pasted or dropped on a Folder in All is saved there; one that can't
     }),
   );
   const folder = await openFolderInAll(window, "Reading");
+  const announcements = await watchFolderAnnouncements(window);
   const row = folder;
   await folder.getByTestId("folder-menu").focus();
   await paste(window, `${site}/tea-again`);
@@ -220,6 +227,7 @@ test("a link pasted or dropped on a Folder in All is saved there; one that can't
   await screenshot(window, "web-page-drag");
   await dragLink(row, `${site}/tea-dropped`);
   await expect.poll(() => documentsIn(window, "Reading")).toBe(2);
+  await announcements.assertFolderFirst("Reading", 2);
 
   // The browser's own cancel (Esc) sends the page no dragleave: the first pointer move after it
   // ends the drag, so the Folder goes dark (#229).

@@ -839,6 +839,20 @@ export function createDocuments(options: DocumentsOptions) {
     library.noteHashed(id, Date.now());
   }
 
+  function finishSnapshotAdd(
+    id: string,
+    onAdded?: (documentId: string) => void,
+    priority = false,
+  ): Document {
+    // Filed before it is announced: the window hears of its Folder first (#1741).
+    onAdded?.(id);
+    announce(id);
+    process(id, priority);
+    const row = find(id);
+    if (!row) throw new NotFoundError({ key: "error.document.notFound" });
+    return toDocument(row);
+  }
+
   /**
    * Writes a copy IncarnaMind converted from one of the User's files (#762)
    * into the data folder, where it stays as the Document's own file: only
@@ -3496,7 +3510,8 @@ export function createDocuments(options: DocumentsOptions) {
     /**
      * Adds a file IncarnaMind saved in the data folder, a web page's snapshot
      * or a Meeting's Transcript while it records, as a new Document named
-     * `name`, and queues it; `record` runs in the same transaction.
+     * `name`, and queues it; `record` runs in the same transaction, and
+     * `onAdded` runs after commit before the first status is announced.
      */
     addSnapshot(
       id: string,
@@ -3504,14 +3519,11 @@ export function createDocuments(options: DocumentsOptions) {
       file: SnapshotFile,
       record: () => void,
       kind: "web" | "transcript" = "web",
+      onAdded?: (documentId: string) => void,
     ): Document {
       insertSnapshot(id, name, file, record, kind, null);
       library.documentsChanged(null);
-      announce(id);
-      process(id, kind === "transcript");
-      const row = find(id);
-      if (!row) throw new NotFoundError({ key: "error.document.notFound" });
-      return toDocument(row);
+      return finishSnapshotAdd(id, onAdded, kind === "transcript");
     },
 
     /**
@@ -3522,11 +3534,7 @@ export function createDocuments(options: DocumentsOptions) {
      */
     addYourNote(id: string, name: string, file: SnapshotFile, mindId: string): Document {
       insertSnapshot(id, name, file, () => {}, "markdown", null, null, mindId);
-      announce(id);
-      process(id);
-      const row = find(id);
-      if (!row) throw new NotFoundError({ key: "error.document.notFound" });
-      return toDocument(row);
+      return finishSnapshotAdd(id);
     },
 
     /**
@@ -3535,11 +3543,7 @@ export function createDocuments(options: DocumentsOptions) {
      */
     addHanded(id: string, name: string, file: SnapshotFile, kind: DocumentKind): Document {
       insertSnapshot(id, name, file, () => {}, kind, null);
-      announce(id);
-      process(id);
-      const row = find(id);
-      if (!row) throw new NotFoundError({ key: "error.document.notFound" });
-      return toDocument(row);
+      return finishSnapshotAdd(id);
     },
 
     /** Whether a live Document has this content, other than `exceptDocumentId` (#335): a snapshot's file must be its own. */
@@ -3626,11 +3630,7 @@ export function createDocuments(options: DocumentsOptions) {
       const id = randomUUID();
       const file = await writeConvertedCopy(input.name, input.bytes, contentHash);
       insertSnapshot(id, nameFromPath(input.name), file, () => {}, input.kind, null, input.from);
-      announce(id);
-      process(id);
-      const row = find(id);
-      if (!row) throw new NotFoundError({ key: "error.document.notFound" });
-      return toDocument(row);
+      return finishSnapshotAdd(id);
     },
 
     /**

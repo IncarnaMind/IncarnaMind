@@ -308,3 +308,74 @@ export async function openRecentlyDeleted(window: Page): Promise<Locator> {
   await expect(heading).toHaveAttribute("aria-expanded", "true");
   return window.getByTestId("recently-deleted");
 }
+
+/**
+ * Watches bridge events in the window so a spec can assert that every Document added into a
+ * Folder had its `"library.assignments"` event delivered before its first `"document.status"` (#1741).
+ */
+export async function watchFolderAnnouncements(window: Page): Promise<{
+  assertFolderFirst(folderName: string, expectedDocuments?: number): Promise<void>;
+}> {
+  await window.evaluate(() => {
+    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+    const seen: { kind: "folder" | "status"; documentId: string; groupId?: string | null }[] = [];
+    const holder = globalThis as unknown as {
+      __folderAnnouncements?: typeof seen;
+      __stopFolderAnnouncements?: () => void;
+    };
+    holder.__stopFolderAnnouncements?.();
+    holder.__folderAnnouncements = seen;
+    const stopAssignments = bridge.on("library.assignments", (list) => {
+      for (const each of list) {
+        seen.push({ kind: "folder", documentId: each.documentId, groupId: each.groupId });
+      }
+    });
+    const stopStatus = bridge.on("document.status", (document) => {
+      seen.push({ kind: "status", documentId: document.id });
+    });
+    holder.__stopFolderAnnouncements = () => {
+      stopAssignments();
+      stopStatus();
+    };
+  });
+  return {
+    async assertFolderFirst(folderName: string, expectedDocuments = 1) {
+      const result = await window.evaluate(async (name) => {
+        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+        const library = await bridge.getLibrary();
+        const folder = library.groups.find((group) => group.name === name);
+        const holder = globalThis as unknown as {
+          __folderAnnouncements?: {
+            kind: "folder" | "status";
+            documentId: string;
+            groupId?: string | null;
+          }[];
+        };
+        const seen = holder.__folderAnnouncements ?? [];
+        const assignedIds = [
+          ...new Set(
+            seen
+              .filter((each) => each.kind === "folder" && each.groupId === folder?.id)
+              .map((each) => each.documentId),
+          ),
+        ];
+        return {
+          folderId: folder?.id ?? null,
+          firstByDocument: assignedIds.map((documentId) => ({
+            documentId,
+            first: seen.find((each) => each.documentId === documentId) ?? null,
+          })),
+        };
+      }, folderName);
+      expect(result.folderId).toBeTruthy();
+      expect(result.firstByDocument.length).toBeGreaterThanOrEqual(expectedDocuments);
+      for (const each of result.firstByDocument) {
+        expect(each.first).toEqual({
+          kind: "folder",
+          documentId: each.documentId,
+          groupId: result.folderId,
+        });
+      }
+    },
+  };
+}
