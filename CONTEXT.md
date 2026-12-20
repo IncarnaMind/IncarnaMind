@@ -39,7 +39,7 @@ What an Answer is generated from: in a Note, every Block above its Question, exc
 _Avoid_: prompt, history
 
 **Search scope**:
-The Folders, Tags and individual Documents that a Question's Document search is limited to, resolved when the Question is asked: a Document filed into a Folder since is in it, one filed out is not. A Question in a Folder's Note starts with the Folder as its Search scope while the Folder holds a Document, and with every Document while it holds none; the User can remove the Folder; a Question with no Search scope searches all Documents. The Search scope the User sets in a Note's composer stays with the Note, and checks of its sentences look there too; text added from an Answer brings its Question's Search scope to a Note that has none. A Folder with **Keep this Folder's work inside it** is the exception: its own Notes cannot widen past it, and every other Note leaves its Documents and Notes out, including an All Documents search. A Document waiting in Suggestions counts in no Folder proposed for it until the User confirms it.
+The Folders and individual Documents (plus any Tag kept on a stored scope from an earlier version) that a Question's Document search is limited to, resolved when the Question is asked: a Document filed into a Folder since is in it, one filed out is not. A Question in a Folder's Note starts with the Folder as its Search scope while the Folder holds a Document, and with every Document while it holds none; the User can remove the Folder; a Question with no Search scope searches all Documents. The Search scope the User sets in a Note's composer stays with the Note, and checks of its sentences look there too; text added from an Answer brings its Question's Search scope to a Note that has none. A Folder with **Keep this Folder's work inside it** is the exception: its own Notes cannot widen past it, and every other Note leaves its Documents and Notes out, including an All Documents search.
 _Avoid_: filter, context
 
 ### The assistant
@@ -177,15 +177,11 @@ _Avoid_: matter wall, information barrier, restricted Folder
 The one place for every Document and Note in no Folder. A Note there searches every Document except those inside a work wall.
 _Avoid_: Unsorted, Uncategorised, Inbox
 
-**Suggestions**:
-What Organize and tagging propose that the User hasn't confirmed yet (建议 in Chinese): for each Document, the Folder to put it in (one of the User's or a new one by name) or left out with its reason, and the Tags to add. Every run adds to the Library's one set, whoever started it, and it is kept across restarts. Nothing in it counts until the User confirms: no Document moves, no Folder is made and no Tag is added, and a waiting Document is in no Folder proposed for it, for listings, Search scope and walls. The interface shows them on the Library's page as "Suggested Folders" ("Suggested Tags" when only Tags were asked for), opened with Review from the count that says how many wait. Confirm makes the Folders, files the ticked Documents as the User's own choice and adds their Tags, in one step with one Undo; Not Now keeps them; Discard drops them, with Undo. What the User unticks or takes off isn't proposed again for that Document for 30 days, and a run in the background never proposes changing what the User filed or tagged.
-_Avoid_: Suggested Folder and To review (the earlier names), Review as a noun (Review changes is a Note's), automatic Folder, inbox, queue, pending
-
 **Source location**:
 The original file or Linked folder from which IncarnaMind reads Documents. Its folders mirror the disk and are independent of the Folders used to organise Documents inside IncarnaMind; the sidebar lists a Linked folder as its Folder (a Project), or, its filing as one Folder turned off, as a row of its own among the Folders.
 
 **Tag**:
-A label with a short description that a Document can carry. A Document can have many Tags. IncarnaMind proposes Tags, which wait in Suggestions until the User confirms them, and the User can add or remove them.
+A Document label from earlier versions, removed from the interface and from connected AIs (#4672). The core still reads the list of Tags and a stored Search scope's Tags so an earlier conversation or Note scoped to a Tag still opens, shows its Tag chip's name and searches those Documents.
 _Avoid_: category, label, class
 
 **Topic**:
@@ -193,11 +189,11 @@ The earlier design for a generated two-level subject tree. The current Library u
 _Avoid_: cluster, category, collection, group
 
 **Library**:
-The view of all of a User's Documents, organised into Folders with visible Tags. Users can search names or Tags, manage Folders, and organise Documents with Organize, whose Suggestions wait for the User to confirm, or by hand; manual choices are kept.
+The view of all of a User's Documents, organised into Folders by hand. Users can search Document names and manage Folders.
 _Avoid_: archive, index, vault
 
 **Peek**:
-A quick preview of a Document beside the list, opened with Space on its row in the sidebar or the Library, without opening the viewer: its first page, slide or sheet drawn small, its facts, and its Tags and Folder, which can be changed there. ↑ and ↓ move it to the next or previous Document; Space or Esc closes it, and Enter opens the Document in the viewer. It floats over the window and never replaces the Note.
+A quick preview of a Document beside the list, opened with Space on its row in the sidebar or the Library, without opening the viewer: its first page, slide or sheet drawn small, its facts, and its Folder, which can be changed there. ↑ and ↓ move it to the next or previous Document; Space or Esc closes it, and Enter opens the Document in the viewer. It floats over the window and never replaces the Note.
 _Avoid_: Quick Look, preview (a preview Tab is another thing), hover card
 
 ### Tools
@@ -254,7 +250,7 @@ _Avoid_: default Skill, system Skill
 
 **Proposal**:
 A change to a Note, made by the AI, held back from an outside agent (for instance, rewriting most of the User's own text or targeting another Note from a Note's conversation) or brought in from another person's Word file, that waits for the User to accept or reject it. Until it is accepted it does not count as part of the Note, though the assistant reads every one as a change (the AI's as waiting, another person's with who made each) and exports show another person's, and it is out of date once the text it changes has changed. The assistant revises its own while they wait, rather than adding a second version. Each Proposal is one change in one place (the words it removes and those it adds there, or a whole Block), accepted or rejected on its own; one request, such as an Edit with AI, can make several. The interface calls them changes: "3 changes waiting".
-_Avoid_: suggestion (Suggestions are what Organize and tagging propose), edit, draft, diff
+_Avoid_: suggestion, edit, draft, diff
 
 **AI text**:
 The words the AI wrote into a Note that the User hasn't made their own: in Answers, Answers added to a note, accepted changes and accepted suggestions. They are drawn a step softer than the User's writing. What the User types, even inside AI text, is theirs, and "Mark as mine" makes selected AI text theirs. Exports and Question context read it as any other text; a Word export can mark it with a comment.
@@ -269,7 +265,7 @@ The hand edits of one deck made in one go, from the first gesture on its slides 
 _Avoid_: session, editing session
 
 **Recently deleted**:
-Where a deleted Note, Conversation, Document, Folder, Tag or Canvas waits for 30 days, from where it can be restored or deleted permanently. Deleting never touches the User's files.
+Where a deleted Note, Conversation, Document, Folder or Canvas waits for 30 days, from where it can be restored or deleted permanently. Deleting never touches the User's files.
 _Avoid_: trash, bin, archive
 
 **Undo line**:
@@ -320,7 +316,7 @@ _Avoid_: inferred, likely, estimated, Calculated figure (the app's own recorded 
 
 **Not examined**:
 A sentence the check couldn't tell is a Claim or not, because the model said nothing of it when the check named the Claims, even when asked again. The Note says "Couldn’t tell whether 1 sentence needs checking". A sentence with a figure, a Citation, a record cite or a court decision never ends here: it is checked. The next Check asks about it again.
-_Avoid_: unsorted (Sort files Documents), Not checked (a Claim whose check failed or hasn't run)
+_Avoid_: unsorted, Not checked (a Claim whose check failed or hasn't run)
 
 **Part**:
 One piece of a sentence that a reader can check on its own: a fact, or the writer's own opinion. A sentence's check keeps its parts in order under its one Mark; the sentence is supported only when every factual part is, and its worst part's result is the sentence's. A view the sentence gives to someone else ("The minister said…") is a fact about who said it. A number inside the writer's opinion is a fact inside that opinion, which stays one part. The card shows a row for each part, and Covers counts a quantified part's members ("Covers 3 of the 4 quarters", 覆盖 4 项中的 3 项). Counted with 处 in Chinese.
@@ -377,7 +373,7 @@ What the User records alone, with the microphone, to think out loud: recorded an
 _Avoid_: dictation, voice note, audio note, recording
 
 **Transcript**:
-The words of a Meeting, in order and with times, kept as a Document that belongs to the Meeting's Note, so that a Citation can point at it; its file is IncarnaMind's own, inside the data folder, never one the User keeps. A meeting is one item: the Transcript has no row, Folder or Tags of its own, and is reached through its Note; it goes where its Note goes, into its Folder, behind its wall and to Recently deleted, and words found inside it are its Note's. One that an earlier version left with a wall between it and its Note stays a Document of its own, where it was. A `.vtt` file the User adds is their own file, as any Document is. Its Location is a range of time.
+The words of a Meeting, in order and with times, kept as a Document that belongs to the Meeting's Note, so that a Citation can point at it; its file is IncarnaMind's own, inside the data folder, never one the User keeps. A meeting is one item: the Transcript has no row or Folder of its own, and is reached through its Note; it goes where its Note goes, into its Folder, behind its wall and to Recently deleted, and words found inside it are its Note's. One that an earlier version left with a wall between it and its Note stays a Document of its own, where it was. A `.vtt` file the User adds is their own file, as any Document is. Its Location is a range of time.
 _Avoid_: captions, subtitles, minutes
 
 **Speaker**:
