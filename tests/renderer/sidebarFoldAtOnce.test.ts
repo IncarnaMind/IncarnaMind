@@ -1,3 +1,5 @@
+import { DOMParser } from "linkedom";
+import { act, createElement } from "react";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { DEFAULT_ASSISTANT, type LayoutChange, type WindowLayout } from "../../src/core/api";
 import { isViewerBesideNote, predictViewerBesideNote } from "../../src/shared/sidebarFold";
@@ -97,15 +99,32 @@ const viewerBesideLayout = (): WindowLayout => ({
 });
 
 let useAppStore: typeof import("../../src/renderer/src/store").useAppStore;
+let useSidebarControl: typeof import("../../src/renderer/src/useSidebarControl").useSidebarControl;
+let createRoot: typeof import("react-dom/client").createRoot;
 const originalWindow = globalThis.window;
+const originalDocument = globalThis.document;
 
 beforeAll(async () => {
+  const dom = new DOMParser().parseFromString(
+    "<!doctype html><html><body></body></html>",
+    "text/html",
+  );
+  Object.defineProperty(globalThis, "document", { configurable: true, value: dom });
+  Object.defineProperty(globalThis, "HTMLElement", {
+    configurable: true,
+    value: dom.defaultView?.HTMLElement ?? globalThis.HTMLElement,
+  });
+  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", {
+    configurable: true,
+    value: true,
+  });
   Object.defineProperty(globalThis, "window", {
     configurable: true,
     value: {
       innerWidth: 1440,
       innerHeight: 900,
       location: { search: "" },
+      document: dom,
       incarnamind: bridge,
       incarnamindFiles: { titleBar: "standard", setSidebarHidden: () => undefined },
     },
@@ -116,10 +135,13 @@ beforeAll(async () => {
     value: { titleBar: "standard", setSidebarHidden: () => undefined },
   });
   ({ useAppStore } = await import("../../src/renderer/src/store"));
+  ({ useSidebarControl } = await import("../../src/renderer/src/useSidebarControl"));
+  ({ createRoot } = await import("react-dom/client"));
 });
 
 afterAll(() => {
   Object.defineProperty(globalThis, "window", { configurable: true, value: originalWindow });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: originalDocument });
 });
 
 beforeEach(() => {
@@ -246,5 +268,157 @@ describe("optimistic sidebar fold and unfold (D76)", () => {
       false,
     );
     expect(predictViewerBesideNote(beside, { type: "close", tabId: "t-note" }, false)).toBe(false);
+  });
+
+  test("earlier open resolving after a newer switch-away does not revert the optimistic unfold", async () => {
+    const noteAndLibrary: WindowLayout = {
+      ...noteOnlyLayout(),
+      groups: [
+        {
+          id: "g-note",
+          width: 1,
+          activeTabId: "t-note",
+          tabs: [
+            {
+              id: "t-note",
+              item: { kind: "mind", mindId: "m-1" },
+              pinned: false,
+              preview: false,
+              place: null,
+              opened: 1,
+            },
+            {
+              id: "t-lib",
+              item: { kind: "library" },
+              pinned: false,
+              preview: false,
+              place: null,
+              opened: 1,
+            },
+          ],
+        },
+      ],
+    };
+    useAppStore.setState({ layout: noteAndLibrary, optimisticViewerBesideNote: null });
+    const resolvers: ((layout: WindowLayout) => void)[] = [];
+    method("changeLayout").mockImplementation(
+      () =>
+        new Promise<WindowLayout>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+
+    const openPending = useAppStore
+      .getState()
+      .openDocument({ documentId: "d-1" }, { as: "citation", from: "g-note" });
+    expect(effectiveViewerBesideNote()).toBe(true);
+
+    const showPending = useAppStore.getState().changeLayout({ type: "show", tabId: "t-lib" });
+    expect(effectiveViewerBesideNote()).toBe(false);
+
+    // Earlier open resolves first: must NOT clear the newer optimistic unfold.
+    resolvers[0]?.(viewerBesideLayout());
+    await openPending;
+    expect(effectiveViewerBesideNote()).toBe(false);
+
+    // Newer show resolves: clears optimistic state and stays unfolded.
+    const [firstGroup] = noteAndLibrary.groups;
+    expect(firstGroup).toBeDefined();
+    if (!firstGroup) return;
+    resolvers[1]?.({
+      ...noteAndLibrary,
+      groups: [{ ...firstGroup, activeTabId: "t-lib" }],
+    });
+    await showPending;
+    expect(useAppStore.getState().optimisticViewerBesideNote).toBe(null);
+    expect(effectiveViewerBesideNote()).toBe(false);
+  });
+
+  test("useSidebarControl folds and unfolds in the DOM before core.changeLayout resolves", async () => {
+    const slides: boolean[] = [];
+    function SidebarHarness() {
+      const layout = useAppStore((s) => s.layout);
+      const optimistic = useAppStore((s) => s.optimisticViewerBesideNote);
+      const viewerBesideNote =
+        optimistic !== null ? optimistic : layout ? isViewerBesideNote(layout, false) : false;
+      const sidebar = useSidebarControl(
+        layout?.sidebarHidden ?? false,
+        viewerBesideNote,
+        (shows) => {
+          slides.push(shows);
+        },
+      );
+      return createElement("div", {
+        "data-testid": "workbench",
+        "data-sidebar-hidden": sidebar.hidden ? "true" : undefined,
+      });
+    }
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => {
+        root.render(createElement(SidebarHarness));
+      });
+      const workbench = () => host.querySelector('[data-testid="workbench"]');
+      expect(workbench()?.getAttribute("data-sidebar-hidden")).toBeNull();
+
+      let resolveOpen!: (layout: WindowLayout) => void;
+      method("changeLayout").mockImplementationOnce(
+        () =>
+          new Promise<WindowLayout>((resolve) => {
+            resolveOpen = resolve;
+          }),
+      );
+
+      let openPromise!: Promise<WindowLayout | null>;
+      await act(async () => {
+        openPromise = useAppStore
+          .getState()
+          .openDocument({ documentId: "d-1" }, { as: "citation", from: "g-note" });
+      });
+
+      // DOM must already be folded while core.changeLayout IPC is still pending.
+      expect(workbench()?.getAttribute("data-sidebar-hidden")).toBe("true");
+      expect(slides).toEqual([false]);
+
+      await act(async () => {
+        resolveOpen(viewerBesideLayout());
+        await openPromise;
+      });
+      expect(workbench()?.getAttribute("data-sidebar-hidden")).toBe("true");
+      // Confirming the layout must NOT trigger a second slide.
+      expect(slides).toEqual([false]);
+
+      let resolveClose!: (layout: WindowLayout) => void;
+      method("changeLayout").mockImplementationOnce(
+        () =>
+          new Promise<WindowLayout>((resolve) => {
+            resolveClose = resolve;
+          }),
+      );
+
+      let closePromise!: Promise<WindowLayout | null>;
+      await act(async () => {
+        closePromise = useAppStore.getState().changeLayout({ type: "close", tabId: "t-doc" });
+      });
+
+      // DOM must already be unfolded while close IPC is still pending.
+      expect(workbench()?.getAttribute("data-sidebar-hidden")).toBeNull();
+      expect(slides).toEqual([false, true]);
+
+      await act(async () => {
+        resolveClose(noteOnlyLayout());
+        await closePromise;
+      });
+      expect(workbench()?.getAttribute("data-sidebar-hidden")).toBeNull();
+      expect(slides).toEqual([false, true]);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      host.remove();
+    }
   });
 });
