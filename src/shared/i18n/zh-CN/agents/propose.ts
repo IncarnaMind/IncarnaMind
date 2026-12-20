@@ -55,9 +55,10 @@ export const messages = {
     "未添加：共享给此智能体的文件夹中没有段落“{passageId}”。请原样填写 search 或 read_passages 返回的 passageId。",
   "agents.propose.citationUnknownToken":
     "未添加：找不到这条引用标识，它可能不是本次生成的，或不在共享的文件夹中。请带 cited: true 读取该段落并使用句子引用标识，或调用 cite。",
-  "agents.propose.doneApplied": "修改已写入笔记。如果没有其他要求，用简短一句话回复，或无需多写。",
+  "agents.propose.doneApplied":
+    "修改已写入笔记。如果没有其他要求，用一句话说明写了或改了什么以及位置，并写出笔记标题或称“这篇笔记”。",
   "agents.propose.doneWaiting":
-    "修改已在笔记中等待用户确认。如果没有其他要求，用简短一句话回复，或无需多写。",
+    "修改已在笔记中等待用户确认。如果没有其他要求，用一句话说明写了或改了什么以及位置，写出笔记标题或称“这篇笔记”，并说明正在等待确认。",
   "agents.propose.elsewhere.agent":
     "你读取这篇笔记后，另一个 AI 修改了其他部分；如需用到，请重新读取。",
   "agents.propose.elsewhere.user": "你读取这篇笔记后，用户修改了其他部分；如需用到，请重新读取。",

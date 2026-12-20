@@ -43,7 +43,6 @@ import {
   summarizeCustomOurTools,
   toCustomStandaloneCase,
 } from "./customRequests";
-import { detectWireProgramError, formatProgramError } from "./everydayScoring";
 import {
   type LiveProgramId,
   type LiveShapeCase,
@@ -66,6 +65,7 @@ import {
   type InspectedNote,
   inspectNoteSnapshot,
 } from "./noteInspect";
+import { detectWireProgramError, formatProgramError } from "./programError";
 import {
   type CheckToolCounts,
   type LiveShape,
@@ -113,6 +113,7 @@ interface ProfileArgs {
   firstDraws?: number[];
   firstDrawFirstSessionOnly?: boolean;
   conversationFiles?: boolean;
+  checkAfter?: boolean;
   workbookCols?: number;
   docCounts?: number[];
   questions?: number;
@@ -223,6 +224,8 @@ function parseArgs(argv: readonly string[], registeredShapes: readonly LiveShape
       out.firstDrawFirstSessionOnly = true;
     } else if (arg === "--conversation-files") {
       out.conversationFiles = true;
+    } else if (arg === "--check-after") {
+      out.checkAfter = true;
     } else if (arg === "--cols") {
       const n = Number(next().trim());
       if (!Number.isInteger(n) || n < 1) {
@@ -1603,6 +1606,7 @@ async function main() {
         "  --first-draw <list> Comma-separated first-draw sentence cap(s) for check-one / check-large (e.g. 3,2,1)",
         "  --first-draw-first-session-only  Limit the small first draw to the first arriving session only (default: off)",
         "  --conversation-files  Mirror reachable Documents and other Notes into library/ instead of reading Tools",
+        "  --check-after       Write request 2's reply into the Note and run the conversation's Check on it",
         "  --docs <n[,n...]>   Document counts for scalable Library shapes (e.g. 200 or 2000,10000)",
         "  --questions <n>     Questions per direction for multi-question shapes (e.g. 5 or 10)",
         "  --out <path>        Output Markdown report file (sibling .json written alongside)",
@@ -1842,6 +1846,9 @@ async function main() {
         ...(args.firstDraws ? { firstDraws: args.firstDraws } : {}),
         ...(args.firstDrawFirstSessionOnly ? { firstDrawFirstSessionOnly: true } : {}),
         ...(args.conversationFiles ? { conversationFiles: true } : {}),
+        ...(args.checkAfter ? { checkAfter: true } : {}),
+        keepData: args.keepData,
+        baseDataDir,
         ...(args.workbookCols !== undefined ? { workbookCols: args.workbookCols } : {}),
         timeoutMs,
         startedAt,

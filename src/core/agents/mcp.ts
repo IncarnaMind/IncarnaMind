@@ -880,6 +880,7 @@ export function createAgentServer(
         next: z.string().nullable(),
         refused: leftOut,
         unreadDocuments: z.string().optional(),
+        done: z.string().optional(),
       }),
       // It adds a Note and changes none: the User deletes it like any other.
       annotations: {
@@ -1082,7 +1083,9 @@ export function createAgentServer(
     "run_analysis",
     {
       title: "Run code over a file or the Library's lists",
-      description: `Run Python in IncarnaMind, on this computer, for a figure no Passage states: a total, average or count over a whole sheet or CSV file, or a count of the Documents, Folders or Notes you may read. An input is {name, documentId} of the file, or {name, passageId} of a Passage of it (either reads the whole sheet, row 1 its headings), or {name, library}: "documents" (name, kind: ${Object.keys(DOCUMENT_KINDS).join("/")}, folder, folder_path), "folders" (name, inside, path, documents) or "notes" (name, folder, folder_path), rows you never see. The code reads inputs["name"], a pandas DataFrame, and gives each figure with result("name", value). Returns the run's id, to name in report_check.`,
+      description: filesMode
+        ? FILES_MODE_TOOL_TEXT.runAnalysis(Object.keys(DOCUMENT_KINDS).join("/"))
+        : `Run Python in IncarnaMind, on this computer, for a figure no Passage states: a total, average or count over a whole sheet or CSV file, or a count of the Documents, Folders or Notes you may read. An input is {name, documentId} of the file, or {name, passageId} of a Passage of it (either reads the whole sheet, row 1 its headings), or {name, library}: "documents" (name, kind: ${Object.keys(DOCUMENT_KINDS).join("/")}, folder, folder_path), "folders" (name, inside, path, documents) or "notes" (name, folder, folder_path), rows you never see. The code reads inputs["name"], a pandas DataFrame, and gives each figure with result("name", value). Returns the run's id, to name in report_check.`,
       inputSchema: z.object({
         title: z.string().optional(),
         inputs: z
@@ -1234,8 +1237,9 @@ export function createAgentServer(
     "hand_over_file",
     {
       title: "Hand over a file you made",
-      description:
-        "Every .pptx, .xlsx or .pdf you make for the User from their Documents, or a .docx already on disk: hand it over by its path, unasked, so they see it in IncarnaMind, which keeps each version; its result says whether it was checked. Changed, hand it over again; while running, call again.",
+      description: filesMode
+        ? FILES_MODE_TOOL_TEXT.handOverFile(filesDir)
+        : "Every .pptx, .xlsx or .pdf you make for the User from their Documents, or a .docx already on disk: hand it over by its path, unasked, so they see it in IncarnaMind, which keeps each version; its result says whether it was checked. Changed, hand it over again; while running, call again.",
       inputSchema: z.object({
         path: z.string(),
         folderId: z.string().optional(),

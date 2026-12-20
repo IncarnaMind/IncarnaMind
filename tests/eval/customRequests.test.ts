@@ -12,7 +12,7 @@ import {
   resolveCustomNoteSeed,
   toCustomStandaloneCase,
 } from "../../eval/ownAiLive/customRequests";
-import { detectWireProgramError, formatProgramError } from "../../eval/ownAiLive/everydayScoring";
+import { detectWireProgramError, formatProgramError } from "../../eval/ownAiLive/programError";
 import { buildRequestProfile } from "../../eval/ownAiLive/stretches";
 
 function makeProfile(input: {
