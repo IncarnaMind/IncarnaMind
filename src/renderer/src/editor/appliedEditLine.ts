@@ -53,6 +53,10 @@ export interface ChangePlace {
   removed: Fragment;
   /** Whole Blocks, added or taken out; `to` of added ones is just inside the last one's end. */
   block: "added" | "removed" | null;
+  /** The Proposal that made this block change, so multi-block replacements stay grouped. */
+  proposalId?: string;
+  /** Part of a whole-block replacement, even on sibling inserts whose own `removed` is empty. */
+  replaced?: true;
   /**
    * The paragraph it wrote anew, by Block id (#1028): its place is all that
    * paragraph's text, as the positions before its old words went with them.
@@ -221,7 +225,14 @@ function endsOf(state: EditorState, change: ChangePlace): Ends | null {
   const from = at(change.from);
   const inside = at(change.to);
   const end = inside === null || inside > state.doc.content.size ? null : state.doc.resolve(inside);
-  const to = change.block !== "added" ? inside : end && end.depth > 0 ? end.after() : null;
+  const to =
+    change.block !== "added"
+      ? inside
+      : from !== null && inside === from && end?.nodeAfter?.isLeaf
+        ? inside + end.nodeAfter.nodeSize
+        : end && end.depth > 0
+          ? end.after()
+          : null;
   return { from, to };
 }
 
@@ -443,13 +454,14 @@ export function changedBlocksOf(
       if (reached !== null && textBetween(state.doc, reached, place.from)) kinds.push("kept");
       reached = place.to;
     } else reached = null;
-    const replaced = change.block === "added" && change.removed.size > 0;
-    if (change.block === "removed" || replaced) {
+    const replaced =
+      change.block === "added" && (change.replaced === true || change.removed.size > 0);
+    if (change.block === "removed" || (replaced && change.removed.size > 0)) {
       removedTables += countRemovedBlocks(change.removed, kinds, removedTexts);
       if (!replaced) continue;
     }
     state.doc.nodesBetween(place.from, Math.max(place.to, place.from + 1), (node, pos) => {
-      if (node.type.name === "table" && change.block === "added") {
+      if (node.type.name === "table" && change.block === "added" && pos >= place.from) {
         if (!tables.has(pos)) kinds.push("table-added");
         tables.add(pos);
         return false;

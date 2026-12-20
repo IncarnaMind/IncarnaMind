@@ -31,31 +31,52 @@ export function countRemovedBlocks(
   return wholeTables;
 }
 
-export interface BlockProposalParts {
+interface BlockProposalParts {
   inserts: { from: number; to: number }[];
   deletes: { from: number; to: number; node: ProseMirrorNode | null }[];
-  removed: Fragment;
 }
 
-/**
- * Splits a block-level Proposal into its inserted and deleted Blocks in document order.
- * Empty starter lines (paragraph or heading) removed beside an inserted Block carry no removed text.
- */
-export function blockProposalParts(
-  doc: ProseMirrorNode,
-  proposal: PendingProposal,
-  clean: (node: ProseMirrorNode) => ProseMirrorNode,
-): BlockProposalParts {
+function splitProposalRanges(doc: ProseMirrorNode, proposal: PendingProposal): BlockProposalParts {
   const inserts = proposal.ranges.filter((range) => range.node === "insert");
   const deletes = proposal.ranges
     .filter((range) => range.node === "delete")
     .map((range) => ({ from: range.from, to: range.to, node: doc.nodeAt(range.from) }));
-  const removedNodes = deletes.flatMap(({ node }) =>
-    node && (inserts.length === 0 || !TEXT_BLOCKS.has(node.type.name) || node.content.size > 0)
-      ? [clean(node)]
-      : [],
-  );
-  return { inserts, deletes, removed: Fragment.from(removedNodes) };
+  return { inserts, deletes };
+}
+
+function distanceBetween(a: { from: number; to: number }, b: { from: number; to: number }): number {
+  if (a.to <= b.from) return b.from - a.to;
+  if (b.to <= a.from) return a.from - b.to;
+  return 0;
+}
+
+/** Pairs each non-empty deleted node with its nearest inserted target so non-contiguous replacements stay paired in order. */
+function removedByInsert(
+  inserts: readonly { from: number; to: number }[],
+  deletes: readonly { from: number; to: number; node: ProseMirrorNode | null }[],
+  clean: (node: ProseMirrorNode) => ProseMirrorNode,
+): { removed: Fragment[]; hasRemoved: boolean } {
+  const buckets: ProseMirrorNode[][] = inserts.map(() => []);
+  let hasRemoved = false;
+  for (const deleted of deletes) {
+    const { node } = deleted;
+    if (!node) continue;
+    if (TEXT_BLOCKS.has(node.type.name) && node.content.size === 0) continue;
+    let best = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < inserts.length; i++) {
+      const target = inserts[i];
+      if (!target) continue;
+      const dist = distanceBetween(deleted, target);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = i;
+      }
+    }
+    buckets[best]?.push(clean(node));
+    hasRemoved = true;
+  }
+  return { removed: buckets.map((nodes) => Fragment.from(nodes)), hasRemoved };
 }
 
 /** Builds `ChangePlace` entries for a block-level Proposal (pure insert, pure delete, or replacement). */
@@ -65,19 +86,18 @@ export function blockChangePlaces(
   clean: (node: ProseMirrorNode) => ProseMirrorNode,
   relative: (pos: number) => unknown,
 ): ChangePlace[] {
-  const { inserts, deletes, removed } = blockProposalParts(doc, proposal, clean);
-  const first = inserts[0];
-  const last = inserts[inserts.length - 1];
-  if (first && last) {
-    return [
-      {
-        from: relative(first.from),
-        // Inside the new Block's end: at the Mind's end, the end itself would take in what comes after it.
-        to: relative(last.to - 1),
-        removed,
-        block: "added",
-      },
-    ];
+  const { inserts, deletes } = splitProposalRanges(doc, proposal);
+  if (inserts.length > 0) {
+    const { removed, hasRemoved } = removedByInsert(inserts, deletes, clean);
+    return inserts.map((range, index) => ({
+      from: relative(range.from),
+      // Inside the new Block's end: at the Mind's end, the end itself would take in what comes after it.
+      to: relative(range.to - 1),
+      removed: removed[index] ?? Fragment.empty,
+      block: "added",
+      proposalId: proposal.id,
+      ...(hasRemoved && { replaced: true as const }),
+    }));
   }
   return deletes.map((range) => ({
     from: relative(range.from),
@@ -97,18 +117,34 @@ export function planBlockProposal<TAnchor, TBeside>(
     besideOf: (pos: number) => TBeside | null | undefined;
   },
 ): (
-  | { kind: "added"; block: TAnchor; endBlock?: TAnchor; removed: Fragment }
+  | {
+      kind: "added";
+      block: TAnchor;
+      removed: Fragment;
+      proposalId: string;
+      replaced?: true;
+    }
   | { kind: "removed"; removed: Fragment; beside: TBeside | null }
 )[] {
-  const { inserts, deletes, removed } = blockProposalParts(doc, proposal, helpers.clean);
+  const { inserts, deletes } = splitProposalRanges(doc, proposal);
   if (inserts.length > 0) {
-    const anchored = inserts
-      .map((range) => helpers.anchorOf(doc.nodeAt(range.from)))
-      .filter((block): block is TAnchor => block !== null);
-    const first = anchored[0];
-    const last = anchored[anchored.length - 1];
-    if (!first || !last) return [];
-    return [{ kind: "added", block: first, ...(last !== first && { endBlock: last }), removed }];
+    const anchored = inserts.flatMap((range) => {
+      const block = helpers.anchorOf(doc.nodeAt(range.from));
+      return block !== null ? [{ range, block }] : [];
+    });
+    if (anchored.length === 0) return [];
+    const { removed, hasRemoved } = removedByInsert(
+      anchored.map((each) => each.range),
+      deletes,
+      helpers.clean,
+    );
+    return anchored.map((each, index) => ({
+      kind: "added" as const,
+      block: each.block,
+      removed: removed[index] ?? Fragment.empty,
+      proposalId: proposal.id,
+      ...(hasRemoved && { replaced: true as const }),
+    }));
   }
   return deletes.flatMap((range) => {
     const beside = helpers.besideOf(range.from);

@@ -156,7 +156,7 @@ describe("What an applied edit changed, named", () => {
     expect(blocks.named).toBeUndefined();
   });
 
-  test("a 1-to-2 whole-block replacement produces one ChangePlace and says Changed 1 paragraph", async () => {
+  test("a 1-to-2 whole-block replacement produces per-block ChangePlaces and says Changed 1 paragraph", async () => {
     const editor = await mindWith([
       {
         type: "paragraph",
@@ -184,18 +184,62 @@ describe("What an applied edit changed, named", () => {
     const places = blockChangePlaces(editor.state.doc, proposal, asItWas, (pos) =>
       relativeAt(editor.state, pos),
     );
-    expect(places).toHaveLength(1);
+    expect(places).toHaveLength(2);
+    expect(places.every((each) => each.proposalId === "rep-1" && each.replaced === true)).toBe(
+      true,
+    );
     const changes = appliedChanges(editor.state, places);
     expect(changes[0]?.removed.textBetween(0, changes[0].removed.size, " ", " ")).toBe(
       "Old plain line.",
     );
-    expect(changes[0]?.written.textBetween(0, changes[0].written.size, " ", " ")).toBe(
-      "New heading New body.",
-    );
+    expect(
+      changes.map((each) => each.written.textBetween(0, each.written.size, " ", " ")).join(" "),
+    ).toBe("New heading New body.");
     const blocks = changedBlocksOf(editor.state, changes);
     expect(blocks).toEqual({ paragraphs: 1, tables: 0 });
     expect(appliedText((key, params) => translate("en", key, params), blocks)).toBe(
       "Changed 1 paragraph",
     );
+  });
+
+  test("adding a column to an existing table keeps per-cell places without counting a whole table", async () => {
+    const cell = (id: string, text: string, inserted = false): JSONContent => ({
+      type: "tableCell",
+      ...(inserted && { attrs: { proposal: { id: "col-1", request: "r1", kind: "insert" } } }),
+      content: [{ type: "paragraph", attrs: { id }, content: [{ type: "text", text }] }],
+    });
+    const editor = await mindWith([
+      {
+        type: "table",
+        attrs: { id: "tbl" },
+        content: [
+          {
+            type: "tableRow",
+            content: [cell("c00", "R0C1"), cell("c01", "R0C2"), cell("c02", "NewColR0", true)],
+          },
+          {
+            type: "tableRow",
+            content: [cell("c10", "R1C1"), cell("c11", "R1C2"), cell("c12", "NewColR1", true)],
+          },
+          {
+            type: "tableRow",
+            content: [cell("c20", "R2C1"), cell("c21", "R2C2"), cell("c22", "NewColR2", true)],
+          },
+        ],
+      },
+    ]);
+    const [proposal] = proposalsIn(editor.state.doc);
+    expect(proposal).toBeDefined();
+    if (!proposal) return;
+    const places = blockChangePlaces(editor.state.doc, proposal, asItWas, (pos) =>
+      relativeAt(editor.state, pos),
+    );
+    expect(places).toHaveLength(3);
+    const changes = appliedChanges(editor.state, places);
+    expect(changes.map((each) => each.written.textBetween(0, each.written.size, " ", " "))).toEqual(
+      ["NewColR0", "NewColR1", "NewColR2"],
+    );
+    const blocks = changedBlocksOf(editor.state, changes);
+    expect(blocks).toEqual({ paragraphs: 3, tables: 0, added: true });
   });
 });
