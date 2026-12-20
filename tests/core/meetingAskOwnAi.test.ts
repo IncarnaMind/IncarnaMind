@@ -149,8 +149,8 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
         meeting.id,
         (state) => state.lines >= 1 && state.partials.some((each) => each.text.includes("</")),
       );
-      const result = await core.askInConversation({
-        mindId: meeting.mindId,
+      const result = await core.askMeetingQuestion({
+        meetingId: meeting.id,
         text: "What are they saying right now?",
       });
       if (!result.asked) throw new Error(`Not asked: ${JSON.stringify(result)}`);
@@ -197,8 +197,8 @@ describe("asking during a meeting, with the User's own AI", { timeout: 60_000 },
         meeting.id,
         (state) => state.lines === 0 && state.partials.some((each) => each.text !== ""),
       );
-      const result = await core.askInConversation({
-        mindId: meeting.mindId,
+      const result = await core.askMeetingQuestion({
+        meetingId: meeting.id,
         text: "What are they saying right now?",
       });
       if (!result.asked) throw new Error(`Not asked: ${JSON.stringify(result)}`);

@@ -981,6 +981,21 @@ describe("Help during the call", { timeout: 60_000 }, () => {
     await expect(core.askMeetingHelp({ meetingId: meeting.id, kind: "say" })).rejects.toThrow();
   });
 
+  test("help is written without the model thinking first", async () => {
+    const { core, meeting, specs } = await setUp(async (before) => {
+      const saved = await before.saveChatProvider({
+        kind: "anthropic",
+        modelId: "claude-haiku-5-5",
+        apiKey: "sk-test",
+      });
+      if (saved.service) await before.allowDataFlow("chat", saved.service.id);
+    });
+    await press(core, meeting, "say");
+    expect(specs.at(-1)?.thinking).toBe("off");
+    await ask(core, meeting, "Who joined?");
+    expect(specs.at(-1)?.thinking).toBe("off");
+  });
+
   test("help is written without the model thinking first, an ordinary Question with it", async () => {
     const { core, meeting, specs } = await setUp(async (before) => {
       const saved = await before.saveChatProvider({
