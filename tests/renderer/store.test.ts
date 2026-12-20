@@ -1279,16 +1279,6 @@ describe("Get started's Add your Documents", () => {
     emit("document.status", inFolder("mine", null, "waiting-for-model"));
     expect(ticked()).toBe(true);
   });
-
-  test("the Documents already there tick it only when one of the User's own has been read (#1457)", () => {
-    useAppStore.setState({ documents: [inFolder("a", "old"), inFolder("mine", null, "failed")] });
-    emit("connectors.changed", []);
-    expect(ticked()).toBe(false);
-
-    useAppStore.setState({ documents: [inFolder("a", "old"), inFolder("mine", null)] });
-    emit("connectors.changed", []);
-    expect(ticked()).toBe(true);
-  });
 });
 
 describe("changing a Linked folder", () => {
@@ -1875,8 +1865,8 @@ describe("loading keeps a list the core pushed after reading it", () => {
   };
 
   test("a Folder pushed while loading still waits stays", async () => {
-    const connectors = later<never[]>();
-    method("listConnectors").mockReturnValue(connectors.promise);
+    const skills = later<never[]>();
+    method("listSkills").mockReturnValue(skills.promise);
     method("listFolders").mockResolvedValue([folder("mine")]);
 
     const loading = useAppStore.getState().load();
@@ -1884,7 +1874,7 @@ describe("loading keeps a list the core pushed after reading it", () => {
     await settle();
     // The example Linked folder's first scan makes its Folder after the list was read.
     emit("folders.changed", [folder("mine"), folder("examples")]);
-    connectors.reply([]);
+    skills.reply([]);
     await loading;
 
     expect(folderIds()).toEqual(["mine", "examples"]);
@@ -1892,7 +1882,7 @@ describe("loading keeps a list the core pushed after reading it", () => {
 
   test("a list pushed before it was read gives way to the read, which is newer", async () => {
     const folders = later<Folder[]>();
-    method("listConnectors").mockResolvedValue([]);
+    method("listSkills").mockResolvedValue([]);
     method("listFolders").mockReturnValue(folders.promise);
 
     const loading = useAppStore.getState().load();
@@ -1905,8 +1895,8 @@ describe("loading keeps a list the core pushed after reading it", () => {
   });
 
   test("a Document read while loading still waits shows the status the core gave it since (#1741)", async () => {
-    const connectors = later<never[]>();
-    method("listConnectors").mockReturnValue(connectors.promise);
+    const skills = later<never[]>();
+    method("listSkills").mockReturnValue(skills.promise);
     method("listFolders").mockResolvedValue([]);
     const reading = { ...doc("example"), status: "extracting" } as Document;
     method("listDocuments").mockResolvedValue([reading, doc("mine")]);
@@ -1917,7 +1907,7 @@ describe("loading keeps a list the core pushed after reading it", () => {
     // The example's PDF, cut off by the last quit, is read to the end while loading waits.
     emit("document.status", { ...reading, status: "ready" });
     vi.advanceTimersByTime(100);
-    connectors.reply([]);
+    skills.reply([]);
     await loading;
     vi.advanceTimersByTime(100);
 
@@ -1947,7 +1937,7 @@ describe("loading keeps a list the core pushed after reading it", () => {
     method("getSettings").mockResolvedValue({
       device: { openedBefore: true, gettingStarted: { askedOwn: false }, work: [] },
     });
-    method("listConnectors").mockResolvedValue([]);
+    method("listSkills").mockResolvedValue([]);
     method("listFolders").mockResolvedValue([]);
     method("listDocuments").mockResolvedValue([]);
     method("getLayout").mockResolvedValue({ groups: [], focusedGroupId: null });

@@ -15782,12 +15782,12 @@ export interface CoreApi extends VersionsApi {
    * The names of the built-in Skills the User removed, which
    * `restoreBuiltInSkills` would install again. Empty when they are all there.
    */
-  listRemovedBuiltInSkills(): Promise<string[]>;
+  listRemovedBuiltInSkills(options?: { meetingTemplatesOnly?: boolean }): Promise<string[]>;
   /**
    * Installs again, turned on, the built-in Skills the User removed (those
    * `listRemovedBuiltInSkills` names), with this version's files. Returns them.
    */
-  restoreBuiltInSkills(): Promise<Skill[]>;
+  restoreBuiltInSkills(options?: { meetingTemplatesOnly?: boolean }): Promise<Skill[]>;
 
   /**
    * What `exportMind` will write with these options: the file name, and how

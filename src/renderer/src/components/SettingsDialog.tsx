@@ -4,14 +4,12 @@ import type { MessageKey } from "../../../shared/i18n";
 import { settingsPageIcons } from "../commands/commandIcons";
 import { core, files } from "../core";
 import { useT } from "../i18n";
-import { useSettingsPagesOffered } from "../settingsOffered";
-import { offeredSettingsPages, type SettingsPage, settingsPageLabels } from "../settingsPages";
+import { type SettingsPage, settingsPageLabels, settingsPages } from "../settingsPages";
 import { recordUsage, useAppStore } from "../store";
 import { AppearanceRow } from "./AppearanceSettings";
 import { AuthorNameSettings } from "./AuthorNameSettings";
 import { AiSettings } from "./ai/AiSettings";
 import { BackgroundSettings } from "./BackgroundSettings";
-import { ConnectorsSettings } from "./connectors/ConnectorsSettings";
 import { EvidenceSettings } from "./EvidenceSettings";
 import { CloseLineIcon } from "./icons";
 import { MeetingsSettings } from "./MeetingsSettings";
@@ -21,7 +19,6 @@ import { OutputLocationSettings } from "./OutputLocationSettings";
 import { PanelBoundary } from "./PanelBoundary";
 import { PrivacySettings } from "./PrivacySettings";
 import { SavedWebPagesSettings } from "./SavedWebPagesSettings";
-import { SkillScriptsSettings, SkillsSettings } from "./SkillsSettings";
 import { useSpendingCapShown } from "./SpendingCapSettings";
 import { SuggestionSettings } from "./SuggestionSettings";
 import { MovedToAi } from "./settings/MovedToAi";
@@ -40,16 +37,12 @@ const REPOSITORY_URL = "https://github.com/IncarnaMind/IncarnaMind";
 
 /**
  * Settings, in a native modal <dialog>: a list of pages on the frame on the
- * left (General, AI, Meetings, Connectors, Skills, Privacy), and the chosen page on the right under its title.
+ * left (General, AI, Meetings, Privacy), and the chosen page on the right under its title.
  */
 export function SettingsDialog() {
   const t = useT();
   const open = useAppStore((state) => state.settingsOpen);
   const page = useAppStore((state) => state.settingsPage);
-  // The page the User is on stays in the list until they leave it, whatever turned it off: the
-  // last Connector switched off on its own page, or the last model removed (#3537).
-  const offered = useSettingsPagesOffered();
-  const listed = offeredSettingsPages.filter((each) => offered.includes(each) || each === page);
   const showPage = useAppStore((state) => state.showSettingsPage);
   const close = useAppStore((state) => state.closeSettings);
   const dialog = useModal(open);
@@ -84,7 +77,7 @@ export function SettingsDialog() {
               {t("settings.title")}
             </h2>
           </div>
-          {listed.map((each) => {
+          {settingsPages.map((each) => {
             const Icon = settingsPageIcons[each];
             return (
               <button
@@ -129,25 +122,23 @@ export function SettingsDialog() {
           </header>
           {/*
            * Rendered only while open, so each opening loads fresh data. A page
-           * stays rendered (hidden) once shown, so a form half filled in, or
-           * a Connector unfolded, are still there after a look at another page.
+           * stays rendered (hidden) once shown, so a form half filled in is still
+           * there after a look at another page.
            */}
           <div className="relative min-h-0 flex-1">
-            {visited
-              .filter((each) => listed.includes(each))
-              .map((each) => (
-                <div
-                  key={each}
-                  data-testid={`settings-page-${each}`}
-                  hidden={each !== page}
-                  className="absolute inset-0 overflow-y-auto px-8 pt-1 pb-8"
-                >
-                  {/* A page that fails says so under its title and close button; the rest of the window keeps working (#1732). */}
-                  <PanelBoundary name="settings">
-                    <PageContent page={each} />
-                  </PanelBoundary>
-                </div>
-              ))}
+            {visited.map((each) => (
+              <div
+                key={each}
+                data-testid={`settings-page-${each}`}
+                hidden={each !== page}
+                className="absolute inset-0 overflow-y-auto px-8 pt-1 pb-8"
+              >
+                {/* A page that fails says so under its title and close button; the rest of the window keeps working (#1732). */}
+                <PanelBoundary name="settings">
+                  <PageContent page={each} />
+                </PanelBoundary>
+              </div>
+            ))}
           </div>
         </section>
       </div>
@@ -179,19 +170,6 @@ function PageContent({ page }: { page: SettingsPage }) {
       return (
         <Page>
           <MeetingsSettings />
-        </Page>
-      );
-    case "connectors":
-      return (
-        <Page>
-          <ConnectorsSettings />
-        </Page>
-      );
-    case "skills":
-      return (
-        <Page>
-          <SkillsSettings />
-          <SkillScriptsSettings />
         </Page>
       );
     case "privacy":

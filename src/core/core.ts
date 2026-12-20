@@ -2645,23 +2645,7 @@ export function createCore(adapters: CoreAdapters): Core {
         );
       },
     },
-    toolProviders: [
-      {
-        kind: "connector",
-        tools: async (signal) =>
-          (await connectors.tools(signal)).filter(
-            (tool) =>
-              tool.provider.kind !== "connector" ||
-              !approvals.turnedOff({
-                kind: "tool",
-                connectorId: tool.provider.id,
-                tool: tool.providerTool,
-              }),
-          ),
-      },
-      { kind: "sources", tools: async (_signal, turn) => sources.tools(turn) },
-    ],
-    connectorsNeedingSignIn: () => connectors.needingSignIn(),
+    toolProviders: [{ kind: "sources", tools: async (_signal, turn) => sources.tools(turn) }],
     web: webSearch,
     commands: {
       host: commandsHost,
@@ -2770,7 +2754,7 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     questions: { ask: (request, signal) => questions.ask(request, signal) },
     scripts: {
-      enabled: () => settings.get().device.skillScriptsEnabled,
+      enabled: () => false,
       timeoutSeconds: () => settings.get().device.skillScriptTimeoutSeconds,
       check: (script) => scriptRunner.check(script),
       access: (skillDir) => scriptRunner.access(skillDir),
@@ -4725,8 +4709,6 @@ export function createCore(adapters: CoreAdapters): Core {
     syncChatFlow();
     readinessChanged().catch((error: unknown) => console.error(error));
   };
-  // Connectors that are on start with the app.
-  connectors.startAll();
   const directory = connectorDirectory(adapters.connectorDirectory);
   const registry = createConnectorRegistry({
     baseUrl: adapters.connectorRegistryUrl ?? REGISTRY.id,
@@ -9260,9 +9242,9 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     draftSkillFromMind: (input) => inFlow("skill-draft", () => skillDrafts.draft(input)),
     cancelSkillDraft: async (requestId) => skillDrafts.cancel(requestId),
-    listRemovedBuiltInSkills: async () => skills.removedBuiltIns(),
-    restoreBuiltInSkills: async () => {
-      const restored = await skills.restoreBuiltIns();
+    listRemovedBuiltInSkills: async (options) => skills.removedBuiltIns(options),
+    restoreBuiltInSkills: async (options) => {
+      const restored = await skills.restoreBuiltIns(options);
       if (restored.length > 0) skillsChanged();
       return restored;
     },

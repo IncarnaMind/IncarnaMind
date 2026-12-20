@@ -49,9 +49,6 @@ export const messages = {
   "privacy.screen.sendsText": "Questions can send screen text to your selected model.",
   "privacy.screen.stop": "Stopping the meeting deletes captured frames and screen text.",
   "privacy.screen.title": "Shared screen",
-  "privacy.skills.body":
-    "Skill scripts run here and can send what they read. Each asks before it runs, unless you set it to Always allow.",
-  "privacy.skills.title": "Skill scripts",
 
   "privacy.tabs.general": "General",
   "privacy.tabs.privacy": "Privacy",

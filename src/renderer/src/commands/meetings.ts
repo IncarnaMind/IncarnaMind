@@ -4,7 +4,6 @@ import { writingTime } from "../../../shared/blockTimes";
 import { markNow, noteOf } from "../editor/meetingNotes";
 import { translateNow } from "../i18n";
 import { currentMindIdOf, currentTabOf } from "../layoutSlice";
-import { canStartSkillDraft, startTemplateFromMeeting } from "../makeSkill";
 import { saveRecording } from "../meetingAudio";
 import { helpKeysLabel } from "../meetingHelp";
 import { canRecordMeetings, isLive, useMeetings } from "../meetings";
@@ -17,6 +16,7 @@ import {
   stepMeetingNoteView,
 } from "../meetingViews";
 import { useRequests } from "../requests";
+import { canStartTemplateDraft, startTemplateFromMeeting } from "../saveMeetingTemplate";
 import { useAppStore } from "../store";
 import { openTranscriptBeside } from "../transcripts";
 import { readMindHandle, transcriptHandle, viewerHandleInUse } from "./handles";
@@ -440,7 +440,7 @@ export const meetingCommands: readonly Command[] = [
       return (
         meeting?.kind === "meeting" &&
         meeting.status === "stopped" &&
-        canStartSkillDraft(meeting.mindId)
+        canStartTemplateDraft(meeting.mindId)
       );
     },
     run(ctx) {

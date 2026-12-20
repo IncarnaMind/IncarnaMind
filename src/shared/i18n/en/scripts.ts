@@ -43,17 +43,8 @@ export const messages = {
   "scripts.card.skill": "Skill",
   "scripts.card.title": "{skill} wants to run {script}",
   "scripts.card.wouldRun": "It would run",
-  "scripts.settings.body": "No sandbox: scripts run here and ask before each run.",
-  "scripts.settings.bodySandboxed": "Scripts run in a sandbox and ask before each run.",
-  "scripts.settings.bodySandboxed.details":
-    "They can’t open your home folder, IncarnaMind’s data, other apps’ temporary files or plugged-in drives, can only write in their own working folder, and have no internet. Unless you chose “Always run” for a Skill, each run asks first.",
-  "scripts.settings.enabled": "Let Skills run their scripts",
   "scripts.settings.problem.sandboxMissing":
     "No sandbox, so whole-file analyses are off: install {packages}, then restart IncarnaMind.",
   "scripts.settings.problem.sandboxStart":
     "This computer doesn’t let IncarnaMind start a sandbox, so whole-file analyses are off.",
-  "scripts.settings.seconds": "seconds",
-  "scripts.settings.timeout": "Stop a script that runs longer than",
-
-  "scripts.settings.title": "Skill scripts",
 } as const satisfies Record<string, string>;
