@@ -177,12 +177,11 @@ function judgeUpdateCitation(
   }
 
   const own = sentenceAffixes(beforeState, guard);
-  const named = namedWordsAffixes(beforeState, guard);
-  if (!own && !named) return refused("agents.propose.updateCitationTargetGone");
   const judge = (affixes: Affixes) =>
     checkSpan(beforeState, afterState, guard, affixes, cannotCite);
   const ownRefusal = own ? judge(own) : "agents.propose.updateCitationTargetGone";
   if (own && ownRefusal === null) return { refusal: null, affixes: own, byNamedWords: false };
+  const named = namedWordsAffixes(beforeState, guard);
   if (named) {
     const namedRefusal = judge(named);
     if (namedRefusal === null) return { refusal: null, affixes: named, byNamedWords: true };

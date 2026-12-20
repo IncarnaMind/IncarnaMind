@@ -4,10 +4,31 @@ import { unescapeNames, unescapeOpening } from "../edits/prompt";
 import type { NoteRequestPurpose, UpdateCitationTarget } from "./noteAskPurpose";
 import { type BlockRead, type CitationInfo, stripBracketJoiners } from "./updateCitationBlockRead";
 
+const HANDLE_PREFIX = /^\[(?:cite|kept|note|figure)?:/;
+const MAX_REPLACES_CHARS = 64_000;
+
 function stripNoteHandles(text: string): string {
-  return text.replace(/(\\*)\[(?:cite|kept|note|figure)?:[^\]]*\]/g, (whole, slashes: string) =>
-    slashes.length % 2 === 1 ? whole : slashes,
-  );
+  let out = "";
+  let slashes = 0;
+  for (let at = 0; at < text.length; at++) {
+    const char = text.charAt(at);
+    if (char === "\\") {
+      slashes++;
+      out += char;
+      continue;
+    }
+    if (char === "[" && slashes % 2 === 0 && HANDLE_PREFIX.test(text.slice(at, at + 8))) {
+      const close = text.indexOf("]", at + 1);
+      if (close !== -1) {
+        at = close;
+        slashes = 0;
+        continue;
+      }
+    }
+    slashes = 0;
+    out += char;
+  }
+  return out;
 }
 
 /**
@@ -72,6 +93,7 @@ function namedAffixes(
   replaces: string,
   holdsTarget: (start: number, end: number) => boolean,
 ): { before: string; after: string } | null {
+  if (replaces.length > MAX_REPLACES_CHARS) return null;
   const given = stripBracketJoiners(stripNoteHandles(replaces));
   const unescaped = unescapeOpening(unescapeNames(given));
   for (const words of new Set([given, plainOf(given), withoutMarks(unescaped)])) {
