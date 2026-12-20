@@ -1263,7 +1263,6 @@ describe("short Citation handles (#4065)", () => {
           name: "search",
           arguments: {
             phrases: ["Beacon signal"],
-            documentIds: [doc.id],
             cited: true,
           },
         }),

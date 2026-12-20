@@ -257,9 +257,9 @@ describe("an agent given a Folder", { timeout: 120_000 }, () => {
     );
     const [documentRows, folderRows, noteRows] = listsGiven(runtime.jobs[0]);
     expect([...(documentRows ?? [])].sort()).toEqual([
-      "Gearbox | markdown | Engineering | Coast / Engineering | ",
-      "Slipway | markdown | Yard | Coast / Engineering / Yard | ",
-      "Timetable | markdown | Coast | Coast | ",
+      "Gearbox | markdown | Engineering | Coast / Engineering",
+      "Slipway | markdown | Yard | Coast / Engineering / Yard",
+      "Timetable | markdown | Coast | Coast",
     ]);
     expect(
       [...(folderRows ?? [])].map((row) => row.split(" | ").slice(0, 3).join(" | ")).sort(),
