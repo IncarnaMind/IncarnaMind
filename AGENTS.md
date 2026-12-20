@@ -23,7 +23,7 @@ Issues are GitHub Issues on `IncarnaMind/IncarnaMind`, through the `gh` CLI ([`d
    - `npm run lint` caps files under `src/` at 300 counted lines for `.ts` and 400 for `.tsx`, with ceilings for existing longer files in the baseline.
 5. **Fix types; don't silence them.** No `any`, no `@ts-ignore`, and no `!` assertion just to quiet the compiler.
 6. **Never swallow an error.** A failure the User can act on becomes a problem in plain words, where it happened (`DESIGN.md`, Problems). Log the rest with enough context to find it.
-7. **Data changes are migrations** (`src/core/storage/migrations.ts`).
+7. **Data changes are migrations** (one file per migration under `src/core/storage/migrations/`, named `NNNN-<short-name>.ts`, and added to its range list there, re-exported by `src/core/storage/migrations.ts`).
    - Take the next free number after the highest on `main`, and check it again after merging `main`.
    - Never edit a migration that has shipped.
    - Keep tables ready to sync: random UUID ids, ISO 8601 UTC timestamps, and soft deletes with `deleted_at`.

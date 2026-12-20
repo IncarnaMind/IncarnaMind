@@ -113,14 +113,21 @@ export function persistAppliedChange(
   }
   let removedText: string | undefined;
   let addedText: string | undefined;
-  if (params.changes && params.changes.length === 1) {
-    const [only] = params.changes;
-    if (only) {
-      const removed = clip(only.removed.textBetween(0, only.removed.size, " ", " "));
-      const added = clip(only.written.textBetween(0, only.written.size, " ", " "));
-      if (removed) removedText = removed;
-      if (added) addedText = added;
-    }
+  const changes = params.changes;
+  const singleProposalReplace =
+    changes !== undefined &&
+    changes.length > 1 &&
+    changes[0]?.proposalId !== undefined &&
+    changes.every((each) => each.proposalId === changes[0]?.proposalId && each.replaced);
+  if (changes && (changes.length === 1 || singleProposalReplace)) {
+    const removed = clip(
+      changes.map((each) => each.removed.textBetween(0, each.removed.size, " ", " ")).join(" "),
+    );
+    const added = clip(
+      changes.map((each) => each.written.textBetween(0, each.written.size, " ", " ")).join(" "),
+    );
+    if (removed) removedText = removed;
+    if (added) addedText = added;
   }
   const id = crypto.randomUUID();
   const record: AppliedChangeRecord = {
