@@ -2216,7 +2216,7 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     restoreBuiltInSkills: () =>
       attempt(async () => {
-        await core.restoreBuiltInSkills();
+        await core.restoreBuiltInSkills({ meetingTemplatesOnly: true });
       }),
   };
 });

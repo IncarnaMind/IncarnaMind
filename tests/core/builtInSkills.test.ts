@@ -518,6 +518,28 @@ describe("Built-in Skills are the app's", () => {
     expect(await core.restoreBuiltInSkills()).toEqual([]);
     expect(named(await core.listSkills(), "mind-to-report")).toEqual(mine);
   });
+
+  test("meetingTemplatesOnly scopes removed listing and restore to meeting templates, leaving removed non-meeting Skills removed", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startWithBuiltIns(dataDir);
+    const team = named(await core.listSkills(), "meeting-team");
+    const summary = named(await core.listSkills(), "summarise-document");
+    await core.removeSkill(team.id);
+    await core.removeSkill(summary.id);
+
+    expect(await core.listRemovedBuiltInSkills({ meetingTemplatesOnly: true })).toEqual([
+      "meeting-team",
+    ]);
+    const restored = await core.restoreBuiltInSkills({ meetingTemplatesOnly: true });
+    expect(restored).toMatchObject([
+      { name: "meeting-team", builtIn: true, enabled: true, meetingTemplate: true },
+    ]);
+    expect(await core.listRemovedBuiltInSkills({ meetingTemplatesOnly: true })).toEqual([]);
+    expect(await core.listRemovedBuiltInSkills()).toEqual(["summarise-document"]);
+    expect((await core.listSkills()).some((skill) => skill.name === "summarise-document")).toBe(
+      false,
+    );
+  });
 });
 
 const TIDES = [

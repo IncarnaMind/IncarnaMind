@@ -134,7 +134,7 @@ export function MeetingTemplatesSettings() {
   };
 
   const meetings = skills.filter((skill) => skill.meetingTemplate);
-  const removedMeetings = removedBuiltIns.filter((name) => name.startsWith("meeting-"));
+  const removedMeetings = removedBuiltIns;
 
   return (
     <div data-testid="skills-meetings" className="mt-3 flex flex-col items-stretch gap-3">
@@ -270,7 +270,7 @@ function useRemovedBuiltIns(): string[] {
     let current = true;
     const refresh = () => {
       core
-        .listRemovedBuiltInSkills()
+        .listRemovedBuiltInSkills({ meetingTemplatesOnly: true })
         .then((names) => {
           if (current) setRemoved(names);
         })

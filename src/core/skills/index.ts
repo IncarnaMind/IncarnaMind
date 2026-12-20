@@ -43,7 +43,7 @@ import {
 } from "../api";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import type { Database } from "../storage";
-import { type BuiltInSkill, readBuiltInSkills } from "./builtIn";
+import * as builtInSkills from "./builtIn";
 import {
   editSkillMd,
   MAX_NAME_LENGTH,
@@ -187,10 +187,6 @@ const toSkill = (row: SkillRow): Skill => ({
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 });
-
-const templateMetadata = { "incarnamind-kind": "meeting-template" };
-const isMeetingTemplate = (frontmatter: SkillFrontmatter) =>
-  frontmatter.metadata["incarnamind-kind"] === templateMetadata["incarnamind-kind"];
 
 const describe = (files: readonly SkillSourceFile[]): SkillFile[] =>
   files.map((file) => ({ path: file.path, size: file.data.length, script: isScript(file.path) }));
@@ -479,7 +475,7 @@ export function createSkills(options: SkillsOptions) {
    * and so is a removed built-in Skill unless `restoring`. Returns the Skill
    * installed or updated, or null if nothing changed.
    */
-  function installBuiltIn(skill: BuiltInSkill, restoring: boolean): SkillRow | null {
+  function installBuiltIn(skill: builtInSkills.BuiltInSkill, restoring: boolean): SkillRow | null {
     const { frontmatter, digest } = skill;
     const files = JSON.stringify(describe(skill.files));
     const at = now();
@@ -498,7 +494,7 @@ export function createSkills(options: SkillsOptions) {
             frontmatter.compatibility,
             files,
             digest,
-            Number(isMeetingTemplate(frontmatter)),
+            Number(builtInSkills.isMeetingTemplate(frontmatter)),
             at,
             live.id,
           ],
@@ -521,7 +517,7 @@ export function createSkills(options: SkillsOptions) {
           frontmatter.compatibility,
           files,
           digest,
-          Number(isMeetingTemplate(frontmatter)),
+          Number(builtInSkills.isMeetingTemplate(frontmatter)),
           at,
           at,
         ],
@@ -535,7 +531,7 @@ export function createSkills(options: SkillsOptions) {
   const builtIns =
     options.builtInSkills === undefined
       ? []
-      : readBuiltInSkills(options.builtInSkills, options.reportError);
+      : builtInSkills.readBuiltInSkills(options.builtInSkills, options.reportError);
   for (const skill of builtIns) {
     try {
       installBuiltIn(skill, false);
@@ -585,7 +581,7 @@ export function createSkills(options: SkillsOptions) {
             frontmatter.license,
             frontmatter.compatibility,
             files,
-            Number(isMeetingTemplate(frontmatter)),
+            Number(builtInSkills.isMeetingTemplate(frontmatter)),
             at,
             skillId,
           ],
@@ -601,7 +597,7 @@ export function createSkills(options: SkillsOptions) {
             frontmatter.license,
             frontmatter.compatibility,
             files,
-            Number(isMeetingTemplate(frontmatter)),
+            Number(builtInSkills.isMeetingTemplate(frontmatter)),
             at,
             at,
           ],
@@ -665,7 +661,7 @@ export function createSkills(options: SkillsOptions) {
         pending.delete(old);
       }
       const preview: SkillImportPreview = {
-        meetingTemplate: isMeetingTemplate(parsed.frontmatter),
+        meetingTemplate: builtInSkills.isMeetingTemplate(parsed.frontmatter),
         importId,
         source: path,
         name,
@@ -811,7 +807,7 @@ export function createSkills(options: SkillsOptions) {
         if (!checked.ok) return checked;
         const meetingTemplate = isRecord(input) && input.meetingTemplate === true;
         const kept = meetingTemplate
-          ? { license: null, compatibility: null, metadata: templateMetadata }
+          ? { license: null, compatibility: null, metadata: builtInSkills.templateMetadata }
           : undefined;
         const skill = await commit(stagedFrom(checked.draft, kept), undefined);
         return { ok: true, skill };
@@ -867,14 +863,17 @@ export function createSkills(options: SkillsOptions) {
      * The built-in Skills that aren't installed, by name: those the User
      * removed. A name the User's own Skill has taken isn't among them.
      */
-    removedBuiltIns: (): string[] =>
-      builtIns.filter((skill) => rowNamed(skill.name) === undefined).map((skill) => skill.name),
+    removedBuiltIns: (options?: builtInSkills.BuiltInScope): string[] =>
+      builtInSkills
+        .builtInsInScope(builtIns, options)
+        .filter((skill) => rowNamed(skill.name) === undefined)
+        .map((skill) => skill.name),
 
     /** Installs the removed built-in Skills again, turned on, from the app's copy. Returns them. */
-    restoreBuiltIns(): Promise<Skill[]> {
+    restoreBuiltIns(options?: builtInSkills.BuiltInScope): Promise<Skill[]> {
       return serially(async () => {
         const restored: Skill[] = [];
-        for (const skill of builtIns) {
+        for (const skill of builtInSkills.builtInsInScope(builtIns, options)) {
           if (rowNamed(skill.name)) continue;
           const row = installBuiltIn(skill, true);
           if (row) restored.push(toSkill(row));
