@@ -40,6 +40,7 @@ export interface WorkWallOptions {
       documentIds: readonly string[],
     ): (Pick<Document, "status" | "fileStatus"> &
       Partial<Pick<Document, "failure" | "pageCount">>)[];
+    hasText?(documentIds: readonly string[]): boolean;
   };
   linkedFolders: { subtree(folderId: string): string[] };
   /** The files IncarnaMind wrote from Notes in these Folders. */
@@ -336,11 +337,15 @@ export function createWorkWall(options: WorkWallOptions) {
   const searchedScope = (scope: SearchScope | null, mindId: string | null) => {
     const folderId = folderOfNote(mindId);
     const wall = walledFolderId(folderId);
+    const folderDocs =
+      folderId !== null
+        ? (resolveScope({ folderIds: [folderId], tagIds: [], documentIds: [] }, mindId) ?? [])
+        : [];
     const holds =
-      folderId !== null &&
-      documents
-        .getMany(resolveScope({ folderIds: [folderId], tagIds: [], documentIds: [] }, mindId) ?? [])
-        .some(holdsText);
+      folderDocs.length > 0 &&
+      (documents.hasText
+        ? documents.hasText(folderDocs)
+        : documents.getMany(folderDocs).some(holdsText));
     const searched = mindSearchScope(
       scope ?? { folderIds: [], tagIds: [], documentIds: [] },
       folderId,

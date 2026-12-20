@@ -37,10 +37,13 @@ const WATCHED_TABLES = [
   "own_files",
   "linked_folders",
   "agent_files",
+  "web_pages",
 ] as const;
 
 const WATCHED_DOCUMENT_UPDATE_COLS =
-  "id, content_hash, name, title, speakers, read_hidden_sheets, text_encoding, deleted_at, file_status, status, processing_version, failure_reason, keywords_version, cited_by, not_cited, own_file_folder_id, meeting_mind_id, folder_id, linked_folder_id, created_at";
+  "id, content_hash, name, title, kind, path, page_count, unread_parts, speakers, read_hidden_sheets, text_encoding, deleted_at, file_status, status, processing_version, failure_reason, keywords_version, cited_by, not_cited, own_file, own_file_folder_id, counted_as_evidence, your_note_mind_id, meeting_mind_id, folder_id, linked_folder_id, created_at";
+const WATCHED_MIND_UPDATE_COLS =
+  "id, title, auto_title, kind, folder_id, deleted_at, purged_at, discarded_at, duplicated_from_mind_id";
 const DENSE_LOOKUP_FLOOR = 500_000;
 const DENSE_LOOKUP_FACTOR = 4;
 
@@ -77,9 +80,11 @@ function ensureWatchTriggers(db: Database): void {
     const updTarget =
       tbl === "documents"
         ? `UPDATE OF ${WATCHED_DOCUMENT_UPDATE_COLS} ON main.documents`
-        : tbl === "agent_files"
-          ? "UPDATE OF document_id, deleted_at ON main.agent_files"
-          : `UPDATE ON main.${tbl}`;
+        : tbl === "minds"
+          ? `UPDATE OF ${WATCHED_MIND_UPDATE_COLS} ON main.minds`
+          : tbl === "agent_files"
+            ? "UPDATE OF document_id, deleted_at ON main.agent_files"
+            : `UPDATE ON main.${tbl}`;
     stmts.push(
       `CREATE TEMP TRIGGER IF NOT EXISTS _sdv_ins_${tbl} AFTER INSERT ON main.${tbl}
        BEGIN UPDATE _search_doc_ver SET v = v + 1; END;`,

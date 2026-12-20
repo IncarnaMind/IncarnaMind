@@ -1,6 +1,8 @@
+import { translate } from "../../../shared/i18n";
 import { gap, unitsOf } from "../../../shared/i18n/join";
 import type { MessageKey } from "../../../shared/i18n/types";
 import type { CheckShare, CheckTask } from "../../answers/checks/judgedOutside";
+import type { Language } from "../../language";
 import type { AccessStage3 } from "./base";
 import type { createCheckTargets } from "./checkTargets";
 import type { DrawnPart } from "./checkTypes";
@@ -13,9 +15,10 @@ export function createCheckFacts(
   citationCoreMod: ReturnType<typeof createCitationCore>,
   checkTargetsMod: ReturnType<typeof createCheckTargets>,
 ) {
-  const { deps, holdsSaid, t, tasksGiven } = base;
+  const { deps, tasksGiven } = base;
   const { checkReach } = citationCoreMod;
   const { libraryVersionOf } = checkTargetsMod;
+  let lastHolds: { key: string; text: string } | null = null;
   const sentenceIdOf = (each: {
     n: number;
     text: string;
@@ -69,7 +72,7 @@ export function createCheckFacts(
       ...sentences.map((each) => [sentenceIdOf(each), each.result ?? null] as const),
     ]);
   /** "1–34, 40": each run of following numbers as its first and last. */
-  const numberRuns = (numbers: readonly number[]): string => {
+  const numberRuns = (numbers: readonly number[], language: Language = deps.language()): string => {
     const sorted = [...new Set(numbers)].sort((a, b) => a - b);
     const runs: string[] = [];
     let first: number | undefined;
@@ -85,38 +88,40 @@ export function createCheckFacts(
       first = n;
       last = n;
     }
-    return unitsOf(runs, deps.language());
+    return unitsOf(runs, language);
   };
   const checkFacts = (
     held: readonly { task: string; numbers: readonly number[] }[],
     page: { task: string; numbers: readonly number[]; total: number; left?: number } | null,
   ): string | undefined => {
     const language = deps.language();
+    const say = (key: MessageKey, params?: Record<string, string | number>) =>
+      translate(language, key, params);
     const count = held.reduce((sum, each) => sum + each.numbers.length, 0);
     const separator = language === "zh-CN" ? "；" : "; ";
     // A page is sized at many lengths, each saying the same results held (#1741).
     const holds = (): string => {
-      const kept = holdsSaid.get(held);
-      if (kept?.language === language) return kept.text;
+      const key = `${language}\0${held.map((each) => `${each.task}:${each.numbers.join(",")}`).join(";")}`;
+      if (lastHolds?.key === key) return lastHolds.text;
       const text = holdsOf();
-      holdsSaid.set(held, { language, text });
+      lastHolds = { key, text };
       return text;
     };
     const holdsOf = (): string => {
       const sentences = held
         .map(({ task, numbers }) =>
-          t("agents.check.holdsOfTask", { numbers: numberRuns(numbers), task }),
+          say("agents.check.holdsOfTask", { numbers: numberRuns(numbers, language), task }),
         )
         .join(separator);
       if (sentences.length <= HELD_CHARS) {
-        return t(count === 1 ? "agents.check.holds.one" : "agents.check.holds.other", {
+        return say(count === 1 ? "agents.check.holds.one" : "agents.check.holds.other", {
           count,
           sentences,
         });
       }
       const counted = held
         .map(({ task, numbers }) =>
-          t(
+          say(
             numbers.length === 1
               ? "agents.check.holdsCountOfTask.one"
               : "agents.check.holdsCountOfTask.other",
@@ -125,8 +130,8 @@ export function createCheckFacts(
         )
         .join(separator);
       return counted.length <= HELD_CHARS
-        ? t("agents.check.holdsCounted", { count, sentences: counted })
-        : t("agents.check.holdsOfTasks", { count, tasks: held.length });
+        ? say("agents.check.holdsCounted", { count, sentences: counted })
+        : say("agents.check.holdsOfTasks", { count, tasks: held.length });
     };
     const nextKey = (numbers: readonly number[], left: number | undefined): MessageKey => {
       const one = numbers.length === 1;
@@ -142,15 +147,15 @@ export function createCheckFacts(
       ...(count > 0
         ? [
             holds(),
-            t(count === 1 ? "agents.check.holdsGiven.one" : "agents.check.holdsGiven.other"),
+            say(count === 1 ? "agents.check.holdsGiven.one" : "agents.check.holdsGiven.other"),
           ]
         : []),
       ...(page && page.numbers.length > 0
         ? [
-            t(nextKey(page.numbers, page.left), {
+            say(nextKey(page.numbers, page.left), {
               count: page.numbers.length,
               total: page.total,
-              numbers: numberRuns(page.numbers),
+              numbers: numberRuns(page.numbers, language),
               task: page.task,
               ...(page.left !== undefined && page.left > 0 && { left: page.left }),
             }),
