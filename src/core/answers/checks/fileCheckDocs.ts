@@ -142,7 +142,7 @@ export function createFileCheckDocs<Check extends { id: string }>(
       try {
         result = entry.doc.transact(() => change(entry.doc));
       } catch (error) {
-        if (entry.pending.length > before && !batches.has(check.id)) drop(check.id);
+        if (entry.pending.length > before) drop(check.id);
         throw error;
       }
       if (entry.pending.length > before) {

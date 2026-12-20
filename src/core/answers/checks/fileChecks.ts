@@ -115,7 +115,8 @@ export function createFileChecks(options: FileChecksOptions) {
     required,
     idOf: fileCheckIdOf,
     onSaved(check, at) {
-      options.changed?.(keepMeta({ ...check, updatedAt: at }));
+      const updated = keepMeta({ ...check, updatedAt: at });
+      options.changed?.(updated);
     },
     onGone(checkId) {
       meta.delete(checkId);

@@ -445,6 +445,48 @@ describe("file check incremental updates (#4392)", () => {
         newId: () => `id-${++seq}`,
       });
       expect(verifyRecovered.content.read(cFail.targetId, (blocks) => blocks.length)).toBe(2);
+      // Metadata cache refreshes updatedAt even when `changed` callback is omitted, and a failed
+      // in-batch mutation does not leak into cache or later saves.
+      let clockTick = 0;
+      const unnotified = createFileChecks({
+        db,
+        now: () => `2026-12-20T00:01:0${clockTick++}.000Z`,
+        newId: () => `id-${++seq}`,
+      });
+      const cMeta = unnotified.create("doc-meta", "hash-meta");
+      const createdAt = cMeta.updatedAt;
+      unnotified.content.edit(cMeta.targetId, (blocks) => {
+        blocks.insert(0, [makeParagraph("p-m1", "Initial committed line.")]);
+      });
+      expect(unnotified.ofTarget(cMeta.targetId)?.updatedAt).not.toBe(createdAt);
+      expect(unnotified.ofTarget(cMeta.targetId)?.updatedAt).toBe(
+        unnotified.find("doc-meta", "hash-meta")?.updatedAt,
+      );
+
+      expect(() =>
+        unnotified.content.batch?.(cMeta.targetId, () => {
+          unnotified.content.edit(cMeta.targetId, (blocks) => {
+            blocks.insert(1, [makeParagraph("p-m-bad", "Failed in-batch line.")]);
+            throw new Error("in-batch-boom");
+          });
+        }),
+      ).toThrow("in-batch-boom");
+      expect(unnotified.content.read(cMeta.targetId, (blocks) => blocks.length)).toBe(1);
+      unnotified.content.edit(cMeta.targetId, (blocks) => {
+        blocks.insert(1, [makeParagraph("p-m2", "Second committed line.")]);
+      });
+      const afterMeta = createFileChecks({
+        db,
+        now: () => "2026-12-20T00:00:00.000Z",
+        newId: () => `id-${++seq}`,
+      });
+      expect(
+        afterMeta.content.read(cMeta.targetId, (blocks) =>
+          blocks.toArray().map((el) => (el instanceof Y.XmlElement ? el.getAttribute("id") : "")),
+        ),
+      ).toEqual(["p-m1", "p-m2"]);
+      afterMeta.close();
+      unnotified.close();
       verifyRecovered.close();
       flaky.close();
       reopened.close();

@@ -217,9 +217,10 @@ export async function seedSavedFileCheck(
       task?: string;
       sentences?: { n: number; text: string }[];
     }>(agent, "check_mind_yourself", { mindId: targetId });
-    const [first, second] = drawn.sentences ?? [];
-    if (!drawn.task || !first || !second) {
-      throw new Error(`Expected >= 2 sentences in file check, got ${JSON.stringify(drawn)}`);
+    const sentences = drawn.sentences ?? [];
+    const [first, second] = sentences;
+    if (!drawn.task || !first || !second || sentences.length < 3) {
+      throw new Error(`Expected >= 3 sentences in file check, got ${JSON.stringify(drawn)}`);
     }
     const reported = await callTool<{ marked?: number }>(agent, "report_check", {
       mindId: targetId,
@@ -252,9 +253,11 @@ export async function appendFileCheckMark(
     documentId,
   );
   if (!beforeState) throw new Error(`Missing upgraded file check for ${documentId}`);
-  const beforeMarks = readNote(new Uint8Array(beforeState)).marks.filter(
+  const beforeClaimMarks = readNote(new Uint8Array(beforeState)).marks.filter(
     (m) => m.name === "claimCheck",
-  ).length;
+  );
+  const beforeMarks = beforeClaimMarks.length;
+  const markedTexts = beforeClaimMarks.map((m) => m.on.trim()).filter((text) => text.length > 0);
 
   const { pairingId, launch } = await viaCore(
     window,
@@ -280,9 +283,16 @@ export async function appendFileCheckMark(
       task?: string;
       sentences?: { n: number; text: string }[];
     }>(agent, "check_mind_yourself", { mindId: targetId });
-    const [next] = drawn.sentences ?? [];
+    // After upgrade, an earlier "not found" mark may be redrawn as stale when re-extracted
+    // Documents advance libraryVersion, so pick a sentence that is not already marked.
+    const next = (drawn.sentences ?? []).find((sentence) => {
+      const text = sentence.text.trim();
+      return !markedTexts.some(
+        (marked) => marked === text || marked.includes(text) || text.includes(marked),
+      );
+    });
     if (!drawn.task || !next) {
-      throw new Error(`Expected unchecked sentence after upgrade, got ${JSON.stringify(drawn)}`);
+      throw new Error(`Expected an unmarked sentence after upgrade, got ${JSON.stringify(drawn)}`);
     }
     const reported = await callTool<{ marked?: number }>(agent, "report_check", {
       mindId: targetId,
