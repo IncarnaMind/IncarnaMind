@@ -573,7 +573,7 @@ test("post-commit error in finalize() leaves committed Passages, Pages, and fing
         },
       });
       rec.start(
-        { documentId: doc.id, kind: "text", file: filePath, name: doc.name, size: doc.size },
+        { task: "process", documentId: doc.id, kind: "text", file: filePath },
         {
           outcome: "ready",
           contentHash: doc.contentHash,
@@ -582,7 +582,7 @@ test("post-commit error in finalize() leaves committed Passages, Pages, and fing
           creationDate: null,
           title: null,
           properties: null,
-          reference: null,
+          reference: { type: "document" },
           passages: [
             {
               position: 0,
