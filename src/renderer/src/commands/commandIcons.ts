@@ -64,6 +64,7 @@ import {
   PauseLineIcon,
   PencilLineIcon,
   PinLineIcon,
+  PlugIcon,
   PulseLineIcon,
   QuoteIcon,
   RegenerateSmallIcon,
@@ -71,6 +72,8 @@ import {
   RestoreLineIcon,
   RetryLineIcon,
   SearchLineIcon,
+  SettingsLineIcon,
+  ShieldLineIcon,
   SkillIcon,
   SparkLineIcon,
   SplitLineIcon,
@@ -85,9 +88,19 @@ import {
   UnlockIcon,
   WarningLineIcon,
 } from "../components/icons";
+import type { SettingsPage } from "../settingsPages";
 import type { Command } from "./registry";
 
 type CommandIcon = ComponentType<{ className?: string }>;
+
+export const settingsPageIcons: Record<SettingsPage, CommandIcon> = {
+  general: SettingsLineIcon,
+  ai: SparkLineIcon,
+  meetings: MicLineIcon,
+  connectors: PlugIcon,
+  skills: BookLineIcon,
+  privacy: ShieldLineIcon,
+};
 
 /** The icon each command shows in a menu and in ⌘K (#3761): the same icon for the same act. */
 const ICONS: Partial<Record<CommandId, CommandIcon>> = {
@@ -101,6 +114,14 @@ const ICONS: Partial<Record<CommandId, CommandIcon>> = {
   "annotation.export": ExportLineIcon,
   "answer.copy": CopyLineIcon,
   "library.open": GridLineIcon,
+  "composer.focus": ConversationLineIcon,
+  "mind.new": MindLineIcon,
+  "settings.open": settingsPageIcons.general,
+  "settings.ai": settingsPageIcons.ai,
+  "settings.meetings": settingsPageIcons.meetings,
+  "settings.privacy": settingsPageIcons.privacy,
+  "settings.connectors": settingsPageIcons.connectors,
+  "settings.skills": settingsPageIcons.skills,
   "assistant.clear": EraseIcon,
   "assistant.fold": CollapseIcon,
   "assistant.writeNote": MindLineIcon,
