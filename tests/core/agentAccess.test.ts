@@ -1092,7 +1092,16 @@ for (const language of ["en", "zh-CN"] as const) {
       const { access, cite } = transcriptAccess(location);
       const result = await access.checkCitations({ text: `${quote} ${cite}` });
       expect(result.citations).toEqual([
-        { cite, check, document: "Review", location: label, quote, changed: true },
+        {
+          cite,
+          check,
+          document: "Review",
+          location: label,
+          quote,
+          changed: true,
+          fingerprint: "v1",
+          units: { from: 1, to: 1 },
+        },
       ]);
     });
 

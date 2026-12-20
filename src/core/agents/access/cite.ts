@@ -6,6 +6,7 @@ import { resultSize } from "../resultBound";
 import type { AccessStage4 } from "./base";
 import type { createCallFormat } from "./callFormat";
 import type { createCitationCore } from "./citationCore";
+import { citationFingerprint, citationUnits } from "./citationVersion";
 import { MAX_CITES, MAX_QUOTE_CHARS, READ_DOCUMENTS, WORKINGS_NOT_CITED } from "./constants";
 import type { AgentAccess } from "./interface";
 import type { AgentCited } from "./readTypes";
@@ -109,6 +110,10 @@ export function createAccessCite(
               location: found
                 ? label(found.location, found.pageFrom, found.pageTo, filed.documentId, found.quote)
                 : null,
+              ...(found && {
+                fingerprint: citationFingerprint(found.contentHash),
+                units: citationUnits(found.pageFrom, found.pageTo),
+              }),
               // The agent has the file: IncarnaMind gives back nothing of it but where its quote is.
               text: null,
               ...(!found && filed.notRead ? { notRead: filed.notRead } : {}),
@@ -163,6 +168,8 @@ export function createAccessCite(
               passage.documentId,
               citation.quote,
             ),
+            fingerprint: citationFingerprint(citation.contentHash),
+            units: citationUnits(citation.pageFrom, citation.pageTo),
             text: check === "found" ? null : excerpt(passage.text, null),
           };
           if (!fits(answer, at)) break;

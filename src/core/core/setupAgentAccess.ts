@@ -18,6 +18,7 @@ import { noteTranscripts } from "../meetings/oneItem";
 import { isKnownKind } from "../mindAccess";
 import { parseCreateMindInput } from "../minds";
 import { inFlow } from "../timing/flows";
+import { removedDocumentLookups } from "./removedAgentDocument";
 import type { Stage30 } from "./setupAgentPrep";
 
 export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[0]["access"] {
@@ -193,6 +194,7 @@ export function buildAgentAccess(ctx: Stage30): Parameters<typeof createAgents>[
         };
       });
     },
+    ...removedDocumentLookups(db, library),
     documentFileNames: (documentIds) => {
       const files = new Map<string, string>();
       for (const document of documents.getMany(documentIds)) {

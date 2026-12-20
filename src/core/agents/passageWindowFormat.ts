@@ -3,6 +3,11 @@ import type { Citation, CitationLocation } from "../api";
 import type { WindowedPassage } from "../documents/search";
 import type { AgentPassage } from "./access";
 import {
+  type AgentCitationUnits,
+  citationFingerprint,
+  citationUnits,
+} from "./access/citationVersion";
+import {
   formatCitedTimedText,
   formatCitedWindow,
   type PassageCiteRegistry,
@@ -114,6 +119,7 @@ export function formatAgentPassageWindow(
   foundLocation?: string | null,
   rawTextShown?: string,
   focus?: number,
+  version?: { fingerprint: string | null; units: AgentCitationUnits | null },
 ): AgentPassage {
   const reading = deps.passageReading(passage, window);
   let textShown =
@@ -143,6 +149,7 @@ export function formatAgentPassageWindow(
     document: passage.documentName,
     ...(timedShown !== undefined && { timedText: timedShown }),
     location: foundLocation !== undefined ? foundLocation : reading.location,
+    ...(version && { fingerprint: version.fingerprint, units: version.units }),
     text: textShown,
   };
 }
@@ -157,6 +164,7 @@ export function formatSearchPassage(
   quote?: string,
   ownStart = 0,
   best?: Citation | null,
+  withVersion = false,
 ): AgentPassage {
   const trimmed = ownStart > 0 && ownStart < passage.text.length;
   const own = trimmed ? passage.text.slice(ownStart) : passage.text;
@@ -177,6 +185,15 @@ export function formatSearchPassage(
   const window = useOwn
     ? { start: ownStart + subWindow.start, end: ownStart + subWindow.end }
     : subWindow;
+  const version = withVersion
+    ? {
+        fingerprint: citationFingerprint(found?.contentHash ?? passage.contentHash),
+        units: citationUnits(
+          found ? found.pageFrom : passage.pageFrom,
+          found ? found.pageTo : passage.pageTo,
+        ),
+      }
+    : undefined;
   return formatAgentPassageWindow(
     deps,
     pairingId,
@@ -192,6 +209,7 @@ export function formatSearchPassage(
       : (useOwn ? ownStart : 0) +
           (focus.at ?? Math.max(0, shownSource.indexOf(focus.quote))) +
           Math.floor(focus.quote.length / 2),
+    version,
   );
 }
 
@@ -239,8 +257,19 @@ export function createPassageWindowFormatter(deps: PassageWindowFormatterDeps) {
       quote?: string,
       ownStart = 0,
       best?: Citation | null,
+      withVersion = false,
     ): AgentPassage =>
-      formatSearchPassage(deps, pairing.id, passage, terms, cited, quote, ownStart, best),
+      formatSearchPassage(
+        deps,
+        pairing.id,
+        passage,
+        terms,
+        cited,
+        quote,
+        ownStart,
+        best,
+        withVersion,
+      ),
     windowFor: (passage: WindowedPassage, terms: readonly string[]) =>
       searchPassageWindow(deps, passage, terms),
     batchWindowFor: () =>

@@ -48,6 +48,13 @@ import {
   conversationFilesServerInstructions,
   FILES_MODE_TOOL_TEXT,
 } from "./conversationFilesPrompt";
+import {
+  checkCitationOutExtension,
+  checkCitationsInputSchema,
+  citationFingerprintSchema,
+  citationUnitsSchema,
+  citeOutputSchema,
+} from "./mcpCitationSchemas";
 import { readMindSchemas } from "./mcpReadMind";
 import { boundAnswer, type OversizedResult, refused } from "./mcpResults";
 import { reportCheckInputSchema, reportCheckInputSchemaForFiles } from "./reportCheckInputs";
@@ -433,7 +440,15 @@ export function createAgentServer(
           ),
       }),
       outputSchema: z.object({
-        passages: z.array(passageOut.extend({ more: z.number().optional() })).optional(),
+        passages: z
+          .array(
+            passageOut.extend({
+              fingerprint: citationFingerprintSchema,
+              units: citationUnitsSchema,
+              more: z.number().optional(),
+            }),
+          )
+          .optional(),
         page: z.number().optional(),
         matched: z.object({ passages: z.number(), documents: z.number() }).optional(),
         unmatched: z.array(z.string()).optional(),
@@ -589,21 +604,7 @@ export function createAgentServer(
           )
           .min(1),
       }),
-      outputSchema: z.object({
-        citations: z.array(
-          z.object({
-            passageId: z.string().nullable(),
-            quote: z.string(),
-            check: z.enum(["found", "not-found", "cant-check"]),
-            cite: z.string().nullable(),
-            document: z.string().nullable(),
-            location,
-            text: z.string().nullable(),
-            notRead,
-          }),
-        ),
-        left: z.string().optional(),
-      }),
+      outputSchema: citeOutputSchema(location, notRead),
       annotations: READ_ONLY,
     },
     (input) => answer("cite", () => access.cite(input)),
@@ -614,14 +615,10 @@ export function createAgentServer(
     {
       title: "Check Citations",
       description:
-        "Check [:…] or [cite:…] in an external chat draft (or written + from from `left`); list uncited sentences. Skip for Notes/replies.",
-      inputSchema: z.object({
-        text: z.string().optional(),
-        written: z.string().optional(),
-        from: z.number().optional(),
-      }),
+        "Check [:…] or [cite:…] in a draft (`text`), a `citations` list (max 200), or `written` + `from`; list uncited sentences. Skip for Notes/replies.",
+      inputSchema: checkCitationsInputSchema,
       outputSchema: z.object({
-        citations: z.array(writtenCitationOut),
+        citations: z.array(writtenCitationOut.extend(checkCitationOutExtension)),
         uncited: z.array(z.string()),
         forChat: z.string(),
         left,

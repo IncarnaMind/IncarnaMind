@@ -9,6 +9,8 @@ import type { ResultBound } from "../resultBound";
 import type { ReadCursor } from "../runCallTypes";
 import type { AgentToldCitations } from "./readTypes";
 
+export type { RemovedDocumentDeps } from "./citationVersion";
+
 export interface AgentMindList {
   folders: {
     id: string;

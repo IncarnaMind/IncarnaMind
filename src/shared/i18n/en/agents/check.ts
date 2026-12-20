@@ -256,6 +256,7 @@ export const messages = {
     "IncarnaMind doesn’t hold this task now. Call check_mind_yourself for the sentences still to judge, with again: true if you were checking every sentence again, then report.",
   "agents.check.tooMany":
     "This agent has started {max} checks in the last hour, which is the most it may. Try again later.",
+  "agents.check.tooManyCitations": "At most {max} Citations can be checked at once.",
   "agents.check.uncitedLeft.one": "1 more uncited sentence wasn’t listed.",
   "agents.check.uncitedLeft.other": "{count} more uncited sentences weren’t listed.",
   "agents.check.unknownCites":

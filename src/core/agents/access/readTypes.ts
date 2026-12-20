@@ -1,5 +1,8 @@
 import type { NoteCitation } from "../../api";
 import type { AgentCanvasPublished } from "../canvases";
+import type { AgentCitationUnits } from "./citationVersion";
+
+export type { AgentCitationUnits } from "./citationVersion";
 
 export interface AgentSearchInput {
   /** What to look for, in the words a Document would use. */
@@ -30,6 +33,10 @@ export interface AgentPassage {
   document: string;
   /** Where it is, e.g. "p. 12" or "slide 4"; null when the Document has no such units. */
   location: string | null;
+  /** First 16 hex digits of the cited Document version's SHA-256 (`content_hash`) (#406). */
+  fingerprint?: string | null;
+  /** Unit range as `src/shared/units.ts` counts Units, or null for a pre-Units text file (#406). */
+  units?: AgentCitationUnits | null;
   timedText?: string;
   /** The Passage's text, at most `PASSAGE_CHARS` characters around its sentence that best matches. */
   text: string;
@@ -235,6 +242,10 @@ export interface AgentCited {
   cite: string | null;
   document: string | null;
   location: string | null;
+  /** First 16 hex digits of the cited Document version's SHA-256 (`content_hash`) (#406). */
+  fingerprint?: string | null;
+  /** Unit range as `src/shared/units.ts` counts Units, or null for a pre-Units text file (#406). */
+  units?: AgentCitationUnits | null;
   /** When not found: the Passage's text, to copy the quote from exactly; never a file's. */
   text: string | null;
   /** When not found in a file read in part: which pages, form fields or sheets weren't read (#3995). */
@@ -247,9 +258,22 @@ export interface AgentCiteResult {
   left?: string;
 }
 
+export interface AgentCheckCitationItem {
+  /** A Citation token IncarnaMind gave, e.g. "[cite:k3x9a2b7]". */
+  cite?: string;
+  /** Hex prefix of the cited Document version's SHA-256 (`content_hash`). */
+  fingerprint?: string | null;
+  /** The cited Unit range, or null for a pre-Units whole text file. */
+  units?: AgentCitationUnits | null;
+  /** The quote as the note shows it. */
+  quote: string;
+}
+
 export interface AgentCheckInput {
   /** A draft, with the Citations IncarnaMind gave as they were given. */
   text?: string;
+  /** Or a list of Citations from a note to check against their Documents now, at most 200 (#406). */
+  citations?: AgentCheckCitationItem[];
   /** Or the Note, Canvas or file a write made, whose Citations that need a look it didn't all list. */
   written?: string;
   /** The first of them to list, as the result before said. */
@@ -265,6 +289,14 @@ export interface AgentCheckedCitation {
   quote: string | null;
   /** The Document changed since it was cited: it was checked against its text now. */
   changed: boolean;
+  /** True when the token is known and its kept quote differs from the one given, after normalisation (#406). */
+  quoteEdited?: boolean;
+  /** First 16 hex digits of the cited Document version's SHA-256 (`content_hash`) (#406). */
+  fingerprint?: string | null;
+  /** Unit range as `src/shared/units.ts` counts Units, or null for a pre-Units text file (#406). */
+  units?: AgentCitationUnits | null;
+  /** Current Passage covering the cited Units, when live and known (#406). */
+  passageId?: string | null;
   /** Plain-words detail when an inline citation wasn't attached, with Passage text when available (#3753). */
   text?: string;
 }
