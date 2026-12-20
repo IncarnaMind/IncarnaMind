@@ -103,7 +103,8 @@ export function readBuiltInSkills(
   const skills: BuiltInSkill[] = [];
   for (const name of names) {
     try {
-      skills.push(readBuiltInSkill(join(folder, name), name));
+      const skill = readBuiltInSkill(join(folder, name), name);
+      if (isMeetingTemplate(skill.frontmatter)) skills.push(skill);
     } catch (error) {
       reportError(error);
     }

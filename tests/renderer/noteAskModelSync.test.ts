@@ -415,11 +415,11 @@ describe("Note composer model and mode sync with core decisions", () => {
     expect(run.runs[2]?.model).toBeUndefined();
   });
 
-  // protects=when a replaced binary drops a stale model override and falls back to its new default while still listing the old model name, the rendered model picker shows the model that actually ran; fails_when=picker keeps showing the dropped alternative
-  it("shows the fallback default in the rendered model picker when a replaced binary still lists the dropped choice", async () => {
+  // protects=after a binary replacement, a chosen model stays while the new binary's loaded list still offers it, and falls back to the new default in the rendered picker once a loaded list omits it (#4104); fails_when=fingerprint change drops a model still offered or picker keeps showing a retired model after fallback
+  it("keeps the chosen model when a replaced binary still lists it, and shows the fallback default once a loaded list omits it", async () => {
     const { core, note, run, waitForTurns, Harness, preloadAgentsToAsk, openMenuFor } =
       await setupComposer();
-    let build: "a" | "b" = "a";
+    let build: "a" | "b" | "c" = "a";
     run.setOnRun(async (request) => {
       const models =
         build === "a"
@@ -437,23 +437,39 @@ describe("Note composer model and mode sync with core decisions", () => {
                 description: "",
               },
             ]
-          : [
-              {
-                value: "new-default",
-                resolvedModel: "new-default",
-                displayName: "New Default",
-                description: "",
-              },
-              {
-                value: "alt-model",
-                resolvedModel: "alt-model",
-                displayName: "Alt Model",
-                description: "",
-              },
-            ];
+          : build === "b"
+            ? [
+                {
+                  value: "new-default",
+                  resolvedModel: "new-default",
+                  displayName: "New Default",
+                  description: "",
+                },
+                {
+                  value: "alt-model",
+                  resolvedModel: "alt-model",
+                  displayName: "Alt Model",
+                  description: "",
+                },
+              ]
+            : [
+                {
+                  value: "new-default",
+                  resolvedModel: "new-default",
+                  displayName: "New Default",
+                  description: "",
+                },
+                {
+                  value: "other-model",
+                  resolvedModel: "other-model",
+                  displayName: "Other Model",
+                  description: "",
+                },
+              ];
       if (request.listModels) {
         request.progress?.({ kind: "models", models });
       }
+      if (request.signal.aborted) return { kind: "failed", reason: "other" };
       request.progress?.({
         kind: "model",
         model: request.model ?? (build === "a" ? "old-default" : "new-default"),
@@ -498,28 +514,45 @@ describe("Note composer model and mode sync with core decisions", () => {
       "alt-model",
     );
 
+    // Build B changes the fingerprint but still lists alt-model: alt-model stays stored and runs.
     build = "b";
     run.setFresh("claude-code", false);
     const sendBtn = container.querySelector('[data-testid="note-ask-send"]') as HTMLElement;
+    await act(async () => {
+      sendBtn.click();
+    });
+    await waitForTurns(2);
+    await flush();
+    expect(run.runs.at(-1)?.model).toBe("alt-model");
+    expect(container.querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
+      "alt-model",
+    );
+
+    // Build C changes the fingerprint and omits alt-model: once Build C's loaded list arrives,
+    // alt-model is dropped, Build C retries on new-default, and the picker shows new-default.
+    build = "c";
+    run.setFresh("claude-code", false);
     const origNoteModels = core.noteModels.bind(core);
     const heldNoteModels = Promise.withResolvers<void>();
-    // Hold any mid-turn noteModels read until Build B finishes and emits its new model list
-    // (which still includes "alt-model"), matching normal IPC arrival after turn completion.
     Object.assign(core, {
-      noteModels: async (mindId: string, conversationId?: string | null) => {
+      noteModels: async (
+        mindId: string,
+        conversationId?: string | null,
+        pairingId?: string | null,
+      ) => {
         await heldNoteModels.promise;
-        return origNoteModels(mindId, conversationId);
+        return origNoteModels(mindId, conversationId, pairingId);
       },
     });
     await act(async () => {
       sendBtn.click();
     });
-    await waitForTurns(2);
+    await waitForTurns(3);
     heldNoteModels.resolve();
     Object.assign(core, { noteModels: origNoteModels });
     await flush();
 
-    expect(run.runs[1]?.model).toBeUndefined();
+    expect(run.runs.at(-1)?.model).toBeUndefined();
     expect(container.querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
       "new-default",
     );
@@ -1269,6 +1302,204 @@ describe("Note composer model and mode sync with core decisions", () => {
     );
     expect(paneA().querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
       "Haiku 5.5",
+    );
+  });
+
+  // protects=Case 1 (#4104): clicking shared-alias in a still-open Codex model menu after Codex is removed records the choice only against Codex (never Claude Code) and Send runs Claude Code on Claude Code's own default; fails_when=the open menu click passes Claude Code's pairing or throws/carries shared-alias onto Claude Code
+  it("Case 1 (UI): clicking shared-alias in a still-open Codex menu after Codex is removed never carries it to Claude Code", async () => {
+    const { core, note, run, waitForTurns, Harness, preloadAgentsToAsk, openMenuFor } =
+      await setupComposer();
+    run.setOnRun(async (request) => {
+      if (request.client === "claude-code") {
+        if (request.listModels) {
+          request.progress?.({
+            kind: "models",
+            models: [
+              {
+                value: "claude-default",
+                resolvedModel: "claude-default",
+                displayName: "Claude Default",
+                description: "",
+              },
+              {
+                value: "shared-alias",
+                resolvedModel: "shared-alias",
+                displayName: "Shared Alias",
+                description: "",
+              },
+            ],
+          });
+        }
+        request.progress?.({ kind: "model", model: request.model ?? "claude-default" });
+      } else {
+        if (request.listModels) {
+          request.progress?.({
+            kind: "models",
+            models: [
+              {
+                value: "codex-default",
+                resolvedModel: "codex-default",
+                displayName: "Codex Default",
+                description: "",
+              },
+              {
+                value: "shared-alias",
+                resolvedModel: "shared-alias",
+                displayName: "Shared Alias",
+                description: "",
+              },
+            ],
+          });
+        }
+        request.progress?.({ kind: "model", model: request.model ?? "codex-default" });
+      }
+      return { kind: "finished", reply: `Reply from ${request.client}.` };
+    });
+
+    await core.setOwnAiProgram("claude-code", true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await core.setOwnAiProgram("codex", true);
+    const pairings = (await core.getAgents()).pairings;
+    const claudeId = pairings.find((p) => p.client === "claude-code")?.id ?? "";
+    const codexId = pairings.find((p) => p.client === "codex")?.id ?? "";
+    await core.askInNote({ mindId: note.id, pairingId: claudeId, words: "Warm Claude" });
+    await waitForTurns(1);
+    await core.askInNote({ mindId: note.id, pairingId: codexId, words: "Warm Codex" });
+    await waitForTurns(2);
+
+    await preloadAgentsToAsk(note.id);
+    if (!container) throw new Error("Missing container");
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(createElement(Harness, { mindId: note.id, forcedConversationId: null }));
+    });
+    await flush();
+
+    // Open the Codex model menu while both programs offer shared-alias.
+    const modelBtn = container.querySelector('[data-testid="note-ask-model"]') as HTMLElement;
+    expect(modelBtn).not.toBeNull();
+    await act(async () => {
+      openMenuFor(modelBtn);
+    });
+    await flush(2);
+    const sharedItem = [...container.querySelectorAll('[role="menuitemradio"]')].find((el) =>
+      el.textContent?.includes("Shared Alias"),
+    ) as HTMLElement;
+    expect(sharedItem).toBeDefined();
+
+    // Remove Codex while the menu is still open; core invalidates Codex's live model list.
+    run.setInstalled("codex", false);
+    run.setFresh("codex", false);
+    await core.listNoteAgents(note.id);
+
+    // Click shared-alias in the still-open Codex menu.
+    await act(async () => {
+      sharedItem.click();
+    });
+    await flush();
+
+    // Choice must be recorded against Codex only, never Claude Code.
+    expect((await core.noteModels(note.id, null, claudeId)).chosenModel).toBeNull();
+
+    // Refresh agents so Send targets Claude Code (or send untargeted): Claude runs on its own default.
+    await act(async () => {
+      await preloadAgentsToAsk(note.id);
+    });
+    await flush();
+    expect(container.querySelector('[data-testid="note-ask-model"]')?.textContent).not.toContain(
+      "shared-alias",
+    );
+
+    const sendBtn = container.querySelector('[data-testid="note-ask-send"]') as HTMLElement;
+    await act(async () => {
+      sendBtn.click();
+    });
+    await waitForTurns(3);
+    expect(run.runs[2]?.client).toBe("claude-code");
+    expect(run.runs[2]?.model).toBeUndefined();
+
+    // Restoring Codex still has shared-alias recorded for Codex.
+    run.setInstalled("codex", true);
+    run.setFresh("codex", true);
+    expect((await core.noteModels(note.id, null, codexId)).chosenModel).toBe("shared-alias");
+  });
+
+  // protects=two blank boxes of the same Note intentionally share one model choice (#4104); fails_when=choosing a model in one blank box does not update the sibling blank box of the same Note
+  it("keeps two blank boxes of the same Note sharing one model choice", async () => {
+    const { core, note, run, waitForTurns, Harness, preloadAgentsToAsk } = await setupComposer();
+    run.setOnRun(async (request) => {
+      if (request.listModels) {
+        request.progress?.({
+          kind: "models",
+          models: [
+            {
+              value: "claude-default",
+              resolvedModel: "claude-default",
+              displayName: "Claude Default",
+              description: "",
+            },
+            {
+              value: "claude-alt",
+              resolvedModel: "claude-alt",
+              displayName: "Claude Alt",
+              description: "",
+            },
+          ],
+        });
+      }
+      request.progress?.({ kind: "model", model: request.model ?? "claude-default" });
+      return { kind: "finished", reply: "OK." };
+    });
+
+    await core.setOwnAiProgram("claude-code", true);
+    await core.askInNote({ mindId: note.id, words: "Warm" });
+    await waitForTurns(1);
+    await preloadAgentsToAsk(note.id);
+    if (!container) throw new Error("Missing container");
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        createElement(
+          "div",
+          null,
+          createElement(
+            "div",
+            { "data-testid": "box-1" },
+            createElement(Harness, { mindId: note.id, forcedConversationId: null }),
+          ),
+          createElement(
+            "div",
+            { "data-testid": "box-2" },
+            createElement(Harness, { mindId: note.id, forcedConversationId: null }),
+          ),
+        ),
+      );
+    });
+    await flush(6);
+
+    const box1 = () => container?.querySelector('[data-testid="box-1"]') as HTMLElement;
+    const box2 = () => container?.querySelector('[data-testid="box-2"]') as HTMLElement;
+    await act(async () => {
+      (
+        box1().querySelector('[data-testid="note-ask-models"]') as HTMLElement & {
+          showPopover(): void;
+        }
+      ).showPopover();
+    });
+    await flush(2);
+    const alt = [...box1().querySelectorAll('[role="menuitemradio"]')].find((el) =>
+      el.textContent?.includes("Claude Alt"),
+    ) as HTMLElement;
+    expect(alt).toBeDefined();
+    await act(async () => {
+      alt.click();
+    });
+    await flush(6);
+    expect(box1().querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
+      "claude-alt",
+    );
+    expect(box2().querySelector('[data-testid="note-ask-model"]')?.textContent).toContain(
+      "claude-alt",
     );
   });
 });

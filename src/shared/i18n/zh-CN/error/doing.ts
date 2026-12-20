@@ -8,7 +8,6 @@ export const messages = {
   "error.doing.noun.citationStyle": "引用格式",
   "error.doing.noun.citations": "引用",
   "error.doing.noun.comparisons": "对比表",
-  "error.doing.noun.connectors": "连接器",
   "error.doing.noun.conversations": "对话",
   "error.doing.noun.documents": "文档",
   "error.doing.noun.examples": "示例",

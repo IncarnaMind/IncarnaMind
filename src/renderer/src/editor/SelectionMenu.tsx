@@ -32,7 +32,7 @@ import { focusNow, footnotePlace, insertFootnote } from "./footnoteSchema";
 import { FORMAT_OPEN, setLineSpacing } from "./formatCommands";
 import { caretAnchor, LinkField } from "./LinkField";
 import { VisibleTextSelection } from "./myNotes";
-import { Popover } from "./Popover";
+import { fixedAnchor, Popover } from "./Popover";
 import { canInsertPageBreak, insertPageBreak, PAGE_BREAK_KEYS } from "./pageBreakSchema";
 import {
   applyLink,
@@ -258,12 +258,9 @@ export function SelectionMenu({
     focus: boolean;
     anchor: VirtualElement;
   } | null>(null);
-  const besideMenu = (): VirtualElement | null => {
-    const rect = menu.current?.getBoundingClientRect();
-    return rect ? { getBoundingClientRect: () => rect } : null;
-  };
   const formatBeside = (focus: boolean) => {
-    const anchor = besideMenu();
+    const anchor = fixedAnchor(menu.current);
+    setTurning(null);
     if (anchor) setFormatting({ at: "menu", focus, anchor });
   };
   /** The AI action whose choices are open, and how it was opened. */
@@ -392,9 +389,8 @@ export function SelectionMenu({
         setFormatting({ at: "custom", focus: true, anchor: caretAnchor(editor) });
         return;
       }
-      const rect = menu.current?.getBoundingClientRect();
-      const beside = rect && { getBoundingClientRect: () => rect };
-      setFormatting({ ...openedAt(editor, shown.current, beside), focus: true });
+      const anchor = fixedAnchor(menu.current);
+      setFormatting({ ...openedAt(editor, shown.current, anchor), focus: true });
     };
     dom.addEventListener(LINK_EDIT, editLink);
     dom.addEventListener(EDIT_FIELD, takeEditField);
@@ -581,8 +577,8 @@ export function SelectionMenu({
           onKeyDown={onMenuKeyDown}
           className="editor-menu selection-menu"
         >
-          {state.turnable && (
-            <>
+          <div className="selection-types">
+            {state.turnable && (
               <button
                 ref={turnRow}
                 type="button"
@@ -601,11 +597,7 @@ export function SelectionMenu({
                 <span className="flex-1 truncate">{t(state.turn)}</span>
                 <ChevronIcon className="text-ink-meta" />
               </button>
-              <hr className="selection-rule" />
-            </>
-          )}
-          {/* biome-ignore lint/a11y/useSemanticElements: a group of a menu's items, which a fieldset can't hold. */}
-          <div role="group" aria-label={t("editor.format.label")} className="selection-formats">
+            )}
             <button
               ref={formatButton}
               type="button"
@@ -613,17 +605,23 @@ export function SelectionMenu({
               aria-haspopup="menu"
               aria-expanded={formatting?.at === "menu"}
               data-testid="format-aa"
-              title={t("format.menu")}
-              aria-label={t("format.menu")}
               onMouseDown={keepSelection}
               onClick={(event) => {
                 if (formatting) setFormatting(null);
                 else formatBeside(event.detail === 0);
               }}
-              className="selection-format"
+              className="editor-menu-item"
             >
-              <span aria-hidden="true">Aa</span>
+              <span className="editor-menu-icon" aria-hidden>
+                Aa
+              </span>
+              <span className="flex-1 truncate">{t("format.menu")}</span>
+              <ChevronIcon className="text-ink-meta" />
             </button>
+          </div>
+          <hr className="selection-rule" />
+          {/* biome-ignore lint/a11y/useSemanticElements: a group of a menu's items, which a fieldset can't hold. */}
+          <div role="group" aria-label={t("editor.format.label")} className="selection-formats">
             {MARKS.slice(0, 4).map((each) => (
               <FormatButton
                 key={each.mark}
@@ -809,7 +807,7 @@ export function SelectionMenu({
         {turning && turnRow.current && (
           <TurnIntoMenu
             editor={editor}
-            anchor={turnRow.current}
+            anchor={turnRow.current.parentElement ?? turnRow.current}
             focus={turning === "keyboard"}
             onChoose={turnInto}
             onClose={closeTurning}
