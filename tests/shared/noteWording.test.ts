@@ -144,6 +144,7 @@ const ANOTHER_NOTE: readonly MessageKey[] = [
   "settings.openAtLogin.detail",
   "setupPage.work.meetings.line",
   "share.page.notes",
+  "tags.kind.meetingNotes",
   "viewer.deck.place.notes",
   "viewer.slide.notes",
   "wordImport.keptChange.content",
