@@ -90,19 +90,24 @@ export function preloadAgentsToAsk(
   maxWaitMs?: number,
 ): Promise<void> {
   if (typeof core.listAgentsToAsk !== "function") return Promise.resolve();
-  return runPreloadAgents(
-    keyOf(mindId, documentId),
-    () =>
-      Promise.all([
-        core.listAgentsToAsk(mindId, documentId),
-        documentId === undefined && hasNoteAgentsApi()
-          ? core.listNoteAgents(mindId)
-          : Promise.resolve(undefined),
-      ]),
+  const { minds, library, reportError } = useAppStore.getState();
+  const folderId =
+    mindId !== null && documentId === undefined
+      ? minds.find((each) => each.id === mindId)?.folderId
+      : undefined;
+  return runPreloadAgents({
+    key: keyOf(mindId, documentId),
+    readAgents: () => core.listAgentsToAsk(mindId, documentId),
+    readNoteAgents: () =>
+      documentId === undefined && hasNoteAgentsApi()
+        ? core.listNoteAgents(mindId)
+        : Promise.resolve(undefined),
     readRunsHere,
-    useAppStore.getState().reportError,
+    reportError,
+    folderId,
+    groups: library?.groups,
     maxWaitMs,
-  );
+  });
 }
 
 /** The clients a Note's own input can run here (ADR-0034), as last read. */

@@ -1,5 +1,10 @@
 import { create } from "zustand";
-import { type AgentPairing, ALL_SHARED_ID, type LibraryGroup } from "../../core/api";
+import {
+  type AgentPairing,
+  ALL_SHARED_ID,
+  type LibraryGroup,
+  NOT_IN_A_FOLDER_ID,
+} from "../../core/api";
 import { foldersReached } from "./agentFolders";
 
 export { decideNoneNotice, type NoneNoticeDecision } from "./askNoneNotice";
@@ -244,22 +249,73 @@ export function settleWithin(work: Promise<unknown>, ms: number): Promise<void> 
   });
 }
 
-/** Seeds a key's agents before a tab opens, optionally returning after `maxWaitMs` while finishing in the background. */
-export function runPreloadAgents(
+/** Predicts a Note's hosted agents from already-verified `noteByMind[""]` while `listNoteAgents` runs. */
+export function provisionalNoteAgents(
   key: string,
-  read: () => Promise<[readonly AgentPairing[], readonly AgentPairing[] | undefined]>,
-  readRunsHere: () => Promise<readonly string[]>,
-  reportError: (error: unknown) => void,
-  maxWaitMs?: number,
-): Promise<void> {
+  folderId: string | null | undefined,
+  groups: readonly Pick<LibraryGroup, "id" | "parentId" | "keepInside">[] | undefined,
+): readonly AgentPairing[] | undefined {
+  const { noteAgentsKnown, noteByMind } = useAskable.getState();
+  const all = noteAgentsKnown && noteByMind[key] === undefined ? noteByMind[""] : undefined;
+  if (all === undefined) return undefined;
+  if (all.length === 0) return NO_AGENTS;
+  if (folderId === undefined || (folderId !== null && groups === undefined)) return undefined;
+  const matched = all.filter((each) =>
+    folderId === null
+      ? each.folderIds.includes(ALL_SHARED_ID) || each.folderIds.includes(NOT_IN_A_FOLDER_ID)
+      : folderReachable(groups ?? [], each.folderIds, folderId),
+  );
+  return matched.length === 0 ? NO_AGENTS : matched;
+}
+
+/** Seeds a key's agents before a tab opens, optionally returning after `maxWaitMs` while finishing in the background. */
+export function runPreloadAgents({
+  key,
+  readAgents,
+  readNoteAgents,
+  readRunsHere,
+  reportError,
+  folderId,
+  groups,
+  maxWaitMs,
+}: {
+  key: string;
+  readAgents: () => Promise<readonly AgentPairing[]>;
+  readNoteAgents: () => Promise<readonly AgentPairing[] | undefined>;
+  readRunsHere: () => Promise<readonly string[]>;
+  reportError: (error: unknown) => void;
+  folderId?: string | null;
+  groups?: readonly Pick<LibraryGroup, "id" | "parentId" | "keepInside">[];
+  maxWaitMs?: number;
+}): Promise<void> {
   const seq = nextReadSeq(key);
   const work = (async () => {
     try {
-      const [agents, noteAgents] = await read();
+      let noteDone = false;
+      const agentsPromise = readAgents();
+      const notePromise = readNoteAgents().then((value) => {
+        noteDone = true;
+        return value;
+      });
+      void notePromise.catch(() => undefined);
+      const agents = await agentsPromise;
       if (!isLatestRead(key, seq) || !Array.isArray(agents)) return;
+      if (!noteDone) {
+        const seeded = provisionalNoteAgents(key, folderId, groups);
+        if (seeded !== undefined) putAgentsPair(key, agents, seeded);
+        else if (useAskable.getState().noteAgentsKnown || agents.length === 0)
+          putAgents(key, agents);
+      }
+      const noteAgents = await notePromise;
+      if (!isLatestRead(key, seq)) return;
       const anyFound = agents.length > 0 || (noteAgents?.length ?? 0) > 0;
-      if (!anyFound || useAskable.getState().runsHereRead) {
+      if (!anyFound || useAskable.getState().runsHereRead || Array.isArray(noteAgents)) {
         putAgentsPair(key, agents, Array.isArray(noteAgents) ? noteAgents : undefined);
+        if (anyFound && !useAskable.getState().runsHereRead) {
+          void readRunsHere().then((runsHere) => {
+            if (Array.isArray(runsHere)) putRunsHere(runsHere);
+          }, reportError);
+        }
         return;
       }
       const runsHere = await readRunsHere();

@@ -184,9 +184,11 @@ const {
   askedAbout,
   askFirstAgent,
   askOwnAiAbout,
+  loadConnectedAgents,
   preloadAgentsToAsk,
   useAgentsToAsk,
   useAgentsToAskRead,
+  useNoteAgentsRead,
   useOwnAiRunsHere,
   useReadAgentsToAsk,
 } = await import("../../src/renderer/src/askYourAi");
@@ -535,6 +537,89 @@ describe("the agents read again as they were (#3943)", () => {
     } finally {
       bridge.ownAiRunsHere = realOwnAiRunsHere;
       bridge.listAgentsToAsk = realListAgentsToAsk;
+    }
+  });
+
+  // protects=when showNewMind's 150 ms preload bound expires before a slow listNoteAgents PATH scan resolves, the Note renders its settled footer on frame 0 and late arrival causes no state flip or focus change (#1741)
+  test("late-arriving listNoteAgents after bounded preload causes no layout-affecting state flip or focus change (#1741)", async () => {
+    const claude: AgentPairing = {
+      ...pairing("Claude Code", "claude-code"),
+      folderIds: [ALL_SHARED_ID],
+    };
+    user(NO_MODEL, [claude]);
+    const realListNoteAgents = bridge.listNoteAgents;
+    let releaseNoteAgents: (value: AgentPairing[]) => void = () => undefined;
+    try {
+      // Startup read already knows Claude Code is installed and runs in Notes.
+      bridge.listNoteAgents = async () => [claude];
+      await loadConnectedAgents();
+
+      // New Note: listAgentsToAsk is fast, but listNoteAgents is stuck behind a slow PATH scan.
+      const newMindId = "slow-path-note";
+      useAppStore.setState({
+        minds: [
+          {
+            id: newMindId,
+            kind: "note",
+            title: "",
+            autoTitle: "",
+            folderId: null,
+            createdAt: "2026-12-20T10:00:00.000Z",
+            updatedAt: "2026-12-20T10:00:00.000Z",
+          },
+        ],
+      });
+      bridge.listNoteAgents = (mindId?: string | null) =>
+        mindId === newMindId
+          ? new Promise<AgentPairing[]>((resolve) => {
+              releaseNoteAgents = resolve;
+            })
+          : Promise.resolve([claude]);
+
+      // Bounded preload returns before the slow PATH scan resolves.
+      await preloadAgentsToAsk(newMindId, undefined, 20);
+
+      // Focus sits on the newly opened Note's editor.
+      const editor = page.createElement("div", {});
+      editor.setAttribute("tabindex", "0");
+      page.body.append(editor);
+      let active: Element | null = editor;
+      Object.defineProperty(page, "activeElement", {
+        configurable: true,
+        get: () => active,
+      });
+      const noteSnapshots: (readonly AgentPairing[] | null)[] = [];
+      const externalSnapshots: (readonly AgentPairing[] | null)[] = [];
+      const Probe = () => {
+        noteSnapshots.push(useNoteAgentsRead(newMindId));
+        externalSnapshots.push(useAgentsToAskRead(newMindId));
+        return null;
+      };
+      const container = page.createElement("div", {});
+      page.body.append(container);
+      const root = createRoot(container);
+      unmount = async () => {
+        await act(() => root.unmount());
+        container.remove();
+        editor.remove();
+        active = null;
+      };
+
+      await act(async () => root.render(createElement(Probe)));
+      // Frame 0 already sees the settled hosted and external agents — no empty-then-pop-in flip.
+      expect(noteSnapshots.at(-1)?.map((each) => each.name)).toEqual(["Claude Code"]);
+      expect(externalSnapshots.at(-1)?.map((each) => each.name)).toEqual(["Claude Code"]);
+      const rendersBeforeArrival = noteSnapshots.length;
+
+      // Late arrival of listNoteAgents resolves after the Note is already open.
+      releaseNoteAgents([claude]);
+      await act(async () => undefined);
+      await act(async () => undefined);
+      expect(noteSnapshots.length).toBe(rendersBeforeArrival);
+      expect(noteSnapshots.at(-1)?.map((each) => each.name)).toEqual(["Claude Code"]);
+      expect(document.activeElement).toBe(editor);
+    } finally {
+      bridge.listNoteAgents = realListNoteAgents;
     }
   });
 });
