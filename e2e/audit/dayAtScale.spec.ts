@@ -35,7 +35,6 @@ import {
   recordMeeting,
   removeDataFolder,
   savedPath,
-  setGroupBeside,
   setWindowSize,
   stopMeeting,
   useOutputLocation,
@@ -254,8 +253,14 @@ async function verifyCitationOpens(
     await expect
       .soft(window.getByTestId("viewer").first(), `${label}: viewer opens at cited place`)
       .toBeVisible({ timeout: 15_000 });
-    // Close the side viewer group so subsequent parts keep the full Note width.
-    await setGroupBeside(window, false);
+    // Close the viewer tab the way a person does so any recorded shift is one a User could see.
+    const viewerGroup = window
+      .getByTestId("tab-group")
+      .filter({ has: window.getByTestId("viewer") })
+      .first();
+    const viewerTab = viewerGroup.locator('[role="tab"][aria-selected="true"]').first();
+    await viewerTab.hover();
+    await pointAndClick(window, viewerTab.locator("..").getByTestId("tab-close"));
     await expect(window.getByTestId("viewer"))
       .toHaveCount(0, { timeout: 10_000 })
       .catch(() => undefined);
