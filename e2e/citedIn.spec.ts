@@ -128,6 +128,14 @@ for (const language of ["en", "zh-CN"] as const) {
       [900, 640],
     ] as const) {
       await setWindowSize(app, window, width, height);
+      await expect
+        .poll(async () => {
+          const box = await panel.boundingBox();
+          return (
+            box !== null && box.x >= 0 && box.x + box.width <= width && box.y + box.height <= height
+          );
+        })
+        .toBe(true);
       await still(window, `345-${language}-${width}-panel-not-cited`);
     }
     await window.keyboard.press("Escape");
@@ -149,6 +157,14 @@ for (const language of ["en", "zh-CN"] as const) {
       [900, 640],
     ] as const) {
       await setWindowSize(app, window, width, height);
+      await expect
+        .poll(async () => {
+          const box = await panel.boundingBox();
+          return (
+            box !== null && box.x >= 0 && box.x + box.width <= width && box.y + box.height <= height
+          );
+        })
+        .toBe(true);
       await still(window, `345-${language}-${width}-panel-cited-in`);
     }
     await setWindowSize(app, window, 1440, 900);

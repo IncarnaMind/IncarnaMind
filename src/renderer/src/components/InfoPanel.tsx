@@ -106,6 +106,21 @@ function Panel() {
     element.focus();
   }, [focus]);
 
+  useEffect(() => {
+    const element = panel.current;
+    if (!element) return;
+    const keepInView = () => {
+      place(element, row);
+    };
+    const observed = new ResizeObserver(keepInView);
+    observed.observe(element);
+    window.addEventListener("resize", keepInView);
+    return () => {
+      observed.disconnect();
+      window.removeEventListener("resize", keepInView);
+    };
+  }, [row]);
+
   // What it was about is gone (deleted, unlinked): nothing left to show.
   const gone = !item && !linked && !group;
   useEffect(() => {

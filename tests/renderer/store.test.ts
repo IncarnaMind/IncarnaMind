@@ -644,11 +644,11 @@ describe("changes the User can take back", () => {
 
     await useAppStore.getState().deleteDocuments(["a"]);
     expect(said(top())).toBe("Moved “a v0” to Recently deleted · cited in 2 notes");
-    expect(chinese(top())).toBe("已将“a v0”移到回收站 · 2 篇笔记引用了它");
+    expect(chinese(top())).toBe("已将“a v0”移到回收站 · 2\u00a0篇笔记引用了它");
     useAppStore.setState({ documents: [doc("a"), doc("b"), doc("c")] });
     await useAppStore.getState().deleteDocuments(["a", "b"]);
     expect(said(top())).toBe("Moved 2 Documents to Recently deleted · cited in 2 notes");
-    expect(chinese(top())).toBe("已将 2 个文档移到回收站 · 2 篇笔记引用了它们");
+    expect(chinese(top())).toBe("已将 2 个文档移到回收站 · 2\u00a0篇笔记引用了它们");
     await useAppStore.getState().deleteDocuments(["c"]);
     expect(said(top())).toBe("Moved “c v0” to Recently deleted");
 
@@ -662,13 +662,13 @@ describe("changes the User can take back", () => {
       "Removed “b v0” from IncarnaMind · cited in 1 note. The file stays in “Research”.",
     );
     expect(chinese(top())).toBe(
-      "已从 IncarnaMind 中移除“b v0” · 1 篇笔记引用了它，文件仍在“Research”中。",
+      "已从 IncarnaMind 中移除“b v0” · 1\u00a0篇笔记引用了它，文件仍在“Research”中。",
     );
 
     useAppStore.setState({ documents: [doc("b"), doc("c")], linkedFolders: [] });
     await useAppStore.getState().deleteDocuments(["b", "c"]);
     expect(said(top())).toBe("Moved 2 Documents to Recently deleted · cited in 1 note");
-    expect(chinese(top())).toBe("已将 2 个文档移到回收站 · 1 篇笔记引用了它们");
+    expect(chinese(top())).toBe("已将 2 个文档移到回收站 · 1\u00a0篇笔记引用了它们");
 
     useAppStore.setState({ documents: [doc("a"), doc("b")] });
     await useAppStore.getState().deleteSelection([
@@ -676,7 +676,7 @@ describe("changes the User can take back", () => {
       { kind: "folder", id: "g" },
     ]);
     expect(said(top())).toBe("Moved 2 items to Recently deleted · cited in 2 notes");
-    expect(chinese(top())).toBe("已将 2 项移到回收站 · 2 篇笔记引用了它");
+    expect(chinese(top())).toBe("已将 2 项移到回收站 · 2\u00a0篇笔记引用了它");
 
     emit("citations.changed", { notes: notes.map(({ mindId }) => ({ mindId, cited: [] })) });
   });

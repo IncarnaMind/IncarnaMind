@@ -2,10 +2,10 @@ import type { messages as english } from "../en/object";
 
 export const messages = {
   "object.copy": "复制",
-  "object.citedIn": "{count} 篇笔记引用了它",
-  "object.citedIn.one": "1 篇笔记引用了它",
-  "object.citedIn.several": "{count} 篇笔记引用了它们",
-  "object.citedIn.several.one": "1 篇笔记引用了它们",
+  "object.citedIn": "{count}\u00a0篇笔记引用了它",
+  "object.citedIn.one": "1\u00a0篇笔记引用了它",
+  "object.citedIn.several": "{count}\u00a0篇笔记引用了它们",
+  "object.citedIn.several.one": "1\u00a0篇笔记引用了它们",
   "object.deleted": "已将“{name}”移到回收站",
   "object.deleted.documents": "已将 {count} 个文档移到回收站",
   "object.deleted.items": "已将 {count} 项移到回收站",
