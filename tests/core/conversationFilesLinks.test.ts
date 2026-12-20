@@ -6,7 +6,8 @@ import type { OwnAiRunner } from "../../src/core/adapters";
 import { lookupConversationFile } from "../../src/core/agents/conversationFilesPaths";
 import { planConversationFiles } from "../../src/core/agents/conversationFilesPlan";
 import { stripRawHandlesFromReply } from "../../src/core/agents/conversationFilesPrompt";
-import { ALL_SHARED_ID, type NoteTurnEvent } from "../../src/core/api";
+import { nextCleanDelta } from "../../src/core/agents/replyWritingTypes";
+import { ALL_SHARED_ID, type NoteDraftEvent, type NoteTurnEvent } from "../../src/core/api";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
@@ -26,6 +27,7 @@ function fixtureResolver() {
   const plan = planConversationFiles({
     folders: [
       { id: "f-ops", name: "Operations", parentId: null },
+      { id: "f-hash", name: "Folder #1", parentId: null },
       { id: "f-zh", name: "市政报告", parentId: null },
     ],
     documents: [
@@ -46,6 +48,24 @@ function fixtureResolver() {
         contentHash: "h-dup",
         contentKey: "k-dup",
         size: 8_000,
+      },
+      {
+        id: "doc-hash",
+        name: "Issue #42 Summary.pdf",
+        kind: "pdf",
+        folderId: "f-ops",
+        contentHash: "h-hash",
+        contentKey: "k-hash",
+        size: 12_000,
+      },
+      {
+        id: "doc-csharp",
+        name: "C# Guide.pdf",
+        kind: "pdf",
+        folderId: "f-hash",
+        contentHash: "h-csharp",
+        contentKey: "k-csharp",
+        size: 14_000,
       },
       {
         id: "doc-zh",
@@ -80,10 +100,22 @@ function fixtureResolver() {
 
   const muniEntry = plan.entries.find((e) => e.kind === "document" && e.documentId === "doc-muni");
   const dupEntry = plan.entries.find((e) => e.kind === "document" && e.documentId === "doc-dup");
+  const hashEntry = plan.entries.find((e) => e.kind === "document" && e.documentId === "doc-hash");
+  const csharpEntry = plan.entries.find(
+    (e) => e.kind === "document" && e.documentId === "doc-csharp",
+  );
   const zhEntry = plan.entries.find((e) => e.kind === "document" && e.documentId === "doc-zh");
   const noteEntry = plan.entries.find((e) => e.kind === "note" && e.mindId === "note-board");
   const zhNoteEntry = plan.entries.find((e) => e.kind === "note" && e.mindId === "note-zh");
-  if (!muniEntry || !dupEntry || !zhEntry || !noteEntry || !zhNoteEntry) {
+  if (
+    !muniEntry ||
+    !dupEntry ||
+    !hashEntry ||
+    !csharpEntry ||
+    !zhEntry ||
+    !noteEntry ||
+    !zhNoteEntry
+  ) {
     throw new Error("Expected fixture entries");
   }
 
@@ -101,6 +133,8 @@ function fixtureResolver() {
     resolver,
     muniEntry,
     dupEntry,
+    hashEntry,
+    csharpEntry,
     zhEntry,
     noteEntry,
     zhNoteEntry,
@@ -252,39 +286,179 @@ describe("sanitizing mirrored library links and paths in replies (#4392)", () =>
     expect(stripRawHandlesFromReply(text, true, resolver)).toBe(text);
   });
 
-  it("holds back a link or bare path split across streaming chunks so its path never flashes", () => {
-    const { convRoot, resolver, muniEntry } = fixtureResolver();
+  it("sanitizes Documents and Folders with # in their name, embedded paths in link text, and autolinks", () => {
+    const { convRoot, resolver, muniEntry, hashEntry, csharpEntry } = fixtureResolver();
+    const encodedRoot = "/Users/tester/App%20Support/conversations/conv-1";
+    const hashFileUrl = `file://${encodedRoot}/${hashEntry.fullRelPath}#L10-L12`;
+
+    expect(stripRawHandlesFromReply(`[Issue 42](${hashEntry.fullRelPath})`, true, resolver)).toBe(
+      "Issue 42",
+    );
+    expect(stripRawHandlesFromReply(`See ${hashEntry.fullRelPath}.`, true, resolver)).toBe(
+      "See Issue #42 Summary.pdf.",
+    );
+    expect(
+      stripRawHandlesFromReply(`[Issue 42](${hashEntry.fullRelPath}#L10)`, true, resolver),
+    ).toBe("Issue 42");
+    expect(
+      stripRawHandlesFromReply(
+        `See [${hashEntry.fullRelPath.split("/").at(-1)}](${hashFileUrl}).`,
+        true,
+        resolver,
+      ),
+    ).toBe("See Issue #42 Summary.pdf.");
+    expect(stripRawHandlesFromReply(`See ${csharpEntry.fullRelPath}#L3.`, true, resolver)).toBe(
+      "See C# Guide.pdf.",
+    );
+
+    // Link text containing an embedded library/ path plus extra words.
+    expect(
+      stripRawHandlesFromReply(
+        `[See ${muniEntry.fullRelPath} (p. 5)](${muniEntry.fullRelPath}#L5374)`,
+        true,
+        resolver,
+      ),
+    ).toBe("See Municipal Operations Review 2026.pdf (p. 5)");
+
+    // Autolinks <library/...> and <file:///.../library/...>, leaving math < untouched.
+    expect(
+      stripRawHandlesFromReply(
+        `See <${muniEntry.fullRelPath}> and <file://${encodedRoot}/${muniEntry.fullRelPath}#L5> when x < 5.`,
+        true,
+        resolver,
+      ),
+    ).toBe(
+      "See Municipal Operations Review 2026.pdf and Municipal Operations Review 2026.pdf when x < 5.",
+    );
+
+    // Non-matching file:// URLs release while streaming instead of stalling to end-of-line.
+    const otherFile = "See file:///other/path/report.pdf which summarizes the meeting";
+    expect(stripRawHandlesFromReply(otherFile, false, resolver)).toBe(otherFile);
+    expect(stripRawHandlesFromReply(`See ${convRoot}/chart.png now`, false, resolver)).toBe(
+      `See ${convRoot}/chart.png now`,
+    );
+  });
+
+  it("holds back split links, bare paths, autolinks, and citation handles monotonically without freezing start_writing", () => {
+    const { convRoot, winRoot, resolver, muniEntry } = fixtureResolver();
     const encodedRoot = "/Users/tester/App%20Support/conversations/conv-1";
     const muniFileName = muniEntry.fullRelPath.split("/").at(-1) ?? "";
-    const fullLink = `Page 187 of [${muniFileName}](file://${encodedRoot}/${muniEntry.fullRelPath}#L5374-L5376).`;
+    const muniFileUrl = `file://${encodedRoot}/${muniEntry.fullRelPath}#L5374-L5376`;
+    const winAbs = `${winRoot}\\${muniEntry.fullRelPath.replaceAll("/", "\\")}`;
 
-    let prev = "";
-    for (let i = 1; i <= fullLink.length; i += 1) {
-      const preview = stripRawHandlesFromReply(fullLink.slice(0, i), false, resolver);
-      expect(preview).not.toContain("file://");
-      expect(preview).not.toContain("library/");
-      expect(preview).not.toContain(".txt");
-      expect(preview).not.toContain("#L5374");
-      expect(preview.trimEnd().startsWith(prev.trimEnd())).toBe(true);
-      prev = preview;
-    }
-    expect(stripRawHandlesFromReply(fullLink, true, resolver)).toBe(
-      "Page 187 of Municipal Operations Review 2026.pdf.",
-    );
+    const strictMonotonicCases: readonly { raw: string; expected: string }[] = [
+      {
+        raw: `See ${muniFileUrl}. After.`,
+        expected: "See Municipal Operations Review 2026.pdf. After.",
+      },
+      {
+        raw: `See ${convRoot}/${muniEntry.fullRelPath}#L5374-L5376. After.`,
+        expected: "See Municipal Operations Review 2026.pdf. After.",
+      },
+      {
+        raw: `See ${muniEntry.fullRelPath}. After.`,
+        expected: "See Municipal Operations Review 2026.pdf. After.",
+      },
+      {
+        raw: `See ./${muniEntry.fullRelPath}. After.`,
+        expected: "See Municipal Operations Review 2026.pdf. After.",
+      },
+      {
+        raw: `See ${winAbs}. After.`,
+        expected: "See Municipal Operations Review 2026.pdf. After.",
+      },
+      {
+        raw: `See <${muniEntry.fullRelPath}>. After.`,
+        expected: "See Municipal Operations Review 2026.pdf. After.",
+      },
+    ];
 
-    const fullBare = `See ${convRoot}/${muniEntry.fullRelPath}#L5374-L5376.`;
-    let prevBare = "";
-    for (let i = 1; i <= fullBare.length; i += 1) {
-      const preview = stripRawHandlesFromReply(fullBare.slice(0, i), false, resolver);
-      expect(preview).not.toContain("library/");
-      expect(preview).not.toContain(".txt");
-      expect(preview).not.toContain("#L5374");
-      expect(preview.startsWith(prevBare)).toBe(true);
-      prevBare = preview;
+    for (const { raw, expected } of strictMonotonicCases) {
+      let prev = "";
+      for (let i = 1; i <= raw.length; i += 1) {
+        const preview = stripRawHandlesFromReply(raw.slice(0, i), false, resolver);
+        expect(preview).not.toContain("file://");
+        expect(preview).not.toContain("library/");
+        expect(preview).not.toContain(".txt");
+        expect(preview).not.toContain("#L5374");
+        expect(
+          preview.startsWith(prev),
+          `shrank at ${i}: prev=${JSON.stringify(prev)} next=${JSON.stringify(preview)}`,
+        ).toBe(true);
+        prev = preview;
+      }
+      expect(stripRawHandlesFromReply(raw, true, resolver)).toBe(expected);
     }
-    expect(stripRawHandlesFromReply(fullBare, true, resolver)).toBe(
-      "See Municipal Operations Review 2026.pdf.",
-    );
+
+    // Markdown links and raw citation handles may trim the single space before `[` (per
+    // trimIncompleteCitationTail); the non-trailing-space stream (as nextCleanDelta emits) stays
+    // strictly monotonic char-by-char.
+    const bracketCases: readonly { raw: string; expected: string }[] = [
+      {
+        raw: `Page 187 of [${muniFileName}](${muniFileUrl}).`,
+        expected: "Page 187 of Municipal Operations Review 2026.pdf.",
+      },
+      {
+        raw: "Revenue grew [cite:abcd1234]. Next paragraph.",
+        expected: "Revenue grew. Next paragraph.",
+      },
+    ];
+    for (const { raw, expected } of bracketCases) {
+      let prevCommitted = "";
+      for (let i = 1; i <= raw.length; i += 1) {
+        const preview = stripRawHandlesFromReply(raw.slice(0, i), false, resolver);
+        expect(preview).not.toContain("file://");
+        expect(preview).not.toContain("library/");
+        expect(preview).not.toContain("[cite:");
+        const committed = preview.replace(/[ \t]+$/, "");
+        expect(
+          committed.startsWith(prevCommitted),
+          `shrank at ${i}: prev=${JSON.stringify(prevCommitted)} next=${JSON.stringify(committed)}`,
+        ).toBe(true);
+        prevCommitted = committed;
+      }
+      expect(stripRawHandlesFromReply(raw, true, resolver)).toBe(expected);
+    }
+
+    // Chunked start_writing deltas (nextCleanDelta) never freeze on prefix boundaries or trailing space before [cite:...].
+    const clean = (raw: string, landed: boolean) => stripRawHandlesFromReply(raw, landed, resolver);
+    const chunkedCases: readonly { chunks: readonly string[]; expected: string }[] = [
+      {
+        chunks: ["See ", "file", `://${encodedRoot}/${muniEntry.fullRelPath}#L5.`, " After."],
+        expected: "See Municipal Operations Review 2026.pdf. After.",
+      },
+      {
+        chunks: ["See ", "li", `${muniEntry.fullRelPath.slice(2)}.`, " After."],
+        expected: "See Municipal Operations Review 2026.pdf. After.",
+      },
+      {
+        chunks: ["See ", "./", `${muniEntry.fullRelPath}.`, " After."],
+        expected: "See Municipal Operations Review 2026.pdf. After.",
+      },
+      {
+        chunks: ["See ", "C", `${winAbs.slice(1)}.`, " After."],
+        expected: "See Municipal Operations Review 2026.pdf. After.",
+      },
+      {
+        chunks: ["Revenue grew ", "[cite:abcd1234].", " Next paragraph."],
+        expected: "Revenue grew. Next paragraph.",
+      },
+    ];
+
+    for (const { chunks, expected } of chunkedCases) {
+      const entry = { chunks: [] as string[], emittedText: "" };
+      let streamed = "";
+      for (const chunk of chunks) {
+        entry.chunks.push(chunk);
+        const emit = nextCleanDelta(entry, chunk, clean);
+        streamed += emit;
+        expect(streamed).not.toContain("file://");
+        expect(streamed).not.toContain("library/");
+        expect(streamed).not.toContain("[cite:");
+      }
+      expect(streamed).toBe(expected);
+      expect(clean(entry.chunks.join(""), true)).toBe(expected);
+    }
   });
 
   it("sanitizes both conversation replies and start_writing Note text across streamed chunks end-to-end", async () => {
@@ -322,24 +496,41 @@ describe("sanitizing mirrored library links and paths in replies (#4392)", () =>
           if (request.prompt.includes("Question turn")) {
             const p1 = "Found on page 1 of [Municipal-Review.txt](file://";
             const p2 = `${p1}${dir}/${rel}#L1-L2).`;
+            const newest = `Final segment: [Municipal-Review.txt](${fileUrl}) and ${rel}.`;
             request.progress?.({ kind: "said", text: p1, delta: p1 });
             await new Promise((r) => setTimeout(r, 10));
             request.progress?.({ kind: "said", text: p2, delta: `${dir}/${rel}#L1-L2).` });
-            return { kind: "finished", reply: p2 };
+            return { kind: "finished", reply: `${p2}\n\n${newest}`, newest };
+          }
+
+          if (request.prompt.includes("Empty newest turn")) {
+            return {
+              kind: "finished",
+              reply: "Done.\n\n[cite:abcd1234]",
+              newest: "[cite:abcd1234]",
+            };
           }
 
           await agent.callTool({
             name: "start_writing",
             arguments: { mindId, paragraph: "¶0+" },
           });
-          const c1 = "Key finding in [Municipal Review](file://";
-          const c2 = `${c1}${dir}/${rel}#L1-L2) and ${rel}.`;
-          request.progress?.({ kind: "said", text: c1, delta: c1 });
-          await new Promise((r) => setTimeout(r, 10));
-          request.progress?.({ kind: "said", text: c2, delta: `${dir}/${rel}#L1-L2) and ${rel}.` });
+          const chunks = [
+            "Key finding in ",
+            "file",
+            `://${dir}/${rel}#L1-L2 and `,
+            "[cite:abcd1234].",
+            " After.",
+          ];
+          let acc = "";
+          for (const delta of chunks) {
+            acc += delta;
+            request.progress?.({ kind: "said", text: acc, delta });
+            await new Promise((r) => setTimeout(r, 5));
+          }
           return {
             kind: "finished",
-            reply: `Key finding in [Municipal Review](${fileUrl}) and ${rel}.`,
+            reply: acc,
           };
         } finally {
           await agent.close();
@@ -357,9 +548,13 @@ describe("sanitizing mirrored library links and paths in replies (#4392)", () =>
     });
     await core.setAgentsEnabled(true);
     const events: NoteTurnEvent[] = [];
+    const draftEvents: NoteDraftEvent[] = [];
     core.on("agents.noteTurn", (e) => {
       events.push(e);
       if (e.state === "working" && e.reply) liveReplies.push(e.reply);
+    });
+    core.on("agents.noteDraft", (e) => {
+      draftEvents.push(e);
     });
 
     try {
@@ -397,11 +592,34 @@ describe("sanitizing mirrored library links and paths in replies (#4392)", () =>
       expect(qStart.kind).toBe("started");
       const qEnd = qStart.kind === "started" ? await waitEnded(qStart.turnId) : null;
       expect(qEnd?.state).toBe("landed");
-      expect(qEnd?.reply).toBe("Found on page 1 of Municipal-Review.");
+      expect(qEnd?.reply).toBe(
+        "Found on page 1 of Municipal-Review.\n\nFinal segment: Municipal-Review and Municipal-Review.",
+      );
+      expect(qEnd?.newest).toBe("Final segment: Municipal-Review and Municipal-Review.");
       for (const live of liveReplies) {
         expect(live).not.toContain("file://");
         expect(live).not.toContain("library/");
       }
+
+      const unseenAfterQ = await core.noteUnseenTurns();
+      const persistedQ = unseenAfterQ.find((t) => t.turnId === qEnd?.turnId);
+      expect(persistedQ?.newest).toBe("Final segment: Municipal-Review and Municipal-Review.");
+
+      const emptyNewestStart = await core.askInNote({
+        mindId: mind.id,
+        pairingId: pairing.id,
+        words: "Empty newest turn",
+      });
+      expect(emptyNewestStart.kind).toBe("started");
+      const emptyNewestEnd =
+        emptyNewestStart.kind === "started" ? await waitEnded(emptyNewestStart.turnId) : null;
+      expect(emptyNewestEnd?.state).toBe("landed");
+      expect(emptyNewestEnd?.newest).toBeUndefined();
+
+      const unseenAfterEmpty = await core.noteUnseenTurns();
+      const persistedEmpty = unseenAfterEmpty.find((t) => t.turnId === emptyNewestEnd?.turnId);
+      expect(persistedEmpty).toBeDefined();
+      expect(persistedEmpty?.newest).toBeUndefined();
 
       const client = await connectToMind(core, mind.id);
       const liveNoteSnapshots: string[] = [];
@@ -418,9 +636,18 @@ describe("sanitizing mirrored library links and paths in replies (#4392)", () =>
       const wEnd = wStart.kind === "started" ? await waitEnded(wStart.turnId) : null;
       expect(wEnd?.state).toBe("landed");
 
+      const streamedDraftText = draftEvents
+        .filter((e): e is Extract<NoteDraftEvent, { kind: "delta" }> => e.kind === "delta")
+        .flatMap((e) => e.parts.map((p) => p.textDelta ?? ""))
+        .join("");
+      expect(streamedDraftText).toBe("Key finding in Municipal-Review and. After.");
+      expect(streamedDraftText).not.toContain("file://");
+      expect(streamedDraftText).not.toContain("library/");
+      expect(streamedDraftText).not.toContain("[cite:");
+
       await client.settled();
       const noteText = readMind(client).textContent;
-      expect(noteText).toContain("Key finding in Municipal Review and Municipal-Review.");
+      expect(noteText).toContain("Key finding in Municipal-Review and. After.");
       expect(noteText).not.toContain("file://");
       expect(noteText).not.toContain("library/");
       for (const snap of liveNoteSnapshots) {

@@ -1,10 +1,10 @@
+import { couldExtendBarePath, sanitizeBarePaths } from "./conversationFilesBarePaths";
 import {
   type ConversationFilesReplyResolver,
   displayNameOf,
   type ParsedLibraryTarget,
   parseLibraryTarget,
   resolveLibraryTarget,
-  sanitizeBarePaths,
 } from "./conversationFilesLinkTarget";
 import { type ConversationFileLookup, foldFileKey } from "./conversationFilesPaths";
 
@@ -198,6 +198,31 @@ export function sanitizeLibraryLinksInReply(
       continue;
     }
 
+    if (ch === "<" && (i === 0 || raw[i - 1] !== "\\")) {
+      const closeAngle = raw.indexOf(">", i + 1);
+      const lineEnd = raw.indexOf("\n", i + 1);
+      if (
+        closeAngle !== -1 &&
+        closeAngle - i <= MAX_LINK_SPAN &&
+        (lineEnd === -1 || closeAngle < lineEnd)
+      ) {
+        const resolved = resolveLibraryTarget(raw.slice(i + 1, closeAngle), resolver);
+        if (resolved) {
+          flushProse(i, false);
+          out += displayNameOf(resolved.hit);
+          i = closeAngle + 1;
+          proseStart = i;
+          continue;
+        }
+      } else if (!landed && lineEnd === -1 && raw.length - i <= MAX_LINK_SPAN) {
+        const inner = raw.slice(i + 1);
+        if (inner === "" || couldExtendBarePath(inner, resolver) === 0) {
+          flushProse(i, false);
+          return out;
+        }
+      }
+    }
+
     if (ch === "[" && (i === 0 || (raw[i - 1] !== "!" && raw[i - 1] !== "\\"))) {
       const parsed = parseLinkEnd(raw, i, landed);
       if (parsed.kind === "hold") {
@@ -210,7 +235,7 @@ export function sanitizeLibraryLinksInReply(
         out += resolved
           ? isPathOrCopyFileName(parsed.linkText, resolved.hit, resolver)
             ? displayNameOf(resolved.hit)
-            : parsed.linkText
+            : sanitizeBarePaths(parsed.linkText, false, resolver).out
           : raw.slice(i, parsed.end);
         i = parsed.end;
         proseStart = i;

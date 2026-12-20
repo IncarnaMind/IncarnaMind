@@ -239,13 +239,14 @@ export const cleanWritingText = (
   clean?: (raw: string, landed: boolean) => string,
 ): string => (clean ? clean(raw, landed) : raw);
 
-export function nextCleanDelta<TTurn extends ReplyWritingTurn>(
-  entry: ActiveReplyWriting<TTurn>,
+export function nextCleanDelta(
+  entry: { readonly chunks: readonly string[]; emittedText: string },
   delta: string,
   clean?: (raw: string, landed: boolean) => string,
 ): string {
   if (!clean) return delta;
-  const safe = clean(entry.chunks.join(""), false);
+  // Hold trailing horizontal whitespace so removing a following citation tag never retracts it.
+  const safe = clean(entry.chunks.join(""), false).replace(/[ \t]+$/, "");
   if (!safe.startsWith(entry.emittedText)) return "";
   const emit = safe.slice(entry.emittedText.length);
   if (emit !== "") entry.emittedText = safe;

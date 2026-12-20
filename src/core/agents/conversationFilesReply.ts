@@ -191,13 +191,22 @@ export function resolveTurnReply(
   mindId: string,
   tokensOfReply: (reply: string) => string[],
   conversationId?: string,
-): { reply: string; citations: NoteCitation[]; storedCitations: NoteCitation[] } {
+  rawNewest?: string,
+): {
+  reply: string;
+  citations: NoteCitation[];
+  storedCitations: NoteCitation[];
+  newest?: string;
+} {
   if (sources.conversationFiles) {
     const resolver = replyFileResolver(sources.conversationFiles, conversationId);
+    const cleanedNewest =
+      rawNewest !== undefined ? stripRawHandlesFromReply(rawNewest, true, resolver).trim() : "";
     return {
       reply: raw ? stripRawHandlesFromReply(raw, true, resolver) : "",
       citations: [],
       storedCitations: [],
+      ...(cleanedNewest !== "" && { newest: cleanedNewest }),
     };
   }
   const persisted =
@@ -220,7 +229,12 @@ export function resolveTurnReply(
     const cited = byToken.get(token);
     return cited ? [cited] : [];
   });
-  return { reply, citations, storedCitations };
+  return {
+    reply,
+    citations,
+    storedCitations,
+    ...(rawNewest !== undefined && { newest: rawNewest }),
+  };
 }
 
 export function previewTurnReply(
