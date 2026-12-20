@@ -1,7 +1,7 @@
 import type { OwnAiClient, OwnAiFailure, OwnAiRunner } from "../adapters";
 import type { OwnAiNarrowOutcome } from "../answers/checks/narrowCheck";
 import type { AgentPairing, OwnAiCheckEnd, OwnAiCheckStart } from "../api";
-import type { SingleSentenceCheckScope } from "./askedChecks";
+import type { CheckRun, SingleSentenceCheckScope } from "./askedChecks";
 import { clientDefinition, isSealedCheckClient } from "./clients";
 import type { ProgressFloor } from "./noteCheckShares";
 import { decideOwnAiPreflight } from "./ownAiPreflight";
@@ -14,6 +14,7 @@ export type CheckTarget =
       /** The User pressed Check, which alone may send a Note in no Folder further (#4292). */
       pressed?: true;
       again?: boolean;
+      allDocuments?: boolean;
       narrow?: SingleSentenceCheckScope;
       onReady?: (agentName: string) => boolean;
     }
@@ -25,13 +26,28 @@ export type CheckTarget =
       scopeMindId: string;
     };
 
+/** Whether a check target widens its Note's search scope to all shared Documents. */
+export const widensToAllDocuments = (target: CheckTarget): boolean =>
+  target.kind === "note" && Boolean(target.allDocuments || target.narrow?.allDocuments);
+
+/** Trailing grant options for a background Note check. */
+export const checkGrantExtras = (
+  target: CheckTarget,
+  onShareChanged: NonNullable<CheckRun["onShareChanged"]>,
+) => ({ onShareChanged, ...(widensToAllDocuments(target) && { allDocuments: true }) });
+
 /** A Check of a Note, file or Canvas the User pressed. */
-export const pressedNote = (mindId: string, again?: boolean): CheckTarget & { kind: "note" } => ({
+export const pressedNote = (
+  mindId: string,
+  again?: boolean,
+  allDocuments?: boolean,
+): CheckTarget & { kind: "note" } => ({
   kind: "note",
   targetId: mindId,
   scopeMindId: mindId,
   pressed: true,
   ...(again && { again }),
+  ...(allDocuments && { allDocuments: true }),
 });
 
 export type OwnAiNoteCheckEnd =
