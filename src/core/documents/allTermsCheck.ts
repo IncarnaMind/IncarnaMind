@@ -121,6 +121,8 @@ function nameTokenSet(db: Database, docId: string): { text: string; tokens: Set<
 
 function docHoldsTerms(
   db: Database,
+  docOf: (seq: number) => number,
+  docIndex: number,
   docId: string,
   low: number,
   high: number,
@@ -137,11 +139,11 @@ function docHoldsTerms(
   if (remaining.length === 0) return true;
   if (high < low) return false;
   for (const p of remaining) {
-    const inBody = db.get<{ rowid: number }>(
-      "SELECT rowid FROM passages_own_fts WHERE passages_own_fts MATCH ? AND rowid BETWEEN ? AND ? LIMIT 1",
+    const hits = db.all<{ rowid: number }>(
+      "SELECT rowid FROM passages_own_fts WHERE passages_own_fts MATCH ? AND rowid BETWEEN ? AND ?",
       [p.quoted, BigInt(low), BigInt(high)],
     );
-    if (inBody === undefined) return false;
+    if (!hits.some((row) => docOf(row.rowid) === docIndex)) return false;
   }
   return true;
 }
@@ -184,7 +186,7 @@ function anyDocumentHoldsAllSplit(
     if (id === undefined || (catalog.firstSeqOfDoc[d] ?? -1) < 0) return false;
     const low = catalog.minSeqOfDoc[d] ?? 2_147_483_647;
     const high = catalog.maxSeqOfDoc[d] ?? -1;
-    return docHoldsTerms(db, id, low, high, checkPairs);
+    return docHoldsTerms(db, catalog.docOf, d, id, low, high, checkPairs);
   };
   const checked = new Set<number>();
 

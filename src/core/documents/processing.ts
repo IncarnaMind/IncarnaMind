@@ -421,6 +421,8 @@ export type Processed =
       textEncoding?: string | null;
       /** PDFs: the highlights and notes the file itself holds (#327). */
       fileAnnotations?: FileAnnotation[];
+      /** Precomputed text-copy shingles built in the processing worker (#231). */
+      shingles?: Uint32Array;
     }
   | { outcome: "no-text"; pageCount: number | null; parts: UnreadParts | null }
   | {
@@ -441,15 +443,10 @@ interface FileUnreadable {
 }
 
 /** The worker stopped mid-job (a crash, or out of memory). */
-interface Crashed {
-  outcome: "crashed";
-  message: string;
-}
+type Crashed = { outcome: "crashed"; message: string };
 
 /** The core stopped the job (its Linked folder was paused): nothing was processed. */
-interface Stopped {
-  outcome: "stopped";
-}
+type Stopped = { outcome: "stopped" };
 
 /** What a version's metadata says of it. */
 export interface VersionMetadata {

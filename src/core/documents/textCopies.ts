@@ -173,21 +173,24 @@ export function createTextCopies(db: Database, now: () => string) {
 
   const unitsOf = (version: TextVersion) =>
     db.all<{ text: string }>(
-      `SELECT text FROM document_pages
-       WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`,
+      `SELECT p.text FROM document_pages p JOIN documents d ON d.id = p.document_id
+       WHERE p.document_id = ? AND p.content_hash = ? AND p.deleted_at IS NULL AND d.processing_version != 0
+       ORDER BY p.page`,
       [version.documentId, version.contentHash],
     );
-
-  const wholeText = (version: TextVersion) =>
-    kept.get(keyOf(version)) ?? keep(version, shinglesOf(unitsOf(version)));
+  const isStaged = (id: string) =>
+    db.get("SELECT 1 FROM documents WHERE id = ? AND processing_version = 0", [id]) !== undefined;
+  const wholeText = (v: TextVersion) =>
+    isStaged(v.documentId)
+      ? new Uint32Array(0)
+      : (kept.get(keyOf(v)) ?? keep(v, shinglesOf(unitsOf(v))));
 
   // A Verify asks the same of every claim. A Document deleted or restored changes the answer
   // without a fingerprint being recorded or forgotten, so the Library's state is part of the key.
   const answers = new Map<string, string[]>();
   const libraryState = () =>
     db.get<{ state: string }>(
-      `SELECT COUNT(*) || ' ' || SUM(deleted_at IS NULL) || ' ' || COALESCE(MAX(updated_at), '')
-         AS state FROM documents`,
+      `SELECT COUNT(*) || ' ' || SUM(deleted_at IS NULL) || ' ' || SUM(processing_version = 0) || ' ' || COALESCE(MAX(updated_at), '') AS state FROM documents`,
     )?.state ?? "";
   const remember = (asked: string, found: string[]) => {
     answers.set(asked, found);
@@ -198,9 +201,13 @@ export function createTextCopies(db: Database, now: () => string) {
     return found;
   };
 
-  function record(version: TextVersion, units: readonly { text: string }[]): Fingerprint {
+  function record(
+    version: TextVersion,
+    units: readonly { text: string }[],
+    precomputed?: Uint32Array,
+  ): Fingerprint {
     answers.clear();
-    const shingles = keep(version, shinglesOf(units));
+    const shingles = keep(version, precomputed ?? shinglesOf(units));
     const sample = sampleOf(shingles);
     const at = now();
     db.run(
@@ -236,7 +243,8 @@ export function createTextCopies(db: Database, now: () => string) {
   function nextMissing(): TextVersion | null {
     const row = db.get<{ id: string; content_hash: string }>(
       `SELECT d.id, d.content_hash FROM documents d
-       WHERE d.deleted_at IS NULL AND d.id NOT IN (SELECT value FROM json_each(?))
+       WHERE d.deleted_at IS NULL AND d.processing_version != 0
+         AND d.id NOT IN (SELECT value FROM json_each(?))
          AND EXISTS (SELECT 1 FROM document_pages p
                      WHERE p.document_id = d.id AND p.content_hash = d.content_hash
                        AND p.deleted_at IS NULL)
@@ -250,9 +258,10 @@ export function createTextCopies(db: Database, now: () => string) {
   }
 
   function fingerprintOf(version: TextVersion): Fingerprint {
+    if (isStaged(version.documentId)) return { shingles: 0, sample: new Uint32Array(0) };
     const row = db.get<{ shingles: number; sample: Uint8Array }>(
-      `SELECT shingles, sample FROM text_fingerprints
-       WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL`,
+      `SELECT f.shingles, f.sample FROM text_fingerprints f JOIN documents d ON d.id = f.document_id
+       WHERE f.document_id = ? AND f.content_hash = ? AND f.deleted_at IS NULL AND d.processing_version != 0`,
       [version.documentId, version.contentHash],
     );
     return row
@@ -362,7 +371,7 @@ export function createTextCopies(db: Database, now: () => string) {
         `SELECT d.id, d.content_hash, f.shingles, f.sample FROM documents d
          JOIN text_fingerprints f ON f.document_id = d.id AND f.content_hash = d.content_hash
            AND f.deleted_at IS NULL
-         WHERE d.deleted_at IS NULL AND f.shingles >= ?
+         WHERE d.deleted_at IS NULL AND d.processing_version != 0 AND f.shingles >= ?
            ${candidates === null ? "" : `AND ${inList("d.id")}`}
          ORDER BY d.created_at, d.rowid`,
         [
