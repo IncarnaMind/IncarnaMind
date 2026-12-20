@@ -1,35 +1,9 @@
-import type { Editor } from "@tiptap/core";
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
-import { answerEnded, citingModel, onlyCitation, setUpWithDocuments } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { boundEditor, headlessEditor, typeText } from "../helpers/editor";
-import { connectToMind, type MindClient } from "../helpers/mindClient";
-import { answerText, note, question, readMind, writeMind } from "../helpers/minds";
-
-/** Puts the cursor in a new, empty paragraph at the end of the editor's document. */
-function startParagraphAtEnd(editor: Editor): void {
-  const end = editor.state.doc.content.size;
-  editor
-    .chain()
-    .insertContentAt(end, { type: "paragraph" })
-    .setTextSelection(end + 1)
-    .run();
-}
-
-/** How many changes this client made itself, from its Yjs state vector. */
-const ownChanges = (client: MindClient) =>
-  Y.decodeStateVector(Y.encodeStateVector(client.doc)).get(client.doc.clientID) ?? 0;
-
-/** The text of the top-level Block whose type is `type`, the last one first. */
-function lastBlockText(doc: ProseMirrorNode, type: string): string | undefined {
-  const blocks: ProseMirrorNode[] = [];
-  doc.forEach((block) => {
-    if (block.type.name === type) blocks.push(block);
-  });
-  return blocks.at(-1)?.textContent;
-}
+import { connectToMind } from "../helpers/mindClient";
+import { note, readMind, writeMind } from "../helpers/minds";
 
 describe("highlighting", () => {
   test("highlighted text round-trips through the Mind's Yjs document, and a restart", async () => {
@@ -96,60 +70,6 @@ describe("highlighting", () => {
 });
 
 describe("smart typography", () => {
-  /**
-   * A sentence with straight quotes, an apostrophe and a double hyphen: a
-   * text Document, and the quote cited from it.
-   */
-  const QUOTE = 'Sailors call them "spring tides" -- the Moon\'s pull is strongest then.';
-  const ALMANAC = `${QUOTE}\n`;
-
-  test("changes what the User types, but not the Answers and Citations the core writes", async () => {
-    const answer =
-      'Sailors\' "spring tides" -- twice a month... come at new and full moon -> (c) 1/2 of it [^1].';
-    const model = citingModel({
-      query: "spring tides",
-      records: (passages) => [{ marker: 1, passage: passages[0]?.id ?? "", quote: QUOTE }],
-      answer,
-    });
-    const { core, client, mind } = await setUpWithDocuments(model, [
-      { name: "Almanac.txt", contents: ALMANAC },
-    ]);
-    // The Answer streams into an editor with smart typography on, as in the app.
-    const editor = boundEditor(client);
-    const asked = question("When are spring tides?");
-    writeMind(client, [asked]);
-    await client.settled();
-    const before = ownChanges(client);
-
-    const result = await core.askQuestion({ mindId: mind.id, questionId: asked.attrs.id });
-    if (!result.asked) throw new Error(`The Question wasn't asked: ${JSON.stringify(result)}`);
-    const ended = await answerEnded(core, result.answerId);
-    expect(ended.event).toBe("finished");
-    await client.settled();
-
-    // The Answer's text and its Citation's quote are exactly as written, straight quotes and all.
-    const written =
-      'Sailors\' "spring tides" -- twice a month... come at new and full moon -> (c) 1/2 of it .';
-    expect(answerText(client, result.answerId)).toBe(written);
-    expect(onlyCitation(client, result.answerId)).toMatchObject({ quote: QUOTE, check: "found" });
-    // The editor shows them unchanged, and wrote nothing back to the core.
-    expect(lastBlockText(editor.state.doc, "answer")).toBe(written);
-    expect(ownChanges(client)).toBe(before);
-
-    // Text the User types in the same editor does change: curly quotes, dashes, an ellipsis.
-    startParagraphAtEnd(editor);
-    typeText(editor, "My note: \"spring\" tides -- it's the Moon's pull...");
-    const typed = "My note: “spring” tides — it’s the Moon’s pull…";
-    expect(lastBlockText(editor.state.doc, "paragraph")).toBe(typed);
-    await client.settled();
-
-    // And the core stored both as they are.
-    const other = await connectToMind(core, mind.id);
-    expect(answerText(other, result.answerId)).toBe(written);
-    expect(onlyCitation(other, result.answerId).quote).toBe(QUOTE);
-    expect(lastBlockText(readMind(other), "paragraph")).toBe(typed);
-  });
-
   test("leaves LaTeX typed between $$ as it is, and picks up again after the formula", () => {
     const editor = headlessEditor();
     editor.commands.setTextSelection(1);

@@ -21,7 +21,8 @@ import { extractDocx } from "./formats/docx";
 import { extractPptx } from "./formats/pptx";
 import { refuseMisnamed } from "./formats/sniff";
 import { type FigureReading, readWebPage, webUnits } from "./formats/web";
-import { extractXlsx, unreadPartsOf } from "./formats/xlsx";
+import { extractXlsx } from "./formats/xlsx";
+import { unreadPartsOf } from "./formats/xlsxRows";
 import {
   joinCjkLineWraps,
   joinPrintedLines,

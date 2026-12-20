@@ -123,6 +123,7 @@ export const messages = {
   "citation.screen.kept": "在这台电脑上识别。会议结束后，屏幕上的内容都不保留。",
   "citation.screen.picture": "{time} 的共享屏幕",
   "citation.screen.window": "{window} 窗口",
+  "citation.standsAlone": "这条引用单独成段，没有可更新的句子。",
   "citation.steps.count": "第 {at} 处引文，共 {total} 处",
   "citation.steps.label": "引用 {number} 的引文",
   "citation.steps.next": "下一处引文",

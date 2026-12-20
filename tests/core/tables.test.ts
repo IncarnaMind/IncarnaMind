@@ -1,5 +1,4 @@
 import type { JSONContent } from "@tiptap/core";
-import { updateYFragment } from "@tiptap/y-tiptap";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import {
@@ -12,18 +11,10 @@ import {
 import type { NodeJSON } from "../../src/core/answers/blocks";
 import { markdownToBlocks } from "../../src/core/answers/markdown";
 import { citationState } from "../../src/shared/citations";
-import {
-  answerEnded,
-  askAndFinish,
-  citationsIn,
-  citingModel,
-  type ShownPassage,
-  setUpWithDocuments,
-} from "../helpers/citations";
+import { citingModel, type ShownPassage, setUpWithDocuments } from "../helpers/citations";
 import { startCore } from "../helpers/core";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
-import { answerIn, editMind, note, question, readMind, writeMind } from "../helpers/minds";
-import { promptOf } from "../helpers/models";
+import { note, question, readMind, writeMind } from "../helpers/minds";
 import { buildPdf } from "../helpers/pdf";
 
 /** Two pages about tides. */
@@ -110,79 +101,6 @@ const cell = (type: "tableHeader" | "tableCell", ...content: JSONContent[]): JSO
 const text = (value: string): JSONContent => ({ type: "text", text: value });
 
 describe("an Answer that writes a Markdown table", { timeout: 30_000 }, () => {
-  test("gets a table, its markers Citations in their cells, checked and found", async () => {
-    const model = tableModel(TABLE_ANSWER);
-    const { core, client, mind } = await setUpWithDocuments(model, [
-      { name: "Tides.pdf", contents: TIDES },
-    ]);
-
-    const { answerId, finished } = await askAndFinish(core, client, mind.id, "Spring or neap?");
-
-    const blocks: string[] = [];
-    answerIn(client, answerId).forEach((block) => {
-      blocks.push(block.type.name);
-    });
-    expect(blocks).toEqual(["paragraph", "table", "paragraph"]);
-    expect(rowsOf(tableIn(client))).toEqual([
-      ["#Tide", "#When", "#Range"],
-      ["Spring", "At new and full moon [1: found]", "Largest"],
-      ["Neap", "At the quarters [2: found]", "Smallest\nof the month"],
-    ]);
-    // Each column keeps its alignment, cell by cell.
-    const aligns = (tableIn(client).content ?? []).map((row) =>
-      (row.content ?? []).map((each) => each.attrs?.align ?? null),
-    );
-    expect(aligns).toEqual(Array(3).fill(["left", "left", "right"]));
-    expect(citationsIn(client, answerId).map((each) => [each.quote, each.check])).toEqual([
-      [SPRING, "found"],
-      [NEAP, "found"],
-    ]);
-    expect(finished).toMatchObject({ status: "done", droppedMarkers: 0, droppedRecords: 0 });
-    expect(finished.citations).toHaveLength(2);
-  });
-
-  test("the editor reads the table as valid Blocks and has nothing to rewrite, and a later Question sees it as a pipe table", async () => {
-    const model = tableModel(TABLE_ANSWER);
-    const { core, client, mind } = await setUpWithDocuments(model, [
-      { name: "Tides.pdf", contents: TIDES },
-    ]);
-    await askAndFinish(core, client, mind.id, "Spring or neap?");
-
-    // readMind checks the document against the editor's schema.
-    const reader = await connectToMind(core, mind.id);
-    readMind(reader);
-    let rewritten = false;
-    reader.blocks.observeDeep(() => {
-      rewritten = true;
-    });
-    reader.doc.transact(() =>
-      updateYFragment(reader.doc, reader.blocks, readMind(reader), {
-        mapping: new Map(),
-        isOMark: new Map(),
-      }),
-    );
-    expect(rewritten).toBe(false);
-
-    const calls = model.doStreamCalls.length;
-    const asked = question("Which is larger?");
-    editMind(client, (blocks) => [...blocks, asked]);
-    await client.settled();
-    const result = await core.askQuestion({ mindId: mind.id, questionId: asked.attrs.id });
-    if (!result.asked) throw new Error("The Question wasn't asked.");
-    await answerEnded(core, result.answerId);
-    const context = promptOf(model, calls)
-      .map((message) => message.text)
-      .join("\n\n");
-    expect(context).toContain(
-      [
-        "| Tide | When | Range |",
-        "| --- | --- | --- |",
-        "| Spring | At new and full moon [Tides, p. 2 · C1] | **Largest** |",
-        "| Neap | At the quarters [Tides, p. 2 · C2] | Smallest<br>of the month |",
-      ].join("\n"),
-    );
-  });
-
   test("while it streams, no pipes ever show as text, and the table only grows", async () => {
     const seen: NodeJSON[][] = [];
     for (let cut = 0; cut <= TABLE_ANSWER.length; cut++) {

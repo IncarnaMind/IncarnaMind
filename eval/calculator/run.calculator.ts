@@ -1,16 +1,16 @@
 /**
- * The calculator set (./cases.ts, #3393) on a real model, on the three paths a calculated figure
- * takes: an Answer that works it out (`answer`), the Note's check of a right and a wrong sentence
- * (`check`), and a connected agent checking a Note it wrote with IncarnaMind's instructions
- * (`agent`); and the everyday check requests (./checkRequests.ts, #3432), a connected agent asked
- * in the User's own words whether its Note is right (`requests`). Each path opens a core of its
- * own on a temporary data folder, set up as the app's: the Python runtime, the built-in reranker,
- * the chat model the User chose. One JSON line a case's figure or sentence, or a request, goes to
- * CALC_OUT, with every Tool call and result it made.
+ * The calculator set (./cases.ts, #3393) on a real model, on the paths a calculated figure
+ * takes: the Note's check of a right and a wrong sentence (`check`), and a connected agent
+ * checking a Note it wrote with IncarnaMind's instructions (`agent`); and the everyday check
+ * requests (./checkRequests.ts, #3432), a connected agent asked in the User's own words whether
+ * its Note is right (`requests`). Each path opens a core of its own on a temporary data folder,
+ * set up as the app's: the Python runtime, the built-in reranker, the chat model the User chose.
+ * One JSON line a case's figure or sentence, or a request, goes to CALC_OUT, with every Tool
+ * call and result it made.
  *
  * vitest run --config eval/calculator/vitest.config.ts, with INCARNAMIND_EVAL_CHAT_KIND=anthropic,
  * INCARNAMIND_EVAL_CHAT_MODEL and INCARNAMIND_EVAL_CHAT_KEY (eval/README.md), and CALC_OUT,
- * CALC_ARM, CALC_ROUND, CALC_PATHS (answer,check,agent,requests), CALC_CASES (ids or their
+ * CALC_ARM, CALC_ROUND, CALC_PATHS (check,agent,requests), CALC_CASES (ids or their
  * starts, of either set), CALC_CAP_USD (a path stops past it). CALC_DRY=1 checks the sets only,
  * with no model.
  */
@@ -22,13 +22,10 @@ import { fileURLToPath } from "node:url";
 import type { LanguageModelV4CallOptions } from "@ai-sdk/provider";
 import { type ModelMessage, wrapLanguageModel } from "ai";
 import { expect, test } from "vitest";
-import type { AnalysisRuntime, ChatModelFactory, ConversationAnswer, Core } from "../../src/core";
+import type { AnalysisRuntime, ChatModelFactory, Core } from "../../src/core";
 import { agentSocketPath } from "../../src/core/agents";
 import { createFakeEmbedder } from "../../src/core/embedding/fake";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
-import { answerBlocks } from "../../src/shared/answerBlocks";
-import type { NodeJSON } from "../../src/shared/blockJson";
-import { readCalculatedFigureAttributes } from "../../src/shared/calculatedFigures";
 import { claimCheckShown } from "../../src/shared/claimChecks";
 import type { legacyAgentClient } from "../../tests/helpers/agentClients";
 import { buildAgentShim } from "../../tests/helpers/agents";
@@ -42,33 +39,19 @@ import { createLog, type Log } from "../lib/log";
 import { createWorkerCrossEncoder } from "../lib/rerank";
 import { CALCULATOR_CASES, type CalculatorCase } from "./cases";
 import { CHECK_REQUESTS, type CheckRequest } from "./checkRequests";
-import {
-  figureIn,
-  matches,
-  readingsOf,
-  type ShownFigure,
-  scoreAnswer,
-  scoreCheck,
-  toolResults,
-  wrongValueOf,
-} from "./score";
+import { figureIn, matches, readingsOf, scoreCheck, toolResults, wrongValueOf } from "./score";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const OUT = process.env.CALC_OUT ?? "";
 const ARM = process.env.CALC_ARM ?? "unnamed";
 const ROUND = Number(process.env.CALC_ROUND ?? "0");
-const PATHS = (process.env.CALC_PATHS ?? "answer,check,agent")
-  .split(",")
-  .map((each) => each.trim());
+const PATHS = (process.env.CALC_PATHS ?? "check,agent").split(",").map((each) => each.trim());
 const CHOSEN = process.env.CALC_CASES?.split(",").map((each) => each.trim());
 const CAP_USD = Number(process.env.CALC_CAP_USD ?? "1");
 const DRY = process.env.CALC_DRY === "1";
-/** CALC_NOTE_CHECK=1: an Answer whose figure leaves out its scale or unit is put in a Note and checked. */
-const NOTE_CHECK = process.env.CALC_NOTE_CHECK === "1";
 /** Requests at once: enough to finish a round in minutes, few enough to stay under the key's limit. */
 const AT_ONCE = 4;
 const AGENTS_AT_ONCE = 3;
-const ANSWER_TIMEOUT_MS = 300_000;
 
 const chosen = <T extends { id: string }>(list: readonly T[]): T[] =>
   list.filter((each) => !CHOSEN || CHOSEN.some((start) => each.id.startsWith(start)));
@@ -407,187 +390,6 @@ async function libraryFor(
 
 const failedOf = (heard: readonly Heard[]) =>
   heard.flatMap((each) => (each.failed ? [each.failed.slice(0, 200)] : []));
-
-/** An Answer's text as the User reads it, and where each calculated figure's words stand in it. */
-function readAnswer(nodes: readonly NodeJSON[]): { text: string; figures: ShownFigure[] } {
-  let text = "";
-  const figures: ShownFigure[] = [];
-  const walk = (list: readonly NodeJSON[]) => {
-    for (const node of list) {
-      if (node.type === "text") text += node.text ?? "";
-      else if (node.type === "calculatedFigure") {
-        const figure = readCalculatedFigureAttributes(node.attrs)?.figure;
-        const shown = figure?.shown ?? "";
-        figures.push({
-          value: figure?.value ?? "",
-          shown,
-          start: text.length,
-          end: text.length + shown.length,
-        });
-        text += shown;
-      } else {
-        walk(node.content ?? []);
-        text += node.type === "paragraph" || node.type === "heading" ? "\n" : " ";
-      }
-    }
-  };
-  walk(nodes);
-  return { text, figures };
-}
-
-async function answerPath(setup: Setup) {
-  const byQuestion = new Map(cases.map((each) => [each.question, each.id]));
-  const opened = await libraryFor("answer", setup, (prompt) => {
-    for (const [question, id] of byQuestion) if (prompt.includes(question)) return id;
-    return null;
-  });
-  const { library, heard, idsOf } = opened;
-  const { core } = library;
-  try {
-    let stopped = false;
-    await inTurn(cases, AT_ONCE, async (each) => {
-      if (stopped) return;
-      const started = Date.now();
-      const asked = await core.askInConversation({
-        text: each.question,
-        scope: { folderIds: [], tagIds: [], documentIds: idsOf(each) },
-      });
-      if (!asked.asked) throw new Error(`${each.id} wasn't asked: ${JSON.stringify(asked)}`);
-      const ended = await new Promise<boolean>((resolve) => {
-        const timer = setTimeout(() => done(false), ANSWER_TIMEOUT_MS);
-        const stops = [
-          core.on("answer.finished", ({ answerId }) => answerId === asked.answerId && done(true)),
-          core.on("answer.failed", ({ answerId }) => answerId === asked.answerId && done(true)),
-        ];
-        function done(inTime: boolean) {
-          clearTimeout(timer);
-          for (const stop of stops) stop();
-          resolve(inTime);
-        }
-      });
-      const seconds = (Date.now() - started) / 1000;
-      const { messages } = await core.getConversation(asked.conversation.id);
-      const answer = messages.find((message) => message.id === asked.answerId);
-      if (answer?.kind !== "answer") throw new Error(`${each.id}: no Answer.`);
-      const { text, figures } = readAnswer(answerBlocks(answer));
-      const mine = heard.filter((request) => request.key === each.id);
-      /** What each call of `tool` told the model, once each. */
-      const told = (tool: string) => [
-        ...new Set(
-          mine.flatMap((request) =>
-            request.results.filter((result) => result.tool === tool).map((result) => result.output),
-          ),
-        ),
-      ];
-      const scored = scoreAnswer(each, text, figures);
-      const leftOut =
-        scored.figure.chars !== null &&
-        (scored.figure.unitShown !== "right" ||
-          scored.wrongWorkedOut.some((reason) => /left out|unit:/.test(reason)));
-      const noteCheck =
-        NOTE_CHECK && leftOut ? await checkedInNote(core, each, answer, text) : null;
-      out("answer", {
-        arm: ARM,
-        round: ROUND,
-        path: "answer",
-        id: each.id,
-        language: each.language,
-        kind: each.kind,
-        minorUnit: each.minorUnit === true,
-        scaled: each.scaled,
-        status: ended ? answer.status : "timed-out",
-        error: answer.errorMessage ?? null,
-        seconds,
-        requests: mine.length,
-        failedRequests: failedOf(mine),
-        ...scored,
-        text,
-        markdown: answer.text,
-        noteCheck,
-        shownFigures: figures,
-        figures: answer.figures.map((figure) => ({
-          marker: figure.marker,
-          label: figure.label,
-          formula: figure.formula,
-          value: figure.value,
-          unit: figure.unit,
-          shown: figure.shown,
-          inputs: figure.inputs.map((input) => ({
-            name: input.name,
-            chars: input.number.chars,
-            quote: input.citation.quote,
-          })),
-        })),
-        calls: mine.flatMap((request) => request.calls),
-        calculated: told("calculate"),
-        analysed: told("run_analysis"),
-      });
-      if ((await spentUsd(core)) > CAP_USD) stopped = true;
-    });
-    await opened.settled();
-    return {
-      spent: await spentUsd(core),
-      stopped,
-      requests: heard.length,
-      untagged: heard
-        .filter((request) => request.key === null)
-        .map((request) => request.system.slice(0, 40)),
-      failed: failedOf(heard),
-    };
-  } finally {
-    await opened.close();
-  }
-}
-
-/**
- * The Answer in a Note of a Folder that holds only its case's Document, and IncarnaMind's own
- * check of it. Added as the User adds it (`added`), its sentences keep the Answer's own marks, so
- * the check sends only what is left; written as the reader sees it (`read`), every sentence is
- * judged. Each sentence's mark, the figure's first.
- */
-async function checkedInNote(
-  core: Core,
-  each: CalculatorCase,
-  answer: ConversationAnswer,
-  read: string,
-) {
-  const folder = await core.createLibraryGroup({ name: `${each.id} ${ROUND}`, description: "" });
-  const names = [each.document.name, ...(each.sheet ? [each.sheet.name] : [])];
-  const documentIds = (await core.listDocuments())
-    .filter((doc) => names.includes(doc.name))
-    .map((doc) => doc.id);
-  if (documentIds.length > 0) await core.moveToFolder({ documentIds, folderId: folder.id });
-  const shown = answer.figures[0]?.shown ?? "";
-  const checked = async (blocks: NodeJSON[]) => {
-    const mind = await core.createMind({ title: "Answer", folderId: folder.id });
-    const client = await connectToMind(core, mind.id);
-    try {
-      writeMind(client, blocks);
-      await client.settled();
-      const run = await core.checkMind({
-        requestId: `${ARM}-${ROUND}-note-${mind.id}`,
-        mindId: mind.id,
-        mode: "all",
-      });
-      const marks = [...(await marksOf(core, client, folder.id)).entries()]
-        .map(([sentence, mark]) => ({ sentence, ...mark }))
-        .sort((a, b) => Number(b.sentence.includes(shown)) - Number(a.sentence.includes(shown)));
-      return { run: run.kind, marks };
-    } finally {
-      await core.deleteMind(mind.id);
-    }
-  };
-  const paragraphs = read
-    .split(/\n\s*\n/)
-    .map((line) => line.replace(/\s+/g, " ").trim())
-    .filter(Boolean)
-    .map((line, at) => ({
-      type: "paragraph",
-      attrs: { id: `line-${at}` },
-      content: [{ type: "text", text: line }],
-    }));
-  return { added: await checked(answerBlocks(answer)), read: await checked(paragraphs) };
-}
 
 interface Sentence {
   each: CalculatorCase;
@@ -1294,15 +1096,13 @@ test(
       const started = Date.now();
       log(`${path}: ${path === "requests" ? requests.length : cases.length} cases`);
       const result =
-        path === "answer"
-          ? await answerPath(setup)
-          : path === "check"
-            ? await checkPath(setup)
-            : path === "agent"
-              ? await agentPath(setup)
-              : path === "requests"
-                ? await requestsPath(setup)
-                : null;
+        path === "check"
+          ? await checkPath(setup)
+          : path === "agent"
+            ? await agentPath(setup)
+            : path === "requests"
+              ? await requestsPath(setup)
+              : null;
       if (!result) throw new Error(`No path "${path}".`);
       summary[path] = { ...result, seconds: (Date.now() - started) / 1000 };
       log(`${path}: done, US$${result.spent.toFixed(4)}`);

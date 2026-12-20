@@ -8,9 +8,8 @@ It drives the core's public interface in Node, the way the desktop app's UI does
 2. It turns embeddings on with the built-in model, as a User can in Settings (they are off by default, ADR-0009), adds the seven generated sample PDFs in `eval/data/` (made for this repository and licensed under Apache-2.0) and the five real Documents in `eval/data/real/` (each under a licence or statute that allows redistribution; see [`eval/data/README.md`](data/README.md)) and the five Chinese Wikipedia articles in `retrieval/fixtures/` with `addDocuments`, and waits until each is processed: text extracted, Passages built and embedded with the real built-in model, multilingual-e5-small.
 3. It searches for each Question with `searchPassages` in hybrid, keyword and vector mode, and scores the top 5. A cross-lingual Question with a translated query is searched with that too.
 4. It reranks keyword search's top 20 with the built-in reranking model, mmarco-mMiniLMv2-L12-H384, as the search Tool does by default, with embeddings off, and scores the top 5 again ("keyword top 20 + rerank"; see [Keyword + rerank](#keyword--rerank)). Then, with embeddings off as Users have them, it runs the search Tool itself for each Question and scores the Passages it hands the model: this is the gate ("search Tool"). Then it reranks what the search Tool hands a reranker with embeddings on (keyword search's top 10 and vector search's top 10, each Passage once) with the same model ("hybrid + rerank", reported only). Other reranking candidates, when given, are scored both ways too. Then the built-in model reranks the candidates of seven other searches, with embeddings off, reported only (see [Other ways to find the candidates](#other-ways-to-find-the-candidates)).
-5. When a chat model is given, it turns embeddings off again, as Users have them by default (the vectors stay, unused), asks each Question with `askQuestion` and scores the Citations of each Answer. The core reranks those Answers' searches with the real built-in reranking model, as the app does.
-6. It does steps 1 to 5 again for the every-format set (see [Every format](#every-format)), in a temporary data folder of its own: Word, PowerPoint, Excel, CSV, Markdown, plain-text and PDF Documents, Transcripts and Web pages, asked about the hard places in each. That set is reported per format and never gates.
-7. It writes a report under `eval/results/` and prints a summary.
+5. It does steps 1 to 4 again for the every-format set (see [Every format](#every-format)), in a temporary data folder of its own: Word, PowerPoint, Excel, CSV, Markdown, plain-text and PDF Documents, Transcripts and Web pages, asked about the hard places in each. That set is reported per format and never gates. (The `askQuestion` Citation step was removed with the built-in asking methods in #4689.)
+6. It writes a report under `eval/results/` and prints a summary.
 
 The command fails (exit code 1) when a gating target is missed. It isn't part of `npm test` or CI's default run.
 
@@ -492,26 +491,17 @@ The check now ignores letter case, reads "[^3]" as "[3]", and finds a quote with
   - `retrieval/formats.json`: the every-format set's Questions.
   - `retrieval/formats/`: its Documents (`files/`), the script that writes them, and `ATTRIBUTION.md`.
 - **The checks evaluation:** `checks/`, with its labels, Documents and README.
-- **The calculations evaluation:** `calculations/`, with its Questions, Documents, scoring and README.
 - **Tests of the evaluation itself:** these run with `npm test`, without the model.
   - `tests/eval/scoring.test.ts` checks how the evaluation scores sentences, Citations, hits and the reviewer sheet.
-  - `tests/eval/citations.test.ts` runs the Citation part through a core with a scripted model.
   - `tests/eval/timing.test.ts` checks the timings: the first-text rule, the written-twice check, that recording changes nothing sent to the model, and the search settings.
   - `tests/eval/recordedCitations.test.ts` checks the Citations of the 2026-10-07 run again with today's check.
   - `tests/eval/smallModelCitations.test.ts` shows, without a model, the ways a small model's Citations of the gating set's long PDFs aren't found (#67): records written by hand, through the core's citation session, over the stored text of their pages.
   - `tests/eval/formatSet.test.ts` checks the every-format set against the stored text; `tests/eval/formatScoring.test.ts`, its figures and reports; `tests/eval/formatCitations.test.ts`, the Citation check on every Location kind.
   - `tests/eval/checkSet.test.ts` checks the checks evaluation's labels against the stored text; `tests/eval/checkScoring.test.ts`, its scoring; `tests/eval/checkPipeline.test.ts`, its pipeline through a core with a scripted model.
-  - `tests/eval/calculationScoring.test.ts` checks the calculations evaluation's scoring and its set.
-  - `tests/eval/calculationEvidence.test.ts` scores the calculations evaluation's kept Answers again and checks its published results.
-  - `tests/eval/skillCases.test.ts` checks the finance and law Skills' case table: six Skills, each in both languages, with its invented Documents.
 
 ## The checks evaluation
 
 `npm run eval` also runs the checks evaluation when a chat model is given (`npm run eval -- eval/checks` runs it alone): Find support's 200 labelled sentences and verify's 10 received documents, run end to end against one Folder and scored against the labels, with the bars of #86, #96 and #97 reported until those exist (#86). See `checks/README.md`.
-
-## The calculations evaluation
-
-`npm run eval` also runs the calculations evaluation (`npm run eval -- eval/calculations` runs it alone): 80 Questions in English and Chinese whose Answers work figures out from made-up reports, a deck, a Word file, a workbook and a survey, each result scored on its own, with the calculate Tool offered and withheld (#441). With no chat model, a scripted model answers as the set says, with no key and no network. See `calculations/README.md`.
 
 ## Repeated checks
 
@@ -519,24 +509,12 @@ The check now ignores letter case, reads "[^3]" as "[3]", and finds a quote with
 
 ## Answer sentences against their quotes
 
-`npm run eval:support` checks sentences an Answer might write against the quote each cites, as an Answer in the assistant checks them before it ends, on a real chat model (#2311): the walk's two sentences that kept a green check, held-out sentences of the same two mistakes, controls their quotes support, and Find support's supported sentences that state a date. `npm run eval` doesn't run it. See `answerSupport/README.md`.
+`npm run eval:support` checks sentences against the quote each cites, one at a time through `checkClaim` as Check this Note checks them, on a real chat model (#2311): the walk's two sentences that kept a green check, held-out sentences of the same two mistakes, controls their quotes support, and Find support's supported sentences that state a date. `npm run eval` doesn't run it. See `answerSupport/README.md`.
 
 ## The hard tier
 
 `npm run eval:hard` asks harder Questions of a library at scale: public Documents across domains, fetched at evaluation time and never committed, in every retrieval mode with embeddings on, reported per domain and difficulty and never gating. `npm run eval` doesn't run it. See `hard/README.md`.
 
-## The citation benchmark
-
-`npm run eval:citations` asks one model the citation benchmark's 150 Questions, in English and Chinese, through the app's own Answers path, checks each Answer's Note as Check this Note does, and keeps every Answer, Citation, Location, check result, setting, token, cost and time in a run file per model and language, resuming where a run stopped (#1999). `npm run eval:citations:score` scores quote found, supported, figure right and what the check catches of each miss, and writes a results page that leads with the misses. A run on a model with a price needs a cap; `npm run eval:citations:estimate` prints the expected cost first. See `citations/README.md`; `tests/eval/citationBenchmark.test.ts` checks the scorers, the cap, the scan and the results page.
-
 ## The harness bake-off
 
-`npm run eval:harness` asks 30 requests, in English and Chinese, of IncarnaMind's Run engine, Claude Code and Codex on the same model, the outside two reaching the Documents only through IncarnaMind's MCP server, and reports one results table per model (#1208). `npm run eval` doesn't run it. See `harness/README.md`; `tests/eval/harnessScoring.test.ts` checks its scoring and its adapter to Anthropic's API.
-
-## Reports from a cited Mind
-
-`npm run eval:reports` turns a Mind whose Notes cite two sample papers (6 Citations, in English and in Chinese, and 20) into a report with the built-in Skill "mind-to-report" forced, on a real chat model, in the Answer and in a new Mind (#1800). Each run counts the claims kept with a working Citation that opens the Mind's Location (and how many are its very record), the claims kept with none (a model judges that), every source or id left as text in the report and its Markdown export, and how often the app had to make an id written as text its Citation. `INCARNAMIND_EVAL_REPORTS` lists case ids (`reports/cases.ts`), `INCARNAMIND_EVAL_REPORTS_RUNS` sets the runs of each (10). About $0.003 a run on Claude Haiku 5.5 and $0.08 on Sonnet 5.5.
-
-## The finance and law Skills
-
-`npm run eval:skills` forces each built-in finance and law Skill in turn — covenant summary, CIM red flags, earnings review, credit memo outline, deposition summary and chronology — on a real chat model, over invented English and Chinese Documents in `skills/documents/` (#1938). Every run must write a note rather than answer in the panel; the note must state its case's facts; every Citation in it must be found by the app's own check; and no marker may stand without its Citation. `INCARNAMIND_EVAL_SKILLS` lists case ids (`skills/cases.ts`). Each run's note and verdicts go into `eval/results/<start time>-skills/report.md`.
+`npm run eval:harness` asks 30 requests, in English and Chinese, of Claude Code and Codex on the same model, reaching the Documents only through IncarnaMind's MCP server, and reports one results table per model (#1208). `npm run eval` doesn't run it. See `harness/README.md`; `tests/eval/harnessScoring.test.ts` checks its scoring and its adapter to Anthropic's API.

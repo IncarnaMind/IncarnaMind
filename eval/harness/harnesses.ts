@@ -17,8 +17,6 @@ import { NOT_IN_A_FOLDER_ID } from "../../src/core";
 import { costOf } from "../../src/core/cost/price";
 import { catalogFacts, modelsProviderOfKind } from "../../src/core/providers/catalog";
 import type { createAiSdkChatModel } from "../../src/core/providers/models";
-import { markersIn } from "../../src/shared/answerBlocks";
-import { runCase } from "../everyday/asking";
 import { requestFailures } from "../everyday/checks";
 import { DATED_TEXTS } from "../everyday/dated";
 import { citedClaims } from "../everyday/dates";
@@ -85,51 +83,6 @@ const turnsOf = (each: HarnessCase) => [...(each.before ?? []), each.request];
 
 const pointsBack = (each: HarnessCase, reply: string) =>
   each.expected.noEarlier === true && POINTS_BACK.test(reply);
-
-export async function runOurs(
-  handle: HarnessLibraryHandle,
-  setup: HarnessSetup,
-  each: HarnessCase,
-  run: number,
-): Promise<HarnessRun> {
-  const model = `${setup.chat.kind}/${setup.chat.modelId}`;
-  const result = await runCase(handle.library, handle.scoped, setup.judge, model, each, {
-    checkModel: handle.checkModel,
-  });
-  const usage = usageOf(result.usage);
-  const dead = result.failures.flatMap((failure) =>
-    failure.kind === "dead-markers" ? failure.markers : [],
-  );
-  return {
-    harness: "incarnamind",
-    model,
-    id: each.id,
-    run,
-    language: each.language,
-    library: each.library,
-    group: each.group,
-    persona: each.persona,
-    turns: turnsOf(each),
-    replies: [result.reply],
-    failures: result.failures,
-    error: result.error,
-    support: result.support,
-    claims: result.claims,
-    figures: figuresOf(each, result.reply),
-    pointsBack: pointsBack(each, result.reply),
-    cited: new Set(markersIn(result.reply)).size - dead.length,
-    unbacked: dead.length + result.droppedMarkers,
-    usage,
-    costUsd: costUsd(setup.chat, usage),
-    reportedCostUsd: null,
-    seconds: result.answeredSeconds,
-    startupSeconds: 0,
-    toolCalls: result.calls.length,
-    otherCalls: [],
-    toolsOffered: [],
-    record: result.calls,
-  };
-}
 
 function readLines<T>(file: string): T[] {
   if (!existsSync(file)) return [];

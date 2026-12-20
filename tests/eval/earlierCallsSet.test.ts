@@ -241,7 +241,7 @@ describe("A case of the earlier-call set", { timeout: 240_000 }, () => {
       },
     ]);
     // Each button heard the live call's lines, and was sent the earlier call's found for them.
-    const pressed = calls.filter((call) => call.prompt.includes("<help>"));
+    const pressed = calls.filter((call) => call.prompt.includes("pressed a button for help"));
     expect(pressed.length).toBeGreaterThanOrEqual(3);
     for (const call of pressed) {
       expect(call.prompt).toContain("Where would our data actually be stored?");
@@ -284,7 +284,8 @@ describe("A case of the earlier-call set", { timeout: 240_000 }, () => {
         .flatMap(passagesIn)
         .filter((each) => each.text.includes(EUROPE))
         .map((each) => each.tag);
-    const pressed = (calls: ModelCall[]) => calls.filter((call) => call.prompt.includes("<help>"));
+    const pressed = (calls: ModelCall[]) =>
+      calls.filter((call) => call.prompt.includes("pressed a button for help"));
     const reading = {
       earlierAsThis: false,
       thenWithWhen: true,
@@ -417,12 +418,8 @@ describe("An earlier call dated before the live one", { timeout: 240_000 }, () =
           modelId: "local-model",
         });
         await core.updateSettings({ user: { chatModel: { providerId, modelId: "local-model" } } });
-        const recording = (await core.listMeetings()).find(
-          (meeting) => meeting.id === opened.meeting?.id,
-        );
-        if (!recording) throw new Error("The live call is gone.");
-        const asked = await core.askInConversation({
-          mindId: recording.mindId,
+        const asked = await core.askMeetingQuestion({
+          meetingId: opened.meeting.id,
           text: each.lastTime,
         });
         if (!asked.asked) throw new Error(`Not asked: ${JSON.stringify(asked)}`);

@@ -19,8 +19,8 @@
  * asks for it.
  */
 import { parseCellRef, type TextUnit, type WorkbookFacts } from "../../../shared/units";
-import type { UnreadParts } from "../../api";
 import { cellName, ERROR_CODES, moveFormula, parseFormula } from "../../workbooks/parse";
+import { putWorkedValues } from "../../workbooks/worked";
 import { ExtractionError } from "./errors";
 import { type Cell, gridUnits, MAX_CELLS, MAX_ROWS, type Sheet, type Workbook } from "./grid";
 import { displayNumber, displayText } from "./numberDisplay";
@@ -41,7 +41,14 @@ import {
   readDrawings,
   readNotes,
 } from "./xlsxDrawings";
-import { damagedCut, setAsideRows, tableFilters, watchedChunks } from "./xlsxRows";
+import {
+  brokenPart,
+  cutRows,
+  setAsideRows,
+  tableFilters,
+  watchedChunks,
+  wordsKept,
+} from "./xlsxRows";
 import { readFont, readStyles, struckStyles, type WorkbookStyles } from "./xlsxStyles";
 import {
   child,
@@ -53,7 +60,7 @@ import {
   textOf,
   type XmlElement,
 } from "./xml";
-import { openPackage, PartTooLargeError } from "./zip";
+import { openPackage } from "./zip";
 
 /** The largest a sheet or the shared strings may inflate to while being read. */
 const MAX_STREAMED_BYTES = 256 * 1024 * 1024;
@@ -101,12 +108,6 @@ const LAYOUT_PARTS = [...SHEET_PARTS, "sheetView", "sheetFormatPr", "drawing"];
 
 /** An XML boolean, as Excel ("1") and LibreOffice ("true") write one. */
 const flagOn = (value: string | undefined): boolean => value === "1" || value === "true";
-
-/** A sheet part that won't inflate or parse: the file is damaged there, not over a limit. */
-const brokenPart = (error: unknown) =>
-  error instanceof ExtractionError &&
-  error.reason === "unreadable" &&
-  !(error instanceof PartTooLargeError);
 
 const isHiddenSheet = (entry: XmlElement) =>
   entry.attrs.state === "hidden" || entry.attrs.state === "veryHidden";
@@ -175,15 +176,17 @@ export async function readWorkbook(
   const shared: string[] = [];
   const sharedRuns = new Map<number, TextRun[]>();
   const sharedPart = partOfType(rels, "/sharedStrings", "xl/sharedStrings.xml");
+  let stringsCut = false;
   if (zip.has(sharedPart)) {
-    const chunks = zip.textChunks(sharedPart, MAX_STREAMED_BYTES);
-    for await (const si of streamElements(chunks, ["si"])) {
+    const strings = watchedChunks(zip.textChunks(sharedPart, MAX_STREAMED_BYTES), "sst");
+    for await (const si of streamElements(strings.chunks, ["si"], /* lastMayBeCut */ true)) {
       if (looks) {
         const runs = stringRuns(si, looks);
         if (runs) sharedRuns.set(shared.length, runs);
       }
       shared.push(stringItem(si));
     }
+    stringsCut = !strings.whole();
   }
 
   const sheets: Sheet[] = [];
@@ -192,7 +195,7 @@ export async function readWorkbook(
   const hiddenSheets: string[] = [];
   const rowsCut: { sheet: string; from: number }[] = [];
   const sheetsNotRead: string[] = [];
-  const damagedSheets: string[] = [];
+  const damaged = new Map<string, number>();
   const entries = descendants(workbook, "sheet");
   const ordered = readHidden
     ? [...entries.filter((entry) => !isHiddenSheet(entry)), ...entries.filter(isHiddenSheet)]
@@ -216,7 +219,7 @@ export async function readWorkbook(
       continue;
     }
     if (!part || !zip.has(part)) {
-      damagedSheets.push(name);
+      damaged.set(name, 1);
       continue;
     }
     // The hidden sheets' pass: the visible pass's cut is kept, and the limits start again, so
@@ -263,7 +266,6 @@ export async function readWorkbook(
     const struckColumns = new Map<number, number[]>();
     const stream = watchedChunks(zip.textChunks(part, MAX_STREAMED_BYTES));
     let stopped = false;
-    let broken = false;
     try {
       for await (const element of streamElements(
         stream.chunks,
@@ -285,6 +287,7 @@ export async function readWorkbook(
           if (is(element, "drawing")) drawingIds[drawingIds.length - 1] = element.attrs["r:id"];
           continue;
         }
+        wordsKept(element, shared);
         rowNumber = element.attrs.r ? Number(element.attrs.r) : rowNumber + 1;
         if (look) readRow(element, rowNumber, look);
         const cells = elements(element).filter((each) => is(each, "c"));
@@ -338,10 +341,10 @@ export async function readWorkbook(
       }
     } catch (error) {
       if (!brokenPart(error)) throw error;
-      broken = true;
+      damaged.set(name, rowNumber + 1);
     }
     // A damaged sheet keeps the rows read before the damage, so a Citation of them still holds.
-    if (broken || (!stopped && !stream.whole())) damagedSheets.push(name);
+    if (!stopped && !stream.whole()) damaged.set(name, rowNumber + 1);
     setAsideRows(sheet, {
       hidden: hiddenRows,
       partlyStruck,
@@ -369,14 +372,13 @@ export async function readWorkbook(
       ? { empty: true as const }
       : {}),
   }));
-  const cut = [...rowsCut, ...damagedCut(sheets, damagedSheets)];
   const facts: WorkbookFacts = {
     ...(date1904 ? { date1904: true as const } : {}),
     ...(["1", "true"].includes(calc.iterate ?? "") ? { iterate: true as const } : {}),
     ...(calc.calcMode === "manual" ? { manual: true as const } : {}),
-    ...(cut.length > 0 ? { cut } : {}),
-    ...(hiddenSheets.length + sheetsNotRead.length + damagedSheets.length > 0
-      ? { unread: [...hiddenSheets, ...sheetsNotRead, ...damagedSheets] }
+    ...cutRows(rowsCut, damaged),
+    ...(hiddenSheets.length + sheetsNotRead.length + damaged.size > 0
+      ? { unread: [...hiddenSheets, ...sheetsNotRead, ...damaged.keys()] }
       : {}),
     ...(sheetList.length > 0 ? { sheets: sheetList } : {}),
   };
@@ -388,9 +390,10 @@ export async function readWorkbook(
     hiddenSheets,
     rowsCut,
     sheetsNotRead,
-    damagedSheets,
+    damagedSheets: [...damaged.keys()],
     facts,
     unreadable: pkg.unreadable,
+    ...(stringsCut && { stringsCut: true as const }),
   };
   if (!looks) return read;
   const budget: ImageBudget = { left: MAX_WORKBOOK_IMAGE_BYTES };
@@ -550,7 +553,8 @@ async function readSheetExtras(
  * no number to show, which isn't 0.
  */
 function savedNoResult(c: XmlElement): boolean {
-  if (!child(c, "f") || (c.attrs.t !== undefined && c.attrs.t !== "n")) return false;
+  if (!child(c, "f") || (c.attrs.t !== undefined && c.attrs.t !== "n" && c.attrs.t !== "s"))
+    return false;
   const v = child(c, "v");
   return !v || textOf(v).trim() === "";
 }
@@ -572,6 +576,7 @@ function readCell(
   let sharedIndex: number | undefined;
   let date: true | undefined;
   if (type === "s") {
+    if (!v || raw.trim() === "") return null;
     sharedIndex = Number(raw);
     value = shared[sharedIndex] ?? "";
   } else if (type === "inlineStr") value = stringItem(child(c, "is") ?? c);
@@ -624,18 +629,9 @@ export async function extractXlsx(
   const workbook = await readWorkbook(bytes, limits, undefined, readHidden);
   if (noSheetRead(workbook))
     throw new ExtractionError("unreadable", "No sheet of the workbook could be read whole.");
-  return { units: gridUnits(workbook.sheets, true, 1, workbook.facts), workbook };
-}
-
-/** The parts of the workbook that weren't read, for the unread list (#740); null when all of it was. */
-export function unreadPartsOf(workbook: Workbook): UnreadParts | null {
-  const { hiddenSheets, rowsCut, sheetsNotRead, damagedSheets = [] } = workbook;
-  return hiddenSheets.length === 0 &&
-    rowsCut.length === 0 &&
-    sheetsNotRead.length === 0 &&
-    damagedSheets.length === 0
-    ? null
-    : { hiddenSheets, rowsCut, sheetsNotRead, ...(damagedSheets.length > 0 && { damagedSheets }) };
+  const units = gridUnits(workbook.sheets, true, 1, workbook.facts);
+  await putWorkedValues(units, workbook, () => readWorkbook(bytes, limits, undefined, true));
+  return { units, workbook };
 }
 
 /** Text a cell holds that its shown text alone would read as a number, TRUE or an error. */

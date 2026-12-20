@@ -16,7 +16,7 @@ import { createLog } from "../lib/log";
 import { HARNESS_CASES, type HarnessCase, type HarnessLibrary } from "./cases";
 import { claudeMcpConfig } from "./claudeCode";
 import { CODEX_OFF, codexSettings } from "./codex";
-import { type HarnessSetup, type OutsideRecord, runOurs, runOutside } from "./harnesses";
+import { type HarnessSetup, type OutsideRecord, runOutside } from "./harnesses";
 import { documentsOf, openHarnessLibrary, SHIM } from "./libraries";
 import { startModelProxy } from "./modelProxy";
 import type { OutsideRunOptions } from "./outside";
@@ -27,7 +27,7 @@ import { HARNESS_INSTRUCTIONS, HARNESS_SKILL, HARNESS_TOOLS } from "./wording";
 const ROOT = resolve(__dirname, "../..");
 const PREFIX = "INCARNAMIND_EVAL_HARNESS";
 const LIBRARIES: readonly HarnessLibrary[] = ["papers", "reports", "dated", "credit"];
-const HARNESSES: readonly HarnessName[] = ["incarnamind", "claude-code", "codex"];
+const HARNESSES: readonly Exclude<HarnessName, "incarnamind">[] = ["claude-code", "codex"];
 
 const setting = (name: string) => process.env[`${PREFIX}${name}`]?.trim() || null;
 
@@ -97,7 +97,7 @@ test("harness bake-off", async () => {
   const asked = (setting("") ?? HARNESSES.join(",")).split(",").map((each) => each.trim());
   const harnesses = HARNESSES.filter((harness) => asked.includes(harness));
   // Claude Code speaks only Anthropic's Messages API.
-  const skipped: HarnessName[] =
+  const skipped: Exclude<HarnessName, "incarnamind">[] =
     chat.kind === "anthropic" ? [] : harnesses.filter((harness) => harness === "claude-code");
   const running = harnesses.filter((harness) => !skipped.includes(harness));
   for (const harness of skipped)
@@ -201,7 +201,9 @@ test("harness bake-off", async () => {
     await proxy?.close();
   }
 
-  const runs = lines.map((line) => line.run).filter((run) => running.includes(run.harness));
+  const runs = lines
+    .map((line) => line.run)
+    .filter((run) => running.some((each) => each === run.harness));
   const codexRecords = lines.flatMap((line) =>
     line.run.harness === "codex" && line.shim && line.proxy
       ? [{ run: line.run, shim: line.shim, proxy: line.proxy, turns: [] }]
@@ -248,11 +250,9 @@ test("harness bake-off", async () => {
 async function runJob(
   handle: Awaited<ReturnType<typeof openHarnessLibrary>>,
   setup: HarnessSetup,
-  job: { harness: HarnessName; each: HarnessCase; run: number },
+  job: { harness: Exclude<HarnessName, "incarnamind">; each: HarnessCase; run: number },
 ): Promise<Line> {
   try {
-    if (job.harness === "incarnamind")
-      return { run: await runOurs(handle, setup, job.each, job.run) };
     const record = await runOutside(handle, setup, job.harness, job.each, job.run);
     return { run: record.run, shim: record.shim, proxy: record.proxy };
   } catch (error) {
@@ -293,7 +293,7 @@ async function runJob(
 
 /** How a harness was set up, for the report: its version, its MCP config and the Tools it offered. */
 async function configurationOf(
-  harness: HarnessName,
+  harness: Exclude<HarnessName, "incarnamind">,
   context: {
     chat: NonNullable<ReturnType<typeof readConfig>["chat"]>;
     effort: string;
@@ -304,18 +304,6 @@ async function configurationOf(
 ): Promise<HarnessConfiguration> {
   const { chat } = context;
   const model = `${chat.kind}/${chat.modelId}`;
-  if (harness === "incarnamind") {
-    return {
-      harness,
-      version: "this checkout",
-      model,
-      effort:
-        "the app's own: low for an Answer, high for a careful one (Anthropic); the provider's default (OpenAI)",
-      tools: "Its own assistant's Tools, as in eval/everyday",
-      mcpConfig: null,
-      toolsOffered: [],
-    };
-  }
   const sample: OutsideRunOptions = {
     turns: [],
     model: chat.modelId,

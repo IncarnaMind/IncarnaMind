@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { AnswerToolCall, ClaimedChange } from "../../src/core";
+import type { ClaimedChange } from "../../src/core";
 import {
   type AnswerEngineEvent,
   type AnswerTools,
@@ -12,8 +12,6 @@ import {
   settleReply,
   type TurnCheck,
 } from "../../src/core/answers/turnChecks";
-import { askAndFinish, setUpWithDocuments } from "../helpers/citations";
-import { answerIn, answerText } from "../helpers/minds";
 import { type ModelCall, scriptedModel } from "../helpers/models";
 
 /**
@@ -189,103 +187,6 @@ describe("An Answer whose reply trips two checks", () => {
       else if (event.type === "text-retracted") shown = shown.slice(0, -event.length);
     }
     expect(shown).toBe("First reply.\n\nInside only.");
-  });
-});
-
-/** 14 short Documents, each about one thing. */
-const SUBJECTS = [
-  "lighthouse",
-  "harbour",
-  "ferry",
-  "tide",
-  "anchor",
-  "pilot",
-  "buoy",
-  "dock",
-  "cargo",
-  "estuary",
-  "mooring",
-  "breakwater",
-  "channel",
-  "shipyard",
-];
-const FOLDER = SUBJECTS.map((subject) => ({
-  name: `${subject}.md`,
-  contents: `# The ${subject}\n\nThe ${subject} is described here, with its history and its use in the port.\n`,
-}));
-
-const searchCalls = (client: Parameters<typeof answerIn>[0], answerId: string) =>
-  (JSON.parse(String(answerIn(client, answerId).attrs.toolCalls)) as AnswerToolCall[]).filter(
-    (call) => call.tool === "search_documents",
-  );
-
-describe("Searching has no cap, only repeat detection", { timeout: 60_000 }, () => {
-  // protects=a model that searches twelve times with different words over fourteen Documents gets all its searches, and the Answer never mentions a limit; fails_when=a search is refused after the fifth, or the model is told it has searched enough; no_claim=how a real model chooses its words.
-  test("twelve different searches over fourteen Documents all run", async () => {
-    const queries = SUBJECTS.slice(0, 12).map((subject) => `the ${subject} and its history`);
-    const model = scriptedModel((call: ModelCall) => {
-      const done = call.results.filter((result) => result.tool === "search_documents");
-      if (done.length < queries.length) {
-        return {
-          calls: queries
-            .slice(done.length, done.length + 3)
-            .map((query) => ({ tool: "search_documents", input: { query } })),
-        };
-      }
-      return { text: "These are the Documents in the port folder, and what each says." };
-    });
-    const { core, client, mind } = await setUpWithDocuments(model, FOLDER);
-
-    const { answerId } = await askAndFinish(core, client, mind.id, "What do the Documents cover?");
-
-    const searches = searchCalls(client, answerId);
-    expect(searches).toHaveLength(12);
-    expect(searches.every((call) => call.status === "done" && (call.resultCount ?? 0) > 0)).toBe(
-      true,
-    );
-    const told = model.doStreamCalls
-      .at(-1)
-      ?.prompt.flatMap((message) =>
-        message.role === "tool"
-          ? message.content.flatMap((part) =>
-              part.type === "tool-result" && part.output.type === "text" ? [part.output.value] : [],
-            )
-          : [],
-      );
-    expect(told).toHaveLength(12);
-    expect(told?.some((text) => /enough|already|limit/i.test(text))).toBe(false);
-    expect(answerText(client, answerId)).not.toMatch(/limit/i);
-  });
-
-  // protects=a model that repeats one search, in other letters or punctuation, is told once to use what it has, and then answers; fails_when=the repeat runs again, or isn't told; no_claim=none beyond protects.
-  test("a repeated search is told once to use what the model has, and then it answers", async () => {
-    const model = scriptedModel((call: ModelCall) => {
-      const done = call.results.filter((result) => result.tool === "search_documents").length;
-      if (done === 0)
-        return { calls: [{ tool: "search_documents", input: { query: "the tide" } }] };
-      if (done === 1) {
-        return { calls: [{ tool: "search_documents", input: { query: "The  tide!" } }] };
-      }
-      return { text: "The tide is described in its document." };
-    });
-    const { core, client, mind } = await setUpWithDocuments(model, FOLDER);
-
-    const { answerId } = await askAndFinish(core, client, mind.id, "What is the tide?");
-
-    const results = model.doStreamCalls
-      .at(-1)
-      ?.prompt.flatMap((message) =>
-        message.role === "tool"
-          ? message.content.flatMap((part) =>
-              part.type === "tool-result" && part.output.type === "text" ? [part.output.value] : [],
-            )
-          : [],
-      );
-    expect(results).toHaveLength(2);
-    expect(results?.[0]).toContain("<passage");
-    expect(results?.[1]).toMatch(/already searched for this.*answer with them/);
-    expect(model.doStreamCalls).toHaveLength(3);
-    expect(answerText(client, answerId)).toBe("The tide is described in its document.");
   });
 });
 

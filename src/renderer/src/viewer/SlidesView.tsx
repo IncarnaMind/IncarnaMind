@@ -39,6 +39,7 @@ import {
 } from "./captureRect";
 import { useCitedArea } from "./citedArea";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
+import { sha256Hex } from "./documentBytes";
 import { FileStates } from "./FileStates";
 import { HighlightedText } from "./highlightedText";
 import {
@@ -72,6 +73,7 @@ import { findInDrawing, pictureParts, rangesByKey } from "./slides/pieces";
 import { SlideCanvas } from "./slides/SlideCanvas";
 import { SlideEditor } from "./slides/SlideEditor";
 import { useDocumentFile, useVersionContentHash } from "./useDocumentFile";
+import { useDomFind } from "./useDomFind";
 import { ViewerHeader } from "./ViewerHeader";
 
 interface Loaded {
@@ -105,12 +107,6 @@ function useDeckRefusal(document: Document): DeckRefusal | null {
     };
   }, [document.id, document.contentHash, document.kind, document.web, document.fileStatus]);
   return refusal?.version === document.contentHash ? refusal.why : null;
-}
-
-/** The SHA-256 of `bytes` in hex, as the core's `hashBytes` gives it. */
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 const read = async (bytes: Uint8Array): Promise<Loaded> => {
@@ -266,6 +262,7 @@ function Slides({
   // As over words, no Ask with no AI of the User's to take it (#3764).
   const noAi = useNoAiConnected();
   const scroller = useRef<HTMLDivElement>(null);
+  const find = useDomFind({ scroller, root: scroller });
   const [selectedShape, setSelectedShape] = useState<SelectedDeckShape | null>(null);
   const [clearSelectionTick, setClearSelectionTick] = useState(0);
   const [shortenTrigger, setShortenTrigger] = useState<DeckAskTrigger | null>(null);
@@ -665,6 +662,7 @@ function Slides({
           )
         }
         placeGone={citedPlaceGone(target, slides.length)}
+        find={find}
       />
       <QuoteStepsLine stepper={stepper} />
       {editing ? <DeckLines editing={editing} /> : waitingLine}
@@ -680,7 +678,8 @@ function Slides({
       <QuoteStepContext.Provider value={step}>
         <div className="flex min-h-0 flex-1">
           {outlineOpen && <OutlinePanel entries={outline} current={current} onGo={goTo} />}
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+            {find.bar}
             <div
               ref={scroller}
               data-testid="viewer-slides"

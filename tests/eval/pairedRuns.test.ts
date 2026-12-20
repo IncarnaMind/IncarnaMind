@@ -54,7 +54,7 @@ const RUN: ArmRun = {
 };
 
 const row = (baseline: Partial<ArmRun>, candidate: Partial<ArmRun>, id = "en-01"): PairedRow => ({
-  set: "gating",
+  set: "checks",
   id,
   kind: "en",
   language: "en",

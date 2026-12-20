@@ -23,6 +23,8 @@ export interface WorkbookCell {
   unsaved: boolean;
   /** The number format the file gives a formula's cell that saved no result (#3412). */
   format?: string;
+  /** What it worked out to when the workbook was read, hidden sheets included, as it shows (#3963). */
+  worked?: string;
   /** The Unit whose text holds it, for its Citation. */
   unit: UnitText | null;
 }
@@ -204,6 +206,7 @@ export function workbookModel(
         formulaCount++;
         const given = unit.label?.saved?.[ref];
         const format = unit.label?.formats?.[ref];
+        const worked = unit.label?.worked?.[ref];
         put(sheet, {
           row,
           column,
@@ -213,6 +216,7 @@ export function workbookModel(
           unsaved: given === undefined,
           unit: given === undefined ? null : unit,
           ...(format !== undefined && { format }),
+          ...(worked !== undefined && { worked }),
         });
       }
     }

@@ -28,9 +28,9 @@ import {
   type Matching,
   matchingOf,
   type PageRange,
-  quoteAsIn,
 } from "./citations";
 import { nearIn, nearPassage } from "./longUnitPlace";
+import { quoteAsIn } from "./quoteAsIn";
 
 /** What citing needs from Documents: Answers' search, and what Citations point to. */
 export interface CitingDocuments {
