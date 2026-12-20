@@ -13,11 +13,8 @@ import { refusalOf, type WriteReport } from "../proposals/apply";
 import { setProposal } from "../proposals/write";
 import type { NoteRequestPurpose, UpdateCitationTarget } from "./noteAskPurpose";
 import { type BlockRead, findBlockById, readBlock } from "./updateCitationBlockRead";
-import {
-  citationBelongsToSpan,
-  resolveCurrentAffixes,
-  type UpdateCitationGuard,
-} from "./updateCitationGuard";
+import { type UpdateCitationGuard, updateCitationAffixes } from "./updateCitationGuard";
+import { citationBelongsToSpan } from "./updateCitationSpan";
 
 const ZH_LEAD = translate("zh-CN", "agents.ask.inNote.updateCitation.noQuote", {
   document: "",
@@ -78,7 +75,7 @@ export function withoutStaleCites<T extends { changed: boolean } & WriteReport>(
   const found = findBlockById(copy, target.blockId);
   if (!found) return wrote;
   const { request } = options;
-  const affixes = resolveCurrentAffixes(readBlock(found.element, request, "before"), target);
+  const affixes = updateCitationAffixes(copy, request, target, true);
   if (!affixes) return wrote;
   const next = found.parent.toArray()[found.index + 1];
   const replaced =
@@ -99,9 +96,20 @@ export function withoutStaleCites<T extends { changed: boolean } & WriteReport>(
   };
   const holder = (node: Y.XmlElement) =>
     readProposalAttribute(node.getAttribute(PROPOSAL_ATTRIBUTE));
-  const kept = stale(after).filter(({ node }) => holder(node) === null);
+  const afterStale = stale(after);
+  const kept = afterStale.filter(({ node }) => holder(node) === null);
+  for (const { node } of afterStale) {
+    const held = holder(node);
+    if (held?.request === request && held.kind === "insert") {
+      const at = afterEl.toArray().indexOf(node);
+      if (at !== -1) afterEl.delete(at, 1);
+    }
+  }
   if (replaced) {
-    for (const { node } of kept) afterEl.delete(afterEl.toArray().indexOf(node), 1);
+    for (const { node } of kept) {
+      const at = afterEl.toArray().indexOf(node);
+      if (at !== -1) afterEl.delete(at, 1);
+    }
     return wrote;
   }
   // Already among the rewrite's own changes when the AI left its handle out: linked the same way.

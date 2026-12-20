@@ -244,7 +244,7 @@ export function translationRequested(doc: Y.Doc, requests: ReadonlySet<string>):
  * Why the requests' changes wait for the User, or null when they apply: they take out most of the
  * User's own text, or one the assistant said was asked only to take text out does more (#2356),
  * as `changes` says, or the reply's other changes there write back what it takes out
- * (`writtenAgain`).
+ * (`writtenAgain`), or an Update the sentence rewrote past the app's own sentence (#4637).
  */
 export function whyItWaits(
   doc: Y.Doc,
@@ -253,9 +253,15 @@ export function whyItWaits(
 ):
   | { why: "most-of-their-text" }
   | { why: "wider-than-asked" }
+  | { why: "past-the-sentence" }
   | { why: "more-than-taken-out"; changes: SentenceChanges; writtenAgain: string[] }
   | null {
   if (requests.size === 0) return null;
+  const pastSentence = (request: string) => {
+    const made = proposalRequestOf(doc, request);
+    return made?.source === "outside-agent" && made.pastSentence === true;
+  };
+  if ([...requests].some(pastSentence)) return { why: "past-the-sentence" };
   const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
   if (
     !translationRequested(doc, requests) &&

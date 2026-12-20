@@ -3,7 +3,8 @@
  * 1. `CitationView` passes `cardShown` to `useQuoteLook` so mounting a Note with stale Citations
  *    runs zero `lookElsewhere: true` IPC calls until the User opens a card.
  * 2. When a Citation's words changed, `CitationView` hides Update the sentence on a truly
- *    textless Block and offers it on a Citation alone on a hard-break line below a sentence.
+ *    textless Block, saying why in one line beside Keep citing the old version (#4637), and offers
+ *    it on a Citation alone on a hard-break line below a sentence.
  */
 import { getSchema } from "@tiptap/core";
 import { act, type ComponentType, createElement, type ReactNode } from "react";
@@ -146,7 +147,7 @@ test("CitationView keeps whole-version lookElsewhere lazy until cardShown become
   );
 });
 
-test("CitationView omits Update the sentence on a textless Block and shows it for a hard-break line Citation (#4292 B2)", async () => {
+test("CitationView omits Update the sentence on a textless Block, says why, and shows it for a hard-break line Citation (#4292 B2, #4637)", async () => {
   const changedRecheck = (contentHash: string) => ({
     check: "not-found",
     checkReason: "quote-not-on-pages",
@@ -188,10 +189,14 @@ test("CitationView omits Update the sentence on a textless Block and shows it fo
     await vi.waitFor(() =>
       expect(docBody.querySelector('[data-testid="citation-badge"]')).not.toBeNull(),
     );
-    const hasUpdate = docBody.querySelector('[data-testid="citation-update"]') !== null;
+    const shown = {
+      update: docBody.querySelector('[data-testid="citation-update"]') !== null,
+      keep: docBody.querySelector('[data-testid="citation-keep-old"]') !== null,
+      why: docBody.querySelector('[data-testid="citation-stands-alone"]')?.textContent ?? null,
+    };
     await mounted?.unmount();
     mounted = null;
-    return hasUpdate;
+    return shown;
   };
 
   const textlessAttrs = {
@@ -219,7 +224,11 @@ test("CitationView omits Update the sentence on a textless Block and shows it fo
       ],
       textlessAttrs,
     ),
-  ).toBe(false);
+  ).toEqual({
+    update: false,
+    keep: true,
+    why: "This Citation stands alone, so there’s no sentence to update.",
+  });
 
   const hbAttrs = {
     ...textlessAttrs,
@@ -243,5 +252,5 @@ test("CitationView omits Update the sentence on a textless Block and shows it fo
       ],
       hbAttrs,
     ),
-  ).toBe(true);
+  ).toEqual({ update: true, keep: true, why: null });
 });

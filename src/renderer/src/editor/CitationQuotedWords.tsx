@@ -85,3 +85,13 @@ export function ChangedWords({ words }: { words: ChangedQuote }) {
     </>
   );
 }
+
+/** Why a Citation whose Document changed its words offers no Update the sentence (#4637). */
+export function StandsAlone() {
+  const t = useT();
+  return (
+    <p data-testid="citation-stands-alone" className="citation-card-note">
+      {t("citation.standsAlone")}
+    </p>
+  );
+}
