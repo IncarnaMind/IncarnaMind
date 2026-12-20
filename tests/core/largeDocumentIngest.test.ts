@@ -847,3 +847,189 @@ test("failStaged records supported DocumentFailureReason 'processing-error' (PRR
     await core.close();
   }
 });
+
+test("cited V1 Pages stay readable via readVersionText after V3 is staged, fails, or is cancelled (4992996127)", async () => {
+  const { clearStaged, failStaged } = await import("../../src/core/documents/chunkedRecord");
+  const dir = await createTempDataFolder();
+  const folder = await createSourceFolder();
+  const filePath = await writeSourceFile(
+    folder,
+    "Cited V1 preserved.txt",
+    "Version one cited historical sentence from berth nine.",
+  );
+
+  const core = startCore(dir);
+  try {
+    const [v1] = await addAndProcess(core, [filePath]);
+    expect(v1).toBeDefined();
+    if (!v1?.contentHash) return;
+    const v1Hash = v1.contentHash;
+
+    // Sequence: ready V1 -> V2 with no text (0 live Passages, V1 cited Pages still live) -> V3 staged.
+    const db = openDatabase(join(dir, "incarnamind.db"));
+    try {
+      const at = new Date().toISOString();
+      db.run(
+        "UPDATE passages SET deleted_at = ?, updated_at = ? WHERE document_id = ? AND deleted_at IS NULL",
+        [at, at, v1.id],
+      );
+      db.run(
+        "UPDATE documents SET status = 'no-text', content_hash = 'v2-empty', updated_at = ? WHERE id = ?",
+        [at, v1.id],
+      );
+
+      const stageV3 = (v3Hash: string) => {
+        const ts = new Date().toISOString();
+        db.run(
+          "UPDATE documents SET status = 'extracting', processing_version = 0, updated_at = ? WHERE id = ?",
+          [ts, v1.id],
+        );
+        db.run(
+          `INSERT INTO passages (id, document_id, content_hash, position, page_from, page_to, window_from, window_to, text, created_at, updated_at)
+           VALUES (?, ?, ?, 0, 1, 1, 0, 0, 'Incoming V3 staged passage', ?, ?)`,
+          [`p-${v3Hash}`, v1.id, v3Hash, ts, ts],
+        );
+        db.run(
+          `INSERT INTO document_pages (id, document_id, content_hash, page, kind, label, anchors, text, version_at, created_at, updated_at)
+           VALUES (?, ?, ?, 1, 'page', NULL, '[]', 'Incoming V3 staged page', ?, ?, ?)`,
+          [`dp-${v3Hash}`, v1.id, v3Hash, ts, ts, ts],
+        );
+      };
+
+      // 1. After V3 fails via failStaged(v3Hash), V1's cited Page is still readable while V3's is removed.
+      stageV3("v3-fail-hash");
+      failStaged(db, () => new Date().toISOString(), v1.id, "v3-fail-hash");
+      const afterFail = await core.readVersionText({
+        documentId: v1.id,
+        contentHash: v1Hash,
+        pageFrom: 1,
+        pageTo: 1,
+      });
+      expect(afterFail?.pages[0]?.text).toContain("berth nine");
+      expect(
+        await core.readVersionText({
+          documentId: v1.id,
+          contentHash: "v3-fail-hash",
+          pageFrom: 1,
+          pageTo: 1,
+        }),
+      ).toBeNull();
+
+      // 2. After V3 is cancelled/cleared via clearStaged (without explicit hash), V1's cited Page is STILL readable while V3's is removed.
+      stageV3("v3-cancel-hash");
+      clearStaged(db, () => new Date().toISOString(), v1.id);
+      const afterCancel = await core.readVersionText({
+        documentId: v1.id,
+        contentHash: v1Hash,
+        pageFrom: 1,
+        pageTo: 1,
+      });
+      expect(afterCancel?.pages[0]?.text).toContain("berth nine");
+      expect(
+        await core.readVersionText({
+          documentId: v1.id,
+          contentHash: "v3-cancel-hash",
+          pageFrom: 1,
+          pageTo: 1,
+        }),
+      ).toBeNull();
+    } finally {
+      db.close();
+    }
+  } finally {
+    await core.close();
+  }
+});
+
+test("cancelling staging clears staged rows before queuing (4992996136), staged docs stay in docsWithoutPassages (4992996141), and name-only/windowed SQL fallback paths exclude staged docs (4993090718)", async () => {
+  const { rankedPageSql } = await import("../../src/core/documents/searchSql");
+  const { windowedPassagesBySeq } = await import("../../src/core/documents/search");
+  const { passageCatalog } = await import("../../src/core/documents/searchCatalog");
+  const dir = await createTempDataFolder();
+  const folder = await createSourceFolder();
+  const filePath = await writeSourceFile(
+    folder,
+    "UniqueTitleToken8822.txt",
+    "Ordinary body text without the title token.",
+  );
+
+  const core = startCore(dir);
+  try {
+    const [doc] = await addAndProcess(core, [filePath]);
+    expect(doc).toBeDefined();
+    if (!doc) return;
+
+    const db = openDatabase(join(dir, "incarnamind.db"));
+    try {
+      const seqRow = db.get<{ seq: number }>(
+        "SELECT seq FROM passages WHERE document_id = ? AND deleted_at IS NULL LIMIT 1",
+        [doc.id],
+      );
+      expect(seqRow).toBeDefined();
+      if (!seqRow) return;
+
+      db.run("UPDATE documents SET status = 'extracting', processing_version = 0 WHERE id = ?", [
+        doc.id,
+      ]);
+
+      // 4993090718: name-only match in rankedPageSql (byDocument true/false, legacy true/false) + windowedPassagesBySeq.
+      for (const legacy of [false, true]) {
+        for (const byDocument of [true, false]) {
+          const page = rankedPageSql(db, '"uniquetitletoken8822"', 1, legacy, undefined, {
+            byDocument,
+            offset: 0,
+            count: 10,
+          });
+          expect(page.hits).toHaveLength(0);
+          expect(page.documents).toBe(0);
+        }
+      }
+      expect(windowedPassagesBySeq(db, [seqRow.seq])).toEqual([]);
+
+      // 4992996141: staged Document stays in docsWithoutPassages (unread set) while excluded from ranking.
+      const cat = passageCatalog(db);
+      expect(cat.docsWithoutPassages.has(doc.id)).toBe(true);
+      expect(cat.firstSeqOfDoc[cat.docIndex.get(doc.id) ?? -1]).toBe(-1);
+
+      // 4992996136: retryDocument (process()) clears staged Passages BEFORE announcing 'queued'.
+      const linkedDir = await createSourceFolder();
+      await writeSourceFile(linkedDir, "CancelQueued.txt", "Cancel queued staged passage.");
+      const linked = await core.addLinkedFolder(linkedDir);
+      await vi.waitFor(
+        async () => {
+          const listed = await core.listDocuments();
+          expect(
+            listed.some((each) => each.linkedFolderId === linked.id && each.status === "ready"),
+          ).toBe(true);
+        },
+        { timeout: 15_000 },
+      );
+      const linkedDoc = (await core.listDocuments()).find(
+        (each) => each.linkedFolderId === linked.id,
+      );
+      expect(linkedDoc).toBeDefined();
+      if (!linkedDoc) return;
+      await core.setLinkedFolderPaused(linked.id, true);
+      db.run("UPDATE documents SET status = 'no-text', processing_version = 0 WHERE id = ?", [
+        linkedDoc.id,
+      ]);
+      await core.retryDocument(linkedDoc.id);
+      const remainingPassages = Number(
+        db.get<{ n: number }>(
+          "SELECT count(*) AS n FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+          [linkedDoc.id],
+        )?.n ?? 0,
+      );
+      const afterRow = db.get<{ status: string; processing_version: number }>(
+        "SELECT status, processing_version FROM documents WHERE id = ?",
+        [linkedDoc.id],
+      );
+      expect(remainingPassages).toBe(0);
+      expect(afterRow).toEqual({ status: "queued", processing_version: 1 });
+    } finally {
+      db.close();
+    }
+  } finally {
+    await core.close();
+  }
+});

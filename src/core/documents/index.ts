@@ -1290,9 +1290,7 @@ export function createDocuments(options: DocumentsOptions) {
         ]);
       }
       const at = now();
-      if (!staged && row.processing_version === 0) {
-        clearStaged(db, now, row.id, textCopies.forgetDocument);
-      }
+      if (!staged && row.processing_version === 0) clearStaged(db, now, row.id, textCopies.forget);
       if (early && result.outcome === "ready" && result.contentHash === row.content_hash) {
         return storeTheRest(row, result, at);
       }
@@ -2049,9 +2047,10 @@ export function createDocuments(options: DocumentsOptions) {
     const row = find(id);
     if (!row) return;
     if (!keepObserved) observedVersions.forget(id);
-    chunkedRecorder.cancel(id);
+    const cancelledHash = chunkedRecorder.cancel(id);
     processor.cancel(id);
     stillReading.forget(id);
+    if (row.processing_version === 0) clearStaged(db, now, id, textCopies.forget, cancelledHash);
     if (row.status !== "queued" || row.failure_reason !== null) {
       db.run(
         `UPDATE documents SET status = 'queued', failure_reason = NULL, failure_message = NULL,
@@ -2215,7 +2214,7 @@ export function createDocuments(options: DocumentsOptions) {
     if (ids.length === 0) return;
     const list = JSON.stringify(ids);
     db.transaction(() => {
-      for (const id of purgeStagedBeforeRemove(db, list)) textCopies.forgetDocument(id);
+      purgeStagedBeforeRemove(db, list, textCopies.forget);
       db.run(
         `UPDATE documents SET deleted_at = ?, updated_at = ?
          WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`,
@@ -2340,11 +2339,11 @@ export function createDocuments(options: DocumentsOptions) {
         for (const row of rows) {
           const early = stillReading.early(row);
           if (paused) {
-            chunkedRecorder.cancel(row.id);
+            const cancelledHash = chunkedRecorder.cancel(row.id);
             processor.cancel(row.id);
             if (row.status === "extracting") {
               if (row.processing_version === 0) {
-                clearStaged(db, now, row.id, textCopies.forgetDocument);
+                clearStaged(db, now, row.id, textCopies.forget, cancelledHash);
               }
               setStatus(row.id, "queued"); // its result is dropped
             }
@@ -2507,7 +2506,7 @@ export function createDocuments(options: DocumentsOptions) {
       (Object.entries(CURRENT_SINCE).find(([kind]) => kind === row.kind)?.[1] ??
         PROCESSING_VERSION) && indexedStatus(row) !== null;
   for (const row of unfinished) {
-    if (row.processing_version === 0) clearStaged(db, now, row.id, textCopies.forgetDocument);
+    if (row.processing_version === 0) clearStaged(db, now, row.id, textCopies.forget);
     if (row.status === "extracting") {
       if (!rereadForNewerPipeline(row)) {
         // Read again by itself, what stopped the app could stop it again, at every start.
@@ -4566,7 +4565,7 @@ export function createDocuments(options: DocumentsOptions) {
       reading.close();
       // Closed in good order, a Document being read is read again at the next start; one
       // still "extracting" then is one whose reading stopped the app (see `unfinished`).
-      cleanupStagedOnClose(db, now, textCopies.forgetDocument);
+      cleanupStagedOnClose(db, now, textCopies.forget);
       db.run(
         `UPDATE documents SET status = 'queued', updated_at = ?
          WHERE deleted_at IS NULL AND status = 'extracting'`,

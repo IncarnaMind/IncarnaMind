@@ -1,6 +1,16 @@
 import type { Database } from "../storage";
 import { insertPagesFast, insertPassagesFast } from "./fastInsert";
 import type { ProcessingJob, ProcessingResult } from "./processing";
+import { softDeleteStaged } from "./stagedCleanup";
+
+export {
+  cleanupStagedOnClose,
+  clearStaged,
+  failStaged,
+  handleStagedFailure,
+  purgeStagedBeforeRemove,
+  softDeleteStaged,
+} from "./stagedCleanup";
 
 /**
  * Passages or Pages inserted per transaction when staging a large initial Document. Keeps each
@@ -38,153 +48,6 @@ export function readStoredPages<T>(
   );
 }
 
-/**
- * Soft-deletes any partial Passages and Pages left by an aborted or interrupted initial staging of
- * `documentId`. Soft-deleting `passages` fires `passages_fts_soft_delete` and
- * `passages_own_fts_soft_delete` automatically.
- */
-export function softDeleteStaged(
-  db: Database,
-  now: () => string,
-  documentId: string,
-  contentHash?: string,
-): void {
-  const at = now();
-  db.run(
-    `UPDATE passages SET deleted_at = ?, updated_at = ?, embedding = NULL
-     WHERE document_id = ? AND deleted_at IS NULL`,
-    [at, at, documentId],
-  );
-  if (contentHash !== undefined) {
-    db.run(
-      `UPDATE document_pages SET deleted_at = ?, updated_at = ?
-       WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL`,
-      [at, at, documentId, contentHash],
-    );
-  } else {
-    db.run(
-      `UPDATE document_pages SET deleted_at = ?, updated_at = ?
-       WHERE document_id = ? AND deleted_at IS NULL`,
-      [at, at, documentId],
-    );
-  }
-}
-
-/** Soft-deletes any staged rows for `documentId`, drops staged fingerprints, and clears its `processing_version = 0` marker. */
-export function clearStaged(
-  db: Database,
-  now: () => string,
-  documentId: string,
-  forgetDocument?: (id: string) => void,
-): void {
-  softDeleteStaged(db, now, documentId);
-  db.run("DELETE FROM text_fingerprints WHERE document_id = ?", [documentId]);
-  db.run("UPDATE documents SET processing_version = 1 WHERE id = ? AND processing_version = 0", [
-    documentId,
-  ]);
-  forgetDocument?.(documentId);
-}
-
-/** Handles a chunked-staging error: cleans up only while staging still owns the Document, otherwise logs post-commit context. */
-export function handleStagedFailure(
-  deps: {
-    db: Database;
-    now: () => string;
-    forget: (version: { documentId: string; contentHash: string }) => void;
-    announce: (documentId: string) => void;
-    reportError: (error: unknown) => void;
-  },
-  documentId: string,
-  contentHash: string,
-  error: unknown,
-): void {
-  const { owned, markedFailed } = failStaged(deps.db, deps.now, documentId, contentHash);
-  if (owned) {
-    deps.forget({ documentId, contentHash });
-    if (markedFailed) deps.announce(documentId);
-  } else {
-    console.error(
-      `Post-commit step failed for Document ${documentId} after staging finalized.`,
-      error,
-    );
-  }
-  deps.reportError(error);
-}
-
-/** Soft-deletes staged rows for `documentId` and marks it failed only if this staging still owns it (`processing_version = 0`). */
-export function failStaged(
-  db: Database,
-  now: () => string,
-  documentId: string,
-  contentHash: string,
-): { owned: boolean; markedFailed: boolean } {
-  return db.transaction(() => {
-    const staged = db.get(
-      "SELECT 1 FROM documents WHERE id = ? AND deleted_at IS NULL AND processing_version = 0",
-      [documentId],
-    );
-    if (!staged) return { owned: false, markedFailed: false };
-    softDeleteStaged(db, now, documentId, contentHash);
-    db.run("DELETE FROM text_fingerprints WHERE document_id = ? AND content_hash = ?", [
-      documentId,
-      contentHash,
-    ]);
-    const updated = db.get<{ id: string }>(
-      `UPDATE documents SET status = 'failed', failure_reason = 'processing-error',
-         failure_message = NULL, processing_version = 1, updated_at = ?
-       WHERE id = ? AND status = 'extracting' AND processing_version = 0 AND deleted_at IS NULL RETURNING id`,
-      [now(), documentId],
-    );
-    if (!updated) {
-      db.run(
-        "UPDATE documents SET processing_version = 1 WHERE id = ? AND processing_version = 0",
-        [documentId],
-      );
-    }
-    return { owned: true, markedFailed: updated !== undefined };
-  });
-}
-
-/** Hard-deletes unpublished staged Passages/Pages of `processing_version = 0` Documents before soft-delete so `restore` can never resurrect partial rows (#231). */
-export function purgeStagedBeforeRemove(db: Database, idListJson: string): string[] {
-  const staged = db.all<{ id: string }>(
-    `SELECT id FROM documents
-     WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL AND processing_version = 0`,
-    [idListJson],
-  );
-  if (staged.length === 0) return [];
-  const ids = staged.map((row) => row.id);
-  const stagedJson = JSON.stringify(ids);
-  db.run("DELETE FROM passages WHERE document_id IN (SELECT value FROM json_each(?))", [
-    stagedJson,
-  ]);
-  db.run("DELETE FROM document_pages WHERE document_id IN (SELECT value FROM json_each(?))", [
-    stagedJson,
-  ]);
-  db.run("DELETE FROM text_fingerprints WHERE document_id IN (SELECT value FROM json_each(?))", [
-    stagedJson,
-  ]);
-  db.run(
-    `UPDATE documents SET status = 'queued', processing_version = 1
-     WHERE id IN (SELECT value FROM json_each(?)) AND processing_version = 0`,
-    [stagedJson],
-  );
-  return ids;
-}
-
-/** Cleans up any Documents still mid-staging on graceful close before resetting them to queued. */
-export function cleanupStagedOnClose(
-  db: Database,
-  now: () => string,
-  forgetDocument?: (id: string) => void,
-): string[] {
-  const rows = db.all<{ id: string }>(
-    "SELECT id FROM documents WHERE deleted_at IS NULL AND processing_version = 0",
-  );
-  for (const row of rows) clearStaged(db, now, row.id, forgetDocument);
-  return rows.map((row) => row.id);
-}
-
 const yieldMacrotask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 /**
@@ -202,7 +65,7 @@ export function createChunkedRecorder(deps: {
   onDiscard: (documentId: string, contentHash: string) => void;
   onFailed: (documentId: string, contentHash: string, error: unknown) => void;
 }) {
-  const active = new Map<string, symbol>();
+  const active = new Map<string, { token: symbol; contentHash: string }>();
 
   const cleanupInChunks = async (documentId: string, contentHash: string): Promise<void> => {
     let cleaned = false;
@@ -255,8 +118,10 @@ export function createChunkedRecorder(deps: {
   };
 
   return {
-    cancel(documentId: string): void {
+    cancel(documentId: string): string | undefined {
+      const current = active.get(documentId);
       active.delete(documentId);
+      return current?.contentHash;
     },
 
     cancelAll(): void {
@@ -265,10 +130,10 @@ export function createChunkedRecorder(deps: {
 
     start(job: ProcessingJob, result: ReadyResult, finalize: () => void): void {
       const token = Symbol(job.documentId);
-      active.set(job.documentId, token);
+      active.set(job.documentId, { token, contentHash: result.contentHash });
       const alive = () =>
         !deps.isClosed() &&
-        active.get(job.documentId) === token &&
+        active.get(job.documentId)?.token === token &&
         deps.isStillStaging(job.documentId);
 
       void (async () => {
@@ -330,7 +195,7 @@ export function createChunkedRecorder(deps: {
           active.delete(job.documentId);
           finalize();
         } catch (error) {
-          if (active.get(job.documentId) === token) active.delete(job.documentId);
+          if (active.get(job.documentId)?.token === token) active.delete(job.documentId);
           if (!deps.isClosed()) deps.onFailed(job.documentId, result.contentHash, error);
         }
       })();
