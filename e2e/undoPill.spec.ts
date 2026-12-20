@@ -377,8 +377,11 @@ for (const language of ["en", "zh-CN"] as const) {
               ),
             });
           }
+          // Stay clear of Chromium's bottom-edge drag autoscroll zone (~15 px) so a slow drag
+          // cannot scroll lower paragraphs under the pointer (#1741).
+          const dragLine = await lineAt(window, Math.min(at, scroller.y + scroller.height - 48));
           await undo.hover();
-          await slideSelect(window, line, words.word);
+          await slideSelect(window, dragLine, words.word);
           expect(await selectedText(window)).toBe(words.word);
           await expect(frontMindName(window)).toHaveText(name);
           await expect(pill).toBeVisible();
