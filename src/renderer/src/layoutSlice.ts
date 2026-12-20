@@ -106,6 +106,11 @@ let layoutChanges = 0;
 let layoutShownFor = 0;
 /** The newest change that set an optimistic sidebar fold/unfold, so older answers never clear it. */
 let foldShownFor = 0;
+/**
+ * The newest in-flight `open` for each Document id, so an earlier Citation jump's answer never
+ * starts rendering or scrolling to its page while a newer jump for that Document is in flight (#1741).
+ */
+const latestDocumentOpen = new Map<string, number>();
 
 export function createLayoutSlice(
   set: Set,
@@ -157,6 +162,9 @@ export function createLayoutSlice(
       const foldsNow =
         predicted !== null && predicted !== (get().optimisticViewerBesideNote ?? currentBeside);
       const changeId = ++layoutChanges;
+      const documentOpenId =
+        change.type === "open" && change.item.kind === "document" ? change.item.documentId : null;
+      if (documentOpenId !== null) latestDocumentOpen.set(documentOpenId, changeId);
       if (immediate || foldsNow) {
         if (immediate) {
           if (inFlightOptimistic === 0) confirmed = previous;
@@ -172,7 +180,9 @@ export function createLayoutSlice(
       try {
         const layout = keep(await core.changeLayout(WINDOW_ID, change));
         confirmed = layout;
-        if (changeId >= layoutShownFor) {
+        const supersededOpen =
+          documentOpenId !== null && (latestDocumentOpen.get(documentOpenId) ?? 0) > changeId;
+        if (!supersededOpen && changeId >= layoutShownFor) {
           layoutShownFor = changeId;
           set({
             layout,
@@ -182,7 +192,13 @@ export function createLayoutSlice(
         return layout;
       } catch (error) {
         const restore = confirmed ?? previous;
-        if (immediate && restore && changeId === layoutChanges) set({ layout: keep(restore) });
+        if (
+          (immediate || (documentOpenId !== null && layoutShownFor < changeId)) &&
+          restore &&
+          changeId === layoutChanges
+        ) {
+          set({ layout: keep(restore) });
+        }
         if (foldsNow) {
           console.error(
             `Saving layout change (${change.type}) after optimistic sidebar ${predicted ? "fold" : "unfold"} failed.`,
@@ -193,6 +209,9 @@ export function createLayoutSlice(
         return null;
       } finally {
         if (immediate) inFlightOptimistic -= 1;
+        if (documentOpenId !== null && latestDocumentOpen.get(documentOpenId) === changeId) {
+          latestDocumentOpen.delete(documentOpenId);
+        }
       }
     },
     async placeAssistant(asked) {
@@ -253,7 +272,12 @@ export function followLayout(set: Set, report: (error: unknown) => void): void {
     const askedSidebar = sidebarChanges;
     const seenChange = layoutChanges;
     core.getLayout(WINDOW_ID).then((layout) => {
-      if (placings === asked && sidebarChanges === askedSidebar && layoutChanges === seenChange)
+      if (
+        placings === asked &&
+        sidebarChanges === askedSidebar &&
+        layoutChanges === seenChange &&
+        latestDocumentOpen.size === 0
+      )
         set({ layout, optimisticViewerBesideNote: null });
     }, report);
   });
