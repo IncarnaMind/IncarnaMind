@@ -89,7 +89,7 @@ import {
   cleanupStagedOnClose,
   clearStaged,
   createChunkedRecorder,
-  failStaged,
+  handleStagedFailure,
   hasLivePages,
   isLargeReadyResult,
   purgeStagedBeforeRemove,
@@ -1290,7 +1290,9 @@ export function createDocuments(options: DocumentsOptions) {
         ]);
       }
       const at = now();
-      if (!staged && row.processing_version === 0) clearStaged(db, now, row.id);
+      if (!staged && row.processing_version === 0) {
+        clearStaged(db, now, row.id, textCopies.forgetDocument);
+      }
       if (early && result.outcome === "ready" && result.contentHash === row.content_hash) {
         return storeTheRest(row, result, at);
       }
@@ -1902,11 +1904,13 @@ export function createDocuments(options: DocumentsOptions) {
       return row ? versionMomentOf(row, now()) : now();
     },
     onDiscard: (documentId, contentHash) => textCopies.forget({ documentId, contentHash }),
-    onFailed: (documentId, contentHash, error) => {
-      textCopies.forget({ documentId, contentHash });
-      if (failStaged(db, now, documentId, contentHash)) announce(documentId);
-      reportError(error);
-    },
+    onFailed: (documentId, contentHash, error) =>
+      handleStagedFailure(
+        { db, now, forget: textCopies.forget, announce, reportError },
+        documentId,
+        contentHash,
+        error,
+      ),
   });
 
   function finishSettle(
@@ -2211,7 +2215,7 @@ export function createDocuments(options: DocumentsOptions) {
     if (ids.length === 0) return;
     const list = JSON.stringify(ids);
     db.transaction(() => {
-      purgeStagedBeforeRemove(db, list);
+      for (const id of purgeStagedBeforeRemove(db, list)) textCopies.forgetDocument(id);
       db.run(
         `UPDATE documents SET deleted_at = ?, updated_at = ?
          WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`,
@@ -2339,7 +2343,9 @@ export function createDocuments(options: DocumentsOptions) {
             chunkedRecorder.cancel(row.id);
             processor.cancel(row.id);
             if (row.status === "extracting") {
-              if (row.processing_version === 0) clearStaged(db, now, row.id);
+              if (row.processing_version === 0) {
+                clearStaged(db, now, row.id, textCopies.forgetDocument);
+              }
               setStatus(row.id, "queued"); // its result is dropped
             }
             if (row.status === "extracting" || early) announce(row.id);
@@ -2501,10 +2507,7 @@ export function createDocuments(options: DocumentsOptions) {
       (Object.entries(CURRENT_SINCE).find(([kind]) => kind === row.kind)?.[1] ??
         PROCESSING_VERSION) && indexedStatus(row) !== null;
   for (const row of unfinished) {
-    if (row.processing_version === 0) {
-      clearStaged(db, now, row.id);
-      textCopies.forgetDocument(row.id);
-    }
+    if (row.processing_version === 0) clearStaged(db, now, row.id, textCopies.forgetDocument);
     if (row.status === "extracting") {
       if (!rereadForNewerPipeline(row)) {
         // Read again by itself, what stopped the app could stop it again, at every start.
@@ -3189,7 +3192,7 @@ export function createDocuments(options: DocumentsOptions) {
               AND dp.deleted_at IS NULL
             ORDER BY dp.page LIMIT 1) AS your_note_version_at
          FROM passages p JOIN documents d ON d.id = p.document_id
-         WHERE p.id = ?`,
+         WHERE p.id = ? AND d.processing_version != 0`,
         [passageId],
       );
       if (!row) return null;
@@ -3273,6 +3276,7 @@ export function createDocuments(options: DocumentsOptions) {
     cellNumber(idInput: unknown, sheet: string | null, ref: string): number | null {
       const row = find(parseId(idInput));
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
+      if (row.processing_version === 0) return null;
       const units = db.all<UnitRow>(
         `SELECT page, text, kind, label, anchors FROM document_pages
          WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL AND kind = 'rows'
@@ -3374,6 +3378,8 @@ export function createDocuments(options: DocumentsOptions) {
     readScannedText(idInput: unknown): ScannedText {
       const row = find(parseId(idInput));
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
+      if (row.processing_version === 0)
+        return { documentId: row.id, contentHash: row.content_hash, pages: [] };
       const units = db
         .all<UnitRow>(
           `SELECT page, text, kind, label, anchors FROM document_pages
@@ -4560,7 +4566,7 @@ export function createDocuments(options: DocumentsOptions) {
       reading.close();
       // Closed in good order, a Document being read is read again at the next start; one
       // still "extracting" then is one whose reading stopped the app (see `unfinished`).
-      cleanupStagedOnClose(db, now);
+      cleanupStagedOnClose(db, now, textCopies.forgetDocument);
       db.run(
         `UPDATE documents SET status = 'queued', updated_at = ?
          WHERE deleted_at IS NULL AND status = 'extracting'`,

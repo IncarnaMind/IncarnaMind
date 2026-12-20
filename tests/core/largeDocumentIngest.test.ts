@@ -490,3 +490,360 @@ test("batch progress does not count a mid-staging Document as read and interleav
     await core.close();
   }
 });
+
+test("post-commit error in finalize() leaves committed Passages, Pages, and fingerprint intact (PRRT_kwDOKLbEUc7Grm1-)", async () => {
+  const { createChunkedRecorder, failStaged } = await import(
+    "../../src/core/documents/chunkedRecord"
+  );
+  const { createTextCopies } = await import("../../src/core/documents/textCopies");
+  const dir = await createTempDataFolder();
+  const folder = await createSourceFolder();
+  const filePath = await writeSourceFile(
+    folder,
+    "Post-commit finalize.txt",
+    buildLargeHarbourText(600),
+  );
+
+  const core = startCore(dir);
+  try {
+    const [doc] = await addAndProcess(core, [filePath]);
+    expect(doc).toBeDefined();
+    if (!doc?.contentHash) return;
+
+    const db = openDatabase(join(dir, "incarnamind.db"));
+    try {
+      const copies = createTextCopies(db, () => new Date().toISOString());
+      const beforePassages = Number(
+        db.get<{ n: number }>(
+          "SELECT count(*) AS n FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+          [doc.id],
+        )?.n ?? 0,
+      );
+      const beforePages = Number(
+        db.get<{ n: number }>(
+          "SELECT count(*) AS n FROM document_pages WHERE document_id = ? AND deleted_at IS NULL",
+          [doc.id],
+        )?.n ?? 0,
+      );
+      expect(beforePassages).toBeGreaterThan(0);
+      expect(beforePages).toBeGreaterThan(0);
+
+      // Direct failStaged on an already-finalized Document (processing_version != 0) must be a no-op.
+      const res = failStaged(db, () => new Date().toISOString(), doc.id, doc.contentHash);
+      expect(res).toEqual({ owned: false, markedFailed: false });
+      expect(
+        Number(
+          db.get<{ n: number }>(
+            "SELECT count(*) AS n FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+            [doc.id],
+          )?.n ?? 0,
+        ),
+      ).toBe(beforePassages);
+      expect(
+        Number(
+          db.get<{ n: number }>(
+            "SELECT count(*) AS n FROM document_pages WHERE document_id = ? AND deleted_at IS NULL",
+            [doc.id],
+          )?.n ?? 0,
+        ),
+      ).toBe(beforePages);
+
+      // End-to-end chunkedRecorder: finalize() commits (processing_version = 1) then throws post-commit.
+      db.run("UPDATE documents SET status = 'extracting', processing_version = 0 WHERE id = ?", [
+        doc.id,
+      ]);
+      const errors: unknown[] = [];
+      let done!: () => void;
+      const settled = new Promise<void>((resolve) => {
+        done = resolve;
+      });
+      const rec = createChunkedRecorder({
+        db,
+        now: () => new Date().toISOString(),
+        index: () => undefined,
+        isClosed: () => false,
+        isStillStaging: () => true,
+        versionAt: () => new Date().toISOString(),
+        onDiscard: () => undefined,
+        onFailed: (documentId, contentHash, error) => {
+          const { owned } = failStaged(db, () => new Date().toISOString(), documentId, contentHash);
+          if (owned) copies.forget({ documentId, contentHash });
+          errors.push(error);
+          done();
+        },
+      });
+      rec.start(
+        { documentId: doc.id, kind: "text", file: filePath, name: doc.name, size: doc.size },
+        {
+          outcome: "ready",
+          contentHash: doc.contentHash,
+          size: doc.size,
+          pageCount: 1,
+          creationDate: null,
+          title: null,
+          properties: null,
+          reference: null,
+          passages: [
+            {
+              position: 0,
+              pageFrom: 1,
+              pageTo: 1,
+              windowFrom: 0,
+              windowTo: 0,
+              text: "Committed harbour passage after finalize transaction.",
+              keywords: "committed harbour passage after finalize transaction",
+              ownKeywords: "committed harbour passage after finalize transaction",
+            },
+          ],
+          pages: [
+            {
+              page: 1,
+              kind: "page",
+              label: null,
+              anchors: [],
+              text: "Committed harbour page text.",
+            },
+          ],
+          unread: null,
+          parts: null,
+        },
+        () => {
+          // Simulate record() committing the final transaction, then fileAnnotations throwing post-commit.
+          db.transaction(() => {
+            copies.record({ documentId: doc.id, contentHash: doc.contentHash as string }, [
+              { text: "Committed harbour page text." },
+            ]);
+            db.run(
+              "UPDATE documents SET status = 'ready', processing_version = 1, updated_at = ? WHERE id = ?",
+              [new Date().toISOString(), doc.id],
+            );
+          });
+          throw new Error("simulated post-commit fileAnnotations failure");
+        },
+      );
+      await settled;
+
+      expect(errors).toHaveLength(1);
+      const finalRow = db.get<{ status: string; processing_version: number }>(
+        "SELECT status, processing_version FROM documents WHERE id = ?",
+        [doc.id],
+      );
+      expect(finalRow).toEqual({ status: "ready", processing_version: 1 });
+      expect(
+        Number(
+          db.get<{ n: number }>(
+            "SELECT count(*) AS n FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+            [doc.id],
+          )?.n ?? 0,
+        ),
+      ).toBe(1);
+      expect(
+        Number(
+          db.get<{ n: number }>(
+            "SELECT count(*) AS n FROM document_pages WHERE document_id = ? AND deleted_at IS NULL",
+            [doc.id],
+          )?.n ?? 0,
+        ),
+      ).toBe(1);
+      expect(
+        Number(
+          db.get<{ n: number }>(
+            "SELECT count(*) AS n FROM text_fingerprints WHERE document_id = ? AND deleted_at IS NULL",
+            [doc.id],
+          )?.n ?? 0,
+        ),
+      ).toBe(1);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await core.close();
+  }
+}, 30_000);
+
+test("staged Document stays hidden from textCopies, fingerprints, scanned/cell readers, and pause/close cleanup forgets fingerprints (PRRT_kwDOKLbEUc7GrYbm)", async () => {
+  const { createTextCopies } = await import("../../src/core/documents/textCopies");
+  const { cleanupStagedOnClose } = await import("../../src/core/documents/chunkedRecord");
+  const dir = await createTempDataFolder();
+  const folder = await createSourceFolder();
+  const body = buildLargeHarbourText(60);
+  const fileA = await writeSourceFile(folder, "CopyA.txt", body);
+  const fileB = await writeSourceFile(folder, "CopyB.txt", `${body}\n\nExtra trailing line.`);
+
+  const core = startCore(dir);
+  try {
+    const [docA, docB] = await addAndProcess(core, [fileA, fileB]);
+    expect(docA).toBeDefined();
+    expect(docB).toBeDefined();
+    if (!docA || !docB || !docA.contentHash || !docB.contentHash) return;
+
+    const db = openDatabase(join(dir, "incarnamind.db"));
+    try {
+      const copies = createTextCopies(db, () => new Date().toISOString());
+
+      // Mark docA as mid-staging (processing_version = 0) and remove its fingerprint.
+      db.run("DELETE FROM text_fingerprints WHERE document_id = ?", [docA.id]);
+      db.run("UPDATE documents SET status = 'extracting', processing_version = 0 WHERE id = ?", [
+        docA.id,
+      ]);
+
+      // 1. nextMissing / fillNext must skip staged docA.
+      expect(copies.anyMissing()).toBe(false);
+      expect(copies.fillNext()).toBe("done");
+
+      // 2. holding() with staged docA as checked source must NOT read partial Pages or persist a fingerprint.
+      expect(
+        copies.holding([{ documentId: docA.id, contentHash: docA.contentHash }], null, new Set()),
+      ).toEqual([]);
+      const persisted = db.get<{ n: number }>(
+        "SELECT count(*) AS n FROM text_fingerprints WHERE document_id = ?",
+        [docA.id],
+      );
+      expect(Number(persisted?.n ?? 0)).toBe(0);
+
+      // 3. Even if a stale fingerprint row existed for staged docA, holding() must NOT return docA as a copy of docB.
+      db.run(
+        `INSERT INTO text_fingerprints (id, document_id, content_hash, shingles, sample, created_at, updated_at)
+         SELECT 'fp-staged-a', ?, ?, shingles, sample, created_at, updated_at
+         FROM text_fingerprints WHERE document_id = ? LIMIT 1`,
+        [docA.id, docA.contentHash, docB.id],
+      );
+      expect(
+        copies.holding([{ documentId: docB.id, contentHash: docB.contentHash }], null, new Set()),
+      ).not.toContain(docA.id);
+
+      // 4. Scanned text reader must return empty pages while processing_version = 0.
+      db.run(
+        `UPDATE document_pages SET label = json_object('scan', json_object('reader', 'test-ocr'))
+         WHERE document_id = ? AND deleted_at IS NULL`,
+        [docA.id],
+      );
+      const scanned = await core.readScannedText(docA.id);
+      expect(scanned.pages).toHaveLength(0);
+
+      // 5. Close cleanup must also forget any stored fingerprint for the staged Document.
+      cleanupStagedOnClose(db, () => new Date().toISOString());
+      const fpAfterClose = db.get<{ n: number }>(
+        "SELECT count(*) AS n FROM text_fingerprints WHERE document_id = ?",
+        [docA.id],
+      );
+      expect(Number(fpAfterClose?.n ?? 0)).toBe(0);
+
+      // 6. Pause cleanup on a Linked folder must also forget any stored fingerprint for a staged Document.
+      const linkedDir = await createSourceFolder();
+      await writeSourceFile(linkedDir, "PausedCopy.txt", body);
+      const linked = await core.addLinkedFolder(linkedDir);
+      await vi.waitFor(
+        async () => {
+          const listed = await core.listDocuments();
+          expect(
+            listed.some((each) => each.linkedFolderId === linked.id && each.status === "ready"),
+          ).toBe(true);
+        },
+        { timeout: 15_000 },
+      );
+      const linkedDoc = (await core.listDocuments()).find(
+        (each) => each.linkedFolderId === linked.id,
+      );
+      expect(linkedDoc).toBeDefined();
+      if (!linkedDoc) return;
+      db.run("UPDATE documents SET status = 'extracting', processing_version = 0 WHERE id = ?", [
+        linkedDoc.id,
+      ]);
+      await core.setLinkedFolderPaused(linked.id, true);
+      const fpAfterPause = db.get<{ n: number }>(
+        "SELECT count(*) AS n FROM text_fingerprints WHERE document_id = ?",
+        [linkedDoc.id],
+      );
+      expect(Number(fpAfterPause?.n ?? 0)).toBe(0);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await core.close();
+  }
+});
+
+test("direct search paths and direct Passage readers exclude staged Documents before ranking and limiting (PRRT_kwDOKLbEUc7GrYbp)", async () => {
+  const { keywordSearch, textSearch } = await import("../../src/core/documents/search");
+  const { createLanguageScanner } = await import("../../src/core/documents/languageScan");
+  const dir = await createTempDataFolder();
+  const folder = await createSourceFolder();
+  const stagedPath = await writeSourceFile(
+    folder,
+    "Staged direct.txt",
+    "DirectSearchToken9911 appears five times in this harbour logistics report about maritime shipments, berth schedules, and vessel inspections: DirectSearchToken9911 DirectSearchToken9911 DirectSearchToken9911 DirectSearchToken9911.",
+  );
+  const livePath = await writeSourceFile(
+    folder,
+    "Live direct.txt",
+    "DirectSearchToken9911 appears once in the finalized document.",
+  );
+
+  const core = startCore(dir);
+  try {
+    const [stagedDoc, liveDoc] = await addAndProcess(core, [stagedPath, livePath]);
+    expect(stagedDoc).toBeDefined();
+    expect(liveDoc).toBeDefined();
+    if (!stagedDoc || !liveDoc || !stagedDoc.contentHash) return;
+
+    const db = openDatabase(join(dir, "incarnamind.db"));
+    try {
+      db.run("UPDATE documents SET status = 'extracting', processing_version = 0 WHERE id = ?", [
+        stagedDoc.id,
+      ]);
+
+      // With limit=1, stagedDoc (higher term frequency) must be excluded BEFORE ranking/limiting so liveDoc wins.
+      const kwSeqs = keywordSearch(db, "DirectSearchToken9911", 1);
+      expect(kwSeqs).toHaveLength(1);
+      const kwDoc = db.get<{ document_id: string }>(
+        "SELECT document_id FROM passages WHERE seq = ?",
+        [kwSeqs[0] as number],
+      );
+      expect(kwDoc?.document_id).toBe(liveDoc.id);
+
+      const textHits = textSearch(db, "DirectSearchToken9911", 1);
+      expect(textHits).toHaveLength(1);
+      expect(textHits[0]?.documentId).toBe(liveDoc.id);
+
+      // Direct Passage reader languageScan must exclude staged Documents.
+      const scanner = createLanguageScanner(db);
+      expect(scanner.documentLanguage(stagedDoc.id, stagedDoc.contentHash)).toBeNull();
+    } finally {
+      db.close();
+    }
+  } finally {
+    await core.close();
+  }
+});
+
+test("failStaged records supported DocumentFailureReason 'processing-error' (PRRT_kwDOKLbEUc7Grm2B)", async () => {
+  const { failStaged } = await import("../../src/core/documents/chunkedRecord");
+  const dir = await createTempDataFolder();
+  const folder = await createSourceFolder();
+  const filePath = await writeSourceFile(folder, "Fail reason.txt", "Some harbour log text.");
+
+  const core = startCore(dir);
+  try {
+    const [doc] = await addAndProcess(core, [filePath]);
+    expect(doc).toBeDefined();
+    if (!doc?.contentHash) return;
+
+    const db = openDatabase(join(dir, "incarnamind.db"));
+    try {
+      db.run("UPDATE documents SET status = 'extracting', processing_version = 0 WHERE id = ?", [
+        doc.id,
+      ]);
+      failStaged(db, () => new Date().toISOString(), doc.id, doc.contentHash);
+      const row = db.get<{ status: string; failure_reason: string | null }>(
+        "SELECT status, failure_reason FROM documents WHERE id = ?",
+        [doc.id],
+      );
+      expect(row).toEqual({ status: "failed", failure_reason: "processing-error" });
+    } finally {
+      db.close();
+    }
+  } finally {
+    await core.close();
+  }
+});

@@ -166,7 +166,7 @@ export function passagesHoldingOwn(
       .all<{ seq: number }>(
         `SELECT p.seq FROM passages p JOIN documents d ON d.id = p.document_id
          WHERE p.seq IN (SELECT value FROM json_each(?2))
-           AND p.deleted_at IS NULL AND d.deleted_at IS NULL
+           AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0
            AND (
              (d.keywords_version >= ?3 AND EXISTS (
                SELECT 1 FROM passages_own_fts WHERE passages_own_fts MATCH ?1 AND passages_own_fts.rowid = p.seq

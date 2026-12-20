@@ -70,27 +70,69 @@ export function softDeleteStaged(
   }
 }
 
-/** Soft-deletes any staged rows for `documentId` and clears its `processing_version = 0` marker. */
-export function clearStaged(db: Database, now: () => string, documentId: string): void {
+/** Soft-deletes any staged rows for `documentId`, drops staged fingerprints, and clears its `processing_version = 0` marker. */
+export function clearStaged(
+  db: Database,
+  now: () => string,
+  documentId: string,
+  forgetDocument?: (id: string) => void,
+): void {
   softDeleteStaged(db, now, documentId);
+  db.run("DELETE FROM text_fingerprints WHERE document_id = ?", [documentId]);
   db.run("UPDATE documents SET processing_version = 1 WHERE id = ? AND processing_version = 0", [
     documentId,
   ]);
+  forgetDocument?.(documentId);
 }
 
-/** Soft-deletes staged rows for `documentId` and marks it failed if it was still extracting. */
+/** Handles a chunked-staging error: cleans up only while staging still owns the Document, otherwise logs post-commit context. */
+export function handleStagedFailure(
+  deps: {
+    db: Database;
+    now: () => string;
+    forget: (version: { documentId: string; contentHash: string }) => void;
+    announce: (documentId: string) => void;
+    reportError: (error: unknown) => void;
+  },
+  documentId: string,
+  contentHash: string,
+  error: unknown,
+): void {
+  const { owned, markedFailed } = failStaged(deps.db, deps.now, documentId, contentHash);
+  if (owned) {
+    deps.forget({ documentId, contentHash });
+    if (markedFailed) deps.announce(documentId);
+  } else {
+    console.error(
+      `Post-commit step failed for Document ${documentId} after staging finalized.`,
+      error,
+    );
+  }
+  deps.reportError(error);
+}
+
+/** Soft-deletes staged rows for `documentId` and marks it failed only if this staging still owns it (`processing_version = 0`). */
 export function failStaged(
   db: Database,
   now: () => string,
   documentId: string,
   contentHash: string,
-): boolean {
+): { owned: boolean; markedFailed: boolean } {
   return db.transaction(() => {
+    const staged = db.get(
+      "SELECT 1 FROM documents WHERE id = ? AND deleted_at IS NULL AND processing_version = 0",
+      [documentId],
+    );
+    if (!staged) return { owned: false, markedFailed: false };
     softDeleteStaged(db, now, documentId, contentHash);
+    db.run("DELETE FROM text_fingerprints WHERE document_id = ? AND content_hash = ?", [
+      documentId,
+      contentHash,
+    ]);
     const updated = db.get<{ id: string }>(
-      `UPDATE documents SET status = 'failed', failure_reason = 'extraction-failed',
+      `UPDATE documents SET status = 'failed', failure_reason = 'processing-error',
          failure_message = NULL, processing_version = 1, updated_at = ?
-       WHERE id = ? AND status = 'extracting' AND deleted_at IS NULL RETURNING id`,
+       WHERE id = ? AND status = 'extracting' AND processing_version = 0 AND deleted_at IS NULL RETURNING id`,
       [now(), documentId],
     );
     if (!updated) {
@@ -99,23 +141,27 @@ export function failStaged(
         [documentId],
       );
     }
-    return updated !== undefined;
+    return { owned: true, markedFailed: updated !== undefined };
   });
 }
 
 /** Hard-deletes unpublished staged Passages/Pages of `processing_version = 0` Documents before soft-delete so `restore` can never resurrect partial rows (#231). */
-export function purgeStagedBeforeRemove(db: Database, idListJson: string): void {
+export function purgeStagedBeforeRemove(db: Database, idListJson: string): string[] {
   const staged = db.all<{ id: string }>(
     `SELECT id FROM documents
      WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL AND processing_version = 0`,
     [idListJson],
   );
-  if (staged.length === 0) return;
-  const stagedJson = JSON.stringify(staged.map((row) => row.id));
+  if (staged.length === 0) return [];
+  const ids = staged.map((row) => row.id);
+  const stagedJson = JSON.stringify(ids);
   db.run("DELETE FROM passages WHERE document_id IN (SELECT value FROM json_each(?))", [
     stagedJson,
   ]);
   db.run("DELETE FROM document_pages WHERE document_id IN (SELECT value FROM json_each(?))", [
+    stagedJson,
+  ]);
+  db.run("DELETE FROM text_fingerprints WHERE document_id IN (SELECT value FROM json_each(?))", [
     stagedJson,
   ]);
   db.run(
@@ -123,14 +169,20 @@ export function purgeStagedBeforeRemove(db: Database, idListJson: string): void 
      WHERE id IN (SELECT value FROM json_each(?)) AND processing_version = 0`,
     [stagedJson],
   );
+  return ids;
 }
 
 /** Cleans up any Documents still mid-staging on graceful close before resetting them to queued. */
-export function cleanupStagedOnClose(db: Database, now: () => string): void {
+export function cleanupStagedOnClose(
+  db: Database,
+  now: () => string,
+  forgetDocument?: (id: string) => void,
+): string[] {
   const rows = db.all<{ id: string }>(
     "SELECT id FROM documents WHERE deleted_at IS NULL AND processing_version = 0",
   );
-  for (const row of rows) clearStaged(db, now, row.id);
+  for (const row of rows) clearStaged(db, now, row.id, forgetDocument);
+  return rows.map((row) => row.id);
 }
 
 const yieldMacrotask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -161,7 +213,6 @@ export function createChunkedRecorder(deps: {
           [documentId],
         );
         if (!cleanable) return 0;
-        cleaned = true;
         const at = deps.now();
         const batch = deps.db.all<{ seq: number }>(
           "SELECT seq FROM passages WHERE document_id = ? AND deleted_at IS NULL LIMIT ?",
@@ -188,10 +239,11 @@ export function createChunkedRecorder(deps: {
           );
           return pages.length;
         }
-        deps.db.run(
-          "UPDATE documents SET processing_version = 1 WHERE id = ? AND deleted_at IS NULL AND processing_version = 0",
+        const cleared = deps.db.get<{ id: string }>(
+          "UPDATE documents SET processing_version = 1 WHERE id = ? AND deleted_at IS NULL AND processing_version = 0 RETURNING id",
           [documentId],
         );
+        if (cleared) cleaned = true;
         return 0;
       });
       if (removed === 0) break;
