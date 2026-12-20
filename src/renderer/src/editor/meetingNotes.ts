@@ -4,6 +4,7 @@ import type * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE, CITATION_NODE, type CitationAttributes } from "../../../core/api";
 import { setBlockTimes } from "../../../shared/blockTimes";
 import { useAppStore } from "../store";
+import { isDetachedTabEditor } from "../tabEditors";
 import { asOneStep } from "./editorUndo";
 import { type MeetingTimesOptions, meetingTimesPlugin } from "./meetingTimes";
 import { notePlace } from "./notePlace";
@@ -68,7 +69,9 @@ export function registerMeetingNote(mindId: string, editor: Editor, doc: Y.Doc):
  */
 export async function noteOf(mindId: string): Promise<MeetingNote | null> {
   const current = open.get(mindId);
-  if (current && !current.editor.isDestroyed && current.editor.view.dom.isConnected) return current;
+  if (current && !current.editor.isDestroyed && !isDetachedTabEditor(current.editor)) {
+    return current;
+  }
   const opened = new Promise<MeetingNote | null>((resolve) => {
     const set = waiting.get(mindId) ?? new Set();
     waiting.set(mindId, set);

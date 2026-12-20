@@ -728,7 +728,7 @@ function MindEditorView({
   }, [tabId, mindId, editor, host]);
   // Hold through passive effect unmount too so child useEffect cleanups finish before destroy.
   useEffect(
-    () => (tabId ? holdMountedTabEditor(tabId, mindId, editor) : undefined),
+    () => (tabId ? holdMountedTabEditor(tabId, mindId, editor, false) : undefined),
     [tabId, mindId, editor],
   );
 

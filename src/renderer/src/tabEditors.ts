@@ -20,12 +20,14 @@ interface KeptEditor {
   editor: Editor;
   host: MindEditorHost;
   mounted: number;
+  shown: number;
   pendingDestroy: boolean;
 }
 
 type KeepAliveEditor = Editor & { keepAlive?: boolean };
 
 const kept = new Map<string, KeptEditor>();
+const byEditor = new WeakMap<Editor, KeptEditor>();
 const hosts = new WeakMap<Editor, MindEditorHost>();
 const keyOf = (tabId: string, mindId: string) => `${tabId}\n${mindId}`;
 
@@ -54,6 +56,12 @@ function evictOverflow(): void {
 
 /** The mutable host registered for `editor`, if it was created by `createMindEditor`. */
 export const hostOfEditor = (editor: Editor): MindEditorHost | null => hosts.get(editor) ?? null;
+
+/** Whether `editor` is a kept tab editor currently hidden (unmounted from its tab). */
+export function isDetachedTabEditor(editor: Editor): boolean {
+  const entry = byEditor.get(editor);
+  return entry !== undefined && entry.shown === 0;
+}
 
 /** Associates a standalone (non-tab) editor with its host. */
 export function attachEditorHost(editor: Editor, host: MindEditorHost): void {
@@ -95,7 +103,7 @@ export function acquireTabEditor(
   const { editor, host } = build();
   (editor as KeepAliveEditor).keepAlive = true;
   hosts.set(editor, host);
-  kept.set(key, {
+  const entry: KeptEditor = {
     key,
     doc: match.doc,
     readOnly: match.readOnly,
@@ -103,20 +111,30 @@ export function acquireTabEditor(
     editor,
     host,
     mounted: 0,
+    shown: 0,
     pendingDestroy: false,
-  });
+  };
+  kept.set(key, entry);
+  byEditor.set(editor, entry);
   evictOverflow();
   return { editor, host, reused: false };
 }
 
 /** Tracks a mounted `MindEditorView` holding `editor` so LRU eviction and close wait until unmount. */
-export function holdMountedTabEditor(tabId: string, mindId: string, editor: Editor): () => void {
+export function holdMountedTabEditor(
+  tabId: string,
+  mindId: string,
+  editor: Editor,
+  visible = true,
+): () => void {
   const key = keyOf(tabId, mindId);
   const entry = kept.get(key);
   if (!entry || entry.editor !== editor) return () => undefined;
   entry.mounted += 1;
+  if (visible) entry.shown += 1;
   return () => {
     entry.mounted = Math.max(0, entry.mounted - 1);
+    if (visible) entry.shown = Math.max(0, entry.shown - 1);
     if (entry.mounted > 0) return;
     // Destroy after React finishes every sibling and child layout/passive unmount cleanup for
     // this editor so nothing touches `editor.view` after `editor.destroy()`.
