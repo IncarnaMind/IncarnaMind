@@ -8,7 +8,7 @@
 - **(b) Claude Code**, headless: `claude --bare -p`.
 - **(c) Codex CLI**: `codex exec --json`.
 
-(b) and (c) reach the Documents only through IncarnaMind's own MCP server (#351), through `shim.ts`, which speaks the app's handshake and shows them six Tools: `search`, `read_passages`, `cite`, `check_citations`, `list_minds` and `read_mind`. `ask` is hidden, since it runs IncarnaMind's own engine, and so is `show_citation`, which opens a window. Each run gets a new pairing over every Document of its library, the same Documents (a) searches. The server's instructions and the Agent Skill reach them as the app ships them (`wording.ts`), without what they say of the two hidden Tools; the Skill's text goes through each harness's own instructions channel (`--append-system-prompt`, `developer_instructions`), since with its built-in Tools off a harness can't open a Skill's file.
+(b) and (c) reach the Documents only through IncarnaMind's own MCP server (#351), through `shim.ts`, which speaks the app's handshake and shows them six Tools: `search`, `read_passages`, `cite`, `check_citations`, `list_minds` and `read_mind`. `show_citation` is hidden, since it opens a window. Each run gets a new pairing over every Document of its library, the same Documents (a) searches. The server's instructions and the Agent Skill reach them as the app ships them (`wording.ts`), without what they say of the hidden Tool; the Skill's text goes through each harness's own instructions channel (`--append-system-prompt`, `developer_instructions`), since with its built-in Tools off a harness can't open a Skill's file.
 
 Every built-in Tool of (b) and (c) is off:
 

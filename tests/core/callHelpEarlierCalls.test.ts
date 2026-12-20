@@ -429,10 +429,13 @@ async function pressAnswered(
   return { sent: calls.slice(from).map(sentBy), answer };
 }
 
-/** The requests of a Question typed in the call's Note, in a new conversation. */
-async function typed(core: Core, calls: ModelCall[], mindId: string, text: string) {
+/** The requests of a question typed in the call's panel, in a new conversation. */
+async function typed(core: Core, calls: ModelCall[], meetingId: string, text: string) {
+  const last = (await core.listMeetings()).find((each) => each.id === meetingId)?.help
+    ?.conversationId;
+  if (last) await core.deleteConversation(last);
   const from = calls.length;
-  const result = await core.askInConversation({ mindId, text });
+  const result = await core.askMeetingQuestion({ meetingId, text });
   if (!result.asked) throw new Error(`Not asked: ${JSON.stringify(result)}`);
   await answerEnded(core, result.answerId);
   return calls.slice(from).map(sentBy);
@@ -460,10 +463,10 @@ for (const language of ["en", "zh-CN"] as const) {
 
       const question = language === "en" ? "What did they say last time?" : "上次他们说了什么？";
       const markedPress = await press(core, calls, live.id, "say");
-      const markedTyped = await typed(core, calls, live.mindId, question);
+      const markedTyped = await typed(core, calls, live.id, question);
       setup.unmark(true);
       const unmarkedPress = await press(core, calls, live.id, "say");
-      const unmarkedTyped = await typed(core, calls, live.mindId, question);
+      const unmarkedTyped = await typed(core, calls, live.id, question);
 
       const earlierMarks = ` call="earlier" note="${setup.earlierNote}" started="${setup.earlierStart}"`;
       const thisMarks = ` call="this" started="${setup.liveStart}"`;
@@ -798,25 +801,29 @@ for (const language of ["en", "zh-CN"] as const) {
 
   describe(`${language}: a press's reply checked again`, { timeout: 180_000 }, () => {
     /**
-     * A press's reply and a typed Question's Answer in the live call's Note, each with one sentence
-     * saying the earlier call's line again, cited to that line and not checked; then the call
-     * stops. The press reaches the line by a Citation the User kept in the Note, and its reply is
-     * stored as a version that judged presses stored it (`judgedBefore`), or as this one does. The
-     * press's reply may quote words after its sentence and cite the hosting terms beside it. With
-     * `panel`, the same question is then typed in the panel's field (#2925) before the call stops.
+     * A press's reply in the live call's Note with one sentence saying the earlier call's line
+     * again, cited to that line and not checked; then the call stops. The press reaches the line
+     * by a Citation the User kept in the Note, and its reply is stored as a version that judged
+     * presses stored it (`judgedBefore`), or as this one does. The press's reply may quote words
+     * after its sentence and cite the hosting terms beside it. With `panel`, the same question is
+     * then typed in the panel's field (#2925) before the call stops.
      */
     const pressedThenStopped = async ({
-      typedJudged = false,
       judgedBefore = true,
       quoted,
       beside = false,
       panel = false,
+      beforeNote,
     }: {
-      typedJudged?: boolean;
       judgedBefore?: boolean;
       quoted?: string;
       beside?: boolean;
       panel?: boolean;
+      beforeNote?: (setup: {
+        core: Core;
+        live: { id: string; mindId: string };
+        judging: { now: boolean; supported: boolean };
+      }) => Promise<void>;
     } = {}) => {
       const said = EARLIER_SAID[language];
       const batches: GenerateCall[] = [];
@@ -863,21 +870,13 @@ for (const language of ["en", "zh-CN"] as const) {
         return answer;
       };
 
-      // A typed Question cites the earlier call's line; the User keeps that Citation in the Note.
-      judging.now = typedJudged;
-      judging.supported = typedJudged;
-      const asked = await core.askInConversation({
-        mindId: live.mindId,
-        text: language === "en" ? "What did they say last time?" : "上次他们说了什么？",
-      });
-      if (!asked.asked) throw new Error("Not asked.");
-      await answerEnded(core, asked.answerId);
-      judging.now = false;
-      judging.supported = false;
-      const typedIds = { conversationId: asked.conversation.id, answerId: asked.answerId };
-      const [kept] = (await answerOf(typedIds)).citations;
-      if (!kept) throw new Error("The typed Question cited nothing.");
-      expect(kept.documentId).toBe(stopped.document.id);
+      await beforeNote?.({ core, live, judging });
+      // The User keeps a Citation of the earlier call's line in the live call's Note.
+      const found = await core.findPassages({ text: said.line, mindId: null, scope: null });
+      const passage = found.find((each) => each.documentId === stopped.document.id);
+      if (!passage) throw new Error("The earlier call's line isn't found.");
+      const kept = await core.citePassage({ passageId: passage.passageId, text: said.line });
+      if (!kept) throw new Error("The earlier call's line can't be cited.");
       const client = await connectToMind(core, live.mindId);
       writeMind(client, [
         {
@@ -955,12 +954,36 @@ for (const language of ["en", "zh-CN"] as const) {
         live,
         stopped,
         pressIds,
-        typedIds,
         panelIds,
         answerOf,
         pressWrites,
         panelWrites,
       };
+    };
+
+    const pressedWithNoteQuestion = async ({
+      typedJudged = false,
+    }: {
+      typedJudged?: boolean;
+    } = {}) => {
+      let typedIds: { conversationId: string; answerId: string } | null = null;
+      const setup = await pressedThenStopped({
+        beforeNote: async ({ core, live, judging }) => {
+          judging.now = typedJudged;
+          judging.supported = typedJudged;
+          const asked = await core.askInConversation({
+            mindId: live.mindId,
+            text: language === "en" ? "What did they say last time?" : "上次他们说了什么？",
+          });
+          if (!asked.asked) throw new Error("Not asked.");
+          await answerEnded(core, asked.answerId);
+          judging.now = false;
+          judging.supported = false;
+          typedIds = { conversationId: asked.conversation.id, answerId: asked.answerId };
+        },
+      });
+      if (!typedIds) throw new Error("The typed Question wasn't asked.");
+      return { ...setup, typedIds };
     };
 
     /**
@@ -978,9 +1001,25 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(rechecked.citations.flatMap((citation) => citation.passedAt ?? [])).toEqual([]);
     };
 
+    test("a press's Citation of the earlier call reads not checked, for another call, at every write and never ✓", async () => {
+      const { pressWrites } = await pressedThenStopped();
+
+      const cited = pressWrites.filter((each) => each.citations.length > 0);
+      expect(cited.length).toBeGreaterThan(0);
+      for (const write of cited) {
+        for (const citation of write.citations) {
+          expect(citation.check === "checking" || citation.checkReason === "other-call").toBe(true);
+          expect(quoteState(citation, write.status)).not.toBe("found");
+          expect(citation.quotedWordsFound ?? []).toEqual([]);
+        }
+      }
+    });
+
     // protects=#3005's rule, broken by #3090: a press reads no other call, so the Citation of the earlier call its reply keeps reads not checked, for another call, from the cite to the stored reply, and never shows ✓; a typed Question, which may read earlier calls, keeps the found quote its check passed; fails_when=the press's Citation reads found or draws ✓ at any write, or the typed Question's loses its found check; no_claim=the card's words, which the spec reads.
     test("a press's Citation of the earlier call reads not checked, for another call, at every write and never ✓; a typed Question's keeps its found quote", async () => {
-      const { pressWrites, typedIds, answerOf } = await pressedThenStopped({ typedJudged: true });
+      const { pressWrites, typedIds, answerOf } = await pressedWithNoteQuestion({
+        typedJudged: true,
+      });
 
       const cited = pressWrites.filter((each) => each.citations.length > 0);
       expect(cited.length).toBeGreaterThan(0);
@@ -1081,8 +1120,16 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(document?.passedAt?.length).toBeGreaterThan(0);
     });
 
-    test("after the call stops, Check again and its estimate read the Folder without the earlier call's Transcript, though it holds the sentence's words; a typed Question's Answer still reads it", async () => {
+    test("after the call stops, Check again and its estimate read the Folder without the earlier call's Transcript, though it holds the sentence's words", async () => {
       const setup = await pressedThenStopped();
+      const { core, pressIds } = setup;
+
+      expect(await core.estimateAnswerCheck(pressIds)).toBeNull();
+      await checkedWithoutIt(setup);
+    });
+
+    test("after the call stops, Check again and its estimate read the Folder without the earlier call's Transcript, though it holds the sentence's words; a typed Question's Answer still reads it", async () => {
+      const setup = await pressedWithNoteQuestion();
       const { core, said, batches, pressIds, typedIds } = setup;
 
       // The estimate reads the scope Check again reads: for the press, the earlier call is out of

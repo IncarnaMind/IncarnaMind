@@ -8,6 +8,8 @@ import {
   useState,
 } from "react";
 import { useViewerHandle } from "../commands/handles";
+import { clearFindHighlights, showFindHighlights } from "./findHighlights";
+import { findNeedle, foldText, spansOf } from "./findText";
 import { type LineAnchors, useLineAnchor } from "./lineAnchors";
 import type { PartRow } from "./transcriptTurnRows";
 
@@ -17,44 +19,16 @@ export interface TranscriptFindMatch {
   end: number;
 }
 
-const FIND_ALL = "transcript-find";
-const FIND_CURRENT = "transcript-find-current";
-const activeHighlights = new Map<string, { all: Range[]; current: Range | null }>();
-
-function syncHighlights(): void {
-  const highlights = globalThis.CSS?.highlights;
-  if (!highlights) return;
-  const all: Range[] = [];
-  const current: Range[] = [];
-  for (const entry of activeHighlights.values()) {
-    for (const range of entry.all) all.push(range);
-    if (entry.current) current.push(entry.current);
-  }
-  if (all.length > 0) highlights.set(FIND_ALL, new Highlight(...all));
-  else highlights.delete(FIND_ALL);
-  if (current.length > 0) highlights.set(FIND_CURRENT, new Highlight(...current));
-  else highlights.delete(FIND_CURRENT);
-}
-
-/** Case-insensitive non-overlapping matches of `query` across a Transcript's lines. */
+/** Matches of `query` across a Transcript's lines, ignoring case and width, none overlapping. */
 export function findTranscriptMatches(
   parts: readonly PartRow[],
   query: string,
 ): TranscriptFindMatch[] {
-  const needle = query.trim().toLocaleLowerCase();
+  const needle = findNeedle(query);
   if (needle === "") return [];
-  const matches: TranscriptFindMatch[] = [];
-  for (const row of parts) {
-    const haystack = row.part.text.toLocaleLowerCase();
-    let from = 0;
-    while (from < haystack.length) {
-      const index = haystack.indexOf(needle, from);
-      if (index < 0) break;
-      matches.push({ lineId: row.id, start: index, end: index + needle.length });
-      from = index + needle.length;
-    }
-  }
-  return matches;
+  return parts.flatMap((row) =>
+    spansOf(foldText(row.part.text), needle).map((span) => ({ lineId: row.id, ...span })),
+  );
 }
 
 function rangeInLine(line: HTMLElement, start: number, end: number): Range | null {
@@ -165,8 +139,7 @@ export function useTranscriptFind({
         marked.removeAttribute("data-find-current");
       }
       if (!isOpen || !body || found.length === 0) {
-        activeHighlights.delete(owner);
-        syncHighlights();
+        clearFindHighlights(owner);
         return null;
       }
       const lineEls = new Map<string, HTMLElement>();
@@ -182,8 +155,7 @@ export function useTranscriptFind({
         all.push(range);
         if (index === at) current = { line: el, range };
       }
-      activeHighlights.set(owner, { all, current: current?.range ?? null });
-      syncHighlights();
+      showFindHighlights(owner, all, current?.range ?? null);
       if (current) current.line.dataset.findCurrent = "true";
       return current;
     },
@@ -209,13 +181,7 @@ export function useTranscriptFind({
     }
   }, [paint, open, matches, bounded, navSeq, list, container, onNavigate]);
 
-  useEffect(
-    () => () => {
-      activeHighlights.delete(owner);
-      syncHighlights();
-    },
-    [owner],
-  );
+  useEffect(() => () => clearFindHighlights(owner), [owner]);
 
   return {
     open,

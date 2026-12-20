@@ -25,8 +25,9 @@ const buttonVariants: Record<ButtonVariant, string> = {
   primary:
     "bg-ink font-medium text-on-primary hover:bg-ink-strong active:scale-[0.98] disabled:hover:bg-ink disabled:active:scale-100",
   secondary:
-    "border border-rule-strong bg-sheet text-ink-strong hover:bg-frame disabled:hover:bg-sheet",
-  ghost: "text-ink-secondary hover:bg-chip hover:text-ink disabled:hover:bg-transparent",
+    "border border-rule-strong bg-sheet text-ink-strong hover:bg-frame enabled:active:bg-press disabled:hover:bg-sheet",
+  ghost:
+    "text-ink-secondary hover:bg-chip hover:text-ink enabled:active:bg-press disabled:hover:bg-transparent",
   danger: "bg-danger text-on-primary hover:bg-danger-strong disabled:hover:bg-danger",
 };
 
@@ -39,9 +40,12 @@ export const buttonClass = buttonStyle("secondary");
 export const ghostButtonClass = buttonStyle("ghost");
 export const dangerButtonClass = buttonStyle("danger");
 
+export const keyCapClass =
+  "shrink-0 rounded-sm border border-rule bg-frame px-1 font-sans text-small leading-4 text-ink-meta";
+
 /** A square ghost button around a 16px icon. */
 export const iconButtonClass =
-  "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-ink-meta hover:bg-hover hover:text-ink focus-visible:outline-offset-0 disabled:opacity-50";
+  "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-ink-meta hover:bg-hover hover:text-ink enabled:active:bg-press [&[aria-haspopup][aria-expanded=true]]:bg-chip [&[aria-haspopup][aria-expanded=true]]:text-ink focus-visible:outline-offset-0 disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-ink-meta";
 
 /**
  * A field's box: radius 4, a 1px edge, blue when focused, `warning` while its
@@ -138,7 +142,7 @@ export const choiceTextClass = "text-ui leading-5 text-ink-secondary";
 
 /** A page in Settings' list on the left: a 28px row, selected like a sidebar row. */
 export const navRowClass = (selected: boolean) =>
-  `flex h-7 w-full shrink-0 items-center rounded-md px-2 text-left text-ui focus-visible:-outline-offset-2 ${
+  `flex h-7 w-full shrink-0 items-center gap-2 rounded-md px-2 text-left text-ui [&+button]:mt-1 focus-visible:-outline-offset-2 ${
     selected
       ? "bg-sheet text-ink shadow-[inset_0_0_0_1px_var(--color-rule-strong)]"
       : "text-ink-secondary hover:bg-row-hover"

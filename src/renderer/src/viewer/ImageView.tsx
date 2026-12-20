@@ -14,7 +14,6 @@ import { displayName } from "../../../shared/documentNames";
 import type { MessageKey } from "../../../shared/i18n";
 import { findQuoteInPages } from "../../../shared/quoteMatch";
 import { DocumentFix } from "../components/DocumentFix";
-import { FitWidthIcon, ZoomInIcon, ZoomOutIcon } from "../components/icons";
 import { files } from "../core";
 import { logCaught } from "../errorLog";
 import { useT } from "../i18n";
@@ -22,14 +21,16 @@ import { openDocumentPicture, pictureClickHandlers } from "../pictureViewer";
 import type { ViewerTarget } from "../store";
 import { quotesOf } from "./citedPlace";
 import { loadDocumentBytes, MissingDocumentError, TooLargeDocumentError } from "./documentBytes";
+import { ImageZoomTools } from "./ImageZoomTools";
 import { CitationMark, quoteMarkOf } from "./quoteMark";
 import { OTHER_QUOTE, QuoteStepsLine, quotesIn, useQuoteSteps } from "./quoteSteps";
 import { scannedTextLayer, useScannedPages } from "./scannedText";
 import { pdfSelection, useSelectionReader } from "./selectedText";
 import { UnreadPagesLine } from "./UnreadPagesLine";
-import { HeaderDivider, ViewerHeader } from "./ViewerHeader";
+import { useDomFind } from "./useDomFind";
+import { ViewerHeader } from "./ViewerHeader";
 import { FileGone, OpeningDocument, ViewerMessage } from "./ViewerMessage";
-import { createWheelZoom, MAX_ZOOM, MIN_ZOOM, stepZoom } from "./zoom";
+import { createWheelZoom, stepZoom } from "./zoom";
 
 /** Space around the picture, in CSS pixels. */
 const PADDING = 24;
@@ -85,6 +86,7 @@ export function ImageView({ document, target }: { document: Document; target: Vi
   const scroller = useRef<HTMLDivElement>(null);
   const section = useRef<HTMLElement>(null);
   const textHost = useRef<HTMLDivElement>(null);
+  const find = useDomFind({ scroller, root: textHost, active: loaded.kind === "ready" });
   const textRuns = useRef<{ divs: readonly HTMLElement[]; strings: readonly string[] } | null>(
     null,
   );
@@ -328,48 +330,17 @@ export function ImageView({ document, target }: { document: Document; target: Vi
 
   return (
     <>
-      <ViewerHeader openable={loaded.kind !== "missing"} onRetry={reload}>
-        <HeaderDivider />
-        <button
-          type="button"
-          data-testid="image-zoom-out"
-          aria-label={t("viewer.zoom.out")}
-          title={t("viewer.zoom.out")}
-          disabled={current <= MIN_ZOOM}
-          onClick={() => zoomStep(-1)}
-          className="viewer-icon-button"
-        >
-          <ZoomOutIcon />
-        </button>
-        <span
-          data-testid="image-zoom-level"
-          title={t("viewer.zoom.level", { percent: Math.round(current * 100) })}
-          className="viewer-zoom-level"
-        >
-          {Math.round(current * 100)}%
-        </span>
-        <button
-          type="button"
-          data-testid="image-zoom-in"
-          aria-label={t("viewer.zoom.in")}
-          title={t("viewer.zoom.in")}
-          disabled={current >= MAX_ZOOM}
-          onClick={() => zoomStep(1)}
-          className="viewer-icon-button"
-        >
-          <ZoomInIcon />
-        </button>
-        <button
-          type="button"
-          data-testid="image-fit-width"
-          aria-label={t("viewer.zoom.fitWidth")}
-          title={t("viewer.zoom.fitWidth")}
-          aria-pressed={zoom.fit}
-          onClick={() => setZoom({ fit: true })}
-          className="viewer-icon-button"
-        >
-          <FitWidthIcon />
-        </button>
+      <ViewerHeader
+        openable={loaded.kind !== "missing"}
+        onRetry={reload}
+        find={loaded.kind === "ready" ? find : undefined}
+      >
+        <ImageZoomTools
+          current={current}
+          fit={zoom.fit}
+          onStep={zoomStep}
+          onFit={() => setZoom({ fit: true })}
+        />
       </ViewerHeader>
       <UnreadPagesLine document={document} />
       <QuoteStepsLine stepper={stepper} />
@@ -395,73 +366,76 @@ export function ImageView({ document, target }: { document: Document; target: Vi
           }
         />
       ) : (
-        <div
-          ref={scroller}
-          data-testid="image-scroller"
-          className="viewer-backdrop relative min-w-0 flex-1 overflow-auto [overflow-anchor:none]"
-          {...pictureClick}
-        >
+        <div className="relative flex min-h-0 flex-1">
+          {find.bar}
           <div
-            className="flex min-h-full w-max min-w-full items-start justify-center"
-            style={{ padding: PADDING }}
+            ref={scroller}
+            data-testid="image-scroller"
+            className="viewer-backdrop relative min-w-0 flex-1 overflow-auto [overflow-anchor:none]"
+            {...pictureClick}
           >
-            <section
-              ref={section}
-              data-page-number={1}
-              data-area-unit={1}
-              data-picture-surface=""
-              aria-label={t("viewer.page.label", { number: 1 })}
-              className="viewer-page relative shrink-0"
-              style={{ width, height }}
+            <div
+              className="flex min-h-full w-max min-w-full items-start justify-center"
+              style={{ padding: PADDING }}
             >
-              <button
-                type="button"
-                data-picture-button=""
-                className="absolute inset-0 block size-full cursor-zoom-in border-0 bg-transparent p-0"
+              <section
+                ref={section}
+                data-page-number={1}
+                data-area-unit={1}
+                data-picture-surface=""
+                aria-label={t("viewer.page.label", { number: 1 })}
+                className="viewer-page relative shrink-0"
+                style={{ width, height }}
               >
-                <img
-                  src={loaded.url}
-                  alt={displayName(document)}
-                  draggable={false}
-                  data-testid="image-picture"
-                  data-picture-viewer=""
-                  className="absolute inset-0 size-full select-none object-contain"
-                  onError={() => setLoaded({ kind: "failed", key: "viewer.pictureNotShown" })}
-                  onLoad={(event) => {
-                    const image = event.currentTarget;
-                    if (image.naturalWidth > 0) {
-                      setLoaded({
-                        kind: "ready",
-                        url: loaded.url,
-                        width: image.naturalWidth,
-                        height: image.naturalHeight,
-                      });
-                    }
-                  }}
+                <button
+                  type="button"
+                  data-picture-button=""
+                  className="absolute inset-0 block size-full cursor-zoom-in border-0 bg-transparent p-0"
+                >
+                  <img
+                    src={loaded.url}
+                    alt={displayName(document)}
+                    draggable={false}
+                    data-testid="image-picture"
+                    data-picture-viewer=""
+                    className="absolute inset-0 size-full select-none object-contain"
+                    onError={() => setLoaded({ kind: "failed", key: "viewer.pictureNotShown" })}
+                    onLoad={(event) => {
+                      const image = event.currentTarget;
+                      if (image.naturalWidth > 0) {
+                        setLoaded({
+                          kind: "ready",
+                          url: loaded.url,
+                          width: image.naturalWidth,
+                          height: image.naturalHeight,
+                        });
+                      }
+                    }}
+                  />
+                </button>
+                <div
+                  ref={textHost}
+                  className="pdf-page-text absolute top-0 left-0 origin-top-left"
+                  style={
+                    {
+                      width: Math.floor(natural.width * scale),
+                      height: Math.floor(natural.height * scale),
+                      "--scale-factor": scale,
+                    } as CSSProperties
+                  }
                 />
-              </button>
-              <div
-                ref={textHost}
-                className="pdf-page-text absolute top-0 left-0 origin-top-left"
-                style={
-                  {
-                    width: Math.floor(natural.width * scale),
-                    height: Math.floor(natural.height * scale),
-                    "--scale-factor": scale,
-                  } as CSSProperties
-                }
-              />
-              {mark && place && (
-                <CitationMark
-                  mark={mark}
-                  room={room}
-                  style={{
-                    top: `calc(${place.line * 100}% - 9px)`,
-                    left: `min(calc(${place.right * 100}% + 12px), calc(100% - 40px))`,
-                  }}
-                />
-              )}
-            </section>
+                {mark && place && (
+                  <CitationMark
+                    mark={mark}
+                    room={room}
+                    style={{
+                      top: `calc(${place.line * 100}% - 9px)`,
+                      left: `min(calc(${place.right * 100}% + 12px), calc(100% - 40px))`,
+                    }}
+                  />
+                )}
+              </section>
+            </div>
           </div>
         </div>
       )}

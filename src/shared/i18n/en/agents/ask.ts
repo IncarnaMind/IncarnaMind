@@ -36,8 +36,6 @@ export const messages = {
     "The Document cited by this sentence in my note changed. Check the new version of {document}, update only this sentence so it matches what the new version says, cite the new version, keep the sentence’s punctuation, never delete this sentence, and change nothing else:\n\n{sentence}",
   "agents.ask.inNote.updateCitation.files":
     "The Document cited by this sentence in my note changed. Read the new version of {document} in this conversation’s files ({file}), rewrite only this sentence in plain words to say what the new version says, keep the sentence’s punctuation, never delete this sentence, and change nothing else:\n\n{sentence}",
-  "agents.ask.left":
-    "The last {count} characters of the Answer didn’t fit: ask a narrower question for the rest.",
   "agents.ask.line.check": "Check my note {title} in IncarnaMind against my Documents.",
   "agents.ask.line.checkFile": "Check my file {title} in IncarnaMind against my Documents.",
   "agents.ask.line.deckEdit": "In my deck {title} in IncarnaMind (slide {slide}): {instruction}",

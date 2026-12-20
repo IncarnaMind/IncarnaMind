@@ -1,5 +1,4 @@
 export const messages = {
-  "agents.problem.answer-failed": "IncarnaMind couldn’t answer: {message}",
   "agents.problem.busy": "IncarnaMind is writing {paragraph} now. Try again once it’s done.",
   "agents.problem.callMarkup":
     "{argument} holds the markup of the call itself, {markup}, not words for the note: nothing was written. Send the call again with each argument in its own field.",
@@ -11,10 +10,6 @@ export const messages = {
     "The User changed this note after you read it. Read it again with named, then make your changes again.",
   "agents.problem.changedByYou":
     "Your own change gave this note a new version after you read it. Use the version propose_changes returned, or read the note again with named, then make this change again.",
-  "agents.problem.chat-consent":
-    "IncarnaMind’s AI model isn’t allowed yet. Ask a Question in IncarnaMind to allow it.",
-  "agents.problem.chat-not-ready":
-    "No AI model is ready in IncarnaMind. Set one up in Settings › AI, or search and cite.",
   "agents.problem.checkRun":
     "This check can only check its own note, with check_mind_yourself, search, read_passages, cite, run_analysis and report_check.",
   "agents.problem.checkRunPath":

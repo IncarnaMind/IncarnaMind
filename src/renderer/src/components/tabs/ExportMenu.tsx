@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode, useEffect } from "react";
-import type { DocumentKind, ExportFormat } from "../../../../core/api";
+import type { ExportFormat } from "../../../../core/api";
 import type { CommandId } from "../../../../shared/commands";
 import { useAskedAgent } from "../../askedAgent";
 import { useChecks } from "../../checks";
@@ -14,10 +14,10 @@ import { useLanguage, useT } from "../../i18n";
 import { showCheckCard, startCheckAsking } from "../../mindCheck";
 import { exportStateLine } from "../../noteState";
 import { useAppStore } from "../../store";
+import { FormatIcon } from "../ExportSheet";
 import {
   ChevronRightLineIcon,
   ClaimMarkIcon,
-  DocumentLineIcon,
   ExportLineIcon,
   LinkLineIcon,
   MoreLineIcon,
@@ -34,19 +34,6 @@ const MAIN_FORMATS: readonly ExportFormat[] = ["docx", "pdf"];
 function exportChoices(last: ExportFormat): { shown: ExportFormat[]; more: ExportFormat[] } {
   const shown = [last, ...MAIN_FORMATS.filter((format) => format !== last)];
   return { shown, more: EXPORT_OPTIONS_FORMATS.filter((format) => !shown.includes(format)) };
-}
-
-const ICON_KIND: Readonly<Record<ExportFormat, DocumentKind>> = {
-  docx: "docx",
-  pdf: "pdf",
-  "source-pack": "pdf",
-  html: "web",
-  "share-page": "web",
-  markdown: "markdown",
-};
-
-function FormatIcon({ format }: { format: ExportFormat }) {
-  return <DocumentLineIcon kind={ICON_KIND[format]} className="shrink-0" />;
 }
 
 function Item({

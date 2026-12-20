@@ -80,7 +80,7 @@ function SearchField() {
     );
   }
   return (
-    <span className="flex h-7 w-52 items-center gap-1.5 rounded-md border border-rule bg-sheet pr-1 pl-2 focus-within:border-accent">
+    <span className="flex h-7 min-w-0 flex-1 max-w-52 items-center gap-1.5 rounded-md border border-rule bg-sheet pr-1 pl-2 focus-within:border-accent">
       <SearchLineIcon aria-hidden="true" className="shrink-0 text-ink-meta" />
       <input
         ref={field}
@@ -102,7 +102,7 @@ function SearchField() {
           if (pointerDown.current) closeOnRelease.current = true;
           else setOpen(false);
         }}
-        className="min-w-0 flex-1 bg-transparent text-ui text-ink outline-none placeholder:text-ink-placeholder [&::-webkit-search-cancel-button]:hidden"
+        className="min-w-0 flex-1 bg-transparent text-ui text-ink outline-none placeholder:text-ink-meta [&::-webkit-search-cancel-button]:hidden"
       />
       {search !== "" && (
         <button
@@ -150,7 +150,7 @@ export function AllHeader({
       >
         {t("all.title")}
       </h1>
-      <div className="flex flex-wrap items-end gap-x-4 gap-y-2 border-b border-rule">
+      <div className="flex flex-wrap items-center gap-x-4 border-b border-rule">
         <div role="tablist" aria-label={t("all.filters")} className="flex gap-4">
           {ALL_FILTERS.map((each) => (
             <button
@@ -161,7 +161,7 @@ export function AllHeader({
               data-testid="all-filter"
               data-value={each}
               onClick={() => useAllView.setState({ filter: each, batchIds: null })}
-              className={`-mb-px border-b-2 pb-1.5 text-ui whitespace-nowrap ${
+              className={`-mb-px h-9 border-b-2 pt-0.5 text-ui whitespace-nowrap ${
                 filter === each
                   ? "border-ink text-ink"
                   : "border-transparent text-ink-secondary hover:text-ink"
@@ -171,7 +171,7 @@ export function AllHeader({
             </button>
           ))}
         </div>
-        <div className="ml-auto flex items-center gap-1 pb-1">
+        <div className="ml-auto flex items-center justify-end gap-1 py-1 has-[input]:min-w-56 has-[input]:flex-1">
           <SearchField />
           <AllFilterMenu folders={folders} hasUnfiled={hasUnfiled} kinds={kinds} />
           <button

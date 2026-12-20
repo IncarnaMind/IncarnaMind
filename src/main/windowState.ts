@@ -50,11 +50,6 @@ const VISIBLE_PX = 64;
 const CASCADE_STEP_PX = 28;
 const WINDOW_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
-interface SavedWindow {
-  bounds: Rectangle;
-  maximized: boolean;
-}
-
 export interface SavedWindowEntry {
   id: string;
   bounds: Rectangle | null;
@@ -242,49 +237,6 @@ export function cascadeWindowPlace(
     if (maxY > workArea.y) y = ref.y > workArea.y ? workArea.y : maxY;
   }
   return { x, y, width, height, maximized: false };
-}
-
-/** Saves a single window's size and place as it moves and resizes, and as it closes. */
-export function keepWindowPlace(window: BrowserWindow, dataDir: string): void {
-  let pending = false;
-  let saveAt: number | undefined;
-  const save = () => {
-    if (window.isDestroyed() || window.isMinimized() || window.isFullScreen()) return;
-    const saved: SavedWindow = {
-      bounds: window.getNormalBounds(),
-      maximized: window.isMaximized(),
-    };
-    writeWindowFile(dataDir, saved);
-  };
-  const saveWhenQuiet = () => {
-    pending = false;
-    if (saveAt === undefined) return;
-    const remaining = saveAt - performance.now();
-    if (remaining > 0) {
-      schedule(remaining);
-      return;
-    }
-    saveAt = undefined;
-    save();
-  };
-  const schedule = (delay: number) => {
-    if (pending) return;
-    pending = true;
-    setTimeout(saveWhenQuiet, delay);
-  };
-  const saveSoon = () => {
-    // A native resize can reenter Node's timer dispatch before its callback runs (#1244).
-    // Move the deadline without clearing the callback Node is about to invoke.
-    saveAt = performance.now() + SAVE_DELAY_MS;
-    schedule(SAVE_DELAY_MS);
-  };
-  for (const event of ["resize", "move", "maximize", "unmaximize"] as const) {
-    window.on(event as "resize", saveSoon);
-  }
-  window.on("close", () => {
-    saveAt = undefined;
-    save();
-  });
 }
 
 /**

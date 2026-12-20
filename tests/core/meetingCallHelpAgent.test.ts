@@ -17,57 +17,72 @@ const response = JSON.stringify({
   ],
 });
 
+async function pressSelectedAgent(
+  client: "claude-code" | "codex",
+  after?: (
+    core: Awaited<ReturnType<typeof startLiveAgentMeeting>>["core"],
+    ids: { conversationId: string; answerId: string },
+    run: ReturnType<typeof vi.fn<Run>>,
+  ) => Promise<void>,
+) {
+  const run = vi.fn<Run>(async () => response);
+  const { core, pairing, meeting, push } = await startLiveAgentMeeting(
+    run,
+    false,
+    [monday, corrections],
+    client,
+  );
+  try {
+    expect(await core.listChatProviders()).toHaveLength(0);
+    await core.updateSettings({
+      device: { meetingNotesAgentId: null, meetingCallHelpAgentId: pairing.id },
+    });
+    push(4500);
+    await until(core, meeting.id, (state) => state.lines >= 2);
+    expect(run).not.toHaveBeenCalled();
+    const press = await core.askMeetingQuestion({
+      meetingId: meeting.id,
+      text: "What was decided?",
+    });
+    expect(press.asked).toBe(true);
+    if (!press.asked) throw Error("missing answer");
+    expect(run).toHaveBeenCalledTimes(1);
+    const request = run.mock.calls[0]?.[0];
+    expect(request).toMatchObject({ client, purpose: "call-help" });
+    expect(JSON.parse(request?.prompt ?? "{}")).toEqual({
+      question: "What was decided?",
+      speech: [
+        { source: 1, speaker: expect.any(String), text: monday },
+        { source: 2, speaker: expect.any(String), text: corrections },
+      ],
+    });
+    const { messages } = await core.getConversation(press.conversation.id);
+    expect(messages.find((each) => each.id === press.answerId)).toMatchObject({
+      status: "done",
+      text: "Friday. [^1]",
+      steps: { meetingHelpAgent: { pairingId: pairing.id, meetingId: meeting.id } },
+      citations: [{ marker: 1, check: "found", quote: corrections, location: { kind: "time" } }],
+    });
+    await after?.(core, { conversationId: press.conversation.id, answerId: press.answerId }, run);
+  } finally {
+    core.close();
+  }
+}
+
+test.each(["claude-code", "codex"] as const)(
+  "a panel press uses only the selected %s and verifies its cited speech",
+  async (client) => {
+    await pressSelectedAgent(client);
+  },
+);
+
 test.each(["claude-code", "codex"] as const)(
   "a panel press uses only the selected %s and opens its verified speech",
   async (client) => {
-    const run = vi.fn<Run>(async () => response);
-    const { core, pairing, meeting, push } = await startLiveAgentMeeting(
-      run,
-      false,
-      [monday, corrections],
-      client,
-    );
-    try {
-      expect(await core.listChatProviders()).toHaveLength(0);
-      await core.updateSettings({
-        device: { meetingNotesAgentId: null, meetingCallHelpAgentId: pairing.id },
-      });
-      push(4500);
-      await until(core, meeting.id, (state) => state.lines >= 2);
-      expect(run).not.toHaveBeenCalled();
-      const press = await core.askMeetingQuestion({
-        meetingId: meeting.id,
-        text: "What was decided?",
-      });
-      expect(press.asked).toBe(true);
-      if (!press.asked) throw Error("missing answer");
+    await pressSelectedAgent(client, async (core, ids, run) => {
+      await expect(core.regenerateConversationAnswer(ids)).rejects.toThrow();
       expect(run).toHaveBeenCalledTimes(1);
-      const request = run.mock.calls[0]?.[0];
-      expect(request).toMatchObject({ client, purpose: "call-help" });
-      expect(JSON.parse(request?.prompt ?? "{}")).toEqual({
-        question: "What was decided?",
-        speech: [
-          { source: 1, speaker: expect.any(String), text: monday },
-          { source: 2, speaker: expect.any(String), text: corrections },
-        ],
-      });
-      const { messages } = await core.getConversation(press.conversation.id);
-      expect(messages.find((each) => each.id === press.answerId)).toMatchObject({
-        status: "done",
-        text: "Friday. [^1]",
-        steps: { meetingHelpAgent: { pairingId: pairing.id, meetingId: meeting.id } },
-        citations: [{ marker: 1, check: "found", quote: corrections, location: { kind: "time" } }],
-      });
-      await expect(
-        core.regenerateConversationAnswer({
-          conversationId: press.conversation.id,
-          answerId: press.answerId,
-        }),
-      ).rejects.toThrow();
-      expect(run).toHaveBeenCalledTimes(1);
-    } finally {
-      core.close();
-    }
+    });
   },
 );
 
