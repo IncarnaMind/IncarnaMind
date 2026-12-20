@@ -349,6 +349,7 @@ export async function seedCitedNoteFromOutside(
       page?: number;
       quote?: string;
       rawMisquote?: boolean;
+      scanHandle?: string;
       attrs?: Record<string, unknown>;
     }> = [];
     let needsDirectEditorInsert = false;
@@ -470,6 +471,7 @@ export async function seedCitedNoteFromOutside(
         page: directPage,
         quote: directQuote,
         rawMisquote: isRawMisquote,
+        scanHandle: token || undefined,
         attrs: directAttrs,
       });
     }
@@ -535,31 +537,38 @@ export async function seedCitedNoteFromOutside(
             requestAnimationFrame(() => requestAnimationFrame(() => done())),
           ),
       );
-      if (directItems.some((item) => item.attrs?.check === "cant-check")) {
-        // Trigger `citedPages.citationsMade` via the real outside MCP path so scanned page
-        // pictures render on the Citation card without touching the seeded Note.
-        let scanTokens: string[] = [];
-        for (let attempt = 0; attempt < 20 && scanTokens.length === 0; attempt += 1) {
-          const checked = await callOutsideTool(agent, "check_citations", { written: mindId });
-          const list = Array.isArray(checked.citations)
-            ? (checked.citations as Array<{ cite?: string }>)
+      const scanItems = directItems.filter(
+        (item) => item.attrs?.check === "cant-check" && item.scanHandle,
+      );
+      for (const item of scanItems) {
+        // Trigger `citedPages.citationsMade` via the real outside MCP `report_check` path so
+        // scanned page pictures render on the Citation card without touching the seeded Note.
+        const warmed = await callOutsideTool(agent, "create_mind", {
+          title: "__scan-page-warm__",
+          markdown: String(item.attrs?.quote ?? "Scan check."),
+        });
+        const warmId = typeof warmed.mindId === "string" ? warmed.mindId : "";
+        if (!warmId) continue;
+        try {
+          const drawn = await callOutsideTool(agent, "check_mind_yourself", { mindId: warmId });
+          const sentences = Array.isArray(drawn.sentences)
+            ? (drawn.sentences as Array<{ n?: number }>)
             : [];
-          scanTokens = list
-            .map((item) => (typeof item.cite === "string" ? item.cite : ""))
-            .filter((tag) => /^\[cite:[a-z0-9]+\]$/.test(tag));
-          if (scanTokens.length === 0) await new Promise((r) => setTimeout(r, 100));
-        }
-        if (scanTokens.length > 0) {
-          const warmed = await callOutsideTool(agent, "create_mind", {
-            title: "__scan-page-warm__",
-            markdown: `Scan check ${scanTokens.join(" ")}.`,
-          });
-          if (typeof warmed.mindId === "string" && warmed.mindId !== "") {
-            await window.evaluate(async (id) => {
+          const firstN = sentences[0]?.n;
+          if (typeof drawn.task === "string" && typeof firstN === "number") {
+            await callOutsideTool(agent, "report_check", {
+              mindId: warmId,
+              task: drawn.task,
+              results: [{ n: firstN, verdict: "supported", cites: [item.scanHandle] }],
+            });
+          }
+        } finally {
+          await window
+            .evaluate(async (id) => {
               const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
               await core.deleteMind(id);
-            }, warmed.mindId);
-          }
+            }, warmId)
+            .catch(() => undefined);
         }
       }
       return;

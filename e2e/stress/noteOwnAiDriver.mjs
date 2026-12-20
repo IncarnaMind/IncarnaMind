@@ -44,12 +44,15 @@ function closestLine(text, sentence) {
     const lines = para.split("\n").map(cleanLine).filter(Boolean);
     if (lines.length < 2) continue;
     const joined = lines.join(" ").replace(/\s+/g, " ").trim();
-    if (joined !== "") {
+    if (joined === "") continue;
+    const sentences = joined
+      .split(/(?:(?<=[.!?])\s+|(?<=[。！？])\s*)/u)
+      .map((each) => each.trim())
+      .filter(Boolean);
+    if (sentences.length > 0) {
+      candidates.push(...sentences);
+    } else {
       candidates.push(joined);
-      for (const sent of joined.split(/(?<=[.!?。！？])\s+/)) {
-        const s = sent.trim();
-        if (s !== "" && s !== joined) candidates.push(s);
-      }
     }
   }
   let best = null;

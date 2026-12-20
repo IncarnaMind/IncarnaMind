@@ -376,16 +376,27 @@ async function asked(
 }
 
 /** Shows a Citation's card by pointing at it, as a person does; it is put away first if it is already up. */
-/** Opens a Citation by clicking its chip, and gives the viewer of the Document's own tab. */
+/** Opens a Citation by clicking its chip (or its card menu on narrow windows), and gives the viewer of the Document's own tab. */
 async function openCitation(
   window: Page,
   answer: Locator,
   kind: keyof typeof NAME,
 ): Promise<Locator> {
   const viewer = window.getByRole("tabpanel", { name: NAME[kind] }).getByTestId("viewer");
+  const card = window.getByTestId("citation-card");
   await expect(async () => {
     await window.keyboard.press("Escape");
     await pointAndClick(window, answer.getByTestId("citation-chip"));
+    if (!(await viewer.isVisible())) {
+      await expect(card).toBeVisible({ timeout: 2000 });
+      const direct = card.getByTestId("citation-open").or(card.getByTestId("citation-open-anyway"));
+      if ((await direct.count()) > 0) {
+        await direct.first().click({ timeout: 2000 });
+      } else {
+        await card.locator("[data-object-menu]").click({ timeout: 2000 });
+        await window.getByTestId("citation.open").click({ timeout: 2000 });
+      }
+    }
     await expect(viewer).toBeVisible({ timeout: 2000 });
   }).toPass({ timeout: 20_000 });
   return viewer;
