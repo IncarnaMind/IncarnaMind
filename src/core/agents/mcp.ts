@@ -49,17 +49,13 @@ import {
   FILES_MODE_TOOL_TEXT,
 } from "./conversationFilesPrompt";
 import { readMindSchemas } from "./mcpReadMind";
-import { ok, refused } from "./mcpResults";
+import { boundAnswer, type OversizedResult, refused } from "./mcpResults";
 import { startWritingToolConfig } from "./mcpStartWriting";
 import { reportCheckInputSchema, reportCheckInputSchemaForFiles } from "./reportCheckInputs";
-import {
-  DEFAULT_RESULT_BOUND,
-  ensureResultFits,
-  type ResultBound,
-  resultFits,
-  resultSize,
-} from "./resultBound";
+import { DEFAULT_RESULT_BOUND, type ResultBound } from "./resultBound";
 import { assertToolDeclared } from "./toolDisclosure";
+
+export type { OversizedResult } from "./mcpResults";
 
 /** How the server names itself to agents. */
 export const SERVER_NAME = "incarnamind";
@@ -297,9 +293,6 @@ const ALWAYS_LOAD = { "anthropic/alwaysLoad": true } as const;
  */
 const SEARCHED_FOR = { "anthropic/alwaysLoad": false } as const;
 
-/** A Tool's result that passed the bound, by the Tool's name and its sizes: never its content. */
-export type OversizedResult = (tool: AgentToolName, size: ReturnType<typeof resultSize>) => void;
-
 /** The MCP server for one connection, and what to tell it when a model becomes ready or stops being. */
 export interface AgentServer {
   server: McpServer;
@@ -415,27 +408,8 @@ export function createAgentServer(
   };
   const bound = access.resultBound ?? DEFAULT_RESULT_BOUND;
   const declaredPartBound = access.partBound ?? bound;
-  const answer = async (
-    name: AgentToolName,
-    run: () => Promise<object>,
-    largest: ResultBound = bound,
-  ) => {
-    let result: object;
-    try {
-      result = await run();
-    } catch (error) {
-      return refused(error);
-    }
-    if (!resultFits(result, largest)) {
-      oversized(name, resultSize(result, largest));
-      try {
-        result = ensureResultFits(result, largest);
-      } catch (error) {
-        return refused(error);
-      }
-    }
-    return ok(result, (text) => access.shown?.(text));
-  };
+  const answer = (name: AgentToolName, run: () => Promise<object>, largest: ResultBound = bound) =>
+    boundAnswer(name, run, largest, oversized, (text) => access.shown?.(text));
 
   registerTool(
     "search",

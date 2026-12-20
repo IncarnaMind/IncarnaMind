@@ -40,7 +40,7 @@ const WATCHED_TABLES = [
 ] as const;
 
 const WATCHED_DOCUMENT_UPDATE_COLS =
-  "id, content_hash, read_hidden_sheets, text_encoding, deleted_at, file_status, status, failure_reason, keywords_version, cited_by, not_cited, own_file_folder_id, meeting_mind_id, folder_id, linked_folder_id, created_at";
+  "id, content_hash, name, title, speakers, read_hidden_sheets, text_encoding, deleted_at, file_status, status, failure_reason, keywords_version, cited_by, not_cited, own_file_folder_id, meeting_mind_id, folder_id, linked_folder_id, created_at";
 const DENSE_LOOKUP_FLOOR = 500_000;
 const DENSE_LOOKUP_FACTOR = 4;
 

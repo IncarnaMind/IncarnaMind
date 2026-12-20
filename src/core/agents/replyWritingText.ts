@@ -45,6 +45,7 @@ export function createActiveReplyWriting<TTurn extends ReplyWritingTurn>(
     priorSegments,
     seenToolIdsAtStart: new Set(state.seenToolIds),
     seenOwnIdsAtStart: new Set(state.seenOwnIds),
+    lateStartToolId: null,
     segment,
     partId: undefined,
     segmentText: "",

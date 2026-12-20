@@ -42,3 +42,15 @@ export async function chooseAppearance(appearance: Appearance): Promise<void> {
   await useAppStore.getState().updateSettings({ device: { appearance } });
   showAppearance(useAppStore.getState().settings?.device.appearance ?? "system");
 }
+
+/** As `chooseAppearance`, letting Settings show a save failure in place instead of a corner notice. */
+export async function saveAppearance(appearance: Appearance): Promise<void> {
+  showAppearance(appearance);
+  try {
+    const store = useAppStore.getState();
+    const persist = store.saveSettings ?? store.updateSettings;
+    await persist({ device: { appearance } });
+  } finally {
+    showAppearance(useAppStore.getState().settings?.device.appearance ?? "system");
+  }
+}

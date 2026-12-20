@@ -27,6 +27,8 @@ import {
   emptyReplyWritingState,
   type InFlightLanding,
   isCleanWritingFinish,
+  isOwnStartWritingNotice,
+  isStartWritingNotice,
   type ReplySegment,
   type ReplyWritingHears,
   type ReplyWritingStart,
@@ -247,8 +249,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
       const state = stateOf(of);
       if (step.id) state.seenToolIds.add(step.id);
       if (!active || active.of !== of) return;
-      if (step.id && active.seenToolIdsAtStart.has(step.id)) return;
-      if (!step.id && step.name === "start_writing" && !active.receivedSaid) return;
+      if (isStartWritingNotice(active, step)) return;
       startActiveFor(of);
     },
 
@@ -259,7 +260,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
       if (!startsNew) return;
       if (step.id) state.seenOwnIds.add(step.id);
       if (!active || active.of !== of) return;
-      if (step.id && active.seenOwnIdsAtStart.has(step.id)) return;
+      if (isOwnStartWritingNotice(active, step)) return;
       startActiveFor(of);
     },
 

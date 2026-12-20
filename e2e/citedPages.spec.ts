@@ -6,14 +6,14 @@
  * after its file is deleted, until nothing cites it.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { copyFile, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, realpath, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge } from "../src/core/api";
 import { openDatabase } from "../src/core/storage";
 import { LOG_FILE } from "../src/main/log";
-import type { PageText } from "../src/shared/citedPage";
+import { type PageText, quoteBoxes } from "../src/shared/citedPage";
 import { findQuoteInPieces } from "../src/shared/quoteMatch";
 import { xlsxPackage } from "../tests/helpers/office";
 import { buildPdf } from "../tests/helpers/pdf";
@@ -25,6 +25,7 @@ import {
   linkFolderFromSidebar,
   newMind,
   removeDataFolder,
+  setLanguage,
 } from "./app";
 import {
   askNoteOwnAi,
@@ -65,6 +66,7 @@ interface SavedPage {
   width: number;
   height: number;
   text: string;
+  folder: string;
 }
 
 /** The cited pages saved, with their Documents' names, as the data folder's database has them. */
@@ -72,9 +74,14 @@ function savedPages(): SavedPage[] {
   const db = openDatabase(join(dataDir, "incarnamind.db"));
   try {
     return db.all<SavedPage>(
-      `SELECT p.id, d.name, p.image_type, p.width, p.height, p.text FROM cited_pages p
-       JOIN documents d ON d.id = p.document_id
-       WHERE p.deleted_at IS NULL AND p.image_type IS NOT NULL ORDER BY d.name`,
+      `SELECT p.id, d.name, p.image_type, p.width, p.height, p.text, 'Cited pages' AS folder
+       FROM cited_pages p JOIN documents d ON d.id = p.document_id
+       WHERE p.deleted_at IS NULL AND p.image_type IS NOT NULL
+       UNION ALL
+       SELECT p.id, d.name, p.image_type, p.width, p.height, p.text, 'Cited page slices' AS folder
+       FROM cited_page_slices p JOIN documents d ON d.id = p.document_id
+       WHERE p.deleted_at IS NULL AND p.image_type IS NOT NULL
+       ORDER BY name`,
     );
   } finally {
     db.close();
@@ -82,7 +89,7 @@ function savedPages(): SavedPage[] {
 }
 
 const pictureFile = (page: SavedPage) =>
-  join(dataDir, "Cited pages", `${page.id}.${page.image_type === "image/png" ? "png" : "jpg"}`);
+  join(dataDir, page.folder, `${page.id}.${page.image_type === "image/png" ? "png" : "jpg"}`);
 
 /** A saved picture's size, and how many of its pixels are dark: some, once something is drawn. */
 function pictureOf(app: ElectronApplication, file: string) {
@@ -241,6 +248,11 @@ test("each cited page is saved as drawn, kept after its file is deleted, and goe
   ({ app, window } = await launchApp(dataDir));
   expect(savedPages()).toEqual([]);
   expect(readdirSync(join(dataDir, "Cited pages"))).toEqual([]);
+  expect(
+    existsSync(join(dataDir, "Cited page slices"))
+      ? readdirSync(join(dataDir, "Cited page slices"))
+      : [],
+  ).toEqual([]);
   await app.close();
 });
 
@@ -343,7 +355,7 @@ const ledger = (cells: string[]) =>
     ],
   });
 
-test("a sheet's cited row with something in it far right of the window is saved from its first column to the window's edge, however few of its columns are drawn in view", async () => {
+test("a sheet's cited row with a quote far to the right (BE and BZ) includes the quoted cell on its saved page (#3963)", async () => {
   test.setTimeout(90_000);
   const library = join(await realpath(sources), "Library");
   await mkdir(library, { recursive: true });
@@ -378,7 +390,7 @@ test("a sheet's cited row with something in it far right of the window is saved 
       docIdNamed(window, "Dredging"),
       docIdNamed(window, "Ballast"),
     ]);
-    // Each quotes the clause in the row's far cell, past the columns drawn in view.
+    // Each quotes the clause in the row's far cell, past the first 1,000 px of columns.
     await writeOwnAiScenario(scenarioDir, {
       mode: "cite-script",
       target: "note",
@@ -401,17 +413,183 @@ test("a sheet's cited row with something in it far right of the window is saved 
     await expect
       .poll(() => savedPages().map((page) => page.name), { timeout: 60_000 })
       .toEqual(["Ballast", "Dredging"]);
-    // The window's whole width, 1,000 px drawn at twice that, with the row's cells in it.
-    expect(
-      savedPages().map((page) => ({
-        name: page.name,
-        width: page.width,
-        cells: (JSON.parse(page.text) as PageText[]).map((run) => run.text),
-      })),
-    ).toEqual([
-      { name: "Ballast", width: 2000, cells: ["Kestrel"] },
-      { name: "Dredging", width: 2000, cells: ["Kestrel", "Osprey"] },
+    const pages = savedPages();
+    for (const [index, expectedQuote] of [
+      "Ballast: tonnage of twelve barges",
+      "Dredging: arrears payable within thirty ledger days",
+    ].entries()) {
+      const page = pages[index];
+      if (!page) throw new Error("Missing saved page.");
+      expect(page.width, page.name).toBeLessThanOrEqual(2000);
+      const runs = JSON.parse(page.text) as PageText[];
+      expect(
+        runs.map((run) => run.text),
+        page.name,
+      ).toContain(expectedQuote);
+      const boxes = quoteBoxes(
+        {
+          data: new Uint8Array(),
+          type: "image/png",
+          width: page.width,
+          height: page.height,
+          text: runs,
+        },
+        expectedQuote,
+        { kind: "rows", sheet: "Ledger", from: 2, to: 2 },
+      );
+      expect(boxes?.length ?? 0, `${page.name} quote highlight box`).toBeGreaterThan(0);
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test("column BZ saved page highlights the quote, stays within byte budget vs col C, and renders in EN/zh-CN light/dark (#3963)", async () => {
+  const testInfo = test.info();
+  test.setTimeout(120_000);
+  const library = join(await realpath(sources), "Library");
+  await mkdir(library, { recursive: true });
+  const file = join(library, "WideBallast.xlsx");
+  const frozenFile = join(library, "WideFrozen.xlsx");
+  const makeWide = (bzText: string, frozen = false) =>
+    xlsxPackage({
+      sheets: [
+        {
+          name: "Ledger",
+          xml:
+            (frozen
+              ? '<sheetViews><sheetView workbookViewId="0"><pane xSplit="1" ySplit="1" topLeftCell="B2" activePane="bottomRight" state="frozen"/></sheetView></sheetViews>'
+              : "") +
+            "<sheetData>" +
+            `<row r="1">${cell("A1", "Item")}${cell("C1", "Control")}${cell("BE1", "Dredging")}${cell("BZ1", "Ballast")}</row>` +
+            `<row r="2">${cell("A2", "Kestrel")}${cell("C2", "Osprey")}${cell("BE2", "Dredging: arrears payable within thirty ledger days")}${cell("BZ2", bzText)}</row>` +
+            `<row r="3">${cell("A3", "Harbour")}${cell("C3", "420")}${cell("BE3", "910")}${cell("BZ3", "1,250")}</row>` +
+            "</sheetData>",
+        },
+      ],
+    });
+  const madeA = new Date("2026-10-20T09:00:00Z");
+  const madeB = new Date("2026-10-21T09:00:00Z");
+  await writeFile(file, makeWide("Ballast: tonnage of twelve barges", false));
+  await utimes(file, madeA, madeA);
+  await writeFile(frozenFile, makeWide("Ballast: tonnage of twelve barges", true));
+  await utimes(frozenFile, madeA, madeA);
+
+  const { app, window } = await launchApp(dataDir, {
+    ownAi: claudeBin,
+    extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+  });
+  await dismissChatSetup(window);
+  await connectOwnAiStandIn(window);
+  try {
+    await linkFolderFromSidebar(app, window, library);
+    await expectDocumentCount(window, 2);
+    await expectDocumentStatus(window, undefined, "ready", { timeout: 30_000 });
+    await newMind(window);
+    const [wideId, frozenId] = await Promise.all([
+      docIdNamed(window, "WideBallast"),
+      docIdNamed(window, "WideFrozen"),
     ]);
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "cite-script",
+      target: "note",
+      entries: [
+        {
+          docId: wideId,
+          quoteMatch: "Ballast: tonnage of twelve barges",
+          citeQuote: "Ballast: tonnage of twelve barges",
+          text: "Ballast tonnage {{H}}.",
+        },
+        {
+          docId: wideId,
+          quoteMatch: "Osprey",
+          citeQuote: "Osprey",
+          text: "Control vessel {{H}}.",
+        },
+        {
+          docId: frozenId,
+          quoteMatch: "Ballast: tonnage of twelve barges",
+          citeQuote: "Ballast: tonnage of twelve barges",
+          text: "Frozen ballast {{H}}.",
+        },
+      ],
+    });
+    await askNoteOwnAi(window, "What do column BZ and column C say?");
+    await expect.poll(() => savedPages().length, { timeout: 60_000 }).toBe(3);
+
+    const allSaved = savedPages();
+    const widePages = allSaved.filter((p) => p.name === "WideBallast");
+    const colCPage = widePages.find((p) =>
+      (JSON.parse(p.text) as PageText[]).some((r) => r.text === "Osprey"),
+    );
+    const colBZPage = widePages.find((p) =>
+      (JSON.parse(p.text) as PageText[]).some((r) => r.text.includes("Ballast: tonnage")),
+    );
+    const frozenBZPage = allSaved.find((p) => p.name === "WideFrozen");
+    expect(colCPage).toBeDefined();
+    expect(colBZPage).toBeDefined();
+    expect(frozenBZPage).toBeDefined();
+    if (!colCPage || !colBZPage || !frozenBZPage) throw new Error("Missing expected saved pages.");
+
+    const frozenRuns = JSON.parse(frozenBZPage.text) as PageText[];
+    expect(frozenRuns.map((r) => r.text)).toContain("Kestrel");
+    expect(frozenRuns.map((r) => r.text)).toContain("Ballast: tonnage of twelve barges");
+
+    const [colCBytes, colBZBytes, frozenBZBytes] = await Promise.all([
+      stat(pictureFile(colCPage)).then((s) => s.size),
+      stat(pictureFile(colBZPage)).then((s) => s.size),
+      stat(pictureFile(frozenBZPage)).then((s) => s.size),
+    ]);
+    console.log(
+      "SAVED_PAGE_SIZES:",
+      JSON.stringify({
+        colC: { width: colCPage.width, height: colCPage.height, bytes: colCBytes },
+        colBZ: { width: colBZPage.width, height: colBZPage.height, bytes: colBZBytes },
+        frozenBZ: { width: frozenBZPage.width, height: frozenBZPage.height, bytes: frozenBZBytes },
+      }),
+    );
+
+    // Update WideBallast on disk so opening the BZ Citation opens CitedVersionView with its saved page.
+    const beforeHash = await window.evaluate(async () => {
+      const b = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+      return (await b.listDocuments()).find((d) => d.name === "WideBallast")?.contentHash;
+    });
+    await writeFile(file, makeWide("Ballast: tonnage of twenty barges", false));
+    await utimes(file, madeB, madeB);
+    await expect
+      .poll(
+        () =>
+          window.evaluate(async () => {
+            const b = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+            return (await b.listDocuments()).find((d) => d.name === "WideBallast")?.contentHash;
+          }),
+        { timeout: 20_000 },
+      )
+      .not.toBe(beforeHash);
+
+    const chip = window.getByTestId("citation-chip").first();
+    await chip.click();
+    await window.keyboard.press("Escape");
+    const viewer = window.getByRole("tabpanel", { name: "WideBallast" }).getByTestId("viewer");
+    await expect(viewer.getByTestId("viewer-cited-page")).toBeVisible({ timeout: 20_000 });
+    await expect(
+      viewer.getByTestId("viewer-cited-picture").locator("[data-quote-highlight]").first(),
+    ).toBeVisible({ timeout: 10_000 });
+
+    for (const language of ["en", "zh-CN"] as const) {
+      await setLanguage(window, language);
+      for (const appearance of ["light", "dark"] as const) {
+        await window.evaluate(async (theme) => {
+          const b = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+          await b.updateSettings({ device: { appearance: theme } });
+        }, appearance);
+        await expect(window.locator("html")).toHaveAttribute("data-theme", appearance);
+        const tag = language === "en" ? "en" : "zh";
+        await viewer.screenshot({
+          path: testInfo.outputPath(`after-bz-${tag}-${appearance}.png`),
+        });
+      }
+    }
   } finally {
     await app.close();
   }

@@ -164,6 +164,7 @@ import {
   windowedPassagesBySeq,
   wordsHeld,
 } from "./search";
+import { createDocumentReadCache } from "./searchableCache";
 import { documentDataStamp, passageCatalog } from "./searchCatalog";
 import { createHybridToolSearch, type SearchToolOptions, searchDocumentsTool } from "./searchTool";
 import { type CheckRecordDocument, listCheckRecordDocuments } from "./sideTables";
@@ -2686,27 +2687,11 @@ export function createDocuments(options: DocumentsOptions) {
     ).speakers;
 
   /** Every live Document's id, version and names, in `list`'s order: what a Citation needs to show its Document's current name and Speakers. */
-  const names = (): LiveDocument[] =>
-    db
-      .all<{
-        id: string;
-        content_hash: string;
-        name: string;
-        title: string | null;
-        speakers: string | null;
-        not_cited: number;
-      }>(
-        `SELECT id, content_hash, name, title, speakers, not_cited FROM documents
-         WHERE deleted_at IS NULL ORDER BY created_at DESC, rowid DESC`,
-      )
-      .map((row) => ({
-        id: row.id,
-        contentHash: row.content_hash,
-        name: row.name,
-        title: row.title,
-        speakers: row.speakers === null ? null : readStoredSpeakers(row.speakers).speakers,
-        notCited: row.not_cited === 1,
-      }));
+  const readCache = createDocumentReadCache(db, {
+    searchable,
+    readSpeakers: (stored) => readStoredSpeakers(stored).speakers,
+  });
+  const names = (): readonly LiveDocument[] => readCache.names();
 
   /**
    * Whether any live Document with a row of its own is outside these: whether the Library holds
@@ -3102,26 +3087,16 @@ export function createDocuments(options: DocumentsOptions) {
       };
     },
 
+    /** The ids of the live Documents with Passages to search (of all of them, or only of these). */
+    searchableIds(documentIds: readonly string[] | undefined): readonly string[] {
+      return readCache.searchableIds(documentIds);
+    },
+
     /** The live Documents with Passages to search (of all of them, or only of these), the most text first: `size` characters. */
     searchableBySize(
       documentIds: readonly string[] | undefined,
     ): { id: string; name: string; title: string | null; size: number }[] {
-      const { where, params } = searchable(documentIds);
-      return db
-        .all<{ id: string; name: string; title: string | null; size: bigint | number }>(
-          `SELECT d.id, d.name, d.title,
-             (SELECT coalesce(sum(length(p.text)), 0) FROM passages p
-               WHERE p.document_id = d.id AND p.deleted_at IS NULL) AS size
-           FROM documents d WHERE ${where}
-           ORDER BY size DESC, d.created_at DESC, d.rowid DESC`,
-          params,
-        )
-        .map((row) => ({
-          id: row.id,
-          name: row.name,
-          title: row.title,
-          size: Number(row.size),
-        }));
+      return readCache.searchableBySize(documentIds);
     },
 
     /** Whether any live Document to search (of all of them, or only of these) is a workbook or a CSV file; or a workbook. */

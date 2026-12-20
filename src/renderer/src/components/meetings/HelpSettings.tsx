@@ -26,6 +26,7 @@ import {
   SettingsSection,
   SettingsSwitchRow,
 } from "../settings/SettingsGroup";
+import { SettingSaveProblem, useSettingSave } from "../settings/useSettingSave";
 import { buttonStyle } from "../ui";
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -64,7 +65,7 @@ type KeysProblem =
  */
 function ShortcutRow({ kind, device }: { kind: HelpShortcut; device: Settings["device"] }) {
   const t = useT();
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const { failed, save: persist } = useSettingSave();
   const [recording, setRecording] = useState(false);
   const [problem, setProblem] = useState<KeysProblem | null>(null);
   const id = useId();
@@ -73,7 +74,7 @@ function ShortcutRow({ kind, device }: { kind: HelpShortcut; device: Settings["d
   const name = t(helpShortcutLabel(kind));
 
   const save = (chosen: string) =>
-    updateSettings({ device: { meetingHelpKeys: { ...device.meetingHelpKeys, [kind]: chosen } } });
+    persist({ device: { meetingHelpKeys: { ...device.meetingHelpKeys, [kind]: chosen } } });
 
   const onKeyDown = async (event: KeyboardEvent) => {
     if (!recording) return;
@@ -186,6 +187,7 @@ function ShortcutRow({ kind, device }: { kind: HelpShortcut; device: Settings["d
           )}
         </p>
       )}
+      <SettingSaveProblem failed={failed} />
     </SettingsRow>
   );
 }
@@ -194,7 +196,7 @@ function CallHelpAgentRow({ selected }: { selected: string | null }) {
   const t = useT();
   const id = useId();
   const detailId = useId();
-  const update = useAppStore((state) => state.updateSettings);
+  const { failed, save } = useSettingSave();
   const openSettings = useAppStore((state) => state.openSettings);
   const noModel = useNoModel();
   useReadAgentsToAsk(null);
@@ -233,7 +235,7 @@ function CallHelpAgentRow({ selected }: { selected: string | null }) {
           data-testid="call-help-agent-route"
           value={selected ?? ""}
           onChange={(event) =>
-            void update({ device: { meetingCallHelpAgentId: event.target.value || null } })
+            void save({ device: { meetingCallHelpAgentId: event.target.value || null } })
           }
         >
           <option value="">
@@ -251,7 +253,9 @@ function CallHelpAgentRow({ selected }: { selected: string | null }) {
           ))}
         </PopUpSelect>
       }
-    />
+    >
+      <SettingSaveProblem failed={failed} />
+    </SettingsRow>
   );
 }
 
@@ -268,7 +272,7 @@ function CallHelpModelRow() {
   const detailId = useId();
   const chosen = useAppStore((state) => state.settings?.user.callHelpModel);
   const answers = useModelInUse(null);
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const { failed, save } = useSettingSave();
   const fastest = useCallHelpOffer((state) => state.fastest);
   useEffect(loadCallHelpOffer, []);
   const names = useModelNames();
@@ -310,13 +314,15 @@ function CallHelpModelRow() {
                 : t("meetings.settings.helpModel.fastestUnnamed"),
             },
           ]}
-          onChange={(callHelpModel) => void updateSettings({ user: { callHelpModel } })}
+          onChange={(callHelpModel) => void save({ user: { callHelpModel } })}
           labelledBy={labelId}
           describedBy={detailId}
           testId="call-help-model"
         />
       }
-    />
+    >
+      <SettingSaveProblem failed={failed} />
+    </SettingsRow>
   );
 }
 
@@ -328,7 +334,8 @@ function CallHelpModelRow() {
 export function HelpSettings() {
   const t = useT();
   const device = useAppStore((state) => state.settings?.device);
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const panelSave = useSettingSave();
+  const hiddenSave = useSettingSave();
   if (!device) return null;
   return (
     <div data-testid="help-settings" className="flex flex-col gap-6">
@@ -338,19 +345,23 @@ export function HelpSettings() {
             label={t("meetings.callHelp.show")}
             detail={t("meetings.settings.panelBody")}
             checked={device.meetingPanel}
-            onChange={(meetingPanel) => void updateSettings({ device: { meetingPanel } })}
+            onChange={(meetingPanel) => void panelSave.save({ device: { meetingPanel } })}
             switchTestId="help-panel-setting"
-          />
+          >
+            <SettingSaveProblem failed={panelSave.failed} />
+          </SettingsSwitchRow>
           {SAYS_HIDDEN_FROM_SHARES && (
             <SettingsSwitchRow
               label={t("meetings.settings.hidden")}
               detail={t("meetings.panel.hidden")}
               checked={device.meetingPanelHidden}
               onChange={(meetingPanelHidden) =>
-                void updateSettings({ device: { meetingPanelHidden } })
+                void hiddenSave.save({ device: { meetingPanelHidden } })
               }
               switchTestId="help-hidden-setting"
-            />
+            >
+              <SettingSaveProblem failed={hiddenSave.failed} />
+            </SettingsSwitchRow>
           )}
           <CallHelpAgentRow selected={device.meetingCallHelpAgentId} />
           {!device.meetingCallHelpAgentId && <CallHelpModelRow />}

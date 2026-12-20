@@ -35,8 +35,15 @@ export function skillMd(frontmatter: string, body = "Follow these steps."): stri
   return `---\n${frontmatter.trim()}\n---\n\n${body}\n`;
 }
 
-/** A Skill's SKILL.md with just a name and a description. */
+/** A meeting template's SKILL.md with a name, description and template metadata. */
 export const simpleSkillMd = (name: string, description: string, body?: string) =>
+  skillMd(
+    `name: ${name}\ndescription: ${description}\nmetadata:\n  incarnamind-kind: meeting-template`,
+    body,
+  );
+
+/** A general Skill's SKILL.md (not a meeting template). */
+export const generalSkillMd = (name: string, description: string, body?: string) =>
   skillMd(`name: ${name}\ndescription: ${description}`, body);
 
 /** Writes files (by path inside the folder, "/" between folders) into a new folder under `parent`. */

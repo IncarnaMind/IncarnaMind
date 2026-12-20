@@ -23,11 +23,11 @@ import type {
   PageText,
 } from "../core";
 import { isRecord } from "../core/errors";
-import { CITED_PAGE_ARGUMENT, CITED_PAGE_CHANNELS } from "../shared/citedPage";
+import { CITED_PAGE_ARGUMENT, CITED_PAGE_CHANNELS, CITED_PAGE_WIDTH } from "../shared/citedPage";
 import { messageOf } from "../shared/errorMessage";
 
 /** The page's width, and its height at first and at most, in CSS pixels. */
-const WIDTH = 1000;
+const WIDTH = CITED_PAGE_WIDTH;
 const HEIGHT = 1200;
 const MAX_HEIGHT = 4000;
 /** The picture's pixels per CSS pixel. */

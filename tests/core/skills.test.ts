@@ -2,9 +2,10 @@ import { existsSync } from "node:fs";
 import { lstat, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { NotFoundError, SKILL_LIMITS } from "../../src/core";
+import { InvalidInputError, NotFoundError, SKILL_LIMITS } from "../../src/core";
 import { createTempDataFolder, nextEvent, queryDatabase, startCore } from "../helpers/core";
 import {
+  generalSkillMd,
   importSkill,
   previewOk,
   previewRefused,
@@ -16,7 +17,7 @@ import { buildZip } from "../helpers/zip";
 
 const BODY_MARKER = "TIDE-SKILL-BODY-7f3a";
 
-/** A Skill about tide tables: instructions, a reference and a script. */
+/** A meeting template about tide tables: instructions and a reference. */
 const TIDES_SKILL = {
   "SKILL.md": skillMd(
     [
@@ -27,6 +28,7 @@ const TIDES_SKILL = {
       "metadata:",
       "  author: harbour-office",
       '  version: "1.0"',
+      "  incarnamind-kind: meeting-template",
     ].join("\n"),
     `# Tide tables\n\n${BODY_MARKER}: read references/ports.md for the ports.`,
   ),
@@ -66,7 +68,7 @@ describe("Importing a Skill", () => {
     expect(preview).toEqual({
       importId: expect.any(String),
       source: folder,
-      meetingTemplate: false,
+      meetingTemplate: true,
       name: "tide-tables",
       description:
         "Reads tide tables and explains high and low water. Use for questions about tides.",
@@ -75,7 +77,7 @@ describe("Importing a Skill", () => {
       files: [
         { path: "SKILL.md", size: Buffer.byteLength(TIDES_SKILL["SKILL.md"]), script: false },
         { path: "references/ports.md", size: 31, script: false },
-        { path: "scripts/convert.py", size: 24, script: true },
+        { path: "scripts/convert.py", size: 24, script: false },
       ],
       totalBytes: Buffer.byteLength(TIDES_SKILL["SKILL.md"]) + 31 + 24,
       replaces: null,
@@ -396,6 +398,18 @@ describe("Importing a Skill", () => {
     await core.cancelSkillImport(preview.importId);
 
     await expect(core.importSkill(preview.importId)).rejects.toThrow(/expired/);
+    expect(await core.listSkills()).toEqual([]);
+  });
+
+  test("a general Skill that isn't a meeting template can't be imported", async () => {
+    const { sources, core } = await setUpCore();
+    const folder = await writeFolder(sources, "general", {
+      "SKILL.md": generalSkillMd("general-helper", "A general Skill from an older version."),
+    });
+    const preview = await previewOk(core, folder);
+    expect(preview.meetingTemplate).toBe(false);
+
+    await expect(core.importSkill(preview.importId)).rejects.toThrow(InvalidInputError);
     expect(await core.listSkills()).toEqual([]);
   });
 });

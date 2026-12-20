@@ -37,7 +37,6 @@ import {
   systemOf,
   USAGE,
 } from "./prompt";
-import { fakeSkillDraft } from "./skillDraft";
 import { refusal, replyParts, streamedText } from "./stream";
 import { fakeStructuredOutput } from "./structured";
 
@@ -255,7 +254,6 @@ const GENERATE_HANDLERS: readonly ((options: GenerateOptions) => string | null)[
   fakeRestate,
   fakeClaims,
   fakeRecordJudgement,
-  fakeSkillDraft,
   (options) => fakeEdit(options.prompt)?.text ?? null,
 ];
 

@@ -22,7 +22,6 @@ import { joinUnits, locationOf, quoteInUnits } from "../../../shared/locations";
 import { workingAddsUp } from "../../../shared/plainFigures";
 import { isClaim } from "../../../shared/sentences";
 import type { AnalysisRuntime } from "../../adapters";
-import type { AnalysisToolOptions } from "../../analysis/tool";
 import type {
   CheckFigure,
   Citation,
@@ -30,7 +29,6 @@ import type {
   ClaimCheckResult,
   ClaimCorrection,
   DataKind,
-  Document,
   ProviderError,
   ThirdPartyReason,
 } from "../../api";
@@ -45,8 +43,8 @@ import {
 } from "../../providers/capabilities";
 import type { PreparedChatModel } from "../../providers/chat";
 import type { RecordCitePlace } from "../../recordCites/referents";
-import type { AnswerDocuments, matchingOf } from "../citations";
-import type { AnswerEngine, DocumentLanguage } from "../engine";
+import type { matchingOf } from "../citations";
+import type { AnswerEngine } from "../engine";
 import type { TurnCheck } from "../turnChecks";
 import { endedAs, rowsOf, workingOf } from "./analysisWorking";
 import { createCheckResults, uniqueCitations } from "./checkResults";
@@ -58,6 +56,7 @@ import {
   setUpRun,
   withoutDocumentLeftOut,
 } from "./checkSetup";
+import type { ClaimCheckDocuments } from "./claimCheckDocuments";
 import { explainedIn } from "./explanations";
 import {
   checkInstructions,
@@ -78,27 +77,7 @@ export interface ClaimCheckDependencies {
   walledFolderName(documentId: string): string | null;
   engine: AnswerEngine;
   evidence: Pick<Evidence, "search">;
-  documents: Pick<AnswerDocuments, "citationSource" | "pageTexts" | "documentDate" | "speakers"> & {
-    searchableCount(documentIds: readonly string[] | null): number;
-    passagesBetween(
-      documentId: string,
-      from: number,
-      to: number,
-    ): import("../../documents/search").WindowedPassage[];
-    searchableLanguages(documentIds: readonly string[] | null): DocumentLanguage[];
-    /** The Documents with Passages to search, with their names: what a search names one by. */
-    searchableBySize(documentIds: readonly string[] | null): { id: string; name: string }[];
-    savedBySearch(documentId: string): boolean;
-    getMany?(documentIds: readonly string[]): Document[];
-    unreadPartial?(
-      documentIds?: readonly string[],
-    ): { id: string; name: string; notRead: string }[];
-    names?(): readonly import("../../../shared/citations").LiveDocument[];
-    /** Whether a sheet or a CSV file is among the Documents to search. */
-    searchableHasSheets?(documentIds: readonly string[] | null): boolean;
-    wholeFile?: AnalysisToolOptions["wholeFile"];
-    unreadParts?: AnalysisToolOptions["unreadParts"];
-  };
+  documents: ClaimCheckDocuments;
   /** Where a check's model works a figure out over a data file's rows (ADR-0023); absent: it can't. */
   analysisRuntime?: AnalysisRuntime;
   /** The Library's own lists as a Note's check may see them, Folder walls applied (#2525). */

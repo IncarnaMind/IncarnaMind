@@ -4,6 +4,7 @@ import type {
   ChatModelGroup,
   ChatProvider,
   ModelRoles,
+  SettingsPatch,
 } from "../../../../core/api";
 import { core } from "../../core";
 import { useLanguage, useT } from "../../i18n";
@@ -65,6 +66,7 @@ export function RoleSelect({
   providers,
   roles,
   describedBy,
+  onSave,
 }: {
   id: string;
   job: Role;
@@ -72,6 +74,7 @@ export function RoleSelect({
   providers: readonly ChatProvider[];
   roles: ModelRoles | null;
   describedBy?: string;
+  onSave?(patch: SettingsPatch, onFailed?: () => void): Promise<boolean>;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -129,11 +132,18 @@ export function RoleSelect({
     const choice = choiceOf(next);
     if (job === "chatModel" && !choice) return;
     setValue(next);
-    if (job === "chatModel" && choice) void setAnswersModel(choice);
-    else {
-      void updateSettings({
-        user: job === "quickTasksModel" ? { quickTasksModel: choice } : { imageModel: choice },
-      });
+    const patch: SettingsPatch =
+      job === "chatModel" && choice
+        ? { user: { chatModel: choice, quickTasksModel: null, imageModel: null } }
+        : {
+            user: job === "quickTasksModel" ? { quickTasksModel: choice } : { imageModel: choice },
+          };
+    if (onSave) {
+      void onSave(patch, () => setValue(keyOf(useAppStore.getState().settings?.user?.[job])));
+    } else if (job === "chatModel" && choice) {
+      void setAnswersModel(choice);
+    } else {
+      void updateSettings(patch);
     }
   };
 

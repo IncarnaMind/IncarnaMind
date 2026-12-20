@@ -8,8 +8,10 @@ import {
   createDataFolder,
   dismissChatSetup,
   launchApp,
+  motionSettled,
   openSettings,
   removeDataFolder,
+  setLanguage,
   setWindowSize,
   signInWithChatGpt,
 } from "./app";
@@ -239,5 +241,67 @@ test("signed in with ChatGPT, the plan's model is chosen in one place: the Answe
   } finally {
     await app.close();
     await openai.close();
+  }
+});
+
+test("a setting whose save fails says so in place, in English and Chinese, with no corner notice", async () => {
+  const { app, window } = await launchApp(dataDir);
+  try {
+    await dismissChatSetup(window);
+    await setWindowSize(app, window, 1280, 800);
+    const failNextSettingsSave = async () => {
+      await app.evaluate(({ ipcMain }) => {
+        const channel = "core:updateSettings";
+        const handlers = (
+          ipcMain as unknown as {
+            _invokeHandlers: Map<string, (event: unknown, ...args: unknown[]) => unknown>;
+          }
+        )._invokeHandlers;
+        const original = handlers.get(channel);
+        if (!original) throw new Error("core:updateSettings must be registered.");
+        ipcMain.removeHandler(channel);
+        ipcMain.handle(channel, async () => {
+          ipcMain.removeHandler(channel);
+          ipcMain.handle(channel, original);
+          throw new Error("SQLITE_READONLY: attempt to write a readonly database");
+        });
+      });
+    };
+
+    const settings = await openSettings(window, "general");
+    const section = settings.getByTestId("saved-web-pages-settings");
+    const toggle = section.getByTestId("keep-web-page-look-switch");
+    await section.scrollIntoViewIfNeeded();
+
+    await failNextSettingsSave();
+    await toggle.click();
+    const problem = section.getByTestId("setting-save-problem");
+    await expect(problem).toHaveText("IncarnaMind isn’t allowed to change that file or folder.");
+    await expect(window.getByTestId("error-notice")).toHaveCount(0);
+    await problem.scrollIntoViewIfNeeded();
+    await motionSettled(window);
+    await test.info().attach("setting-save-problem-en", {
+      body: await window.screenshot(),
+      contentType: "image/png",
+    });
+
+    // Retrying once writable clears the in-place error and saves.
+    await toggle.click();
+    await expect(problem).toHaveCount(0);
+
+    // Same in-place error in Simplified Chinese.
+    await setLanguage(window, "zh-CN");
+    await failNextSettingsSave();
+    await toggle.click();
+    await expect(problem).toHaveText("IncarnaMind 没有权限修改这个文件或文件夹。");
+    await expect(window.getByTestId("error-notice")).toHaveCount(0);
+    await problem.scrollIntoViewIfNeeded();
+    await motionSettled(window);
+    await test.info().attach("setting-save-problem-zh-CN", {
+      body: await window.screenshot(),
+      contentType: "image/png",
+    });
+  } finally {
+    await app.close();
   }
 });

@@ -26,9 +26,17 @@ import {
 } from "../../src/core/execution";
 import { createProcessLauncher } from "../../src/main/processes";
 import { loadOsSandbox } from "../../src/main/sandbox";
-import { isRunning } from "../helpers/connectors";
 import { createTempDataFolder } from "../helpers/core";
 import { createSweepGuard } from "../helpers/sweepGuard";
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 type Environment = Record<string, string>;
 

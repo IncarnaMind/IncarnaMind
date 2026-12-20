@@ -119,7 +119,7 @@ export const messages = {
   "editor.picture.tooManyPixels": "This picture has too many pixels to add. Try a smaller one.",
   "editor.picture.unreadable": "This picture can’t be read. Try a PNG or JPEG file.",
   "editor.picture.widthLabel": "Width",
-  "editor.placeholder": "Type / for headings, tables, code and math",
+  "editor.placeholder": "Type / to insert or @ to link a document",
   "editor.replace.all": "Replace all",
   "editor.replace.label": "Find and replace in note",
   "editor.replace.one": "Replace",

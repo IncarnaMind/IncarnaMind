@@ -163,3 +163,58 @@ test("a request that fails while the computer is offline says to check the conne
     await app.close();
   }
 });
+
+test("a program that quits during a request shows stopped before it finished with Try again, and keeps the model and mode pickers", async () => {
+  await claudeCodeInHome(home);
+  const { app, window } = await launchApp(dataDir, {
+    home,
+    ownAi: join(bin, "claude"),
+    extraEnv: {
+      INCARNAMIND_TEST_OWN_AI_MODE_FILE: join(bin, "mode"),
+    },
+  });
+  try {
+    await setWindowSize(app, window, 1440, 900);
+    await harbourNote(window);
+    const group = window.locator('[data-testid="tab-group"][data-focused]');
+    const input = group.getByTestId("note-ask-input");
+    const problem = group.getByTestId("note-ask-problem");
+    const tryAgain = group.getByTestId("note-ask-try-again");
+    const model = group.getByTestId("note-ask-model");
+    const mode = group.getByTestId("note-ask-mode-choice");
+    const send = async (words: string) => {
+      await pointAndClick(window, input);
+      await window.keyboard.type(words);
+      await window.keyboard.press("Enter");
+    };
+
+    // First turn completes normally so the model and mode pickers are populated.
+    await nextRun("explain");
+    await send("How many ship calls were there?");
+    await expect(model).toHaveText("Sonnet 5.5", { timeout: 30_000 });
+    await expect(mode).toHaveText("Asks first", { timeout: 30_000 });
+    await expect(model).toBeEnabled({ timeout: 30_000 });
+
+    // Second turn: the program quits mid-request (process.exit(1)).
+    await nextRun("quit");
+    await send("Break down the 2025 ship calls.");
+    await expect(problem).toHaveText("Claude Code stopped before it finished. · Try again", {
+      timeout: 30_000,
+    });
+    await expect(model).toBeVisible();
+    await expect(model).toBeEnabled();
+    await expect(model).toHaveText("Sonnet 5.5");
+    await expect(mode).toBeVisible();
+    await expect(mode).toBeEnabled();
+    await expect(mode).toHaveText("Asks first");
+
+    // Try again recovers once the program runs cleanly again.
+    await nextRun("explain");
+    await pointAndClick(window, tryAgain);
+    await expect(problem).toHaveCount(0, { timeout: 30_000 });
+    await expect(model).toBeVisible();
+    await expect(mode).toBeVisible();
+  } finally {
+    await app.close();
+  }
+});

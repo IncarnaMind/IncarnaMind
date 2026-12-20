@@ -24,6 +24,11 @@ import {
   SettingsSwitch,
   SettingsSwitchRow,
 } from "./settings/SettingsGroup";
+import {
+  type SettingSaveFailure,
+  SettingSaveProblem,
+  useSettingSave,
+} from "./settings/useSettingSave";
 import { UndoLineAt } from "./UndoLine";
 import { USAGE_DATA_DETAILS_URL } from "./UsageDataCard";
 import { buttonStyle } from "./ui";
@@ -40,6 +45,9 @@ export function PrivacySettings() {
   const [choices, setChoices] = useState<PrivacyChoices | null>(
     () => useAppStore.getState().privacy,
   );
+  const updateCheckSave = useSettingSave();
+  const usageDataSave = useSettingSave();
+  const crashReportsSave = useSettingSave();
 
   const refreshFlows = useCallback(() => {
     core.listRegisteredDataFlows().then(setFlows, reportError);
@@ -80,7 +88,10 @@ export function PrivacySettings() {
     };
   }, [refreshFlows, refreshTraffic]);
 
-  const update = async (patch: PrivacySettingsPatch) => {
+  const update = async (
+    patch: PrivacySettingsPatch,
+    saveState: ReturnType<typeof useSettingSave>,
+  ) => {
     // The switch moves at once; the core's answer then confirms it, or puts it back.
     setChoices(
       (current) =>
@@ -96,21 +107,14 @@ export function PrivacySettings() {
           },
         },
     );
-    try {
+    const saved = await saveState.run(async () => {
       setChoices(await core.updatePrivacySettings(patch));
-    } catch (failure) {
-      reportError(failure);
-      core.getPrivacySettings().then(setChoices, () => undefined);
-    }
+    });
+    if (!saved) core.getPrivacySettings().then(setChoices, () => undefined);
     refreshTraffic();
   };
 
-  const inUse =
-    flows?.filter(
-      (flow) =>
-        flow.services.length > 0 && flow.id !== "connectors" && flow.id !== "connector-registry",
-    ) ?? [];
-  const visibleTraffic = traffic?.filter((item) => item.id !== "remote-connectors") ?? null;
+  const inUse = flows?.filter((flow) => flow.services.length > 0) ?? [];
 
   return (
     <div data-testid="privacy-settings" className="flex flex-col gap-6">
@@ -146,22 +150,25 @@ export function PrivacySettings() {
       />
 
       <SettingsSection title={t("privacy.traffic.title")} testId="network-traffic">
-        {visibleTraffic && visibleTraffic.length > 0 && (
+        {traffic && traffic.length > 0 && (
           <SettingsGroup role="list">
-            {visibleTraffic.map((item) =>
+            {traffic.map((item) =>
               item.id === "usage-data" && choices ? (
                 <UsageDataItem
                   key={`${item.id} ${item.service.id}`}
                   traffic={item}
                   usageData={choices.usageData}
-                  onChange={(enabled) => void update({ usageData: enabled })}
+                  failed={usageDataSave.failed}
+                  onChange={(enabled) => void update({ usageData: enabled }, usageDataSave)}
+                  onReset={() => usageDataSave.run(() => core.resetUsageInstallId())}
                 />
               ) : (
                 <TrafficItem
                   key={`${item.id} ${item.service.id}`}
                   traffic={item}
                   choices={choices}
-                  onChange={(patch) => void update(patch)}
+                  failed={item.id === "update-check" ? updateCheckSave.failed : null}
+                  onChange={(patch) => void update(patch, updateCheckSave)}
                 />
               ),
             )}
@@ -213,7 +220,8 @@ export function PrivacySettings() {
       {choices?.crashReports.available && (
         <CrashReports
           enabled={choices.crashReports.enabled}
-          onChange={(enabled) => void update({ crashReports: enabled })}
+          failed={crashReportsSave.failed}
+          onChange={(enabled) => void update({ crashReports: enabled }, crashReportsSave)}
         />
       )}
     </div>
@@ -245,22 +253,22 @@ export function MeetingsPrivacyNote({ services }: { services: ServicesView }) {
 function UsageDataItem({
   traffic,
   usageData,
+  failed,
   onChange,
+  onReset,
 }: {
   traffic: NetworkTraffic;
   usageData: PrivacyChoices["usageData"];
+  failed: SettingSaveFailure | null;
   onChange(enabled: boolean): void;
+  onReset(): Promise<boolean>;
 }) {
   const t = useT();
   const id = useId();
   const [reset, setReset] = useState(false);
   const resetId = async () => {
-    try {
-      await core.resetUsageInstallId();
-      setReset(true);
-    } catch (failure) {
-      reportError(failure);
-    }
+    setReset(false);
+    if (await onReset()) setReset(true);
   };
   return (
     <SettingsRow
@@ -319,6 +327,7 @@ function UsageDataItem({
           </span>
         )}
       </div>
+      <SettingSaveProblem failed={failed} className="mt-1" />
     </SettingsRow>
   );
 }
@@ -327,10 +336,12 @@ function UsageDataItem({
 function TrafficItem({
   traffic,
   choices,
+  failed,
   onChange,
 }: {
   traffic: NetworkTraffic;
   choices: PrivacyChoices | null;
+  failed: SettingSaveFailure | null;
   onChange(patch: PrivacySettingsPatch): void;
 }) {
   const t = useT();
@@ -362,15 +373,19 @@ function TrafficItem({
           </span>
         )
       }
-    />
+    >
+      <SettingSaveProblem failed={failed} />
+    </SettingsRow>
   );
 }
 
 function CrashReports({
   enabled,
+  failed,
   onChange,
 }: {
   enabled: boolean;
+  failed: SettingSaveFailure | null;
   onChange(enabled: boolean): void;
 }) {
   const t = useT();
@@ -390,7 +405,9 @@ function CrashReports({
           checked={enabled}
           onChange={onChange}
           switchTestId="crash-reports-switch"
-        />
+        >
+          <SettingSaveProblem failed={failed} />
+        </SettingsSwitchRow>
       </SettingsGroup>
     </SettingsSection>
   );

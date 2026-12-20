@@ -4,6 +4,7 @@ import { useT } from "../i18n";
 import { type MotionMode, motionMode, setMotionPreference, subscribeMotion } from "../motion";
 import { useAppStore } from "../store";
 import { SettingsPopUpRow } from "./settings/PopUpButton";
+import { SettingSaveProblem, useSettingSave } from "./settings/useSettingSave";
 
 const motionOptions: readonly { value: MotionMode; label: MessageKey }[] = [
   { value: "on", label: "settings.motion.on" },
@@ -18,7 +19,7 @@ const motionOptions: readonly { value: MotionMode; label: MessageKey }[] = [
 export function MotionRow() {
   const t = useT();
   const preference = useAppStore((state) => state.settings?.device.motion ?? "system");
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const { failed, save } = useSettingSave();
   const mode = useSyncExternalStore(subscribeMotion, motionMode);
 
   const choose = (value: MotionMode) => {
@@ -26,7 +27,7 @@ export function MotionRow() {
     if (value === mode && preference === value) return;
     // At once, before the core confirms; then as kept, which is the old choice if it refused.
     setMotionPreference(value);
-    void updateSettings({ device: { motion: value } }).then(() =>
+    void save({ device: { motion: value } }).finally(() =>
       setMotionPreference(useAppStore.getState().settings?.device.motion ?? "system"),
     );
   };
@@ -41,6 +42,8 @@ export function MotionRow() {
       value={mode}
       options={motionOptions.map((option) => ({ value: option.value, label: t(option.label) }))}
       onChange={choose}
-    />
+    >
+      <SettingSaveProblem failed={failed} />
+    </SettingsPopUpRow>
   );
 }

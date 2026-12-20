@@ -11,6 +11,7 @@ import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test, vi } from "vitest";
 import {
   type CapturePage,
+  CITED_PAGE_SLICES_FOLDER,
   CITED_PAGES_FOLDER,
   type Core,
   type LogFields,
@@ -94,15 +95,21 @@ function keptLog() {
 const liveRows = (dataDir: string) =>
   queryDatabase<{ id: string; image_type: string | null; content_hash: string; tries: number }>(
     dataDir,
-    "SELECT id, image_type, content_hash, tries FROM cited_pages WHERE deleted_at IS NULL ORDER BY created_at",
+    `SELECT id, image_type, content_hash, tries FROM cited_pages WHERE deleted_at IS NULL
+     UNION ALL
+     SELECT id, image_type, content_hash, tries FROM cited_page_slices WHERE deleted_at IS NULL`,
   );
 
 const pictures = (dataDir: string) => {
-  try {
-    return readdirSync(join(dataDir, CITED_PAGES_FOLDER)).sort();
-  } catch {
-    return [];
+  const names: string[] = [];
+  for (const name of [CITED_PAGES_FOLDER, CITED_PAGE_SLICES_FOLDER]) {
+    try {
+      names.push(...readdirSync(join(dataDir, name)));
+    } catch {
+      // Folder not created yet.
+    }
   }
+  return names.sort();
 };
 
 async function askInCall(
@@ -167,11 +174,20 @@ describe("Saved cited pages", { timeout: 60_000 }, () => {
     expect(cited.check).toBe("found");
     const saved = await savedPage(core, cited);
     expect(saved.type).toBe("image/png");
-    expect(viewer.asked[0]?.area).toEqual({ kind: "rows", sheet: null, from: 2, to: 2 });
+    expect(viewer.asked[0]?.area).toEqual({
+      kind: "rows",
+      sheet: null,
+      from: 2,
+      to: 2,
+      columns: { from: 0, to: 1 },
+    });
 
     const folder = join(dataDir, CITED_PAGES_FOLDER);
+    const slicesFolder = join(dataDir, CITED_PAGE_SLICES_FOLDER);
     await mkdir(folder, { recursive: true });
     await writeFile(join(folder, "orphan.png.7f3a.writing"), "half a picture");
+    await mkdir(slicesFolder, { recursive: true });
+    await writeFile(join(slicesFolder, "orphan-slice.png.7f3a.writing"), "half a slice");
     core.close();
 
     // Still referenced by the conversation: kept by collector, while orphan is swept.
