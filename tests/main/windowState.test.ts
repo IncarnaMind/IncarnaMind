@@ -18,7 +18,6 @@ import { showPreparedWindow } from "../../src/main/windowShow";
 import {
   cascadeWindowPlace,
   createWindowStore,
-  keepWindowPlace,
   openSavedWindows,
   parseWindowFile,
   savedWindows,
@@ -155,6 +154,17 @@ function fakeTimers() {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
 }
 
+function savedV2(bounds: Rectangle, maximized = false) {
+  return { version: 2, windows: [{ id: "main", bounds, maximized }] };
+}
+function trackUnsaved(window: Window) {
+  const store = createWindowStore(dataDir);
+  store.track("main", window.electronWindow(), { ...window.bounds, maximized: false }, undefined, {
+    save: false,
+  });
+  return store;
+}
+
 describe("the window's saved place", () => {
   for (const mode of ["resize", "close"] as const) {
     it(`keeps the latest bounds without a timer error when ${mode} arrives just before its save callback`, async () => {
@@ -166,7 +176,7 @@ describe("the window's saved place", () => {
         interrupted: true,
         errors: [],
         boundsReads: 1,
-        saved: { bounds: LATEST, maximized: false },
+        saved: savedV2(LATEST),
       });
     });
   }
@@ -174,7 +184,7 @@ describe("the window's saved place", () => {
   it("saves the latest bounds after a burst of moves and resizes", () => {
     fakeTimers();
     const window = new Window();
-    keepWindowPlace(window.electronWindow(), dataDir);
+    trackUnsaved(window);
     window.emit("resize");
     vi.advanceTimersByTime(400);
     window.bounds = { ...LATEST };
@@ -184,24 +194,32 @@ describe("the window's saved place", () => {
     vi.advanceTimersByTime(100);
     expect(existsSync(join(dataDir, "window.json"))).toBe(false);
     vi.runAllTimers();
-    expect(saved()).toEqual({ bounds: LATEST, maximized: false });
+    expect(saved()).toEqual(savedV2(LATEST));
     expect(window.reads).toBe(1);
   });
 
-  it("saves at close, leaves the queued callback harmless, and still saves after a cancelled close", () => {
+  it("refreshes on close, still saves after a cancelled close, and writes at closed with the queued callback harmless", () => {
     fakeTimers();
     const window = new Window();
-    keepWindowPlace(window.electronWindow(), dataDir);
+    trackUnsaved(window);
     window.emit("resize");
     window.emit("close");
-    expect(saved()).toEqual({ bounds: window.bounds, maximized: false });
-    vi.runAllTimers();
+    expect(existsSync(join(dataDir, "window.json"))).toBe(false);
     expect(window.reads).toBe(1);
     window.bounds = { ...LATEST };
     window.emit("resize");
     vi.runAllTimers();
-    expect(saved()).toEqual({ bounds: LATEST, maximized: false });
+    expect(saved()).toEqual(savedV2(LATEST));
     expect(window.reads).toBe(2);
+    const finalBounds = { x: 200, y: 220, width: 1360, height: 740 };
+    window.bounds = { ...finalBounds };
+    window.emit("resize");
+    window.emit("close");
+    expect(saved()).toEqual(savedV2(LATEST));
+    window.emit("closed");
+    expect(saved()).toEqual(savedV2(finalBounds));
+    vi.runAllTimers();
+    expect(window.reads).toBe(3);
   });
 
   it("keeps a resize that reenters while reading the window's bounds", () => {
@@ -214,10 +232,10 @@ describe("the window's saved place", () => {
       window.emit("resize");
       return before;
     });
-    keepWindowPlace(window.electronWindow(), dataDir);
+    trackUnsaved(window);
     window.emit("resize");
     vi.runAllTimers();
-    expect(saved()).toEqual({ bounds: LATEST, maximized: false });
+    expect(saved()).toEqual(savedV2(LATEST));
     expect(window.reads).toBe(2);
   });
 
@@ -225,8 +243,9 @@ describe("the window's saved place", () => {
     it(`keeps the last useful place when the window is ${state}`, () => {
       fakeTimers();
       const window = new Window();
-      keepWindowPlace(window.electronWindow(), dataDir);
-      window.emit("close");
+      trackUnsaved(window);
+      window.emit("resize");
+      vi.runAllTimers();
       const previous = saved();
       window[state] = true;
       window.bounds = { ...LATEST };
