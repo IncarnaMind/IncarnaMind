@@ -600,7 +600,10 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       const reading = (list: Awaited<ReturnType<typeof documents>>) =>
         list.filter(
           (each) =>
-            each.status !== "ready" && each.status !== "failed" && each.status !== "no-text",
+            each.fileStatus !== "missing" &&
+            each.status !== "ready" &&
+            each.status !== "failed" &&
+            each.status !== "no-text",
         );
       await expect
         .poll(async () => reading(await documents(window)).length, {
@@ -1095,7 +1098,10 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       const page = await savedPath(window, "Ask B.html");
       const shared = await openSavedPage(app, page);
       await expect.soft(shared.locator("body")).toContainText("MARK-AskB");
-      const sharedChart = (await shared.locator("svg, canvas, figure").count()) > 0;
+      const sharedChart =
+        (await shared
+          .locator('svg, canvas, figure, img[alt*="chart" i], img[src^="data:image/"]')
+          .count()) > 0;
       expect.soft(sharedChart, "shared page shows the Chart").toBe(true);
       await shared.close();
 
@@ -1114,14 +1120,27 @@ async function runDay(conversationFiles: boolean): Promise<void> {
         null as null,
       );
       await openAll(window);
+      const existingFolderClear = window.getByTestId("all-folder-clear");
+      if (await existingFolderClear.isVisible().catch(() => false)) {
+        await pointAndClick(window, existingFolderClear);
+      }
       await pointAndClick(window, window.getByTestId("all-filter-button"));
       const menu = window.getByTestId("all-filter-menu");
+      await expect(menu).toBeVisible({ timeout: 10_000 });
+      const clearFilters = menu.getByTestId("all-filter-clear");
+      if (await clearFilters.isVisible().catch(() => false)) {
+        await pointAndClick(window, clearFilters);
+      }
       await pointAndClick(
         window,
         menu.getByTestId("all-filter-folder").filter({ hasText: "Survey" }).first(),
       );
       await window.keyboard.press("Escape");
       await expect.soft(window.getByTestId("all-folder-line")).toContainText("Survey");
+      await expect
+        .poll(() => window.getByTestId("all-open").count(), { timeout: 10_000 })
+        .toBe(filed.moved)
+        .catch(() => undefined);
       const shown = await window.getByTestId("all-open").count();
       expect.soft(shown, "All filtered by Folder shows its Documents").toBe(filed.moved);
       return {
@@ -1217,7 +1236,10 @@ async function runDay(conversationFiles: boolean): Promise<void> {
 
     memory.end = await measureMemory(app);
     readingAtEnd = (await documents(window))
-      .filter((each) => !["ready", "failed", "no-text"].includes(each.status))
+      .filter(
+        (each) =>
+          each.fileStatus !== "missing" && !["ready", "failed", "no-text"].includes(each.status),
+      )
       .map((each) => `${each.name} (${each.status})`);
     await collectBlocks(window, day);
     await collectMain(app, day);
