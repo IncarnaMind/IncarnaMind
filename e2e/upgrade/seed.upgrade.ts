@@ -199,9 +199,11 @@ async function withAgents(
       outcome: "landed",
       client: "claude-code",
     });
-  await setUpCodex(window);
+  const codexPairingId = await setUpCodex(window);
   expect(
-    await askedInNote(window, second, notes[2]?.title ?? "", "Sum up the visits for me."),
+    await askedInNote(window, second, notes[2]?.title ?? "", "Sum up the visits for me.", {
+      pairingId: codexPairingId,
+    }),
   ).toMatchObject({ outcome: "landed", client: "codex" });
   await waitingChangeAndCanvas(window, citations[0]?.quote ?? "");
   const picture = Array.from(

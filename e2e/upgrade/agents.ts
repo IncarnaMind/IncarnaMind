@@ -59,14 +59,28 @@ export async function openNote(window: Page, title: string): Promise<void> {
 }
 
 /** Asks in the Note's conversation, allows the first request's consent, and waits for its end. */
-export async function askedInNote(window: Page, mindId: string, title: string, words: string) {
+export async function askedInNote(
+  window: Page,
+  mindId: string,
+  title: string,
+  words: string,
+  target?: { pairingId?: string; conversationId?: string },
+) {
   await openNote(window, title);
   const before = await turnsOf(window, mindId);
-  await askInNote(window, words);
+  let sendError: unknown = null;
+  const sent = (
+    target
+      ? viaCore(window, (core, input) => core.askInNote(input), { mindId, words, ...target })
+      : askInNote(window, words)
+  ).catch((error: unknown) => {
+    sendError = error;
+  });
   const consent = window.getByTestId("consent-dialog");
   await expect
     .poll(
       async () => {
+        if (sendError) throw sendError;
         if (await consent.isVisible())
           await pointAndClick(window, consent.getByTestId("consent-allow"));
         const turns = await turnsOf(window, mindId);
@@ -75,6 +89,8 @@ export async function askedInNote(window: Page, mindId: string, title: string, w
       { timeout: 90_000 },
     )
     .toBe(true);
+  await sent;
+  if (sendError) throw sendError;
   return (await turnsOf(window, mindId)).at(-1);
 }
 
@@ -93,8 +109,13 @@ export async function setUpAgents(window: Page, home: string): Promise<void> {
   );
 }
 
-export async function setUpCodex(window: Page): Promise<void> {
-  await viaCore(window, (core) => core.setUpAgent({ client: "codex", folderIds: ["all"] }), null);
+export async function setUpCodex(window: Page): Promise<string> {
+  return viaCore(
+    window,
+    async (core) =>
+      (await core.setUpAgent({ client: "codex", folderIds: ["all"], propose: true })).pairing.id,
+    null,
+  );
 }
 
 /** A Note "Tide notes" whose two paragraphs an outside agent proposed to rewrite, still waiting. */

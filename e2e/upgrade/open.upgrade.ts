@@ -183,13 +183,21 @@ const readIfThere = (path: string) => readFile(path, "utf8").catch(() => null);
  * is now, as an untouched copy is brought up to date.
  */
 async function agentsGoOn(window: Page, home: string, manifest: Manifest) {
+  const pairings = (await viaCore(window, (core) => core.getAgents(), null)).pairings;
   const conversations = [];
   for (const conversation of manifest.conversations) {
     const title = manifest.notes.find((note) => note.id === conversation.mindId)?.title ?? "";
-    const turn = await askedInNote(window, conversation.mindId, title, "And the rail spur?");
+    const expectedClient = conversation.turns.at(-1)?.client ?? null;
+    const pairingId = pairings.find((pairing) => pairing.client === expectedClient)?.id;
+    const turn = await askedInNote(window, conversation.mindId, title, "And the rail spur?", {
+      conversationId: conversation.conversationId,
+      ...(pairingId && { pairingId }),
+    });
     const now = await viaCore(window, (core) => core.listNoteConversations(), null);
     conversations.push({
       title,
+      client: turn?.client ?? null,
+      expectedClient,
       outcome: turn?.outcome ?? null,
       sameConversation: now.some(
         (c) => c.mindId === conversation.mindId && c.conversationId === conversation.conversationId,
@@ -349,7 +357,11 @@ for (const profile of Object.keys(PROFILES) as ProfileName[]) {
     expect(missing).toEqual([]);
     if (agents) {
       for (const conversation of agents.conversations)
-        expect(conversation).toMatchObject({ outcome: "landed", sameConversation: true });
+        expect(conversation).toMatchObject({
+          outcome: "landed",
+          sameConversation: true,
+          client: conversation.expectedClient,
+        });
       for (const samples of agents.audioSamples) expect(samples).toBeGreaterThan(0);
       for (const skill of agents.skills)
         expect(skill).toMatchObject({ there: true, current: true });
