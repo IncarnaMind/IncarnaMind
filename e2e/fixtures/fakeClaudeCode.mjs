@@ -423,6 +423,13 @@ async function run(message) {
     setInterval(() => say({ type: "keep_alive" }), 500);
     await new Promise(() => {});
   }
+  if (mode === "quit") {
+    say({
+      type: "assistant",
+      message: { content: [{ type: "text", text: "Looking at your note" }] },
+    });
+    process.exit(1);
+  }
   // As Claude Code ends a request whose model it couldn't reach: no category of its own.
   if (mode === "offline") {
     say({
