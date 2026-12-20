@@ -5,7 +5,7 @@
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { chromium } from "@playwright/test";
+import { chromium, type ElectronApplication } from "@playwright/test";
 
 export type DemoLanguage = "en" | "zh-CN";
 
@@ -121,22 +121,57 @@ const chinese = (
 <p class="fine">${sheet.bank} 和 Northwind Retail 均为虚构。本条款清单为 IncarnaMind 的测试而写，不涉及任何真实报价。</p>
 </body></html>`;
 
-/** The three term sheets as PDFs in `folder`, named as the Documents of the recording. Returns their paths. */
-export async function writeTermSheets(folder: string, language: DemoLanguage): Promise<string[]> {
-  await mkdir(folder, { recursive: true });
+/** Renders HTML pages to PDFs using Electron's BrowserWindow when given, or Playwright's Chromium. */
+export async function renderHtmlPdfs(
+  pages: readonly { path: string; html: string }[],
+  app?: ElectronApplication,
+): Promise<string[]> {
+  if (app) {
+    const encoded = await app.evaluate(async ({ BrowserWindow }, items) => {
+      const win = new BrowserWindow({ show: false, width: 800, height: 1100 });
+      try {
+        const out: number[][] = [];
+        for (const item of items) {
+          await win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(item.html)}`);
+          const pdf = await win.webContents.printToPDF({
+            preferCSSPageSize: true,
+            printBackground: true,
+          });
+          out.push(Array.from(pdf));
+        }
+        return out;
+      } finally {
+        win.destroy();
+      }
+    }, pages);
+    for (const [index, item] of pages.entries()) {
+      await writeFile(item.path, Buffer.from(encoded[index] ?? []));
+    }
+    return pages.map((item) => item.path);
+  }
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
-    const paths: string[] = [];
-    for (const sheet of SHEETS) {
-      await page.setContent(language === "en" ? english(sheet) : chinese(sheet));
-      const name = `${sheet.bank} · ${language === "en" ? "term sheet" : "条款清单"}`;
-      const path = join(folder, `${name}.pdf`);
-      await writeFile(path, await page.pdf({ preferCSSPageSize: true, printBackground: true }));
-      paths.push(path);
+    for (const item of pages) {
+      await page.setContent(item.html);
+      await writeFile(item.path, await page.pdf({ preferCSSPageSize: true, printBackground: true }));
     }
-    return paths;
+    return pages.map((item) => item.path);
   } finally {
     await browser.close();
   }
+}
+
+/** The three term sheets as PDFs in `folder`, named as the Documents of the recording. Returns their paths. */
+export async function writeTermSheets(
+  folder: string,
+  language: DemoLanguage,
+  app?: ElectronApplication,
+): Promise<string[]> {
+  await mkdir(folder, { recursive: true });
+  const pages = SHEETS.map((sheet) => ({
+    path: join(folder, `${sheet.bank} · ${language === "en" ? "term sheet" : "条款清单"}.pdf`),
+    html: language === "en" ? english(sheet) : chinese(sheet),
+  }));
+  return renderHtmlPdfs(pages, app);
 }
