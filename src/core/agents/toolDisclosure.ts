@@ -20,7 +20,6 @@ export const AGENT_TOOL_DISCLOSURE = {
   show_citation: "records",
   list_minds: "records",
   read_mind: "records",
-  ask: "records",
   propose_changes: "records",
   start_writing: "shows-nothing",
   create_mind: "records",
@@ -29,6 +28,7 @@ export const AGENT_TOOL_DISCLOSURE = {
   check_mind_yourself: "records",
   report_check: "records",
   // Kept for AgentToolName activity-history compatibility; not registered as MCP Tools, so they show no Document text.
+  ask: "shows-nothing",
   calculate: "shows-nothing",
   list_sorting: "shows-nothing",
   propose_sorting: "shows-nothing",

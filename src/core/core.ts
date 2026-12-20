@@ -6750,8 +6750,6 @@ export function createCore(adapters: CoreAdapters): Core {
         ),
       ...chosenScopeAccess(content, resolveScope, documents, wall),
       createMind: (title, folderId) => makeMind(parseCreateMindInput({ title, folderId })),
-      answer: (question, documentIds, signal) =>
-        answers.answerOutside(question, documentIds, signal),
       checkNote: (mindId, documentIds, outsideLists) =>
         inFlow("check-mind", () =>
           checks.checkMindOutside(mindId, new Set(documentIds), outsideLists),

@@ -385,7 +385,6 @@ function directAccess({
       throw new Error("unused");
     },
     notesWrittenSince: () => 0,
-    answer: async () => ({ asked: false, reason: "not-ready" }),
     checkNote: () => {
       throw new Error("unused");
     },

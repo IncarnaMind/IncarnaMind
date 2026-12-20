@@ -39,7 +39,7 @@ import { pendingProposals } from "../../src/shared/proposals";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { createSourceFolder, waitForProcessing, writeSourceFile } from "../helpers/documents";
-import { accessAnswering } from "../helpers/fakeAgentAccess";
+import { agentAccessWith } from "../helpers/fakeAgentAccess";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 
@@ -793,8 +793,7 @@ describe("Newer-version Note Check follow-ups (#4392)", { timeout: 60_000 }, () 
     const recordedReports: { finished: boolean; stopped?: boolean }[] = [];
     let failNextDraw = false;
 
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
+    const access = agentAccessWith(
       {
         minds: () => [noteMind],
         documentsIn: () => ["doc-1"],
@@ -933,27 +932,24 @@ describe("Newer-version Note Check follow-ups (#4392)", { timeout: 60_000 }, () 
       folderId: "coast",
     };
     let mindBlocksCalls = 0;
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        admit: (pairingId) => ({
-          id: pairingId,
-          name: "Codex",
-          folderIds: ["coast"],
-          createdAt: AT,
-          propose: true,
-        }),
-        minds: () => [noteMind],
-        mindReadOnly: (id) => id === noteMind.id,
-        mindBlocks: () => {
-          mindBlocksCalls += 1;
-          throw new Error("mindBlocks must not be called on a read-only newer-version Note");
-        },
-        editMind: () => {
-          throw new Error("editMind must not be called on a read-only newer-version Note");
-        },
+    const access = agentAccessWith({
+      admit: (pairingId) => ({
+        id: pairingId,
+        name: "Codex",
+        folderIds: ["coast"],
+        createdAt: AT,
+        propose: true,
+      }),
+      minds: () => [noteMind],
+      mindReadOnly: (id) => id === noteMind.id,
+      mindBlocks: () => {
+        mindBlocksCalls += 1;
+        throw new Error("mindBlocks must not be called on a read-only newer-version Note");
       },
-    );
+      editMind: () => {
+        throw new Error("editMind must not be called on a read-only newer-version Note");
+      },
+    });
     await expect(
       access.proposeChanges({
         mindId: noteMind.id,
