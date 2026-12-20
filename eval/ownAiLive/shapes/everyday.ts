@@ -192,6 +192,47 @@ export const shape: LiveShape = {
 
       if (SUMMARY_RE.test(promptText)) {
         const specs = EVERYDAY_FOLDER_DOC_SPECS[lang];
+        if (
+          faults.has("summary-error") ||
+          faults.has("program-error") ||
+          faults.has("summary-rpc-error") ||
+          faults.has("summary-reply-error")
+        ) {
+          if (libraryDir) {
+            helpers.reportFileAction(
+              sessionId,
+              "read",
+              join(session.cwd, libraryDir, "INDEX.txt"),
+              isClaudeCli,
+            );
+            for (const rel of listMirroredDocPaths(session.cwd, libraryDir).slice(0, 6)) {
+              const abs = join(session.cwd, rel);
+              helpers.reportFileAction(sessionId, "read", abs, isClaudeCli);
+              readFileSync(abs, "utf8");
+            }
+          } else {
+            const listed = await session.mcp.callTool("list_minds", {});
+            const folders =
+              (listed?.folders as { documentList?: { id: string }[] }[] | undefined) ?? [];
+            const docIds = folders
+              .flatMap((f) => (f.documentList ?? []).map((d) => d.id))
+              .slice(0, 6);
+            for (const documentId of docIds) {
+              await session.mcp.callTool("read_passages", { documentId, cited: true });
+            }
+          }
+          const detail = "the file or media data is empty, corrupted, or malformed";
+          if (faults.has("summary-rpc-error")) {
+            throw new Error(detail);
+          }
+          if (faults.has("summary-reply-error")) {
+            emitReply(`Error: ${detail}`);
+            return;
+          }
+          emitReply(detail);
+          session.stopReason = "error";
+          return;
+        }
         const limit = faults.has("summary-missing-facts") ? 4 : specs.length;
         if (libraryDir) {
           helpers.reportFileAction(
@@ -296,6 +337,33 @@ export const shape: LiveShape = {
 
       if (SUMMARY_RE.test(promptText)) {
         const specs = EVERYDAY_FOLDER_DOC_SPECS[lang];
+        if (
+          faults.has("summary-error") ||
+          faults.has("program-error") ||
+          faults.has("summary-rpc-error") ||
+          faults.has("summary-reply-error")
+        ) {
+          const files = readdirSync(session.cwd)
+            .filter((name) => !name.startsWith("."))
+            .sort((a, b) => a.localeCompare(b))
+            .slice(0, 6);
+          for (const file of files) {
+            const abs = join(session.cwd, file);
+            helpers.reportFileAction(sessionId, "read", abs);
+            readFileSync(abs);
+          }
+          const detail = "the file or media data is empty, corrupted, or malformed";
+          if (faults.has("summary-rpc-error")) {
+            throw new Error(detail);
+          }
+          if (faults.has("summary-reply-error")) {
+            helpers.sendStandaloneReply(sessionId, `Error: ${detail}`);
+            return;
+          }
+          helpers.sendStandaloneReply(sessionId, detail);
+          session.stopReason = "error";
+          return;
+        }
         const limit = faults.has("summary-missing-facts") ? 4 : specs.length;
         const files = readdirSync(session.cwd)
           .filter((name) => !name.startsWith("."))
