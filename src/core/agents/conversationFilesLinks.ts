@@ -219,6 +219,10 @@ export function sanitizeLibraryLinksInReply(
       const lineEnd = raw.indexOf("\n", i + 1);
       if (closeTick !== -1 && (lineEnd === -1 || closeTick < lineEnd)) {
         const resolved = resolveLibraryTarget(raw.slice(i + 1, closeTick), resolver);
+        if (!resolved && couldExtendBarePath(raw.slice(proseStart, i), resolver) !== -1) {
+          i = closeTick + 1;
+          continue;
+        }
         flushProse(i, false);
         out += resolved ? displayNameOf(resolved.hit) : raw.slice(i, closeTick + 1);
         i = closeTick + 1;
@@ -226,7 +230,7 @@ export function sanitizeLibraryLinksInReply(
         continue;
       }
       if (!landed && lineEnd === -1) {
-        flushProse(i, false);
+        flushProse(i, true);
         return out;
       }
       i += 1;
@@ -252,7 +256,7 @@ export function sanitizeLibraryLinksInReply(
       } else if (!landed && lineEnd === -1 && raw.length - i <= MAX_LINK_SPAN) {
         const inner = raw.slice(i + 1);
         if (inner === "" || couldExtendBarePath(inner, resolver) === 0) {
-          flushProse(i, false);
+          flushProse(i, true);
           return out;
         }
       }
@@ -261,7 +265,7 @@ export function sanitizeLibraryLinksInReply(
     if (ch === "[" && (i === 0 || (raw[i - 1] !== "!" && raw[i - 1] !== "\\"))) {
       const parsed = parseLinkEnd(raw, i, landed);
       if (parsed.kind === "hold") {
-        flushProse(i, false);
+        flushProse(i, true);
         return out;
       }
       if (parsed.kind === "link") {
