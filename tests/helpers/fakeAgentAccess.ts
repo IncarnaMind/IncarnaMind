@@ -23,7 +23,6 @@ export function accessAnswering(
   askedIn: string | null = null,
 ) {
   const deps: AgentAccessDeps = {
-    sorting: { list: vi.fn(), submit: vi.fn() },
     admit: (pairingId) => ({
       id: pairingId,
       name: "Codex",

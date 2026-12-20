@@ -212,8 +212,6 @@ export interface CalendarsOptions {
   log: Logger;
 }
 
-export type Calendars = ReturnType<typeof createCalendars>;
-
 export function createCalendars(options: CalendarsOptions) {
   const { db, consent, secrets, system, log } = options;
   const intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;

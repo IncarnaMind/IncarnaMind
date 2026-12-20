@@ -43,10 +43,6 @@ export function fitsSheetResultBound(
 
 export { sheetNameOfCellRef, sheetNameOfHeader };
 
-/** Default English continuation notice (used by standalone unit tests; `access.ts` uses i18n). */
-export const sheetContinuationNotice = (nextOffset: number): string =>
-  `Workbook sheets continue in more parts: call check_mind_yourself with mindId and sheetsFrom: ${nextOffset} (and follow each sheetsNext) to read every remaining part before judging.`;
-
 /** The most rows without figures the line above a check's sheets names; the rest apply to every figure. */
 const ROWS_WITHOUT_FIGURES_NAMED = 20;
 

@@ -5,7 +5,6 @@ export const messages = {
   "folder.bound.mark": "关联文件夹：{path}",
   "folder.bound.promise":
     "这个文件夹里的文件不会被移动或删除；只有你亲手编辑或确认 AI 修改时才改动，可一步恢复原样。",
-  "folder.count": "{count} 个文件夹",
   "folder.delete": "删除",
   "folder.editDescription": "编辑描述…",
   "folder.fileAsFolder": "归为一个文件夹",
@@ -35,7 +34,6 @@ export const messages = {
   "folder.refuse.inside": "文件夹不能放进它自己或其子文件夹中",
   "folder.rename": "重命名",
   "folder.renameLabel": "“{name}”的新名称",
-  "folder.tagWithAi": "用 AI 打标签",
   "folder.topLevel": "顶层",
   "folder.untitled": "未命名文件夹",
   "folder.untitled.numbered": "未命名文件夹 {number}",

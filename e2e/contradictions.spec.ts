@@ -73,7 +73,7 @@ const bridge = (window: Page) => ({
         modelId: "claude-haiku-5-5",
       });
       if (provider.service) {
-        for (const flow of ["chat", "tagging", "checks"] as const) {
+        for (const flow of ["chat", "checks"] as const) {
           await core.allowDataFlow(flow, provider.service.id);
         }
       }

@@ -18,8 +18,8 @@ import {
 /*
  * Built-in-model-only case split from e2e/noteUndoAcrossTabs.spec.ts (#4256, List 2):
  * automatic core meeting-note fill (`core/meetings/fill.ts`, `fill.state === "filled"`) after
- * Stop from ⌘K while the tab is hidden. Stays untouched with fakeChat and assistantPanel: true
- * until #4257 removes the old panel and built-in model path.
+ * Stop from ⌘K while the tab is hidden. Stays with fakeChat until the built-in model path is
+ * decided.
  */
 
 let dataDir: string;
@@ -64,7 +64,6 @@ test("the core fills a call's notes while its tab is hidden: ⌘Z after coming b
       lines: ["We confirmed the launch date"],
       theirLines: ["We discussed the release checklist"],
     },
-    assistantPanel: true,
   });
   try {
     await setWindowSize(app, window, 1600, 900);

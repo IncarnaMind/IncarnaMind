@@ -45,8 +45,6 @@ export const messages = {
   "embeddingProviders.settings.kindAt": "{kind}（{server}）",
   "embeddingProviders.settings.off": "关闭",
   "embeddingProviders.settings.retry": "重试",
-  "embeddingProviders.settings.sendsTo":
-    "你的文档全文（每段都带着所属文档的名称）和搜索内容会发送到 {service}。",
 
   "embeddingProviders.settings.stateSent": "发送到 {service}",
   "embeddingProviders.settings.turnOn": "开启…",

@@ -7729,33 +7729,6 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       return { access, reads: () => sessions.reads("conv-1") };
     };
 
-    // 1. list_sorting records listed Document ids.
-    {
-      const { access, reads } = makeConvAccess({
-        sorting: {
-          list: () => ({
-            documents: [
-              {
-                id: "doc-b",
-                name: "Ledger B",
-                kind: "pdf",
-                folderId: "coast",
-                text: "991",
-                version: "v1",
-              },
-            ],
-            total: 1,
-            folders: [],
-            tags: [],
-            next: null,
-          }),
-          submit: () => ({ taken: { waiting: 0 }, documentIds: [] }),
-        },
-      });
-      await access.listSorting();
-      expect(reads()).toEqual(["doc-b"]);
-    }
-
     // 2. list_minds records documentList and unread Document ids.
     {
       const { access, reads } = makeConvAccess({

@@ -16,12 +16,6 @@ export type { StripWorkStats } from "./replyWritingMatch";
 
 const GLUE_PUNCT = /[\s：:，,。！？；—\-(（[]/;
 
-/** Deduplicated trimmed snapshots of a streamed writing part, from shortest prefix to final text (#4392). */
-export function partSnapshots(part: ReplyWritingPart): string[] {
-  const { finalText, lens } = trimmedPrefixLengths(part);
-  return lens.map((len) => finalText.slice(0, len));
-}
-
 function stripWritingPart(
   raw: string,
   part: ReplyWritingPart,

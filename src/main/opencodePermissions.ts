@@ -189,27 +189,6 @@ export async function readAllOpenCodePermissionStates(
   return byId;
 }
 
-/** Inspects all primary/`all` agents' compiled warning modes (`OPENCODE_UNASKED_MODE` or `null`). */
-export async function readAllOpenCodePermissions(
-  path: string,
-  cwd: string,
-  version: string,
-  signal?: AbortSignal,
-  timeoutMs?: number,
-  configContent?: string,
-): Promise<Map<string, typeof OPENCODE_UNASKED_MODE | null> | undefined> {
-  const states = await readAllOpenCodePermissionStates(
-    path,
-    cwd,
-    version,
-    signal,
-    timeoutMs,
-    configContent,
-  );
-  if (!states) return undefined;
-  return new Map([...states.entries()].map(([id, state]) => [id, state.mode]));
-}
-
 /** Inspects one OpenCode agent's compiled warning mode and strict Acts confirmation. */
 export async function readOpenCodePermissionState(
   path: string,

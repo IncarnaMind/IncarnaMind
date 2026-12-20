@@ -48,6 +48,7 @@ import { LibrarySource } from "./LibrarySource";
 import { SignOffsContext, useCitedOrigin } from "./mindContext";
 import { PropertySource, showFileProperties } from "./PropertySource";
 import { MoreQuotes, type MoreShown, QuoteLink } from "./QuoteLink";
+import { evidenceCheck, quotePlace } from "./quoteGroups";
 import { SignOffLine } from "./SignOff";
 import {
   citationSignOff,
@@ -220,6 +221,7 @@ export function useLookedIn(scope?: ClaimCheckScope): string {
  */
 export function PartQuote({
   editor,
+  claim,
   citation,
   decision,
   more,
@@ -229,6 +231,7 @@ export function PartQuote({
   signedAll = false,
 }: {
   editor: Editor;
+  claim?: ShownClaim;
   citation: CitationAttributes;
   decision?: CitationDecision;
   /** The count of the part's other quotes, which opens them. */
@@ -275,7 +278,12 @@ export function PartQuote({
     if (property) return showFileProperties(citation.documentId, onOpen);
     void openCited(
       { ...citation, documentId: state.documentId ?? citation.documentId },
-      { origin, check: state.check, withQuote: quoteSaysSo(state.check), label: where },
+      {
+        origin,
+        check: evidenceCheck(claim, citation, state.check),
+        withQuote: quoteSaysSo(state.check),
+        label: where,
+      },
     );
     onOpen();
   };
@@ -410,6 +418,7 @@ export function PartQuote({
  */
 export function PartBlock({
   editor,
+  claim,
   row,
   stale,
   checking,
@@ -428,6 +437,7 @@ export function PartBlock({
   citations,
 }: {
   editor: Editor;
+  claim?: ShownClaim;
   row: CardPart;
   stale: boolean;
   checking: boolean;
@@ -558,19 +568,10 @@ export function PartBlock({
         const decision = decisionOf(citation);
         return (
           <PartQuote
-            key={
-              citation.id ??
-              JSON.stringify([
-                citation.documentId,
-                citation.contentHash,
-                citation.pageFrom,
-                citation.pageTo,
-                citation.location,
-                citation.quote,
-              ])
-            }
+            key={citation.id ?? quotePlace(citation)}
             editor={editor}
             citation={citation}
+            claim={claim}
             part={part}
             decision={
               decision?.kind === "already" || citation === firstCiting ? decision : undefined
@@ -706,10 +707,7 @@ export function PartsCoverage({
             {part.coverage.domainEvidence.map((citation) => (
               <PartQuote
                 editor={editor}
-                key={
-                  citation.id ??
-                  JSON.stringify([citation.documentId, citation.contentHash, citation.quote])
-                }
+                key={citation.id ?? quotePlace(citation)}
                 citation={citation}
                 part={part}
                 signedAll={signedAll}

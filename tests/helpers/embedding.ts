@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from "node:crypto";
+import { stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { onTestFinished } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
 import type { Core, Embedder, EmbeddingModelSource, EmbeddingModelStatus } from "../../src/core";
 import { createFakeEmbedder } from "../../src/core/embedding/fake";
 
@@ -15,7 +16,7 @@ export interface FileBehaviour {
   held?: boolean;
   /** Sends the body in ten parts, waiting this long before each. */
   chunkDelayMs?: number;
-  /** Sends this many bytes of the response body, then nothing more, holding the connection open. */
+  /** Sends this many bytes, then stalls until the client gives up or release() drops the connection. */
   stallAfter?: number;
   /** Answers with a redirect to this URL instead. */
   redirectTo?: string;
@@ -31,9 +32,13 @@ export interface ModelServer {
   /** Every request, in order, with its Range header, and whether its connection has closed. */
   requests: { path: string; range: string | null; closed: boolean }[];
   behave(path: string, behaviour: FileBehaviour): void;
-  /** Lets held requests through, and stops holding new ones. */
+  /** Lets held requests through and disconnects stalled responses. */
   release(): void;
   close(): Promise<void>;
+}
+
+export async function waitForPartialFile(path: string) {
+  await vi.waitFor(async () => expect((await stat(path)).size).toBeGreaterThan(0));
 }
 
 /**
@@ -104,6 +109,8 @@ export async function startModelServer(
     }
     if (behaviour.stallAfter !== undefined && behaviour.stallAfter < part.byteLength) {
       response.write(part.subarray(0, behaviour.stallAfter));
+      await held;
+      response.destroy();
       return;
     }
     if (behaviour.cutAfter !== undefined && behaviour.cutAfter < part.byteLength) {

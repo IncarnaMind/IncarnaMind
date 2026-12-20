@@ -95,7 +95,6 @@ for (const language of ["en", "zh-CN"] as const) {
         engine: { lines: [words.purpose, ...words.facts.map((fact) => fact.text)] },
       });
       try {
-        await core.saveLibrarySettings({ ...(await core.getLibrary()).settings, automatic: false });
         await core.updateSettings({ user: { language } });
         await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
         const meeting = await core.createMeeting();

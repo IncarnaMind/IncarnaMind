@@ -27,8 +27,6 @@ export const messages = {
     "Not attached: the Document changed since it was read, and this sentence is no longer where it was. Read it again with cited: true.",
   "agents.propose.citationHandleChangedNamed":
     "Not attached: that passage in “{document}” changed since it was read. Read “{document}” again with cited: true.",
-  "agents.propose.citationHandleOutOfReach":
-    "Not attached: that passage is no longer shared or available. Read the document again with cited: true.",
   "agents.propose.citationInParagraph": "In {where}: {text}",
   "agents.propose.citationMalformed":
     "Not attached: malformed citation tag. Use a [:…] sentence handle from cited: true, [cite:passageId: exact quote], or a [cite:…] token from cite.",
@@ -68,6 +66,8 @@ export const messages = {
     "Another AI changed other parts of this note after you read it; read them again if you need them.",
   "agents.propose.elsewhere.user":
     "The User changed other parts of this note after you read it; read them again if you need them.",
+  "agents.propose.keptTyping":
+    "A paragraph your last change took out of this note is back: the User was typing in it. Don’t tell them it was removed.",
   "agents.propose.emptyTab":
     "In {name}, a tab holds nothing: write what it holds after its ```tab block, so the User sees it to decide on.",
   "agents.propose.figureHandle":

@@ -3,8 +3,6 @@ import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import { allItems, openAll, openAllItemMenu } from "./all";
 import {
-  assistantAnswers,
-  closeSettings,
   createDataFolder,
   dismissChatSetup,
   interceptShowItemInFolder,
@@ -13,7 +11,6 @@ import {
   newMind,
   openMoreMenu,
   openSettings,
-  openSteps,
   pathsShown,
   removeDataFolder,
   savedLine,
@@ -44,88 +41,6 @@ test.afterEach(async () => {
   await removeDataFolder(outputs);
 });
 
-/** A Mind with a note, and one Question asked from it in the window's one assistant. */
-async function mindWithWork(window: Page) {
-  await newMind(window);
-  const editor = window.getByTestId("mind-editor");
-  await editor.click();
-  await window.keyboard.type("Their supply agreement came in on Monday.");
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type("Review the liability cap");
-  await window.keyboard.press("Enter");
-  await expect(assistantAnswers(window).first()).toHaveAttribute("data-status", "done", {
-    timeout: 15_000,
-  });
-  return editor;
-}
-
-test("Make this a Skill: the model drafts it from the Mind, the User edits it in place and saves it, and the composer's / uses it", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
-  await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  const editor = await mindWithWork(window);
-
-  // From the Note's ⋯ menu in All: a card in the Note, with the draft to edit.
-  await openAll(window);
-  const more = await openMoreMenu(window, await openAllItemMenu(window, allItems(window).first()));
-  await more.getByTestId("skill.fromMind").click();
-  const card = window.getByTestId("make-skill-editor");
-  await expect(card).toBeVisible();
-  await expect(card.getByTestId("make-skill-editor-name")).toHaveValue("scripted-review");
-  await expect(card.getByTestId("make-skill-editor-when")).toHaveValue(
-    'Use when asked to do the same as "Review the liability cap".',
-  );
-  await expect(card.getByTestId("make-skill-editor-steps")).toHaveValue(
-    /^1\. Do what the Question asks: Review the liability cap\n2\. .*\n3\. Cite each finding\.$/,
-  );
-  await shot(window, "make-skill-draft");
-  // The Mind is as it was: nothing of the draft is in its text, and nothing is saved yet.
-  await expect(editor).not.toContainText("scripted-review");
-  await openSettings(window, "skills");
-  await expect(window.getByTestId("skills-yours")).not.toContainText("scripted-review");
-  await closeSettings(window);
-
-  // Edited in place: the name is written in the format's characters, and the draft is saved.
-  await card.getByTestId("make-skill-editor-name").fill("Liability Cap Review");
-  await card.getByTestId("make-skill-editor-when").fill("When I ask to review a liability cap.");
-  await card.getByTestId("make-skill-editor-save").click();
-  const saved = window.getByTestId("make-skill-saved");
-  await expect(saved).toContainText("liability-cap-review");
-
-  // It is in Settings → Skills, under Yours, with what was typed.
-  await saved.getByTestId("make-skill-open-settings").click();
-  const yours = window.getByTestId("skills-yours");
-  const item = yours.locator('[data-testid="skill-item"][data-skill-name="liability-cap-review"]');
-  await expect(item).toContainText("When I ask to review a liability cap.");
-  await expect(item.getByTestId("skill-enabled")).toBeChecked();
-  await shot(window, "skills-page-en-wide");
-  await closeSettings(window);
-
-  // "/" in the composer: the Skill is a chip, and the next Question uses it.
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type("/liab");
-  const picker = window.getByTestId("composer-skill-picker");
-  await expect(picker.getByTestId("slash-item-skill-liability-cap-review")).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
-  await shot(window, "skill-picker");
-  await window.keyboard.press("Enter");
-  const composer = window.getByTestId("composer");
-  await expect(composer.getByTestId("composer-skill")).toHaveText("liability-cap-review");
-  await window.keyboard.type("Check the cap in the Halvard draft");
-  await shot(window, "skill-chip");
-  await window.keyboard.press("Enter");
-  const answer = assistantAnswers(window).nth(1);
-  await expect(answer).toHaveAttribute("data-status", "done", { timeout: 15_000 });
-  await expect((await openSteps(window, answer)).getByTestId("answer-skill")).toHaveAttribute(
-    "data-skill-name",
-    "liability-cap-review",
-  );
-  await expect(answer).toContainText("Following the Skill liability-cap-review.");
-  await app.close();
-});
-
 /** ⌘K, "Make this a Skill", Enter: as the User types it. */
 async function makeSkillFromPalette(window: Page) {
   await window.keyboard.press("ControlOrMeta+k");
@@ -134,7 +49,7 @@ async function makeSkillFromPalette(window: Page) {
 }
 
 test("Make this a Skill from ⌘K; an empty Mind says there is nothing to learn from", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
 
@@ -158,7 +73,7 @@ test("Make this a Skill from ⌘K; an empty Mind says there is nothing to learn 
 });
 
 test("a Skill name that is taken, an empty field and a too-long description are said under the field; Settings makes, edits and exports a Skill", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await useOutputLocation(window, outputs);
@@ -242,7 +157,7 @@ test("a Skill name that is taken, an empty field and a too-long description are 
 });
 
 test("a zip that isn't a Skill, or is broken, is refused with a reason, and nothing changes", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   const settings = await openSettings(window, "skills");
@@ -261,8 +176,8 @@ test("a zip that isn't a Skill, or is broken, is refused with a reason, and noth
   await app.close();
 });
 
-test("in Chinese and in a narrow window: the Skills page, the draft and the picker hold their layout", async () => {
-  const { app, window } = await launchApp(dataDir, { fakeChat: true, assistantPanel: true });
+test("in Chinese and in a narrow window: the Skills page and the draft hold their layout", async () => {
+  const { app, window } = await launchApp(dataDir, { fakeChat: true });
   await dismissChatSetup(window);
   await useLocalChatModel(window);
   await useOutputLocation(window, outputs);
@@ -272,7 +187,10 @@ test("in Chinese and in a narrow window: the Skills page, the draft and the pick
     await bridge.updateSettings({ user: { language: "zh-CN" } });
   });
   await setWindowSize(app, window, 900, 700);
-  const editor = await mindWithWork(window);
+  await newMind(window);
+  const editor = window.getByTestId("mind-editor");
+  await editor.click();
+  await window.keyboard.type("Their supply agreement came in on Monday.");
 
   await openAll(window);
   const more = await openMoreMenu(window, await openAllItemMenu(window, allItems(window).first()));
@@ -304,10 +222,5 @@ test("in Chinese and in a narrow window: the Skills page, the draft and the pick
     savedLine("scripted-review.zip", outputs, "zh-CN"),
   );
   await shot(window, "skills-page-zh-narrow");
-  await window.getByRole("button", { name: "关闭设置" }).click();
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type("/");
-  await expect(window.getByTestId("composer-skill-picker")).toContainText("管理技能…");
-  await shot(window, "skill-picker-zh-narrow");
   await app.close();
 });

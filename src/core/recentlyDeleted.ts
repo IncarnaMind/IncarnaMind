@@ -569,9 +569,8 @@ export function createRecentlyDeleted(options: {
       if (done.documents.length > 0) {
         documents.restored(done.documents);
         // Their assignments are as they were: said again for a client that read the Library while
-        // they waited, and Organize goes on with one it was already working on. Never claimed anew (#1433).
+        // they waited. Never claimed anew (#1433).
         library.announce(done.documents);
-        library.resume();
       }
       if (done.folderIds.length > 0) library.restored();
       if (done.canvases) options.canvases.announce();

@@ -1002,7 +1002,6 @@ export function createAgents(options: AgentsOptions) {
         partBound: (id) => partBoundOf(id, true),
         tools: convFiles.toolsFor,
         ...conversationLeaseFileOptions(options.conversationFiles),
-        ...(options.access.organizes === false && { organizes: false }),
         acceptsDiscover: clientAcceptsDiscoverAsReady(findPairing(pairingId)?.client),
         prepareCheckTask: prepareCheckFor,
         prepareMeetingTranscript: (access, docId) =>

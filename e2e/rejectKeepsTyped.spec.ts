@@ -101,6 +101,7 @@ test("Reject of a paragraph the agent adds keeps the words the User typed in it"
     await dialog.getByTestId("agent-folder").check();
     await dialog.getByTestId("agent-propose").check();
     await dialog.getByTestId("connect-agent-allow").click();
+    await expect.poll(() => copied(window)).not.toBe("");
     const settings = JSON.parse(await copied(window)) as {
       mcpServers: { incarnamind: { command: string; args: string[]; env: Record<string, string> } };
     };

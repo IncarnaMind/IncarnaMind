@@ -18,29 +18,6 @@ export function correctionLabel(
     : t("claim.correction", { wording });
 }
 
-/** "Change to 38.6%": a contradicted sentence's or part's correction from the Documents (#1481). */
-export function CorrectButton({
-  correction,
-  onCorrect,
-  testId,
-}: {
-  correction: ClaimCorrection;
-  onCorrect(): void;
-  testId: string;
-}) {
-  const t = useT();
-  return (
-    <button
-      type="button"
-      data-testid={testId}
-      className="citation-card-action citation-card-action--primary"
-      onClick={onCorrect}
-    >
-      {correctionLabel(correction, t)}
-    </button>
-  );
-}
-
 /** When two Documents disagree, both, the newer first: the correction uses the newer one. */
 export function CorrectionConflict({ correction }: { correction: ClaimCorrection }) {
   const t = useT();

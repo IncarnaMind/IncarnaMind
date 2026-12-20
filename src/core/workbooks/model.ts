@@ -5,7 +5,7 @@
  * Units are what a Citation quotes, so a figure worked out from this model is
  * cited to the very text it was read from.
  */
-import { cellNumber, columnName, type UnitText, type WorkbookFacts } from "../../shared/units";
+import { cellNumber, type UnitText, type WorkbookFacts } from "../../shared/units";
 import { rowRuns, rowsText } from "../analysis/figureRows";
 import { cellName, ERROR_CODES, type FormulaNode, parseFormula } from "./parse";
 import { error, type Scalar } from "./values";
@@ -308,9 +308,4 @@ export function nameFormula(name: DefinedName): FormulaNode {
     parsed.set(name, node);
   }
   return node;
-}
-
-/** A cell as its sheet and A1 reference write it: "Assumptions!C5". */
-export function placeName(sheet: string, row: number, column: number): string {
-  return `${sheet}!${columnName(column)}${row}`;
 }

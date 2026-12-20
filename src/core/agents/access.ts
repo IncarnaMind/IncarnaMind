@@ -240,6 +240,7 @@ import {
   sentenceRefTag,
   trimIncompleteCitationTail,
 } from "./inlineCitations";
+import type { AgentMindText, AgentReadMindInput } from "./mcpReadMind";
 import { prepareMeetingWrite, reportMeetingWrite } from "./meetingNotesGuard";
 import {
   type ChangeEnd,
@@ -460,7 +461,6 @@ import {
   SHORT_CHECK_STAND_IN,
   shortSentenceTag,
 } from "./shortCiteHandles";
-import type { AgentSorting, SortingBatch, SortingProposal, SortingTaken } from "./sorting";
 import type { DraftTargetResolver } from "./streamedDrafts";
 import { openTabs, TAB_FENCE } from "./tabs";
 import { recordToolDisclosure } from "./toolDisclosure";
@@ -602,7 +602,7 @@ export interface AgentReadResult {
 
 import type { AgentReadManyPassagesResult } from "./readOnePassage";
 
-export type { AgentReadManyPassagesResult };
+export type { AgentMindText, AgentReadManyPassagesResult, AgentReadMindInput };
 
 /** A part of many Documents (#3970). */
 export interface AgentPartResult {
@@ -859,40 +859,6 @@ export interface AgentHeldCall {
   transcript: string;
 }
 
-export interface AgentReadMindInput {
-  mindId: string;
-  /** Where to go on reading, from an earlier result's `nextOffset`. */
-  offset?: number;
-  /** Each paragraph after its name (¶1, ¶2…), each Citation as its token, to propose changes. */
-  named?: boolean;
-  /** With `named`: paragraph name or exact unique Markdown heading to start from. */
-  from?: string;
-  /** With `named`: inclusive end, as a paragraph name or exact unique Markdown heading. */
-  to?: string;
-}
-
-export interface AgentMindText {
-  mindId: string;
-  title: string;
-  folder: string;
-  /**
-   * The Mind as Markdown, each Citation inline with its token and a mark to its source; or,
-   * `named`, a paragraph to a line after its name, each Citation as its token.
-   */
-  markdown: string;
-  offset: number;
-  /** Where the next part starts; null when this is the end. */
-  nextOffset: number | null;
-  /** With `named`: the next paragraph name to pass as `from` when more follows (#4033). */
-  nextFrom?: string;
-  /** When there is more (#3941): how much, and the call that reads on. */
-  left?: string;
-  /** With `named`: the Note as read, which `propose_changes` names its changes against. */
-  version?: string;
-  /** In a Note this agent wrote: how many of its sentences hold no check result yet (#3432). */
-  next?: string | null;
-}
-
 /** One change an agent proposes, for the paragraph `read_mind` named. */
 export interface AgentChange {
   /** "¶3" rewrites or takes out ¶3; "¶3+" adds after ¶3; "¶+" adds after the change before. */
@@ -965,6 +931,8 @@ export interface AgentProposed extends AgentToldCitations {
   done?: string;
   /** Who changed other parts of the Note since the version the call named, when someone did (#4392). */
   elsewhere?: string;
+  /** Once, when a Block this agent's last write removed came back for the User's typing (#4632). */
+  kept?: string;
 }
 
 export interface AgentCreateInput {
@@ -1404,8 +1372,6 @@ export interface AgentAccess extends AgentPreloadAccess {
   readonly allowedTools?: readonly AgentToolName[];
   /** True when a Note conversation receives Documents as files in `library/` (#4392). */
   readonly conversationFiles?: boolean;
-  /** False while Organize is frozen: `list_sorting` and `propose_sorting` aren't offered (#4649). */
-  readonly organizes?: boolean;
   /** Mirrored subfolder name active for this conversation when different from `library` (#4392). */
   readonly libraryDir?: string;
   /** Returns a one-line refusal pointing to the mirrored folder if `name` is withheld (#4392). */
@@ -1459,8 +1425,6 @@ export interface AgentAccess extends AgentPreloadAccess {
   readNamed(ref: AgentReadNamedRef): AgentReadNamed | null;
   /** Opens a Citation in IncarnaMind's viewer, at its quote, in front: chat apps won't open links. */
   showCitation(input: AgentShowInput): Promise<AgentShown>;
-  listSorting(after?: string): Promise<SortingBatch>;
-  proposeSorting(proposals: SortingProposal[]): Promise<SortingTaken>;
   /** `after`: the last Note a list before named in its `left`, to list the older ones. */
   listMinds(input?: { after?: unknown }): Promise<AgentMindList>;
   readMind(input: AgentReadMindInput): Promise<AgentMindText>;
@@ -1790,9 +1754,6 @@ export function forgetTold(
 }
 
 export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.MeetingNotes {
-  /** False while Organize is frozen: the sorting Tools aren't offered (#4649). */
-  organizes?: boolean;
-  sorting: AgentSorting;
   /** The pairing, if it may call now; otherwise throws `AgentRefusedError`. */
   admit(pairingId: string): AdmittedPairing;
   /**
@@ -1954,6 +1915,8 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.
     mindId: string,
     change: (blocks: Y.XmlFragment) => T,
   ): { value: T; step: string | null };
+  /** Whether a Block an agent's last write removed came back for the User's typing; true once (#4632). */
+  typedInRemoved?(mindId: string): boolean;
   /** Saves a Checkpoint of a Mind as it is, just before an agent's change applies there. */
   checkpoint(mindId: string): void;
   /** Records AI use entries for outside-agent changes accepted on the core path (#3839). */
@@ -3259,12 +3222,6 @@ export function createAgentAccess(
   const rechecked = new Map<string, { hash: string | null; now: CitationRecheck }>();
   /** This connection read a request the User made from IncarnaMind: what it makes then opens in front. */
   let askedFromIncarnaMind = false;
-  /** Target subset of Documents from the latest organize request read on this connection (#2737). */
-  let requestedSorting:
-    | { kind: "selected"; ids: ReadonlySet<string> }
-    | { kind: "folder"; folderIds: ReadonlySet<string> }
-    | { kind: "loose" }
-    | null = null;
   const opened = (item: AgentOpened["item"]) => deps.opened({ item, front: askedFromIncarnaMind });
   const pictureLimit = { max: NOTE_PICTURE_LIMITS.bytes / (1024 * 1024) };
   const reasonOf = (left: VisualRefused) =>
@@ -3467,40 +3424,6 @@ export function createAgentAccess(
     // A heading is a Location's words, and one line with no breaks can be a whole Document (#3941).
     return where === null ? null : clip(where, LOCATION_CHARS);
   };
-
-  function sortingScope(pairing: AdmittedPairing) {
-    const reached = reachedFolders(deps, pairing);
-    if (!reached.size) throw new AgentRefusedError("no-folders", t("agents.problem.no-folders"));
-    let documents: string[];
-    let targetKey: string;
-    if (requestedSorting?.kind === "selected") {
-      const allowed = new Set(documentsForPairing(deps, pairing, [...reached], reached));
-      documents = [...requestedSorting.ids].filter((id) => allowed.has(id));
-      targetKey = `selected:${[...requestedSorting.ids].sort().join(",")}`;
-    } else if (requestedSorting?.kind === "folder") {
-      const folders = [...requestedSorting.folderIds].filter((id) => reached.has(id));
-      documents = folders.length > 0 ? documentsForPairing(deps, pairing, folders, reached) : [];
-      targetKey = `folder:${[...requestedSorting.folderIds].sort().join(",")}`;
-    } else if (requestedSorting?.kind === "loose") {
-      documents = reached.has(NOT_IN_A_FOLDER_ID)
-        ? documentsForPairing(deps, pairing, [NOT_IN_A_FOLDER_ID], reached)
-        : [];
-      targetKey = "loose";
-    } else {
-      documents = documentsForPairing(deps, pairing, [...reached], reached);
-      targetKey = "all";
-    }
-    return {
-      pairingId: pairing.id,
-      targetKey,
-      documents,
-      shareTagNames: pairing.shareTagNames === true,
-      folders: deps
-        .folders()
-        .filter((f) => reached.has(f.id))
-        .map(({ id, name, parentId }) => ({ id, name, parentId })),
-    };
-  }
 
   /** Runs a call: admits the pairing, then records what came of it. */
   const MAX_SHOWN_NAME = 200;
@@ -4270,7 +4193,7 @@ export function createAgentAccess(
       const indexed =
         measuringStandIn !== undefined
           ? (() => {
-              const spans = citeSpansOf(passage.text);
+              const spans = citeSpansOf(passage.text, passage.documentKind);
               return {
                 handle: HANDLE_STAND_IN,
                 number: spans.length <= MAX_SHORT_HANDLE_SENTENCES ? measuringStandIn : null,
@@ -4284,6 +4207,7 @@ export function createAgentAccess(
               passage.contentHash,
               passage.text,
               placeOf(passage),
+              passage.documentKind,
             );
       textShown = formatCitedWindow(passage.text, window.start, window.end, indexed);
       if (timedShown !== undefined) {
@@ -6128,6 +6052,7 @@ export function createAgentAccess(
               passage.contentHash,
               passage.text,
               placeOf(passage),
+              passage.documentKind,
             )
             .shortTag(index);
     const line = holdsMore(deps, granted) ? t("agents.notShared") : null;
@@ -6148,7 +6073,7 @@ export function createAgentAccess(
     const standIn = (passage: WindowedPassage, index: number) =>
       deps.notCited(passage.passageId)
         ? null
-        : citeSpansOf(passage.text).length <= MAX_SHORT_HANDLE_SENTENCES
+        : citeSpansOf(passage.text, passage.documentKind).length <= MAX_SHORT_HANDLE_SENTENCES
           ? shortSentenceTag(standInNumber, index, SHORT_CHECK_STAND_IN)
           : sentenceTag(HANDLE_STAND_IN, index);
     const none =
@@ -6299,8 +6224,7 @@ export function createAgentAccess(
   const { formatPassageWindow, asResult, batchWindowFor } = createPassageWindowFormatter({
     passageReading,
     notCited: (id) => deps.notCited(id),
-    indexPassage: (id, passageId, contentHash, text, place) =>
-      passageCites.indexPassage(id, passageId, contentHash, text, place),
+    indexPassage: (...args) => passageCites.indexPassage(...args),
     placeOf,
     bestSentence,
     citeSentence,
@@ -9656,6 +9580,9 @@ export function createAgentAccess(
     return plain.result;
   };
 
+  const keptLine = (mindId: string): { kept?: string } =>
+    deps.typedInRemoved?.(mindId) ? { kept: t("agents.propose.keptTyping") } : {};
+
   const namedPagingHost = {
     pageChars: MIND_PAGE_CHARS,
     pipeTableAt,
@@ -10237,40 +10164,6 @@ export function createAgentAccess(
     };
   };
 
-  function sortingRequest(
-    pairing: AdmittedPairing,
-    target: NonNullable<RequestNamed["organize"]>,
-    looking: Looking,
-  ) {
-    let scope: string;
-    let nextTarget: typeof requestedSorting = null;
-    if (target === "selected") {
-      const ids = looking.documents.map((doc) => doc.id);
-      nextTarget = { kind: "selected", ids: new Set(ids) };
-      scope = t("agents.ask.organize.selected", {
-        ids: JSON.stringify(ids),
-      });
-    } else {
-      const reached = reachedFolders(deps, pairing);
-      if (target === "loose") {
-        if (!reached.has(NOT_IN_A_FOLDER_ID))
-          throw new AgentRefusedError("outside-scope", t("agents.problem.requestOutOfReach"));
-        nextTarget = { kind: "loose" };
-        scope = t("agents.ask.organize.loose");
-      } else {
-        const folder = looking.folders[0]?.id;
-        if (!folder)
-          throw new AgentRefusedError("not-found", t("agents.problem.requestNoteDeleted"));
-        const children = deps
-          .foldersInside(folder)
-          .filter((id) => id !== folder && reached.has(id));
-        nextTarget = { kind: "folder", folderIds: new Set([folder]) };
-        scope = t("agents.ask.organize.folder", { folder, folders: JSON.stringify(children) });
-      }
-    }
-    return { text: t("agents.ask.request.organize", { scope }), target: nextTarget };
-  }
-
   /** A Note's check record as this agent reaches it, and what it reaches. */
   const reachedRecord = async (mindId: string) => {
     // What the agent reaches may have changed while a Check ran, and again while its record is
@@ -10798,7 +10691,6 @@ export function createAgentAccess(
       return currentPartBound();
     },
     ...(grant?.kind === "conversation" && { allowedTools: grant.tools }),
-    ...(deps.organizes === false && { organizes: false }),
     ...(conversationFiles && conversationFilesAccessFields(grant)),
     ...(conversationFiles && grant?.beforeToolCall && { beforeMcpToolCall: grant.beforeToolCall }),
     ...(grant?.requestTrace && { requestTrace: grant.requestTrace }),
@@ -12165,33 +12057,6 @@ export function createAgentAccess(
       });
     },
 
-    listSorting(after) {
-      return call("list_sorting", "", [READ_DOCUMENTS], (pairing) => {
-        const result = deps.sorting.list(sortingScope(pairing), after, bound);
-        return {
-          result,
-          count: result.documents.length,
-          documentIds: result.documents.map((doc) => doc.id),
-        };
-      });
-    },
-
-    proposeSorting(proposals) {
-      return call(
-        "propose_sorting",
-        "",
-        [{ action: "write", scope: { kind: "library" } }],
-        (pairing) => {
-          const { taken, documentIds } = deps.sorting.submit(
-            sortingScope(pairing),
-            pairing.name,
-            proposals,
-          );
-          return { result: taken, count: taken.waiting, documentIds };
-        },
-      );
-    },
-
     listMinds(input) {
       return call("list_minds", "", [READ_DOCUMENTS], (pairing) => {
         const after = input?.after === undefined ? null : text(input.after, "after", 200);
@@ -13093,23 +12958,26 @@ export function createAgentAccess(
           const from = resolveReadBoundary(note, input.from, "from", t);
           const to = resolveReadBoundary(note, input.to, "to", t);
           const folder = deps.folders().find((each) => each.id === mind.folderId);
-          const result = fittedNamedPage(
-            namedPagingHost,
-            {
-              mindId: mind.id,
-              title: clipLabel(mind.title || mind.autoTitle || t("mind.untitled")),
-              folder: clipLabel(folder?.name ?? ""),
-              version: note.version,
-              next,
-            },
-            note,
-            {
-              offset,
-              hasOffset: input?.offset !== undefined,
-              from,
-              to,
-            },
-          );
+          const result = {
+            ...fittedNamedPage(
+              namedPagingHost,
+              {
+                mindId: mind.id,
+                title: clipLabel(mind.title || mind.autoTitle || t("mind.untitled")),
+                folder: clipLabel(folder?.name ?? ""),
+                version: note.version,
+                next,
+              },
+              note,
+              {
+                offset,
+                hasOffset: input?.offset !== undefined,
+                from,
+                to,
+              },
+            ),
+            ...keptLine(mind.id),
+          };
           const wholeRead =
             from === undefined && to === undefined && offset === 0 && result.nextOffset === null;
           told(versionKey(pairing, mind.id), note, settled, {
@@ -13151,8 +13019,9 @@ export function createAgentAccess(
             unverified: false,
           };
         });
+        const kept = keptLine(mind.id);
         return {
-          result: fittedPage(mind, markdown, offset, (part) => ({ ...part, next })),
+          result: fittedPage(mind, markdown, offset, (part) => ({ ...part, next, ...kept })),
           count: 1,
           documentIds: cited,
         };
@@ -13925,34 +13794,37 @@ export function createAgentAccess(
         const { documentIds, disclosedDocumentIds } = collectProposeDocIds(tokens.values(), inline);
         const unreadDocuments = unreadNoteWarning(hears);
         const nextToCheck = leftToCheck(unchecked, false);
-        const result = buildProposeResultBody({
-          mindId: mind.id,
-          applied,
-          held,
-          hasFront: front !== null,
-          askedHere,
-          isConversation: grant?.kind === "conversation",
-          removed: takenOutLine(written.takenOut, !applied, t),
-          wroteText: wroteStretch?.text,
-          outline,
-          outlineLeft,
-          nextToCheck,
-          unreadDocuments,
-          hasNeedsLookCitation: citations.some(needsLook),
-          omitUncited: conversationFiles,
-          written,
-          maxUncited: MAX_UNCITED,
-          clipFn: clip,
-          t,
-          tell: (build, uncitedLeft) =>
-            tellCitations(
-              { kind: "note", id: mind.id },
-              citations,
-              leftOut(written.refused),
-              build,
-              uncitedLeft,
-            ),
-        });
+        const result = {
+          ...buildProposeResultBody({
+            mindId: mind.id,
+            applied,
+            held,
+            hasFront: front !== null,
+            askedHere,
+            isConversation: grant?.kind === "conversation",
+            removed: takenOutLine(written.takenOut, !applied, t),
+            wroteText: wroteStretch?.text,
+            outline,
+            outlineLeft,
+            nextToCheck,
+            unreadDocuments,
+            hasNeedsLookCitation: citations.some(needsLook),
+            omitUncited: conversationFiles,
+            written,
+            maxUncited: MAX_UNCITED,
+            clipFn: clip,
+            t,
+            tell: (build, uncitedLeft) =>
+              tellCitations(
+                { kind: "note", id: mind.id },
+                citations,
+                leftOut(written.refused),
+                build,
+                uncitedLeft,
+              ),
+          }),
+          ...keptLine(mind.id),
+        };
         return buildProposeDone({
           result,
           applied,
@@ -16010,10 +15882,7 @@ export function createAgentAccess(
         t("agents.request.left", { count, requestId, from: nextFrom });
       const hasNamedTargets = (named: RequestNamed | null): named is RequestNamed =>
         named !== null &&
-        (named.open.length > 0 ||
-          named.folders.length > 0 ||
-          named.documents.length > 0 ||
-          named.organize !== undefined);
+        (named.open.length > 0 || named.folders.length > 0 || named.documents.length > 0);
       const verifyRequestReach = (
         pairing: AdmittedPairing,
         req: KeptRequest,
@@ -16035,7 +15904,7 @@ export function createAgentAccess(
           ...(looking?.documents ?? []),
           ...(looking?.folders ?? []),
         ];
-        if (looking !== null && req.mindId === null && !first && req.named?.organize !== "loose") {
+        if (looking !== null && req.mindId === null && !first) {
           if (markMissingRead) deps.requests.markRead(req.id);
           throw new AgentRefusedError("not-found", t("agents.problem.requestNoteDeleted"));
         }
@@ -16071,12 +15940,7 @@ export function createAgentAccess(
           .join("\n\n");
       };
       const requestTitleOf = (req: KeptRequest, looking: Looking | null): string => {
-        const rawTitle =
-          req.mindId !== null
-            ? titleOf(req.mindId)
-            : req.named?.organize
-              ? req.title
-              : (looking?.open[0]?.name ?? "");
+        const rawTitle = req.mindId !== null ? titleOf(req.mindId) : (looking?.open[0]?.name ?? "");
         return rawTitle.length > MAX_SHOWN_NAME ||
           !resultFits({ mindId: req.mindId, title: rawTitle, request: "" })
           ? fitWhile(Math.min(rawTitle.length, MAX_SHOWN_NAME), (chars) => ({
@@ -16284,18 +16148,15 @@ export function createAgentAccess(
       return call<AgentReadRequest>("read_request", summary, effects, (pairing) => {
         if (!chosen) return none;
         const looking = verifyRequestReach(pairing, chosen, true);
-        const organized =
-          looking && chosen.named?.organize
-            ? sortingRequest(pairing, chosen.named.organize, looking)
-            : null;
-        const { openItems, scopeItems } =
-          !organized && looking ? lookingParts(looking, t) : { openItems: [], scopeItems: [] };
+        const { openItems, scopeItems } = looking
+          ? lookingParts(looking, t)
+          : { openItems: [], scopeItems: [] };
         const selStart =
-          !organized && chosen.named?.selectionStart !== undefined
+          chosen.named?.selectionStart !== undefined
             ? Math.min(chosen.text.length, chosen.named.selectionStart)
             : null;
         const instStart =
-          !organized && chosen.named?.instructionStart !== undefined
+          chosen.named?.instructionStart !== undefined
             ? Math.min(selStart ?? chosen.text.length, chosen.named.instructionStart)
             : null;
         const forRequest = instStart !== null;
@@ -16306,12 +16167,10 @@ export function createAgentAccess(
         let selLead = "";
         let selBody = "";
         const fixRedacted =
-          !organized && instStart === null && selStart === null
+          instStart === null && selStart === null
             ? redactFixText(chosen, pairing, chosen.text)
             : null;
-        if (organized) {
-          rules = organized.text;
-        } else if (instStart !== null) {
+        if (instStart !== null) {
           rules = chosen.text.slice(0, instStart).trimEnd();
           instruction = chosen.text.slice(instStart, selStart ?? chosen.text.length).trim();
           selBody = selStart !== null ? chosen.text.slice(selStart).trim() : "";
@@ -16394,7 +16253,6 @@ export function createAgentAccess(
           );
           if (!read) return none;
           askedFromIncarnaMind = true;
-          requestedSorting = organized ? organized.target : null;
           return {
             result: wholeResult,
             count: 1,
@@ -16754,7 +16612,6 @@ export function createAgentAccess(
         const read = deps.requests.markRead(chosen.id, fullRequest, updatedNamed);
         if (!read) return none;
         askedFromIncarnaMind = true;
-        requestedSorting = organized ? organized.target : null;
         return {
           result,
           count: 1,

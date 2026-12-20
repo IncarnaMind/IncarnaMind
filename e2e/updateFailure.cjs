@@ -126,6 +126,10 @@ app.on("browser-window-created", (_event, window) => {
     record("window-loaded", { url: window.webContents.getURL() });
   });
 });
+// The app downloads by its own call since the card replaced the dialog (#1042): the check only
+// says a version is out, and `downloadUpdate` gives the download the check prepared.
+let download;
+autoUpdater.downloadUpdate = () => download ?? Promise.reject(new Error("No check ran first."));
 autoUpdater.checkForUpdates = async () => {
   if (!first) return null;
   const sha512 = Buffer.alloc(64).toString("base64");
@@ -135,6 +139,7 @@ autoUpdater.checkForUpdates = async () => {
     path: "fixture-installer",
     sha512,
   };
+  if (download) return { isUpdateAvailable: true, updateInfo };
   if (scenario?.startsWith("pending")) {
     afterFile("prepare-native", prepareNative);
     afterFile("fail-native-preparation", () => {
@@ -147,38 +152,56 @@ autoUpdater.checkForUpdates = async () => {
       );
     });
   }
-  return {
-    isUpdateAvailable: true,
-    updateInfo,
-    downloadPromise: new Promise((resolve) => {
-      afterFile("begin", () => {
-        record("wrapper-ready");
-        autoUpdater.emit("update-downloaded", {
-          ...updateInfo,
-          downloadedFile: join(folder, "fixture-installer"),
-        });
-        record("wrapper-downloaded", {
-          version: updateInfo.version,
+  download = new Promise((resolve) => {
+    afterFile("begin", () => {
+      record("wrapper-ready");
+      autoUpdater.emit("update-downloaded", {
+        ...updateInfo,
+        downloadedFile: join(folder, "fixture-installer"),
+      });
+      record("wrapper-downloaded", {
+        version: updateInfo.version,
+        autoDownload: autoUpdater.autoDownload,
+        autoInstallOnAppQuit: autoUpdater.autoInstallOnAppQuit,
+      });
+      if (scenario === "auto-quit-error") {
+        const { BaseUpdater } = fromApp("electron-updater/out/BaseUpdater");
+        const before = app.listenerCount("quit");
+        BaseUpdater.prototype.addQuitHandler.call(autoUpdater);
+        record("auto-quit-listener", {
+          added: app.listenerCount("quit") - before,
           autoDownload: autoUpdater.autoDownload,
           autoInstallOnAppQuit: autoUpdater.autoInstallOnAppQuit,
         });
-        if (scenario === "auto-quit-error") {
-          const { BaseUpdater } = fromApp("electron-updater/out/BaseUpdater");
-          const before = app.listenerCount("quit");
-          BaseUpdater.prototype.addQuitHandler.call(autoUpdater);
-          record("auto-quit-listener", {
-            added: app.listenerCount("quit") - before,
-            autoDownload: autoUpdater.autoDownload,
-            autoInstallOnAppQuit: autoUpdater.autoInstallOnAppQuit,
-          });
-        }
-        resolve();
-        if (process.platform === "darwin" && !scenario?.startsWith("pending"))
-          setImmediate(prepareNative);
-      });
-    }),
-  };
+      }
+      resolve();
+      if (process.platform === "darwin" && !scenario?.startsWith("pending"))
+        setImmediate(prepareNative);
+    });
+  });
+  return { isUpdateAvailable: true, updateInfo };
 };
+// The card's Restart, pressed as soon as the app offers it; the failed automatic install leaves it
+// unpressed and quits instead. The card itself is `updateCard.spec.ts`'s.
+const offered = new Set();
+app.on("web-contents-created", (_event, contents) => {
+  const send = contents.send.bind(contents);
+  contents.send = (channel, ...args) => {
+    send(channel, ...args);
+    const offer = args[0];
+    if (channel !== "app:updateOffer" || offer?.kind !== "ready" || offered.has(offer.version))
+      return;
+    offered.add(offer.version);
+    readyPrompts += 1;
+    record("ready-prompt", { version: offer.version, nativePrepared });
+    if (scenario === "auto-quit-error") return;
+    contents
+      .executeJavaScript(
+        `window.incarnamindFiles.restartToUpdate(${JSON.stringify(offer.version)})`,
+      )
+      .catch((error) => record("restart-press-failed", { message: String(error) }));
+  };
+});
 dialog.showMessageBox = async (...args) => {
   const options = args.at(-1);
   if (
@@ -214,12 +237,7 @@ dialog.showMessageBox = async (...args) => {
     record("unsaved-question", { options, dataHeld: dataHeld() });
     return { response: options.cancelId, checkboxChecked: false };
   }
-  readyPrompts += 1;
-  record("ready-prompt", { options, nativePrepared });
-  return {
-    response: scenario === "auto-quit-error" ? options.cancelId : 0,
-    checkboxChecked: false,
-  };
+  throw new Error(`A dialog the update fixture doesn't know: ${options.message}`);
 };
 dialog.showErrorBox = (title, content) =>
   record("startup-problem", { title, content, ready: app.isReady(), dataHeld: dataHeld() });

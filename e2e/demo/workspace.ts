@@ -67,8 +67,7 @@ export async function connectClaude(window: Page): Promise<void> {
 
 /**
  * Makes Claude Sonnet 5.5 the model of every step that picks its own cheaper one otherwise: the
- * calls that don't write the Answer, and tagging and Organize. Organize stays a thing the User
- * starts, so it is on screen when it runs.
+ * calls that don't write the Answer.
  */
 export async function chooseSonnetEverywhere(window: Page): Promise<void> {
   await window.evaluate(async (modelId) => {
@@ -77,12 +76,6 @@ export async function chooseSonnetEverywhere(window: Page): Promise<void> {
     if (!provider) throw new Error("No chat provider is saved.");
     const choice = { providerId: provider.id, modelId };
     await bridge.updateSettings({ user: { quickTasksModel: choice } });
-    const { settings } = await bridge.getLibrary();
-    await bridge.saveLibrarySettings({
-      ...settings,
-      classifier: { kind: "chat", choice },
-      automatic: false,
-    });
   }, MODEL);
 }
 

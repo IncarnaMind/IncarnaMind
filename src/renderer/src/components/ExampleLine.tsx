@@ -1,10 +1,15 @@
+import type { Editor } from "@tiptap/core";
+import { useEditorState } from "@tiptap/react";
 import { useEffect } from "react";
 import { useConnectedAgentsRead, useReadAgentsToAsk } from "../askYourAi";
-import { useGap, useT } from "../i18n";
-import { useOwnAiOnly } from "../ownAiPanel";
-import { allExamples, useAppStore } from "../store";
+import { shownClaims } from "../editor/claimChecks";
+import { scrollMindTo } from "../editor/reviewPick";
+import { showClaimCard } from "../editor/showClaimCard";
+import { useT } from "../i18n";
+import { useAppStore } from "../store";
 import { useAddYourDocuments } from "./AddYourDocuments";
-import { useNoAiDecision } from "./NoAiLine";
+import { FilePlusIcon, FindSourcesLineIcon } from "./icons";
+import { noAiFor, useNoAiDecision } from "./NoAiLine";
 import { ProblemLine } from "./ProblemLine";
 
 /**
@@ -13,38 +18,56 @@ import { ProblemLine } from "./ProblemLine";
  * connected and no model set up, the input can't show, and the same block says to connect one, or
  * why the one connected is paused (#4292), on the same edge, line under line.
  */
-export function ExampleLine({ mindId }: { mindId: string }) {
+export function ExampleLine({ place, editor }: { place: string; editor: Editor }) {
   const t = useT();
-  const gap = useGap();
   const addMenu = useAddYourDocuments("example-add");
-  const hasCheck = useAppStore((state) => {
-    const group = allExamples(state).find((each) => each.mindId === mindId)?.group;
-    return group !== undefined && group !== "tea";
+  const mismatch = (current: Editor) =>
+    shownClaims(current.state).find((claim) => claim.shown.state === "contradicted");
+  const hasCheck = useEditorState({
+    editor,
+    selector: ({ editor: current }) => Boolean(mismatch(current)),
   });
+  const reveal = () => {
+    const claim = mismatch(editor);
+    if (!claim) return;
+    scrollMindTo(editor, claim.sentence.from, claim.sentence.to);
+    showClaimCard({ editor, place, claim });
+  };
   const unseen = useAppStore((state) => state.settings?.device.gettingStarted.seen === false);
   const updateGettingStarted = useAppStore((state) => state.updateGettingStarted);
   const openSettings = useAppStore((state) => state.openSettings);
-  const ownAiOnly = useOwnAiOnly() === true;
   useReadAgentsToAsk(null);
   const connected = useConnectedAgentsRead(null);
-  const noAi = noAiFor(ownAiOnly, connected);
+  const noAi = noAiFor(connected);
   const paused = useNoAiDecision(noAi);
   // Shown, the example has been seen: an empty note of the User's own keeps no guide after that (#1940).
   useEffect(() => {
     if (unseen) updateGettingStarted({ seen: true });
   }, [unseen, updateGettingStarted]);
-  const said = t(hasCheck ? "examples.line.credit" : "examples.line");
+  const link =
+    "inline-flex items-center gap-1.5 rounded-sm text-left text-accent-strong underline-offset-2 hover:underline focus-visible:outline-offset-0";
   return (
-    <div data-mind-id={mindId} className="mind-measure example-line">
-      <p data-testid="example-line">
-        {said}
-        {gap(said, t("examples.line.add"))}
+    <>
+      <p data-testid="example-line" className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span>{t("examples.line")}</span>
+        {hasCheck && (
+          <button
+            type="button"
+            data-testid="example-show-mismatch"
+            className={link}
+            onClick={reveal}
+          >
+            <FindSourcesLineIcon aria-hidden="true" className="shrink-0" />
+            {t("examples.line.credit")}
+          </button>
+        )}
         <button
           {...addMenu.buttonProps}
           type="button"
           data-testid="example-add-own"
-          className="rounded-sm text-accent-strong underline-offset-2 hover:underline focus-visible:outline-offset-0"
+          className={link}
         >
+          <FilePlusIcon aria-hidden="true" className="shrink-0" />
           {t("examples.line.add")}
         </button>
       </p>
@@ -75,10 +98,6 @@ export function ExampleLine({ mindId }: { mindId: string }) {
         </ProblemLine>
       )}
       {addMenu.menu}
-    </div>
+    </>
   );
 }
-
-/** No way to ask in the example: no model set up, and no AI app connected (once that is read). */
-export const noAiFor = (noModel: boolean, connected: readonly unknown[] | null): boolean =>
-  noModel && connected !== null && connected.length === 0;

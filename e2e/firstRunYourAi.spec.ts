@@ -26,6 +26,7 @@ import {
   urlsOpened,
 } from "./app";
 import { type InstallerStandIn, startInstallerStandIn } from "./claudeInstaller";
+import { chooseMeetings } from "./firstRunSetup";
 
 test.skip(!SHOW_AGENT_CONNECTION, "Agents are hidden while SHOW_AGENT_CONNECTION is false.");
 test.skip(process.platform === "win32", "The stand-in for Claude Code starts from a shell script.");
@@ -182,9 +183,9 @@ async function atStep(window: Page, step: string): Promise<Locator> {
   return panel;
 }
 
-/** Your work skipped: the Your AI step, as it opens. */
+/** Choose Meetings so the tests can return to Your AI from the following step. */
 async function yourAi(window: Page): Promise<Locator> {
-  await (await atStep(window, "work")).getByTestId("setup-skip").click();
+  await chooseMeetings(window);
   return atStep(window, "ai");
 }
 
@@ -278,8 +279,12 @@ for (const language of LANGUAGES) {
     await expect(note.getByTestId("claim-mark")).toHaveAttribute("data-check", "contradicted", {
       timeout: 30_000,
     });
-    await expect(window.getByTestId("example-line")).toHaveText(
-      `${say(language, "examples.line.credit")}${language === "en" ? " " : ""}${say(language, "examples.line.add")}`,
+    await expect(window.getByTestId("example-line")).toContainText(say(language, "examples.line"));
+    await expect(window.getByTestId("example-show-mismatch")).toHaveText(
+      say(language, "examples.line.credit"),
+    );
+    await expect(window.getByTestId("example-add-own")).toHaveText(
+      say(language, "examples.line.add"),
     );
     await expect(window.getByTestId("first-open-steps")).toHaveCount(0);
     await expect(window.getByTestId("ask-pill")).toHaveCount(0);
@@ -389,7 +394,8 @@ for (const language of LANGUAGES) {
     test.setTimeout(180_000);
     installer = await startInstallerStandIn({ install: "hold" });
     const window = await launch([], language, { installer });
-    const ai = await yourAi(window);
+    await (await atStep(window, "work")).getByTestId("setup-skip").click();
+    const ai = await atStep(window, "ai");
     await expect(ai.locator("#setup-title + p")).toHaveText(
       say(language, "setupPage.ai.lead.none"),
     );
@@ -410,7 +416,6 @@ for (const language of LANGUAGES) {
     expect(installer.installCalls).toBe(0);
 
     await ai.getByTestId("setup-skip").click();
-    await (await atStep(window, "meetings")).getByTestId("setup-next").click();
     await expect(window.getByTestId("setup-panel")).toHaveCount(0);
     expect(installer.installCalls).toBe(0);
     const note = frontMind(window);

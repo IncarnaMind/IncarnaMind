@@ -56,13 +56,6 @@ describe("the lines that say what choosing a provider sends (ADR-0022)", () => {
     expect(chosenFlowLines().map((line) => t(language)(line))).toEqual(FULL[language]);
   });
 
-  test("what the line leaves out, tagging and sorting, it says goes only on the User's word", () => {
-    expect(translate("en", "providers.sends.onRequest")).toContain("only when you turn them on");
-    expect(translate("zh-CN", "providers.sends.onRequest")).toContain(
-      "只有在你开启或要求时才会发送",
-    );
-  });
-
   test("the one line where a service is chosen names it, and Details holds the list above", () => {
     expect(translate("en", "providers.sendsLine", { provider: "OpenAI" })).toBe(
       "What you ask, edit or check, with the notes and the parts of your Documents it needs, goes to OpenAI.",

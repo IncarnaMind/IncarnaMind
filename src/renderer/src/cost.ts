@@ -96,10 +96,6 @@ export const runStopText = (
   now = new Date(),
 ): string => joinMeta(runStopParts(stop, t, language, now));
 
-/** What each unfinished item of a stopped run says: "not checked: cost cap". */
-export const notCheckedKey = (stop: RunStop): MessageKey =>
-  stop.reason === "cost-cap" ? "run.notChecked.cost-cap" : "run.notChecked.plan-limit";
-
 /** Parts of a meta line on one line, joined by middle dots; `MetaLine` is for lines that can wrap. */
 export const joinMeta = (parts: readonly string[]): string => parts.filter(Boolean).join(" · ");
 

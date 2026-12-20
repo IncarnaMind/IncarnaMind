@@ -32,8 +32,6 @@ import {
   type AskedSentence,
   MAX_ASKED_SENTENCES,
   type Mind,
-  NOT_IN_A_FOLDER_ID,
-  type OrganizeTarget,
   SELECTION_ACTIONS,
   type SearchScope,
 } from "../api";
@@ -182,7 +180,7 @@ function renderFixWithQuotes(
 /** The line the User sends, and the request that waits: the Note named by its title, and its id in the request. */
 export function agentRequest(
   note: { title: string; mindId: string } | null,
-  ask: Exclude<AgentAsk, { kind: "organize" | "selection" | "deck-edit" }>,
+  ask: Exclude<AgentAsk, { kind: "selection" | "deck-edit" }>,
   say: Say,
   meeting?: { transcriptId: string; propose: boolean; writeup?: string | null },
   file?: HandedFileAsked | null,
@@ -477,24 +475,9 @@ const words = (value: unknown): string => {
   return value.trim();
 };
 
-function organizeTarget(value: unknown): OrganizeTarget {
-  if (isRecord(value)) {
-    if ("folderId" in value && !("ids" in value)) return { folderId: words(value.folderId) };
-    if (!("folderId" in value)) {
-      if (value.ids === null) return { ids: null };
-      if (Array.isArray(value.ids) && value.ids.length > 0) {
-        return { ids: [...new Set(value.ids.map(words))] };
-      }
-    }
-  }
-  throw new InvalidInputError({ key: "error.agent.askRequest" });
-}
-
 function parseAsk(value: unknown): AgentAsk {
   if (!isRecord(value)) throw new InvalidInputError({ key: "error.agent.askRequest" });
   switch (value.kind) {
-    case "organize":
-      return { kind: "organize", target: organizeTarget(value.target) };
     case "meeting": {
       const hasTemplate = "templateId" in value && value.templateId !== undefined;
       const templateId = hasTemplate
@@ -711,32 +694,6 @@ export function createAgentAsk(options: AgentAskOptions) {
     };
   };
 
-  function canOrganize(pairing: AgentPairing, target: OrganizeTarget): boolean {
-    if ("ids" in target && target.ids !== null) {
-      const readable = options.reads(pairing.id, { folderIds: [], documentIds: target.ids });
-      return readable.documentIds.length === target.ids.length;
-    }
-    const folder = "folderId" in target ? target.folderId : NOT_IN_A_FOLDER_ID;
-    return options
-      .reads(pairing.id, { folderIds: [folder], documentIds: [] })
-      .folderIds.includes(folder);
-  }
-
-  function sortingRequest(pairing: AgentPairing, target: OrganizeTarget): AgentRequestText {
-    if (!canOrganize(pairing, target)) throw new NotFoundError({ key: "error.agent.cantOrganize" });
-    return {
-      line: options.say("agents.ask.line.organize"),
-      request: null,
-      named: {
-        organize: "folderId" in target ? "folder" : target.ids === null ? "loose" : "selected",
-        open: [],
-        folders: "folderId" in target ? [target.folderId] : [],
-        documents: "ids" in target && target.ids !== null ? [...target.ids] : [],
-      },
-      sentences: [],
-    };
-  }
-
   /**
    * Words the User selected, and what to do with them (#3612): the line names the Note or the
    * Document and quotes the words' start; the words whole, and the task, wait for the agent. A
@@ -807,14 +764,6 @@ export function createAgentAsk(options: AgentAskOptions) {
   }
 
   return {
-    forOrganize(input: unknown) {
-      const target = organizeTarget(input);
-      const agents = options.askable(null);
-      return {
-        eligible: agents.filter((agent) => canOrganize(agent, target)),
-        connected: agents.length > 0,
-      };
-    },
     async ask(input: unknown): Promise<AskAgentResult> {
       const { pairingId, mindId, ask, onScreen, scope, openChat } = parseInput(input);
       const documentId =
@@ -822,12 +771,7 @@ export function createAgentAsk(options: AgentAskOptions) {
       const pairing = options.askable(mindId, documentId).find((each) => each.id === pairingId);
       if (!pairing)
         throw new NotFoundError({
-          key:
-            ask.kind === "organize"
-              ? "error.agent.cantOrganize"
-              : documentId !== undefined
-                ? "error.agent.cantAskDocument"
-                : "error.agent.cantAsk",
+          key: documentId !== undefined ? "error.agent.cantAskDocument" : "error.agent.cantAsk",
         });
       const mind = mindId === null ? undefined : options.mind(mindId);
       const note = mind
@@ -863,7 +807,7 @@ export function createAgentAsk(options: AgentAskOptions) {
         ask.kind === "question" || ask.kind === "selection"
           ? lookingAt(pairingId, mindId, onScreen, scope)
           : undefined;
-      if ((ask.kind === "organize" || documentId !== undefined) && mindId !== null)
+      if (documentId !== undefined && mindId !== null)
         throw new InvalidInputError({ key: "error.agent.askRequest" });
       const gatedAsk =
         ask.kind === "fix" && note !== null && options.allowFixQuote
@@ -881,34 +825,30 @@ export function createAgentAsk(options: AgentAskOptions) {
             }
           : ask;
       const { line, request, named, sentences } =
-        gatedAsk.kind === "organize"
-          ? sortingRequest(pairing, gatedAsk.target)
-          : gatedAsk.kind === "selection"
-            ? selectionRequest(pairing, note, gatedAsk, looking)
-            : gatedAsk.kind === "deck-edit"
-              ? buildDeckEditRequest(gatedAsk, options.nameOf, options.say)
-              : agentRequest(
-                  note,
-                  gatedAsk,
-                  options.say,
-                  transcriptId && meetingPairing
-                    ? { transcriptId, propose: meetingPairing.propose, writeup }
-                    : undefined,
-                  note ? options.handedFile(note.mindId) : null,
-                  looking,
-                );
+        gatedAsk.kind === "selection"
+          ? selectionRequest(pairing, note, gatedAsk, looking)
+          : gatedAsk.kind === "deck-edit"
+            ? buildDeckEditRequest(gatedAsk, options.nameOf, options.say)
+            : agentRequest(
+                note,
+                gatedAsk,
+                options.say,
+                transcriptId && meetingPairing
+                  ? { transcriptId, propose: meetingPairing.propose, writeup }
+                  : undefined,
+                note ? options.handedFile(note.mindId) : null,
+                looking,
+              );
       // Kept before the link opens: the User can send the line the moment the agent's app shows it.
       if (request !== null || named !== undefined) {
         options.keepRequest({
           pairingId,
           mindId: note?.mindId ?? null,
           title:
-            ask.kind === "organize"
-              ? options.say("library.classify")
-              : (note?.title ??
-                looking?.open[0]?.name ??
-                (documentId === undefined ? null : options.nameOf("document", documentId)) ??
-                ""),
+            note?.title ??
+            looking?.open[0]?.name ??
+            (documentId === undefined ? null : options.nameOf("document", documentId)) ??
+            "",
           sentences,
           text: request ?? "",
           named: named ?? null,

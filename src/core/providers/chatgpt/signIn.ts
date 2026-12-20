@@ -354,5 +354,3 @@ export function createChatGptSignIn(options: {
     pasteAddress: account.pasteAddress,
   };
 }
-
-export type ChatGptSignIn = ReturnType<typeof createChatGptSignIn>;

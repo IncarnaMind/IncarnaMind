@@ -30,14 +30,13 @@ export function whenDeleted(
 }
 
 /** The kinds in the order a confirmation lists what is lost. */
-const KIND_ORDER: readonly DeletedKind[] = [
+const KIND_ORDER = [
   "document",
   "mind",
   "canvas",
   "conversation",
   "folder",
-  "tag",
-];
+] as const satisfies readonly DeletedKind[];
 
 type Sentence = { key: MessageKey; params: MessageParams };
 

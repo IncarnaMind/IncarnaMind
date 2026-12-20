@@ -36,8 +36,6 @@ const methods = new Proxy(
     on: () => () => undefined,
     openMind: async () => ({ state: Y.encodeStateAsUpdate(new Y.Doc()), access: "edit" as const }),
     applyMindUpdate: async () => undefined,
-    watchComparisonMind: async () => undefined,
-    unwatchComparisonMind: async () => undefined,
     wallOfTurn: async () => null,
   },
   {

@@ -89,11 +89,16 @@ export async function readPhraseSentences(
         if (!phrases.some((phrase) => mayHold(words, phrase))) continue;
       }
       // A sentence too long for a handle still holds its phrase: it is counted, never shown.
-      const handled = new Map(citeSpansOf(passage.text).map((span) => [span.start, span]));
+      const handled = new Map(
+        citeSpansOf(passage.text, passage.documentKind).map((span) => [span.start, span]),
+      );
       // Each sentence by its place: what a Passage repeats of the one before is read once (#3970).
       const repeats = repeatedOf(before, passage);
       const end = passage.text.trimEnd().length;
-      for (const each of sentenceSpansOf(passage.text, { requireWord: true })) {
+      for (const each of sentenceSpansOf(passage.text, {
+        requireWord: true,
+        documentKind: passage.documentKind,
+      })) {
         sentences.push({
           text: each.text,
           overlap: each.end <= repeats ? "repeated" : each.start < repeats ? "runsOn" : "new",

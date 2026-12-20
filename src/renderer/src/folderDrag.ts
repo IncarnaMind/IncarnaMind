@@ -1,18 +1,16 @@
 import type { Document, LibrarySnapshot, Mind } from "../../core/api";
-import { type Dropped, type DropTarget, type ObjectDrag, runDrop, useDragState } from "./dragDrop";
+import { type Dropped, type DropTarget, type ObjectDrag, runDrop } from "./dragDrop";
 import { isInsideFolder } from "./folders";
-import { translateNow } from "./i18n";
 import { type MoveItems, moveLabel } from "./moves";
 import type { ObjectRef } from "./objects";
-import { type SelectSurface, selectedOn, useSelection } from "./selection";
+import { type SelectSurface, useSelection } from "./selection";
 import { useAppStore } from "./store";
 import { linksIn, useWebPages } from "./webPages";
 
 /**
- * The drop targets that file Minds and Documents: a Folder, Not in a Folder
- * (null) and a Tag, in the sidebar and on the Library page. A Folder lights
- * only while the drop would move something there, as Move to… does; a Tag
- * only while every Document dragged is one and one of them would get it. A
+ * The drop targets that file Minds and Documents: a Folder and Not in a Folder
+ * (null), in the sidebar and on the Library page. A Folder lights only while
+ * the drop would move something there, as Move to… does. A
  * link dragged from a browser onto a Folder is saved there as a web page
  * (#261), and files dragged from Finder onto one are added into it (#212).
  *
@@ -36,7 +34,6 @@ interface Index {
   folderOfDocument: Map<string, string | null>;
   documentById: Map<string, Document>;
   moves: Map<string | null, boolean>;
-  tagged: Map<string, string[]>;
 }
 
 let index: Index | null = null;
@@ -57,10 +54,9 @@ function indexFor(refs: readonly ObjectRef[]): Index {
       ),
       documentById: new Map(documents.map((document) => [document.id, document])),
       moves: new Map(),
-      tagged: new Map(),
     };
   } else if (index.refs !== refs) {
-    index = { ...index, refs, moves: new Map(), tagged: new Map() };
+    index = { ...index, refs, moves: new Map() };
   }
   return index;
 }
@@ -238,25 +234,6 @@ export function folderDrag(folder: { id: string; name: string }, from: SelectSur
   return { refs: [{ kind: "folder", id: folder.id }], name: folder.name, from };
 }
 
-/**
- * A Folder dragged from a row of a list with a selection: the Folders selected with
- * it, when it is one of them, so dragging one of several moves them all; else the row.
- */
-export function folderRowDrag(
-  folder: { id: string; name: string },
-  surface: SelectSurface,
-): ObjectDrag {
-  const chosen = selectedOn(surface);
-  const held = chosen.some((each) => each.kind === "folder" && each.id === folder.id);
-  const folders = held ? chosen.filter((each) => each.kind === "folder") : [];
-  if (folders.length <= 1) return folderDrag(folder, surface);
-  return {
-    refs: folders,
-    name: translateNow("folder.count", { count: folders.length }),
-    from: surface,
-  };
-}
-
 /** The tree's top level: a Folder dropped there comes out of the Folder it is in. */
 export function folderTopTarget(): DropTarget<FolderPlace> {
   return {
@@ -282,48 +259,3 @@ export const moveIntoFolder = (items: MoveItems, folderId: string | null): Promi
     ...(items.mindIds ?? []).map((id) => ({ kind: "mind" as const, id })),
     ...(items.documentIds ?? []).map((id) => ({ kind: "document" as const, id })),
   ]);
-
-/** Whether something in a Folder is being dragged: Not in a Folder then shows, empty or not, to take it. */
-export const useDraggedOutOfFolder = (): boolean =>
-  useDragState((state) => state.source !== null && wouldMove(state.source.refs, null));
-
-function taggable(refs: readonly ObjectRef[], tagId: string): string[] {
-  const known = indexFor(refs);
-  const answer = known.tagged.get(tagId);
-  if (answer) return answer;
-  const ids = refs.some((ref) => ref.kind !== "document")
-    ? []
-    : refs.flatMap((ref) => {
-        const link = known.documentById.get(ref.id)?.tags.find((each) => each.tagId === tagId);
-        // An automatic Tag becomes the User's own.
-        return link?.source !== "user" ? [ref.id] : [];
-      });
-  known.tagged.set(tagId, ids);
-  return ids;
-}
-
-export function tagTarget(tagId: string): DropTarget {
-  const tagName = () => useAppStore.getState().tags.find((tag) => tag.id === tagId)?.name ?? "";
-  return {
-    accepts(dragged) {
-      if (dragged.kind !== "objects") return null;
-      const count = taggable(dragged.refs, tagId).length;
-      if (count === 0) return null;
-      return {
-        kind: "add",
-        said: (t) =>
-          count === 1
-            ? t("drop.addTag", { tag: tagName() })
-            : t("drop.addTag.documents", { tag: tagName(), count }),
-      };
-    },
-    drop(dropped) {
-      if (dropped.kind !== "objects") return null;
-      const ids = taggable(dropped.refs, tagId);
-      if (ids.length === 0) return null;
-      const tagged = useAppStore.getState().addTagToDocuments(ids, tagId);
-      doneWithSelection(dropped);
-      return tagged;
-    },
-  };
-}

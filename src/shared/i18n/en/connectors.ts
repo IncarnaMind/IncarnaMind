@@ -44,7 +44,6 @@ export const messages = {
   "connectors.directory.subscription": "Needs your {product} subscription",
   "connectors.directory.tool.changes": "May change things",
   "connectors.directory.tool.reads": "Reads",
-  "connectors.directory.try": "Try it in the assistant",
   "connectors.directory.what": "What it can do",
   "connectors.directory.what.before": "Its Tools show here once connected.",
   "connectors.directory.what.listed": "Its Tools, as IncarnaMind reviewed them.",

@@ -1,11 +1,12 @@
 import { createHash, type Hash } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { CONVERSATION_INDEX_FILE } from "../core/agents/conversationFilesFormat";
 
 /** About 1 MB of text: encoded and hashed in a few ms on each system CI runs. */
 export const WRITE_PIECE_CHARS = 1 << 20;
 
-const COPY_TEMP = /^\..+\.\d+\.\d+\.incarnamind-part$/;
+const COPY_TEMP = /^\.(.+)\.\d+\.\d+\.incarnamind-part$/;
 let tempSeq = 0;
 
 /**
@@ -19,6 +20,21 @@ export function copyTempPath(absPath: string): string {
 
 /** A copy being written, or left by a run that ended while writing one: ours, whatever it holds. */
 export const isCopyTemp = (name: string): boolean => COPY_TEMP.test(name);
+
+/**
+ * Whether `name`, in the library folder at `relDir`, is a copy of ours being written: named as one,
+ * for a copy `listed` names or the index. A file only named like one may be anyone's (#4553).
+ */
+export function isListedCopyTemp(
+  listed: ReadonlyMap<string, unknown>,
+  relDir: string,
+  name: string,
+): boolean {
+  const target = COPY_TEMP.exec(name)?.[1];
+  if (target === undefined) return false;
+  const rel = relDir === "" ? target : `${relDir}/${target}`;
+  return rel === CONVERSATION_INDEX_FILE || listed.has(rel);
+}
 
 /** A write stopped between two pieces, by a Stop, a removal or the store closing. */
 export class WriteStopped extends Error {

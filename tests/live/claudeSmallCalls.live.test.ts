@@ -1,9 +1,6 @@
 /**
- * The small calls (thinking off, #907) against the Claude models that refuse
- * `thinking: disabled`, and Haiku, which takes it: tagging one Document and a
- * claim check, through the core as the app uses it. Tagging runs on the
- * provider's quick-tasks model, Haiku 5.5, whichever model was chosen; the
- * check runs on the chosen model. Runs only with the key in the environment
+ * A claim check against the Claude models, through the core as the app uses it: it runs on the
+ * chosen model, with judging thinking as that model takes it. Runs only with the key in the environment
  * (INCARNAMIND_LIVE_ANTHROPIC_KEY), and makes no request without one.
  * INCARNAMIND_LIVE_ANTHROPIC_SMALL_MODELS lists the models, comma separated;
  * Haiku 5.5, Sonnet 5.5 and Opus 5.5 by default. A few cents a run.
@@ -12,11 +9,9 @@
 import { appendFile } from "node:fs/promises";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { createAiSdkChatModel } from "../../src/core";
-import { catalogFacts } from "../../src/core/providers/catalog";
 import { catalogProvider } from "../../src/core/providers/catalog/providers";
-import { createTempDataFolder, startCore, turnOnAutomaticTagging } from "../helpers/core";
+import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { waitForTagging } from "../helpers/tags";
 
 const KEY = process.env.INCARNAMIND_LIVE_ANTHROPIC_KEY;
 const MODELS = (
@@ -61,12 +56,6 @@ function recordRequests() {
   return { sent, refused };
 }
 
-const thinkingOffForm = (modelId: string) =>
-  (
-    catalogFacts("anthropic", modelId)?.thinkingOff ??
-    catalogProvider("anthropic")?.request?.thinkingOff?.options
-  )?.anthropic;
-
 const judgingThinkingForm = () => {
   const request = catalogProvider("anthropic")?.request;
   return {
@@ -77,7 +66,7 @@ const judgingThinkingForm = () => {
 
 describe.each(MODELS)("%s, live", (model) => {
   test.skipIf(KEY === undefined)(
-    "tags a Document with thinking off and checks a claim with judging thinking as the model takes it",
+    "checks a claim with judging thinking as the model takes it",
     { timeout: 600_000 },
     async () => {
       const requests = recordRequests();
@@ -90,19 +79,9 @@ describe.each(MODELS)("%s, live", (model) => {
         apiKey: KEY ?? "",
         modelId: model,
       });
-      if (saved.service) {
-        await core.allowDataFlow("tagging", saved.service.id);
-        await core.allowDataFlow("checks", saved.service.id);
-      }
-      // Automatic tagging is off for a cloud model until the switch is on, and turning it on is its consent (#1617).
-      await turnOnAutomaticTagging(core);
+      if (saved.service) await core.allowDataFlow("checks", saved.service.id);
       const sources = await createTempDataFolder();
-      const [document] = await addAndProcess(core, [
-        await writeSourceFile(sources, "Harbour notes.md", TIDES),
-      ]);
-      const [tagged] = await waitForTagging(core, [document?.id ?? ""], undefined, 180_000);
-      expect(tagged?.tagging).toBe("tagged");
-      const tagging = requests.sent.slice();
+      await addAndProcess(core, [await writeSourceFile(sources, "Harbour notes.md", TIDES)]);
 
       const check = await core.checkClaim({ claim: "Spring tides come near the full Moon." });
       expect(check.verdict).not.toBe("not-checked");
@@ -114,18 +93,8 @@ describe.each(MODELS)("%s, live", (model) => {
         );
       }
       expect(requests.refused).toEqual([]);
-      const checked = requests.sent.slice(tagging.length);
-      expect(new Set(tagging.map((each) => each.model))).toEqual(
-        new Set([catalogProvider("anthropic")?.roles.quickTasks]),
-      );
+      const checked = requests.sent;
       expect(new Set(checked.map((each) => each.model))).toEqual(new Set([model]));
-      for (const each of tagging) {
-        const form = thinkingOffForm(each.model);
-        expect({ thinking: each.thinking, effort: each.effort }, `tagging ${each.model}`).toEqual({
-          thinking: form?.thinking,
-          effort: form?.effort,
-        });
-      }
       // On a cloud service, claim judging runs with thinking on at answer effort (#3257).
       const judgingForm = judgingThinkingForm();
       for (const each of checked) {

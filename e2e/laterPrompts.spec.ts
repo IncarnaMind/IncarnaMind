@@ -50,6 +50,8 @@ for (const language of ["en", "zh-CN"] as const) {
         await expect(connect).toHaveCount(0);
       }
       await setWindowSize(app, window, 900, 800);
+      // A New note nobody typed in closes away with the app (#1337), so the first is written in.
+      await window.keyboard.type("Ferry notes");
       await newMind(window);
       await expect(window.getByTestId("tip")).toHaveAttribute("data-tip", "connect-app");
       await expect(connect).toBeVisible();
@@ -57,6 +59,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
       ({ app, window } = await launchApp(dataDir, { examples: false, fakeChat: true }));
       await setWindowSize(app, window, 1600, 800);
+      await newMind(window);
       await expect(window.getByTestId("start-connect-app")).toBeVisible();
       await window.getByTestId("start-connect-app").click();
       await expect(window.getByTestId("settings")).toHaveAttribute("data-page", "connectors");

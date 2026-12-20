@@ -20,14 +20,11 @@ interface Row {
   id: string;
   status: string;
   has_text: number;
-  group_id: string | null;
-  sorting: string | null;
-  waits_in: string | null;
 }
 
 /**
  * Documents added together, and how far they are. A batch is kept while the
- * app runs, until it is read and sorted and nothing in it waits for the User.
+ * app runs, until it is read.
  */
 export function createBatches(options: {
   db: Database;
@@ -45,21 +42,12 @@ export function createBatches(options: {
   const progress = (batch: Batch) => {
     const rows = db.all<Row>(
       `SELECT d.id, d.status,
-         EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL) AS has_text,
-         g.group_id, g.status AS sorting,
-         (SELECT coalesce(i.group_id, i.folder_id) FROM organize_review_items i
-          WHERE i.document_id = d.id AND i.state = 'open' AND i.deleted_at IS NULL
-            AND i.placement IN ('folder', 'newFolder')) AS waits_in
+         EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL) AS has_text
        FROM json_each(?) j
        JOIN documents d ON d.id = j.value AND d.deleted_at IS NULL
-       LEFT JOIN document_groups g ON g.document_id = d.id AND g.deleted_at IS NULL
        ORDER BY j.key`,
       [JSON.stringify(batch.documentIds)],
     );
-    const counts = new Map<string, number>();
-    for (const row of rows) {
-      if (row.waits_in) counts.set(row.waits_in, (counts.get(row.waits_in) ?? 0) + 1);
-    }
     const value: DocumentBatch = {
       id: batch.id,
       groupId: batch.groupId,
@@ -67,19 +55,8 @@ export function createBatches(options: {
       documentIds: rows.map((row) => row.id),
       adding: batch.adding,
       read: rows.filter((row) => READ.has(row.status) || row.has_text === 1).length,
-      sorted: rows.filter((row) => row.sorting === "classified").length,
-      suggested: [...counts]
-        .map(([groupId, count]) => ({ groupId, count }))
-        .sort((a, b) => b.count - a.count),
     };
-    const settled =
-      !batch.adding &&
-      value.read === rows.length &&
-      value.suggested.length === 0 &&
-      !rows.some(
-        (row) => row.sorting && ["pending", "classifying", "waiting"].includes(row.sorting),
-      );
-    return { value, settled };
+    return { value, settled: !batch.adding && value.read === rows.length };
   };
 
   const flush = () => {
@@ -188,7 +165,7 @@ export function createBatches(options: {
         if (batch) touch(batch);
       }
     },
-    /** Folders changed: a deleted one leaves its suggestions Not in a Folder. */
+    /** Folders changed. */
     libraryChanged(): void {
       for (const batch of batches.values()) touch(batch);
     },

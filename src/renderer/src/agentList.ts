@@ -2,6 +2,9 @@ import type { AgentClient } from "../../core/api";
 
 const folded = (text: string) => text.toLocaleLowerCase().replace(/[\s._-]+/g, "");
 
+export const agentNameMatches = (name: string, query: string) =>
+  folded(name).includes(folded(query));
+
 /**
  * The agents a list shows, from the core's list (those on this computer first, then the most
  * used): chat apps before coding tools (#3487), those found here first in each. Before anything is
@@ -16,15 +19,14 @@ export function agentsShown(
 ): AgentClient[] {
   const agents = clients.filter((client) => client.id !== "other");
   const other = clients.filter((client) => client.id === "other");
-  const typed = folded(query);
   const chatFirst = (list: readonly AgentClient[]) => [
     ...list.filter((client) => client.chat),
     ...list.filter((client) => !client.chat),
   ];
-  if (typed === "") return [...chatFirst(agents), ...other];
+  if (folded(query) === "") return [...chatFirst(agents), ...other];
   const named = agents.filter((client) =>
     [nameOf(client), client.name, ...client.otherNames].some((name) =>
-      folded(name).includes(typed),
+      agentNameMatches(name, query),
     ),
   );
   return [...chatFirst(named), ...other];

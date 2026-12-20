@@ -10,7 +10,6 @@ import {
   groupNoteSteps,
   isFailedStep,
   liveReadRun,
-  trailingReadRun,
 } from "../../src/renderer/src/components/noteAsk/groupNoteSteps";
 import { doingOf, failedCallText } from "../../src/renderer/src/components/noteAsk/ownAskWords";
 import { translate } from "../../src/shared/i18n";
@@ -233,13 +232,11 @@ describe("groupNoteSteps (#3940)", () => {
   });
 });
 
-describe("trailingReadRun and liveReadRun (#3940, #4046)", () => {
-  // protects=once read_passages has returned and the AI is thinking or silent, liveReadRun returns null so the working line shows Thinking rather than hanging on Reading, while trailingReadRun still counts the finished reads for the step list (#4046); fails_when=a finished read keeps liveReadRun non-null during thinking or silence
+describe("liveReadRun (#3940, #4046)", () => {
+  // protects=once read_passages has returned and the AI is thinking or silent, liveReadRun returns null so the working line shows Thinking rather than hanging on Reading (#4046); fails_when=a finished read keeps liveReadRun non-null during thinking or silence
   test("clears liveReadRun as soon as doing leaves read_passages, including thinking and silence (#4046)", () => {
     const oneRead = [readDoc("d1", "Ferry interview 1")];
     const twoReads = [readDoc("d1", "Ferry interview 1"), readDoc("d2", "Ferry interview 2")];
-    expect(trailingReadRun(oneRead)).toHaveLength(1);
-    expect(trailingReadRun(twoReads)).toHaveLength(2);
     expect(liveReadRun(oneRead, { kind: "thinking" })).toBeNull();
     expect(liveReadRun(twoReads, { kind: "thinking" })).toBeNull();
     expect(liveReadRun(twoReads, null)).toBeNull();

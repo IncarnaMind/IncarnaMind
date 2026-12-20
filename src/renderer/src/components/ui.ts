@@ -150,40 +150,11 @@ export const pageIntroClass = "max-w-[560px] text-ui leading-[22px] text-ink-sec
 /** A section's title on a Settings page. */
 export const sectionTitleClass = "text-ui leading-[22px] text-ink";
 
-/** The line under a section's title. */
-export const sectionNoteClass = "mt-0.5 mb-2 text-ui leading-5 text-ink-meta";
-
 /**
  * Rows split by rules: a rule above each, and one under the last. Each row
  * puts its words on the left and its status or switch on the right.
  */
 export const ruledListClass = "flex flex-col border-b border-rule [&>*]:border-t [&>*]:border-rule";
-
-/**
- * One ruled row: words left, status right, lined up at the top, the middle or
- * the bottom. A one-line row is a little shorter.
- */
-export const ruledRow = (align: "start" | "center" | "end" = "start", oneLine = false) =>
-  `grid grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-1 ${oneLine ? "py-2.5" : "py-3.5"} ${
-    align === "start" ? "items-start" : align === "center" ? "items-center" : "items-end"
-  }`;
-
-export const ruledRowClass = ruledRow();
-
-/**
- * A ruled row's buttons, on the right: their 32px are centred on the row's
- * first 20px line, so they line up with its name.
- */
-export const rowButtonsClass = "-my-1.5 flex flex-wrap items-center justify-end gap-2";
-
-/** The name in a ruled row. */
-export const rowTitleClass = "text-ui text-ink";
-
-/** What a ruled row is about. */
-export const rowTextClass = "text-ui leading-5 text-ink-secondary";
-
-/** A row's status, on the right. */
-export const rowStatusClass = "text-ui leading-5 text-ink-meta";
 
 /**
  * A few choices side by side, one chosen (radio buttons that look like a

@@ -85,14 +85,17 @@ async function filledCall(window: Page, language: Language, partial = false) {
   return { notes, line, blocks, original };
 }
 
-async function launched(language: Language) {
+/**
+ * `width`: under 1,000 px the Transcript's tab takes the Note's place; wider, it opens beside the
+ * Note, whose fill then still shows.
+ */
+async function launched(language: Language, width = 1280) {
   const words = WORDS[language];
   const { app, window } = await launchApp(dataDir, {
     fakeChat: true,
     transcriber: { lines: [words.speech[0]], theirLines: [words.speech[1]] },
-    assistantPanel: true,
   });
-  await setWindowSize(app, window, 1280, 860);
+  await setWindowSize(app, window, width, 860);
   await dismissChatSetup(window);
   await selectLocalChatModel(window);
   return { app, window };
@@ -334,7 +337,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
   // protects=the fill's Undo is reached only where its text shows: on the Transcript's own tab, Edit › Undo doesn't name it and ⌘Z leaves it; back on the note the line and its Undo are as before (#3099); fails_when=⌘Z on the Transcript's tab takes the fill back out of sight, or the menu names it there; no_claim=what else that tab's Undo takes back.
   test(`g: on the Transcript's own tab, ⌘Z leaves the fill (${language})`, async () => {
-    const { app, window } = await launched(language);
+    const { app, window } = await launched(language, 980);
     try {
       const { notes, line, blocks, original } = await filledCall(window, language);
       await toTheTranscriptTab(window, notes);
@@ -390,7 +393,7 @@ for (const language of ["en", "zh-CN"] as const) {
 
   // protects=a fill kept in the tab's history through a tab switch keeps My notes' rule: ⌘Z in the note there leaves it and says to undo it from Notes; back on Notes, its line's Undo takes it back (#138, #3099, #3115); fails_when=⌘Z on My notes takes the fill back unseen; no_claim=the Transcript's tab, which g holds.
   test(`i: back from the Transcript's tab, My notes keeps the fill (${language})`, async () => {
-    const { app, window } = await launched(language);
+    const { app, window } = await launched(language, 980);
     try {
       const { notes, line, blocks, original } = await filledCall(window, language);
       await throughTheTranscript(window, notes);

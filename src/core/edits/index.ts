@@ -1495,5 +1495,3 @@ export function createEdits(options: EditsOptions) {
     },
   };
 }
-
-export type Edits = ReturnType<typeof createEdits>;

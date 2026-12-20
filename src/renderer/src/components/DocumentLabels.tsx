@@ -34,21 +34,6 @@ export function NotCitedLabel({ item }: { item: Pick<Document, "notCited" | "han
   );
 }
 
-/** Which agent cited a file from outside the Library by its path (#3509), beside it. */
-export function CitedByLabel({ item }: { item: Pick<Document, "citedBy"> }) {
-  const t = useT();
-  if (item.citedBy === null) return null;
-  return (
-    <span
-      data-testid="document-cited-by"
-      title={t("library.citedBy.hint", { agent: item.citedBy })}
-      className="min-w-0 shrink truncate text-small text-ink-meta"
-    >
-      {t("library.citedBy.label", { agent: item.citedBy })}
-    </span>
-  );
-}
-
 /** "Your note" beside a Document that is a snapshot of a Mind (#335). */
 export function YourNoteLabel({ item }: { item: Pick<Document, "yourNote"> }) {
   const t = useT();

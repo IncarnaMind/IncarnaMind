@@ -38,7 +38,6 @@ import { buttonStyle } from "../ui";
 import { AgentChip, AgentMark } from "./AgentMark";
 import { AgentPairingRow, type JustSetUp } from "./AgentPairingRow";
 import { clientName, setupProblem } from "./agentWords";
-import { CustomAcpProgramRow } from "./CustomAcpProgramRow";
 
 function programDisplayName(client: AgentClient, t: ReturnType<typeof useT>): string {
   if (client.id === "codex") return "Codex";
@@ -273,85 +272,71 @@ export function OwnAiProgramsSection({
     onSettingsChange(updated);
   };
 
-  const customPairing = settings.pairings.find((each) => each.client === "custom-acp") ?? null;
-  const customRow = (
-    <CustomAcpProgramRow
-      savedCommand={settings.customAcpCommand ?? null}
-      pairing={customPairing}
-      ticked={hostedEnabled.has("custom-acp")}
-      onSettingsChange={onSettingsChange}
-      onToggle={toggleProgram}
-    />
+  const refresh = (
+    <button
+      type="button"
+      data-testid="agents-programs-refresh"
+      disabled={refreshing}
+      onClick={onRefresh}
+      className="inline-flex self-end items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-small leading-[18px] text-ink-meta hover:text-ink disabled:opacity-50"
+    >
+      <RegenerateSmallIcon className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
+      <span>{t(refreshing ? "agents.programs.refreshing" : "agents.programs.refresh")}</span>
+    </button>
   );
-
-  if (found.length === 0) {
-    return (
-      <div data-testid="agents-programs" className="flex flex-col gap-5">
-        <SettingsGroup>{customRow}</SettingsGroup>
-      </div>
-    );
-  }
 
   return (
     <div data-testid="agents-programs" className="flex flex-col gap-5">
-      <SettingsSection
-        testId="agents-programs-found"
-        title={
-          <span className="flex flex-wrap items-center gap-2">
-            <span>{t("agents.programs.foundTitle")}</span>
-            <AgentChip>
-              {t(
-                found.length === 1
-                  ? "agents.programs.foundCount.one"
-                  : "agents.programs.foundCount.other",
-                { count: found.length },
-              )}
-            </AgentChip>
-          </span>
-        }
-        action={
-          <button
-            type="button"
-            data-testid="agents-programs-refresh"
-            disabled={refreshing}
-            onClick={onRefresh}
-            className="inline-flex items-center gap-1.5 rounded-sm px-1.5 py-0.5 text-small leading-[18px] text-ink-meta hover:text-ink disabled:opacity-50"
-          >
-            <RegenerateSmallIcon className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-            <span>{t(refreshing ? "agents.programs.refreshing" : "agents.programs.refresh")}</span>
-          </button>
-        }
-      >
-        <SettingsGroup>
-          {found.map((client) => {
-            const pairing = settings.pairings.find((each) => each.client === client.id) ?? null;
-            const ticked = hostedEnabled.has(client.id);
-            const checksOnly = checksOnlySet.has(client.id);
-            const externallyConfigured = pairing !== null && !tickedOnly.has(pairing.id);
-            return (
-              <FoundProgramRow
-                key={client.id}
-                client={client}
-                pairing={pairing}
-                ticked={ticked}
-                checksOnly={checksOnly}
-                externallyConfigured={externallyConfigured}
-                settings={settings}
-                folders={folders}
-                broken={pairing ? (repairNeeds?.has(pairing.id) ?? false) : false}
-                justSetUp={justSetUp}
-                onToggle={toggleProgram}
-                onSetUpExternal={onSetUpExternal}
-                onRepaired={onRepaired}
-                onUndone={onUndone}
-                onInstallReopened={onInstallReopened}
-                onDisconnected={onDisconnected}
-              />
-            );
-          })}
-          {customRow}
-        </SettingsGroup>
-      </SettingsSection>
+      {found.length === 0 ? (
+        refresh
+      ) : (
+        <SettingsSection
+          testId="agents-programs-found"
+          title={
+            <span className="flex flex-wrap items-center gap-2">
+              <span>{t("agents.programs.foundTitle")}</span>
+              <AgentChip>
+                {t(
+                  found.length === 1
+                    ? "agents.programs.foundCount.one"
+                    : "agents.programs.foundCount.other",
+                  { count: found.length },
+                )}
+              </AgentChip>
+            </span>
+          }
+          action={refresh}
+        >
+          <SettingsGroup>
+            {found.map((client) => {
+              const pairing = settings.pairings.find((each) => each.client === client.id) ?? null;
+              const ticked = hostedEnabled.has(client.id);
+              const checksOnly = checksOnlySet.has(client.id);
+              const externallyConfigured = pairing !== null && !tickedOnly.has(pairing.id);
+              return (
+                <FoundProgramRow
+                  key={client.id}
+                  client={client}
+                  pairing={pairing}
+                  ticked={ticked}
+                  checksOnly={checksOnly}
+                  externallyConfigured={externallyConfigured}
+                  settings={settings}
+                  folders={folders}
+                  broken={pairing ? (repairNeeds?.has(pairing.id) ?? false) : false}
+                  justSetUp={justSetUp}
+                  onToggle={toggleProgram}
+                  onSetUpExternal={onSetUpExternal}
+                  onRepaired={onRepaired}
+                  onUndone={onUndone}
+                  onInstallReopened={onInstallReopened}
+                  onDisconnected={onDisconnected}
+                />
+              );
+            })}
+          </SettingsGroup>
+        </SettingsSection>
+      )}
 
       {missing.length > 0 && (
         <SettingsSection

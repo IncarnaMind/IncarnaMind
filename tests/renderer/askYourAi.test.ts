@@ -179,7 +179,6 @@ const { createRoot } = await import("react-dom/client");
 const { useAppStore } = await import("../../src/renderer/src/store");
 const { useNotices } = await import("../../src/renderer/src/notices");
 const { useAnswers } = await import("../../src/renderer/src/answers");
-const { askInAssistant } = await import("../../src/renderer/src/conversations");
 const {
   askAgent,
   askedAbout,
@@ -201,16 +200,8 @@ const { noteScopeOutsideOf } = await import("../../src/renderer/src/noteScopeNot
 const { searchWebWithOwnAi } = await import("../../src/renderer/src/askAboutNote");
 const { askInNote } = await import("../../src/renderer/src/ownAiInNote");
 const { useHomeView } = await import("../../src/renderer/src/home");
-const { comparisonCommands } = await import("../../src/renderer/src/commands/comparisons");
-const { composerKey } = await import("../../src/renderer/src/composer");
-const { useFoldForOwnAi, useHiddenForOwnAi, useOwnAiPillAt } = await import(
-  "../../src/renderer/src/ownAiPanel"
-);
-const { useQuietAssistant } = await import("../../src/renderer/src/quietAssistant");
+const { useOwnAiPillAt, useOwnAiRead } = await import("../../src/renderer/src/ownAiPanel");
 // Loaded by path, as the other component tests are: the node typecheck reads no JSX.
-const noticePath = "../../src/renderer/src/components/providers/ChatReadinessNotice.tsx";
-const { ChatReadinessNotice }: { ChatReadinessNotice: ComponentType<{ mindId: string }> } =
-  await import(noticePath);
 const checkNotReadyPath = "../../src/renderer/src/editor/CheckNotReady.tsx";
 const {
   CheckNotReady,
@@ -286,34 +277,25 @@ function user(
   } as never);
 }
 
-/** The window as the User finds it: folded or not, its rail (out of sight while quiet), and the pill. */
-async function windowShown(): Promise<{
-  folded: boolean;
-  rail: boolean;
-  quiet: boolean;
-  pill: OwnAiPill | null;
-}> {
+/** The pill that asks the User's own AI about the Note, once their AIs are read. */
+async function pillShown(): Promise<OwnAiPill | null> {
   const container = page.createElement("div", {});
   page.body.append(container);
   const root = createRoot(container);
   let pill: OwnAiPill | null = null;
-  let quiet = false;
   const Probe = () => {
-    useFoldForOwnAi();
+    useOwnAiRead();
     pill = useOwnAiPillAt(MIND);
-    quiet = useQuietAssistant();
     return null;
   };
   await act(async () => root.render(createElement(Probe)));
-  // The agents are read, then the fold is kept through the core.
   await act(async () => undefined);
   await act(async () => undefined);
   unmount = async () => {
     await act(() => root.unmount());
     container.remove();
   };
-  const folded = useAppStore.getState().layout?.assistant.folded === true;
-  return { folded, rail: folded && !quiet, quiet, pill };
+  return pill;
 }
 
 let unmount: (() => Promise<void>) | null = null;
@@ -325,20 +307,6 @@ async function checkLine(readiness: Extract<ChatReadiness, { ready: false }>) {
   const root = createRoot(container);
   await act(async () => root.render(createElement(CheckNotReady, { mindId: MIND, readiness })));
   // The agents are read from the core as the card shows.
-  await act(async () => undefined);
-  unmount = async () => {
-    await act(() => root.unmount());
-    container.remove();
-  };
-  return container as unknown as HTMLElement;
-}
-
-async function lineAbove(): Promise<HTMLElement> {
-  const container = page.createElement("div", {});
-  page.body.append(container);
-  const root = createRoot(container);
-  await act(async () => root.render(createElement(ChatReadinessNotice, { mindId: MIND })));
-  // The agents are read from the core as the Note shows.
   await act(async () => undefined);
   unmount = async () => {
     await act(() => root.unmount());
@@ -365,145 +333,37 @@ beforeEach(() => {
 afterEach(async () => {
   await unmount?.();
   unmount = null;
-  Object.assign(view, { location: { search: "" } });
 });
 
-describe("the line above a Note", () => {
-  // protects=a User with their own AI and no model is never asked for a model above a Note, while one with neither still is and one with a model sees nothing; fails_when=the agent User gets any line, or either other User's line changes
-  test("with an agent and no model: none; with neither: Asking needs your AI; with a model: none", async () => {
-    user(NO_MODEL, [pairing("Claude Code", "claude-code"), pairing("VS Code", "vscode")]);
-    expect((await lineAbove()).textContent).toBe("");
-    await unmount?.();
-    user(MODEL, [pairing("Claude Code", "claude-code")]);
-    expect((await lineAbove()).textContent).toBe("");
-    await unmount?.();
-    user(NO_MODEL, []);
-    const line = await lineAbove();
-    expect(line.textContent).toContain("Asking needs your AI");
-    expect(line.textContent).toContain("Connect your AI");
-    expect(line.textContent).not.toContain("Claude Code");
-  });
-});
-
-describe("the assistant and its pill", () => {
+describe("the pill that asks the User's own AI", () => {
   const agents = [pairing("Claude Code", "claude-code"), pairing("VS Code", "vscode")];
   /** Agents reached only through their own apps: the pill asks them. */
   const desktop = [pairing("Claude", "claude-desktop"), pairing("VS Code", "vscode")];
 
-  // protects=#4255: without the test-only panel switch, even a profile with a model never shows the old assistant panel or mutates saved layout; its own AI pill shows as for a no-model profile; fails_when=the panel shows or saved layout is mutated
-  test("by default (#4255), every profile hides the old panel without mutating saved layout", async () => {
-    const checkHidden = async (
-      readiness: ChatReadiness,
-      list: AgentPairing[],
-      expectedPill: OwnAiPill | null,
-    ) => {
-      user(readiness, list, "en", { ...DEFAULT_ASSISTANT, folded: false, foldedBy: "user" });
-      let hidden = false;
-      const shown = await (async () => {
-        const container = page.createElement("div", {});
-        page.body.append(container);
-        const root = createRoot(container);
-        let pill: OwnAiPill | null = null;
-        let quiet = false;
-        const Probe = () => {
-          useFoldForOwnAi();
-          hidden = useHiddenForOwnAi();
-          pill = useOwnAiPillAt(MIND);
-          quiet = useQuietAssistant();
-          return null;
-        };
-        await act(async () => root.render(createElement(Probe)));
-        await act(async () => undefined);
-        await act(async () => undefined);
-        unmount = async () => {
-          await act(() => root.unmount());
-          container.remove();
-        };
-        return { hidden, quiet, pill };
-      })();
-      expect(shown).toEqual({ hidden: true, quiet: true, pill: expectedPill });
-      expect(useAppStore.getState().layout?.assistant.folded).toBe(false);
-      await unmount?.();
-    };
-    await checkHidden(NO_MODEL, desktop, { mindId: MIND, documentId: null, agents: desktop });
-    await checkHidden(MODEL, desktop, { mindId: MIND, documentId: null, agents: desktop });
-    await checkHidden(MODEL, [], null);
-  });
-
-  // protects=a User with only their own AI who never opened or folded the assistant finds it out of sight, no rail, with a pill that asks that AI about the Note; fails_when=it stays open, a rail shows, or no pill offers their AI
-  test("with an agent and no model: folded out of sight for them, no rail, and the pill asks it", async () => {
-    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
+  // protects=every profile, with a model set up in the app or not, gets the pill that asks its own AI about the Note, and none with no AI connected (#4255); fails_when=a model set up hides the pill, or a pill shows with no AI to ask
+  test("asks the AIs connected, whatever model is set up, and is not there with none", async () => {
     user(NO_MODEL, desktop);
-    const shown = await windowShown();
-    expect(shown).toEqual({
-      folded: true,
-      rail: false,
-      quiet: true,
-      pill: { mindId: MIND, documentId: null, agents: desktop },
-    });
-    expect(useAppStore.getState().layout?.assistant.foldedBy).toBe("agent");
+    expect(await pillShown()).toEqual({ mindId: MIND, documentId: null, agents: desktop });
+    await unmount?.();
+    user(MODEL, desktop);
+    expect(await pillShown()).toEqual({ mindId: MIND, documentId: null, agents: desktop });
+    await unmount?.();
+    user(MODEL, []);
+    expect(await pillShown()).toBeNull();
+    await unmount?.();
+    user(NO_MODEL, []);
+    expect(await pillShown()).toBeNull();
   });
 
   // protects=a Note whose agent IncarnaMind runs in the background asks from its own input at its foot, so the pill gives way there; where its command line isn't on this computer, the pill still asks it by its link (#3627); fails_when=the pill and the Note's input both offer to ask, or a Note offers an input that can only open the link
   test("a Note whose agent runs in the background has its own input, not the pill", async () => {
-    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
     bridge.runsHere = ["claude-code"];
     user(NO_MODEL, agents);
-    expect(await windowShown()).toEqual({ folded: true, rail: false, quiet: true, pill: null });
+    expect(await pillShown()).toBeNull();
     await unmount?.();
     bridge.runsHere = [];
     user(NO_MODEL, agents);
-    expect(await windowShown()).toEqual({
-      folded: true,
-      rail: false,
-      quiet: true,
-      pill: { mindId: MIND, documentId: null, agents },
-    });
-  });
-
-  // protects=with only their own AI the panel is never shown, even where they opened or folded it themselves before (#3612): no panel, no rail, and the pill asks; one they had open is folded for their AI, so a window opened again shows nothing of it before their AI is known; fails_when=a place they kept brings the panel or its rail back
-  test("a place they kept is out of sight too, with the pill", async () => {
-    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
-    user(NO_MODEL, desktop, "en", { ...DEFAULT_ASSISTANT, folded: false, foldedBy: "user" });
-    expect(await windowShown()).toEqual({
-      folded: true,
-      rail: false,
-      quiet: true,
-      pill: { mindId: MIND, documentId: null, agents: desktop },
-    });
-    expect(useAppStore.getState().layout?.assistant.foldedBy).toBe("agent");
-    await unmount?.();
-    user(NO_MODEL, desktop, "en", { ...DEFAULT_ASSISTANT, folded: true, foldedBy: "user" });
-    expect(await windowShown()).toEqual({
-      folded: true,
-      rail: false,
-      quiet: true,
-      pill: { mindId: MIND, documentId: null, agents: desktop },
-    });
-  });
-
-  // protects=under the test-only panel switch, a User with a model keeps the assistant as it was: open, or folded to its rail, with no agent's pill; fails_when=it is folded, loses the rail or gets the agent's pill
-  test("with a model under the test-only switch: as before", async () => {
-    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
-    user(MODEL, agents);
-    expect(await windowShown()).toEqual({ folded: false, rail: false, quiet: false, pill: null });
-    await unmount?.();
-    user(MODEL, agents, "en", { ...DEFAULT_ASSISTANT, folded: true, foldedBy: "user" });
-    expect(await windowShown()).toEqual({ folded: true, rail: true, quiet: false, pill: null });
-  });
-
-  // protects=a User with neither a model nor an AI meets no assistant: no column, no rail, no pill (#3767); fails_when=the assistant opens, its rail shows or a pill floats
-  test("with neither a model nor an AI: no assistant", async () => {
-    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
-    user(NO_MODEL, []);
-    expect(await windowShown()).toEqual({ folded: true, rail: false, quiet: true, pill: null });
-  });
-
-  // protects=under the test-only panel switch, a fold made only for the User's own AI goes once they set up a model; fails_when=it stays folded for a User with a model who never folded it
-  test("set up a model under the test-only switch, and the fold made for their AI goes", async () => {
-    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
-    user(MODEL, agents, "en", { ...DEFAULT_ASSISTANT, folded: true, foldedBy: "agent" });
-    expect(await windowShown()).toEqual({ folded: false, rail: false, quiet: false, pill: null });
+    expect(await pillShown()).toEqual({ mindId: MIND, documentId: null, agents });
   });
 });
 
@@ -694,30 +554,6 @@ describe("a sentence the User asked their AI to fix (#3419)", () => {
       askedAbout([request(null)], agents, "check-1", "Gross margin was 38.1% in Q3."),
     ).toBeNull();
     expect(askedAbout([request(null)], [], "check-1", sentence)).toBeNull();
-  });
-});
-
-describe("a Question in the chat box with no model", () => {
-  const input = { mindId: MIND, text: "What did fuel cost in 2025?" };
-
-  // protects=with the User's own AI connected the chat box offers it, the words kept; with none, the box says what asking needs and no model's setup waits on it (#3767); fails_when=the Question waits for a model, or the box says nothing
-  test("offers the User's own AI where one is connected, else says what asking needs", async () => {
-    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
-    user(NO_MODEL, [pairing("Claude Code", "claude-code")]);
-    await lineAbove();
-    expect(await askInAssistant(input)).toBe(false);
-    expect(useAnswers.getState().blocked[composerKey(MIND)]).toMatchObject({
-      kind: "not-ready",
-    });
-    await unmount?.();
-
-    user(NO_MODEL, []);
-    await lineAbove();
-    expect(await askInAssistant(input)).toBe(false);
-    expect(useAnswers.getState().blocked[composerKey(MIND)]).toMatchObject({
-      kind: "not-ready",
-      readiness: { reason: "no-provider" },
-    });
   });
 });
 
@@ -1035,19 +871,16 @@ describe("a Check handed to the User's own AI says how it goes, until its marks 
     }
   });
 
-  // protects=a model set up while the User's own AI is asked to check ends that ask, so the Note offers its own Check again rather than an asked line no press can clear, while an Organize asked of it stays the User's own AI's (#3587); fails_when=the asked line or state for the check outlives the model's setup, or the Organize's ask goes with it
-  test("a model set up meanwhile ends the asked check, and only it", async () => {
+  // protects=a model set up while the User's own AI is asked to check ends that ask, so the Note offers its own Check again rather than an asked line no press can clear (#3587); fails_when=the asked line or state for the check outlives the model's setup
+  test("a model set up meanwhile ends the asked check", async () => {
     user(NO_MODEL, [codex]);
     expect(await askAgent(codex, MIND, { kind: "check" })).toBe(true);
-    expect(await askAgent(codex, null, { kind: "organize", target: { ids: null } })).toBe(true);
     const { container, part } = await askedLine();
     expect(part("checks-asked")?.dataset.state).toBe("asked");
 
     await act(async () => useAppStore.setState({ chatReadiness: MODEL }));
     expect(container.textContent).toBe("");
-    expect(Object.values(useAgentAsked.getState().byKey).map((each) => each.for)).toEqual([
-      { kind: "organize", target: { ids: null } },
-    ]);
+    expect(Object.values(useAgentAsked.getState().byKey)).toEqual([]);
   });
 
   // protects=while a check is asked, Ask again's ⌄ also offers Continue in the open chat, and choosing it asks the same AI for the chat the User has open and keeps the check asked, reading as copied (#3588); fails_when=the asked line's ⌄ lacks the choice, it asks for a new chat, or the line drops the asked state or still reads as opened
@@ -1818,19 +1651,6 @@ describe("asks with no connected AI say Asking needs your AI · Connect your AI 
       bridge.noteAgents = null;
       useHomeView.setState({ askScope: null, askFocusSeq: 0 });
     }
-  });
-
-  test("Compare Documents is not offered in the palette for a profile with a model unless the test panel switch is on", () => {
-    const compare = comparisonCommands.find((each) => each.id === "comparison.start");
-    if (!compare) throw new Error("comparison.start command not found.");
-    user(MODEL, []);
-    Object.assign(view, { location: { search: "" } });
-    expect(compare.when?.({} as never)).toBe(false);
-    Object.assign(view, { location: { search: "?testAssistantPanel=1" } });
-    expect(compare.when?.({} as never)).toBe(true);
-    user(NO_MODEL, []);
-    expect(compare.when?.({} as never)).toBe(false);
-    Object.assign(view, { location: { search: "" } });
   });
 
   test("outside-connected Claude Code with program installed runs in window; without program installed hands off by link (B2)", async () => {

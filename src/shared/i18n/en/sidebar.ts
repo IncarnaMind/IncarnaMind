@@ -23,6 +23,5 @@ export const messages = {
   "sidebar.search": "Search",
   "sidebar.settings": "Settings",
   "sidebar.show": "Show sidebar",
-  "sidebar.show.taggingNeedsYou": "Show sidebar · Tagging needs you",
   "sidebar.shown.announce": "Sidebar shown",
 } as const satisfies Record<string, string>;

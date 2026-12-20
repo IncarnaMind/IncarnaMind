@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  quotingNow,
-  StreamedWriteParser,
-  sayingNow,
-  writingNow,
-} from "../../src/main/streamedInput";
+import { quotingNow, StreamedWriteParser, writingNow } from "../../src/main/streamedInput";
 
 /** A call's input as Claude Code streams it: whole JSON, cut at `cut` characters. */
 const cutAt = (input: unknown, cut: number) => JSON.stringify(input).slice(0, cut);
@@ -77,21 +72,6 @@ describe("what a call is writing, from its input as it streams (#3677)", () => {
     expect(quotingNow("read_passages", JSON.stringify({ passageId: "p-one" }))).toBeNull();
     expect(quotingNow("cite", '{"citations":[{"passageId":"p\\u002done","quote":"x"}]}')).toBe(
       "p-one",
-    );
-  });
-
-  // protects=what the AI thinks reaches the line in words that say something: a sentence or paragraph just begun waits until it has a few words, the ones before it stand meanwhile, in English and Chinese; fails_when=the line shows "Thinking · I'm nar"
-  it("gives a thought up to where it says something", () => {
-    expect(sayingNow("I'm nar")).toBeNull();
-    expect(sayingNow("I'm narrowing the search")).toBe("I'm narrowing the search");
-    expect(sayingNow("**Grouping the clinics**\n\nI've")).toBe("**Grouping the clinics**");
-    expect(sayingNow("I've read the ten interviews. Now I'm")).toBe(
-      "I've read the ten interviews.",
-    );
-    expect(sayingNow("现在")).toBeNull();
-    expect(sayingNow("我已经读完十份访谈。现在")).toBe("我已经读完十份访谈。");
-    expect(sayingNow("我已经读完了十份访谈，正在按主题归类每家店的反馈")).toBe(
-      "我已经读完了十份访谈，正在按主题归类每家店的反馈",
     );
   });
 });

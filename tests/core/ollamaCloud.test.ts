@@ -214,12 +214,7 @@ describe("Ollama cloud models", () => {
 });
 
 describe("Ollama cloud labels", () => {
-  const keys = [
-    "composer.model.group.cloud",
-    "composer.model.hint.cloud",
-    "composer.model.via.cloud",
-    "providers.settings.cloud",
-  ] as const;
+  const keys = ["providers.settings.cloud"] as const;
 
   test.each(keys)("%s is written in English and in Chinese", (key) => {
     expect(en[key]).toMatch(/cloud/i);

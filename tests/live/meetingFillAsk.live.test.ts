@@ -785,10 +785,6 @@ describe.skipIf(!ARGS)("the ask for a fill's records, on a real model (#3099)", 
         });
         try {
           if (stoppedAtCap) throw new Error("Stopped at the spend cap: this try is not run.");
-          await core.saveLibrarySettings({
-            ...(await core.getLibrary()).settings,
-            automatic: false,
-          });
           await core.updateSettings({
             user: { language: call.language, monthlyCap: { amount: CAP_USD, currency: "USD" } },
           });

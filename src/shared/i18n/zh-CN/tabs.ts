@@ -35,7 +35,6 @@ export const messages = {
   "tabs.preview": "{title} · 预览：打开下一个时会替换它。双击即可保留",
   "tabs.recordingTime": "{status} {time}",
   "tabs.resize": "调整各栏宽度：← 和 → 也可移动；双击可让各栏等宽",
-  "tabs.split": "向右拆分（{shortcut}）",
   "tabs.tabMenu": "“{title}”的更多操作",
   "tabs.unpin": "取消置顶“{title}”",
   "tabs.writing": "正在生成回答",

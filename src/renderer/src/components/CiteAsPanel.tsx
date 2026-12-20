@@ -28,7 +28,7 @@ import {
 import { useAppStore } from "../store";
 import { useUndo } from "../undo";
 import { type ProblemAction, ProblemLine, ProblemMark } from "./ProblemLine";
-import { ReviewRing } from "./TagColour";
+import { ReviewRing } from "./ReviewRing";
 import { TypingTextarea } from "./TypingTextarea";
 import { buttonStyle } from "./ui";
 

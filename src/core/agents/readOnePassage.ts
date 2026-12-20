@@ -128,6 +128,7 @@ export function createReadOnePassage(tools: PassageReadTools) {
         each.contentHash,
         each.text,
         placeOf(each),
+        each.documentKind,
       );
       textShown = formatCitedWindow(each.text, 0, each.text.length, indexed);
       if (timedShown !== undefined) {

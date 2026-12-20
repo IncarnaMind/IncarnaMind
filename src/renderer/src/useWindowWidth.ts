@@ -1,5 +1,5 @@
-import { useMemo, useSyncExternalStore } from "react";
-import { groupsMergedAt } from "./assistantPlace";
+import { useSyncExternalStore } from "react";
+import { groupsMergedAt } from "./groupWidths";
 import { useCardWidth } from "./layoutSlice";
 
 const subscribeToResize = (onChange: () => void) => {
@@ -10,16 +10,6 @@ const subscribeToResize = (onChange: () => void) => {
 /** The window's width, followed as it is resized. */
 export const useWindowWidth = () =>
   useSyncExternalStore(subscribeToResize, () => window.innerWidth);
-
-/** The window's height, followed as it is resized. */
-const useWindowHeight = () => useSyncExternalStore(subscribeToResize, () => window.innerHeight);
-
-/** The window's size, followed as it is resized. */
-export function useWindowSize(): { width: number; height: number } {
-  const width = useWindowWidth();
-  const height = useWindowHeight();
-  return useMemo(() => ({ width, height }), [width, height]);
-}
 
 /**
  * Whether there is no room for groups side by side: they merge into one

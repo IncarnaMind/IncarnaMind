@@ -171,16 +171,7 @@ test("with Claude Code on this computer, a Note is asked from its own input alon
     await shot(window, "one-way-palette-en");
     await window.keyboard.press("Escape");
 
-    // Background tagging is frozen while Tags are frozen, and the sidebar's foot says nothing of it.
-    await expect
-      .poll(() =>
-        window.evaluate(async () =>
-          (
-            await (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments()
-          ).map((each) => each.tagging),
-        ),
-      )
-      .toEqual(["off"]);
+    // No Document is tagged by itself, and the sidebar's foot says nothing of it.
     await expect(window.getByTestId("sidebar-footer").getByTestId("tagging-waiting")).toHaveCount(
       0,
     );
@@ -192,11 +183,8 @@ test("with Claude Code on this computer, a Note is asked from its own input alon
     await expect(window.locator("[data-ask-pill]")).toHaveCount(0);
     await shot(window, "one-way-document-en");
 
-    // Settings › AI names what Organize uses, their AI, rather than a model it lacks.
+    // Settings › AI doesn't say a model is missing.
     const settings = await openSettings(window, "ai");
-    await expect(settings.getByTestId("models-sorting").locator("option:checked")).toHaveText(
-      "Your AI",
-    );
     await expect(settings).not.toContainText("No model yet");
 
     // Disconnected, the assistant doesn't come back: the Note's foot says what asking needs.

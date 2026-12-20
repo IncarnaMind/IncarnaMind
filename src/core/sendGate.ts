@@ -9,7 +9,7 @@
  * throws `ConsentNeededError`, so it waits as it does before it starts.
  */
 import { RetryError, wrapLanguageModel } from "ai";
-import type { CloudReadPermit, DataFlowId, ExternalService } from "./api";
+import type { DataFlowId, ExternalService } from "./api";
 import type { Consent } from "./consent";
 import { ConsentNeededError, ConsentRevokedError, LocalModeError } from "./errors";
 import type { ApiEmbeddingModel } from "./providers/embeddings";
@@ -53,17 +53,6 @@ function checkedBefore<T extends object>(model: T, method: string, check: () => 
   });
 }
 
-const carriesImages = (
-  prompt: readonly { content: string | readonly { type: string; mediaType?: string }[] }[],
-) =>
-  prompt.some(
-    (message) =>
-      typeof message.content !== "string" &&
-      message.content.some(
-        (part) => part.type === "file" && part.mediaType?.startsWith("image/") === true,
-      ),
-  );
-
 export function createSendGate(consent: Consent, localOnly: () => boolean) {
   const stopInLocalMode = (flowId: DataFlowId, service: ExternalService): void => {
     if (localOnly() && !consent.onThisComputer(flowId, service.id)) throw new LocalModeError();
@@ -87,43 +76,28 @@ export function createSendGate(consent: Consent, localOnly: () => boolean) {
       model: ChatLanguageModel,
       flowId: DataFlowId,
       service: ExternalService | null,
-      permit?: CloudReadPermit,
     ): ChatLanguageModel {
       if (!service) return model;
-      const allowed = () => {
-        if (permit?.flow === flowId && permit.serviceId === service.id) {
-          stopInLocalMode(flowId, service);
-          return;
-        }
-        check(flowId, service);
-      };
-      const checkAll = (
-        prompt: readonly { content: string | readonly { type: string; mediaType?: string }[] }[],
-      ) => {
-        allowed();
-        if (flowId === "classification" && carriesImages(prompt)) {
-          check("scan-images", service);
-        }
-      };
+      const allowed = () => check(flowId, service);
       return wrapLanguageModel({
         model,
         middleware: {
           specificationVersion: "v4",
           wrapGenerate: async ({ doGenerate, params }) => {
-            checkAll(params.prompt);
+            allowed();
             const loading = pendingModelLoad(model);
             if (loading) {
               await loading;
-              checkAll(params.prompt);
+              allowed();
             }
             return doGenerate();
           },
           wrapStream: async ({ doStream, params }) => {
-            checkAll(params.prompt);
+            allowed();
             const loading = pendingModelLoad(model);
             if (loading) {
               await loading;
-              checkAll(params.prompt);
+              allowed();
             }
             return doStream();
           },

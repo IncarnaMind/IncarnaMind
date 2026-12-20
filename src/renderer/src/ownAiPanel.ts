@@ -1,20 +1,13 @@
 /**
- * The assistant for a User who set up no model in IncarnaMind (#3373, #3612, #3767): their own AI
- * is the way to ask, connected or not yet, so its panel is never shown, whatever place was kept,
- * and a Note asks their own AI from its foot, or says there how to connect one (#3764). The one
- * exception is a Conversation they already have, opened to be read: the panel shows it until they
- * fold it. Folded for their AI, it opens as it was once a model is set up.
+ * Asking goes to the User's own AI (#3373, #3612, #3767): a Note asks it from its foot, or says
+ * there how to connect one (#3764), and ⌘J hands it the Note or the Document in front.
  */
-import { useEffect } from "react";
-import { create } from "zustand";
 import type { AgentPairing, ChatReadiness } from "../../core/api";
 import {
   agentsToAsk,
-  noModel,
   noteAgentsNow,
   useAgentsToAsk,
   useConnectedAgentsRead,
-  useNoModel,
   useNoteAgents,
   useNoteAgentsRead,
   useReadAgentsToAsk,
@@ -24,32 +17,12 @@ import { assistantTabOf, documentsOnScreenOf, groupsMerged } from "./layoutSlice
 import { useAppStore } from "./store";
 import { useGroupsMerged } from "./useWindowWidth";
 
-/**
- * Test-only switch (#4255): in test builds launched with `--incarnamind-test-assistant-panel`,
- * specs that exercise the retired right-hand assistant panel still see it as before. In every
- * real build (`MODE !== "test"`) this compiles to `false` so no profile ever sees the old panel.
- */
-export const legacyAssistantPanelAllowed = (): boolean =>
-  import.meta.env.MODE === "test" &&
-  typeof window !== "undefined" &&
-  new URLSearchParams(window.location?.search ?? "").has("testAssistantPanel");
-
-/** Only their own AI asks for the User: always true unless the test-only panel switch is on (#4255). */
-export function useOwnAiOnly(): boolean | null {
-  const known = useAppStore((state) => state.chatReadiness !== null);
-  const without = useNoModel();
-  if (!legacyAssistantPanelAllowed()) return true;
-  return known ? without : null;
-}
-
-export const ownAiOnlyNow = (): boolean => (!legacyAssistantPanelAllowed() ? true : noModel());
-
-/** Readiness shown when asking needs an AI: uses chatReadiness when not ready, else no-provider in own-AI-only mode (#4255). */
+/** Why a request that needs a model set up in IncarnaMind can't run: its own reason when it has one, else that none is set up (#4255). */
 export function ownAiNotReady(
   readiness: ChatReadiness | null,
-): Extract<ChatReadiness, { ready: false }> | null {
+): Extract<ChatReadiness, { ready: false }> {
   if (readiness && !readiness.ready) return readiness;
-  return ownAiOnlyNow() ? { ready: false, reason: "no-provider" } : null;
+  return { ready: false, reason: "no-provider" };
 }
 
 /** Escapes an id for a CSS attribute selector, tolerating Node test environments without `CSS`. */
@@ -66,50 +39,11 @@ export function noteConnectOf(mindId: string): HTMLElement | null {
   );
 }
 
-/** A Conversation the User opened to read, which the panel shows until they fold it. */
-const useReading = create<{ reading: boolean }>(() => ({ reading: false }));
-
-export const readConversationForOwnAi = (): void => {
-  if (!legacyAssistantPanelAllowed()) return;
-  useReading.setState({ reading: true });
-};
-
-/** The panel is out of sight for every real profile (and for no-model profiles in panel specs). */
-export function useHiddenForOwnAi(): boolean {
-  const only = useOwnAiOnly();
-  const reading = useReading((state) => state.reading);
-  if (!legacyAssistantPanelAllowed()) return true;
-  return only === true && !reading;
-}
-
-export const hiddenForOwnAiNow = (): boolean =>
-  !legacyAssistantPanelAllowed() ? true : ownAiOnlyNow() && !useReading.getState().reading;
-
-/**
- * Keeps own-AI agents read for the window; when the test-only panel switch is on, also folds the
- * assistant for a User with only their own AI unless reading a Conversation (#3612).
- */
-export function useFoldForOwnAi(): void {
+/** Keeps the User's own AIs read for the window: who may be asked, and about what ⌘J asks. */
+export function useOwnAiRead(): void {
   useReadAgentsToAsk(null);
   useReadAskedOn();
   useClaudeCodeInstallAvailability();
-  const only = useOwnAiOnly();
-  const reading = useReading((state) => state.reading);
-  const place = useAppStore((state) => state.layout?.assistant ?? null);
-  useEffect(() => {
-    if (!legacyAssistantPanelAllowed()) return;
-    if (only === null || !place) return;
-    // Folded by the User, the Conversation they were reading goes out of sight with it.
-    if (reading && place.folded) {
-      useReading.setState({ reading: false });
-      return;
-    }
-    const { placeAssistant } = useAppStore.getState();
-    if (only && !place.folded && !reading) void placeAssistant({ folded: true, foldedBy: "agent" });
-    else if (!only && place.folded && place.foldedBy === "agent") {
-      void placeAssistant({ folded: false, foldedBy: null });
-    }
-  }, [only, place, reading]);
 }
 
 export interface OwnAiPill {
@@ -161,12 +95,10 @@ export const runsInBackground = (pairing: AgentPairing, runsHere: readonly strin
   pairing.client !== null && runsHere.includes(pairing.client);
 
 const pillOf = (
-  hidden: boolean,
   on: AskedOn,
   agents: readonly AgentPairing[],
   noteAgents: readonly AgentPairing[],
 ): OwnAiPill | null =>
-  hidden &&
   (on.mindId !== null || on.documentId !== null) &&
   agents.length > 0 &&
   // The Note's own input asks in its place.
@@ -193,29 +125,14 @@ function useReadAskedOn(): void {
   useReadAgentsToAsk(on.mindId, on.documentId ?? undefined);
 }
 
-/** Whether ⌘J asks the User's own AI, as `ownAiPillNow` reads it, followed. */
-export function useKeyAsksOwnAi(): boolean {
-  const hidden = useHiddenForOwnAi();
-  const on = useAskedOn();
-  const outside = useAgentsToAsk(on.mindId, on.documentId ?? undefined);
-  const hosted = useNoteAgents(on.mindId);
-  return pillOf(hidden, on, outside, on.mindId !== null ? hosted : outside) !== null;
-}
-
 /**
- * The Ask pill at the foot of Note `mindId`, which asks their own AI about that Note, with the
- * panel out of sight for a User with only their own AI; null otherwise. Each Note on screen has
+ * The Ask pill at the foot of Note `mindId`, which asks their own AI about that Note; null when
+ * no AI of theirs can be asked or the Note's own input asks in its place. Each Note on screen has
  * its own, as each has its own input, and none stands over a Document (#3764).
  */
 export function useOwnAiPillAt(mindId: string): OwnAiPill | null {
-  const hidden = useHiddenForOwnAi();
   useReadAgentsToAsk(mindId);
-  return pillOf(
-    hidden,
-    { mindId, documentId: null },
-    useAgentsToAsk(mindId),
-    useNoteAgents(mindId),
-  );
+  return pillOf({ mindId, documentId: null }, useAgentsToAsk(mindId), useNoteAgents(mindId));
 }
 
 /**
@@ -225,42 +142,23 @@ export function useOwnAiPillAt(mindId: string): OwnAiPill | null {
 export function ownAiPillNow(): OwnAiPill | null {
   const on = askedOnOf(groupsMerged());
   const outside = agentsToAsk(on.mindId, on.documentId ?? undefined);
-  return pillOf(
-    hiddenForOwnAiNow(),
-    on,
-    outside,
-    on.mindId !== null ? noteAgentsNow(on.mindId) : outside,
-  );
+  return pillOf(on, outside, on.mindId !== null ? noteAgentsNow(on.mindId) : outside);
 }
 
 /**
- * With only their own AI as the way to ask, none of theirs reads this Note, disconnected or never
+ * None of the User's AIs reads this Note, disconnected or never
  * given its Folder: its foot says so, with the one way to fix it (#3764).
  */
 export function useNoAiForNote(mindId: string): boolean {
-  const only = useOwnAiOnly();
   useReadAgentsToAsk(mindId);
   const agents = useConnectedAgentsRead(mindId);
   const noteAgents = useNoteAgentsRead(mindId);
-  return (
-    only === true &&
-    agents !== null &&
-    noteAgents !== null &&
-    agents.length === 0 &&
-    noteAgents.length === 0
-  );
+  return agents !== null && noteAgents !== null && agents.length === 0 && noteAgents.length === 0;
 }
 
-/** With only their own AI as the way to ask, none of theirs is connected: nothing offers to ask. */
+/** None of the User's AIs is connected: nothing offers to ask. */
 export function useNoAiConnected(): boolean {
-  const only = useOwnAiOnly();
   const agents = useConnectedAgentsRead(null);
   const noteAgents = useNoteAgentsRead(null);
-  return (
-    only === true &&
-    agents !== null &&
-    noteAgents !== null &&
-    agents.length === 0 &&
-    noteAgents.length === 0
-  );
+  return agents !== null && noteAgents !== null && agents.length === 0 && noteAgents.length === 0;
 }

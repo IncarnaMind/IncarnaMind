@@ -10,20 +10,15 @@ import {
 } from "../tests/helpers/fakeGitHub";
 import {
   acceptPlainTextKeys,
-  assistantAnswers,
-  catchCopies,
-  copied,
   createDataFolder,
   interceptOpenExternal,
   launchApp,
-  newMind,
   openProviderRow,
   pointAndClick,
   removeDataFolder,
   saveProvider,
   setLanguage,
   setWindowSize,
-  urlsOpened,
 } from "./app";
 
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
@@ -82,93 +77,10 @@ async function openSavedCopilot(window: Page): Promise<Locator> {
   return row;
 }
 
-async function askInANote(window: Page, question: string): Promise<void> {
-  await newMind(window);
-  await window.getByTestId("mind-editor").click();
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type(question);
-  await window.keyboard.press("Enter");
-}
-
-test("the saved plan's Sign in says what it costs and sends before anything is sent, shows GitHub's code, and Cancel keeps nothing; signed in, a Question is answered", async () => {
-  const { app, window } = await launchApp(dataDir, {
-    fakeChat: true,
-    copilot: github.origin,
-    ollama: NO_OLLAMA,
-    assistantPanel: true,
-  });
-  await interceptOpenExternal(app);
-  await setWindowSize(app, window, 900, 900);
-  await acceptPlainTextKeys(window);
-  await catchCopies(window);
-  const row = await openSavedCopilot(window);
-  const settings = window.getByTestId("settings");
-
-  await checkWidths(app, window, row, "settings-copilot-row");
-  await expect(row).not.toContainText("Experimental");
-  await pointAndClick(window, row.getByTestId("plans-copilot-sign-in"));
-
-  const notice = row.getByTestId("copilot-notice");
-  await expect(notice.getByRole("listitem")).toHaveText([
-    "Answers count toward your Copilot plan’s usage limits.",
-    "What you ask, edit or check, with the notes and the parts of your Documents it needs, goes to GitHub. · Details",
-  ]);
-  await expect(notice.getByTestId("copilot-sign-in")).toBeFocused();
-  expect(github.requests).toEqual([]);
-  await checkWidths(app, window, notice, "settings-copilot-notice");
-
-  await notice.getByTestId("copilot-notice-sends-details").click();
-  await expect(notice.getByTestId("copilot-notice-sends-list")).toHaveText(
-    "Your Questions, the note you’re in, passages from your Documents, and Document text for Tags go to GitHub under your account.",
-  );
-
-  await notice.getByTestId("copilot-sign-in").focus();
-  await window.keyboard.press("Enter");
-  const waiting = row.getByTestId("copilot-waiting");
-  await expect(waiting.getByTestId("copilot-code")).toHaveText(USER_CODE);
-  await expect(waiting.getByTestId("copilot-copy-code")).toBeFocused();
-  await expect(waiting).toContainText("Enter this code on GitHub’s page");
-  await expect(waiting).toContainText("Waiting for you to approve it in the browser…");
-  await expect(waiting).toContainText("Answers count toward your Copilot plan’s usage limits.");
-  await expect.poll(() => urlsOpened(app)).toEqual([`${github.origin}/login/device`]);
-  await pointAndClick(window, waiting.getByTestId("copilot-copy-code"));
-  expect(await copied(window)).toBe(USER_CODE);
-  await pointAndClick(window, waiting.getByTestId("copilot-reopen"));
-  await expect.poll(() => urlsOpened(app)).toHaveLength(2);
-  expect(github.requests[0]?.body).toEqual({
-    client_id: "Ov23liF4c8fKcl0K4ziJ",
-    scope: "read:user",
-  });
-  await checkWidths(app, window, waiting, "settings-copilot-code");
-
-  await waiting.getByTestId("copilot-cancel").focus();
-  await window.keyboard.press("Enter");
-  await expect(row.getByTestId("copilot-notice")).toBeVisible();
-  expect(await copilotAccount(window)).toEqual({ state: "signed-out" });
-
-  await pointAndClick(window, row.getByTestId("copilot-sign-in"));
-  await expect(row.getByTestId("copilot-code")).toHaveText(USER_CODE);
-  github.approve();
-  await expect(row.getByTestId("plans-copilot-sign-out")).toBeVisible();
-  await window.keyboard.press("Escape");
-  await expect(settings).toBeHidden();
-  await askInANote(window, "What does my plan cover?");
-  await expect(assistantAnswers(window).first()).toHaveAttribute("data-status", "done", {
-    timeout: 15_000,
-  });
-  expect(await copilotAccount(window)).toMatchObject({
-    state: "signed-in",
-    profile: "own",
-    login: LOGIN,
-  });
-  await app.close();
-});
-
 test("declining GitHub approval says so where it signs in and offers Try again, in English and Chinese", async () => {
   const { app, window } = await launchApp(dataDir, {
     copilot: github.origin,
     ollama: NO_OLLAMA,
-    assistantPanel: true,
   });
   await interceptOpenExternal(app);
   await setWindowSize(app, window, 900, 900);
@@ -207,7 +119,6 @@ test("an account GitHub says has no Copilot plan is told so where it signs in, i
   const { app, window } = await launchApp(dataDir, {
     copilot: github.origin,
     ollama: NO_OLLAMA,
-    assistantPanel: true,
   });
   await interceptOpenExternal(app);
   await setWindowSize(app, window, 900, 900);
@@ -233,7 +144,6 @@ test("Settings › AI: the saved Copilot plan opens its notice before signing in
     fakeChat: true,
     copilot: github.origin,
     ollama: NO_OLLAMA,
-    assistantPanel: true,
   });
   await interceptOpenExternal(app);
   await setWindowSize(app, window, 900, 760);
@@ -290,101 +200,5 @@ test("Settings › AI: the saved Copilot plan opens its notice before signing in
   await expect(row.getByTestId("plans-copilot-sign-in")).toBeVisible();
   await expect(row).not.toContainText(LOGIN);
   expect(await copilotAccount(window)).toEqual({ state: "signed-out" });
-  await app.close();
-});
-
-test("own sign-in: refusal, cancel and retry; the API-selected experimental profile still answers", async () => {
-  const { app, window } = await launchApp(dataDir, {
-    copilot: github.origin,
-    ollama: NO_OLLAMA,
-    assistantPanel: true,
-  });
-  await interceptOpenExternal(app);
-  await setWindowSize(app, window, 900, 760);
-  await acceptPlainTextKeys(window);
-  const row = await openSavedCopilot(window);
-  const settings = window.getByTestId("settings");
-  await expect(row).toContainText("Answers count toward your plan’s limits.");
-  await row.getByTestId("plans-copilot-sign-in").focus();
-  await window.keyboard.press("Enter");
-  await expect(row.getByTestId("copilot-sign-in")).toBeFocused();
-  await window.keyboard.press("Enter");
-  await expect(row.getByTestId("copilot-code")).toBeVisible();
-  github.approve();
-  await expect(row.getByTestId("plans-copilot-sign-out")).toBeVisible();
-  await window.keyboard.press("Escape");
-  await expect(settings).toBeHidden();
-
-  const refusal = {
-    kind: "error" as const,
-    status: 403,
-    body: JSON.stringify({ message: "Resource not accessible by integration" }),
-  };
-  github.replies.push(refusal, refusal, refusal, refusal);
-  await newMind(window);
-  await window.getByTestId("mind-editor").click();
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type("What does my plan cover?");
-  await window.keyboard.press("Enter");
-  const answer = assistantAnswers(window).last();
-  await expect(answer).toHaveAttribute("data-status", "failed", { timeout: 15_000 });
-  const line = answer.getByTestId("answer-error");
-  // No key is added in IncarnaMind (#3767): Sign in again is the line's one way back.
-  await expect(line).toHaveText(
-    "GitHub didn’t let IncarnaMind use your Copilot plan · Sign in again",
-  );
-
-  await checkWidths(app, window, line, "answer-copilot-refused");
-  await setLanguage(window, "zh-CN");
-  await expect(line).toContainText("GitHub 不允许 IncarnaMind 使用你的 Copilot 订阅");
-  await expect(line).not.toContainText("改用 API 密钥");
-  await setLanguage(window, "en");
-  await line.getByTestId("answer-error-action").focus();
-  await window.keyboard.press("Enter");
-  await expect(settings).toHaveAttribute("data-page", "ai");
-  await expect(row.getByTestId("plans-copilot-account")).toHaveText(
-    `Signed in to GitHub as ${LOGIN}`,
-  );
-  await pointAndClick(window, row.getByTestId("copilot-sign-in"));
-  await expect(row.getByTestId("copilot-code")).toHaveText(USER_CODE);
-  await screenshot(row, "settings-copilot-sign-in-again");
-  await pointAndClick(window, row.getByTestId("copilot-cancel"));
-  await expect(row.getByTestId("copilot-notice")).toBeVisible();
-  expect(await copilotAccount(window)).toMatchObject({ state: "signed-in", login: LOGIN });
-
-  await window.keyboard.press("Escape");
-  await expect(settings).toBeHidden();
-  await expect(answer).toHaveAttribute("data-status", "failed");
-
-  github.replies.length = 0;
-  await pointAndClick(window, line.getByTestId("answer-error-action"));
-  await expect(row.getByTestId("copilot-notice")).toBeVisible();
-  await pointAndClick(window, row.getByTestId("copilot-sign-in"));
-  await expect(row.getByTestId("copilot-code")).toBeVisible();
-  github.approve();
-  await expect(row.getByTestId("copilot-notice")).toBeHidden();
-  await expect(answer).toHaveAttribute("data-status", "done", { timeout: 15_000 });
-
-  const fallback = window.evaluate(async () => {
-    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    return bridge.signInToCopilot({ profile: "editor" });
-  });
-  await expect(row.getByTestId("copilot-code")).toHaveText(USER_CODE);
-  github.approve();
-  expect(await fallback).toMatchObject({ ok: true, status: { account: { profile: "editor" } } });
-  await expect(row.getByTestId("plans-copilot-account")).toHaveText(`Copilot Pro+ · ${LOGIN}`);
-  await expect(row.getByText("Experimental", { exact: true })).toBeVisible();
-  await window.keyboard.press("Escape");
-  await expect(settings).toBeHidden();
-  await window.keyboard.press("ControlOrMeta+j");
-  await window.keyboard.type("Can my plan still answer?");
-  await window.keyboard.press("Enter");
-  await expect(assistantAnswers(window)).toHaveCount(2);
-  await expect(assistantAnswers(window).nth(1)).toHaveAttribute("data-status", "done", {
-    timeout: 15_000,
-  });
-  expect(
-    github.requests.filter((request) => request.path === "/chat/completions").at(-1)?.headers,
-  ).toMatchObject({ "editor-version": "vscode/1.99.3", "copilot-integration-id": "vscode-chat" });
   await app.close();
 });

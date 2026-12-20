@@ -38,8 +38,8 @@ import {
  * Simplified Chinese typography and scrolling audit (#3766):
  * captures full-window stills across the five sizes of the type scale (Note H1–H3/body, Library,
  * Settings, ClaimCheck cards, first-run setup) plus every major scrolling pane on Windows/Linux
- * (Settings, Note page, Library list & Sidebar, Conversation column, Transcript sheet, Export &
- * Tags dialogs, Slash menu & Tags popover, and First-run setup panel), alongside computed CSS,
+ * (Settings, Note page, Library list & Sidebar, Conversation column, Transcript sheet, Export
+ * dialog, Slash menu, and First-run setup panel), alongside computed CSS,
  * scrollbar geometry, and Chromium's rendered platform fonts (CDP CSS.getPlatformFontsForNode).
  *
  * Excluded from local `npm run test:smoke` via `playwright.config.ts` unless explicitly named;
@@ -471,7 +471,7 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
     await addDocuments(window, [projectDoc, financeDoc, contractDoc, ...extraDocPaths]);
     await expectReadyDocuments(window, 24);
 
-    // Seed Chinese Folders and Tags so Library, Sidebar, Tags popover and Tags dialog all overflow.
+    // Seed Chinese Folders and Tags so the Library and the Sidebar overflow.
     await window.evaluate(async (extraTags) => {
       const api = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       const docs = await api.listDocuments();

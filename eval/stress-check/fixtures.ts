@@ -611,6 +611,7 @@ export function buildReportPdfFor300PageLib(): { buffer: Buffer; truth: TruthSen
  */
 export function build80ReferencePaper(): {
   pdf: Buffer;
+  referenceLines: string[];
   crossrefWorks: {
     DOI: string;
     title: string[];
@@ -820,6 +821,7 @@ export function build80ReferencePaper(): {
   }
   return {
     pdf: Buffer.from(buildPdf(pages)),
+    referenceLines: refLines,
     crossrefWorks,
     openAlexWorks,
     expectedCounts: {

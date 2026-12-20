@@ -8,11 +8,7 @@ import type {
 } from "../../src/core/api";
 import { agentFolderRows } from "../../src/renderer/src/agentFolders";
 import { documentOrFolderChoices } from "../../src/renderer/src/components/documentOrFolder";
-import {
-  folderIdOfDocument,
-  isListedDocument,
-  meetingHitsOf,
-} from "../../src/renderer/src/meetingTranscript";
+import { folderIdOfDocument, isListedDocument } from "../../src/renderer/src/meetingTranscript";
 import type * as Palette from "../../src/renderer/src/palette";
 import {
   blockedFrom,
@@ -22,7 +18,7 @@ import {
   scopeChoices,
   scopeCounts,
 } from "../../src/renderer/src/scope";
-import { keptInsideName, scopeOutsideWalls } from "../../src/renderer/src/walls";
+import { keptInsideName } from "../../src/renderer/src/walls";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 
 /*
@@ -284,9 +280,6 @@ describe("A meeting's Transcript is placed where its Note is", () => {
     expect(keptInsideName(walls, owned.id, null)).toBe("Vault");
     expect(keptInsideName(walls, owned.id, vault.id)).toBeNull();
     expect(keptInsideName({ ...walls, documentWalls: {} }, owned.id, null)).toBeNull();
-    const scope = { folderIds: [], tagIds: [], documentIds: [owned.id, lease.id] };
-    expect(scopeOutsideWalls(walls, scope, null)?.documentIds).toEqual([]);
-    expect(scopeOutsideWalls(walls, scope, vault.id)?.documentIds).toEqual([owned.id, lease.id]);
   });
 
   test("in Get info's Folder, its Note's", () => {
@@ -312,16 +305,5 @@ describe("A meeting's Transcript is placed where its Note is", () => {
     if (!choice) throw new Error("Not offered.");
     expect(blockedFrom(scope, choice, vault.id)).toBe(false);
     expect(blockedFrom(scope, choice, null)).toBe(true);
-  });
-
-  test("and the Library's search finds it as its Note's", () => {
-    const found = new Map([
-      [owned.id, hit(owned.id, 1_750)],
-      [lease.id, hit(lease.id, null)],
-    ]);
-    expect(meetingHitsOf(found, [lease, owned], [inVault]).map((each) => each.note.id)).toEqual([
-      inVault.id,
-    ]);
-    expect(meetingHitsOf(found, [lease, owned], [])).toEqual([]);
   });
 });
