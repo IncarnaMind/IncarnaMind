@@ -14,7 +14,7 @@ import { excerptOf, searchTerms, termQuery } from "../wordSearch";
 import { FIGURE_CANDIDATE_POOL, type RawPassageText, selectBestWithFigures } from "./figurePassage";
 import { indexedTextSql } from "./indexedText";
 import { keywordQuery, keywordTerms } from "./keywords";
-import { OWN_INDEX_CURRENT_SINCE } from "./processing";
+import { OWN_INDEX_CURRENT_SINCE } from "./ownIndexVersion";
 import { documentDataStamp, hasLegacyOwnCached, passageCatalog } from "./searchCatalog";
 import {
   CATALOG_RANK_MIN_DOCS,
