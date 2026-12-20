@@ -316,18 +316,17 @@ export interface LinkFolderOptions extends AddDocumentsOptions {
 export type SearchMode = "hybrid" | "keyword" | "vector";
 
 /**
- * Where a search on this computer stands among the Folder walls (#1934), judged as the Answer's
- * turn is: the turn a Question waits on, or the place one already asked recorded. A place whose
- * Folder isn't known reads nothing.
+ * Where a search on this computer stands among the Folder walls (#1934), judged by ids alone: a
+ * turn's Note or conversation, or a recorded Question's id, whose Note, Folder and deleted state
+ * the core reads itself (#2451). An unknown id, or a Question whose Folder isn't recorded, reads
+ * nothing.
  */
 export type PassageSearchPlace =
   | ({ kind: "turn" } & TurnPlace)
   | {
       kind: "asked";
-      /** The Note it was asked from, as the conversation recorded it; null: none (Home). */
-      askedFrom: { mindId: string | null; deleted?: boolean } | null;
-      /** The Folder recorded with it; left out: not recorded, and such a turn reads nothing. */
-      folderAskedIn?: string;
+      /** The recorded Question's id; the core reads its Note, Folder and deleted state itself. */
+      questionId: string;
     };
 
 export interface PassageSearchResult {

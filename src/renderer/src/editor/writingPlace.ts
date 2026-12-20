@@ -119,5 +119,7 @@ export const WritingPlace = Extension.create({
 /** Shows "Writing…" where the assistant writes next, or takes it away (null). */
 export function setWritingPlace(editor: Editor, place: Place | null, label = ""): void {
   if (editor.isDestroyed) return;
+  const current = writingPlaceKey.getState(editor.state);
+  if (current && current.place === place && (place === null || current.label === label)) return;
   editor.view.dispatch(editor.state.tr.setMeta(writingPlaceKey, { place, label }));
 }

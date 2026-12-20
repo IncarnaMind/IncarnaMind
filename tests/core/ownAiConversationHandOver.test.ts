@@ -864,9 +864,22 @@ describe("hand_over_file from a Note's conversation (#3653, #3963)", () => {
     const started = await core.askInNote({ mindId, words: "Hand over multi-claim deck" });
     await atFirstClaim.at;
     const callsAtStop = modelCalls;
-    await core.stopInNote(convOf(started));
-    await ended();
-    await toolDone;
+    let docRemoved = false;
+    const offRemoved = core.on("documents.removed", () => {
+      docRemoved = true;
+    });
+    try {
+      await core.stopInNote(convOf(started));
+      await ended();
+      await toolDone;
+      await vi.waitFor(async () => {
+        expect(docRemoved).toBe(true);
+        expect(await core.listDocuments()).toHaveLength(1);
+        expect((await core.listMinds()).map((m) => m.id)).toEqual([mindId]);
+      });
+    } finally {
+      offRemoved();
+    }
     atFirstClaim.open();
     await new Promise((resolve) => setTimeout(resolve, 150));
 

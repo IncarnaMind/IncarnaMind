@@ -621,8 +621,8 @@ export function buildRequestProfile(input: {
   let lastAskApproved = false;
   let lastAskToolCallId: string | undefined;
 
-  const emitModelTurn = (fromMs: number, toMs: number, endedBy: string) => {
-    if (toMs <= fromMs) return;
+  const emitModelTurn = (fromMs: number, toMs: number, endedBy: string, allowZero = false) => {
+    if (allowZero ? toMs < fromMs : toMs <= fromMs) return;
     modelTurn += 1;
     const thoughts = thoughtChunks.filter((ev) => ev.tsMs >= fromMs && ev.tsMs <= toMs);
     const firstThought = thoughts[0];
@@ -682,6 +682,8 @@ export function buildRequestProfile(input: {
         continue;
       }
       emitModelTurn(cursor, clampedStart, span.label);
+    } else if (modelTurn === 0 && lastActionKind === "startup") {
+      emitModelTurn(cursor, clampedStart, span.label, true);
     }
     stretches.push({
       kind: span.kind,
@@ -705,9 +707,18 @@ export function buildRequestProfile(input: {
   }
 
   // Remaining time before response:session/prompt (if the model ended without emitting text/tools, or thought after last tool).
-  if (promptDoneMs > cursor && lastActionKind !== "text" && !lastWasStreamedWrite) {
-    emitModelTurn(cursor, promptDoneMs, `end_turn (${promptResp?.stopReason ?? "done"})`);
-    cursor = promptDoneMs;
+  if (
+    (promptDoneMs > cursor || (modelTurn === 0 && promptResp !== undefined)) &&
+    lastActionKind !== "text" &&
+    !lastWasStreamedWrite
+  ) {
+    emitModelTurn(
+      cursor,
+      Math.max(cursor, promptDoneMs),
+      `end_turn (${promptResp?.stopReason ?? "done"})`,
+      modelTurn === 0,
+    );
+    cursor = Math.max(cursor, promptDoneMs);
   }
 
   // 4. End stretch: from cursor through response:session/prompt to finishedAtMs.

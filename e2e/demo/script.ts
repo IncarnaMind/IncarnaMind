@@ -88,11 +88,9 @@ export interface DemoScript {
     /** The template's command in ⌘K, in this language. */
     templateCommand: string;
     checkCommand: string;
-    compareCommand: string;
     recordCommand: string;
-    foldCommand: string;
     /** What is typed in ⌘K to find each command: the start of its name. */
-    typed: { check: string; compare: string; record: string };
+    typed: { check: string; record: string };
   };
 }
 
@@ -207,10 +205,8 @@ export const SCRIPTS: Record<DemoLanguage, DemoScript> = {
         name: translate("en", "meetings.template.interview"),
       }),
       checkCommand: "Check",
-      compareCommand: "Compare Documents…",
       recordCommand: "Record a meeting",
-      foldCommand: "Assistant: Fold",
-      typed: { check: "Check", compare: "Compare", record: "Record a" },
+      typed: { check: "Check", record: "Record a" },
     },
   },
   "zh-CN": {
@@ -319,10 +315,8 @@ export const SCRIPTS: Record<DemoLanguage, DemoScript> = {
         name: translate("zh-CN", "meetings.template.interview"),
       }),
       checkCommand: "核对",
-      compareCommand: "对比文档…",
       recordCommand: "录制会议",
-      foldCommand: "助手：收起",
-      typed: { check: "核对", compare: "对比文档", record: "录制会议" },
+      typed: { check: "核对", record: "录制会议" },
     },
   },
 };

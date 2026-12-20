@@ -413,6 +413,9 @@ describe("a request typed in one Note while another Note's Check runs (#3731, #4
     await expect.poll(() => s.ends.length, SECONDS).toBe(1);
     expect(s.ends[0]).toMatchObject({ mindId: s.B, outcome: "landed" });
     expect(await s.statesOf(s.B)).toEqual(["checked 2/2"]);
+    // The stand-in leaves the handed follow-up untaken, so core carries it in a new run; wait
+    // for it to land before teardown closes the database and deletes the data folder (#1741).
+    await s.landed(s.B, turnId);
   }, 90_000);
 
   // protects=#3731: discarding the waiting follow-up leaves Tide's Check running to its marks; fails_when=Tide's Check is stopped

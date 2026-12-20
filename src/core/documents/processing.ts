@@ -253,12 +253,7 @@ export const HAN_CURRENT_SINCE = 6;
  */
 export const NAME_INDEX_CURRENT_SINCE = 15;
 
-/**
- * The oldest version whose keyword upgrade also populated `passages_own_fts` with each Passage's
- * non-overlapping text (#3989). Documents below this version keep working through `passages_fts`
- * until `upgradeKeywordIndex` fills `passages_own_fts` in the background; no file is re-read.
- */
-export const OWN_INDEX_CURRENT_SINCE = 35;
+export { OWN_INDEX_CURRENT_SINCE } from "./ownIndexVersion";
 
 /**
  * For a PDF with a page that has little or no text (a scan, maybe), or a
@@ -421,6 +416,8 @@ export type Processed =
       textEncoding?: string | null;
       /** PDFs: the highlights and notes the file itself holds (#327). */
       fileAnnotations?: FileAnnotation[];
+      /** Precomputed text-copy shingles built in the processing worker (#231). */
+      shingles?: Uint32Array;
     }
   | { outcome: "no-text"; pageCount: number | null; parts: UnreadParts | null }
   | {
@@ -441,15 +438,10 @@ interface FileUnreadable {
 }
 
 /** The worker stopped mid-job (a crash, or out of memory). */
-interface Crashed {
-  outcome: "crashed";
-  message: string;
-}
+type Crashed = { outcome: "crashed"; message: string };
 
 /** The core stopped the job (its Linked folder was paused): nothing was processed. */
-interface Stopped {
-  outcome: "stopped";
-}
+type Stopped = { outcome: "stopped" };
 
 /** What a version's metadata says of it. */
 export interface VersionMetadata {

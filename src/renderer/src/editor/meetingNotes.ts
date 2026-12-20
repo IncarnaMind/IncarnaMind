@@ -4,6 +4,7 @@ import type * as Y from "yjs";
 import { BLOCK_ID_ATTRIBUTE, CITATION_NODE, type CitationAttributes } from "../../../core/api";
 import { setBlockTimes } from "../../../shared/blockTimes";
 import { useAppStore } from "../store";
+import { isDetachedTabEditor } from "../tabEditors";
 import { asOneStep } from "./editorUndo";
 import { type MeetingTimesOptions, meetingTimesPlugin } from "./meetingTimes";
 import { notePlace } from "./notePlace";
@@ -50,6 +51,17 @@ export const MeetingNotes = Extension.create<MeetingTimesOptions & { mindId: str
 /** How long to wait for a Mind's editor to open, once its tab is shown. */
 const OPEN_WAIT_MS = 3000;
 
+/** Registers a mounted editor as the live note for `mindId` (needed when kept editors remount). */
+export function registerMeetingNote(mindId: string, editor: Editor, doc: Y.Doc): () => void {
+  const note = { editor, doc };
+  open.set(mindId, note);
+  for (const resolve of waiting.get(mindId) ?? []) resolve(note);
+  waiting.delete(mindId);
+  return () => {
+    if (open.get(mindId)?.editor === editor) open.delete(mindId);
+  };
+}
+
 /**
  * The editor of this Mind's notes. When none is open (a narrow window shows
  * one tab at a time, and the User is reading the Transcript), the Mind's tab
@@ -57,7 +69,9 @@ const OPEN_WAIT_MS = 3000;
  */
 export async function noteOf(mindId: string): Promise<MeetingNote | null> {
   const current = open.get(mindId);
-  if (current) return current;
+  if (current && !current.editor.isDestroyed && !isDetachedTabEditor(current.editor)) {
+    return current;
+  }
   const opened = new Promise<MeetingNote | null>((resolve) => {
     const set = waiting.get(mindId) ?? new Set();
     waiting.set(mindId, set);

@@ -725,4 +725,69 @@ describe("per-stretch ACP request profiler (#4213)", () => {
     expect(plainProfile.firstDraftMs).toBeNull();
     expect(plainProfile.totals.textChunks).toBe(1);
   });
+
+  // protects=a fast local/stand-in turn whose prompt, tool calls, write, and reply land in the same millisecond still records at least one model turn and 100% accounted time (#1741); fails_when=0-ms gaps drop every model turn so totals.modelTurns reads 0
+  it("counts a model turn when prompt and first action share the same millisecond", () => {
+    const t0 = 1_700_000_000_000;
+    const profile = buildRequestProfile({
+      repeat: 1,
+      mode: "note",
+      lang: "en",
+      shape: "summary",
+      label: "fill-again-same-template",
+      startedAtMs: t0,
+      finishedAtMs: t0 + 10,
+      firstWordsMs: 5,
+      landedResultMs: 5,
+      wireEvents: [
+        { tsMs: t0 + 5, direction: "client->agent", kind: "request:session/prompt", id: 1 },
+        {
+          tsMs: t0 + 5,
+          direction: "agent->client",
+          kind: "tool_call",
+          toolCallId: "tc-1",
+          name: "mcp_incarnamind_note_read_mind",
+          status: "in_progress",
+        },
+        {
+          tsMs: t0 + 5,
+          direction: "agent->client",
+          kind: "tool_call_update",
+          toolCallId: "tc-1",
+          status: "completed",
+        },
+        {
+          tsMs: t0 + 5,
+          direction: "agent->client",
+          kind: "tool_call",
+          toolCallId: "tc-2",
+          name: "mcp_incarnamind_note_propose_changes",
+          status: "in_progress",
+        },
+        {
+          tsMs: t0 + 5,
+          direction: "agent->client",
+          kind: "tool_call_update",
+          toolCallId: "tc-2",
+          status: "completed",
+        },
+        { tsMs: t0 + 5, direction: "agent->client", kind: "agent_message_chunk", chars: 20 },
+        {
+          tsMs: t0 + 5,
+          direction: "agent->client",
+          kind: "response:session/prompt",
+          id: 1,
+          stopReason: "end_turn",
+        },
+      ],
+      traceEvents: [],
+      noteSummary: "yes",
+      checkCounts: null,
+      errors: [],
+    });
+    expect(profile.totals.modelTurns).toBeGreaterThanOrEqual(1);
+    expect(profile.totals.tools).toBe(1);
+    expect(profile.totals.writes).toBe(1);
+    expect(profile.accountedPct).toBe(100);
+  });
 });

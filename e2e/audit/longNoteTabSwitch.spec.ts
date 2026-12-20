@@ -36,6 +36,8 @@ interface Switch {
   ms: number;
   /** Paragraphs taken out of the shown editor after it was in the page: drawn a second time. */
   redrawn: number;
+  /** Animation frames after the key where no visible Note editor had words yet (#1314). */
+  emptyFrames: number;
 }
 
 /** Times each Ctrl+Tab in the page: from the key to two frames after another Note's words show. */
@@ -48,7 +50,7 @@ function installSwitchTimer(window: Page) {
         ),
       ].find((editor) => editor.checkVisibility());
     const state = {
-      results: [] as { ms: number; redrawn: number }[],
+      results: [] as { ms: number; redrawn: number; emptyFrames: number }[],
       pending: false,
     };
     (globalThis as unknown as { switchTimer: typeof state }).switchTimer = state;
@@ -61,11 +63,17 @@ function installSwitchTimer(window: Page) {
         const removals: MutationRecord[] = [];
         const observer = new MutationObserver((records) => removals.push(...records));
         observer.observe(document.body, { childList: true, subtree: true });
+        let emptyFrames = 0;
         state.pending = true;
         const check = () => {
           const editor = shown();
           const words = editor?.textContent?.slice(0, 40) ?? "";
-          if (!editor || words === "" || words === before) {
+          if (!editor || words === "") {
+            emptyFrames++;
+            requestAnimationFrame(check);
+            return;
+          }
+          if (words === before) {
             requestAnimationFrame(check);
             return;
           }
@@ -78,7 +86,7 @@ function installSwitchTimer(window: Page) {
                 if (record.target !== editor) continue;
                 for (const node of record.removedNodes) if (node.nodeName === "P") redrawn++;
               }
-              state.results.push({ ms, redrawn });
+              state.results.push({ ms, redrawn, emptyFrames });
               state.pending = false;
             }),
           );
@@ -154,13 +162,16 @@ test("showing the tab of a 300-paragraph Note, measured", async () => {
 
     const times = results.map((each) => each.ms);
     const redrawn = results.map((each) => each.redrawn);
+    const emptyFrames = results.reduce((sum, each) => sum + each.emptyFrames, 0);
     const line =
       `Tab of a ${PARAGRAPHS}-paragraph Note, ${SWITCHES} switches over ${NOTES} tabs: ` +
       `median ${percentile(times, 0.5).toFixed(0)} ms, 95th percentile ${percentile(times, 0.95).toFixed(0)} ms; ` +
       `paragraphs drawn a second time per switch: median ${percentile(redrawn, 0.5)}; ` +
+      `empty frames: ${emptyFrames}; ` +
       `renderer memory ${(memoryBefore / 1024).toFixed(0)} MB before, ${(memoryAfter / 1024).toFixed(0)} MB after`;
     console.log(line);
     test.info().annotations.push({ type: "measured", description: line });
+    expect(emptyFrames).toBe(0);
   } finally {
     await app.close();
   }

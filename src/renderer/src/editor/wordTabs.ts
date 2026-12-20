@@ -72,6 +72,7 @@ class TabMeasurer {
   private frame = 0;
   private doc: Y.Doc | null = null;
   private look: WordLook | null = null;
+  private observing = false;
   private stopObserving: (() => void) | null = null;
   private readonly again = () => {
     this.measured = new WeakSet();
@@ -79,8 +80,9 @@ class TabMeasurer {
   };
   private width = 0;
   // A new width can wrap a tab onto another line, where it reaches another stop.
-  private readonly resized = new ResizeObserver(() => {
-    const width = this.view.dom.clientWidth;
+  private readonly resized = new ResizeObserver((entries) => {
+    if (!this.look) return;
+    const width = entries[0]?.contentBoxSize?.[0]?.inlineSize ?? this.view.dom.clientWidth;
     if (width === this.width) {
       this.later();
       return;
@@ -93,14 +95,12 @@ class TabMeasurer {
     private readonly view: EditorView,
     private readonly docOf: () => Y.Doc | null,
   ) {
-    document.fonts?.addEventListener("loadingdone", this.again);
-    this.width = view.dom.clientWidth;
-    this.resized.observe(view.dom);
     this.update(view);
   }
 
   update(view: EditorView, previous?: EditorState): void {
     this.bind();
+    if (!this.look) return;
     if (previous && previous.doc === view.state.doc) return;
     if (!this.shown()) return;
     const pending = this.pending();
@@ -111,13 +111,30 @@ class TabMeasurer {
 
   destroy(): void {
     cancelAnimationFrame(this.frame);
-    document.fonts?.removeEventListener("loadingdone", this.again);
-    this.resized.disconnect();
+    if (this.observing) {
+      document.fonts?.removeEventListener("loadingdone", this.again);
+      this.resized.disconnect();
+      this.observing = false;
+    }
     this.stopObserving?.();
   }
 
   private shown(): boolean {
     return this.look !== null && this.view.dom.closest("[class*='word-look-']") !== null;
+  }
+
+  private syncObservers(): void {
+    const needed = this.look !== null;
+    if (needed === this.observing) return;
+    this.observing = needed;
+    if (needed) {
+      document.fonts?.addEventListener("loadingdone", this.again);
+      this.resized.observe(this.view.dom);
+    } else {
+      document.fonts?.removeEventListener("loadingdone", this.again);
+      this.resized.disconnect();
+      this.width = 0;
+    }
   }
 
   private bind(): void {
@@ -126,10 +143,12 @@ class TabMeasurer {
     this.stopObserving?.();
     this.doc = doc;
     this.look = doc ? wordLookOf(doc) : null;
+    this.syncObservers();
     this.stopObserving = doc
       ? observeWordLook(doc, () => {
           this.look = wordLookOf(doc);
-          this.again();
+          this.syncObservers();
+          if (this.look) this.again();
         })
       : null;
   }

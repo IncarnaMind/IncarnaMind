@@ -41,6 +41,7 @@ import {
 import { InvalidInputError, isRecord } from "./errors";
 import { isLanguagePreference, resolveLanguage } from "./language";
 import { isDecisionModelChoice } from "./providers/catalog/decisions";
+import { createSettingsCache, parseSettingJson } from "./settingsCache";
 import { isMonthlyCap, isNonBlankText, isPaneWidth, isTipCounts } from "./settingValues";
 import type { Database } from "./storage";
 import { pickedWork } from "./workKinds";
@@ -351,27 +352,21 @@ function validatorFor<T>(scope: Scope<T>, key: string) {
     : undefined;
 }
 
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
-
-function read<T>(db: Database, scope: Scope<T>): T {
+function read<T>(db: Database, scope: Scope<T>): { values: T; raw: Map<string, string> } {
   const values = { ...scope.defaults } as Record<string, unknown>;
+  const raw = new Map<string, string>();
   const rows = db.all<{ key: string; value: string }>(
     `SELECT key, value FROM ${scope.table} WHERE deleted_at IS NULL`,
   );
   for (const row of rows) {
+    raw.set(row.key, row.value);
     // Keys this version doesn't know (e.g. written by a newer version) are left alone.
     const isValid = validatorFor(scope, row.key);
     if (!isValid) continue;
-    const value = parseJson(row.value);
+    const value = parseSettingJson(row.value);
     if (value !== undefined && isValid(value)) values[row.key] = value;
   }
-  return values as T;
+  return { values: values as T, raw };
 }
 
 function parsePatch<T>(scope: Scope<T>, patch: unknown): [string, unknown][] {
@@ -425,8 +420,8 @@ export function createSettings(
   sandboxProblem: SandboxProblem | null = null,
   localTranscription = false,
 ) {
-  const get = (): Settings => {
-    const user = read(db, userScope);
+  const readStored = createSettingsCache(db, () => {
+    const { values: user } = read(db, userScope);
     const stored: Partial<ExportPreferences> = user.exportOptions;
     user.exportOptions = {
       ...user.exportOptions,
@@ -438,26 +433,31 @@ export function createSettings(
       html: stored.html ?? { includeQuestions: false },
       "share-page": stored["share-page"] ?? SHARE_PAGE_DEFAULTS,
     };
-    const device = read(db, deviceScope);
+    const { values: device, raw: deviceRaw } = read(db, deviceScope);
     const progress: Partial<GettingStarted> = device.gettingStarted;
     device.gettingStarted = {
       ...deviceScope.defaults.gettingStarted,
       ...progress,
       mistakeSeen: progress.mistakeSeen ?? progress.citationChecked ?? false,
     };
-    const language = resolveLanguage(user.language, systemLanguages());
-    const author = user.authorName ?? systemUserName().trim();
-    const chineseScript = transcriptScript(user.transcriptScript, user.language, systemLanguages());
+    return { user, device, deviceRaw };
+  });
+  const get = (): Settings => {
+    const { user, device } = readStored();
+    const langs =
+      user.language === "system" || (user.transcriptScript === null && user.language !== "zh-CN")
+        ? systemLanguages()
+        : [];
     return {
-      user,
-      device,
-      language,
+      user: { ...user },
+      device: { ...device },
+      language: resolveLanguage(user.language, langs),
       scriptSandbox,
       sandboxProblem,
       meetingAudio,
       localTranscription,
-      author,
-      chineseScript,
+      author: user.authorName ?? systemUserName().trim(),
+      chineseScript: transcriptScript(user.transcriptScript, user.language, langs),
     };
   };
 
@@ -487,11 +487,8 @@ export function createSettings(
      * so `updateSettings` can't change it (e.g. accepting plain-text secrets).
      */
     readDeviceValue(key: string): unknown {
-      const row = db.get<{ value: string }>(
-        `SELECT value FROM ${deviceScope.table} WHERE key = ? AND deleted_at IS NULL`,
-        [key],
-      );
-      return row ? parseJson(row.value) : undefined;
+      const value = readStored().deviceRaw.get(key);
+      return value !== undefined ? parseSettingJson(value) : undefined;
     },
 
     writeDeviceValue(key: string, value: unknown): void {

@@ -19,7 +19,6 @@ import {
   MIND_SETTINGS_FIELD,
   type StyledRun,
 } from "../../core/api";
-import { LANGUAGE_SAMPLE, writtenInChinese } from "../../core/documents/textLanguage";
 import type { Language } from "../../core/language";
 import {
   type CitationForm,
@@ -38,6 +37,7 @@ import { core } from "./core";
 import { citationClusters, formattingClusters } from "./editor/citationClusters";
 import { errorMessage } from "./errors";
 import { translateNow, useLanguage } from "./i18n";
+import { mindTextLanguageOf } from "./mindTextLanguage";
 import { useAppStore } from "./store";
 
 /** A Mind's formatting, as last answered. */
@@ -149,12 +149,7 @@ export function useCitesWorks(editor: Editor): boolean {
   });
 }
 
-/** The language the Mind's text is in, from its start, as the core reads it for exports. */
-export function mindTextLanguageOf({ doc }: EditorState): Language {
-  // Positions count each Block's edges too: twice the sample holds at least as many characters.
-  const end = Math.min(doc.content.size, LANGUAGE_SAMPLE * 2);
-  return writtenInChinese(doc.textBetween(0, end, "\n")) ? "zh-CN" : "en";
-}
+export { mindTextLanguageOf };
 
 export function useMindTextLanguage(editor: Editor): Language {
   return useEditorState({

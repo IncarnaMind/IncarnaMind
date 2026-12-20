@@ -25,6 +25,7 @@ import {
   setWindowSize,
   slideSelect,
 } from "./app";
+import { measureFrameCpu } from "./frameBudget";
 import {
   askNoteOwnAi,
   assertNoBuiltInChatModel,
@@ -993,45 +994,26 @@ test("dragging a column edge stays smooth on a 300-row table (< 50 ms per frame)
   await expect(table.locator("tr")).toHaveCount(300);
 
   const c0 = await cellBoxOf(table, 0, 0);
-  // Record requestAnimationFrame frame deltas during a 24-step live drag.
-  await window.evaluate(() => {
-    const times: number[] = [];
-    let running = true;
-    let last = performance.now();
-    const tick = (now: number) => {
-      times.push(now - last);
-      last = now;
-      if (running) requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-    (globalThis as unknown as Record<string, unknown>).__stopDragBench = () => {
-      running = false;
-      return times;
-    };
-  });
-
-  await window.mouse.move(c0.right, c0.top + c0.height / 2);
-  await window.mouse.down();
-  for (let i = 1; i <= 24; i++) {
-    await window.mouse.move(c0.right + i * 3, c0.top + c0.height / 2);
-  }
-  const frames = await window.evaluate(() => {
-    const stop = (globalThis as unknown as Record<string, () => number[]>).__stopDragBench;
-    return stop ? stop() : [];
+  // Measure renderer main-thread CPU work per frame during a 24-step live drag: wall-clock rAF
+  // deltas quantize to 16.67 ms vsyncs and flake at 50 ms under shared CI preemption (#1741).
+  const budget = await measureFrameCpu(window, async () => {
+    await window.mouse.move(c0.right, c0.top + c0.height / 2);
+    await window.mouse.down();
+    for (let i = 1; i <= 24; i++) {
+      await window.mouse.move(c0.right + i * 3, c0.top + c0.height / 2);
+    }
   });
   await window.mouse.up();
 
-  const sorted = [...frames].sort((a, b) => a - b);
-  const median = sorted[Math.floor(sorted.length / 2)] ?? 0;
-  const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? 0;
-  const max = sorted.at(-1) ?? 0;
   console.log(
-    `[300-row table drag] frames=${sorted.length} median=${median.toFixed(1)}ms p95=${p95.toFixed(1)}ms max=${max.toFixed(1)}ms`,
+    `[300-row table drag] frames=${budget.frameCount} tasks=${budget.taskCount} p50Cpu=${budget.p50FrameCpuMs.toFixed(1)}ms p95Cpu=${budget.p95FrameCpuMs.toFixed(1)}ms maxFrameCpu=${budget.maxFrameCpuMs.toFixed(1)}ms maxTaskCpu=${budget.maxTaskCpuMs.toFixed(1)}ms`,
   );
 
   expect((await cellBoxOf(table, 0, 0)).width - c0.width).toBeGreaterThan(50);
-  expect(median).toBeLessThan(50);
-  expect(p95).toBeLessThan(50);
+  expect(budget.frameCount).toBeGreaterThan(0);
+  expect(budget.p50FrameCpuMs).toBeLessThan(50);
+  expect(budget.p95FrameCpuMs).toBeLessThan(50);
+  expect(budget.maxTaskCpuMs).toBeLessThan(50);
 
   // Single undo step restores all 300 rows at once.
   await window.keyboard.press("ControlOrMeta+z");

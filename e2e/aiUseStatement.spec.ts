@@ -8,6 +8,7 @@ import {
   checkNote,
   createDataFolder,
   dismissChatSetup,
+  focusSettled,
   launchApp,
   motionSettled,
   nameMind,
@@ -332,13 +333,15 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(marks.and(window.locator("[data-check=unsupported]"))).toHaveCount(1, {
       timeout: 30_000,
     });
+    await expect(noteCheck(window)).toHaveAttribute("data-state", "look", { timeout: 30_000 });
 
     // B1 (#4303): typing in a checked paragraph must keep `agent` on the paragraph's check marks
     // so exporting afterwards names the program and model without raw ids or double-counting.
     await line.click();
+    await focusSettled(window, editor);
     await window.keyboard.press("End");
     await window.keyboard.type(" Extra.");
-    await expect(line).toContainText("Extra.");
+    await expect(line).toHaveText(`${sentences.join(" ")} Extra.`);
 
     await runCommand(window, "palette", text, `ai-statement-checks-${language}`);
 

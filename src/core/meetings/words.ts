@@ -147,8 +147,9 @@ function fromDocuments(sources: MeetingWordSources, folderId: string): WordsFrom
   const texts = newest.flatMap((row) =>
     db
       .all<{ text: string }>(
-        `SELECT text FROM passages WHERE document_id = ? AND deleted_at IS NULL
-         ORDER BY position LIMIT ?`,
+        `SELECT p.text FROM passages p JOIN documents d ON d.id = p.document_id
+         WHERE p.document_id = ? AND p.deleted_at IS NULL AND d.processing_version != 0
+         ORDER BY p.position LIMIT ?`,
         [row.id, PASSAGES_READ],
       )
       .map((passage) => passage.text),

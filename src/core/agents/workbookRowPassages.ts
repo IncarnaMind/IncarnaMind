@@ -91,25 +91,49 @@ function memoizedWindowOf<P extends WorkbookPassageCandidate>(
   };
 }
 
+const TURN_YIELD_MS = 15;
+
+/**
+ * Yields to the macrotask queue once synchronous work in the current turn passes `TURN_YIELD_MS`.
+ * Uses `Date.now()` so fake-timer unit tests (where `Date.now()` stays frozen) never stall.
+ */
+export async function yieldTurnIfLong(turnStarted: number): Promise<number> {
+  if (Date.now() - turnStarted < TURN_YIELD_MS) return turnStarted;
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  return Date.now();
+}
+
 export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidate>(
   sentences: readonly AgentCheckSentence[],
   deps: ResolveWorkbookPassagesDeps<P>,
 ): Promise<WorkbookSentencePassages[]> {
   if (hasWorkbookCells(sentences)) return resolveWorkbookRowPassages(sentences, deps);
-  const found = await Promise.all(
-    sentences.map((sentence) =>
-      deps.scope.length === 0
-        ? Promise.resolve<readonly P[]>([])
-        : deps.search(
-            searchTextForSentence(sentence, deps.frameById),
-            deps.scope,
-            CHECK_PASSAGE_SEARCH_PARAMETERS,
-          ),
-    ),
-  );
+  let turnStarted = Date.now();
+  const found: (readonly P[])[] = [];
+  const byQuery = new Map<string, readonly P[]>();
+  for (const sentence of sentences) {
+    if (deps.scope.length === 0) {
+      found.push([]);
+      continue;
+    }
+    const query = searchTextForSentence(sentence, deps.frameById);
+    const cached = byQuery.get(query);
+    if (cached !== undefined) {
+      found.push(cached);
+      continue;
+    }
+    turnStarted = await yieldTurnIfLong(turnStarted);
+    const hits = await deps.search(query, deps.scope, CHECK_PASSAGE_SEARCH_PARAMETERS);
+    byQuery.set(query, hits);
+    found.push(hits);
+  }
+  await yieldTurnIfLong(turnStarted);
   const state = deps.refreshScope();
   const ofCitations = state.resolveCited(sentences);
-  return sentences.map((sentence, at) => {
+  const resolved: WorkbookSentencePassages[] = [];
+  for (let at = 0; at < sentences.length; at += 1) {
+    const sentence = sentences[at];
+    if (!sentence) continue;
     const terms = keywordTerms(searchTextForSentence(sentence, deps.frameById));
     const windowOf = memoizedWindowOf(deps.windowFor, terms);
     const searched = selectSearchedCheckPassages(
@@ -122,12 +146,13 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
       return state.formatWindow(passage, win, win.location);
     });
     const entry = ofCitations[at];
-    return {
+    resolved.push({
       sentence: entry?.sentence ?? sentence,
       passages: [...(entry?.cited ?? []), ...searched],
       cites: entry?.cites ?? [],
-    };
-  });
+    });
+  }
+  return resolved;
 }
 
 /**
@@ -140,23 +165,33 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
   sentences: readonly AgentCheckSentence[],
   deps: ResolveWorkbookPassagesDeps<P>,
 ): Promise<WorkbookSentencePassages[]> {
+  let turnStarted = Date.now();
   const queries = sentences.map((sentence) => searchTextForSentence(sentence, deps.frameById));
-  const pendingByQuery = new Map<string, Promise<readonly P[]>>();
-  const found = await Promise.all(
-    queries.map((query) => {
-      if (deps.scope.length === 0 || query === "") return Promise.resolve<readonly P[]>([]);
-      let pending = pendingByQuery.get(query);
-      if (!pending) {
-        pending = deps.search(query, deps.scope, CHECK_PASSAGE_SEARCH_PARAMETERS);
-        pendingByQuery.set(query, pending);
-      }
-      return pending;
-    }),
-  );
+  const byQuery = new Map<string, readonly P[]>();
+  const found: (readonly P[])[] = [];
+  for (const query of queries) {
+    if (deps.scope.length === 0 || query === "") {
+      found.push([]);
+      continue;
+    }
+    const cached = byQuery.get(query);
+    if (cached !== undefined) {
+      found.push(cached);
+      continue;
+    }
+    turnStarted = await yieldTurnIfLong(turnStarted);
+    const hits = await deps.search(query, deps.scope, CHECK_PASSAGE_SEARCH_PARAMETERS);
+    byQuery.set(query, hits);
+    found.push(hits);
+  }
 
+  await yieldTurnIfLong(turnStarted);
   const state = deps.refreshScope();
   const ofCitations = state.resolveCited(sentences);
-  return sentences.map((sentence, at) => {
+  const resolved: WorkbookSentencePassages[] = [];
+  for (let at = 0; at < sentences.length; at += 1) {
+    const sentence = sentences[at];
+    if (!sentence) continue;
     const terms = keywordTerms(queries[at] ?? "");
     const windowOf = memoizedWindowOf(deps.windowFor, terms);
     const inScopeCandidates = (found[at] ?? []).filter((each) =>
@@ -214,12 +249,13 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
     }
     const entry = ofCitations[at];
     for (const cited of entry?.cited ?? []) required.add(cited);
-    return {
+    resolved.push({
       sentence: entry?.sentence ?? sentence,
       passages: [...(entry?.cited ?? []), ...selected.map((item) => item.passage)],
       cites: entry?.cites ?? [],
       spans,
       required,
-    };
-  });
+    });
+  }
+  return resolved;
 }

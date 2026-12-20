@@ -1,19 +1,17 @@
 import { figureScheduleChange } from "../../shared/figureSchedule";
-import { translate } from "../../shared/i18n";
 import { versionsWithLibrary } from "../../shared/libraryFacts";
 import { setCitationStyle } from "../../shared/mindCitationStyle";
 import { sameModel, setMindModel } from "../../shared/mindModel";
 import { mindScopeIn, setMindScope } from "../../shared/mindScope";
 import { DEFAULT_MIND_STYLE, sameStyle, writeMindStyle } from "../../shared/mindStyle";
 import { missingNumberWords } from "../../shared/missingNumbers";
-import { mindName } from "../../shared/naming";
 import { hasSearchScope } from "../../shared/searchScope";
-import type { AgentReach } from "../agents/workings";
+import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import { createFigureScheduleReader } from "../answers/checks/readFigureSchedule";
 import { recheckKept } from "../answers/citations";
-import type { ChatModelChoice, FigureSchedule, LibrarySource, Mind, SearchScope } from "../api";
+import type { ChatModelChoice, FigureSchedule, Mind, SearchScope } from "../api";
 import { createEdits } from "../edits";
-import { libraryLists, libraryVersion } from "../library/lists";
+import { createLibraryListsCache } from "../library/listsCache";
 import type { NewMind } from "../minds";
 import { insertBlocks } from "../noteAdding";
 import type { Stage9 } from "./setupMindActions";
@@ -25,6 +23,7 @@ export function setupEdits(ctx: Stage9) {
     checkpoints,
     consent,
     content,
+    db,
     documents,
     embedding,
     events,
@@ -178,48 +177,18 @@ export function setupEdits(ctx: Stage9) {
         : null,
     );
   }
-  const documentVersions = () =>
-    new Map(documents.rows().map((document) => [document.id, document.contentHash]));
-  // A walled Folder's Documents, Folders and notes are listed only for a Note inside that wall.
-  const libraryListsOf = (mindId: string | null) => {
-    const ownWall = walledFolder(mindId);
-    const sees = (folderId: string | null) => walledFolderId(folderId) === ownWall;
-    const listedRows = documents.rows({ listed: true });
-    const scoped = scopeDocuments(null, mindId);
-    const scopedSet = scoped === null ? null : new Set(scoped);
-    const seen =
-      scopedSet === null ? listedRows : listedRows.filter((row) => scopedSet.has(row.id));
-    const walls = late.library.folders().filter((folder) => folder.keepInside).length;
-    return libraryLists({
-      source:
-        ownWall !== null
-          ? {
-              kind: "scope",
-              name: late.library.folders().find((folder) => folder.id === ownWall)?.name ?? "",
-              more: 0,
-            }
-          : walls > 0
-            ? { kind: "left-out", folders: walls }
-            : { kind: "library" },
-      documents: seen,
-      folders: late.library.folders().filter((folder) => sees(folder.id)),
-      folderOf: new Map(
-        late.library
-          .snapshot()
-          .assignments.flatMap(({ documentId, groupId }) =>
-            groupId === null ? [] : [[documentId, groupId] as const],
-          ),
-      ),
-      notes: minds
-        .list()
-        .filter((mind) => mind.id !== mindId && sees(mind.folderId))
-        .map((mind) => ({
-          name: mindName(mind) || translate(settings.get().language, "mind.untitled"),
-          folderId: mind.folderId,
-        })),
+  const { documentVersions, libraryListsOf, userLibraryVersion, agentLibraryLists } =
+    createLibraryListsCache(db, {
+      folders: () => late.library.folders(),
+      assignments: () => late.library.snapshot().assignments,
+      minds: () => minds.list(),
+      walledFolder,
+      walledFolderId,
+      scopeDocuments,
+      language: () => settings.get().language,
+      exampleIds: () => late.examples.made().documentIds,
+      isFileCheck: (mindId) => mindId !== null && fileCheckIdOf(mindId) !== null,
     });
-  };
-  const userLibraryVersion = (mindId: string | null) => libraryVersion(libraryListsOf(mindId));
   const versionsFor = (mindId: string | null) =>
     versionsWithLibrary(documentVersions(), () => userLibraryVersion(mindId));
   // One object for the life of the core: a total's source footing is cached by it (#2998).
@@ -243,57 +212,6 @@ export function setupEdits(ctx: Stage9) {
     versionsFor,
     scheduleDocuments,
   });
-  /**
-   * The Library's lists as an outside agent may count them (#3363): its Documents, its Folders and
-   * the Notes it reaches. A Document is filed under the deepest of its Folders that holds it, as
-   * list_minds lists it there, and a Folder sits under another only when the agent has that one too.
-   */
-  const agentLibraryLists = ({
-    source,
-    documentIds,
-    folderIds,
-    mindIds,
-  }: AgentReach & { source: LibrarySource }) => {
-    const granted = late.library.folders().filter((folder) => folderIds.includes(folder.id));
-    const parentOf = new Map(late.library.folders().map((folder) => [folder.id, folder.parentId]));
-    const grantedAbove = (folderId: string | null): string | null => {
-      for (let at = folderId; at !== null; at = parentOf.get(at) ?? null) {
-        if (folderIds.includes(at)) return at;
-      }
-      return null;
-    };
-    const assigned = new Map(
-      late.library
-        .snapshot()
-        .assignments.flatMap(({ documentId, groupId }) =>
-          groupId === null ? [] : [[documentId, groupId] as const],
-        ),
-    );
-    // A meeting is counted once, as its Note (#2528, #3384).
-    const grantedIds = new Set(documentIds);
-    const listed = documents
-      .rows()
-      .filter((document) => grantedIds.has(document.id) && document.meetingMindId === null);
-    return libraryLists({
-      source,
-      documents: listed,
-      folders: granted.map((folder) => ({ ...folder, parentId: grantedAbove(folder.parentId) })),
-      folderOf: new Map(
-        listed.flatMap(({ id: documentId }) => {
-          const folder = grantedAbove(assigned.get(documentId) ?? null);
-          return folder ? [[documentId, folder] as const] : [];
-        }),
-      ),
-      notes: minds
-        .list()
-        .filter((mind) => mindIds.includes(mind.id))
-        .map((mind) => ({
-          name: mindName(mind) || translate(settings.get().language, "mind.untitled"),
-          folderId:
-            mind.folderId !== null && folderIds.includes(mind.folderId) ? mind.folderId : null,
-        })),
-    });
-  };
   return {
     agentLibraryLists,
     documentVersions,

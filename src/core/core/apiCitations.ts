@@ -219,7 +219,7 @@ export function apiCitations(
       const { name, text } = annotations.markdown(id, settings.get().language);
       return saveExport(name, new TextEncoder().encode(text), null);
     },
-    searchPassages: (query, options) => {
+    searchPassages: async (query, options) => {
       const place = parsePassagePlace(isRecord(options) ? options.place : undefined);
       if (place === null) return documents.search(query, options);
       if (options?.documentIds !== undefined) {

@@ -24,12 +24,17 @@ export function createLanguageScanner(db: Database): LanguageScanner {
     null;
 
   function documentLanguage(id: string, contentHash: string): TextLanguage | null {
+    const staged =
+      db.get("SELECT 1 FROM documents WHERE id = ? AND processing_version = 0", [id]) !== undefined;
+    if (staged) return null;
     const known = cache.get(id);
     if (known?.contentHash === contentHash) return known.language;
     const sample = db
       .all<{ text: string }>(
-        `SELECT substr(text, 1, ?) AS text FROM passages
-         WHERE document_id = ? AND deleted_at IS NULL ORDER BY position LIMIT ?`,
+        `SELECT substr(p.text, 1, ?) AS text FROM passages p
+         JOIN documents d ON d.id = p.document_id
+         WHERE p.document_id = ? AND p.deleted_at IS NULL AND d.processing_version != 0
+         ORDER BY p.position LIMIT ?`,
         [BigInt(LANGUAGE_SAMPLE_CHARACTERS), id, BigInt(LANGUAGE_SAMPLE_PASSAGES)],
       )
       .map((row) => row.text)
@@ -43,11 +48,12 @@ export function createLanguageScanner(db: Database): LanguageScanner {
     const samples = new Map<string, string[]>();
     const wantedIds = JSON.stringify(uncached.map((row) => row.id));
     for (const passage of db.all<{ document_id: string; text: string }>(
-      `SELECT document_id, substr(text, 1, ?) AS text FROM passages
-       WHERE deleted_at IS NULL
-         AND document_id IN (SELECT value FROM json_each(?))
-         AND position < ?
-       ORDER BY document_id, position`,
+      `SELECT p.document_id, substr(p.text, 1, ?) AS text FROM passages p
+       JOIN documents d ON d.id = p.document_id
+       WHERE p.deleted_at IS NULL AND d.processing_version != 0
+         AND p.document_id IN (SELECT value FROM json_each(?))
+         AND p.position < ?
+       ORDER BY p.document_id, p.position`,
       [BigInt(LANGUAGE_SAMPLE_CHARACTERS), wantedIds, BigInt(LANGUAGE_SAMPLE_PASSAGES)],
     )) {
       const list = samples.get(passage.document_id);

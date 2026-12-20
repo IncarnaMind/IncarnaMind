@@ -85,10 +85,21 @@ import type { Database, SqlValue } from "../storage";
 import { whileOpen } from "../whileOpen";
 import { searchPageFacts } from "./allTermsCheck";
 import { checkKeywordSearch } from "./checkSearch";
+import {
+  cleanupStagedOnClose,
+  clearStaged,
+  createChunkedRecorder,
+  handleStagedFailure,
+  hasLivePages,
+  isLargeReadyResult,
+  purgeStagedBeforeRemove,
+  readStoredPages,
+} from "./chunkedRecord";
 import { isPlaceholderDate } from "./creationDate";
 import { withNewDamage } from "./damagedVersion";
 import { createDocumentMapper } from "./documentMapper";
 import { createEmbeddingQueue } from "./embedding";
+import { insertPagesFast, insertPassagesFast } from "./fastInsert";
 import { storedFileProperties } from "./fileProperties";
 import {
   DOCUMENT_EXTENSIONS,
@@ -716,8 +727,8 @@ export function createDocuments(options: DocumentsOptions) {
     return new Set(
       db
         .all<{ document_id: string }>(
-          `SELECT DISTINCT document_id FROM passages
-           WHERE document_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`,
+          `SELECT DISTINCT p.document_id FROM passages p JOIN documents d ON d.id = p.document_id
+           WHERE p.document_id IN (SELECT value FROM json_each(?)) AND p.deleted_at IS NULL AND d.processing_version != 0`,
           [JSON.stringify(ids)],
         )
         .map((row) => row.document_id),
@@ -725,7 +736,9 @@ export function createDocuments(options: DocumentsOptions) {
   };
 
   const unreadDocuments = (documentIds?: readonly string[]): Document[] => {
-    const { where, params } = filterWhere(documentIds ? { ids: documentIds } : {});
+    const matching = readCache.problemIdsIn(documentIds);
+    if (matching.length === 0) return [];
+    const { where, params } = filterWhere({ ids: matching });
     return toDocuments(
       db.all<DocumentRow>(
         `SELECT ${COLUMNS} FROM documents
@@ -1057,67 +1070,12 @@ export function createDocuments(options: DocumentsOptions) {
    * lines), with their labels and anchors, for the Citation check and the
    * viewer, and when that version was made. Run in a transaction.
    */
-  function insertPages(
-    documentId: string,
-    contentHash: string,
-    pages: readonly PageText[],
-    versionAt: string,
-  ): void {
-    const at = now();
-    for (const { page, text, kind, label, anchors, scaleMarker } of pages) {
-      db.run(
-        `INSERT INTO document_pages (id, document_id, content_hash, page, kind, label, anchors,
-           scale_marker, text, created_at, updated_at, version_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          randomUUID(),
-          documentId,
-          contentHash,
-          page === null ? null : BigInt(page),
-          kind ?? "page",
-          label ? JSON.stringify(label) : null,
-          anchors && anchors.length > 0 ? JSON.stringify(anchors) : null,
-          scaleMarker ?? "",
-          text,
-          at,
-          at,
-          versionAt,
-        ],
-      );
-    }
-  }
+  const insertPages = (id: string, hash: string, pages: readonly PageText[], versionAt: string) =>
+    insertPagesFast(db, now, id, hash, pages, versionAt);
 
   /** Stores a version's Passages and indexes them. Run in a transaction. */
-  function insertPassages(
-    documentId: string,
-    contentHash: string,
-    passages: ProcessedPassage[],
-  ): void {
-    const at = now();
-    for (const passage of passages) {
-      const stored = db.get<{ seq: number }>(
-        `INSERT INTO passages (id, document_id, content_hash, position, page_from, page_to,
-           window_from, window_to, text, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         RETURNING seq`,
-        [
-          randomUUID(),
-          documentId,
-          contentHash,
-          BigInt(passage.position),
-          passage.pageFrom === null ? null : BigInt(passage.pageFrom),
-          passage.pageTo === null ? null : BigInt(passage.pageTo),
-          BigInt(passage.windowFrom),
-          BigInt(passage.windowTo),
-          passage.text,
-          at,
-          at,
-        ],
-      );
-      if (!stored) throw new Error("The Passage wasn't saved.");
-      index(stored.seq, passage.keywords, passage.ownKeywords);
-    }
-  }
+  const insertPassages = (id: string, hash: string, passages: ProcessedPassage[]) =>
+    insertPassagesFast(db, index, now, id, hash, passages);
 
   /** Whether a Document's live Passages are exactly these, in order. */
   function samePassages(documentId: string, passages: readonly ProcessedPassage[]): boolean {
@@ -1231,6 +1189,7 @@ export function createDocuments(options: DocumentsOptions) {
    * embedding. Null if no version has Passages indexed.
    */
   function indexedStatus(row: DocumentRow): DocumentStatus | null {
+    if (row.processing_version === 0) return null;
     const counts = db.get<{ total: number; embedded: number }>(
       `SELECT count(*) AS total, count(embedding) AS embedded FROM passages
        WHERE document_id = ? AND deleted_at IS NULL`,
@@ -1293,7 +1252,11 @@ export function createDocuments(options: DocumentsOptions) {
    * indexed fails outright. Nothing is written if the Document was deleted
    * or queued again meanwhile. Returns what it wrote, if it did.
    */
-  function record(job: ProcessingJob, read: ProcessingResult): Recorded | undefined {
+  function record(
+    job: ProcessingJob,
+    read: ProcessingResult,
+    staged = false,
+  ): Recorded | undefined {
     if (read.outcome === "stopped") return undefined;
     let taken: ProcessingResult = read;
     const recorded = db.transaction((): Recorded | undefined => {
@@ -1329,6 +1292,7 @@ export function createDocuments(options: DocumentsOptions) {
         ]);
       }
       const at = now();
+      if (!staged && row.processing_version === 0) clearStaged(db, now, row.id, textCopies.forget);
       if (early && result.outcome === "ready" && result.contentHash === row.content_hash) {
         return storeTheRest(row, result, at);
       }
@@ -1454,13 +1418,15 @@ export function createDocuments(options: DocumentsOptions) {
           reindexPassages(row.id);
         }
       }
-      if (!unchanged) {
+      if (!unchanged && !staged) {
         reembedding.delete(job.documentId);
         db.run(
           `UPDATE passages SET deleted_at = ?, updated_at = ?, embedding = NULL
            WHERE document_id = ? AND deleted_at IS NULL`,
           [at, at, job.documentId],
         );
+      } else if (staged) {
+        reembedding.delete(job.documentId);
       }
       if (result.outcome === "crashed") {
         db.run(
@@ -1470,20 +1436,24 @@ export function createDocuments(options: DocumentsOptions) {
         );
         return { status: "failed", replaced: true };
       }
-      db.run(
-        `UPDATE document_pages SET deleted_at = ?, updated_at = ?
-         WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL`,
-        [at, at, job.documentId, result.contentHash],
-      );
+      if (!staged) {
+        db.run(
+          `UPDATE document_pages SET deleted_at = ?, updated_at = ?
+           WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL`,
+          [at, at, job.documentId, result.contentHash],
+        );
+      }
       const version = { documentId: job.documentId, contentHash: result.contentHash };
       textCopies.forget(version);
       let status: DocumentStatus;
       if (result.outcome === "ready") {
-        if (!unchanged) {
+        if (!unchanged && !staged) {
           insertPassages(job.documentId, result.contentHash, result.passages);
         }
-        insertPages(job.documentId, result.contentHash, result.pages, versionMomentOf(row, at));
-        textCopies.record(version, result.pages);
+        if (!staged) {
+          insertPages(job.documentId, result.contentHash, result.pages, versionMomentOf(row, at));
+        }
+        textCopies.record(version, result.pages, result.shingles);
         stillReading.stored(job.documentId, result.contentHash, result.pages);
         // Searchable now, by its words: while embeddings are off, that is all there is to do.
         status = unchanged
@@ -1920,9 +1890,37 @@ export function createDocuments(options: DocumentsOptions) {
    * Writes a job's result, `early` when it is the version as it can be used while its scanned pages
    * are still read (#3289), and does what the version stored asks: embedding, a read again.
    */
-  function settle(job: ProcessingJob, result: ProcessingResult, early: boolean): void {
+  const chunkedRecorder = createChunkedRecorder({
+    db,
+    now,
+    index,
+    isClosed: () => closed,
+    isStillStaging: (id) => {
+      const row = find(id);
+      return row !== undefined && row.status === "extracting" && !stillReading.early(row);
+    },
+    versionAt: (id) => {
+      const row = find(id);
+      return row ? versionMomentOf(row, now()) : now();
+    },
+    onDiscard: (documentId, contentHash) => textCopies.forget({ documentId, contentHash }),
+    onFailed: (documentId, contentHash, error) =>
+      handleStagedFailure(
+        { db, now, forget: textCopies.forget, announce, reportError },
+        documentId,
+        contentHash,
+        error,
+      ),
+  });
+
+  function finishSettle(
+    job: ProcessingJob,
+    result: ProcessingResult,
+    early: boolean,
+    staged: boolean,
+  ): void {
     const scanned = early ? scanProgress.has(job.documentId) : scanProgress.delete(job.documentId);
-    const recorded = record(job, result);
+    const recorded = record(job, result, staged);
     if (recorded === undefined) return; // deleted, or queued again, while processing
     const { status, replaced } = recorded;
     // Any vectors from an earlier processing went with the old Passages.
@@ -1960,6 +1958,23 @@ export function createDocuments(options: DocumentsOptions) {
       announce(job.documentId);
     }
     if (status === "waiting-for-model") model.ensure();
+  }
+
+  function settle(job: ProcessingJob, result: ProcessingResult, early: boolean): void {
+    const row = isLargeReadyResult(result, early) ? find(job.documentId) : undefined;
+    if (
+      row &&
+      row.status === "extracting" &&
+      !stillReading.early(row) &&
+      indexedStatus(row) === null &&
+      !hasLivePages(db, row.id)
+    ) {
+      chunkedRecorder.start(job, result as Extract<ProcessingResult, { outcome: "ready" }>, () =>
+        finishSettle(job, result, false, true),
+      );
+      return;
+    }
+    finishSettle(job, result, early, false);
   }
 
   const observedVersions = createObservedVersionTracker({
@@ -2034,8 +2049,10 @@ export function createDocuments(options: DocumentsOptions) {
     const row = find(id);
     if (!row) return;
     if (!keepObserved) observedVersions.forget(id);
+    const cancelledHash = chunkedRecorder.cancel(id);
     processor.cancel(id);
     stillReading.forget(id);
+    if (row.processing_version === 0) clearStaged(db, now, id, textCopies.forget, cancelledHash);
     if (row.status !== "queued" || row.failure_reason !== null) {
       db.run(
         `UPDATE documents SET status = 'queued', failure_reason = NULL, failure_message = NULL,
@@ -2104,7 +2121,7 @@ export function createDocuments(options: DocumentsOptions) {
          FROM document_pages dp
          JOIN documents d ON d.id = dp.document_id
          WHERE dp.document_id = ? AND dp.content_hash = ? AND dp.deleted_at IS NULL
-           AND d.deleted_at IS NULL ${range}
+           AND d.deleted_at IS NULL AND d.processing_version != 0 ${range}
          ORDER BY dp.page`,
         [documentId, contentHash, ...params],
       )
@@ -2147,13 +2164,13 @@ export function createDocuments(options: DocumentsOptions) {
       `SELECT DISTINCT p.document_id AS id FROM passages_fts
        JOIN passages p ON p.seq = passages_fts.rowid
        JOIN documents d ON d.id = p.document_id
-       WHERE passages_fts MATCH ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL`,
+       WHERE passages_fts MATCH ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0`,
       [phrases.join(" OR ")],
     );
     const inLabels = db.all<{ id: string }>(
       `SELECT DISTINCT dp.document_id AS id FROM document_pages dp
        JOIN documents d ON d.id = dp.document_id
-       WHERE dp.content_hash = d.content_hash AND dp.deleted_at IS NULL AND d.deleted_at IS NULL
+       WHERE dp.content_hash = d.content_hash AND dp.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0
          AND dp.label LIKE ?`,
       [`%${identifier}%`],
     );
@@ -2199,6 +2216,7 @@ export function createDocuments(options: DocumentsOptions) {
     if (ids.length === 0) return;
     const list = JSON.stringify(ids);
     db.transaction(() => {
+      purgeStagedBeforeRemove(db, list, textCopies.forget);
       db.run(
         `UPDATE documents SET deleted_at = ?, updated_at = ?
          WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`,
@@ -2233,6 +2251,7 @@ export function createDocuments(options: DocumentsOptions) {
     });
     for (const id of ids) {
       vectors.removeDocument(id);
+      chunkedRecorder.cancel(id);
       processor.cancel(id);
       reading.forget(id);
       wholeTables.drop(id);
@@ -2322,8 +2341,14 @@ export function createDocuments(options: DocumentsOptions) {
         for (const row of rows) {
           const early = stillReading.early(row);
           if (paused) {
+            const cancelledHash = chunkedRecorder.cancel(row.id);
             processor.cancel(row.id);
-            if (row.status === "extracting") setStatus(row.id, "queued"); // its result is dropped
+            if (row.status === "extracting") {
+              if (row.processing_version === 0) {
+                clearStaged(db, now, row.id, textCopies.forget, cancelledHash);
+              }
+              setStatus(row.id, "queued"); // its result is dropped
+            }
             if (row.status === "extracting" || early) announce(row.id);
           } else if (row.status === "embedding" && !early) {
             embedding.enqueue(row.id);
@@ -2483,6 +2508,7 @@ export function createDocuments(options: DocumentsOptions) {
       (Object.entries(CURRENT_SINCE).find(([kind]) => kind === row.kind)?.[1] ??
         PROCESSING_VERSION) && indexedStatus(row) !== null;
   for (const row of unfinished) {
+    if (row.processing_version === 0) clearStaged(db, now, row.id, textCopies.forget);
     if (row.status === "extracting") {
       if (!rereadForNewerPipeline(row)) {
         // Read again by itself, what stopped the app could stop it again, at every start.
@@ -2726,12 +2752,7 @@ export function createDocuments(options: DocumentsOptions) {
     documentIds: readonly string[] | undefined,
     sources: boolean,
   ): string[] | undefined {
-    if (documentIds) return ids({ ids: documentIds, searchable: true, sources }, false);
-    const narrowed = db.get(
-      `SELECT 1 FROM documents d WHERE d.deleted_at IS NULL
-         AND (d.file_status = 'missing' ${sources ? `OR NOT ${isSource("d")}` : ""}) LIMIT 1`,
-    );
-    return narrowed ? ids({ searchable: true, sources }, false) : undefined;
+    return readCache.searchScope(documentIds, sources);
   }
 
   /**
@@ -2769,6 +2790,7 @@ export function createDocuments(options: DocumentsOptions) {
   function searchable(documentIds: readonly string[] | undefined) {
     return {
       where: `d.deleted_at IS NULL AND d.file_status <> 'missing' AND ${isSource("d")}
+        AND d.processing_version != 0
         AND EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL)
         ${documentIds ? "AND d.id IN (SELECT value FROM json_each(?))" : ""}`,
       params: documentIds ? [JSON.stringify(documentIds)] : [],
@@ -2778,11 +2800,7 @@ export function createDocuments(options: DocumentsOptions) {
   const languageScanner = createLanguageScanner(db);
 
   function searchableCount(documentIds?: readonly string[]): number {
-    const { where, params } = searchable(documentIds);
-    return (
-      db.get<{ count: number }>(`SELECT count(*) AS count FROM documents d WHERE ${where}`, params)
-        ?.count ?? 0
-    );
+    return readCache.searchableCount(documentIds);
   }
 
   /**
@@ -3166,7 +3184,7 @@ export function createDocuments(options: DocumentsOptions) {
               AND dp.deleted_at IS NULL
             ORDER BY dp.page LIMIT 1) AS your_note_version_at
          FROM passages p JOIN documents d ON d.id = p.document_id
-         WHERE p.id = ?`,
+         WHERE p.id = ? AND d.processing_version != 0`,
         [passageId],
       );
       if (!row) return null;
@@ -3250,6 +3268,7 @@ export function createDocuments(options: DocumentsOptions) {
     cellNumber(idInput: unknown, sheet: string | null, ref: string): number | null {
       const row = find(parseId(idInput));
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
+      if (row.processing_version === 0) return null;
       const units = db.all<UnitRow>(
         `SELECT page, text, kind, label, anchors FROM document_pages
          WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL AND kind = 'rows'
@@ -3268,11 +3287,7 @@ export function createDocuments(options: DocumentsOptions) {
     readText(idInput: unknown): DocumentText {
       const row = find(parseId(idInput));
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
-      const pages = db.all<UnitRow>(
-        `SELECT page, text, kind, label, anchors FROM document_pages
-         WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`,
-        [row.id, row.content_hash],
-      );
+      const pages = readStoredPages<UnitRow>(db, row);
       return {
         documentId: row.id,
         contentHash: row.content_hash,
@@ -3293,13 +3308,7 @@ export function createDocuments(options: DocumentsOptions) {
     readUnits(idInput: unknown): { contentHash: string; units: UnitText[] } {
       const row = find(parseId(idInput));
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
-      const units = db
-        .all<UnitRow>(
-          `SELECT page, text, kind, label, anchors FROM document_pages
-           WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`,
-          [row.id, row.content_hash],
-        )
-        .map(toUnitText);
+      const units = readStoredPages<UnitRow>(db, row).map(toUnitText);
       return { contentHash: row.content_hash, units };
     },
 
@@ -3361,6 +3370,8 @@ export function createDocuments(options: DocumentsOptions) {
     readScannedText(idInput: unknown): ScannedText {
       const row = find(parseId(idInput));
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
+      if (row.processing_version === 0)
+        return { documentId: row.id, contentHash: row.content_hash, pages: [] };
       const units = db
         .all<UnitRow>(
           `SELECT page, text, kind, label, anchors FROM document_pages
@@ -3703,32 +3714,35 @@ export function createDocuments(options: DocumentsOptions) {
       documentIds?: readonly string[],
     ): { id: string; name: string; notRead: string }[] {
       if (documentIds && documentIds.length === 0) return [];
-      const { where, params } = filterWhere(
-        documentIds && documentIds.length <= 500 ? { ids: documentIds } : {},
-      );
-      const rows = db.all<{
-        id: string;
-        name: string;
-        kind: DocumentKind;
-        content_hash: string | null;
-        status: string;
-        failure_reason: string | null;
-        unread_parts: string | null;
-      }>(
-        `SELECT d.id, d.name, d.kind, d.content_hash, d.status, d.failure_reason, d.unread_parts
+      const matching = readCache.problemIdsIn(documentIds);
+      const { where, params } =
+        matching.length > 0 ? filterWhere({ ids: matching }) : { where: "", params: [] };
+      const rows =
+        matching.length === 0
+          ? []
+          : db.all<{
+              id: string;
+              name: string;
+              kind: DocumentKind;
+              content_hash: string | null;
+              status: string;
+              failure_reason: string | null;
+              unread_parts: string | null;
+            }>(
+              `SELECT d.id, d.name, d.kind, d.content_hash, d.status, d.failure_reason, d.unread_parts
          FROM documents d
          WHERE ${where} AND d.file_status <> 'missing' AND (
            d.unread_parts IS NOT NULL
            OR (
              d.kind <> 'image'
              AND d.failure_reason IN ('pages-unread', 'forms-unread')
-             AND EXISTS (
+             AND d.processing_version != 0 AND EXISTS (
                SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL
              )
            )
          )`,
-        params,
-      );
+              params,
+            );
       const pdfRows = rows.filter(
         (row) =>
           row.kind !== "image" &&
@@ -3857,21 +3871,7 @@ export function createDocuments(options: DocumentsOptions) {
      * many couldn't be read.
      */
     unsearchable(documentIds?: readonly string[]): { reading: number; unreadable: number } {
-      const row = db.get<{ reading: number | null; unreadable: number | null }>(
-        `SELECT
-           SUM(CASE WHEN d.status IN ('queued', 'extracting') AND d.file_status <> 'missing'
-             AND NOT EXISTS (SELECT 1 FROM linked_folders l WHERE l.id = d.linked_folder_id
-                             AND l.paused = 1 AND l.deleted_at IS NULL)
-             THEN 1 ELSE 0 END) AS reading,
-           SUM(CASE WHEN d.status IN ('failed', 'no-text') OR d.file_status = 'missing'
-             THEN 1 ELSE 0 END) AS unreadable
-         FROM documents d
-         WHERE d.deleted_at IS NULL AND ${isSource("d")}
-           AND NOT EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL)
-           ${documentIds ? "AND d.id IN (SELECT value FROM json_each(?))" : ""}`,
-        documentIds ? [JSON.stringify(documentIds)] : [],
-      );
-      return { reading: row?.reading ?? 0, unreadable: row?.unreadable ?? 0 };
+      return readCache.unsearchable(documentIds);
     },
 
     /** A live Document. Throws NotFoundError for an unknown or deleted one. */
@@ -3891,10 +3891,40 @@ export function createDocuments(options: DocumentsOptions) {
       return row.path;
     },
 
+    hasText(documentIds: readonly string[]): boolean {
+      return readCache.hasText(documentIds);
+    },
+
+    fileNames(documentIds: readonly string[]): Map<string, string> {
+      return readCache.fileNames(documentIds);
+    },
+
+    named(documentIds: readonly string[]) {
+      return readCache.named(documentIds);
+    },
+
+    folderIdsOf(documentIds: readonly string[]): Set<string> {
+      return readCache.folderIdsOf(documentIds);
+    },
+
     /** The live Documents among `ids`, in that order. */
     getMany(documentIds: readonly string[]): Document[] {
+      if (documentIds.length === 0) return [];
+      if (documentIds.length === 1) {
+        const first = documentIds[0];
+        const row = first === undefined ? undefined : find(first);
+        return row ? toDocuments([row]) : [];
+      }
+      const byId = new Map(
+        db
+          .all<DocumentRow>(
+            `SELECT ${COLUMNS} FROM documents WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(?))`,
+            [JSON.stringify(documentIds)],
+          )
+          .map((row) => [row.id, row] as const),
+      );
       const found = documentIds.flatMap((id) => {
-        const row = find(id);
+        const row = byId.get(id);
         return row ? [row] : [];
       });
       return toDocuments(found);
@@ -4530,6 +4560,7 @@ export function createDocuments(options: DocumentsOptions) {
 
     close(): void {
       closed = true;
+      chunkedRecorder.cancelAll();
       wholeTables.clear();
       for (const resolve of tableReads.values()) {
         resolve({ ok: false, reason: "unreadable", message: "Stopped." });
@@ -4543,6 +4574,7 @@ export function createDocuments(options: DocumentsOptions) {
       reading.close();
       // Closed in good order, a Document being read is read again at the next start; one
       // still "extracting" then is one whose reading stopped the app (see `unfinished`).
+      cleanupStagedOnClose(db, now, textCopies.forget);
       db.run(
         `UPDATE documents SET status = 'queued', updated_at = ?
          WHERE deleted_at IS NULL AND status = 'extracting'`,

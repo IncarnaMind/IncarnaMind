@@ -65,9 +65,21 @@ export function fakeSeparator({
   fails?: string;
 } = {}) {
   const requests: Parameters<SpeakerSeparator["separate"]>[0][] = [];
+  const waiters: { count: number; resolve: () => void }[] = [];
+  const waitForRequest = (count = 1): Promise<void> =>
+    requests.length >= count
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => {
+          waiters.push({ count, resolve });
+        });
   const separator: SpeakerSeparator = {
     async separate(request) {
       requests.push(request);
+      for (let i = waiters.length - 1; i >= 0; i--) {
+        if (requests.length >= (waiters[i]?.count ?? 0)) {
+          waiters.splice(i, 1)[0]?.resolve();
+        }
+      }
       await holds;
       if (fails) throw new Error(fails);
       return request.parts.map(
@@ -79,7 +91,7 @@ export function fakeSeparator({
       );
     },
   };
-  return { separator, requests };
+  return { separator, requests, waitForRequest };
 }
 
 /**

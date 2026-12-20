@@ -5,10 +5,17 @@
 import { Editor, type JSONContent } from "@tiptap/core";
 import { NodeSelection } from "@tiptap/pm/state";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import * as Y from "yjs";
 import { CHART_NODE, CITATION_NODE, NOTE_TAB_NODE } from "../../src/core/api";
+import type { MindEditorHost } from "../../src/renderer/src/editor/mindEditorHost";
 import { NoteKeymap, noteHolding } from "../../src/renderer/src/editor/noteKeymap";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { NoteTabs, noteTabsOf, openNoteTab } from "../../src/renderer/src/editor/noteTabs";
+import {
+  acquireTabEditor,
+  holdMountedTabEditor,
+  resetTabEditors,
+} from "../../src/renderer/src/tabEditors";
 import { stubEditorDom } from "../helpers/editorDom";
 
 vi.mock("../../src/renderer/src/core", () => ({
@@ -173,5 +180,33 @@ describe("focusCitationInBlock and noteHolding", () => {
       expect(noteHolding("shared-block", "mind-original")).toBe(original);
       expect(noteHolding("shared-block", "mind-copy")).toBe(copy);
     });
+  });
+
+  test("noteHolding ignores a hidden kept tab editor until it mounts again", async () => {
+    const editor = mountEditor(
+      [{ type: "paragraph", attrs: { id: "kept-block" }, content: [{ type: "text", text: "Hi" }] }],
+      "mind-kept",
+    );
+    await vi.waitFor(() => {
+      expect(noteHolding("kept-block", "mind-kept")).toBe(editor);
+    });
+    const doc = new Y.Doc();
+    try {
+      acquireTabEditor("tab-kept", "mind-kept", { doc, readOnly: false, history: null }, () => ({
+        editor,
+        host: {} as MindEditorHost,
+      }));
+      expect(noteHolding("kept-block", "mind-kept")).toBeNull();
+      const releasePassive = holdMountedTabEditor("tab-kept", "mind-kept", editor, false);
+      expect(noteHolding("kept-block", "mind-kept")).toBeNull();
+      const releaseLayout = holdMountedTabEditor("tab-kept", "mind-kept", editor, true);
+      expect(noteHolding("kept-block", "mind-kept")).toBe(editor);
+      releaseLayout();
+      expect(noteHolding("kept-block", "mind-kept")).toBeNull();
+      releasePassive();
+    } finally {
+      resetTabEditors();
+      doc.destroy();
+    }
   });
 });

@@ -2,7 +2,6 @@ import type { MessageKey, MessageParams } from "../../../shared/i18n";
 import type { SheetDeliveryStore } from "../../answers/checks/judgedOutside";
 import type { AgentOpened, AgentToolName, CitationRecheck, Effect } from "../../api";
 import type { WindowedPassage } from "../../documents/search";
-import type { Language } from "../../language";
 import type { CallHears, CallStarting, RunGrant } from "../askedChecks";
 import type { createCheckRulesTracker } from "../checkRulesPaging";
 import type { createGivenHandles } from "../handleRepair";
@@ -107,7 +106,6 @@ export interface AccessStage3 extends AccessStage2 {
   readonly workbookSheets: ReturnType<typeof createWorkbookSheetTracker>;
   readonly refs: ReturnType<typeof directLookups>;
   readonly tasksGiven: string[];
-  readonly holdsSaid: WeakMap<object, { language: Language; text: string }>;
   readonly directKey: (pairingId: string, mindId: string) => string;
   readonly checkRunIds: Map<string, string>;
   readonly checkRuns: Map<string, { scope: string; going: boolean }>;

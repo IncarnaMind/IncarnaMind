@@ -1,3 +1,4 @@
+import { documentDataStamp } from "../documents/searchCatalog";
 import type { Database } from "../storage";
 
 /**
@@ -6,6 +7,17 @@ import type { Database } from "../storage";
  * (#2528). A walled Folder holds only what the User filed in it.
  */
 export function filedDocuments(db: Database, wallOf: (folderId: string) => string | null) {
+  let cacheStamp = "";
+  const filedCache = new Map<string, readonly string[]>();
+
+  const resetIfStale = (): void => {
+    const stamp = documentDataStamp(db);
+    if (stamp !== cacheStamp) {
+      cacheStamp = stamp;
+      filedCache.clear();
+    }
+  };
+
   const transcriptIdsIn = (folderId: string): string[] =>
     db
       .all<{ id: string }>(
@@ -18,8 +30,11 @@ export function filedDocuments(db: Database, wallOf: (folderId: string) => strin
 
   /** The Documents filed in this Folder (a suggestion too, unless the Folder keeps its work inside it). */
   const filedDocumentIdsOf = (folderId: string): string[] => {
+    resetIfStale();
+    const cached = filedCache.get(folderId);
+    if (cached !== undefined) return [...cached];
     const walled = wallOf(folderId) !== null;
-    return [
+    const ids = [
       ...db
         .all<{ document_id: string }>(
           `SELECT a.document_id FROM document_groups a JOIN library_groups g ON g.id = a.group_id JOIN documents d ON d.id = a.document_id WHERE g.id = ? AND g.deleted_at IS NULL AND a.deleted_at IS NULL AND d.deleted_at IS NULL${walled ? " AND a.source = 'user'" : ""}`,
@@ -28,6 +43,8 @@ export function filedDocuments(db: Database, wallOf: (folderId: string) => strin
         .map((row) => row.document_id),
       ...transcriptIdsIn(folderId),
     ];
+    filedCache.set(folderId, ids);
+    return [...ids];
   };
 
   /** The same for several Folders, in one batch (#3989). */

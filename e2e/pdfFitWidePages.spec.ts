@@ -209,6 +209,8 @@ test("Fit width draws a wider page smaller so it fits, and the rest keep the fir
     }).toPass();
     await window.getByTestId("pdf-fit-width").click();
     await expect(window.getByTestId("pdf-zoom-level")).toHaveText(`${widePercent}%`);
+    await expect.poll(() => fitsAcross(window, 4)).toBe(true);
+    await expect.poll(() => textLayerOff(wide)).toBeLessThanOrEqual(1);
 
     // Find lands on the wide page's right edge, in view.
     await window.getByTestId("pdf-find").click();
@@ -216,7 +218,7 @@ test("Fit width draws a wider page smaller so it fits, and the rest keep the fir
     await window.getByTestId("pdf-find-field").press("Enter");
     const match = wide.locator("[data-find-match-index]").first();
     await expect(match).toBeInViewport();
-    expect(await insidePage(window, match, wide)).toBe(true);
+    await expect.poll(() => insidePage(window, match, wide)).toBe(true);
     await window.keyboard.press("Escape");
 
     // The outline goes to the page after the wide one and back to it, refitted beside the outline.
@@ -236,7 +238,7 @@ test("Fit width draws a wider page smaller so it fits, and the rest keep the fir
     await openDocumentAt(window, { documentId: id, pageFrom: 4, pageTo: 4, quote: WIDE_TOTAL });
     const highlight = wide.locator("[data-quote-highlight]").first();
     await expect(highlight).toBeInViewport();
-    expect(await insidePage(window, highlight, wide)).toBe(true);
+    await expect.poll(() => insidePage(window, highlight, wide)).toBe(true);
 
     // Narrower, every page refits; the sidebar opening or closing keeps the place.
     await setWindowSize(app, window, 900, 900);

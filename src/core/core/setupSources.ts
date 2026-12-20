@@ -3,6 +3,7 @@ import { fileCheckIdOf } from "../answers/checks/fileChecks";
 import { addCitedUnits, type CitedUnits } from "../answers/citedVersions";
 import type { AnswerSearchOptions } from "../answers/engine";
 import type { TurnPlace } from "../api";
+import { readQuestionPlace } from "../conversations/questionPlace";
 import { createOwnFiles } from "../documents/ownFiles";
 import type { Reranker } from "../documents/searchTool";
 import { tunedSearch } from "../documents/searchTuning";
@@ -182,6 +183,7 @@ export function setupSources(ctx: Stage5) {
     },
     unscopedDocuments,
     readableNote: (mindId) => readableMindName(mindId) !== null,
+    askedQuestion: (questionId) => readQuestionPlace(db, questionId),
   });
   return {
     folderOfNote,
