@@ -27,6 +27,7 @@ import {
   emptyReplyWritingState,
   type InFlightLanding,
   isCleanWritingFinish,
+  isStartWritingNotice,
   type ReplySegment,
   type ReplyWritingHears,
   type ReplyWritingStart,
@@ -247,8 +248,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
       const state = stateOf(of);
       if (step.id) state.seenToolIds.add(step.id);
       if (!active || active.of !== of) return;
-      if (step.id && active.seenToolIdsAtStart.has(step.id)) return;
-      if (!step.id && step.name === "start_writing" && !active.receivedSaid) return;
+      if (isStartWritingNotice(active, step)) return;
       startActiveFor(of);
     },
 

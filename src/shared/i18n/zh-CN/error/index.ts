@@ -2,7 +2,6 @@ import { messages as actionMessages } from "./action";
 import { messages as agentMessages } from "./agent";
 import { messages as annotationMessages } from "./annotation";
 import { messages as answerMessages } from "./answer";
-import { messages as approvalMessages } from "./approval";
 import { messages as askedChangesMessages } from "./askedChanges";
 import { messages as calendarMessages } from "./calendar";
 import { messages as canvasMessages } from "./canvas";
@@ -14,7 +13,6 @@ import { messages as citationStyleMessages } from "./citationStyle";
 import { messages as citeMessages } from "./cite";
 import { messages as commandsMessages } from "./commands";
 import { messages as comparisonMessages } from "./comparison";
-import { messages as connectorMessages } from "./connector";
 import { messages as consentMessages } from "./consent";
 import { messages as contradictionsMessages } from "./contradictions";
 import { messages as conversationMessages } from "./conversation";
@@ -79,7 +77,6 @@ export const messages = {
   ...agentMessages,
   ...annotationMessages,
   ...answerMessages,
-  ...approvalMessages,
   ...askedChangesMessages,
   ...calendarMessages,
   ...canvasMessages,
@@ -91,7 +88,6 @@ export const messages = {
   ...citeMessages,
   ...commandsMessages,
   ...comparisonMessages,
-  ...connectorMessages,
   ...consentMessages,
   ...contradictionsMessages,
   ...conversationMessages,

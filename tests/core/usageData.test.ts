@@ -238,8 +238,6 @@ describe("Usage data: the events", () => {
       ["settings_page_viewed", { page: "My tax return.pdf" }],
       ["question_asked", { provider: "What did the board decide?", local: false }],
       ["error_occurred", { area: "document", kind: "/Users/alice/Contracts/NDA.docx" }],
-      ["skill_used", { skill: "my-secret-skill", forced: false }],
-      ["skill_used", { skill: "meeting-legal", forced: true }],
       // A field that isn't declared, e.g. to carry a name or a quote.
       ["citation_opened", { check: "found", quote: "Spring tides happen at new moon." }],
       ["mind_created", { title: "Board minutes" }],
@@ -343,8 +341,6 @@ describe("Usage data: what the core derives from its events", () => {
     let questions = 0;
     trackUsage(events, (event) => recorded.push(event), {
       chatProvider: (id) => (id === "cloud" ? { kind: "anthropic", local: false } : null),
-      connectorIsRemote: (id) => (id === "gone" ? null : id === "remote"),
-      skillIsBuiltIn: (name) => name === "summarise-document" || name === "meeting-legal",
       now: () => time,
       answerStarted: () => {
         questions++;
@@ -361,51 +357,11 @@ describe("Usage data: what the core derives from its events", () => {
   }
 
   const model = { providerId: "cloud", modelId: "claude" };
-  const call = (input: Partial<import("../../src/core").AnswerToolCall>) => ({
-    id: "call",
-    tool: "search_documents",
-    source: "documents" as const,
-    input: {},
-    status: "done" as const,
-    resultCount: null,
-    ...input,
-  });
 
-  test("an Answer: its model's kind, how long it took, and each Connector and Skill once, never by the User's names", () => {
+  test("an Answer: its model's kind and how long it took, never by the model's name", () => {
     const { events, recorded, questions, advance } = track();
     const ids = { mindId: "m", answerId: "a" };
     events.emit("answer.started", { ...ids, questionId: "q", model });
-    for (const remote of ["remote", "remote", "local", "gone"]) {
-      events.emit("answer.toolCallFinished", {
-        ...ids,
-        call: call({
-          tool: "search_issues",
-          source: "connector",
-          connector: { id: remote, name: "Acme CRM" },
-        }),
-      });
-    }
-    // A denied or failed call wasn't used.
-    events.emit("answer.toolCallFinished", {
-      ...ids,
-      call: call({ source: "connector", connector: { id: "other", name: "X" }, status: "failed" }),
-    });
-    for (const name of [
-      "summarise-document",
-      "my-client-letters",
-      "meeting-legal",
-      "summarise-document",
-    ]) {
-      events.emit("answer.toolCallFinished", {
-        ...ids,
-        call: call({
-          tool: "use_skill",
-          source: "skill",
-          input: { name },
-          forced: name !== "summarise-document",
-        }),
-      });
-    }
     advance(4_200);
     events.emit("answer.finished", {
       ...ids,
@@ -428,11 +384,6 @@ describe("Usage data: what the core derives from its events", () => {
 
     expect(recorded).toEqual([
       { event: "question_asked", fields: { provider: "anthropic", local: false } },
-      { event: "connector_used", fields: { remote: true } },
-      { event: "connector_used", fields: { remote: false } },
-      { event: "skill_used", fields: { skill: "summarise-document", forced: false } },
-      { event: "skill_used", fields: { skill: "own", forced: true } },
-      { event: "skill_used", fields: { skill: "meeting-template", forced: true } },
       {
         event: "answer_finished",
         fields: {
@@ -445,11 +396,11 @@ describe("Usage data: what the core derives from its events", () => {
         },
       },
     ]);
-    expect(JSON.stringify(recorded)).not.toMatch(/Acme|my-client-letters|claude/);
+    expect(JSON.stringify(recorded)).not.toMatch(/claude/);
     expect(questions()).toBe(1);
   });
 
-  test("errors, by kind only: a failed Answer, a Document that fails now, a Connector that goes wrong", () => {
+  test("errors, by kind only: a failed Answer and a Document that fails now", () => {
     const { events, recorded } = track();
     events.emit("answer.failed", {
       mindId: "m",
@@ -469,20 +420,10 @@ describe("Usage data: what the core derives from its events", () => {
       ...document("failed", "password-protected"),
       id: "e",
     } as never);
-    const connector = (state: string, kind?: string) =>
-      ({
-        id: "c",
-        state,
-        ...(kind && { error: { kind } }),
-      }) as unknown as import("../../src/core").Connector;
-    events.emit("connectors.changed", [connector("running")]);
-    events.emit("connectors.changed", [connector("error", "timed-out")]);
-    events.emit("connectors.changed", [connector("error", "timed-out")]);
 
     expect(recorded).toEqual([
       { event: "error_occurred", fields: { area: "answer", kind: "rate-limit" } },
       { event: "error_occurred", fields: { area: "document", kind: "password-protected" } },
-      { event: "error_occurred", fields: { area: "connector", kind: "timed-out" } },
     ]);
   });
 });

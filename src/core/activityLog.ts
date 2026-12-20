@@ -1,16 +1,16 @@
 /**
  * What the core writes to the log (see `Logger`): Documents' processing and
- * its failures, and the errors of model providers and Connectors, by kind.
+ * its failures, and the errors of model providers, by kind.
  *
  * Entries are built from the core's own events, field by field, so nothing
  * but what is picked here reaches the log: ids, statuses, kinds and counts.
  * Never a Document's name, path or text, Mind content, a Question or an Answer, nor
  * the messages providers send back, which can quote any of them, or a key: a
- * failed Answer's message, and a failed Connector's cause, only as `redactMessage`
- * leaves them, so the cause can be found (#1487, #2025).
+ * failed Answer's message only as `redactMessage` leaves it, so the cause can be
+ * found (#1487, #2025).
  */
 import type { Logger } from "./adapters";
-import type { Connector, CoreEventListener, CoreEventName, Document, Unsubscribe } from "./api";
+import type { CoreEventListener, CoreEventName, Document, Unsubscribe } from "./api";
 import { redactMessage } from "./redact";
 
 /** Logs nothing: the core's log when the host gives none. */
@@ -39,11 +39,9 @@ export function logActivity(
   /** The secrets the core has handled, which no logged message keeps. */
   secrets: ReadonlySet<string> = new Set(),
 ): ActivityLog {
-  /** What was last logged about each Document, Connector…, so only changes are logged. */
+  /** What was last logged about each Document…, so only changes are logged. */
   const documents = new Map<string, string>();
   const files = new Map<string, string>();
-  const connectors = new Map<string, string>();
-  const signIns = new Map<string, string>();
   let embeddingError: string | null = null;
   let modelState: string | null = null;
 
@@ -75,39 +73,8 @@ export function logActivity(
     });
   };
 
-  const onConnectors = (list: Connector[]) => {
-    const present = new Set(list.map((connector) => connector.id));
-    for (const seen of [connectors, signIns]) {
-      for (const id of seen.keys()) if (!present.has(id)) seen.delete(id);
-    }
-    for (const connector of list) {
-      const fields = { connectorId: connector.id, transport: connector.transport };
-      const errorKind = connector.state === "error" ? (connector.error?.kind ?? "failed") : "";
-      if (changed(connectors, connector.id, `${connector.state}:${errorKind}`)) {
-        if (errorKind) {
-          log.warn("connector.failed", {
-            ...fields,
-            errorKind,
-            retrying: connector.error?.retrying ?? false,
-            ...(connector.error?.step !== undefined && { step: connector.error.step }),
-            ...(connector.error?.status !== undefined && { status: connector.error.status }),
-            ...(connector.error?.detail !== undefined && { detail: connector.error.detail }),
-          });
-        } else {
-          log.info("connector.state", { ...fields, state: connector.state });
-        }
-      }
-      if (connector.transport !== "http") continue;
-      const signInError = connector.signIn.error?.kind ?? "";
-      if (changed(signIns, connector.id, signInError) && signInError) {
-        log.warn("connector.signInFailed", { ...fields, errorKind: signInError });
-      }
-    }
-  };
-
   const stops = [
     events.on("document.status", onDocument),
-    events.on("connectors.changed", onConnectors),
     events.on("answer.failed", ({ answerId, error }) =>
       log.warn("answer.failed", {
         answerId,
