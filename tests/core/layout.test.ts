@@ -1177,7 +1177,7 @@ test("a Figure schedule behind the Note is moved beside it rather than replacing
   expect(tabOf(layout, schedule).group.id).not.toBe(origin.group.id);
 });
 
-test("revealExistingTab matches the core layout change for show and single-tab open in place (#3828)", async () => {
+test("revealExistingTab matches the core layout change for focus, show and single-tab open in place (#3828, #1741)", async () => {
   const { mind, change } = await setUp();
   const note = await mind("Notes");
   await change({ type: "open", item: { kind: "library" } });
@@ -1195,4 +1195,13 @@ test("revealExistingTab matches the core layout change for show and single-tab o
     expect(predicted).toEqual(actual);
     before = actual;
   }
+
+  before = await change({ type: "split", tabId: noteTabId, side: "right", copy: true });
+  const firstGroup = before.groups[0]?.id as string;
+  const secondGroup = before.groups[1]?.id as string;
+  expect(revealExistingTab(before, { type: "focus", groupId: secondGroup })).toBeNull();
+  expect(revealExistingTab(before, { type: "focus", groupId: "missing" })).toBeNull();
+  const predictedFocus = revealExistingTab(before, { type: "focus", groupId: firstGroup });
+  const actualFocus = await change({ type: "focus", groupId: firstGroup });
+  expect(predictedFocus).toEqual(actualFocus);
 });

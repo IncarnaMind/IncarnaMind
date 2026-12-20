@@ -105,6 +105,7 @@ const SYSTEM_FAILURES: readonly SystemFailure[] = [
 ];
 
 const LEADING_CODE = /^E[A-Z]+:/;
+const RENAME_ARROW = /' -> '/;
 
 // A message that starts with an error code is about that code: a path may hold another
 // failure's words (#2237).
@@ -115,6 +116,21 @@ const failureIn = (text: string) => {
 
 /** The dictionary's plain words for a system failure's text; null when no failure here matches. */
 export const systemReason = (text: string): MessageKey | null => failureIn(text)?.sentence ?? null;
+
+/**
+ * The real file or folder path a Node system error names in its own message (`EACCES: …, open
+ * '/a/b'`, or the destination of `rename '/a' -> '/b'`); null when no code or path is present.
+ */
+export function systemErrorPath(text: string): string | null {
+  if (!LEADING_CODE.test(text)) return null;
+  const first = text.indexOf("'");
+  const last = text.lastIndexOf("'");
+  if (first < 0 || last <= first + 1) return null;
+  const inner = text.slice(first + 1, last);
+  const arrow = RENAME_ARROW.exec(inner);
+  const raw = (arrow ? inner.slice(arrow.index + arrow[0].length) : inner).trim();
+  return raw !== "" ? raw : null;
+}
 
 /**
  * The file the system's own words name. A path may hold the quote its message wraps it in, so it

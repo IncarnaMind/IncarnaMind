@@ -28,7 +28,7 @@ export function EvidenceSettings() {
       on={on}
       onChange={(next) => void save({ user: { leaveOutOwnFiles: next } })}
     >
-      <SettingSaveProblem failed={failed} />
+      <SettingSaveProblem failed={failed} setting={t("evidence.settings.switch")} />
     </SwitchSetting>
   );
 }

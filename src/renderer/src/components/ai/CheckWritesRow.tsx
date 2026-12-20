@@ -23,7 +23,10 @@ export function CheckWritesRow({ assistant }: { assistant: boolean }) {
       onChange={(next) => void save({ user: { checkAssistantWrites: next } })}
       switchTestId="check-writes-switch"
     >
-      <SettingSaveProblem failed={failed} />
+      <SettingSaveProblem
+        failed={failed}
+        setting={t(assistant ? "ai.jobs.checkWrites" : "ai.jobs.checkWrites.ownAi")}
+      />
     </SettingsSwitchRow>
   );
 }

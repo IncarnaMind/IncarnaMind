@@ -187,7 +187,7 @@ function ShortcutRow({ kind, device }: { kind: HelpShortcut; device: Settings["d
           )}
         </p>
       )}
-      <SettingSaveProblem failed={failed} />
+      <SettingSaveProblem failed={failed} setting={name} />
     </SettingsRow>
   );
 }
@@ -254,7 +254,7 @@ function CallHelpAgentRow({ selected }: { selected: string | null }) {
         </PopUpSelect>
       }
     >
-      <SettingSaveProblem failed={failed} />
+      <SettingSaveProblem failed={failed} setting={t("meetings.help.agent.setting")} />
     </SettingsRow>
   );
 }
@@ -321,7 +321,7 @@ function CallHelpModelRow() {
         />
       }
     >
-      <SettingSaveProblem failed={failed} />
+      <SettingSaveProblem failed={failed} setting={t("meetings.settings.helpModel")} />
     </SettingsRow>
   );
 }
@@ -348,7 +348,7 @@ export function HelpSettings() {
             onChange={(meetingPanel) => void panelSave.save({ device: { meetingPanel } })}
             switchTestId="help-panel-setting"
           >
-            <SettingSaveProblem failed={panelSave.failed} />
+            <SettingSaveProblem failed={panelSave.failed} setting={t("meetings.callHelp.show")} />
           </SettingsSwitchRow>
           {SAYS_HIDDEN_FROM_SHARES && (
             <SettingsSwitchRow
@@ -360,7 +360,10 @@ export function HelpSettings() {
               }
               switchTestId="help-hidden-setting"
             >
-              <SettingSaveProblem failed={hiddenSave.failed} />
+              <SettingSaveProblem
+                failed={hiddenSave.failed}
+                setting={t("meetings.settings.hidden")}
+              />
             </SettingsSwitchRow>
           )}
           <CallHelpAgentRow selected={device.meetingCallHelpAgentId} />

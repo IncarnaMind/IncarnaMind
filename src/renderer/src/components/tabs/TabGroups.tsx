@@ -337,6 +337,13 @@ function TabGroup({
     resumeTabCloseFocus();
     return () => forgetTabCloseFocus(group.id, group.activeTabId);
   }, [group.id, group.activeTabId]);
+  const focusIfNeeded = (target: EventTarget) => {
+    if (merged || (target as Element).closest('[data-testid="sidebar-toggle"]')) return;
+    const state = useAppStore.getState();
+    if (state.layout?.focusedGroupId !== group.id) {
+      void state.changeLayout({ type: "focus", groupId: group.id });
+    }
+  };
   return (
     <section
       data-testid="tab-group"
@@ -345,14 +352,8 @@ function TabGroup({
       aria-label={t("tabs.group", { n: index + 1 })}
       className="tab-group"
       style={{ flexGrow: share }}
-      onPointerDownCapture={(event) => {
-        if (!focused && !(event.target as Element).closest('[data-testid="sidebar-toggle"]'))
-          void useAppStore.getState().changeLayout({ type: "focus", groupId: group.id });
-      }}
-      onFocusCapture={(event) => {
-        if (!focused && !(event.target as Element).closest('[data-testid="sidebar-toggle"]'))
-          void useAppStore.getState().changeLayout({ type: "focus", groupId: group.id });
-      }}
+      onPointerDownCapture={(event) => focusIfNeeded(event.target)}
+      onFocusCapture={(event) => focusIfNeeded(event.target)}
     >
       <TabStrip group={group} index={index} merged={merged} drag={drag} />
       <div

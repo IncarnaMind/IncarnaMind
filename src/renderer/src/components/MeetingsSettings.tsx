@@ -101,7 +101,7 @@ export function MeetingsSettings() {
               </PopUpSelect>
             }
           >
-            <SettingSaveProblem failed={whatSave.failed} />
+            <SettingSaveProblem failed={whatSave.failed} setting={t("meetings.settings.what")} />
           </SettingsRow>
           <MeetingNotesAgentSetting />
           <MeetingSummarySetting />
@@ -112,7 +112,10 @@ export function MeetingsSettings() {
             onChange={(meetingScreenAsk) => void screenSave.save({ device: { meetingScreenAsk } })}
             switchTestId="meetings-screen-ask"
           >
-            <SettingSaveProblem failed={screenSave.failed} />
+            <SettingSaveProblem
+              failed={screenSave.failed}
+              setting={t("meetings.settings.screen")}
+            />
           </SettingsSwitchRow>
           <SettingsRow
             label={t("meetings.settings.pictureLimit")}
@@ -127,6 +130,7 @@ export function MeetingsSettings() {
                 step="1"
                 key={device.meetingScreenPictureLimit}
                 defaultValue={device.meetingScreenPictureLimit}
+                onChange={() => pictureLimitSave.clear()}
                 onBlur={(event) => {
                   const input = event.currentTarget;
                   const limit = input.valueAsNumber;
@@ -147,7 +151,10 @@ export function MeetingsSettings() {
               />
             }
           >
-            <SettingSaveProblem failed={pictureLimitSave.failed} />
+            <SettingSaveProblem
+              failed={pictureLimitSave.failed}
+              setting={t("meetings.settings.pictureLimit")}
+            />
           </SettingsRow>
           <SettingsSwitchRow
             label={t("meetings.settings.keepAudio")}
@@ -158,7 +165,10 @@ export function MeetingsSettings() {
             }
             switchTestId="meetings-keep-audio"
           >
-            <SettingSaveProblem failed={keepAudioSave.failed} />
+            <SettingSaveProblem
+              failed={keepAudioSave.failed}
+              setting={t("meetings.settings.keepAudio")}
+            />
           </SettingsSwitchRow>
           <SettingsRow
             ref={speechTarget}
@@ -219,7 +229,7 @@ export function MeetingsSettings() {
               </PopUpSelect>
             }
           >
-            <SettingSaveProblem failed={scriptSave.failed} />
+            <SettingSaveProblem failed={scriptSave.failed} setting={t("meetings.script.title")} />
           </SettingsRow>
         </SettingsGroup>
       </SettingsSection>

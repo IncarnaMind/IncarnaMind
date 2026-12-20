@@ -244,39 +244,48 @@ test("signed in with ChatGPT, the plan's model is chosen in one place: the Answe
   }
 });
 
-test("a setting whose save fails says so in place, in English and Chinese, with no corner notice", async () => {
+test("a setting whose save fails says which setting and where in place, in English and Chinese, with no corner notice", async () => {
   const { app, window } = await launchApp(dataDir);
   try {
     await dismissChatSetup(window);
     await setWindowSize(app, window, 1280, 800);
-    const failNextSettingsSave = async () => {
-      await app.evaluate(({ ipcMain }) => {
-        const channel = "core:updateSettings";
-        const handlers = (
-          ipcMain as unknown as {
-            _invokeHandlers: Map<string, (event: unknown, ...args: unknown[]) => unknown>;
-          }
-        )._invokeHandlers;
-        const original = handlers.get(channel);
-        if (!original) throw new Error("core:updateSettings must be registered.");
-        ipcMain.removeHandler(channel);
-        ipcMain.handle(channel, async () => {
+    const dbPath = join(dataDir, "incarnamind.db");
+    const failNextSettingsSave = async (withPath: boolean) => {
+      await app.evaluate(
+        ({ ipcMain }, file: string | null) => {
+          const channel = "core:updateSettings";
+          const handlers = (
+            ipcMain as unknown as {
+              _invokeHandlers: Map<string, (event: unknown, ...args: unknown[]) => unknown>;
+            }
+          )._invokeHandlers;
+          const original = handlers.get(channel);
+          if (!original) throw new Error("core:updateSettings must be registered.");
           ipcMain.removeHandler(channel);
-          ipcMain.handle(channel, original);
-          throw new Error("SQLITE_READONLY: attempt to write a readonly database");
-        });
-      });
+          ipcMain.handle(channel, async () => {
+            ipcMain.removeHandler(channel);
+            ipcMain.handle(channel, original);
+            const suffix = file ? `\n\u2063path:${JSON.stringify(file)}` : "";
+            throw new Error(`attempt to write a readonly database${suffix}`);
+          });
+        },
+        withPath ? dbPath : null,
+      );
     };
 
     const settings = await openSettings(window, "general");
     const section = settings.getByTestId("saved-web-pages-settings");
     const toggle = section.getByTestId("keep-web-page-look-switch");
     await section.scrollIntoViewIfNeeded();
+    const wasChecked = await toggle.isChecked();
 
-    await failNextSettingsSave();
+    await failNextSettingsSave(true);
     await toggle.click();
     const problem = section.getByTestId("setting-save-problem");
-    await expect(problem).toHaveText("IncarnaMind isn’t allowed to change that file or folder.");
+    await expect(problem).toHaveText(
+      `Couldn’t save “Keep pages as they look”: IncarnaMind isn’t allowed to change ${dbPath}.`,
+    );
+    expect(await toggle.isChecked()).toBe(wasChecked);
     await expect(window.getByTestId("error-notice")).toHaveCount(0);
     await problem.scrollIntoViewIfNeeded();
     await motionSettled(window);
@@ -285,15 +294,27 @@ test("a setting whose save fails says so in place, in English and Chinese, with 
       contentType: "image/png",
     });
 
+    // When an error has no path, only the setting is named (no path is guessed).
+    await failNextSettingsSave(false);
+    await toggle.click();
+    await expect(problem).toHaveText(
+      "Couldn’t save “Keep pages as they look”. IncarnaMind isn’t allowed to change that file or folder.",
+    );
+    expect(await toggle.isChecked()).toBe(wasChecked);
+
     // Retrying once writable clears the in-place error and saves.
     await toggle.click();
     await expect(problem).toHaveCount(0);
+    expect(await toggle.isChecked()).toBe(!wasChecked);
 
     // Same in-place error in Simplified Chinese.
     await setLanguage(window, "zh-CN");
-    await failNextSettingsSave();
+    await failNextSettingsSave(true);
     await toggle.click();
-    await expect(problem).toHaveText("IncarnaMind 没有权限修改这个文件或文件夹。");
+    await expect(problem).toHaveText(
+      `未能保存“保留网页原貌”：IncarnaMind 没有权限修改 ${dbPath}。`,
+    );
+    expect(await toggle.isChecked()).toBe(!wasChecked);
     await expect(window.getByTestId("error-notice")).toHaveCount(0);
     await problem.scrollIntoViewIfNeeded();
     await motionSettled(window);

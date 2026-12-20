@@ -13,9 +13,11 @@ import {
   type MovedDocument,
   type WindowLayout,
 } from "../../src/core/api";
+import { speakerLabels } from "../../src/core/meetings/speakerPass";
 import { saidInLine } from "../../src/renderer/src/lineNames";
 import type { Translate } from "../../src/renderer/src/objects";
 import { translate } from "../../src/shared/i18n";
+import { partsOf, speakerOf } from "../../src/shared/speakers";
 import { isFreed } from "../helpers/freed";
 import { undoLines } from "../helpers/undoLines";
 
@@ -2384,6 +2386,54 @@ describe("who's who in a Transcript (#138)", () => {
     await again?.amend(told);
     expect(useUndo.getState().done).toHaveLength(4);
     expect(shownNow()).toEqual(told);
+  });
+
+  test("one Undo brings back an unsplit line with its original speaker after a punctuation-snapped split", async () => {
+    const cue = {
+      startMs: 0,
+      endMs: 8000,
+      text: "We can book the conference room near the station. Everyone gets there on time.",
+      speaker: "Speaker ?",
+    };
+    const fileLine = { ...cue, label: "Speaker ?" };
+    const snapped = speakerLabels(
+      [cue],
+      [
+        { startMs: 0, endMs: 5000, voice: 0 },
+        { startMs: 5000, endMs: 8000, voice: 1 },
+      ],
+      false,
+    );
+    if (!snapped) throw new Error("Expected punctuation-snapped split");
+    method("setTranscriptSpeakers").mockImplementation(async (input) => {
+      const { speakers } = input as { speakers: NonNullable<Document["speakers"]> };
+      const hasEntries =
+        Object.keys(speakers.labels).length > 0 ||
+        Object.keys(speakers.lines).length > 0 ||
+        Object.keys(speakers.splits ?? {}).length > 0;
+      return { ...transcript, speakers: hasEntries ? speakers : null };
+    });
+
+    await useAppStore.getState().setTranscriptSpeakers(
+      "t",
+      snapped,
+      (t) => t("transcript.split.done"),
+      (t) => t("undo.name.splitLine"),
+    );
+    expect(
+      partsOf(shownNow(), fileLine).map((part) => [
+        part.text,
+        speakerOf(shownNow(), part.startMs, part.label),
+      ]),
+    ).toEqual([
+      ["We can book the conference room near the station.", "Speaker 1"],
+      ["Everyone gets there on time.", "Speaker 2"],
+    ]);
+
+    await useUndo.getState().undo();
+    expect(partsOf(shownNow(), fileLine)).toHaveLength(1);
+    expect(partsOf(shownNow(), fileLine)[0]?.text).toBe(cue.text);
+    expect(speakerOf(shownNow(), cue.startMs, cue.speaker)).toBe("Speaker ?");
   });
 
   // protects=a name the core refuses goes from the screen again, says why, and leaves no step to undo; fails_when=the refused name stays shown, or Undo offers to take back what never happened; no_claim=the wording of the core's refusal.

@@ -31,7 +31,7 @@ export function AppearanceRow() {
         if (value !== appearance) void run(() => saveAppearance(value));
       }}
     >
-      <SettingSaveProblem failed={failed} />
+      <SettingSaveProblem failed={failed} setting={t("settings.appearance")} />
     </SettingsPopUpRow>
   );
 }

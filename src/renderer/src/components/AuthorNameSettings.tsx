@@ -77,7 +77,7 @@ export function AuthorNameSettings() {
             />
           }
         >
-          <SettingSaveProblem failed={failed} />
+          <SettingSaveProblem failed={failed} setting={t("settings.authorName")} />
         </SettingsRow>
       </SettingsGroup>
     </SettingsSection>

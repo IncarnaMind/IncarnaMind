@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import type { SettingsPatch } from "../../../../core/api";
-import { errorMessage } from "../../errors";
+import { settingSaveMessage } from "../../errors";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../store";
 import { ProblemLine } from "../ProblemLine";
@@ -56,10 +56,12 @@ export function useSettingSave() {
 
 export function SettingSaveProblem({
   failed,
+  setting,
   testId = "setting-save-problem",
   className = "",
 }: {
   failed: SettingSaveFailure | null;
+  setting: string;
   testId?: string;
   className?: string;
 }) {
@@ -67,7 +69,7 @@ export function SettingSaveProblem({
   if (!failed) return null;
   return (
     <ProblemLine testId={testId} className={className}>
-      {errorMessage(failed.error, t)}
+      {settingSaveMessage(failed.error, setting, t)}
     </ProblemLine>
   );
 }

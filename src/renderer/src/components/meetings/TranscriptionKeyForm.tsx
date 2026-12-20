@@ -1,7 +1,7 @@
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { TranscriptionServiceStatus } from "../../../../core/api";
 import { typedServerChecksKey } from "../../../../shared/deepgram";
-import { errorMessage } from "../../errors";
+import { errorMessage, settingSaveMessage } from "../../errors";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../store";
 import { ROUTE_LABELS, useTranscriptionServices } from "../../transcriptionServices";
@@ -32,7 +32,12 @@ export function TranscriptionKeyForm({
 }: {
   service: TranscriptionServiceStatus;
   /** `consent`: where the audio goes, as the server typed (Deepgram's) makes it. */
-  choosing?: { consent(server: string): ReactNode; choose(): Promise<boolean> };
+  choosing?: {
+    consent(server: string): ReactNode;
+    choose(): Promise<boolean>;
+    /** Setting label shown if saving the chosen route fails (#2008). */
+    setting?: string;
+  };
   /** `unchecked`: kept in Local mode without the check Save would make. */
   onSaved(saved: { unchecked: boolean; chosen: boolean }): void;
   onCancel(): void;
@@ -66,6 +71,7 @@ export function TranscriptionKeyForm({
     setBusy(true);
     setProblem(null);
     const unchecked = localMode && checksKey && key.text !== "";
+    let choosingRoute = false;
     try {
       await useTranscriptionServices
         .getState()
@@ -73,9 +79,17 @@ export function TranscriptionKeyForm({
       // The User left the form while the key was checked: it is kept, nothing is chosen.
       if (!mounted()) return;
       key.clear();
-      onSaved({ unchecked, chosen: choosing ? await choosing.choose() : false });
+      choosingRoute = Boolean(choosing);
+      const chosen = choosing ? await choosing.choose() : false;
+      onSaved({ unchecked, chosen });
     } catch (failure) {
-      if (mounted()) setProblem(errorMessage(failure, t));
+      if (mounted()) {
+        setProblem(
+          choosingRoute && choosing?.setting
+            ? settingSaveMessage(failure, choosing.setting, t)
+            : errorMessage(failure, t),
+        );
+      }
     } finally {
       if (mounted()) setBusy(false);
     }

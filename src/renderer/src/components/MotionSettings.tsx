@@ -43,7 +43,7 @@ export function MotionRow() {
       options={motionOptions.map((option) => ({ value: option.value, label: t(option.label) }))}
       onChange={choose}
     >
-      <SettingSaveProblem failed={failed} />
+      <SettingSaveProblem failed={failed} setting={t("settings.motion")} />
     </SettingsPopUpRow>
   );
 }

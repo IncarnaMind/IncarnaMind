@@ -81,7 +81,7 @@ export function SuggestionSettings() {
           onChange={(next) => void turn(next)}
           switchTestId="suggestion-switch"
         >
-          <SettingSaveProblem failed={failed} />
+          <SettingSaveProblem failed={failed} setting={t("suggestions.settings.switch")} />
         </SettingsSwitchRow>
       </SettingsGroup>
     </SettingsSection>

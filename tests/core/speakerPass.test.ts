@@ -1,11 +1,15 @@
 import { readFileSync } from "node:fs";
+import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test, vi } from "vitest";
 import type { Core, SpeakerSeparator } from "../../src/core";
 import { type Cue, readVtt } from "../../src/core/documents/formats/vtt";
 import { labelled, speakerLabels } from "../../src/core/meetings/speakerPass";
 import { speakerThreads } from "../../src/core/transcription/speakerModel";
+import { clockTime } from "../../src/shared/clock";
 import { lineKey, partsOf, speakerOf, splitsHold } from "../../src/shared/speakers";
 import { createTempDataFolder } from "../helpers/core";
+import { connectToMind } from "../helpers/mindClient";
+import { writeMind } from "../helpers/minds";
 import {
   fakeSeparator,
   recordedCall,
@@ -238,6 +242,104 @@ describe("A speaker change inside a timed Transcript line", () => {
     expect(partsOf(overlapping, fileLine).map((part) => part.text)).toEqual([text]);
   });
 
+  test("snaps a word-aligned cut to a sentence end one word away when overlap pulls the change point inside the final word", () => {
+    const english: Cue = {
+      startMs: 574,
+      endMs: 12_908,
+      text: "All men are created equal. Thank you. Our next meeting is on Thursday morning.",
+      speaker: "Speaker ?",
+      words: [
+        { at: 8, ms: 6040 },
+        { at: 12, ms: 6200 },
+        { at: 20, ms: 6720 },
+        { at: 27, ms: 7160 },
+        { at: 33, ms: 7280 },
+      ],
+    };
+    const englishTurns = [
+      { startMs: 574, endMs: 6574, voice: 0 },
+      { startMs: 6574, endMs: 12_908, voice: 1 },
+    ];
+    const englishSpeakers = speakerLabels([english], englishTurns, false);
+    if (!englishSpeakers) throw new Error("No speaker labels");
+    const englishLine = { ...english, label: "Speaker ?" };
+    expect(splitsHold(englishSpeakers, [englishLine])).toBe(true);
+    expect(
+      partsOf(englishSpeakers, englishLine).map((part) => [
+        part.text,
+        speakerOf(englishSpeakers, part.startMs, part.label),
+      ]),
+    ).toEqual([
+      ["All men are created equal.", "Speaker 1"],
+      ["Thank you. Our next meeting is on Thursday morning.", "Speaker 2"],
+    ]);
+
+    const chinese: Cue = {
+      startMs: 0,
+      endMs: 6000,
+      text: "就是要做这个事情。大家共同努力。",
+      speaker: "Speaker ?",
+      words: [
+        { at: 5, ms: 2100 },
+        { at: 6, ms: 2300 },
+        { at: 7, ms: 2550 },
+        { at: 9, ms: 2950 },
+      ],
+    };
+    const chineseSpeakers = speakerLabels(
+      [chinese],
+      [
+        { startMs: 0, endMs: 2500, voice: 0 },
+        { startMs: 2500, endMs: 6000, voice: 1 },
+      ],
+      false,
+    );
+    if (!chineseSpeakers) throw new Error("No speaker labels");
+    const chineseLine = { ...chinese, label: "Speaker ?" };
+    expect(
+      partsOf(chineseSpeakers, chineseLine).map((part) => [
+        part.text,
+        speakerOf(chineseSpeakers, part.startMs, part.label),
+      ]),
+    ).toEqual([
+      ["就是要做这个事情。", "Speaker 1"],
+      ["大家共同努力。", "Speaker 2"],
+    ]);
+
+    // A sentence end one word earlier (boundary lands one word into the new sentence) also snaps back.
+    const lateBoundary: Cue = {
+      startMs: 0,
+      endMs: 6000,
+      text: "It is ringing. Yeah. So you know where it is.",
+      speaker: "Speaker ?",
+      words: [
+        { at: 15, ms: 2000 },
+        { at: 21, ms: 2450 },
+        { at: 24, ms: 2620 },
+        { at: 28, ms: 2900 },
+      ],
+    };
+    const lateSpeakers = speakerLabels(
+      [lateBoundary],
+      [
+        { startMs: 0, endMs: 2550, voice: 0 },
+        { startMs: 2550, endMs: 6000, voice: 1 },
+      ],
+      false,
+    );
+    if (!lateSpeakers) throw new Error("No speaker labels");
+    const lateLine = { ...lateBoundary, label: "Speaker ?" };
+    expect(
+      partsOf(lateSpeakers, lateLine).map((part) => [
+        part.text,
+        speakerOf(lateSpeakers, part.startMs, part.label),
+      ]),
+    ).toEqual([
+      ["It is ringing. Yeah.", "Speaker 1"],
+      ["So you know where it is.", "Speaker 2"],
+    ]);
+  });
+
   test("a later voice cannot take a part whose word timings support an earlier voice", () => {
     const text = "Alpha left. Bravo goes on. Charlie speaks.";
     const cue = {
@@ -294,9 +396,14 @@ describe("A speaker change inside a timed Transcript line", () => {
     expect(speakers?.splits).toBeUndefined();
   });
 
-  test("a missing word time or a word without a trustworthy boundary leaves the line intact", () => {
-    const cue = { startMs: 100, endMs: 3000, text: "This one. Another word.", speaker: "Them" };
-    const turns = [
+  test("an untimed line with no punctuation mark near the change point, an empty-text line, or a part under 1.5 s or 4 characters stays whole", () => {
+    const shortCue = {
+      startMs: 100,
+      endMs: 3000,
+      text: "This one. Another word.",
+      speaker: "Them",
+    };
+    const shortTurns = [
       { startMs: 100, endMs: 1400, voice: 3 },
       { startMs: 1550, endMs: 3000, voice: 4 },
     ];
@@ -309,11 +416,183 @@ describe("A speaker change inside a timed Transcript line", () => {
         { at: 18, ms: 1950 },
       ],
     ]) {
-      const speakers = speakerLabels([{ ...cue, words }], turns, true);
+      const speakers = speakerLabels([{ ...shortCue, words }], shortTurns, true);
       expect(speakers?.splits).toBeUndefined();
-      expect(partsOf(speakers, { ...cue, label: cue.speaker }).map((part) => part.text)).toEqual([
-        cue.text,
+      expect(
+        partsOf(speakers, { ...shortCue, label: shortCue.speaker }).map((part) => part.text),
+      ).toEqual([shortCue.text]);
+    }
+
+    const longTurns = [
+      { startMs: 0, endMs: 4000, voice: 1 },
+      { startMs: 4000, endMs: 8000, voice: 2 },
+    ];
+    for (const text of [
+      "This speaker keeps talking with no punctuation break anywhere near the middle",
+      "Hi. This second speaker takes almost the entire rest of the eight second turn",
+      "",
+    ]) {
+      const cue = { startMs: 0, endMs: 8000, text, speaker: "Speaker ?" };
+      const speakers = speakerLabels([cue], longTurns, false);
+      expect(speakers?.splits).toBeUndefined();
+    }
+  });
+
+  test.each([
+    {
+      language: "Chinese",
+      text: "我们先把会议场地定在东三环附近，大家交通方便一些。另外预算控制在一万以内。",
+      before: "我们先把会议场地定在东三环附近，大家交通方便一些。",
+      after: "另外预算控制在一万以内。",
+      turns: [
+        { startMs: 0, endMs: 5200, voice: 1 },
+        { startMs: 5200, endMs: 8000, voice: 2 },
+      ],
+      sparseWords: [
+        { at: 0, ms: 200 },
+        { at: 25, ms: 5400 },
+      ],
+    },
+    {
+      language: "English",
+      text: "We can book the conference room near the station. Everyone gets there on time.",
+      before: "We can book the conference room near the station.",
+      after: "Everyone gets there on time.",
+      turns: [
+        { startMs: 0, endMs: 5000, voice: 1 },
+        { startMs: 5000, endMs: 8000, voice: 2 },
+      ],
+      sparseWords: [
+        { at: 0, ms: 150 },
+        { at: 50, ms: 5150 },
+      ],
+    },
+  ])(
+    "falls back to a clause or sentence punctuation mark within 1.5 s in $language when word timings are sparse or missing",
+    ({ text, before, after, turns, sparseWords }) => {
+      for (const words of [undefined, sparseWords]) {
+        const cue: Cue = {
+          startMs: 0,
+          endMs: 8000,
+          text,
+          speaker: "Speaker ?",
+          ...(words && { words }),
+        };
+        const fileLine = { ...cue, label: "Speaker ?" };
+        const speakers = speakerLabels([cue], turns, false);
+        if (!speakers) throw new Error("No speaker labels");
+        expect(splitsHold(speakers, [fileLine])).toBe(true);
+        expect(
+          partsOf(speakers, fileLine).map((part) => [
+            part.text,
+            speakerOf(speakers, part.startMs, part.label),
+          ]),
+        ).toEqual([
+          [before, "Speaker 1"],
+          [after, "Speaker 2"],
+        ]);
+      }
+    },
+  );
+
+  test("Citations into a punctuation-snapped split line resolve to each part's speaker and time, and one Undo restores the unsplit line with its speaker", {
+    timeout: 60_000,
+  }, async () => {
+    const text = "我们先把会议场地定在东三环附近，大家交通方便一些。另外预算控制在一万以内。";
+    const separator: SpeakerSeparator = {
+      async separate({ spans }) {
+        const first = spans?.[0];
+        if (!first) return [];
+        const splitAt = Math.round(first.startMs + (first.endMs - first.startMs) * 0.65);
+        return [
+          { startMs: first.startMs, endMs: splitAt, voice: 0 },
+          { startMs: splitAt, endMs: first.endMs, voice: 1 },
+        ];
+      },
+    };
+    const started = await transcribingCore(await createTempDataFolder(), {
+      engine: { lines: [text], maxSpeechMs: 8000 },
+      capture: { system: "denied" },
+      speakerSeparator: separator,
+    });
+    const { core } = started;
+    try {
+      const meeting = await core.createMeeting();
+      await core.startMeeting({ meetingId: meeting.id });
+      started.record(8000, ["microphone"]);
+      await core.stopMeeting(meeting.id);
+      await toldCues(core, meeting.id);
+      const cues = await savedCues(core, meeting.id);
+      const documentId = (await meetingOf(core, meeting.id)).transcript?.documentId;
+      const transcript = (await core.listDocuments()).find((each) => each.id === documentId);
+      if (!transcript) throw new Error("No Transcript");
+      const cue = cues[0];
+      if (!cue?.speaker) throw new Error("No saved cue");
+      const fileLine = {
+        startMs: cue.startMs,
+        endMs: cue.endMs,
+        text: cue.text,
+        label: cue.speaker,
+      };
+      const parts = partsOf(transcript.speakers, fileLine);
+      expect(
+        parts.map((part) => [part.text, speakerOf(transcript.speakers, part.startMs, part.label)]),
+      ).toEqual([
+        ["我们先把会议场地定在东三环附近，大家交通方便一些。", "Speaker 1"],
+        ["另外预算控制在一万以内。", "Speaker 2"],
       ]);
+      const [first, second] = parts;
+      if (!first || !second) throw new Error("Expected two split parts");
+
+      const mind = await core.createMind({ title: "Split citations" });
+      const client = await connectToMind(core, mind.id);
+      const citation = (quote: string): JSONContent => ({
+        type: "citation",
+        attrs: {
+          passageId: "passage-1",
+          documentId: transcript.id,
+          documentName: transcript.name,
+          contentHash: transcript.contentHash,
+          location: { kind: "time", from: cue.startMs, to: cue.endMs, speaker: cue.speaker },
+          quote,
+          check: "found",
+        },
+      });
+      writeMind(client, [
+        { type: "paragraph", content: [{ type: "text", text: "First " }, citation(first.text)] },
+        {
+          type: "paragraph",
+          content: [{ type: "text", text: "Second " }, citation(second.text)],
+        },
+      ]);
+      await client.settled();
+      await core.closeMind(mind.id);
+      const exported = async () =>
+        new TextDecoder().decode((await core.exportMind(mind.id, { format: "markdown" })).data);
+      const withSplit = await exported();
+      expect(withSplit).toContain(`Speaker 1 · ${clockTime(cue.startMs)}`);
+      expect(withSplit).toContain(`Speaker 2 · ${clockTime(second.startMs)}`);
+
+      await core.setTranscriptSpeakers({
+        documentId: transcript.id,
+        speakers: { labels: {}, lines: {} },
+      });
+      const afterUndo = (await core.listDocuments()).find((each) => each.id === transcript.id);
+      expect(partsOf(afterUndo?.speakers, fileLine)).toEqual([
+        {
+          startMs: cue.startMs,
+          endMs: cue.endMs,
+          at: 0,
+          text: cue.text,
+          label: cue.speaker,
+          lineMs: cue.startMs,
+        },
+      ]);
+      expect(speakerOf(afterUndo?.speakers, cue.startMs, cue.speaker)).toBe("Speaker ?");
+      const withoutSplit = await exported();
+      expect(withoutSplit).not.toContain(clockTime(second.startMs));
+    } finally {
+      core.close();
     }
   });
 });

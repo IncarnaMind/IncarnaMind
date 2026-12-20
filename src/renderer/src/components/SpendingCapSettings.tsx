@@ -228,7 +228,7 @@ export function SpendingCapRow() {
           })}
         </p>
       )}
-      <SettingSaveProblem failed={failed} />
+      <SettingSaveProblem failed={failed} setting={t("cost.cap.title")} />
     </SettingsRow>
   );
 }

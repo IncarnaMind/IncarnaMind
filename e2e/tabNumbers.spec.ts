@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
+  controlReads,
   createDataFolder,
   dismissChatSetup,
   frontMind,
@@ -240,14 +241,17 @@ test("in a second and third group they act on that group's tabs; ⌘1–⌘3 sti
   await expect(first).toHaveAttribute("data-focused", "true");
   await expect(shownIn(second)).toHaveAttribute("title", names[6] ?? "");
 
-  // ⌘2 and ⌘3 too: a third group from the second's shown tab. ⌥⌘\ copies the keyboard's tab,
-  // so wait for ⌘2's move; until it lands, the copy is the old group's tab instead (#1741).
+  // ⌘2 moves both the focused group and keyboard focus at once, even while core:changeLayout is
+  // still in flight, so an immediate ⌥⌘\ copies the second group's Eta, never the first's (#1741).
+  await controlReads(app, "core:changeLayout", { hold: 1, after: true });
   await window.keyboard.press("ControlOrMeta+2");
   await expect(second).toHaveAttribute("data-focused", "true");
   await expect(shownIn(second)).toBeFocused();
   await window.keyboard.press("ControlOrMeta+Alt+Backslash");
+  await controlReads(app, "core:changeLayout", { settle: "resolve" });
   await expect(window.getByTestId("tab-group")).toHaveCount(3);
   const third = groupAt(window, 2);
+  await expect(third).toHaveAttribute("data-focused", "true");
   await newMind(window, names[7] ?? "");
   await window.keyboard.press("ControlOrMeta+1");
   await expect(first).toHaveAttribute("data-focused", "true");

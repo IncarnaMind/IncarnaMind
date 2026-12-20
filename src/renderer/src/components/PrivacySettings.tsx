@@ -92,6 +92,7 @@ export function PrivacySettings() {
     patch: PrivacySettingsPatch,
     saveState: ReturnType<typeof useSettingSave>,
   ) => {
+    const before = choices;
     // The switch moves at once; the core's answer then confirms it, or puts it back.
     setChoices(
       (current) =>
@@ -107,10 +108,14 @@ export function PrivacySettings() {
           },
         },
     );
-    const saved = await saveState.run(async () => {
-      setChoices(await core.updatePrivacySettings(patch));
-    });
-    if (!saved) core.getPrivacySettings().then(setChoices, () => undefined);
+    await saveState.run(
+      async () => {
+        setChoices(await core.updatePrivacySettings(patch));
+      },
+      () => {
+        core.getPrivacySettings().then(setChoices, () => setChoices(before));
+      },
+    );
     refreshTraffic();
   };
 
@@ -327,7 +332,11 @@ function UsageDataItem({
           </span>
         )}
       </div>
-      <SettingSaveProblem failed={failed} className="mt-1" />
+      <SettingSaveProblem
+        failed={failed}
+        setting={t("privacy.traffic.usage-data")}
+        className="mt-1"
+      />
     </SettingsRow>
   );
 }
@@ -374,7 +383,7 @@ function TrafficItem({
         )
       }
     >
-      <SettingSaveProblem failed={failed} />
+      <SettingSaveProblem failed={failed} setting={t(`privacy.traffic.${traffic.id}`)} />
     </SettingsRow>
   );
 }
@@ -406,7 +415,7 @@ function CrashReports({
           onChange={onChange}
           switchTestId="crash-reports-switch"
         >
-          <SettingSaveProblem failed={failed} />
+          <SettingSaveProblem failed={failed} setting={t("privacy.crashReports.toggle")} />
         </SettingsSwitchRow>
       </SettingsGroup>
     </SettingsSection>
