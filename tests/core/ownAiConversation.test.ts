@@ -3379,6 +3379,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const held = gate();
     const afterRead = gate();
     const finishHeld = gate();
+    const finishTurn = gate();
     let reportDocId = "";
     const run = runner(async (agent, request) => {
       request.progress?.({ kind: "tool", name: "publish_canvas" });
@@ -3391,7 +3392,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       await finishHeld.shut;
       held.open();
       await publishing;
-      await pause(300);
+      await finishTurn.shut;
       return { kind: "finished", reply: "Published." };
     });
     const { core, mindId, reportId, turns, ended } = await written(run.adapter, { held });
@@ -3404,7 +3405,13 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
       .toMatchObject({ kind: "call", tool: "publish_canvas", summary: PAGE.title });
 
     finishHeld.open();
-    await ended();
+    await expect
+      .poll(() => turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+      .toEqual({ kind: "thinking" });
+
+    finishTurn.open();
+    const end = await ended();
+    expect(end?.state).toBe("landed");
     const working = turns.filter((turn) => turn.state === "working").map((turn) => turn.doing);
     expect(working.at(-1)).toEqual({ kind: "thinking" });
   });
