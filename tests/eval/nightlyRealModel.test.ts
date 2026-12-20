@@ -40,15 +40,11 @@ import { rateAt } from "../../src/core/cost/price";
 import { catalogFacts } from "../../src/core/providers/catalog";
 import { createTempDataFolder } from "../helpers/core";
 
-const [live, everyday, kimiLive] = STEPS;
-if (!live || !everyday || !kimiLive) throw new Error("The steps changed.");
-
+const live = STEPS.find((step) => step.id === "live");
+const kimiLive = STEPS.find((step) => step.id === "kimi-live");
 const claimProbes = STEPS.find((step) => step.id === "claim-probes");
-if (!claimProbes) throw new Error("The claim-probes step is missing.");
-
 const deepseekLive = STEPS.find((step) => step.id === "deepseek-live");
-const deepseekEveryday = STEPS.find((step) => step.id === "deepseek-everyday");
-if (!deepseekLive || !deepseekEveryday) throw new Error("The DeepSeek steps are missing.");
+if (!live || !kimiLive || !claimProbes || !deepseekLive) throw new Error("The steps changed.");
 
 const KEY_1 = "sk-ant-first-key-0000";
 const KEY_2 = "sk-ant-second-key-1111";
@@ -76,29 +72,21 @@ describe("the secrets", () => {
     expect(
       missingSecrets({ NIGHTLY_ANTHROPIC_KEY_1: KEY_1, NIGHTLY_ANTHROPIC_KEY_2: KEY_2 }, [
         live,
-        everyday,
+        claimProbes,
       ]),
     ).toEqual([]);
   });
 
-  // protects=an absent NIGHTLY_DEEPSEEK_KEY skips the DeepSeek steps cleanly with one plain line instead of failing startup, while a present key runs them; fails_when=a missing optional secret aborts the night or leaves DeepSeek in the runnable steps, or a present secret still skips; no_claim=that the key works at the provider.
+  // protects=an absent NIGHTLY_DEEPSEEK_KEY skips the DeepSeek step cleanly with one plain line instead of failing startup, while a present key runs it; fails_when=a missing optional secret aborts the night or leaves DeepSeek in the runnable steps, or a present secret still skips; no_claim=that the key works at the provider.
   test("an absent DeepSeek secret skips cleanly with a plain line, and a present one runs", () => {
-    expect(missingSecrets({}, [deepseekLive, deepseekEveryday])).toEqual([]);
-    const skipped = availableSteps({ NIGHTLY_DEEPSEEK_KEY: "  " }, [
-      live,
-      deepseekLive,
-      deepseekEveryday,
-    ]);
+    expect(missingSecrets({}, [deepseekLive])).toEqual([]);
+    const skipped = availableSteps({ NIGHTLY_DEEPSEEK_KEY: "  " }, [live, deepseekLive]);
     expect(skipped.run).toEqual([live]);
     expect(skipped.skippedLines).toEqual([
-      "Skipping DeepSeek (deepseek-live, deepseek-everyday): NIGHTLY_DEEPSEEK_KEY is not set.",
+      "Skipping DeepSeek (deepseek-live): NIGHTLY_DEEPSEEK_KEY is not set.",
     ]);
-    const ready = availableSteps({ NIGHTLY_DEEPSEEK_KEY: "ds-key" }, [
-      live,
-      deepseekLive,
-      deepseekEveryday,
-    ]);
-    expect(ready.run).toEqual([live, deepseekLive, deepseekEveryday]);
+    const ready = availableSteps({ NIGHTLY_DEEPSEEK_KEY: "ds-key" }, [live, deepseekLive]);
+    expect(ready.run).toEqual([live, deepseekLive]);
     expect(ready.skippedLines).toEqual([]);
   });
 });
@@ -113,14 +101,14 @@ describe("the second key", () => {
   // protects=a step whose first key is out of credit runs again on the second, and the steps after it go straight to the second; fails_when=the night fails because one key ran dry, or tries the empty key again for every step; no_claim=how the provider words the error.
   test("an out-of-credit failure moves the night to the next key for good", async () => {
     const asked: string[] = [];
-    const attempts = await runSteps([live, everyday, kimiLive], async (step, secret) => {
+    const attempts = await runSteps([live, claimProbes, kimiLive], async (step, secret) => {
       asked.push(`${step.id} ${secret}`);
       return step === live && secret === SECRETS.anthropic[0] ? credit : run(0);
     });
     expect(asked).toEqual([
       "live NIGHTLY_ANTHROPIC_KEY_1",
       "live NIGHTLY_ANTHROPIC_KEY_2",
-      "everyday NIGHTLY_ANTHROPIC_KEY_2",
+      "claim-probes NIGHTLY_ANTHROPIC_KEY_2",
       "kimi-live NIGHTLY_KIMI_KEY",
     ]);
     expect(attempts.map((each) => each.outOfCredit)).toEqual([true, false, false, false]);
@@ -236,13 +224,13 @@ describe("the second key", () => {
   // protects=when both keys are out of credit the night says so and does not ask a third time; fails_when=a step runs with a key already known to be empty; no_claim=none.
   test("a step with no key left is not measured", async () => {
     const asked: string[] = [];
-    const attempts = await runSteps([live, everyday], async (step, secret) => {
+    const attempts = await runSteps([live, claimProbes], async (step, secret) => {
       asked.push(`${step.id} ${secret}`);
       return credit;
     });
     expect(asked).toEqual(["live NIGHTLY_ANTHROPIC_KEY_1", "live NIGHTLY_ANTHROPIC_KEY_2"]);
     expect(attempts.at(-1)).toMatchObject({
-      step: everyday,
+      step: claimProbes,
       skipped: "every key is out of credit",
       exitCode: 1,
     });
@@ -268,7 +256,7 @@ describe("a night that goes wrong", () => {
   test("a night over its spend limit starts no further step", async () => {
     const asked: string[] = [];
     const attempts = await runSteps(
-      [live, everyday, kimiLive],
+      [live, claimProbes, kimiLive],
       async (step) => {
         asked.push(step.id);
         return run(0);
@@ -289,7 +277,7 @@ describe("a night that goes wrong", () => {
   // protects=the report is written after each step, so a night that is cut off has one; fails_when=it is written only at the end; no_claim=none beyond protects.
   test("each attempt is heard as it ends", async () => {
     const heard: number[] = [];
-    await runSteps([live, everyday], async () => run(0), {
+    await runSteps([live, claimProbes], async () => run(0), {
       after: (done) => void heard.push(done.length),
     });
     expect(heard).toEqual([1, 2]);
@@ -393,7 +381,7 @@ describe("a night that goes wrong", () => {
     expect(sharded?.command("/tmp/out")).toContain("--shard=2/4");
     const withoutLive = selectSteps({ NIGHTLY_SKIP_STEPS: "live" });
     expect(withoutLive.map((step) => step.id)).not.toContain("live");
-    expect(withoutLive.map((step) => step.id)).toContain("everyday");
+    expect(withoutLive.map((step) => step.id)).toContain("claim-probes");
   });
 
   const none = (over: Partial<Result>): Result => ({
@@ -432,7 +420,7 @@ describe("a night that goes wrong", () => {
           log: "x\nError: 90% of the cited sentences are Supported, under the target of 95%.\n",
         }),
         none({
-          step: everyday,
+          step: claimProbes,
           exitCode: 1,
           skipped: "the night has spent $11.00, over its $10 limit",
         }),
@@ -580,7 +568,7 @@ describe("the summary", () => {
             },
           ],
         }),
-        result(everyday, {
+        result(claimProbes, {
           secret: "NIGHTLY_ANTHROPIC_KEY_2",
           exitCode: 1,
           cases: [
@@ -706,7 +694,7 @@ describe("a key asked for its first request", () => {
     const asked: string[] = [];
     const ran: string[] = [];
     const attempts = await runSteps(
-      [live, everyday],
+      [live, claimProbes],
       async (step, secret) => {
         ran.push(`${step.id} ${secret}`);
         return run(0);
@@ -719,7 +707,7 @@ describe("a key asked for its first request", () => {
       },
     );
     expect(asked).toEqual(["NIGHTLY_ANTHROPIC_KEY_1", "NIGHTLY_ANTHROPIC_KEY_2"]);
-    expect(ran).toEqual(["live NIGHTLY_ANTHROPIC_KEY_2", "everyday NIGHTLY_ANTHROPIC_KEY_2"]);
+    expect(ran).toEqual(["live NIGHTLY_ANTHROPIC_KEY_2", "claim-probes NIGHTLY_ANTHROPIC_KEY_2"]);
     expect(attempts.every((each) => each.skipped === undefined)).toBe(true);
   });
 
@@ -727,7 +715,7 @@ describe("a key asked for its first request", () => {
   test("steps with no accepted key are not run, and say why", async () => {
     const ran: string[] = [];
     const attempts = await runSteps(
-      [live, everyday, kimiLive],
+      [live, claimProbes, kimiLive],
       async (step) => {
         ran.push(step.id);
         return run(0);
@@ -762,8 +750,7 @@ describe("the three states of a night", () => {
 
   // protects=a night where everything ran and passed is green: nothing red, nothing not measured, even with an optional provider's skip note; fails_when=a passing night reports a gap or a failure, or drops its skip note; no_claim=none.
   test("green: every step ran and passed", () => {
-    const note =
-      "Skipping DeepSeek (deepseek-live, deepseek-everyday): NIGHTLY_DEEPSEEK_KEY is not set.";
+    const note = "Skipping DeepSeek (deepseek-live): NIGHTLY_DEEPSEEK_KEY is not set.";
     const night = summary([attempt(live, {})], "2026-11-12", { notes: [note] });
     expect(night.passed).toBe(true);
     expect(night.status).toEqual({ red: [], gaps: [], measured: true });
@@ -799,16 +786,16 @@ describe("the three states of a night", () => {
         skipped: noCredit,
         secret: "NIGHTLY_ANTHROPIC_KEY_2",
       });
-    const night = summary([skipped(live), skipped(everyday)], "2026-11-12");
+    const night = summary([skipped(live), skipped(claimProbes)], "2026-11-12");
     expect(night.passed).toBe(false);
     expect(night.status.red).toEqual([]);
     expect(night.status.measured).toBe(false);
     expect(night.status.gaps).toEqual([
       { what: "Live tests on Claude (Anthropic)", why: noCredit, keeps: "Live tests on Claude: " },
       {
-        what: "Everyday requests on Claude Haiku 5.5 (Anthropic)",
+        what: "Change-claim probes on Claude Haiku 5.5 (Anthropic)",
         why: noCredit,
-        keeps: "Everyday requests on Claude Haiku 5.5: ",
+        keeps: "Change-claim probes on Claude Haiku 5.5: ",
       },
     ]);
     expect(night.text).toContain(
@@ -861,11 +848,11 @@ describe("the three states of a night", () => {
   // protects=a night that ran only some of its steps lists the others as not measured; fails_when=the steps that never ran vanish from the status; no_claim=none.
   test("the steps a night never reached are gaps", () => {
     const night = summary([attempt(live, {})], "2026-11-12", {
-      planned: [live, everyday, kimiLive],
+      planned: [live, claimProbes, kimiLive],
     });
     expect(night.passed).toBe(false);
     expect(night.status.gaps.map((each) => each.what)).toEqual([
-      "Everyday requests on Claude Haiku 5.5 (Anthropic)",
+      "Change-claim probes on Claude Haiku 5.5 (Anthropic)",
       "Kimi International answers (Kimi)",
     ]);
     expect(night.status.measured).toBe(true);

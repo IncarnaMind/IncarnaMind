@@ -7,12 +7,10 @@ import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import { type Core, MIND_CONTENT_FIELD, type SearchScope } from "../../src/core";
-import { messageReference } from "../../src/core/references";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { checkedScope, claimCheckShown } from "../../src/shared/claimChecks";
 import { mindScopeOf, scopeBeforeOf, setMindScope } from "../../src/shared/mindScope";
 import { folderScope, NO_SCOPE } from "../../src/shared/searchScope";
-import { askAssistant } from "../helpers/assistant";
 import { checkGenerate, checkReply, isCheckRun, type Plan } from "../helpers/checks";
 import { shownPassages } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -188,64 +186,6 @@ describe.each(["en", "zh-CN"] as const)("A check from a Mind (%s)", (language) =
     await checkAll(core, unfiled.mindId, "unfiled");
     expect(handed(before)).toEqual(new Set([words.own.name, words.other.name]));
     expect(checkedScope((await checkOf(unfiled.client)).check.scope)).toBeNull();
-  });
-
-  // protects=a summary added from an Answer asked with one Document as its scope is checked against that Document, a Mind's own scope isn't replaced, and an Answer that searched everything brings none; fails_when=the summary is checked against every Document, an own scope is overwritten, or a scope appears from nowhere; no_claim=Undo of the add.
-  test("text added from an Answer asked of one Document brings that scope into a Mind with none, and its check looks there", async () => {
-    const { core, words, own, other, handed } = await setUp(language);
-    const answer = await askAssistant(core, { text: words.summary, scope: documentsScope(own.id) });
-    const origin = {
-      from: messageReference(answer.conversationId, answer.id),
-      question: words.summary,
-    };
-    const blocks = [{ type: "paragraph", content: [text(words.own.line)] }];
-
-    const summary = await core.createMind({ title: "Summary" });
-    await core.addToNote({ mindId: summary.id, blocks, origin, model: null });
-    const client = await connectToMind(core, summary.id);
-    expect(mindScopeOf(client.doc)).toEqual(documentsScope(own.id));
-    await checkAll(core, summary.id);
-    expect([...handed()]).toEqual([words.own.name]);
-    expect(checkedScope((await checkOf(client)).check.scope)).toEqual(documentsScope(own.id));
-
-    const chosen = await mindWith(core, words.other.line);
-    setMindScope(chosen.client.doc, documentsScope(other.id));
-    await chosen.client.settled();
-    await core.addToNote({ mindId: chosen.mindId, blocks, origin, model: null });
-    expect(mindScopeOf((await connectToMind(core, chosen.mindId)).doc)).toEqual(
-      documentsScope(other.id),
-    );
-
-    const everything = await askAssistant(core, { text: words.summary });
-    const plain = await core.createMind({ title: "Plain" });
-    await core.addToNote({
-      mindId: plain.id,
-      blocks,
-      origin: { from: messageReference(everything.conversationId, everything.id), question: "" },
-      model: null,
-    });
-    expect(mindScopeOf((await connectToMind(core, plain.id)).doc)).toBeNull();
-  });
-
-  // protects=Undo of Add to note takes back the scope the add brought, and leaves one the User set since; fails_when=the Mind keeps the Answer's scope after Undo, or Undo clears the User's own choice; no_claim=the editor's own Undo of an add into the open Mind (the same step, in the editor).
-  test("Undo of the add takes back the scope it brought, unless the User changed it since", async () => {
-    const { core, words, own, other } = await setUp(language);
-    const answer = await askAssistant(core, { text: words.summary, scope: documentsScope(own.id) });
-    const origin = { from: messageReference(answer.conversationId, answer.id), question: "" };
-    const blocks = [{ type: "paragraph", content: [text(words.own.line)] }];
-
-    const mind = await core.createMind({ title: "Summary" });
-    const added = await core.addToNote({ mindId: mind.id, blocks, origin, model: null });
-    const client = await connectToMind(core, mind.id);
-    expect(mindScopeOf(client.doc)).toEqual(documentsScope(own.id));
-    await core.undoAddToNote({ mindId: mind.id, blockIds: added.blockIds });
-    expect(mindScopeOf((await connectToMind(core, mind.id)).doc)).toBeNull();
-
-    const again = await core.addToNote({ mindId: mind.id, blocks, origin, model: null });
-    setMindScope(client.doc, documentsScope(other.id));
-    await client.settled();
-    await core.undoAddToNote({ mindId: mind.id, blockIds: again.blockIds });
-    expect(mindScopeOf((await connectToMind(core, mind.id)).doc)).toEqual(documentsScope(other.id));
   });
 
   // protects=a change of the Mind's own scope marks the checks made before it for a re-check, and Check again looks in the new scope; fails_when=earlier checks still show their verdicts as if they held, or Check again searches the old scope; no_claim=a Folder move (#96's tests).

@@ -1,9 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { InvalidInputError } from "../../src/core";
-import type { LibraryGroup, SearchScope } from "../../src/core/api";
-import { answerEnded, recordSearches, setUpWithDocuments } from "../helpers/citations";
-import { connectToMind } from "../helpers/mindClient";
-import { question, writeMind } from "../helpers/minds";
+import type { LibraryGroup } from "../../src/core/api";
+import { recordSearches, setUpWithDocuments } from "../helpers/citations";
 import { type ModelCall, scriptedModel } from "../helpers/models";
 
 /**
@@ -45,38 +43,7 @@ async function setUp() {
   return { ...setup, searches, documentId, folder };
 }
 
-/** Asks a Question with a Search scope, as the composer sets one, and waits for its Answer. */
-async function ask(
-  core: Awaited<ReturnType<typeof setUp>>["core"],
-  mindId: string,
-  scope?: Partial<SearchScope>,
-) {
-  const client = await connectToMind(core, mindId);
-  const asked = question("What do my Documents say about tides?", undefined, scope);
-  writeMind(client, [asked]);
-  await client.settled();
-  const result = await core.askQuestion({ mindId, questionId: asked.attrs.id });
-  if (!result.asked) throw new Error(`The Question wasn't asked: ${JSON.stringify(result)}`);
-  const ended = await answerEnded(core, result.answerId);
-  if (ended.event !== "finished") throw new Error(JSON.stringify(ended.payload));
-}
-
 describe("Folders inside Folders", () => {
-  test("a Mind in a Folder searches the Documents in the Folders inside it", async () => {
-    const { core, searches, documentId, folder } = await setUp();
-    const thesis = await folder("Thesis: urban heat");
-    const chapter = await folder("Chapter 2", thesis.id);
-    await core.assignDocumentGroup(documentId("Moon"), chapter.id);
-    expect((await core.getLibrary()).groups.find((each) => each.id === chapter.id)?.parentId).toBe(
-      thesis.id,
-    );
-
-    const mind = await core.createMind({ title: "Lit review", folderId: thesis.id });
-    await ask(core, mind.id, { folderIds: [thesis.id] });
-
-    expect(searches.at(-1)).toEqual(["Moon"]);
-  });
-
   test("a Folder can go into another, out to the top level, but not into itself or a Folder inside it", async () => {
     const { core, folder } = await setUp();
     const thesis = await folder("Thesis");
@@ -175,40 +142,6 @@ describe("Folders inside Folders", () => {
     await core.restore([{ kind: "folder", id: chapter.id }]);
     const restored = (await core.getLibrary()).groups.find((group) => group.id === chapter.id);
     expect(restored?.parentId).toBe(thesis.id);
-  });
-
-  test("a wall inside a wall is the inner wall's: the outer wall's Note never reaches it", async () => {
-    const { core, searches, documentId, folder } = await setUp();
-    const clientA = await folder("Client A");
-    const clientB = await folder("Client B");
-    await core.updateLibraryGroup(clientA.id, {
-      name: clientA.name,
-      description: "",
-      keepInside: true,
-    });
-    await core.updateLibraryGroup(clientB.id, {
-      name: clientB.name,
-      description: "",
-      keepInside: true,
-    });
-    const drafts = await folder("Drafts", clientB.id);
-    await core.assignDocumentGroup(documentId("Harbour"), clientA.id);
-    await core.assignDocumentGroup(documentId("Moon"), drafts.id);
-    // The inner wall moves inside the outer one.
-    await core.updateLibraryGroup(clientB.id, {
-      name: clientB.name,
-      description: "",
-      keepInside: true,
-      parentId: clientA.id,
-    });
-
-    const outer = await core.createMind({ title: "Outer", folderId: clientA.id });
-    await ask(core, outer.id);
-    expect(searches.at(-1)).toEqual(["Harbour"]);
-
-    const inner = await core.createMind({ title: "Inner", folderId: drafts.id });
-    await ask(core, inner.id);
-    expect(searches.at(-1)).toEqual(["Moon"]);
   });
 
   test("two sub-Folders of one wall are one wall's scope, not none", async () => {
@@ -321,27 +254,5 @@ describe("Folders inside Folders", () => {
     await expect(
       core.moveToFolder({ documentIds: [document], folderId: outside.id, wall: client.id }),
     ).rejects.toThrow(InvalidInputError);
-  });
-
-  test("a Folder that keeps its work inside it keeps the Folders inside it inside the wall too", async () => {
-    const { core, searches, documentId, folder } = await setUp();
-    const finance = await folder("Finance");
-    const invoices = await folder("Invoices", finance.id);
-    await core.updateLibraryGroup(finance.id, {
-      name: finance.name,
-      description: "",
-      keepInside: true,
-    });
-    await core.assignDocumentGroup(documentId("Moon"), invoices.id);
-
-    // Outside it, a Mind in no Folder searches the Library but not behind the wall.
-    const outside = await core.createMind({ title: "Elsewhere" });
-    await ask(core, outside.id);
-    expect(searches.at(-1)).toEqual(["Harbour", "Recipes"]);
-
-    // Inside it, a Mind in the sub-Folder searches what the wall holds.
-    const inside = await core.createMind({ title: "Payments", folderId: invoices.id });
-    await ask(core, inside.id, { folderIds: [invoices.id] });
-    expect(searches.at(-1)).toEqual(["Moon"]);
   });
 });

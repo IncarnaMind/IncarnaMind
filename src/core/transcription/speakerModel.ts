@@ -53,12 +53,23 @@ export const SPEAKER_EMBEDDING = {
 
 /** The pass runs after the call, beside whatever else the User does: it leaves most cores free. */
 export const SPEAKER_THREADS = 2;
+const SPEAKER_THREADS_FAST = 4;
+const SPEAKER_FAST_CORES = 8;
 
-export function speakerModelFiles(dataDir: string): SpeakerModelFiles {
+export function speakerThreads(options: {
+  cores?: number;
+  recording?: boolean;
+  onBattery?: boolean;
+}): number {
+  if (options.recording || options.onBattery) return SPEAKER_THREADS;
+  return (options.cores ?? 0) >= SPEAKER_FAST_CORES ? SPEAKER_THREADS_FAST : SPEAKER_THREADS;
+}
+
+export function speakerModelFiles(dataDir: string, threads = SPEAKER_THREADS): SpeakerModelFiles {
   return {
     segmentation: join(dataDir, "models", SPEAKER_SEGMENTATION.folder, SPEAKER_SEGMENTATION.file),
     embedding: join(dataDir, "models", SPEAKER_EMBEDDING.folder, SPEAKER_EMBEDDING.file),
-    threads: SPEAKER_THREADS,
+    threads,
   };
 }
 
@@ -67,6 +78,7 @@ export interface SpeakerModelOptions {
   /** Overrides where the files come from (tests: none at all). */
   source?: { segmentation: EmbeddingModelSource; embedding: EmbeddingModelSource };
   sources?: ModelSources;
+  threads?: () => number;
   log: Logger;
 }
 
@@ -116,7 +128,7 @@ export function createSpeakerModel(options: SpeakerModelOptions) {
     /** The files, downloaded first if they aren't. Rejects if they can't be. */
     async files(): Promise<SpeakerModelFiles> {
       await download();
-      return speakerModelFiles(options.dataDir);
+      return speakerModelFiles(options.dataDir, options.threads?.() ?? SPEAKER_THREADS);
     },
     close(): void {
       lifetime.abort();

@@ -71,12 +71,11 @@ export function PdfFindBar({
 
   const hasQuery = query.trim() !== "";
   const noMatches = hasQuery && !searching && count === 0;
-  const status = !hasQuery
-    ? ""
-    : count > 0
-      ? t("editor.find.count", { current: current + 1, total: count })
-      : searching
-        ? ""
+  const status =
+    !hasQuery || searching
+      ? ""
+      : count > 0
+        ? t("editor.find.count", { current: current + 1, total: count })
         : t("editor.find.none");
 
   return (
@@ -112,7 +111,7 @@ export function PdfFindBar({
           data-testid={`${testIdPrefix}-previous`}
           title={t("editor.find.previous")}
           aria-label={t("editor.find.previous")}
-          disabled={count === 0}
+          disabled={!hasQuery || (!searching && count === 0)}
           onClick={() => onStep(-1)}
         >
           <ChevronUpLineIcon />
@@ -122,7 +121,7 @@ export function PdfFindBar({
           data-testid={`${testIdPrefix}-next`}
           title={t("editor.find.next")}
           aria-label={t("editor.find.next")}
-          disabled={count === 0}
+          disabled={!hasQuery || (!searching && count === 0)}
           onClick={() => onStep(1)}
         >
           <ChevronDownLineIcon />

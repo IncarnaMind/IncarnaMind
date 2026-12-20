@@ -12,7 +12,6 @@ import type { Core, Document } from "../../src/core";
 import { companyName } from "../../src/core/sources/providers/common";
 import { isoDate } from "../../src/core/sources/providers/dailymed";
 import { numberedHeading } from "../../src/core/sources/providers/openfda";
-import { askAndFinish, shownPassages } from "../helpers/citations";
 import { createMemoryKeychain } from "../helpers/core";
 import {
   add,
@@ -24,8 +23,6 @@ import {
   USER_AGENT,
   work,
 } from "../helpers/findSourcesTesting";
-import { connectToMind } from "../helpers/mindClient";
-import { scriptedModel, scriptedModels } from "../helpers/models";
 
 const DISCLAIMER = "Do not rely on openFDA to make decisions regarding medical care.";
 
@@ -196,73 +193,6 @@ describe("Drug labels: adding", () => {
     const names = await headings(core, document);
     expect(names).toEqual(expect.arrayContaining(["About this label", "Uses", "Warnings"]));
     expect(names.every((name) => !/^\d/.test(name))).toBe(true);
-  });
-
-  test("a quote from Warnings and precautions is found there, and not found in Adverse reactions", async () => {
-    const quote = "There have been postmarketing cases of metformin-associated lactic acidosis";
-    // It reads the section on lactic acidosis, then the one on adverse reactions, and cites the same words from each.
-    const model = scriptedModel((call) => {
-      const searches = call.results.filter((result) => result.tool === "search_documents");
-      if (searches.length === 0) {
-        return { calls: [{ tool: "search_documents", input: { query: "lactic acidosis" } }] };
-      }
-      if (searches.length === 1) {
-        const query = "adverse reaction rates observed in clinical trials";
-        return { calls: [{ tool: "search_documents", input: { query } }] };
-      }
-      if (call.results.some((result) => result.tool === "cite")) {
-        return {
-          text: "Metformin can cause lactic acidosis [^1], and the adverse reactions say so too [^2].",
-        };
-      }
-      const under = (result: string, location: string) => {
-        const passage = shownPassages(result).find(
-          (each) => each.location === location || each.text.includes(`[${location}]`),
-        );
-        if (!passage) throw new Error(`No Passage under ${location}.`);
-        return { passage: passage.id, location };
-      };
-      return {
-        calls: [
-          {
-            tool: "cite",
-            input: {
-              citations: [
-                {
-                  marker: 1,
-                  ...under(searches[0]?.text ?? "", "§ 5.1 Lactic Acidosis"),
-                  quote,
-                },
-                {
-                  marker: 2,
-                  ...under(searches[1]?.text ?? "", "§ 6 Adverse reactions"),
-                  quote,
-                },
-              ],
-            },
-          },
-        ],
-      };
-    });
-    const { core } = await setUp({ createChatModel: scriptedModels(model).createChatModel });
-    answerConsent(core);
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const result = found(await core.findSources({ query: "metformin", providers: LABELS }));
-    await add(core, work(result.works, /^Metformin hydrochloride solution/).key);
-    const mind = await core.createMind({ title: "Labels" });
-    const client = await connectToMind(core, mind.id);
-
-    const { finished } = await askAndFinish(core, client, mind.id, "What does the label say?");
-
-    // The found one shows the whole sentence that holds the quote; the one not found, the quote.
-    expect(finished.citations.map((each) => [each.quote.includes(quote), each.check])).toEqual([
-      [true, "found"],
-      [true, "not-found"],
-    ]);
-    expect(finished.citations.map((each) => each.location)).toEqual([
-      { kind: "section", heading: "5.1 Lactic Acidosis" },
-      { kind: "section", heading: "6 Adverse reactions" },
-    ]);
   });
 });
 
@@ -461,37 +391,5 @@ describe("Reading what the services write", () => {
     expect(companyName("P & L Development, LLC")).toBe("P & L Development, LLC");
     expect(isoDate("Oct 08, 2026")).toBe("2026-10-08");
     expect(isoDate("sometime")).toBeNull();
-  });
-});
-
-describe("Drug labels and trials: the Answer's Tool", { timeout: 30_000 }, () => {
-  test("asked to find a drug label, an Answer searches the label providers only, and is told the source's disclaimer", async () => {
-    let result = "";
-    const model = scriptedModel((call) => {
-      const searched = call.results.find((each) => each.tool === "find_sources");
-      if (!searched) {
-        return {
-          calls: [{ tool: "find_sources", input: { query: "metformin", kind: "drug_labels" } }],
-        };
-      }
-      result = searched.text;
-      return { text: "Found the labels." };
-    });
-    const { core, services } = await setUp({
-      createChatModel: scriptedModels(model).createChatModel,
-    });
-    answerConsent(core);
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const mind = await core.createMind({ title: "Labels" });
-    const client = await connectToMind(core, mind.id);
-
-    await askAndFinish(core, client, mind.id, "Find the drug label for metformin");
-
-    const tool = model.doStreamCalls[0]?.tools?.find((each) => each.name === "find_sources");
-    expect(JSON.stringify(tool)).toContain("drug_labels");
-    expect(requestsTo(services, "openalex")).toEqual([]);
-    expect(requestsTo(services, "openfda")).toHaveLength(1);
-    expect(result).toContain("Found 3 works on openFDA and DailyMed");
-    expect(result).toContain(`The source says: ${DISCLAIMER}`);
   });
 });

@@ -159,6 +159,9 @@ async function earlierCall(core: Core): Promise<{ transcript: string; startedAt:
 
 /** A reply as shown and judged: a button's as the panel lays it out, a typed one's as written. */
 function readable(answer: ConversationAnswer, kind: MeetingHelpKind | null) {
+  // The panel's ✓ is on a Citation's quote line, where the app found its quote (#2847).
+  const shows = (citation: ConversationAnswer["citations"][number] | undefined) =>
+    citation !== undefined && quoteState(citation, "done") === "found";
   if (kind === null) {
     const numbers = new Map(
       answer.citations.map((citation, index) => [citation.marker, index + 1]),
@@ -168,9 +171,7 @@ function readable(answer: ConversationAnswer, kind: MeetingHelpKind | null) {
       return number === undefined ? "" : `[${number}]`;
     });
     const passed = (marker: number) =>
-      answer.citations.some(
-        (citation) => citation.marker === marker && (citation.passedAt?.length ?? 0) > 0,
-      );
+      shows(answer.citations.find((each) => each.marker === marker));
     const lines = answer.text.split(/(?<=[.!?。！？])\s+|\n+/).flatMap((line) =>
       [...line.matchAll(/\[\^(\d+)\]/g)].map((match) => {
         const marker = Number(match[1]);
@@ -192,9 +193,6 @@ function readable(answer: ConversationAnswer, kind: MeetingHelpKind | null) {
       .flat()
       .flatMap((piece) => (piece.kind === "citation" ? [piece] : [])),
   );
-  // The panel's ✓ is on a Citation's quote line, where the app found its quote (#2847).
-  const shows = (citation: ConversationAnswer["citations"][number] | undefined) =>
-    citation !== undefined && quoteState(citation, "done") === "found";
   const passed = (marker: number) =>
     places.some(
       (place) =>
@@ -253,10 +251,8 @@ function item(
       try {
         library.timings?.begin();
         if (kind === null) {
-          const live = (await core.listMeetings()).find((each) => each.id === meeting.id);
-          if (!live) throw new Error("The live call is gone.");
           answer = await asked(core, () =>
-            core.askInConversation({ mindId: live.mindId, text: each.lastTime }),
+            core.askMeetingQuestion({ meetingId: meeting.id, text: each.lastTime }),
           );
         } else {
           answer = await asked(core, () => core.askMeetingHelp({ meetingId: meeting.id, kind }));

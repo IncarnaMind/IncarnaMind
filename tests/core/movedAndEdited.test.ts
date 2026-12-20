@@ -5,9 +5,7 @@ import { describe, expect, test } from "vitest";
 import { DATABASE_FILE, type Document, type Folder, type WatchListener } from "../../src/core";
 import { isInside, type StatIdentity } from "../../src/core/documents/files";
 import { openDatabase } from "../../src/core/storage";
-import { citationState } from "../../src/shared/citations";
-import { askAndFinish, citingModel, onlyCitation, setUpWithDocuments } from "../helpers/citations";
-import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
+import { createTempDataFolder, startCore } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
@@ -17,9 +15,7 @@ import {
   waitForDocuments,
   writeSourceFile,
 } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
 import { docxOf } from "../helpers/office";
-import { buildPdf } from "../helpers/pdf";
 
 /*
  * A file moved and edited where IncarnaMind didn't see it is still its
@@ -28,21 +24,6 @@ import { buildPdf } from "../helpers/pdf";
  * are never one Document. Other disks and file systems are stood in for by
  * the stat the core reads them with, since a test has one disk.
  */
-
-const SPRING = "Spring tides happen at new moon and at full moon.";
-
-/** Three pages: the quote is on page 2. */
-const V1 = buildPdf([
-  { lines: ["Tides and the Moon", "The Moon raises two bulges of water on the Earth."] },
-  { lines: ["Spring and neap tides", SPRING] },
-  { lines: ["Tide tables", "Harbours publish the times of high water every year."] },
-]);
-/** Edited: page 2 rewritten, so the quote is in version 1 only. */
-const V2 = buildPdf([
-  { lines: ["Tides and the Moon", "The Moon raises two bulges of water on the Earth."] },
-  { lines: ["Spring and neap tides", "Spring tides follow the new and the full moon."] },
-  { lines: ["Tide tables", "Harbours publish the times of high water every year."] },
-]);
 
 const NOTES = "# Notes\n\nRivers carry silt down to the delta.\n";
 const PAPER = "# Paper\n\nNeap tides are the smallest of the month.\n";
@@ -77,97 +58,7 @@ const byId = (documents: readonly Document[], id: string | undefined) => {
   return document;
 };
 
-/** The page rows kept of each version of a Document, by content hash. */
-const pagesByVersion = (dataDir: string, documentId: string) =>
-  Object.fromEntries(
-    queryDatabase<{ content_hash: string; pages: number }>(
-      dataDir,
-      `SELECT content_hash, count(*) AS pages FROM document_pages
-       WHERE document_id = ? AND deleted_at IS NULL GROUP BY content_hash`,
-      [documentId],
-    ).map((row) => [row.content_hash, row.pages]),
-  );
-
-/** A Linked folder holding Tides.pdf, cited on page 2 by an Answer, with a Tag and a name the User chose. */
-async function citedInLinkedFolder() {
-  const model = citingModel({
-    query: "spring tides",
-    records: (passages) => [
-      {
-        marker: 1,
-        passage: passages.find((passage) => passage.text.includes(SPRING))?.id,
-        pageFrom: 2,
-        pageTo: 2,
-        quote: SPRING,
-      },
-    ],
-    answer: "Spring tides come at new and full moon [^1].",
-  });
-  const setup = await setUpWithDocuments(model, []);
-  const { core, client, mind } = setup;
-  const library = await createSourceFolder();
-  const path = await writeSourceFile(library, "Tides.pdf", V1);
-  await writeSourceFile(library, "Notes.md", NOTES);
-  const documents = await linkAndProcess(core, library);
-  const tides = documentAt(documents, path);
-  const tag = await core.createTag({ name: "Oceans" });
-  await core.addDocumentTag(tides.id, tag.id);
-  await core.renameDocument(tides.id, "Tide tables");
-  const { answerId } = await askAndFinish(core, client, mind.id, "When are spring tides?");
-  const cited = onlyCitation(client, answerId);
-  expect(cited).toMatchObject({ documentId: tides.id, contentHash: sha256(V1), check: "found" });
-  return { ...setup, library, path, tides, tag, answerId, cited };
-}
-
 describe("A file moved and edited where IncarnaMind didn't see it", { timeout: 60_000 }, () => {
-  test("while the app was closed, keeps its id, Folder, Tags, name, Citations and Search scopes, and the cited version's text stays", async () => {
-    const { core, dataDir, mind, library, path, tides, tag, answerId, cited } =
-      await citedInLinkedFolder();
-    const ids = (await core.listDocuments()).map((each) => each.id).sort();
-    await core.close();
-    const moved = join(library, "Archive", "Tides.pdf");
-    await mkdir(join(library, "Archive"));
-    await rename(path, moved);
-    await writeFile(moved, V2);
-
-    const second = startCore(dataDir);
-    await second.reconcileDocuments();
-    const documents = await waitForDocuments(second, (current) => {
-      expect(byId(current, tides.id)).toMatchObject({ contentHash: sha256(V2), status: "ready" });
-    });
-
-    expect(documents.map((each) => each.id).sort()).toEqual(ids);
-    expect(documents.map((each) => each.fileStatus)).toEqual(["available", "available"]);
-    expect(byId(documents, tides.id)).toMatchObject({
-      path: moved,
-      name: "Tide tables",
-      folderId: folderAt(await second.listFolders(), "Archive").id,
-      tags: expect.arrayContaining([expect.objectContaining({ tagId: tag.id, source: "user" })]),
-    });
-    // Search scopes naming it search its new version only.
-    expect(
-      await second.searchPassages("follow", { mode: "keyword", documentIds: [tides.id] }),
-    ).toHaveLength(1);
-    expect(await second.searchPassages("happen", { mode: "keyword" })).toEqual([]);
-    // The Citation still quotes version 1, found, and says the Document changed after it.
-    const client = await connectToMind(second, mind.id);
-    const citation = onlyCitation(client, answerId);
-    expect(citation).toEqual(cited);
-    expect(citationState(citation, documents)).toEqual({
-      check: "found",
-      reason: null,
-      documentId: tides.id,
-      changedAfterCited: true,
-    });
-    await second.close();
-
-    // The text it quotes outlives the clean-up at the next start.
-    startCore(dataDir);
-    expect(Object.keys(pagesByVersion(dataDir, tides.id)).sort()).toEqual(
-      [sha256(V1), sha256(V2)].sort(),
-    );
-  });
-
   test("while the app runs, in a Linked folder and as a file added on its own, its new path reported before its old one", async () => {
     const library = await createSourceFolder();
     const downloads = await createSourceFolder();

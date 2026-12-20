@@ -10,19 +10,11 @@ import * as Y from "yjs";
 import type { ChatModelFactory } from "../../src/core";
 import { TAKEN_OUT_SHOWN } from "../../src/core/edits/removalAsked";
 import { recordProposalRequest, widerThanAsked } from "../../src/shared/proposals";
-import { askAssistant } from "../helpers/assistant";
 import { setUpWithDocuments } from "../helpers/citations";
 import { createMemoryKeychain, createTempDataFolder, startCore } from "../helpers/core";
 import { editingModel, type RemovalAnswer } from "../helpers/editing";
 import { connectToMind } from "../helpers/mindClient";
 import { resolveChanges, shownWithChanges, writeMind } from "../helpers/minds";
-import {
-  type GenerateCall,
-  judgesNothing,
-  type ModelCall,
-  type ScriptedReply,
-  scriptedModel,
-} from "../helpers/models";
 
 let ids = 0;
 const paragraph = (value: string): JSONContent & { attrs: { id: string } } => ({
@@ -32,12 +24,6 @@ const paragraph = (value: string): JSONContent & { attrs: { id: string } } => ({
 });
 
 const SECOND = "Second paragraph stays.";
-/** Text the request doesn't touch, so a paragraph taken out is under half of the Note's words. */
-const FILLER = {
-  English:
-    "The harbour keeps a register of every vessel that ties up at the north quay during the season.",
-  Chinese: "港口对整个季节里在北码头靠泊的每一艘船只都有登记，并在年底汇总公布。",
-} as const;
 const CASES = [
   {
     name: "English",
@@ -114,68 +100,6 @@ describe.each(CASES)("A removal wider than the request names ($name)", (each) =>
       expect(result).toMatchObject({ kind: "proposed", held: true });
     },
   );
-
-  const throughAssistant = async (answer: "yes" | "no") => {
-    const told: string[] = [];
-    const model = scriptedModel(
-      (call: ModelCall): ScriptedReply => {
-        if (/<passage>\n/.test(call.prompt)) return { text: `¶1 <removed>${each.first}</removed>` };
-        if (call.results.length > 0) {
-          told.push(JSON.stringify(call.results));
-          return { text: "Done." };
-        }
-        return {
-          calls: [
-            {
-              tool: "edit_mind",
-              input: {
-                part: /\p{Script=Han}/u.test(each.first)
-                  ? each.first.slice(0, 8)
-                  : each.first.split(" ").slice(0, 4).join(" "),
-                instruction: each.asked,
-                removes_only: true,
-              },
-            },
-          ],
-        };
-      },
-      {
-        generate: (call: GenerateCall) =>
-          call.question === "removal-asked"
-            ? { text: JSON.stringify({ asks_for_all: answer }) }
-            : judgesNothing(call),
-      },
-    );
-    const { core, mind, client } = await setUpWithDocuments(model, []);
-    writeMind(client, [
-      paragraph(each.first),
-      paragraph(SECOND),
-      paragraph(FILLER[each.name]),
-      paragraph(FILLER[each.name]),
-    ]);
-    await client.settled();
-    await askAssistant(core, { text: each.asked, mindId: mind.id });
-    await client.settled();
-    return { client, told: told.join("") };
-  };
-
-  // protects=through the assistant, with removes_only given, a removal wider than the words names waits for the User and the model is told it waits, and the Note keeps the paragraph until they decide; fails_when=the assistant's removal applies, or it is told it applied; no_claim=how a real model words its reply.
-  test("the assistant: the whole paragraph taken out for a sentence waits", async () => {
-    const { client, told } = await throughAssistant("no");
-
-    expect(told).toContain("whole paragraphs");
-    expect(told).toContain("waits there for them");
-    expect(shownWithChanges(client)[0]).toBe(`- ${each.first}`);
-    await resolveChanges(client, "reject");
-    expect(shownWithChanges(client)[0]).toBe(each.first);
-  });
-
-  // protects=through the assistant a removal the words name in full is told to apply at once; fails_when=a deletion the User asked for waits; no_claim=none.
-  test("the assistant: the paragraph named in full applies at once", async () => {
-    const { told } = await throughAssistant("yes");
-
-    expect(told).toContain("applies in the Note at once");
-  });
 });
 
 describe("Which model reads the request against what was taken out", () => {

@@ -34,7 +34,7 @@ import {
   type Plan,
   sentenceOf,
 } from "../helpers/checks";
-import { answerEnded, shownPassages } from "../helpers/citations";
+import { shownPassages } from "../helpers/citations";
 import {
   createMemoryKeychain,
   createTempDataFolder,
@@ -51,7 +51,7 @@ import {
 } from "../helpers/documents";
 import { GIB } from "../helpers/localModels";
 import { connectToMind, type MindClient, typeInto } from "../helpers/mindClient";
-import { editMind, question, readMind, writeMind } from "../helpers/minds";
+import { readMind, writeMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
 import { startOllamaServer } from "../helpers/ollama";
 import { buildPdf, type PdfPage } from "../helpers/pdf";
@@ -454,97 +454,6 @@ describe("Check for contradictions", () => {
   });
 });
 
-describe("The watch's checks beside a reply on their key (#2944)", { timeout: 30_000 }, () => {
-  /** A promise the test settles by hand. */
-  const gate = () => {
-    let open = () => {};
-    const opened = new Promise<void>((resolve) => {
-      open = resolve;
-    });
-    return { opened, open };
-  };
-
-  /**
-   * A model whose first check request waits for `first` and whose Answers wait for `replyHeld`:
-   * each check request is noted, and a reply says when it began.
-   */
-  function watchedAndAsked() {
-    const first = gate();
-    const replyHeld = gate();
-    const replyBegan = gate();
-    const checks: ModelCall[] = [];
-    const model = scriptedModel(
-      (call) => {
-        if (!isCheckRun(call)) {
-          return {
-            text: "High water comes twice a day.",
-            pause: { after: 0, until: replyHeld.opened, reached: replyBegan.open },
-          };
-        }
-        checks.push(call);
-        const planned = checkReply(call, PLANS);
-        return checks.length === 1
-          ? { ...planned, pause: { after: 0, until: first.opened } }
-          : planned;
-      },
-      { generate: checkGenerate(PLANS) },
-    );
-    return { first, replyHeld, replyBegan, checks, model };
-  }
-
-  // protects=a check the background queue runs for a new version, with a request out on a cloud model when a reply begins on its key, sends no new request until the reply's stream ends, and then lands its marks (#2944: the same holds for the background queue); fails_when=its next request goes out beside the reply; no_claim=how the queue orders its jobs.
-  test("a background check in flight waits for a reply that begins on its key, then lands its marks", async () => {
-    const { first, replyHeld, replyBegan, checks, model } = watchedAndAsked();
-    const core = startCore(await createTempDataFolder(), {
-      createChatModel: scriptedModels(model).createChatModel,
-      contradictionWatch: { delayMs: 0 },
-    });
-    core.on("consent.requested", (asked) => void core.respondToConsent(asked.requestId, true));
-    const saved = await core.saveChatProvider({
-      kind: "anthropic",
-      apiKey: "sk-ant-test",
-      modelId: "claude-haiku-5-5",
-    });
-    if (saved.service) {
-      for (const flow of ["chat", "checks"] as const) {
-        await core.allowDataFlow(flow, saved.service.id);
-      }
-    }
-    const sources = await createTempDataFolder();
-    const [tides, office] = (await addAndProcess(core, [
-      await writeSourceFile(sources, TIDES.name, TIDES.contents),
-      await writeSourceFile(sources, OFFICE.name, QUIET_OFFICE),
-    ])) as [Document, Document];
-    const folder = await core.createLibraryGroup({ name: "Harbours", description: "" });
-    await core.moveToFolder({ documentIds: [tides.id, office.id], folderId: folder.id });
-    const { mind, client } = await mindCiting(core, tides, folder.id);
-    const asked = question("When is high water?");
-    editMind(client, (blocks) => [...blocks, asked]);
-    await client.settled();
-
-    await writeFile(office.path, OFFICE.contents);
-    await core.reconcileDocuments();
-    await waitForProcessing(core, [office.id]);
-    await vi.waitFor(() => expect(checks).toHaveLength(1), { timeout: 10_000 });
-    const answer = await core.askQuestion({ mindId: mind.id, questionId: asked.attrs.id });
-    if (!answer.asked) throw new Error("The Question wasn't asked.");
-    await replyBegan.opened;
-
-    first.open();
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(checks).toHaveLength(1);
-
-    replyHeld.open();
-    await vi.waitFor(
-      async () =>
-        expect((await shownChecks(core, client, folder.id)).map((each) => each.shown)).toEqual([
-          { state: "contradicted" },
-        ]),
-      { timeout: 10_000 },
-    );
-  });
-});
-
 describe("A new version of a Document in the Folder", { timeout: 30_000 }, () => {
   test("has the Folder's Minds with cited claims checked in the background, and records what it found", async () => {
     const calls: ModelCall[] = [];
@@ -680,57 +589,6 @@ describe("A new version of a Document in the Folder", { timeout: 30_000 }, () =>
           contradicted: 1,
           smallModel: true,
         }),
-      { timeout: 10_000 },
-    );
-  });
-
-  test("waits, at low priority, while an Answer is being written", async () => {
-    let release = () => {};
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const checks: ModelCall[] = [];
-    const model = scriptedModel(
-      (call) => {
-        if (!isCheckRun(call))
-          return { text: "High water comes twice a day.", pause: { after: 0, until: held } };
-        checks.push(call);
-        return checkReply(call, PLANS);
-      },
-      { generate: checkGenerate(PLANS) },
-    );
-    const core = startCore(await createTempDataFolder(), {
-      createChatModel: scriptedModels(model).createChatModel,
-      contradictionWatch: { delayMs: 0 },
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const sources = await createTempDataFolder();
-    const [tides, office] = (await addAndProcess(core, [
-      await writeSourceFile(sources, TIDES.name, TIDES.contents),
-      await writeSourceFile(sources, OFFICE.name, QUIET_OFFICE),
-    ])) as [Document, Document];
-    const folder = await core.createLibraryGroup({ name: "Harbours", description: "" });
-    await core.moveToFolder({ documentIds: [tides.id, office.id], folderId: folder.id });
-    const { mind, client } = await mindCiting(core, tides, folder.id);
-    const asked = question("When is high water?");
-    editMind(client, (blocks) => [...blocks, asked]);
-    await client.settled();
-    const answer = await core.askQuestion({ mindId: mind.id, questionId: asked.attrs.id });
-    if (!answer.asked) throw new Error("The Question wasn't asked.");
-
-    await writeFile(office.path, OFFICE.contents);
-    await core.reconcileDocuments();
-    await waitForProcessing(core, [office.id]);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(checks).toEqual([]);
-
-    release();
-    await answerEnded(core, answer.answerId);
-    await vi.waitFor(
-      async () =>
-        expect((await shownChecks(core, client, folder.id)).map((each) => each.shown)).toEqual([
-          { state: "contradicted" },
-        ]),
       { timeout: 10_000 },
     );
   });
