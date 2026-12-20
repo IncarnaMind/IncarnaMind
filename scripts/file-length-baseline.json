@@ -14,7 +14,7 @@
   "src/core/agents/installClaudeCode.ts": 319,
   "src/core/agents/mcp.ts": 1515,
   "src/core/agents/namedNotePlaces.ts": 901,
-  "src/core/agents/ownAiConversations.ts": 6106,
+  "src/core/agents/ownAiConversations.ts": 4052,
   "src/core/agents/ownRun.ts": 792,
   "src/core/agents/passageCites.ts": 978,
   "src/core/agents/proposals.ts": 3482,
