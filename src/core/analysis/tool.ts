@@ -466,7 +466,8 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
           problem: `${source.documentName} has no sheet "${named}"; its sheets are ${sheetListText(available)}${hiddenNote}`,
         };
       }
-      const read = readRange(wholeSheetRows(target), parsed.bounds, WHOLE_TABLE_LIMITS, target.cut);
+      const rows = wholeSheetRows(target);
+      const read = readRange(rows, parsed.bounds, WHOLE_TABLE_LIMITS, target.cut, named !== null);
       if (!read || read.rows.length === 0) {
         return {
           ok: false,
@@ -550,7 +551,8 @@ export function analysisTool(options: AnalysisToolOptions): Tool {
       };
     }
 
-    const read = readRange(sheetRows(units, named), parsed.bounds, undefined, sheetCutInIndex);
+    const rows = sheetRows(units, named);
+    const read = readRange(rows, parsed.bounds, undefined, sheetCutInIndex, named !== null);
     if (read?.cut && isTableFile && options.wholeFile) {
       const fromWhole = await readFromWhole();
       if (fromWhole) return fromWhole;
