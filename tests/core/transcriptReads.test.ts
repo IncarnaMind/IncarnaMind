@@ -1,7 +1,8 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, sep } from "node:path";
+import { basename, join, sep } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import type { Core, Document } from "../../src/core";
+import { type StatIdentity, statIdentity } from "../../src/core/documents/files";
 import { readVtt } from "../../src/core/documents/formats/vtt";
 import type { WatchFolder, WatchListener } from "../../src/core/documents/watcher";
 import { answerEnded } from "../helpers/citations";
@@ -377,5 +378,52 @@ describe("A recording call's Transcript is read at its own spacing (#3055)", {
 
     await stoppedMeeting(calls.core, calls.dataDir, live.id);
     expect(calls.reads(tid)).toBe(3);
+  });
+
+  // protects=adding a Transcript snapshot starts watching its folder without waiting for an asynchronous library pass, so Stop's fast refreshSnapshot path never leaves the Transcripts folder unwatched while a library pass is busy (#3055); fails_when=the folder stays unwatched until a queued library pass completes.
+  test("a saved Transcript's folder is watched immediately even while a library pass is busy", async () => {
+    const data = await createTempDataFolder();
+    const changes = reportedChanges();
+    const clock = heldClock();
+    const folder = await createSourceFolder();
+    await writeSourceFile(folder, "Slow.md", "# Slow\n\nStill scanning.\n");
+    const holdPass = Promise.withResolvers<void>();
+    const passEntered = Promise.withResolvers<void>();
+    let holdStat = false;
+    const gatedStat: StatIdentity = async (path) => {
+      if (holdStat && basename(path) === "Slow2.md") {
+        holdStat = false;
+        passEntered.resolve();
+        await holdPass.promise;
+      }
+      return statIdentity(path);
+    };
+    const { core, record } = await transcribingCore(data, {
+      engine: { lines: MINE, theirLines: THEIRS },
+      linkedFolders: { watch: changes.watch, stat: gatedStat },
+      paceTimers: clock.timers,
+    });
+    await core.addLinkedFolder(folder);
+    await core.reconcileDocuments();
+
+    await writeSourceFile(folder, "Slow2.md", "# Slow 2\n\nStill scanning.\n");
+    holdStat = true;
+    const busyPass = core.reconcileDocuments();
+    await passEntered.promise;
+
+    try {
+      const meeting = await core.createMeeting({ folderId: null });
+      await core.startMeeting({ meetingId: meeting.id, systemAudio: true });
+      await until(core, meeting.id, (transcript) => transcript.state === "live");
+      record(9 * SECOND);
+      await until(core, meeting.id, (transcript) => transcript.lines >= 8);
+      await stoppedMeeting(core, data, meeting.id);
+
+      expect(changes.watched(join(data, "Transcripts"))).toBe(true);
+    } finally {
+      holdPass.resolve();
+      await busyPass;
+      core.close();
+    }
   });
 });
