@@ -25,12 +25,11 @@ const FIELD_OF: Record<SkillSaveProblem, "name" | "description" | "steps"> = {
 };
 
 /**
- * A Skill in words, to write or to check and edit in place: its name, when to
- * use it, and its steps. The same editor is for a Skill the AI drafted from a
- * Mind, a new one and one being changed. What is wrong with it is said under
- * the field at fault; Esc cancels and ⌘Enter saves.
+ * A meeting template in words, to write or to check and edit in place: its
+ * name, when to use it, and its steps. What is wrong with it is said under the
+ * field at fault; Esc cancels and ⌘Enter saves.
  */
-export function SkillEditor({
+export function MeetingTemplateEditor({
   initial,
   title,
   note,
@@ -41,7 +40,6 @@ export function SkillEditor({
 }: {
   initial: SkillDraft;
   title: string;
-  /** What the title is about, after it: "drafted from this Mind". */
   note?: string;
   testId: string;
   save(draft: SkillDraft): Promise<SkillSaveResult>;
@@ -57,7 +55,6 @@ export function SkillEditor({
   const steps = useRef<HTMLTextAreaElement>(null);
   const root = useRef<HTMLDivElement>(null);
 
-  // A draft is there to check: the cursor goes to the first thing to read, and the card shows.
   useEffect(() => {
     name.current?.focus();
     name.current?.select();
