@@ -70,6 +70,7 @@ import { createHostDeckFiles } from "./deckFiles";
 import { documentsFolder } from "./documentsFolder";
 import { createUtilityProcessEmbedder } from "./embedder";
 import { isInHostedProcessTree } from "./hostedProcessTree";
+import { scheduleLeftoverPythonCleanup } from "./leftoverPython";
 import { summarizeWithMeetingAgent } from "./meetingSummaryAgent";
 import { createElectronAudioCapture } from "./meetings/capture";
 import { type CaptureWindows, createCaptureWindows } from "./meetings/captureWindow";
@@ -1085,6 +1086,7 @@ export async function createElectronAdapters(
   log.info("secrets.encryption.waiting");
   await secretsReady;
   log.info("secrets.encryption.ready", { protection: safeStorageCipher.protection() });
+  scheduleLeftoverPythonCleanup(dataDir, log);
   const crashReporter = createCrashReporter(dataDir);
   const usageData = createUsageDataSender();
   const chatGptStore = chatGptTestProfile(log, safeStorageCipher);

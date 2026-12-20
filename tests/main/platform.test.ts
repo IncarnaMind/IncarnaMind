@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
+import { mkdir, writeFile } from "node:fs/promises";
 import { availableParallelism, homedir } from "node:os";
-import { basename, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { type Logger, SecretStorageError } from "../../src/core";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -301,4 +302,21 @@ test("adapters expose the machine's core count and live battery state", async ()
   expect(adapters.onBattery?.()).toBe(false);
   held.onBattery = true;
   expect(adapters.onBattery?.()).toBe(true);
+});
+
+test("startup schedules background removal of leftover runtimes/python-<hex> folders", async () => {
+  held.reset();
+  held.dataDir = await createTempDataFolder();
+  const pythonDir = join(held.dataDir, "runtimes", "python-0123456789abcdef");
+  await mkdir(pythonDir, { recursive: true });
+  await writeFile(join(pythonDir, "ready.json"), "{}");
+  const { createElectronAdapters } = await import("../../src/main/platform");
+
+  const adaptersReady = Promise.resolve(createElectronAdapters(log, { dataDirIsDefault: false }));
+  held.release(true);
+  await adaptersReady;
+
+  await vi.waitFor(() => {
+    expect(existsSync(join(held.dataDir, "runtimes"))).toBe(false);
+  });
 });
