@@ -16,7 +16,10 @@ import {
   proposeNamed,
 } from "../../src/core/agents/proposals";
 import { withoutStaleCites } from "../../src/core/agents/updateCitationFiles";
-import { assertUpdateCitationScope } from "../../src/core/agents/updateCitationGuard";
+import {
+  assertUpdateCitationScope,
+  updateCitationWaits,
+} from "../../src/core/agents/updateCitationGuard";
 import { withNamedWords } from "../../src/core/agents/updateCitationSpan";
 import {
   CITATION_NODE,
@@ -2552,20 +2555,22 @@ describe("#4637 the program names the words its Update replaces", () => {
       ],
     },
   ];
-  const propose = (content: JSONContent[], text: string, replaces?: string) => {
+  const propose = (content: JSONContent[], text: string, replaces?: string, cannotCite = false) => {
     const span = citationSentenceSpan(
       schema.nodeFromJSON({ type: "doc", content }),
       citePos(schema.nodeFromJSON({ type: "doc", content })),
     );
     if (!span) throw new Error("Expected a span.");
     const { doc, blocks } = makeNote(content);
-    return runPropose(doc, blocks, [{ kind: "rewrite", at: 0, text }], {
+    const guard: UpdateCitationTarget = {
       ...span,
       documentId: "docA",
       newContentHash: V2,
       citationId: "c-stale",
       ...(replaces === undefined ? {} : { replaces }),
-    });
+    };
+    const outcome = runPropose(doc, blocks, [{ kind: "rewrite", at: 0, text }], guard, cannotCite);
+    return { ...outcome, doc, blocks, guard };
   };
   const outside = { ok: false, key: "agents.propose.updateCitationOutside" };
 
@@ -2584,14 +2589,37 @@ describe("#4637 the program names the words its Update replaces", () => {
     "Rates moved. From 2026 the U.K. Treasury sets the rate at 5%[cite:v2tok]. Banks followed.";
 
   test("a Citation right after an abbreviation: the named sentence is rewritten whole, and without names today's rule refuses", () => {
-    expect(propose(approx, approxRewrite)).toEqual(outside);
-    expect(
-      propose(approx, approxRewrite, "Costs were approx.[kept:1] US$40m in 2025."),
-    ).toMatchObject({ ok: true });
-    expect(propose(treasury, treasuryRewrite)).toEqual(outside);
-    expect(
-      propose(treasury, treasuryRewrite, "The U.K. Treasury set the rate at 4%[cite:abc]."),
-    ).toMatchObject({ ok: true });
+    expect(propose(approx, approxRewrite)).toMatchObject(outside);
+    const acceptedApprox = propose(
+      approx,
+      approxRewrite,
+      "Costs were approx.[kept:1] US$40m in 2025.",
+    );
+    expect(acceptedApprox).toMatchObject({ ok: true });
+    expect(updateCitationWaits(acceptedApprox.blocks, "req-update", acceptedApprox.guard)).toBe(
+      true,
+    );
+    expect(propose(treasury, treasuryRewrite)).toMatchObject(outside);
+    const acceptedTreasury = propose(
+      treasury,
+      treasuryRewrite,
+      "The U.K. Treasury set the rate at 4%[cite:abc].",
+    );
+    expect(acceptedTreasury).toMatchObject({ ok: true });
+    expect(updateCitationWaits(acceptedTreasury.blocks, "req-update", acceptedTreasury.guard)).toBe(
+      true,
+    );
+  });
+
+  // fails_when=narrow named words refuse a rewrite within the app's own sentence or hold it back
+  test("a rewrite within the app's own sentence is accepted and does not wait even with narrower named words", () => {
+    const withinOwn = propose(
+      treasury,
+      "Rates moved. The U.K. Treasury sets the rate at 5%[cite:v2tok]. Banks followed.",
+      "at 4%[cite:abc].",
+    );
+    expect(withinOwn).toMatchObject({ ok: true });
+    expect(updateCitationWaits(withinOwn.blocks, "req-update", withinOwn.guard)).toBe(false);
   });
 
   test("named words count only when they stand once, hold the Citation, and nothing outside them changes", () => {
@@ -2601,10 +2629,12 @@ describe("#4637 the program names the words its Update replaces", () => {
         approxRewrite.replace("Prices stayed.", "Prices fell."),
         "Costs were approx. US$40m in 2025.",
       ),
-    ).toEqual(outside);
-    expect(propose(approx, approxRewrite, "Costs were approx.")).toEqual(outside);
-    expect(propose(approx, approxRewrite, "Sales held. Costs were")).toEqual(outside);
-    expect(propose(approx, approxRewrite, "Costs fell approx. US$40m in 2025.")).toEqual(outside);
+    ).toMatchObject(outside);
+    expect(propose(approx, approxRewrite, "Costs were approx.")).toMatchObject(outside);
+    expect(propose(approx, approxRewrite, "Sales held. Costs were")).toMatchObject(outside);
+    expect(propose(approx, approxRewrite, "Costs fell approx. US$40m in 2025.")).toMatchObject(
+      outside,
+    );
     const twice = paragraph(
       "Costs were approx.",
       "Costs were approx. US$40m in 2025.",
@@ -2616,7 +2646,7 @@ describe("#4637 the program names the words its Update replaces", () => {
         "Costs were approx. US$45m in 2025[cite:v2tok]. Costs were approx. US$40m in 2025.",
         "Costs were approx. US$40m in 2025.",
       ),
-    ).toEqual(outside);
+    ).toMatchObject(outside);
     const elsewhere = paragraph(
       "Stock fell approx. US$3m. Costs were approx.",
       "Costs were approx. US$40m.",
@@ -2628,7 +2658,7 @@ describe("#4637 the program names the words its Update replaces", () => {
         "Stock fell approx. US$4m. Costs were approx. US$45m[cite:v2tok].",
         "Stock fell approx. US$3m.",
       ),
-    ).toEqual(outside);
+    ).toMatchObject(outside);
   });
 
   // fails_when=named words that leave the Citation out let a rewrite of other words through
@@ -2639,7 +2669,7 @@ describe("#4637 the program names the words its Update replaces", () => {
         "Sales fell[cite:v2tok]. Costs were approx.[kept:1] US$40m in 2025. Prices stayed.",
         "Sales held.",
       ),
-    ).toEqual(outside);
+    ).toMatchObject(outside);
   });
 
   // fails_when=named words copied from read_mind with their bold or escape marks never match the text
@@ -2653,17 +2683,60 @@ describe("#4637 the program names the words its Update replaces", () => {
           citeNode("c-stale", "docA", V1, "Costs were approx. US$40m in 2025."),
           { type: "text", text: " " },
           { type: "text", text: "US$40m", marks: [{ type: "bold" }] },
-          { type: "text", text: " in net_fee terms. Prices stayed." },
+          { type: "text", text: " in net_fee *. Prices stayed." },
         ],
       },
     ];
+    const { blocks } = makeNote(bold);
+    const shown =
+      namedNote(blocks, { citation: () => null, waiting: "", busy: "" }).paragraphs[0]?.text ?? "";
+    const copied = shown.slice(shown.indexOf("Costs were"), shown.indexOf(" Prices stayed."));
+    expect(copied).toContain("**US$40m**");
+    expect(copied).toContain("net\\_fee \\*");
     expect(
       propose(
         bold,
-        "Sales held. Costs were approx. US$45m in net_fee terms[cite:v2tok]. Prices stayed.",
-        "Costs were approx.[kept:1] **US\\$40m** in net\\_fee terms.",
+        "Sales held. Costs were approx. US$45m in net_fee *[cite:v2tok]. Prices stayed.",
+        copied,
       ),
     ).toMatchObject({ ok: true });
+    expect(
+      propose(
+        bold,
+        "Sales held. Costs were approx. US$45m in net_fee *[cite:v2tok]. Prices stayed.",
+        "Costs were approx.[kept:1] **US\\$40m** in net\\_fee \\*.",
+      ),
+    ).toMatchObject({ ok: true });
+  });
+
+  // fails_when=where Documents are files, a named-words rewrite moving past an abbreviation leaves the stale Citation behind
+  test("named words on the files path remove the stale Citation outside the app's split sentence", () => {
+    const moved = propose(
+      approx,
+      "Sales held. Costs were approx. US$45m in 2025[kept:1]. Prices stayed.",
+      "Costs were approx.[kept:1] US$40m in 2025.",
+      true,
+    );
+    expect(moved).toMatchObject({ ok: true });
+    expect(updateCitationWaits(moved.blocks, "req-update", moved.guard, true)).toBe(true);
+    moved.doc.transact(() => decideProposals(moved.blocks, () => true, "accept"));
+    expect(moved.blocks.toString()).not.toContain("c-stale");
+    expect(moved.blocks.toString().replace(/<[^>]*>/g, "")).toBe(
+      "Sales held. Costs were approx. US$45m in 2025. Prices stayed.",
+    );
+
+    const rejected = propose(
+      approx,
+      "Sales held. Costs were approx. US$45m in 2025[kept:1]. Prices stayed.",
+      "Costs were approx.[kept:1] US$40m in 2025.",
+      true,
+    );
+    expect(rejected).toMatchObject({ ok: true });
+    rejected.doc.transact(() => decideProposals(rejected.blocks, () => true, "reject"));
+    expect(rejected.blocks.toString()).toContain("c-stale");
+    expect(rejected.blocks.toString().replace(/<[^>]*>/g, "")).toBe(
+      "Sales held. Costs were approx. US$40m in 2025. Prices stayed.",
+    );
   });
 });
 

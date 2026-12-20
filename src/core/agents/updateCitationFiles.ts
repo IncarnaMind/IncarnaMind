@@ -96,9 +96,20 @@ export function withoutStaleCites<T extends { changed: boolean } & WriteReport>(
   };
   const holder = (node: Y.XmlElement) =>
     readProposalAttribute(node.getAttribute(PROPOSAL_ATTRIBUTE));
-  const kept = stale(after).filter(({ node }) => holder(node) === null);
+  const afterStale = stale(after);
+  const kept = afterStale.filter(({ node }) => holder(node) === null);
+  for (const { node } of afterStale) {
+    const held = holder(node);
+    if (held?.request === request && held.kind === "insert") {
+      const at = afterEl.toArray().indexOf(node);
+      if (at !== -1) afterEl.delete(at, 1);
+    }
+  }
   if (replaced) {
-    for (const { node } of kept) afterEl.delete(afterEl.toArray().indexOf(node), 1);
+    for (const { node } of kept) {
+      const at = afterEl.toArray().indexOf(node);
+      if (at !== -1) afterEl.delete(at, 1);
+    }
     return wrote;
   }
   // Already among the rewrite's own changes when the AI left its handle out: linked the same way.

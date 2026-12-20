@@ -73,5 +73,7 @@ describe("a Citation that stands alone (#4637)", () => {
       { type: "text", text: "." },
     ]);
     expect(standsAloneInParagraph(footnote, citationPos(footnote))).toBe(false);
+    const aloneFootnote = inFootnote([CITATION]);
+    expect(standsAloneInParagraph(aloneFootnote, citationPos(aloneFootnote))).toBe(false);
   });
 });

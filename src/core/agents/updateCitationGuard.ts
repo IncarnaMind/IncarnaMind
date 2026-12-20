@@ -183,7 +183,11 @@ function judgeUpdateCitation(
     checkSpan(beforeState, afterState, guard, affixes, cannotCite);
   const ownRefusal = own ? judge(own) : "agents.propose.updateCitationTargetGone";
   if (own && ownRefusal === null) return { refusal: null, affixes: own, byNamedWords: false };
-  if (named && judge(named) === null) return { refusal: null, affixes: named, byNamedWords: true };
+  if (named) {
+    const namedRefusal = judge(named);
+    if (namedRefusal === null) return { refusal: null, affixes: named, byNamedWords: true };
+    if (ownRefusal === "agents.propose.updateCitationOutside") return refused(namedRefusal);
+  }
   return refused(ownRefusal);
 }
 

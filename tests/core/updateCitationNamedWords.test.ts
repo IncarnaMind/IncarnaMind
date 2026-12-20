@@ -10,6 +10,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import type * as Y from "yjs";
 import { resolveOwnAiPrompt } from "../../src/core/adapters";
 import { CITATION_NODE } from "../../src/core/api";
+import { whyItWaits } from "../../src/shared/askedChanges";
 import { recordNoteWriter } from "../../src/shared/noteWriter";
 import { decideProposals, pendingProposals } from "../../src/shared/proposals";
 import { startAgentsCore } from "../helpers/agents";
@@ -32,6 +33,7 @@ import { writeMind } from "../helpers/minds";
 
 const V1 = "# Rates\n\nThe U.K. Treasury set the rate at 4%.\n";
 const V2 = "# Rates\n\nFrom 2026 the U.K. Treasury sets the rate at 5%.\n";
+const MINUTES = "# Minutes\n\nThe Bank publishes minutes eight times a year.\n";
 const OLD = "The U.K. Treasury set the rate at 4%.";
 const SECONDS = { timeout: 20_000, interval: 50 };
 
@@ -48,6 +50,16 @@ const WHOLE: Change = (words, kept) => ({
   text: `From 2026 the U.K. Treasury sets the rate at 5%${kept}.`,
   replaces: words,
 });
+
+interface UpdateOptions {
+  lead?: string;
+  tail?: string;
+  /** Second Citation placed right before the final stop of `tail`. */
+  tailCited?: boolean;
+  /** Extra User paragraphs so rewriting the first paragraph removes under half the Note. */
+  extraParagraphs?: readonly string[];
+  programsNote?: boolean;
+}
 
 async function rewrite(agent: Agent, mindId: string, change: Change) {
   const read = structured<{ markdown: string; version: string }>(
@@ -69,10 +81,17 @@ async function rewrite(agent: Agent, mindId: string, change: Change) {
 }
 
 /**
- * Asks to update the cited sentence in a paragraph with `lead` before it and `tail` after it; in a
- * Note the program wrote when `programsNote`, where its changes apply at once.
+ * Asks to update the cited sentence in the first paragraph; in a Note the program wrote when
+ * `programsNote`, where its changes apply at once.
  */
-async function update(change: Change, lead = "", tail = "", programsNote = false) {
+async function update(change: Change, options: UpdateOptions = {}) {
+  const {
+    lead = "",
+    tail = "",
+    tailCited = false,
+    extraParagraphs = [],
+    programsNote = false,
+  } = options;
   const results: Awaited<ReturnType<typeof rewrite>>[] = [];
   let ready = (): void => undefined;
   const written = new Promise<void>((resolve) => {
@@ -92,14 +111,41 @@ async function update(change: Change, lead = "", tail = "", programsNote = false
   });
   cleanups.push(async () => core.close());
   const sources = await createSourceFolder();
-  const [rates] = await addAndProcess(core, [await writeSourceFile(sources, "Rates.md", V1)]);
-  if (!rates?.contentHash) throw new Error("The Rates file was not added.");
+  const [rates, minutes] = await addAndProcess(core, [
+    await writeSourceFile(sources, "Rates.md", V1),
+    await writeSourceFile(sources, "Minutes.md", MINUTES),
+  ]);
+  if (!rates?.contentHash || !minutes?.contentHash) {
+    throw new Error("The source files were not added.");
+  }
   const folder = await core.createLibraryGroup({ name: "Treasury", description: "" });
   await core.assignDocumentGroup(rates.id, folder.id);
+  await core.assignDocumentGroup(minutes.id, folder.id);
   await core.setOwnAiProgram("antigravity", true);
   const mind = await core.createMind({ title: "Rate notes", folderId: folder.id });
   const client = await connectToMind(core, mind.id);
   const blockId = randomUUID();
+  const tailContent =
+    tailCited && tail.endsWith(".")
+      ? [
+          { type: "text", text: `.${tail.slice(0, -1)}` },
+          {
+            type: CITATION_NODE,
+            attrs: {
+              id: "c2",
+              passageId: "",
+              documentId: minutes.id,
+              documentName: "Minutes.md",
+              contentHash: minutes.contentHash,
+              quote: "The Bank publishes minutes eight times a year.",
+              pageFrom: null,
+              pageTo: null,
+              check: "found",
+            },
+          },
+          { type: "text", text: "." },
+        ]
+      : [{ type: "text", text: `.${tail}` }];
   writeMind(client, [
     {
       type: "paragraph",
@@ -120,9 +166,14 @@ async function update(change: Change, lead = "", tail = "", programsNote = false
             check: "found",
           },
         },
-        { type: "text", text: `.${tail}` },
+        ...tailContent,
       ],
     },
+    ...extraParagraphs.map((text) => ({
+      type: "paragraph",
+      attrs: { id: randomUUID() },
+      content: [{ type: "text", text }],
+    })),
   ]);
   await client.settled();
   await writeSourceFile(sources, "Rates.md", V2);
@@ -173,7 +224,7 @@ async function update(change: Change, lead = "", tail = "", programsNote = false
       mindId: mind.id,
       requests: [...new Set(pendingProposals(client.blocks).map((each) => each.request))],
     });
-  return { result: results[0], client, paragraph, applyAsTheWindow };
+  return { result: results[0], mind, client, paragraph, applyAsTheWindow };
 }
 
 const told = (result: unknown) => structured<{ status: string; waiting: number }>(result as never);
@@ -196,54 +247,77 @@ describe("Update the sentence past an abbreviation (#4637)", () => {
     expect(paragraph.toString()).not.toContain("c-old");
   });
 
-  // protects=named words that take in the User's other sentences never change them without the User; fails_when=a rewrite of the whole paragraph, dropping a sentence and its Citation, applies at once
+  // protects=named words that take in the User's other sentences never change them without the User, even when the rewrite removes under half the Note; fails_when=a rewrite of the whole first paragraph, dropping a sentence and its Citation, applies at once
   test("named words that reach the User's other sentences wait for the User", async () => {
     const lead = "Our team must never quote this outside the room. ";
     const tail = " The Bank publishes minutes eight times a year.";
-    const { result, paragraph, applyAsTheWindow } = await update(
+    const { result, mind, client, paragraph, applyAsTheWindow } = await update(
       (words, kept) => ({
         text: `Quote this freely. The U.K. Treasury sets the rate at 5%${kept}.`,
         replaces: words,
       }),
-      lead,
-      tail,
+      {
+        lead,
+        tail,
+        tailCited: true,
+        extraParagraphs: [
+          "Committee desks track sovereign funding costs across every quarter, comparing gilt issuance schedules against liquidity operations and reserve balances in London.",
+          "Treasury staff prepare internal sensitivity tables ahead of each policy cycle so portfolio managers can review duration exposure before any public statement.",
+        ],
+      },
     );
     expect(result?.isError).not.toBe(true);
     expect(told(result)).toMatchObject({ status: "waiting" });
-    expect(await applyAsTheWindow()).toMatchObject({ held: true });
-    expect(paragraph.toString()).toContain("must never quote this outside the room");
-    expect(paragraph.toString()).toContain("The Bank publishes minutes eight times a year.");
+    expect(told(result).waiting).toBeGreaterThan(0);
+    await expect.poll(() => pendingProposals(client.blocks).length, SECONDS).toBeGreaterThan(0);
+    const requests = [...new Set(pendingProposals(client.blocks).map((each) => each.request))];
+    expect(requests).toHaveLength(1);
+    expect(whyItWaits(client.doc, new Set(requests), mind.id)).toEqual({
+      why: "past-the-sentence",
+    });
+    expect(await applyAsTheWindow()).toMatchObject({ held: true, accepted: [] });
+    expect(pendingProposals(client.blocks).length).toBeGreaterThan(0);
+    expect(paragraph.toString()).toContain("c2");
+    client.doc.transact(() => decideProposals(client.blocks, () => true, "reject"));
+    expect(paragraph.toString().replace(/<[^>]*>/g, "")).toBe(
+      "Our team must never quote this outside the room. The U.K. Treasury set the rate at 4%. The Bank publishes minutes eight times a year.",
+    );
+    expect(paragraph.toString()).toContain("c-old");
+    expect(paragraph.toString()).toContain("c2");
   });
 
   // protects=a Note the program wrote takes its changes at once, but not words past the app's sentence; fails_when=the named rewrite applies there without the User
   test("in a Note the program wrote, named words past the app's sentence still wait", async () => {
     const tail =
       " The Bank publishes minutes eight times a year, and markets expect two more moves.";
-    const { result, client, paragraph } = await update(
+    const { result, client, paragraph, applyAsTheWindow } = await update(
       (words, kept) => ({
         text: `From 2026 the U.K. Treasury sets the rate at 5%${kept}.${tail}`,
         replaces: words,
       }),
-      "",
-      tail,
-      true,
+      { tail, programsNote: true },
     );
     expect(result?.isError).not.toBe(true);
     expect(told(result)).toMatchObject({ status: "waiting" });
     expect(pendingProposals(client.blocks).length).toBeGreaterThan(0);
+    expect(await applyAsTheWindow()).toMatchObject({ held: true, accepted: [] });
     expect(paragraph.toString()).toContain("The U.K. Treasury set the rate at 4%");
   });
 
   // protects=named words narrower than the app's sentence don't stop a rewrite of that sentence, which applies as on main; fails_when=it is refused or held
   test("a rewrite within the app's own sentence still applies at once", async () => {
-    const { result, client, applyAsTheWindow } = await update((words, kept) => ({
+    const { result, client, paragraph, applyAsTheWindow } = await update((words, kept) => ({
       text: `The U.K. Treasury sets the rate at 5%${kept}.`,
       replaces: words.slice(words.indexOf("at 4%")),
     }));
     expect(result?.isError).not.toBe(true);
     expect(told(result)).toMatchObject({ status: "applied", waiting: 0 });
-    expect(await applyAsTheWindow()).not.toMatchObject({ held: true });
+    expect(await applyAsTheWindow()).toMatchObject({ held: false });
     expect(pendingProposals(client.blocks)).toEqual([]);
+    expect(paragraph.toString().replace(/<[^>]*>/g, "")).toBe(
+      "The U.K. Treasury sets the rate at 5%.",
+    );
+    expect(paragraph.toString()).not.toContain("c-old");
   });
 
   // fails_when=a rewrite past the app's sentence lands without the program naming its words

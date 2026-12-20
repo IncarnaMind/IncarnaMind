@@ -1,8 +1,14 @@
 import { isRecord } from "../../shared/record";
+import { emphasisOf, withoutEmphasisEscapes } from "../answers/markdown";
+import { unescapeNames, unescapeOpening } from "../edits/prompt";
 import type { NoteRequestPurpose, UpdateCitationTarget } from "./noteAskPurpose";
 import { type BlockRead, type CitationInfo, stripBracketJoiners } from "./updateCitationBlockRead";
 
-const NOTE_HANDLE = /\[(?:cite|kept|note|figure)?:[^\]]*\]/g;
+function stripNoteHandles(text: string): string {
+  return text.replace(/(\\*)\[(?:cite|kept|note|figure)?:[^\]]*\]/g, (whole, slashes: string) =>
+    slashes.length % 2 === 1 ? whole : slashes,
+  );
+}
 
 /**
  * Carries the words a `propose_changes` call says it replaces onto the Update-the-sentence target,
@@ -31,6 +37,14 @@ function withoutMarks(words: string): string {
   for (let at = 0; at < words.length; at++) {
     const char = words.charAt(at);
     const next = words.charAt(at + 1);
+    if (char === "`") {
+      const close = words.indexOf("`", at + 1);
+      if (close !== -1) {
+        text += words.slice(at + 1, close);
+        at = close;
+        continue;
+      }
+    }
     if (char === "\\" && ESCAPED.test(next)) {
       text += next;
       at++;
@@ -43,6 +57,11 @@ function withoutMarks(words: string): string {
   return text;
 }
 
+function plainOf(words: string): string {
+  const unescaped = unescapeOpening(unescapeNames(words));
+  return emphasisOf(unescaped)?.plain ?? withoutEmphasisEscapes(unescaped);
+}
+
 /**
  * The Block's prose before and after the named words, as given or as text without read_mind's
  * marks, or `null` unless they stand exactly once and `holdsTarget` says they hold the Citation's
@@ -53,8 +72,9 @@ function namedAffixes(
   replaces: string,
   holdsTarget: (start: number, end: number) => boolean,
 ): { before: string; after: string } | null {
-  const given = stripBracketJoiners(replaces.replace(NOTE_HANDLE, ""));
-  for (const words of new Set([given, withoutMarks(given)])) {
+  const given = stripBracketJoiners(stripNoteHandles(replaces));
+  const unescaped = unescapeOpening(unescapeNames(given));
+  for (const words of new Set([given, plainOf(given), withoutMarks(unescaped)])) {
     if (words.trim() === "") continue;
     const start = prose.indexOf(words);
     if (start === -1 || prose.indexOf(words, start + 1) !== -1) continue;

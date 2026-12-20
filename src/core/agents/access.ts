@@ -35,7 +35,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import * as Y from "yjs";
-import { ownTextLength, turnWaits, waitsForUser } from "../../shared/askedChanges";
+import { turnWaits } from "../../shared/askedChanges";
 import type { NodeJSON } from "../../shared/blockJson";
 import { type ProposalSummary, summarizeProposalChanges } from "../../shared/changeSummary";
 import {
@@ -135,7 +135,6 @@ import {
   type HandedFile,
   type KeptCitationText,
   type LibrarySource,
-  MIND_CONTENT_FIELD,
   type Mind,
   NOT_IN_A_FOLDER_ID,
   NOTE_TAB_NODE,
@@ -371,6 +370,7 @@ import {
   collectProposeDocIds,
   nothingLeftHow,
 } from "./proposeFormat";
+import { checkProposeHold, hasNamedUpdate } from "./proposeHold";
 import type { RunCallDeclaredScope, RunCallRead, RunCallReadPart } from "./readCoverage";
 import { createReadOnePassage, START_FROM_ALIASES } from "./readOnePassage";
 import {
@@ -464,7 +464,7 @@ import {
 import type { DraftTargetResolver } from "./streamedDrafts";
 import { openTabs, TAB_FENCE } from "./tabs";
 import { recordToolDisclosure } from "./toolDisclosure";
-import { assertUpdateCitationScope, updateCitationWaits } from "./updateCitationGuard";
+import { assertUpdateCitationScope } from "./updateCitationGuard";
 import { withNamedWords } from "./updateCitationSpan";
 import { CHART_FENCE, type NoteVisuals, type VisualRefused } from "./visuals";
 import { within } from "./within";
@@ -13328,53 +13328,32 @@ export function createAgentAccess(
           updateCitation: withNamedWords(madeFor?.purpose, input?.changes),
           cannotCite: conversationFiles,
         };
-        // Check >50% User-text rewrite before committing a Checkpoint or Undo step (#3839).
+        // Check >50% User-text rewrite (#3839) or named words past the sentence (#4637) before committing.
         let held = false;
-        // An Update that only the program's named words allow may reach other sentences: it waits
-        // for the User, asked at once or from the Note (#4637).
         let pastSentence = false;
-        const update = proposeBase.updateCitation;
-        const named = update?.kind === "update-citation" && update.target?.replaces !== undefined;
         const mayHold = immediate && resolvedAsked.some((each) => each.kind !== "add");
-        if (named || mayHold) {
+        if (mayHold || hasNamedUpdate(proposeBase.updateCitation)) {
           try {
-            ({ held, pastSentence } = deps.mindBlocks(mind.id, (blocks) => {
-              const ownText = mayHold && ownTextLength(blocks, mind.id) > 0;
-              if (!blocks.doc || (!ownText && !named)) return { held: false, pastSentence: false };
-              const { note, placed } = assertVersionAndPlace(blocks);
-              const copy = new Y.Doc();
-              try {
-                Y.applyUpdate(copy, Y.encodeStateAsUpdate(blocks.doc));
-                const copyBlocks = copy.getXmlFragment(MIND_CONTENT_FIELD);
-                proposeNamed(copyBlocks, note, placed, {
-                  ...proposeBase,
-                  made: {
-                    source: "outside-agent",
-                    agent: pairing.name,
-                    pairingId: pairing.id,
-                    createdAt: deps.now(),
-                    ...(own &&
-                      madeFor !== null && {
-                        requested: "edit" as const,
-                        instruction: madeFor.words,
-                      }),
-                  },
-                  allowEmptyTab: true,
-                });
-                const past =
-                  update !== undefined &&
-                  named &&
-                  updateCitationWaits(copyBlocks, request, update, conversationFiles);
-                return {
-                  pastSentence: past,
-                  held:
-                    mayHold &&
-                    (past || (ownText && waitsForUser(copy, new Set([request]), mind.id))),
-                };
-              } finally {
-                copy.destroy();
-              }
-            }));
+            ({ held, pastSentence } = deps.mindBlocks(mind.id, (blocks) =>
+              checkProposeHold({
+                mindId: mind.id,
+                blocks,
+                mayHold,
+                proposeBase,
+                prepare: (liveBlocks) => {
+                  const { note, placed } = assertVersionAndPlace(liveBlocks);
+                  const ownProposals =
+                    !immediate && reviseTarget === null && askedChangeApplies(front, placed, note)
+                      ? (hears?.own ?? ownPending)
+                      : undefined;
+                  return { note, placed, ...(ownProposals !== undefined && { own: ownProposals }) };
+                },
+                agent: pairing.name,
+                pairingId: pairing.id,
+                createdAt: deps.now(),
+                ...(own && madeFor !== null && { instruction: madeFor.words }),
+              }),
+            ));
           } catch (error) {
             mapWriteError(error);
           }
