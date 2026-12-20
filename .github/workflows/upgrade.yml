@@ -8,6 +8,8 @@ name: Upgrade pass
 # write-ahead file ending at 0 bytes in the final state. By hand before a release, with temporary
 # home and data folders and stand-ins for every AI program.
 on:
+  push:
+    branches: [probe/upgrade-run]
   workflow_dispatch:
     inputs:
       from:
@@ -37,12 +39,16 @@ concurrency:
 
 jobs:
   upgrade:
-    name: Upgrade from ${{ inputs.from || 'v0.1.0-alpha.9' }} on ${{ inputs.os || 'macos' }}
-    runs-on: ${{ fromJSON('{"linux":"ubuntu-latest","macos":"macos-latest","windows":"windows-latest"}')[inputs.os || 'macos'] }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos, windows]
+    name: Upgrade from ${{ inputs.from || 'v0.1.0-alpha.9' }} on ${{ matrix.os }}
+    runs-on: ${{ fromJSON('{"linux":"ubuntu-latest","macos":"macos-latest","windows":"windows-latest"}')[matrix.os] }}
     timeout-minutes: 300
     env:
       FROM: ${{ inputs.from || 'v0.1.0-alpha.9' }}
-      INCARNAMIND_UPGRADE_SIZE: ${{ inputs.size || 'small' }}
+      INCARNAMIND_UPGRADE_SIZE: ${{ inputs.size || 'full' }}
       CONFIG: e2e/upgrade/playwright.upgrade.config.ts
     steps:
       - uses: actions/checkout@v7
@@ -132,7 +138,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: upgrade-${{ inputs.os || 'macos' }}-${{ github.run_id }}
+          name: upgrade-${{ matrix.os }}-${{ github.run_id }}
           path: |
             before/test-results-seed/
             before/test-results/
