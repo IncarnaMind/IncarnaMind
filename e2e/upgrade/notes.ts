@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as Y from "yjs";
 import {
   type Citation,
@@ -129,18 +130,44 @@ export function noteUpdate(blocks: readonly PlannedBlock[]): Uint8Array {
   return Y.encodeStateAsUpdate(doc);
 }
 
+export interface NoteMark {
+  name: string;
+  id: string;
+  state: string | null;
+  on: string;
+  /** For `claimCheck` marks: stored verdict evidence, reasons and Document versions. */
+  reason?: string | null;
+  detail?: string | null;
+  says?: string | null;
+  unsupported?: unknown;
+  evidence?: Record<(typeof FIELDS)[number], unknown> | null;
+  versions?: { documentId: string; contentHash: string | null }[];
+}
+
 export interface NoteRead {
   text: string;
-  /** Pictures by their alt text and how long their data is. */
+  /** Pictures by their alt text and SHA-256 digest of their stored content. */
   pictures: string[];
   citations: Record<(typeof FIELDS)[number], unknown>[];
-  marks: { name: string; id: string; state: string | null; on: string }[];
+  marks: NoteMark[];
   comments: { id: string; text: string; resolved: boolean }[];
   /** Blocks of other kinds than paragraphs and headings, by name: pictures, tables, changes. */
   others: Record<string, number>;
 }
 
 const markName = (key: string): string => key.split("--")[0] ?? key;
+
+const citationFields = (attributes: Record<string, unknown>) =>
+  Object.fromEntries(FIELDS.map((field) => [field, attributes[field] ?? null])) as Record<
+    (typeof FIELDS)[number],
+    unknown
+  >;
+
+const pictureDigest = (element: Y.XmlElement): string => {
+  const src = String(element.getAttribute("src") ?? "");
+  const digest = createHash("sha256").update(src).digest("hex");
+  return `${String(element.getAttribute("alt") ?? "")}:${digest}`;
+};
 
 function readBlockProposal(element: Y.XmlElement, read: NoteRead): void {
   const proposal = element.getAttribute(PROPOSAL_ATTRIBUTE) as {
@@ -157,6 +184,48 @@ function readBlockProposal(element: Y.XmlElement, read: NoteRead): void {
   }
 }
 
+function readMark(name: string, value: unknown, on: string): NoteMark {
+  const held = value as {
+    id?: string;
+    state?: string;
+    request?: string;
+    reason?: string | null;
+    detail?: string | null;
+    says?: string | null;
+    unsupported?: unknown;
+    evidence?: Record<string, unknown> | null;
+    versions?: { documentId?: unknown; contentHash?: unknown }[];
+  };
+  const base: NoteMark = {
+    name,
+    id: held.id ?? "",
+    state: held.state ?? held.request ?? null,
+    on,
+  };
+  if (name !== CLAIM_CHECK_MARK) return base;
+  const versions = Array.isArray(held.versions)
+    ? held.versions
+        .map((version) => ({
+          documentId: String(version.documentId ?? ""),
+          contentHash: version.contentHash == null ? null : String(version.contentHash),
+        }))
+        .sort((a, b) =>
+          `${a.documentId}:${a.contentHash ?? ""}`.localeCompare(
+            `${b.documentId}:${b.contentHash ?? ""}`,
+          ),
+        )
+    : [];
+  return {
+    ...base,
+    reason: held.reason ?? null,
+    detail: held.detail ?? null,
+    says: held.says ?? null,
+    unsupported: held.unsupported ?? null,
+    evidence: held.evidence ? citationFields(held.evidence) : null,
+    versions,
+  };
+}
+
 function readElement(element: Y.XmlElement, read: NoteRead, line: string[]): void {
   readBlockProposal(element, read);
   for (const child of element.toArray()) {
@@ -170,24 +239,15 @@ function readElement(element: Y.XmlElement, read: NoteRead, line: string[]): voi
         for (const [key, value] of Object.entries(op.attributes ?? {})) {
           const name = markName(key);
           if (!(KEYED_MARKS as readonly string[]).includes(name)) continue;
-          const held = value as { id?: string; state?: string; request?: string };
-          read.marks.push({
-            name,
-            id: held.id ?? "",
-            state: held.state ?? held.request ?? null,
-            on: op.insert,
-          });
+          read.marks.push(readMark(name, value, op.insert));
         }
       }
     } else if (child instanceof Y.XmlElement) {
       if (child.nodeName === "citation") {
-        const attributes = child.getAttributes() as Record<string, unknown>;
-        read.citations.push(
-          Object.fromEntries(
-            FIELDS.map((field) => [field, attributes[field] ?? null]),
-          ) as NoteRead["citations"][number],
-        );
+        read.citations.push(citationFields(child.getAttributes() as Record<string, unknown>));
         line.push("[c]");
+      } else if (child.nodeName === "picture") {
+        read.pictures.push(pictureDigest(child));
       } else {
         if (!["paragraph", "heading"].includes(child.nodeName))
           read.others[child.nodeName] = (read.others[child.nodeName] ?? 0) + 1;
@@ -215,8 +275,7 @@ export function readNote(state: Uint8Array): NoteRead {
   for (const block of doc.getXmlFragment("blocks").toArray()) {
     if (block instanceof Y.XmlElement) {
       if (block.nodeName === "picture") {
-        const src = String(block.getAttribute("src") ?? "");
-        read.pictures.push(`${String(block.getAttribute("alt") ?? "")}:${src.length}`);
+        read.pictures.push(pictureDigest(block));
         continue;
       }
       if (!["paragraph", "heading"].includes(block.nodeName))

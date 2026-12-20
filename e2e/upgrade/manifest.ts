@@ -1,7 +1,14 @@
 import type { Page } from "@playwright/test";
 import type { SettingsPatch } from "../../src/core/api";
+import { readCheckpointsFromDb } from "./inspect";
 import { viaCore } from "./layout";
 import { type NoteRead, readNote } from "./notes";
+
+export interface CheckpointRecord {
+  id: string;
+  reason: string;
+  read: NoteRead | null;
+}
 
 /** What a profile holds that a person would miss if it changed, read the same way in any version. */
 export interface Manifest {
@@ -22,7 +29,7 @@ export interface Manifest {
     title: string;
     folderId: string | null;
     read: NoteRead;
-    checkpoints: string[];
+    checkpoints: CheckpointRecord[];
   }[];
   tags: string[];
   folders: string[];
@@ -105,7 +112,9 @@ export async function takeManifest(window: Page): Promise<Manifest> {
           title: mind.title,
           folderId: mind.folderId,
           state: Array.from(opened.state),
-          checkpoints: checkpoints.checkpoints.map((checkpoint) => checkpoint.reason).sort(),
+          checkpoints: checkpoints.checkpoints
+            .map((checkpoint) => ({ id: checkpoint.id, reason: checkpoint.reason }))
+            .sort((a, b) => a.id.localeCompare(b.id)),
         });
       }
       const turns = [];
@@ -175,7 +184,11 @@ export async function takeManifest(window: Page): Promise<Manifest> {
         title: note.title,
         folderId: note.folderId,
         read: readNote(new Uint8Array(note.state)),
-        checkpoints: note.checkpoints,
+        checkpoints: note.checkpoints.map((checkpoint) => ({
+          id: checkpoint.id,
+          reason: checkpoint.reason,
+          read: null,
+        })),
       }))
       .sort((a, b) => a.id.localeCompare(b.id)),
     tags: raw.tags.map((tag) => tag.name).sort(),
@@ -216,6 +229,19 @@ export async function takeManifest(window: Page): Promise<Manifest> {
       ),
     ),
   };
+}
+
+/**
+ * Attaches each Checkpoint's decoded content from `mind_checkpoints` once the app is closed, so
+ * History comparison verifies every saved version's content as well as its reason.
+ */
+export async function attachCheckpoints(manifest: Manifest, dataDir: string): Promise<void> {
+  const byId = await readCheckpointsFromDb(dataDir);
+  for (const note of manifest.notes) {
+    for (const checkpoint of note.checkpoints) {
+      checkpoint.read = byId.get(checkpoint.id) ?? null;
+    }
+  }
 }
 
 /** Counts of every kind of item in `manifest`, for before-and-after reporting. */

@@ -37,7 +37,7 @@ import {
   UPGRADE_ROOT,
   viaCore,
 } from "./layout";
-import { SETTINGS_CHANGED, takeManifest } from "./manifest";
+import { attachCheckpoints, SETTINGS_CHANGED, takeManifest } from "./manifest";
 import { CHECK_STATES, noteUpdate, type PlannedBlock, type Run } from "./notes";
 import { copyTree } from "./restore";
 
@@ -257,123 +257,135 @@ async function fillProfile(profile: ProfileName): Promise<void> {
   const agents = await standIns(join(WORK, "bin"));
   await claudeCodeInHome(dirs.home);
   const { app, window } = await launchApp(dirs.data, { home: dirs.home, ...agents.launch });
-  await acceptPlainTextKeys(window);
-  await dismissChatSetup(window);
-  if (zh) await setLanguage(window, LANGUAGES[profile]);
-  for (let at = 0; at < added.length; at += 50) {
-    const paths = added.slice(at, at + 50).map((file) => join(dirs.added, file.path));
-    await viaCore(window, (core, given) => core.addDocuments(given), paths);
-  }
-  for (const folder of dirs.linked)
-    await viaCore(window, (core, given) => core.addLinkedFolder(given), folder);
-  const documents = await documentsSettled(window, size.documents);
+  let manifest: Awaited<ReturnType<typeof takeManifest>>;
+  try {
+    await acceptPlainTextKeys(window);
+    await dismissChatSetup(window);
+    if (zh) await setLanguage(window, LANGUAGES[profile]);
+    for (let at = 0; at < added.length; at += 50) {
+      const paths = added.slice(at, at + 50).map((file) => join(dirs.added, file.path));
+      await viaCore(window, (core, given) => core.addDocuments(given), paths);
+    }
+    for (const folder of dirs.linked)
+      await viaCore(window, (core, given) => core.addLinkedFolder(given), folder);
+    const documents = await documentsSettled(window, size.documents);
 
-  const citations = await citationsOf(
-    window,
-    [...added.slice(0, -3), ...linkedA, ...linkedB],
-    documents,
-    size.citations,
-  );
-  const notes = plannedNotes(size, citations, zh);
-  const mindIds: string[] = [];
-  for (const note of notes) {
-    const update = Array.from(noteUpdate(note.blocks));
-    mindIds.push(
+    const citations = await citationsOf(
+      window,
+      [...added.slice(0, -3), ...linkedA, ...linkedB],
+      documents,
+      size.citations,
+    );
+    const notes = plannedNotes(size, citations, zh);
+    const mindIds: string[] = [];
+    for (const note of notes) {
+      const update = Array.from(noteUpdate(note.blocks));
+      mindIds.push(
+        await viaCore(
+          window,
+          async (core, [title, change]) => {
+            const mind = await core.createMind({ title });
+            await core.applyMindUpdate(mind.id, new Uint8Array(change));
+            await core.saveCheckpoint(mind.id, "idle");
+            await core.closeMind(mind.id);
+            return mind.id;
+          },
+          [note.title, update] as const,
+        ),
+      );
+    }
+    // History: a second version of every other Note, kept as its own Checkpoint.
+    for (const [index, mindId] of mindIds.entries()) {
+      if (index % 2) continue;
+      const more = Array.from(
+        noteUpdate([
+          { runs: [{ text: zh ? "第二天补充的一段。" : "A paragraph added the next day." }] },
+        ]),
+      );
       await viaCore(
         window,
-        async (core, [title, change]) => {
-          const mind = await core.createMind({ title });
-          await core.applyMindUpdate(mind.id, new Uint8Array(change));
-          await core.saveCheckpoint(mind.id, "idle");
-          await core.closeMind(mind.id);
-          return mind.id;
+        async (core, [id, change]) => {
+          await core.openMind(id);
+          await core.applyMindUpdate(id, new Uint8Array(change));
+          await core.saveCheckpoint(id, "export");
+          await core.closeMind(id);
         },
-        [note.title, update] as const,
-      ),
-    );
-  }
-  // History: a second version of every other Note, kept as its own Checkpoint.
-  for (const [index, mindId] of mindIds.entries()) {
-    if (index % 2) continue;
-    const more = Array.from(
-      noteUpdate([
-        { runs: [{ text: zh ? "第二天补充的一段。" : "A paragraph added the next day." }] },
-      ]),
-    );
+        [mindId, more] as const,
+      );
+    }
+
+    if (!zh) await withAgents(window, dirs.home, notes, mindIds, citations);
+
+    // Tags, Folders and highlights a month of use leaves.
     await viaCore(
       window,
-      async (core, [id, change]) => {
-        await core.openMind(id);
-        await core.applyMindUpdate(id, new Uint8Array(change));
-        await core.saveCheckpoint(id, "export");
-        await core.closeMind(id);
+      async (core, given) => {
+        const tags = [];
+        for (const name of given.tags) tags.push(await core.createTag({ name }));
+        const documents = (await core.listDocuments()).filter(
+          (d) => d.meetingMindId === null && d.kind !== "transcript",
+        );
+        for (const [index, document] of documents.entries()) {
+          const tag = tags[index % tags.length];
+          if (tag && index % 3 === 0) await core.addDocumentTag(document.id, tag.id);
+        }
+        const folder = await core.createLibraryGroup({ name: given.folder, description: "" });
+        const unfiled = documents.filter((d) => d.linkedFolderId === null);
+        for (const document of unfiled.slice(0, Math.min(8, Math.max(0, unfiled.length - 3))))
+          await core.assignDocumentGroup(document.id, folder.id);
+        for (const document of documents.filter((d) => d.kind === "markdown").slice(0, 5)) {
+          const text = await core.readDocumentText(document.id);
+          const words = text.pages[0]?.text.split("\n").find((line) => line.startsWith("Record"));
+          if (words)
+            await core.createAnnotation({
+              documentId: document.id,
+              parts: [{ unit: text.pages[0]?.page ?? null, text: words }],
+              colour: "yellow",
+              note: given.note,
+            });
+        }
       },
-      [mindId, more] as const,
+      {
+        tags: zh ? ["港口", "预算", "待办"] : ["Harbour", "Budget", "To do", "Rail", "Ferry"],
+        folder: zh ? "港口项目" : "Harbour project",
+        note: zh ? "这个数字要核对。" : "Check this number.",
+      },
     );
+
+    // Deleted, and still in Recently deleted.
+    await viaCore(
+      window,
+      async (core, [ids, cited]) => {
+        for (const id of ids) await core.deleteMind(id);
+        const documents = (await core.listDocuments()).filter(
+          (d) => d.linkedFolderId === null && !cited.includes(d.id) && d.kind !== "transcript",
+        );
+        for (const document of documents.slice(-3)) await core.deleteDocument(document.id);
+      },
+      [mindIds.slice(-2), [...new Set(citations.map((citation) => citation.documentId))]] as const,
+    );
+    await viaCore(window, (core, patch) => core.updateSettings(patch), SETTINGS_CHANGED);
+
+    manifest = await takeManifest(window);
+    expect(manifest.notes.length).toBeGreaterThanOrEqual(size.notes - 2);
+    expect(manifest.deleted.length).toBe(5);
+    if (!zh) {
+      expect(manifest.conversations.length).toBe(2);
+      expect(manifest.meetings.length).toBe(3);
+      expect(manifest.canvases.length).toBe(1);
+    }
+    await app.close();
+  } catch (error) {
+    await forceQuit(app).catch(() => undefined);
+    throw error;
   }
-
-  if (!zh) await withAgents(window, dirs.home, notes, mindIds, citations);
-
-  // Tags, Folders and highlights a month of use leaves.
-  await viaCore(
-    window,
-    async (core, given) => {
-      const tags = [];
-      for (const name of given.tags) tags.push(await core.createTag({ name }));
-      const documents = (await core.listDocuments()).filter(
-        (d) => d.meetingMindId === null && d.kind !== "transcript",
-      );
-      for (const [index, document] of documents.entries()) {
-        const tag = tags[index % tags.length];
-        if (tag && index % 3 === 0) await core.addDocumentTag(document.id, tag.id);
-      }
-      const folder = await core.createLibraryGroup({ name: given.folder, description: "" });
-      const unfiled = documents.filter((d) => d.linkedFolderId === null);
-      for (const document of unfiled.slice(0, Math.min(8, Math.max(0, unfiled.length - 3))))
-        await core.assignDocumentGroup(document.id, folder.id);
-      for (const document of documents.filter((d) => d.kind === "markdown").slice(0, 5)) {
-        const text = await core.readDocumentText(document.id);
-        const words = text.pages[0]?.text.split("\n").find((line) => line.startsWith("Record"));
-        if (words)
-          await core.createAnnotation({
-            documentId: document.id,
-            parts: [{ unit: text.pages[0]?.page ?? null, text: words }],
-            colour: "yellow",
-            note: given.note,
-          });
-      }
-    },
-    {
-      tags: zh ? ["港口", "预算", "待办"] : ["Harbour", "Budget", "To do", "Rail", "Ferry"],
-      folder: zh ? "港口项目" : "Harbour project",
-      note: zh ? "这个数字要核对。" : "Check this number.",
-    },
-  );
-
-  // Deleted, and still in Recently deleted.
-  await viaCore(
-    window,
-    async (core, [ids, cited]) => {
-      for (const id of ids) await core.deleteMind(id);
-      const documents = (await core.listDocuments()).filter(
-        (d) => d.linkedFolderId === null && !cited.includes(d.id) && d.kind !== "transcript",
-      );
-      for (const document of documents.slice(-3)) await core.deleteDocument(document.id);
-    },
-    [mindIds.slice(-2), [...new Set(citations.map((citation) => citation.documentId))]] as const,
-  );
-  await viaCore(window, (core, patch) => core.updateSettings(patch), SETTINGS_CHANGED);
-
-  const manifest = await takeManifest(window);
-  expect(manifest.notes.length).toBeGreaterThanOrEqual(size.notes - 2);
-  expect(manifest.deleted.length).toBe(5);
-  if (!zh) {
-    expect(manifest.conversations.length).toBe(2);
-    expect(manifest.meetings.length).toBe(3);
-    expect(manifest.canvases.length).toBe(1);
+  await attachCheckpoints(manifest, dirs.data);
+  for (const note of manifest.notes) {
+    for (const checkpoint of note.checkpoints) {
+      expect(checkpoint.read, `Checkpoint ${checkpoint.id} on ${note.title}`).not.toBeNull();
+    }
   }
   await writeFile(manifestPath(`clean-${profile}`), JSON.stringify(manifest, null, 1));
-  await app.close();
   await copyTree(join(WORK, profile), join(SNAPSHOTS, `clean-${profile}`));
 }
 
@@ -399,35 +411,48 @@ test("killed while reading Documents", async () => {
   const more = join(base, "more");
   const files = await writeCorpus(more, { first: 9000, count: 40 });
   const { app, window } = await launchApp(dirs.data, { home: dirs.home });
-  const before = (await viaCore(window, (core) => core.listDocuments(), null)).length;
-  await viaCore(
-    window,
-    (core, paths) => core.addDocuments(paths),
-    files.map((file) => join(more, file.path)),
-  );
-  await expect
-    .poll(
-      async () => {
-        const documents = await viaCore(window, (core) => core.listDocuments(), null);
-        const reading = documents.filter(
-          (d) => !["ready", "failed", "no-text", "unreadable"].includes(d.status),
-        );
-        return (
-          documents.length - before >= files.length &&
-          reading.length > 0 &&
-          reading.length < files.length
-        );
-      },
-      { timeout: 5 * 60_000, intervals: [100] },
-    )
-    .toBe(true);
-  const left = (await viaCore(window, (core) => core.listDocuments(), null)).filter(
-    (d) => !["ready", "failed", "no-text", "unreadable"].includes(d.status),
-  ).length;
-  await forceQuit(app);
+  let addedIds: string[];
+  let left: number;
+  try {
+    const beforeDocs = await viaCore(window, (core) => core.listDocuments(), null);
+    const beforeIds = new Set(beforeDocs.map((d) => d.id));
+    await viaCore(
+      window,
+      (core, paths) => core.addDocuments(paths),
+      files.map((file) => join(more, file.path)),
+    );
+    await expect
+      .poll(
+        async () => {
+          const documents = await viaCore(window, (core) => core.listDocuments(), null);
+          const reading = documents.filter(
+            (d) => !["ready", "failed", "no-text", "unreadable"].includes(d.status),
+          );
+          return (
+            documents.length - beforeDocs.length >= files.length &&
+            reading.length > 0 &&
+            reading.length < files.length
+          );
+        },
+        { timeout: 5 * 60_000, intervals: [100] },
+      )
+      .toBe(true);
+    const atKillDocs = await viaCore(window, (core) => core.listDocuments(), null);
+    addedIds = atKillDocs.filter((d) => !beforeIds.has(d.id)).map((d) => d.id);
+    left = atKillDocs.filter(
+      (d) => !["ready", "failed", "no-text", "unreadable"].includes(d.status),
+    ).length;
+  } finally {
+    await forceQuit(app).catch(() => undefined);
+  }
+  expect(addedIds.length).toBe(files.length);
   await writeFile(
     manifestPath("killed-en"),
-    JSON.stringify({ added: files.map((file) => file.path), unreadAtKill: left }, null, 1),
+    JSON.stringify(
+      { added: files.map((file) => file.path), addedIds, unreadAtKill: left },
+      null,
+      1,
+    ),
   );
   await copyTree(base, join(SNAPSHOTS, "killed-en"));
 });
