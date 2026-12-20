@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { LiveShape } from "../shapeRegistry";
 
@@ -108,11 +108,36 @@ export const shape: LiveShape = {
     },
     matchStandalone: (promptText) => SUMMARY_RE.test(promptText),
     async handleStandalone({ session, sessionId, zh, helpers }) {
-      readFileSync(join(session.cwd, "Northwind-Q3-2026-Results.md"), "utf8");
-      const reply = zh
-        ? "1. 2026 年第三季度营收 4820 万美元，同比增长 11.5%。\n2. 营业利润率 18.4%，冷链货运贡献 1960 万美元。\n3. 3 个区域中心共 1,420 名员工，准时交付率 96.7%。"
-        : "1. Q3 2026 revenue was $48.2M (+11.5% YoY).\n2. Operating margin reached 18.4% with $19.6M from cold-chain freight.\n3. Three regional hubs employ 1,420 staff with 96.7% on-time delivery.";
-      helpers.sendStandaloneReply(sessionId, reply);
+      const northwindPath = join(session.cwd, "Northwind-Q3-2026-Results.md");
+      if (existsSync(northwindPath)) {
+        readFileSync(northwindPath, "utf8");
+        const reply = zh
+          ? "1. 2026 年第三季度营收 4820 万美元，同比增长 11.5%。\n2. 营业利润率 18.4%，冷链货运贡献 1960 万美元。\n3. 3 个区域中心共 1,420 名员工，准时交付率 96.7%。"
+          : "1. Q3 2026 revenue was $48.2M (+11.5% YoY).\n2. Operating margin reached 18.4% with $19.6M from cold-chain freight.\n3. Three regional hubs employ 1,420 staff with 96.7% on-time delivery.";
+        helpers.sendStandaloneReply(sessionId, reply);
+        return;
+      }
+      const names = readdirSync(session.cwd)
+        .filter((name) => !name.startsWith("."))
+        .filter((name) => {
+          try {
+            return statSync(join(session.cwd, name)).isFile();
+          } catch {
+            return false;
+          }
+        })
+        .sort((a, b) => a.localeCompare(b))
+        .slice(0, 3);
+      const points = names.map((name, i) => {
+        const text = readFileSync(join(session.cwd, name), "utf8");
+        const line =
+          text
+            .split(/\r?\n/)
+            .map((l) => l.replace(/^#+\s*/, "").trim())
+            .find((l) => l.length > 0) ?? name;
+        return `${i + 1}. ${name}: ${line.slice(0, 120)}`;
+      });
+      helpers.sendStandaloneReply(sessionId, points.join("\n") || "ok");
     },
   },
 };

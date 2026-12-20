@@ -1,7 +1,7 @@
 import type { OwnAiClient, OwnAiModel } from "../../adapters";
 import type { AgentPairing } from "../../api";
-import { InvalidInputError } from "../../errors";
 import type { Database } from "../../storage";
+import type { createNoteModelState } from "../noteModelState";
 import * as notePairingModels from "../notePairingModels";
 import * as noteChoices from "../notePendingChoices";
 import { canRun, clientOf } from "./constants";
@@ -11,7 +11,6 @@ export interface ClientStateContext {
   options: OwnAiConversationsOptions;
   db: Database;
   listed: Map<OwnAiClient, readonly OwnAiModel[]>;
-  previouslyOffered: Map<OwnAiClient, Set<string>>;
   preflightReady: Set<OwnAiClient>;
   invalidatedClients: Set<OwnAiClient>;
   everInstalled: Set<OwnAiClient>;
@@ -20,6 +19,7 @@ export interface ClientStateContext {
   lastOwnModel: Map<string, string>;
   chosenModels: Map<string, noteChoices.ChosenModelEntry>;
   pendingModels: Map<string, Map<string, noteChoices.PendingModelEntry>>;
+  modelState: ReturnType<typeof createNoteModelState>;
   readonly conversationById: (conversationId: string) => ConversationRow | null;
   readonly closeWarmLeases: (filter?: {
     pairingId?: string;
@@ -34,7 +34,6 @@ export function createClientState(ctx: ClientStateContext) {
     options,
     db,
     listed,
-    previouslyOffered,
     preflightReady,
     invalidatedClients,
     everInstalled,
@@ -43,6 +42,7 @@ export function createClientState(ctx: ClientStateContext) {
     lastOwnModel,
     chosenModels,
     pendingModels,
+    modelState,
   } = ctx;
 
   const storedModelFor = (mindId: string, conversationId: string | null, pairingId: string) =>
@@ -79,58 +79,14 @@ export function createClientState(ctx: ClientStateContext) {
       const pairingIds = notePairingModels
         .listPairingIds(db)
         .filter((id) => client === undefined || options.agentClient?.(id) === client);
-      notePairingModels.clearModels(db, options.now(), pairingIds);
-      dropStoredModelsForClient(client);
+      modelState.rememberSaved(pairingIds, client);
+      notePairingModels.clearModels(db, options.now(), pairingIds, { keepChosen: true });
     }
     void ctx.closeWarmLeases({ ...(client !== undefined && { client }), idleOnly: true });
   };
   const invalidatePreflight = (client?: OwnAiClient) => {
     dropClientState(client);
     options.runner?.invalidatePreflight?.(client);
-  };
-  const modelsForPairing = (pairingId: string, client: OwnAiClient): readonly OwnAiModel[] =>
-    listed.get(client) ??
-    (invalidatedClients.has(client) ? [] : (notePairingModels.read(db, pairingId)?.models ?? []));
-  const offersFor = (pairingId: string, client: OwnAiClient, model: string) =>
-    modelsForPairing(pairingId, client).some((each) => each.value === model);
-  const wasOffered = (client: OwnAiClient, model: string) =>
-    previouslyOffered.get(client)?.has(model) === true;
-  const resolveExplicitModel = (
-    pairingId: string,
-    client: OwnAiClient,
-    requested: string | undefined,
-  ): string | undefined => {
-    if (requested === undefined) return undefined;
-    if (offersFor(pairingId, client, requested)) return requested;
-    if (wasOffered(client, requested)) return undefined;
-    throw new InvalidInputError({ key: "error.agent.askRequest" });
-  };
-  const resolveStoredModel = (
-    mindId: string,
-    conversationId: string | null,
-    pairingId: string,
-    client: OwnAiClient,
-  ): string | undefined => {
-    const stored =
-      storedModelFor(mindId, conversationId, pairingId) ??
-      (invalidatedClients.has(client)
-        ? null
-        : (notePairingModels.read(db, pairingId)?.chosenModel ?? null));
-    if (stored === null) return undefined;
-    const currentList = listed.get(client);
-    if (
-      currentList &&
-      currentList.length > 0 &&
-      !currentList.some((each) => each.value === stored)
-    ) {
-      if (conversationId !== null) chosenModels.delete(conversationId);
-      else noteChoices.setPendingByMind(pendingModels, mindId, pairingId, null);
-      notePairingModels.saveChosenModel(db, options.newId, options.now(), pairingId, null);
-      options.modeled?.(conversationId, mindId);
-      options.modeled?.(null, null);
-      return undefined;
-    }
-    return stored;
   };
   const hostedCandidates = (askable: readonly AgentPairing[]): AgentPairing[] => {
     const eligible = askable.filter((each) => canRun(each));
@@ -227,11 +183,6 @@ export function createClientState(ctx: ClientStateContext) {
     dropStoredModelsForClient,
     dropClientState,
     invalidatePreflight,
-    modelsForPairing,
-    offersFor,
-    wasOffered,
-    resolveExplicitModel,
-    resolveStoredModel,
     hostedCandidates,
     isCandidateInstalled,
     availableHostedCandidates,

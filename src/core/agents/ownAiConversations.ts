@@ -64,7 +64,7 @@ import type {
   SelectedInBlock,
   SingleSentenceCheckScope,
 } from "./askedChecks";
-import { isSealedCheckClient } from "./clients";
+import { isNoteConversationClient, isSealedCheckClient } from "./clients";
 import * as convFiles from "./conversationFilesTurn";
 import { waitOrAbort } from "./conversationLease";
 import { handedTitleOf } from "./handedFiles";
@@ -79,6 +79,7 @@ import * as noteAskRefusal from "./noteAskRefusal";
 import { createNoteRequestSizing } from "./noteAskSizing";
 import { CHECKING_TOOLS, createTurnChecks } from "./noteCheckShares";
 import { createNoteControls } from "./noteControls";
+import { createNoteModelState } from "./noteModelState";
 import * as notePairingModels from "./notePairingModels";
 import * as noteChoices from "./notePendingChoices";
 import {
@@ -225,6 +226,28 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     },
     { once: true },
   );
+  const modelState = createNoteModelState({
+    db: options.db,
+    newId: options.newId,
+    now: options.now,
+    listed,
+    previouslyOffered,
+    invalidatedClients,
+    chosenModels,
+    pendingModels,
+    agentClient: (pairingId) => {
+      const client = options.agentClient?.(pairingId);
+      return client && isNoteConversationClient(client) ? client : null;
+    },
+    ...(options.modeled && { modeled: options.modeled }),
+  });
+  const {
+    offersFor,
+    wasOffered,
+    canChooseFor: canChooseModelFor,
+    resolveExplicit: resolveExplicitModel,
+    resolveStored: resolveStoredModel,
+  } = modelState;
   /**
    * The permission mode the User chose by the input, by conversation: it holds for that
    * conversation only and is written nowhere, the agent's settings least (#3765, #3731).
@@ -324,7 +347,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     options,
     db,
     listed,
-    previouslyOffered,
     preflightReady,
     invalidatedClients,
     everInstalled,
@@ -333,6 +355,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     lastOwnModel,
     chosenModels,
     pendingModels,
+    modelState,
     get conversationById() {
       return conversationById;
     },
@@ -345,10 +368,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     dropStoredModelsForClient,
     dropClientState,
     invalidatePreflight,
-    offersFor,
-    wasOffered,
-    resolveExplicitModel,
-    resolveStoredModel,
     hostedCandidates,
     availableHostedCandidates,
     pickDefaultPairing,
@@ -864,6 +883,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         conversation =
           (latestId && conversationById(latestId)) || createConversation(mindId, targetPairing.id);
       }
+      if (requestedConversation === null || !hasEarlierTurns(conversation.id, "")) {
+        modelState.movePending(mindId, conversation.id, targetPairing.id);
+      }
       const turnId = options.newId();
       const at = options.now();
       const noteTitle = options.titleOf(mindId);
@@ -1098,6 +1120,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         saveConversationMode(conversation.id, pending);
       }
       noteChoices.setPendingByMind(pendingModes, mindId, pairing.id, null);
+      modelState.movePending(mindId, conversation.id, pairing.id);
     } else if (savedConvMode !== undefined && !chosenModes.has(conversation.id)) {
       chosenModes.set(conversation.id, savedConvMode);
     }
@@ -1567,14 +1590,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (askedIn() === null) askers.delete(turnId);
       const effectiveModel = model !== undefined ? explicitModel : storedModel();
       if (blank) {
-        noteChoices.setPendingByMind(pendingModels, mindId, pairing.id, null);
-        if (effectiveModel !== undefined && !chosenModels.has(conversation.id)) {
-          chosenModels.set(conversation.id, {
-            pairingId: pairing.id,
-            client,
-            model: effectiveModel,
-          });
-        }
+        modelState.syncBlankOnBegin(
+          mindId,
+          conversation.id,
+          pairing.id,
+          client,
+          model,
+          effectiveModel,
+        );
       }
       const liveRevise = resolveLiveRevise(mindId, reviseProposal);
       const run = begin({
@@ -4187,7 +4210,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     refusedModes,
     modeAnswers,
     storedModelFor,
-    offersFor,
+    offersFor: canChooseModelFor,
     dropClientState,
     ...(options.modeled && { modeled: options.modeled }),
     moded: options.moded,
