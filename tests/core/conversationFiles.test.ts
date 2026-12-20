@@ -976,7 +976,8 @@ describe("conversationFiles end-to-end (#4392)", () => {
       const e = await waitTurnEnded(pre.core, s, pre.events);
       expect(e.state).toBe("landed");
       expect(fallbackInstructions).toContain(`${CONVERSATION_LIBRARY_FALLBACK_DIR}/`);
-      expect(fallbackPrompt).toContain(`${CONVERSATION_LIBRARY_FALLBACK_DIR}/INDEX.txt`);
+      expect(fallbackInstructions).toContain(`${CONVERSATION_LIBRARY_FALLBACK_DIR}/INDEX.txt`);
+      expect(fallbackPrompt).not.toContain("Reachable Documents");
       expect(fallbackHandOverRefusal).toContain("copy of a Document or note");
       expect(userLibraryHandedId).not.toBe("");
       await pre.core.setLocalOnly(true);

@@ -9,6 +9,7 @@ import { InvalidInputError } from "../errors";
 import type { Database } from "../storage";
 import type { AgentNoteFolderParts } from "./access";
 import { isSealedCheckClient } from "./clients";
+import { wholeNoteCheckForTurn } from "./conversationFilesPrompt";
 import {
   type ConversationFilesTurnHooks,
   conversationInstructions,
@@ -81,7 +82,13 @@ export function createNoteRequestSizing(deps: {
     );
     const checkAsItLands = deps.checksWritten?.() ?? false;
     const empty = deps.noteEmpty?.(targetMindId) ?? false;
-    const sealed = isSealedCheckClient(client);
+    const wholeNoteCheck = wholeNoteCheckForTurn(
+      isSealedCheckClient(client),
+      Boolean(files),
+      empty,
+      quoteText,
+      text,
+    );
     const noteTitle = deps.titleOf(targetMindId);
     const prompts = ([true, false] as const).map((verified) => {
       const s = resolvePromptScope(deps, pairing.id, targetMindId, {}, verified, !files);
@@ -97,7 +104,7 @@ export function createNoteRequestSizing(deps: {
         checkAsItLands,
         s.folderParts,
         empty,
-        sealed,
+        wholeNoteCheck,
         undefined,
         s.searchScope,
         filesOpts,

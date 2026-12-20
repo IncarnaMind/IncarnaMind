@@ -59,9 +59,9 @@ export const messages = {
   "agents.propose.citationUnknownToken":
     "Not attached: unknown citation token — it was not issued in this session or is outside your shared folders. Read the passage with cited: true and use its sentence handle, or call cite.",
   "agents.propose.doneApplied":
-    "The changes are in the note. If nothing else was asked, reply in one short line or nothing at all.",
+    "The changes are in the note. If nothing else was asked, reply with one sentence of what was written or changed and where, naming the Note by its title or “this note”.",
   "agents.propose.doneWaiting":
-    "The changes are waiting on the note for the User to accept. If nothing else was asked, reply in one short line or nothing at all.",
+    "The changes are waiting on the note for the User to accept. If nothing else was asked, reply with one sentence of what was written or changed and where, naming the Note by its title or “this note”, and saying it is waiting.",
   "agents.propose.elsewhere.agent":
     "Another AI changed other parts of this note after you read it; read them again if you need them.",
   "agents.propose.elsewhere.user":

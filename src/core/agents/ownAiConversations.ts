@@ -112,6 +112,7 @@ import type {
   SingleSentenceCheckScope,
 } from "./askedChecks";
 import { isNoteConversationClient, isSealedCheckClient } from "./clients";
+import { wholeNoteCheckForTurn } from "./conversationFilesPrompt";
 import * as convFiles from "./conversationFilesTurn";
 import {
   clearLeaseTimer,
@@ -3268,6 +3269,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       );
       const s = resolvePromptScope(options, pairing.id, mindId, grant, false, false);
       notePromptDisclosures(conversation.id, meeting, s.disclosureParts);
+      const noteEmpty = options.noteEmpty?.(mindId) ?? false;
+      const wholeNoteCheck = wholeNoteCheckForTurn(
+        isSealedCheckClient(client),
+        Boolean(options.conversationFiles),
+        noteEmpty,
+        "",
+        wordsNow,
+        entry.purpose?.kind === "check",
+      );
       return (checkTask: string | undefined) =>
         convFiles.conversationPrompt(
           options.conversationFiles,
@@ -3280,8 +3290,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           options.language?.() ?? null,
           options.checksWritten?.() ?? false,
           null,
-          options.noteEmpty?.(mindId) ?? false,
-          isSealedCheckClient(client),
+          noteEmpty,
+          wholeNoteCheck,
           checkTask,
           s.searchScope,
           convFiles.sentFilesPromptOpts(options, conversation.id, entry, pairing.id, mindId),
@@ -5264,6 +5274,15 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           record === true,
           current ?? latest,
         );
+        const noteEmpty = options.noteEmpty?.(mindId) ?? false;
+        const wholeNoteCheck = wholeNoteCheckForTurn(
+          sealedCheck,
+          Boolean(options.conversationFiles),
+          noteEmpty,
+          promptQuote,
+          wordsNow,
+          turn.purpose?.kind === "check",
+        );
         const prompt = convFiles.conversationPrompt(
           options.conversationFiles,
           options.titleOf(mindId),
@@ -5275,8 +5294,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           options.language?.() ?? null,
           options.checksWritten?.() ?? false,
           s.folderParts,
-          options.noteEmpty?.(mindId) ?? false,
-          sealedCheck,
+          noteEmpty,
+          wholeNoteCheck,
           preloads.offer
             ? checkTaskAtDelivery(preloadedCheckTask, grant.deliverPreloadedCheckTask, record)
             : undefined,
