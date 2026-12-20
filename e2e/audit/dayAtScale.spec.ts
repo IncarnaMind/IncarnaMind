@@ -652,6 +652,12 @@ async function runDay(conversationFiles: boolean): Promise<void> {
             window.getByTestId("change-card").first().getByTestId("change-reject"),
           );
         }
+        // What the Note should hold from here on: the person's lines as the AI's accepted changes left them.
+        const accepted = pending ? rewrites.slice(0, 1) : proposed.ok ? rewrites : [];
+        for (const [index, text] of accepted.entries()) {
+          const at = typed.indexOf(own[index] ?? "");
+          if (at >= 0) typed[at] = text;
+        }
         const before = (await readSavedNoteFingerprint(window, reportId)).fullText;
         await pointAndClick(
           window,
@@ -866,8 +872,23 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       await openNote(window, "Ask A");
       const status = await tabOf(window, a).getAttribute("data-status");
       await expect.soft(frontMind(window).getByTestId("mind-editor")).toContainText("MARK-AskA");
+      // The AI only added a paragraph: its card says so, not that it took one out.
+      const cards: string[] = [];
+      for (const name of ["Ask A", "Ask B"]) {
+        await openNote(window, name);
+        for (const text of await window
+          .locator('[data-testid="tab-group"][data-focused] [data-testid="applied-card-summary"]')
+          .allInnerTexts())
+          cards.push(`${name}: ${text}`);
+      }
+      expect
+        .soft(
+          cards.filter((text) => /: Remove/.test(text)),
+          "a card for an added paragraph",
+        )
+        .toEqual([]);
       return {
-        happened: `${carried.length > 0 ? `the box in ${carried.join(" and ")} went on with the conversation before it, so a new one was started; ` : ""}both landed in their own Note; Ask A's tab on return: ${status ?? "no sign"}`,
+        happened: `${cards.length > 0 ? `cards ${JSON.stringify(cards)}; ` : ""}${carried.length > 0 ? `the box in ${carried.join(" and ")} went on with the conversation before it, so a new one was started; ` : ""}both landed in their own Note; Ask A's tab on return: ${status ?? "no sign"}`,
         measure: "",
       };
     });
@@ -882,25 +903,41 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       await pointAndClick(window, frontMind(window).getByTestId("mind-editor"));
       await window.keyboard.press("ControlOrMeta+End");
       await window.keyboard.press("Enter");
-      await window.keyboard.insertText("| Quay | Berths |\n");
+      // Pasted from a spreadsheet, as a person brings a table in.
+      await window.evaluate((html) => {
+        const data = new DataTransfer();
+        data.setData("text/html", html);
+        data.setData("text/plain", "table");
+        const event = new ClipboardEvent("paste", { clipboardData: data, bubbles: true });
+        (document.activeElement ?? document.body).dispatchEvent(event);
+      }, "<table><tr><th>Quay</th><th>Berths</th></tr><tr><td>North</td><td>14</td></tr><tr><td>South</td><td>9</td></tr></table>");
       const table = frontMind(window).locator("table").first();
-      const madeTable = (await table.count()) > 0;
+      const madeTable = await table
+        .waitFor({ timeout: 10_000 })
+        .then(() => true)
+        .catch(() => false);
       let chart = false;
       if (madeTable) {
-        await table.locator("td").first().click({ button: "right" });
-        const item = window.locator('[data-key="chart.fromTable"]');
-        if ((await item.count()) > 0) {
-          await pointAndClick(window, item);
-          chart = (await frontMind(window).locator('[data-testid="chart"]').count()) > 0;
-        }
+        const cell = table.locator("td").filter({ hasText: /^North$/ });
+        await pointAndClick(window, cell);
+        await pointAndClick(window, cell, { button: "right" });
+        await pointAndClick(
+          window,
+          window.getByTestId("block-actions").getByTestId("chart.fromTable"),
+        );
+        chart = await frontMind(window)
+          .getByTestId("chart")
+          .waitFor({ timeout: 10_000 })
+          .then(() => true)
+          .catch(() => false);
       }
       await exportFromMenu(window, "docx");
-      const word = await savedPath(window, "Ask B");
+      const word = await savedPath(window, "Ask B.docx");
       const wordSize = existsSync(word) ? statSync(word).size : 0;
       expect.soft(wordSize, "the Word file was written").toBeGreaterThan(0);
       await openShareSheet(window);
       await pointAndClick(window, window.getByTestId("share-save"));
-      const page = await savedPath(window, "Ask B");
+      const page = await savedPath(window, "Ask B.html");
       const shared = await openSavedPage(app, page);
       await expect.soft(shared.locator("body")).toContainText("MARK-AskB");
       await shared.close();
@@ -926,7 +963,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       await window.keyboard.press("Escape");
       const shown = await window.getByTestId("all-open").count();
       return {
-        happened: `Word ${wordSize} bytes; table ${madeTable ? "made" : "not made from typed Markdown"}, Chart ${chart ? "made" : "not made"}; shared page opened; All filtered by the Tag`,
+        happened: `Word ${wordSize} bytes; table ${madeTable ? "pasted" : "not pasted"}, Chart ${chart ? "made" : "not made"}; shared page opened; All filtered by the Tag`,
         measure: `${shown} rows shown for ${ids.tagged} tagged Documents`,
       };
     });
