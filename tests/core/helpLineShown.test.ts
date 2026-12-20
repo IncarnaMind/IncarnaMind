@@ -30,8 +30,6 @@ function pausedAt(cut: number) {
 /** The judge's other questions: the claimed-change check finds none; Stop's own work isn't this test's. */
 const judging = (call: GenerateCall) => {
   if (call.question === undefined) return { error: { status: 500, message: "Not here." } };
-  if (call.question === "claimed-changes") return { text: '{"claims":[]}' };
-  if (call.question === "request-done") return { text: '{"asks_change":"no","request":"none"}' };
   return unscripted(call.question, call.system);
 };
 

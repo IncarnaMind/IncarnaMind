@@ -96,6 +96,9 @@ export interface DedicatedShapeContext {
   firstDraws?: readonly number[];
   firstDrawFirstSessionOnly?: boolean;
   conversationFiles?: boolean;
+  checkAfter?: boolean;
+  keepData?: boolean;
+  baseDataDir?: string;
   workbookCols?: number;
   timeoutMs: number;
   startedAt: string;
@@ -106,6 +109,7 @@ export interface DedicatedShapeContext {
   docPaths: readonly string[];
   tapShim: string;
   wireOut: string;
+  env?: Readonly<Record<string, string>>;
   openHost: (options: OpenHostOptions) => Promise<LiveCoreHost>;
 }
 

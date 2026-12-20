@@ -46,7 +46,6 @@
     "eval:hard": "vitest run --config eval/hard/vitest.config.ts",
     "eval:word": "vitest run --config eval/word/vitest.config.ts",
     "eval:excel": "vitest run --config eval/excel/vitest.config.ts",
-    "eval:everyday": "vitest run --config eval/everyday/vitest.config.ts",
     "eval:repeats": "vitest run --config eval/repeats/vitest.config.ts",
     "eval:scope": "vitest run --config eval/repeats/vitest.scope.config.ts",
     "eval:absence": "vitest run --config eval/repeats/vitest.absence.config.ts",

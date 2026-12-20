@@ -103,8 +103,6 @@ import type { Language } from "../../language";
 import type { LibraryLists } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
 import { parseMindId } from "../../minds";
-import { withoutDateSuffix } from "../../providers/catalog";
-import { type CheckPathsOverride, quickLooksFirst } from "../../providers/catalog/checkPaths";
 import type { PreparedChatModel } from "../../providers/chat";
 import { type RecordCiteSource, recordCiteLibrary } from "../../recordCites/documents";
 import { parseRecordCite, recordCiteTokens } from "../../recordCites/parser";
@@ -127,7 +125,6 @@ import {
 } from "./claimCheck";
 import { createFirstReading, type DecisionReader } from "./decisionFirst";
 import { enrichOutsideResult } from "./excludedOutside";
-import { createFastPaths } from "./fastPaths";
 import { routeCheckContent, withFileChecks } from "./fileChecks";
 import { type CheckShare, createJudgedOutside, retainedEvidenceOf } from "./judgedOutside";
 import { byTheUser, checkWrites } from "./keptApplied";
@@ -169,7 +166,6 @@ import { framingReader } from "./standing";
 import { createVerify, type NoDocuments, type VerifyOptions } from "./verify";
 import { waitLine } from "./waitLine";
 import { createContradictionWatch, type WatchOptions } from "./watch";
-import { createWrittenCheck, type WrittenCheckOptions } from "./written";
 
 /**
  * What the "checks" flow sends: the sentences checked, with their paragraphs,
@@ -324,8 +320,6 @@ export interface ChecksOptions
    * of (#3005): this call's or an earlier one's; null for any other Document, and with no `callIn`.
    */
   callMark?(callIn: string | null, documentId: string): BatchCall | null;
-  /** Which written sentences take the fast paths, instead of the list beside the catalog. */
-  checkPaths?: CheckPathsOverride;
   consent: Consent;
   /** Local mode: only models on this computer. */
   localOnly(): boolean;
@@ -372,8 +366,6 @@ export interface ChecksOptions
   checkingEarly(event: MindCheckEarly): void;
   decision?: MindCheckOptions["decision"];
   libraryLists?: ClaimCheckDependencies["libraryLists"];
-  /** How far the check of what the assistant wrote is (./written). */
-  writtenProgress: WrittenCheckOptions["progress"];
   engine: AnswerEngine;
   ownAiCheckSentences?: OwnAiNarrowRunner;
   ownAiCheckRunning?(mindId: string): boolean;
@@ -1727,64 +1719,6 @@ export function createChecks(given: ChecksOptions) {
   });
 
   /**
-   * The quick model that looks first at a write's sentences checked on `prepared` (./fastPaths):
-   * another model than the Answers model, so none once the User has set the quick-tasks model to
-   * it; listed beside the catalog with this Answers model; and on the same provider, so the same
-   * service.
-   */
-  async function quickModelOf(prepared: PreparedChatModel): Promise<PreparedChatModel | null> {
-    const answers = { providerId: prepared.provider.id, modelId: prepared.modelId };
-    const quick = chat.quickTasksModel(answers);
-    const { catalogId } = prepared.provider;
-    const looks =
-      quick !== null &&
-      quick.providerId === answers.providerId &&
-      withoutDateSuffix(quick.modelId) !== withoutDateSuffix(answers.modelId) &&
-      quickLooksFirst(
-        { catalogId, modelId: answers.modelId },
-        { catalogId, modelId: quick.modelId },
-        options.checkPaths,
-      );
-    return looks ? prepareQuietly(quick, WRITTEN_SENDS) : null;
-  }
-
-  const firstLook = createFastPaths({
-    citationSource: (passageId) => options.documents.citationSource(passageId),
-    pageTexts: (documentId, contentHash, from, to) =>
-      options.documents.pageTexts(documentId, contentHash, from, to),
-    othersHoldTerms: (text, documentId, scope) =>
-      options.documents.othersHoldTerms(text, documentId, scope.documentIds ?? undefined, [
-        ...scope.excluded.keys(),
-      ]),
-    walled: (documentId) => options.walledDocument(documentId) !== null,
-    versionNow: (documentId) => options.documents.live([documentId])[0]?.contentHash ?? null,
-  });
-
-  const written = createWrittenCheck({
-    ...options,
-    prepare: (answer) =>
-      prepareQuietly({ providerId: answer.provider.id, modelId: answer.modelId }, WRITTEN_SENDS),
-    widened: ({ provider: { service } }) => waitsFor(service, WRITTEN_SENDS),
-    quickModel: quickModelOf,
-    firstLook,
-    claimCheck: unaskedCheck,
-    scopeOf: (mindId, allDocuments) => scopeOf(mindId, allDocuments),
-    evidenceReady,
-    citedNow,
-    withResult: noteResult,
-    read: (mindId, look) => content.read(mindId, look),
-    retainEvidence,
-    ...(options.sortTimeLimit && { sortTimeLimit: options.sortTimeLimit }),
-    track,
-    settleStopped,
-    // A write a Redo brings back was ended by its Undo: its check runs no more.
-    settleBroughtBack: (mindId, request) => {
-      if (!options.closed.aborted) settleChecking(mindId, request);
-    },
-    progress: options.writtenProgress,
-  });
-
-  /**
    * The model that answered, for its Answer's sentences: they are judged as part of its own
    * request, on the chat flow the User already allowed, never asking again (#2311).
    */
@@ -1896,12 +1830,6 @@ export function createChecks(given: ChecksOptions) {
 
   return {
     ...verify,
-
-    /** What the assistant wrote in a Mind, checked once it lands, the turn not waiting (./written). */
-    checkWritten: written.checkWritten,
-
-    /** A Mind changed: the check of a write an Undo took away ends (./written). */
-    mindChanged: written.mindChanged,
 
     /** An Answer's sentences with Citations, checked before it ends (./answerCheck). */
     checkAnswer: answerCheck.check,
@@ -2267,7 +2195,6 @@ export function createChecks(given: ChecksOptions) {
     /** Stops every request, as IncarnaMind quits: their sentences not checked yet say "stopped". */
     stopAll(): void {
       watch.close();
-      written.stopAll();
       for (const [requestId, { controller, mindId }] of running) {
         controller.abort();
         try {

@@ -5,25 +5,44 @@ import { delimiter, join } from "node:path";
 import { DOMParser, type Element } from "@xmldom/xmldom";
 import { describe, expect, it } from "vitest";
 import {
+  buildEverydayEditNote,
   buildEverydayFolderDocs,
   buildEverydayLargePdf,
 } from "../../eval/ownAiLive/everydayFixtures";
 import { hasExactFigure } from "../../eval/ownAiLive/everydayScoring";
+import { TEST_DOCUMENTS } from "../../eval/ownAiLive/fixtures";
 import { extractText } from "../../src/core/documents/extract";
 import { resolvePart } from "../../src/core/documents/formats/zip";
 import { part, unzip } from "../helpers/docx";
+import { corePropertiesXml, docxOf } from "../helpers/office";
 
 const OFFICE_DOCUMENT_REL =
   "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
 const WORKSHEET_REL =
   "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
 const STYLES_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
+const HEADER_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header";
+const FOOTER_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer";
+const COMMENTS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
+const CORE_PROPERTIES_REL =
+  "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
 const WORKBOOK_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml";
 const WORKSHEET_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml";
 const STYLES_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml";
+const WORD_MAIN_CONTENT_TYPE =
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
+const WORD_STYLES_CONTENT_TYPE =
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml";
+const WORD_HEADER_CONTENT_TYPE =
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml";
+const WORD_FOOTER_CONTENT_TYPE =
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml";
+const WORD_COMMENTS_CONTENT_TYPE =
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml";
+const CORE_PROPERTIES_CONTENT_TYPE = "application/vnd.openxmlformats-package.core-properties+xml";
 
 function parseXmlStrict(xml: string, label: string): Element {
   const issues: string[] = [];
@@ -135,6 +154,118 @@ function inspectOpcPackage(bytes: Uint8Array, label: string) {
   return { parts, defaults, overrides, officeDocTarget, relsByPath };
 }
 
+function inspectWordOverrides(pkg: ReturnType<typeof inspectOpcPackage>, label: string): void {
+  expect(pkg.officeDocTarget, `${label}: root officeDocument target`).toBe("word/document.xml");
+  expect(
+    pkg.overrides.get("/word/document.xml"),
+    `${label}: missing Word main document ContentType Override`,
+  ).toBe(WORD_MAIN_CONTENT_TYPE);
+  expect(
+    pkg.overrides.get("/word/styles.xml"),
+    `${label}: missing Word styles ContentType Override`,
+  ).toBe(WORD_STYLES_CONTENT_TYPE);
+
+  const docRels = pkg.relsByPath.get("word/_rels/document.xml.rels") ?? [];
+  for (const rel of docRels) {
+    if (rel.type === HEADER_REL) {
+      expect(
+        pkg.overrides.get(`/${rel.resolved}`),
+        `${label}: missing header Override for /${rel.resolved}`,
+      ).toBe(WORD_HEADER_CONTENT_TYPE);
+    } else if (rel.type === FOOTER_REL) {
+      expect(
+        pkg.overrides.get(`/${rel.resolved}`),
+        `${label}: missing footer Override for /${rel.resolved}`,
+      ).toBe(WORD_FOOTER_CONTENT_TYPE);
+    } else if (rel.type === COMMENTS_REL) {
+      expect(
+        pkg.overrides.get(`/${rel.resolved}`),
+        `${label}: missing comments Override for /${rel.resolved}`,
+      ).toBe(WORD_COMMENTS_CONTENT_TYPE);
+    }
+  }
+  if (pkg.parts.has("word/comments.xml")) {
+    expect(
+      pkg.overrides.get("/word/comments.xml"),
+      `${label}: missing comments Override for /word/comments.xml`,
+    ).toBe(WORD_COMMENTS_CONTENT_TYPE);
+  }
+  const rootRels = pkg.relsByPath.get("_rels/.rels") ?? [];
+  for (const rel of rootRels) {
+    if (rel.type === CORE_PROPERTIES_REL) {
+      expect(
+        pkg.overrides.get(`/${rel.resolved}`),
+        `${label}: missing core-properties Override for /${rel.resolved}`,
+      ).toBe(CORE_PROPERTIES_CONTENT_TYPE);
+    }
+  }
+}
+
+/** Verifies raw PDF container validity: %PDF header, parseable xref table with valid object offsets, trailer, startxref, and %%EOF. */
+function inspectPdfStructure(bytes: Uint8Array, label: string): void {
+  const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("latin1");
+  expect(text, `${label}: missing %PDF header`).toMatch(/^%PDF-\d+\.\d+\r?\n/);
+  expect(text, `${label}: missing %%EOF marker`).toMatch(/%%EOF\r?\n?$/);
+
+  const tailMatch = /startxref\r?\n(\d+)\r?\n%%EOF\r?\n?$/.exec(text);
+  expect(tailMatch, `${label}: missing startxref before %%EOF`).not.toBeNull();
+  const xrefOffset = Number(tailMatch?.[1] ?? -1);
+  expect(xrefOffset, `${label}: invalid startxref offset`).toBeGreaterThan(0);
+  expect(xrefOffset, `${label}: startxref past end of file`).toBeLessThan(text.length);
+
+  const xrefSection = text.slice(xrefOffset);
+  expect(xrefSection, `${label}: startxref does not point at xref table`).toMatch(/^xref\r?\n/);
+
+  const lines = xrefSection.split(/\r?\n/);
+  let idx = 1;
+  const inUseOffsets = new Map<number, { offset: number; gen: number }>();
+  let totalEntries = 0;
+  while (idx < lines.length && lines[idx] !== "trailer") {
+    const headerMatch = /^(\d+)\s+(\d+)$/.exec((lines[idx] ?? "").trim());
+    expect(
+      headerMatch,
+      `${label}: malformed xref subsection header "${lines[idx]}"`,
+    ).not.toBeNull();
+    const firstObj = Number(headerMatch?.[1] ?? 0);
+    const count = Number(headerMatch?.[2] ?? 0);
+    expect(count, `${label}: xref subsection count must be positive`).toBeGreaterThan(0);
+    idx += 1;
+    for (let i = 0; i < count; i += 1) {
+      const entryLine = lines[idx + i] ?? "";
+      const entryMatch = /^(\d{10})\s+(\d{5})\s+([fn])\s*$/.exec(entryLine);
+      expect(entryMatch, `${label}: malformed xref entry "${entryLine}"`).not.toBeNull();
+      if (entryMatch?.[3] === "n") {
+        inUseOffsets.set(firstObj + i, {
+          offset: Number(entryMatch[1]),
+          gen: Number(entryMatch[2]),
+        });
+      }
+    }
+    totalEntries += count;
+    idx += count;
+  }
+
+  expect(lines[idx], `${label}: xref table missing trailer keyword`).toBe("trailer");
+  expect(inUseOffsets.size, `${label}: xref table has no in-use objects`).toBeGreaterThan(0);
+  for (const [objNum, { offset, gen }] of inUseOffsets) {
+    const prefix = `${objNum} ${gen} obj`;
+    expect(
+      text.slice(offset, offset + prefix.length),
+      `${label}: xref offset ${offset} does not point at "${prefix}"`,
+    ).toBe(prefix);
+  }
+
+  const trailerBlock = lines.slice(idx + 1).join("\n");
+  const sizeMatch = /\/Size\s+(\d+)/.exec(trailerBlock);
+  const rootMatch = /\/Root\s+(\d+)\s+(\d+)\s+R/.exec(trailerBlock);
+  expect(Number(sizeMatch?.[1]), `${label}: trailer /Size mismatch`).toBe(totalEntries);
+  expect(rootMatch, `${label}: trailer missing /Root`).not.toBeNull();
+  expect(
+    inUseOffsets.has(Number(rootMatch?.[1] ?? -1)),
+    `${label}: trailer /Root object missing from xref`,
+  ).toBe(true);
+}
+
 function findTextutil(): string | null {
   if (process.platform !== "darwin") return null;
   const dirs = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
@@ -210,7 +341,7 @@ describe("everyday fixture package validity (#4392)", () => {
       for (const doc of wordDocs) {
         const bytes = Buffer.isBuffer(doc.content) ? doc.content : Buffer.from(doc.content);
         const pkg = inspectOpcPackage(bytes, `${lang}/${doc.filename}`);
-        expect(pkg.officeDocTarget).toBe("word/document.xml");
+        inspectWordOverrides(pkg, `${lang}/${doc.filename}`);
 
         const extracted = await extractText("docx", new Uint8Array(bytes));
         const text = extracted.units.map((u) => u.text).join("\n");
@@ -218,8 +349,9 @@ describe("everyday fixture package validity (#4392)", () => {
       }
     });
 
-    it(`generates .pdf files whose read-back page count matches the pages built (${lang})`, async () => {
+    it(`generates valid .pdf files (header, xref, %%EOF, page count) (${lang})`, async () => {
       const large = buildEverydayLargePdf(lang);
+      inspectPdfStructure(large.pdfBytes, `${lang}/${large.filename}`);
       const largeParsed = await extractText("pdf", new Uint8Array(large.pdfBytes));
       expect(largeParsed.pageCount).toBe(large.pageCount);
       expect(largeParsed.units).toHaveLength(large.pageCount);
@@ -229,11 +361,39 @@ describe("everyday fixture package validity (#4392)", () => {
       expect(pdfDocs.length).toBeGreaterThan(0);
       for (const doc of pdfDocs) {
         const bytes = Buffer.isBuffer(doc.content) ? doc.content : Buffer.from(doc.content);
+        inspectPdfStructure(bytes, `${lang}/${doc.filename}`);
         const parsed = await extractText("pdf", new Uint8Array(bytes));
         expect(parsed.pageCount, `${lang}/${doc.filename}`).toBe(doc.pages);
         expect(parsed.units, `${lang}/${doc.filename}`).toHaveLength(doc.pages);
       }
     }, 60_000);
+
+    it(`generates non-empty Markdown and text fixtures holding their planted facts (${lang})`, async () => {
+      const folder = buildEverydayFolderDocs(lang);
+      const markdownDocs = folder.documents.filter((d) => d.kind === "markdown");
+      expect(markdownDocs.length).toBeGreaterThan(0);
+      for (const doc of markdownDocs) {
+        const text = Buffer.isBuffer(doc.content) ? doc.content.toString("utf8") : doc.content;
+        expect(text.trim().length, `${lang}/${doc.filename} must not be empty`).toBeGreaterThan(0);
+        expect(text, `${lang}/${doc.filename} contains NUL or replacement char`).not.toMatch(
+          /[\0\uFFFD]/,
+        );
+        expect(hasExactFigure(text, doc.fact.figure), `${lang}/${doc.filename}`).toBe(true);
+        const extracted = await extractText("markdown", new TextEncoder().encode(text));
+        expect(extracted.units.length, `${lang}/${doc.filename} extracted units`).toBeGreaterThan(
+          0,
+        );
+      }
+
+      const edit = buildEverydayEditNote(lang);
+      expect(edit.noteTitle.trim().length).toBeGreaterThan(0);
+      expect(edit.standaloneFilename.trim().length).toBeGreaterThan(0);
+      expect(edit.paragraphs.length).toBeGreaterThan(0);
+      for (const [idx, para] of edit.paragraphs.entries()) {
+        expect(para.trim().length, `${lang} edit paragraph ${idx + 1}`).toBeGreaterThan(0);
+        expect(para).not.toMatch(/[\0\uFFFD]/);
+      }
+    });
 
     it.skipIf(!TEXTUTIL)(
       `converts every generated .docx with macOS textutil and keeps its planted fact (${lang})`,
@@ -262,4 +422,38 @@ describe("everyday fixture package validity (#4392)", () => {
       },
     );
   }
+
+  it("writes Content_Types Overrides for every optional part docxOf emits", () => {
+    const bytes = docxOf(
+      [
+        {
+          text: "First section body.",
+          heading: 1,
+          endsSection: { header: "Section 1 Header", footer: "Section 1 Footer" },
+        },
+        {
+          text: "Second section body with comment.",
+          comment: { text: "Reviewer note", author: "Tester" },
+        },
+      ],
+      {
+        header: "Final Header",
+        footer: "Final Footer",
+        coreXml: corePropertiesXml({ title: "Package Check" }),
+        embedded: [{ name: "Sheet.xlsx", data: Buffer.from("placeholder") }],
+      },
+    );
+    const pkg = inspectOpcPackage(bytes, "docxOf(full)");
+    inspectWordOverrides(pkg, "docxOf(full)");
+    expect(pkg.overrides.get("/word/embeddings/Sheet.xlsx")).toBe(
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
+  });
+
+  it("keeps built-in live profile Markdown fixture documents non-empty", () => {
+    expect(TEST_DOCUMENTS.length).toBeGreaterThan(0);
+    for (const doc of TEST_DOCUMENTS) {
+      expect(doc.content.trim().length, `${doc.filename} must not be empty`).toBeGreaterThan(0);
+    }
+  });
 });

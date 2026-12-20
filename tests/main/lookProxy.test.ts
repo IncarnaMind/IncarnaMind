@@ -7,7 +7,7 @@ import { once } from "node:events";
 import { createServer, type IncomingHttpHeaders, request, Server } from "node:http";
 import { connect } from "node:net";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
-import type { Resolve } from "../../src/core/tools/web/addresses";
+import type { Resolve } from "../../src/core/documents/web/addresses";
 import { LOOK_PROXY_USER, type LookProxy, startLookProxy } from "../../src/main/lookProxy";
 
 const log = { info: () => undefined, warn: () => undefined, error: () => undefined };

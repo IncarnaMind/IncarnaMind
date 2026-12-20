@@ -230,6 +230,7 @@ export function createCoreConversationFilesHooks(deps: {
     owned: () => sync?.owned() ?? [],
     inFlightIds: () => sync?.inFlightIds() ?? new Set<string>(),
     libraryDir: (conversationId) => sync?.libraryDir(conversationId) ?? null,
+    roots: (conversationId) => sync?.saved(conversationId)?.roots ?? [],
     lookup: (conversationId, rawPath, options) =>
       sync?.lookup(conversationId, rawPath, options) ?? null,
     lookupPlace: (conversationId, rawPath, options) =>

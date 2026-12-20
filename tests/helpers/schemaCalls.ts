@@ -1,5 +1,4 @@
 import { generateText, Output } from "ai";
-import { unbackedClaims } from "../../src/core/answers/claimedChanges";
 import {
   type AnswerEngineEvent,
   type AnswerTools,
@@ -15,7 +14,6 @@ import { suggestionSchema } from "../../src/core/suggestions/prompt";
 
 /** Every call under src/core that makes a model reply to a schema, and the names of the schemas it sends. */
 export const SCHEMA_CALLS = {
-  "answers/claimedChanges.ts": ["change-claims", "request-done"],
   "answers/engine.ts": ["answer"],
   "answers/figureRetry.ts": ["calculations"],
   "answers/quoteRetry.ts": ["quotes"],
@@ -72,12 +70,6 @@ async function finish(events: AsyncIterable<AnswerEngineEvent>) {
 /** Sends one request of every call that makes a model reply to a schema, through its own entry point. */
 export async function callEverySchema(model: ChatLanguageModel): Promise<AnswerEngineEvent[]> {
   const signal = new AbortController().signal;
-  await unbackedClaims("Done, the summary is on the page.", [], [], null, {
-    model,
-    request: "Put the summary on the page.",
-    names: () => null,
-    signal,
-  });
   await generateText({
     model,
     prompt: "Continue the paragraph: Spring tides come at new moon.",

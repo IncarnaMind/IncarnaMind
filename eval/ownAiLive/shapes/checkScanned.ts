@@ -1,11 +1,5 @@
 import { join } from "node:path";
-import {
-  type CheckScannedReport,
-  renderCheckScannedMarkdown,
-  runCheckScannedLang,
-  type ScannedLangRun,
-  scannedPackFor,
-} from "../checkScanned";
+import type { CheckScannedReport, ScannedLangRun } from "../checkScanned";
 import type { LiveShape } from "../shapeRegistry";
 
 export const shape: LiveShape = {
@@ -19,6 +13,9 @@ export const shape: LiveShape = {
     };
   },
   async runDedicated(ctx) {
+    const { renderCheckScannedMarkdown, runCheckScannedLang, scannedPackFor } = await import(
+      "../checkScanned"
+    );
     const runs: ScannedLangRun[] = [];
     for (let repeat = 1; repeat <= ctx.repeats; repeat += 1) {
       for (const lang of ctx.langs) {

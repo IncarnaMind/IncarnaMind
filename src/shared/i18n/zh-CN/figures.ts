@@ -195,11 +195,9 @@ export const messages = {
   "figures.workbook.moreInputs": "另有 {count} 项所用数据未列出",
   "figures.workbook.note": "每项所用数据都引用到所在单元格；工作簿的假设没有核对。",
   "figures.workbook.savedValue": "工作簿保存的值",
-  "figures.workbook.whatIfAt": "“{input}”取 {value}",
   "figures.workbook.whatIfChange": "“{input}”取 {to}（工作簿中为 {from}）",
   "figures.workbook.whatIfFormula": "假设情形：{cell} = {formula}，其中{changes}",
   "figures.workbook.whatIfInput": "为假设情形而改",
-  "figures.workbook.whatIfLabel": "{label}（假设情形：{changes}）",
   "figures.workbook.workedOut": "已按工作簿中的公式重新计算",
   "figures.yourView": "{count} 个是你的观点",
 } satisfies Record<keyof typeof english, string>;

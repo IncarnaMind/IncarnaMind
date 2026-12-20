@@ -222,29 +222,8 @@ export function createLibrary(options: {
     wallsCache = { revision, walls };
     return walls;
   };
-  /**
-   * The id of the Folder keeping its work inside it that a Folder is in, or is; null outside
-   * every wall. `deleted`: a Folder in Recently deleted reads the walls around it as they were,
-   * deleted Folders included.
-   */
-  const wallOf = (folderId: string, deleted = false): string | null => {
-    if (!deleted) return wallsOf().get(folderId) ?? null;
-    const byId = new Map(
-      db
-        .all<GroupRow>(`SELECT ${GROUP_COLUMNS} FROM library_groups`)
-        .map((row) => [row.id, toGroup(row)]),
-    );
-    const seen = new Set<string>();
-    let at: string | null = folderId;
-    while (at !== null && !seen.has(at)) {
-      seen.add(at);
-      const folder = byId.get(at);
-      if (!folder) return null;
-      if (folder.keepInside) return folder.id;
-      at = folder.parentId;
-    }
-    return null;
-  };
+  /** The id of the Folder keeping its work inside it that a Folder is in, or is; null outside every wall. */
+  const wallOf = (folderId: string): string | null => wallsOf().get(folderId) ?? null;
   const { transcriptIdsIn, filedDocumentIdsOf, documentIdsIn } = filedDocuments(db, wallOf);
   const everyFiledDocumentIdsOf = (folderId: string): string[] => [
     ...db

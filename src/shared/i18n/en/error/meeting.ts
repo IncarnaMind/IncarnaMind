@@ -17,7 +17,6 @@ export const messages = {
     "Share the meeting folder with your selected AI or choose another in Meetings settings.",
   "error.meeting.callHelpAgentFailed":
     "The selected AI could not answer. Try again from Call Help.",
-  "error.meeting.callHelpAgentRetry": "Ask again from Call Help while the meeting is open.",
   "error.meeting.callHelpQuestionTooLong": "Shorten the question and ask again.",
   "error.meeting.candidateReviewFailed":
     "Your AI couldn’t check the transcript. Try again to request a new check.",

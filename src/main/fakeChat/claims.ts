@@ -1,7 +1,3 @@
-import {
-  CLAIM_CHECK_INSTRUCTIONS,
-  REQUEST_DONE_INSTRUCTIONS,
-} from "../../core/answers/claimedChanges";
 import { REMOVAL_ASKED_INSTRUCTIONS } from "../../core/edits/removalAsked";
 import { isClaim } from "../../shared/sentences";
 import { type GenerateOptions, lastUserText, systemOf } from "./prompt";
@@ -70,15 +66,6 @@ export function fakeClaims(
   return JSON.stringify(Object.fromEntries(undecidedLast ? words.slice(0, -1) : words));
 }
 
-export const checksChangeClaims = (options: GenerateOptions): boolean =>
-  systemOf(options.prompt).includes(CLAIM_CHECK_INSTRUCTIONS);
-
-/** Whether a reply says its request is done: the fake never reads one as saying so. */
-export const fakeRequestDone = (options: GenerateOptions): string | null =>
-  systemOf(options.prompt).includes(REQUEST_DONE_INSTRUCTIONS)
-    ? JSON.stringify({ asks_change: "no", request: "none" })
-    : null;
-
 /** Whether a request's words ask to take text out: the fake reads "delete", "remove", "drop", "cut", 删, 去掉, 拿掉 and 砍 as asking. */
 export function fakeRemovalAsked(options: GenerateOptions): string | null {
   if (!systemOf(options.prompt).includes(REMOVAL_ASKED_INSTRUCTIONS)) return null;
@@ -86,19 +73,5 @@ export function fakeRemovalAsked(options: GenerateOptions): string | null {
     /<question>\n?([\s\S]*?)\n?<\/question>/.exec(lastUserText(options.prompt))?.[1] ?? "";
   return JSON.stringify({
     asks_for_all: /\b(?:delete|remove|drop|cut)\b|删|去掉|拿掉|砍/i.test(request) ? "yes" : "no",
-  });
-}
-
-export function fakeChangeClaims(options: GenerateOptions): string | null {
-  if (!checksChangeClaims(options)) return null;
-  const reply = /<reply>\n([\s\S]*)\n<\/reply>/.exec(lastUserText(options.prompt))?.[1] ?? "";
-  const unmade = /I've added a risks section|我已经把风险部分/.test(reply);
-  const localMode = /I've turned on Local mode|我已经打开了本地模式/.test(reply);
-  return JSON.stringify({
-    claims: unmade
-      ? [{ sentence: reply, kind: "added", about: "mind", backed: false }]
-      : localMode
-        ? [{ sentence: reply, kind: "changed", about: "local_mode", backed: false }]
-        : [],
   });
 }

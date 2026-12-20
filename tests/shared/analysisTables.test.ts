@@ -1,6 +1,4 @@
 import { describe, expect, test } from "vitest";
-import { withAnalysisResults } from "../../src/core/analysis/markers";
-import { markdownToBlocks } from "../../src/core/answers/markdown";
 import {
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
@@ -13,7 +11,6 @@ import {
   noAnalysisOutput,
 } from "../../src/shared/analysis";
 import {
-  type AnalysisTableMatch,
   analysisTableFor,
   analysisTableMatch,
   analysisTableShown,
@@ -21,7 +18,6 @@ import {
   captionMisnames,
   columnEarns,
   columnLine,
-  holdsTableAgain,
   missingLine,
   withAnalysisTables,
 } from "../../src/shared/analysisTables";
@@ -163,68 +159,16 @@ describe("an Analysis's table is one calculated object (#2378)", () => {
     expect(blocks.at(-1)).toEqual(other);
   });
 
-  test("a table that cites a Document's own lines is that Document's, never the Analysis's typed again", () => {
-    const made = analysis([byRegion(rows)]);
-    const typed = tableBlock(rows, ["Region", "Revenue"]);
-    const [, first] = typed.content ?? [];
-    const label = first?.content?.[0]?.content?.[0];
-    label?.content?.push(citationNode(citation));
-    expect(holdsTableAgain(typed, analysisTablesOf(runs(made))[0] as AnalysisTableMatch)).toBe(
-      false,
-    );
-  });
-
   test("a table typed under other headings is never bound: its headings say what its numbers are", () => {
     const made = analysis([byRegion(rows)]);
     const typed = tableBlock(rows, ["Region", "Average revenue"]);
     expect(withAnalysisTables([typed], runs(made))).toEqual([typed]);
-    expect(holdsTableAgain(typed, analysisTablesOf(runs(made))[0] as AnalysisTableMatch)).toBe(
-      true,
-    );
-  });
-
-  test("a table matches as it reads in Chinese too", () => {
-    const zh = [
-      ["North", 2590.7],
-      ["South", 80],
-    ];
-    const made = analysis([byRegion(zh)]);
-    const text = withAnalysisResults("各地区收入：\n\n[=table 1]", [made], "zh-CN");
-    const blocks = withAnalysisTables(markdownToBlocks(text), runs(made));
-    expect(captioned(blocks).map((each) => each.table?.table)).toEqual([{ result: "by_region" }]);
   });
 
   test("a table already bound keeps its one caption", () => {
     const made = analysis([byRegion(rows)]);
     const once = withAnalysisTables([tableBlock(rows)], runs(made));
     expect(withAnalysisTables(once, runs(made))).toEqual(once);
-  });
-});
-
-describe("each table goes in once (#2378)", () => {
-  const made = analysis(
-    [byRegion(rows)],
-    [{ kind: "bar", title: "Revenue", x: "Region", y: ["Revenue"], table: table(rows) }],
-  );
-  made.markers.charts = [1];
-
-  test.each(["en", "zh-CN"] as const)(
-    "%s: a table marker written twice, and a chart marker whose table is there, give one table",
-    (language) => {
-      const text = withAnalysisResults(
-        "## Totals\n\n[=table 1]\n\n## Chart\n\n[=chart 1]\n\n## Again\n\n[=table 1]",
-        [made],
-        language,
-      );
-      const tables = markdownToBlocks(text).filter((block) => block.type === "table");
-      expect(tables).toHaveLength(1);
-      expect(text).not.toContain("**Revenue**");
-    },
-  );
-
-  test("a chart marker alone still writes its table", () => {
-    const text = withAnalysisResults("[=chart 1]", [made], "en");
-    expect(markdownToBlocks(text).filter((block) => block.type === "table")).toHaveLength(1);
   });
 });
 

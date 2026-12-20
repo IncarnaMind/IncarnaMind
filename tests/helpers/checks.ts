@@ -162,11 +162,6 @@ export const checkGenerate =
         return { text: plan?.part ?? "" };
       case "record-cite":
         return { text: `Judgement: ${RECORD_WORDS[plan?.judgement ?? "conflict"]}` };
-      // What an Answer asks beside its checks: no claimed change, and no sentence of it judged.
-      case "claimed-changes":
-        return { text: JSON.stringify({ claims: [] }) };
-      case "request-done":
-        return { text: JSON.stringify({ asks_change: "no", request: "none" }) };
       case "sentence-batch":
         return { text: JSON.stringify({ sentences: [] }) };
       case "restate": {

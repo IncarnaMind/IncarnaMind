@@ -5,10 +5,8 @@
  * figure worked out again with one or more inputs changed, in memory.
  */
 import { MAX_INPUTS_PER_FIGURE } from "../../shared/calculatedFigures";
-import type { WorkbookKeptReason } from "../api";
 import {
   cellIndex,
-  definedName,
   nameFormula,
   type WorkbookCell,
   type WorkbookModel,
@@ -172,16 +170,6 @@ function chainCell(engine: WorkbookEngine, run: Run, key: number, depth: number)
     depth,
     cell,
   };
-}
-
-/** A cell as a chain lists it, with its saved value: an input a what-if changes, say. */
-export function cellOfChain(engine: WorkbookEngine, key: number): ChainCell | null {
-  return chainCell(
-    engine,
-    { results: new Map(), order: [], stopped: false, tooMany: false, ms: 0 },
-    key,
-    0,
-  );
 }
 
 /** The cells a formula cell reads directly. */
@@ -366,30 +354,4 @@ export async function whatIf(
     formulaCells: after.order.length,
     ms: base.ms + after.ms,
   };
-}
-
-/** Why a cell keeps its saved value, as a figure records it. */
-export function keptReason(problem: CellProblem): WorkbookKeptReason {
-  if (problem.kind !== "formula") return problem.kind;
-  return problem.part === "external" || problem.part === "table" || problem.part === "three-d"
-    ? problem.part
-    : "unreadable";
-}
-
-/** A constant cell a defined name is, for a what-if: "Growth" → Assumptions!C5. */
-export function namedCell(
-  model: WorkbookModel,
-  name: string,
-): { sheet: WorkbookSheet; row: number; column: number } | null {
-  const named =
-    definedName(model, null, name) ??
-    model.names.find((each) => each.name.toUpperCase() === name.toUpperCase()) ??
-    null;
-  if (!named) return null;
-  const node = nameFormula(named);
-  if (node.kind !== "reference") return null;
-  const sheet = model.byName.get((node.sheet ?? named.sheet ?? "").toUpperCase());
-  const { range } = node;
-  if (!sheet || range.top !== range.bottom || range.left !== range.right) return null;
-  return { sheet, row: range.top, column: range.left };
 }

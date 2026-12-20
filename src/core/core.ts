@@ -29,7 +29,6 @@ import { translate } from "../shared/i18n";
 import { versionsWithLibrary } from "../shared/libraryFacts";
 import { isListedMind } from "../shared/listedMinds";
 import { formatLocation, parseCitedArea, parseLocation, type Translate } from "../shared/locations";
-import { holdsOnlyItsTitle } from "../shared/madeMind";
 import {
   HEARD_FROM,
   helpKindsFor,
@@ -68,7 +67,6 @@ import {
   pendingProposals,
   proposalRequestOf,
   resolveProposals,
-  restoreRevised,
 } from "../shared/proposals";
 import { readableQuoteText } from "../shared/readableQuote";
 import { isPaperOrBook, referenceFieldOrder } from "../shared/references";
@@ -170,7 +168,6 @@ import {
   matchingOf,
   recheckCitation,
   recheckKept,
-  recheckWhereSelected,
   sharedQuoteLooks,
 } from "./answers/citations";
 import {
@@ -184,7 +181,6 @@ import {
   isCited,
 } from "./answers/citedVersions";
 import { createCiting } from "./answers/citing";
-import { readMind } from "./answers/context";
 import { saidBetween } from "./answers/cueMarks";
 import { withoutOverlap } from "./answers/documentText";
 import type { AnswerSearchOptions } from "./answers/engine";
@@ -197,7 +193,6 @@ import {
   type AgentOpened,
   type AgentPairing,
   type AnnotationColour,
-  type AnswerPlace,
   BLOCK_ID_ATTRIBUTE,
   type BoundFolderChange,
   type CallHelpKind,
@@ -329,6 +324,7 @@ import { tunedSearch } from "./documents/searchTuning";
 import { createViewing } from "./documents/viewing";
 import { fsWatchFolder } from "./documents/watcher";
 import { createWebPages, wallKey } from "./documents/web";
+import { createPublicFetch } from "./documents/web/fetcher";
 import { createEdits } from "./edits";
 import { BUILT_IN_EMBEDDING_MODEL, createEmbeddingModel } from "./embedding";
 import { createActiveEmbedding } from "./embedding/active";
@@ -455,7 +451,6 @@ import { withoutDateSuffix } from "./providers/catalog";
 import {
   answersInOneReply,
   offersQuickHelp,
-  retrievesFirst,
   writesThenCites,
 } from "./providers/catalog/answerPaths";
 import {
@@ -490,7 +485,6 @@ import { createOllamaModels } from "./providers/ollamaModels";
 import { classifyProviderError } from "./providers/providerErrors";
 import { createAiSdkRerankingModel, createRerank } from "./providers/rerank";
 import { createUnsupportedSettings } from "./providers/unsupportedSettings";
-import { createQuestions } from "./questions";
 import { createRecentlyDeleted } from "./recentlyDeleted";
 import { createReferenceChecks } from "./referenceChecks";
 import {
@@ -518,10 +512,6 @@ import { createSuggestions } from "./suggestions";
 import { createTags } from "./tags";
 import { inFlow } from "./timing/flows";
 import { createTimings } from "./timing/timings";
-import { type CommandsHost, type MarkingSettled, same } from "./tools/commands/run";
-import { createCommandSteps } from "./tools/commands/steps";
-import { createWebSearch, WEB_SEARCH_SENDS } from "./tools/web";
-import { createPublicFetch } from "./tools/web/fetcher";
 import { createCloudTranscription } from "./transcription/cloud/routes";
 import { createTranscriptionModel, KEEPS_UP, QWEN3_ASR_0_6B } from "./transcription/model";
 import { createSpeakerModel, speakerThreads } from "./transcription/speakerModel";
@@ -532,7 +522,6 @@ import { createUsageData } from "./usageData";
 import { aiProgramOf } from "./usageEvents";
 import { addedCounts, trackUsage } from "./usageTracking";
 import { refreshNoteOutput, wireCoreVersions, withNoteCheckpoints } from "./versions/wire";
-import { createWindowCommands } from "./windowCommands";
 import { createWindowPresence, type HostWindow } from "./windowPresence";
 import { createWordImports, wordErrorFields } from "./wordImports";
 import { ensureWorkspace } from "./workspace";
@@ -1101,7 +1090,6 @@ export function createCore(adapters: CoreAdapters): Core {
       aiUse.contentStored(mindId);
       checkpoints.edited(mindId);
       mindIndex.contentStored(mindId);
-      checks.mindChanged(mindId);
       noteConversations.changed(mindId);
       syncMeetingTemplate?.(mindId);
       const renamed = minds.setAutoTitle(mindId, content.peek(mindId, firstLineOf));
@@ -1246,10 +1234,7 @@ export function createCore(adapters: CoreAdapters): Core {
   }
   const folders = createFolders(db, now);
   const foldersChanged = () => events.emit("folders.changed", folders.list());
-  // A kind's Tag shows in the interface's language (#2339).
   const tags = createTags(db, now, () => settings.get().language);
-  // First run: the preset Tags, each its kind's.
-  tags.seedPresets();
   const tagsChanged = () => {
     events.emit("tags.changed", tags.list());
   };
@@ -1484,7 +1469,6 @@ export function createCore(adapters: CoreAdapters): Core {
       events.emit("checkpoints.changed", { mindId });
       events.emit("versions.changed", { target: { kind: "mind", id: mindId } });
     },
-    stopAnswer: (mindId, answerId) => answers.stop({ mindId, answerId }),
     settleAnswers: (mindId) => answers.settleOrphans(mindId),
     reportError: (error) => console.error(error),
     personId: () => settings.get().user.personId ?? null,
@@ -2003,7 +1987,6 @@ export function createCore(adapters: CoreAdapters): Core {
         })
       : undefined;
   const pythonRuntime = codeHost?.python ?? null;
-  const codeRunner = codeHost?.runner;
   // Running Skill scripts (#41), each in its own temporary folder.
   const scriptRunner = createScriptRunner({
     executor,
@@ -2021,9 +2004,6 @@ export function createCore(adapters: CoreAdapters): Core {
       skills: () => new Map(skills.list().map((each) => [each.id, each.name])),
     },
   });
-
-  const questions = createQuestions(events);
-  const windowCommands = createWindowCommands(events);
 
   // Requests to one service kept apart, as its operator asks: Look up and Find sources share them.
   const paceTimers = adapters.paceTimers ?? realTimers;
@@ -2119,17 +2099,6 @@ export function createCore(adapters: CoreAdapters): Core {
     if (fileCheckIdOf(mindId) !== null) return checkTargets.folderOf(mindId);
     return mindExists(mindId) ? minds.get(mindId).folderId : null;
   };
-  /** The Folder of a Question's place, as the web tools take it; null once the place is deleted. */
-  const folderOfPlace = (place: AnswerPlace): string | null => {
-    try {
-      if (place.mindId !== null) return minds.get(place.mindId).folderId;
-      return place.conversationId ? conversations.get(place.conversationId).folderId : null;
-    } catch (error) {
-      // Deleted while the Answer was written: the page stays in no Folder.
-      if (error instanceof NotFoundError) return null;
-      throw error;
-    }
-  };
   /** A Note and a conversation as the API takes them: an id or null each, neither left out. */
   const parseTurnPlace = (input: unknown): TurnPlace => {
     const idOf = (value: unknown) => {
@@ -2188,7 +2157,6 @@ export function createCore(adapters: CoreAdapters): Core {
     walledFolderId,
     walledDocument,
     walledDocuments,
-    deletedWall,
     walledFolderName,
     hasWallOutside,
     turnWall,
@@ -2198,7 +2166,6 @@ export function createCore(adapters: CoreAdapters): Core {
     filedWithin,
     mayFileWithin,
     fileWithin,
-    filedInWall,
     scopeDocuments,
     documentsToSearch,
     searchedScope,
@@ -2300,136 +2267,16 @@ export function createCore(adapters: CoreAdapters): Core {
     best: (query, limit, documentIds) => documents.bestCheckPassages(query, limit, documentIds),
   });
 
-  // Web search through the Answer's model's provider (#128): asked for once per provider, as
-  // Find sources' are, so the Privacy page lists each one the User has decided on.
+  // Kept so Privacy still lists any earlier web-search consent to revoke.
   consent.registry.register({
     id: "web-search",
-    sends: WEB_SEARCH_SENDS,
+    sends: ["web-searches"],
     services: async () => [],
-  });
-  const webSearch = createWebSearch({
-    enabled: () => settings.get().user.webSearch && !embedding.localOnly(),
-    readiness: (model) => chat.readiness(model),
-    prepare: (model) => chat.prepareModel(model, "web-search", "off"),
-    // A page an Answer saves is never loaded whole: that is for the User to ask for, page by page.
-    savePage: (address, fetch, reuse, added) =>
-      webPages.save({ address, keepLook: false }, added, fetch, "search", reuse),
-    folderOf: (place) => folderOfPlace(place),
-    wall,
-    document: (id) => documents.get(id),
-    onStatus: (listener) => events.on("document.status", listener),
-    ...(adapters.web && { fetch: adapters.web }),
   });
 
   const answerEngine =
     adapters.answerEngine ?? createAiSdkAnswerEngine({ runEngine: adapters.runEngine });
-  // The assistant's commands go through the core's own interface, as the window's clicks do (#1110).
   let api: Core | null = null;
-  const commandSteps = createCommandSteps();
-  const commandsHost: CommandsHost = {
-    get core() {
-      if (!api) throw new Error("The core isn't ready for commands yet.");
-      return api;
-    },
-    allows: async (input, touches, mindId, wallOverride) => {
-      const wallId = wallOverride === undefined ? walledFolder(mindId) : wallOverride;
-      const refuse = () => {
-        throw new InvalidInputError({ key: "error.folder.wall" });
-      };
-      // Default deny: an id that is one of the kinds the command declares must be on the turn's
-      // side of the wall. One that is none of them names nothing to reach, and the command itself
-      // says it isn't found.
-      const deleted = touches.includes("deleted") ? await commandsHost.core.listDeleted() : [];
-      const wallOf = (id: string): string | null | undefined => {
-        for (const kind of touches) {
-          if (kind === "mind" && mindExists(id)) return walledFolder(id);
-          if (kind === "document" && documents.getMany([id]).length > 0) {
-            return walledDocument(id);
-          }
-          if (kind === "folder" && library.folders().some((folder) => folder.id === id)) {
-            return walledFolderId(id);
-          }
-          if (kind === "tag" && tags.list().some((tag) => tag.id === id)) return null;
-          const item = kind === "deleted" ? deleted.find((each) => each.id === id) : undefined;
-          if (item) return deletedWall(item);
-        }
-        return undefined;
-      };
-      for (const id of input.ids) {
-        const wall = wallOf(id);
-        if (wall !== undefined && wall !== wallId) refuse();
-      }
-      // A move files what it moves, so it goes where `filedWithin` would file it or not at all: a
-      // walled turn's only into its wall, never into a Folder the move makes (#1934).
-      if (input.command === "document.moveTo" || input.command === "mind.moveTo") {
-        const target =
-          library.folders().find((folder) => same(folder.name, input.folder ?? ""))?.id ?? null;
-        if (filedWithin(wallId, target)?.folderId !== target) {
-          throw new InvalidInputError({ key: "error.folder.wallMove" });
-        }
-      }
-    },
-    outputFolder: async () => outputs.settings().location,
-    window: (request, signal, ended) => windowCommands.run(request, signal, ended),
-    exportMind: async (mindId, format, folder, approved, marking, approvedFiles) => {
-      const options = optionsFor(format, settings.get().user.exportOptions);
-      let written = options;
-      let settled: MarkingSettled | null = null;
-      let oneOff: MarkAiTextChoice | null = null;
-      if (format === "docx") {
-        const saved = settings.get().user.exportOptions.docx.markAiText;
-        const choice = marking.named ?? saved ?? "mark";
-        written = { ...options, markAiText: choice === "mark" };
-        // A marking the request names settles its own file only, whatever the saved choice says.
-        oneOff = marking.named;
-        settled = {
-          choice,
-          how: oneOff !== null ? "this-file" : saved === null ? "default" : "earlier",
-        };
-      }
-      const exported = await mindExports.export(mindId, written);
-      // The window's Saved line lists what a Word file couldn't keep (#105); the assistant has no
-      // such line, so it sends the User there.
-      if (exported.word && exported.word.notKept.length > 0) {
-        throw new InvalidInputError({ key: "error.commands.wordLoses" });
-      }
-      // The name this folder gives the file now, as the card worked it out, must be the one the
-      // User allowed; a Note renamed or a name taken since asks again (#2514).
-      if (
-        approvedFiles &&
-        (folder === null ||
-          (await freeFileName(folder, exported.fileName)) !== approvedFiles.fileName)
-      )
-        throw new ExportChangedError();
-      const file = await outputs.save({
-        name: approvedFiles?.fileName ?? exported.fileName,
-        data: exported.data,
-        ownFile: ownFileOf(written),
-        fromFolder: folderOfNote(mindId),
-        ...(folder !== null && { folder, approved }),
-        ...(approvedFiles !== undefined && { exact: true }),
-      });
-      try {
-        await saveExportFiles(
-          exported.files,
-          folder ?? file.folder,
-          typeof mindId === "string" ? mindId : null,
-          approvedFiles?.pictures,
-        );
-      } catch (error) {
-        // A file that would link pictures none can see is taken back: the export didn't happen.
-        await outputs.remove(file.path, fingerprintOf(exported.data)).catch(() => undefined);
-        throw error;
-      }
-      await rememberExportChoices(
-        exported,
-        oneOff,
-        format === "docx" ? written.markAiText === true : null,
-      );
-      recordExport(written);
-      return { file, marking: settled };
-    },
-  };
 
   const askedChanges = createAskedChanges(content, {
     now,
@@ -2483,7 +2330,6 @@ export function createCore(adapters: CoreAdapters): Core {
   };
   const answers = createAnswers({
     content,
-    changes,
     events,
     repliesOut,
     timers: paceTimers,
@@ -2493,18 +2339,6 @@ export function createCore(adapters: CoreAdapters): Core {
         resumesAt: until === null ? null : new Date(until).toISOString(),
       }),
     engine: answerEngine,
-    ...(adapters.analysisRuntime && { analysisRuntime: adapters.analysisRuntime }),
-    ...(codeRunner && {
-      code: {
-        runner: codeRunner,
-        file: async (documentId: string) => ({
-          path: await documents.filePath(documentId),
-          readHiddenSheets: documents.get(documentId).readHiddenSheets,
-        }),
-      },
-    }),
-    requireMind: (mindId) => writableMind(mindId).id,
-    mindExists,
     readableMindName,
     liveTranscript: (mindId, question) => liveTranscriptOf(mindId, question),
     noteCall: (mindId) => noteCallOf(mindId),
@@ -2553,8 +2387,6 @@ export function createCore(adapters: CoreAdapters): Core {
     helpModelRefused: (model) => void refusedHelp.add(helpKey(model)),
     writesThenCites: ({ provider, modelId }, flow) =>
       writesThenCites({ catalogId: provider.catalogId, modelId }, flow, adapters.answerPaths),
-    retrievesFirst: ({ provider, modelId }, flow) =>
-      retrievesFirst({ catalogId: provider.catalogId, modelId }, flow, adapters.answerPaths),
     // The ChatGPT plan has no catalog entry of its own: it serves OpenAI's models through the same API.
     answersInOneReply: ({ provider, modelId }, flow) =>
       answersInOneReply(
@@ -2587,14 +2419,10 @@ export function createCore(adapters: CoreAdapters): Core {
       searchableNames: (documentIds, limit) =>
         documents.searchableNames(documentIds ?? undefined, limit),
       searchableBySize: (documentIds) => documents.searchableBySize(documentIds ?? undefined),
-      searchableHasSheets: (documentIds, workbooksOnly) =>
-        documents.searchableHasSheets(documentIds ?? undefined, workbooksOnly),
-      searchableHasTables: (documentIds) => documents.searchableHasTables(documentIds ?? undefined),
       passage: (passageId) => documents.passage(passageId),
       passagesBetween: (documentId, from, to) => documents.passagesBetween(documentId, from, to),
       passagesCovering: (documentId, from, to, overlapping) =>
         documents.passagesCovering(documentId, from, to, overlapping),
-      recheckWhereSelected: (quote) => recheckWhereSelected(documents, quote),
       searchableLanguages: (documentIds) => documents.searchableLanguages(documentIds ?? undefined),
       unread: (documentIds) => documents.unreadFiles(documentIds ?? undefined),
       reading: (documentIds) => documents.readingNames(documentIds ?? undefined),
@@ -2621,16 +2449,9 @@ export function createCore(adapters: CoreAdapters): Core {
         });
         return `The User's own highlights and notes on these words, already checked against the Documents:\n${lines.join("\n")}`;
       },
-      webAddress: (documentId) => documents.getMany([documentId])[0]?.web?.address ?? null,
       citationSource: (passageId) => documents.citationSource(passageId),
       pageTexts: (documentId, contentHash, from, to) =>
         documents.pageTexts(documentId, contentHash, from, to),
-      wholeFile: (source, signal) =>
-        documents.readWholeTable(source.documentId, source.contentHash, signal),
-      unreadParts: (documentId) => {
-        const doc = documents.getMany([documentId])[0];
-        return doc ? { parts: doc.unreadParts, unknown: doc.unreadPartsUnknown } : null;
-      },
       documentDate: (documentId) => documents.documentDate(documentId),
       speakers: (documentId) => documents.speakersOf(documentId),
       callOf: (documentId) => {
@@ -2645,125 +2466,6 @@ export function createCore(adapters: CoreAdapters): Core {
         );
       },
     },
-    toolProviders: [{ kind: "sources", tools: async (_signal, turn) => sources.tools(turn) }],
-    web: webSearch,
-    commands: {
-      host: commandsHost,
-      findable: async (mindId: string | null, wallOverride?: string | null) => {
-        const { core } = commandsHost;
-        const wallId = wallOverride === undefined ? walledFolder(mindId) : wallOverride;
-        const [listed, mindsNow, libraryNow, tagsNow, deletedNow] = await Promise.all([
-          core.listDocuments(),
-          core.listMinds(),
-          core.getLibrary(),
-          core.listTags(),
-          core.listDeleted(),
-        ]);
-        const allowed = wallId ? filedInWall(wallId) : resolveScope(NO_SCOPE, mindId);
-        // Only what is on the turn's side of the wall can be found, named or offered (#1934).
-        const shown = allowed === null ? null : new Set(allowed);
-        const onSide = (wall: string | null) => wall === wallId;
-        return {
-          documents: shown === null ? listed : listed.filter((document) => shown.has(document.id)),
-          minds: mindsNow.filter((mind) => onSide(walledFolder(mind.id))),
-          library: {
-            groups: libraryNow.groups.filter((group) => onSide(walledFolderId(group.id))),
-            assignments: libraryNow.assignments.filter(
-              (each) => shown === null || shown.has(each.documentId),
-            ),
-          },
-          tags: wallId === null ? tagsNow : [],
-          deleted: deletedNow.filter((item) => onSide(deletedWall(item))),
-        };
-      },
-      steps: commandSteps,
-    },
-    // The assistant changes Minds and makes them, as Proposals (#202).
-    minds: {
-      list: () =>
-        minds.list().flatMap((mind) =>
-          isKnownKind(mind.kind)
-            ? [
-                {
-                  id: mind.id,
-                  name: mindName(mind) || translate(settings.get().language, "mind.untitled"),
-                  titled: mind.title !== "",
-                  folderId: mind.folderId,
-                  changedAt: mind.updatedAt,
-                },
-              ]
-            : [],
-        ),
-      read: (mindId, look) => content.read(mindId, look),
-      edit: (mindId, change) => content.edit(mindId, change),
-      text: (mindId, name, tokens, ids, applied) => {
-        const section = content
-          .peek(mindId, (blocks) =>
-            readMind(
-              blocks,
-              name,
-              null,
-              null,
-              ids,
-              true,
-              applied,
-              missingNumberWords(settings.get().language),
-            ),
-          )
-          .section(tokens);
-        return { text: section.text, origins: section.origins };
-      },
-      checkpoint: (mindId) => {
-        checkpoints.save(mindId, "accept");
-      },
-      now: () => adapters.now?.() ?? new Date(),
-      create: (title, folderId, headed, model) => {
-        const mind = makeMind({ title, kind: DEFAULT_MIND_KIND, folderId }, { headed, model });
-        return { id: mind.id, name: mindName(mind) || title };
-      },
-      discard: (mindId) => {
-        if (!mindExists(mindId)) return;
-        const { title } = minds.get(mindId);
-        if (content.read(mindId, (blocks) => holdsOnlyItsTitle(blocks, title))) removeMind(mindId);
-      },
-      folderName: (folderId) =>
-        library.folders().find((folder) => folder.id === folderId)?.name ?? null,
-      writing: (mindId, place) => events.emit("mind.writing", { mindId, place }),
-      proposeInMind: (input) => edits.proposeInMind(input),
-      checkWritten: (input) => checks.checkWritten(input),
-      checksWritten: () => settings.get().user.checkAssistantWrites,
-    },
-    withdrawChanges: (changes) => {
-      // Last first: a revision taken back brings back what it replaced, which an earlier call of
-      // the same Answer may have written, and a Mind its first call made is empty only once the
-      // calls after it are taken back.
-      for (const change of [...changes].reverse()) {
-        if (!mindExists(change.mindId)) continue;
-        const { title } = minds.get(change.mindId);
-        const emptied = content.edit(change.mindId, (blocks) => {
-          resolveProposals(blocks, (ref) => ref.request === change.request, "reject");
-          if (change.revised) restoreRevised(blocks, change.request);
-          return holdsOnlyItsTitle(blocks, title);
-        });
-        if (change.created && emptied) removeMind(change.mindId);
-      }
-    },
-    approvals: {
-      decide: (call) => approvals.decide(call),
-      request: (call, signal) => approvals.request(call, signal),
-    },
-    questions: { ask: (request, signal) => questions.ask(request, signal) },
-    scripts: {
-      enabled: () => false,
-      timeoutSeconds: () => settings.get().device.skillScriptTimeoutSeconds,
-      check: (script) => scriptRunner.check(script),
-      access: (skillDir) => scriptRunner.access(skillDir),
-      run: (request) => scriptRunner.run(request),
-    },
-    skills: {
-      availability: (name) => skills.availability(name),
-      openSession: (forced) => skills.openSession(forced),
-    },
     // Every window hears of each message as it is added or written.
     conversations: {
       add: (input, answerModel, read, emit = true, askedIn, pressed) => {
@@ -2774,23 +2476,9 @@ export function createCore(adapters: CoreAdapters): Core {
       publish: publishConversation,
       discard: (added) => conversations.discard(added),
       questionOf: (input) => conversations.questionOf(input),
-      setQuestionModel: (questionId, model) => {
-        const question = conversations.setQuestionModel(questionId, model);
-        if (question) events.emit("conversation.message", question);
-        return question;
-      },
-      clearScope: (questionId) => {
-        const question = conversations.clearScope(questionId);
-        if (question) events.emit("conversation.message", question);
-        return question;
-      },
-      restartAnswer: (answerId, answerModel, read, emit = true, origin, pressed) => {
-        const turn = conversations.restartAnswer(answerId, answerModel, read, origin, pressed);
-        if (emit) {
-          // An origin and the Answer it resets were written together: both changed at once.
-          if (origin) events.emit("conversation.message", turn.question);
-          events.emit("conversation.message", turn.answer);
-        }
+      restartAnswer: (answerId, answerModel, read, emit = true, pressed) => {
+        const turn = conversations.restartAnswer(answerId, answerModel, read, pressed);
+        if (emit) events.emit("conversation.message", turn.answer);
         return turn;
       },
       writeAnswer: (answerId, write) => {
@@ -2804,23 +2492,9 @@ export function createCore(adapters: CoreAdapters): Core {
         if (answer) events.emit("conversation.message", answer);
         return answer !== null;
       },
-      writeToolCalls: (answerId, toolCalls) => {
-        const answer = conversations.writeToolCalls(answerId, toolCalls);
-        if (answer) events.emit("conversation.message", answer);
-        return answer !== null;
-      },
     },
     wall,
-    workingCopyOf: (mindId) => wordImports.importedAsOf(mindId),
     mindFolder: (mindId) => (mindExists(mindId) ? minds.get(mindId).folderId : null),
-    scopeItemName,
-    libraryFolders: () =>
-      library.folders().map((folder) => ({
-        id: folder.id,
-        name: folder.name,
-        keepInside: folder.keepInside,
-      })),
-    exampleDocuments: (mindId) => examples.documentsOf(mindId),
     unscopedDocuments,
     interfaceLanguage: () => settings.get().language,
     emptyScopeAnswer: () => translate(settings.get().language, "scope.answer.empty"),
@@ -3375,7 +3049,6 @@ export function createCore(adapters: CoreAdapters): Core {
     modelInUse: (own) => chat.modelInUse(own),
     recordAiUse: (inputs) => recordAllAiUse(inputs),
     chat,
-    ...(adapters.checkPaths && { checkPaths: adapters.checkPaths }),
     consent,
     localOnly: () => embedding.localOnly(),
     resolveScope,
@@ -3430,7 +3103,6 @@ export function createCore(adapters: CoreAdapters): Core {
     capLeft,
     checkingEarly: (event) => events.emit("mindCheck.early", event),
     decision: (service) => decisionChoice.reader(service),
-    writtenProgress: (event) => events.emit("writtenCheck.progress", event),
     waiting: (id, until) =>
       events.emit("rateLimit.waiting", {
         id,
@@ -4019,29 +3691,6 @@ export function createCore(adapters: CoreAdapters): Core {
   const announceTagged = (documentIds: readonly string[]) => {
     const live = documents.getMany(documentIds);
     if (live.length > 0) events.emit("documents.tagged", live);
-  };
-  /** A Document the User may tag; a Meeting's Transcript has no Tags of its own (#2528). */
-  const taggable = (documentId: unknown): Document => {
-    const document = documents.get(documentId);
-    if (document.meetingMindId !== null) {
-      throw new InvalidInputError({ key: "error.transcript.tagWithNote" });
-    }
-    return document;
-  };
-  /**
-   * The User's change to one Tag on several Documents: all of it or nothing,
-   * in one transaction, then one "documents.tagged" event for those that changed.
-   */
-  const tagMany = (documentIds: unknown, change: (documentId: string) => boolean) => {
-    if (
-      !Array.isArray(documentIds) ||
-      !documentIds.every((id) => typeof id === "string" && id !== "")
-    )
-      throw new InvalidInputError("documentIds must be a list of Document ids.");
-    const ids = [...new Set(documentIds as string[])];
-    const changed = db.transaction(() => ids.filter((id) => change(documents.get(id).id)));
-    if (changed.length > 0) events.emit("documents.tagged", documents.getMany(changed));
-    return documents.getMany(ids);
   };
   // Set below, once the examples are made.
   let isExampleDocument: (documentId: string) => boolean = () => false;
@@ -9007,8 +8656,6 @@ export function createCore(adapters: CoreAdapters): Core {
       }
       if (deletedMindIds.length > 0) await clearMindsFiles?.(deletedMindIds);
     },
-    undoCommands: async (run) => commandSteps.undo(run),
-    redoCommands: async (run) => commandSteps.redo(run),
     listDeleted: async () => recentlyDeleted.list(),
     deletePermanently: async (refs) => {
       const purged = recentlyDeleted.deletePermanently(refs);
@@ -9080,62 +8727,6 @@ export function createCore(adapters: CoreAdapters): Core {
     },
 
     listTags: async () => tags.list(),
-    createTag: async (input) => {
-      const tag = tags.create(input);
-      tagsChanged();
-      return tag;
-    },
-    updateTag: async (tagId, patch, source) => {
-      const tag = tags.update(tagId, patch, source);
-      tagsChanged();
-      return tag;
-    },
-    deleteTag: async (tagId) => removeTag(tagId),
-    addDocumentTag: async (documentId, tagId) => {
-      const { document, changed } = db.transaction(() => {
-        const document = taggable(documentId);
-        return { document, changed: tags.addToDocument(document.id, tagId) };
-      });
-      if (!changed) return document;
-      const updated = documents.get(document.id);
-      events.emit("documents.tagged", [updated]);
-      return updated;
-    },
-    removeDocumentTag: async (documentId, tagId) => {
-      const { document, changed } = db.transaction(() => {
-        const document = documents.get(documentId);
-        return { document, changed: tags.removeFromDocument(document.id, tagId) };
-      });
-      if (!changed) return document;
-      const updated = documents.get(document.id);
-      events.emit("documents.tagged", [updated]);
-      return updated;
-    },
-    addTagToDocuments: async (documentIds, tagId) =>
-      tagMany(documentIds, (id) => tags.addToDocument(taggable(id).id, tagId)),
-    removeTagFromDocuments: async (documentIds, tagId) =>
-      tagMany(documentIds, (id) => tags.removeFromDocument(id, tagId)),
-    listDocumentTagDecisions: async (documentIds) =>
-      [...new Set(parseIds(documentIds, "The Documents whose Tags are asked"))].map(
-        (documentId) => ({ documentId, tagIds: tags.owned(documentId) }),
-      ),
-    revertDocumentTags: async (links) => {
-      const changed = recentlyDeleted.revertTags(links);
-      if (changed.length > 0) announceTagged(changed);
-      return documents.getMany([...new Set(links.map((link) => link.documentId))]);
-    },
-    mergeTags: async (tagId, intoTagId) => {
-      const keptMadeByUserBefore = tags.get(intoTagId).madeByUser;
-      const { documentIds, links } = tags.merge(tagId, intoTagId, now());
-      // Tags first, so a listener filtering by the merged Tag hears it's gone before it refreshes.
-      tagsChanged();
-      announceTagged(documentIds);
-      return {
-        tag: tags.get(intoTagId),
-        merged: { kind: "tag", id: tagId, links },
-        keptMadeByUserBefore,
-      };
-    },
 
     getJevSettings: () => jev.status(),
     saveJevSettings: async (input) => {
@@ -9194,9 +8785,6 @@ export function createCore(adapters: CoreAdapters): Core {
     setApprovalPolicy: async (input) => approvals.set(input),
     revokeApprovalPolicy: async (policyId) => approvals.revoke(policyId),
     listApprovalRequests: async () => approvals.requests(),
-    listUserQuestions: async () => questions.list(),
-    answerUserQuestion: async (requestId, answer) => questions.answer(requestId, answer),
-    answerWindowCommand: async (requestId, result) => windowCommands.answer(requestId, result),
     respondToApproval: async (requestId, decision, options) =>
       approvals.respond(requestId, decision, options),
 
@@ -10274,7 +9862,6 @@ export function createCore(adapters: CoreAdapters): Core {
       // Answers being written keep what they have, marked "stopped"; Tool calls waiting for
       // the User's approval are denied, and Skill scripts running are stopped.
       answers.stopAll();
-      void webSearch.close().catch((error: unknown) => console.error(error));
       void publicFetcher.close().catch((error: unknown) => console.error(error));
       suggestions.stop();
       edits.stopAll();

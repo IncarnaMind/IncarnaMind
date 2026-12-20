@@ -219,7 +219,6 @@ test.skipIf(env("PAIRED") === null)("paired runs: today's path against a new one
       recordTimings: true,
       chatModels: switches[which].chatModels,
       answerPaths: switches[which].answerPaths,
-      checkPaths: switches[which].checkPaths,
       notesBeforeSpeakers: switches[which].notesBeforeSpeakers,
       helpFormJudged: switches[which].helpFormJudged,
       quotesAsGiven: switches[which].quotesAsGiven,
