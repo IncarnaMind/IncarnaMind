@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { NoteModel } from "../../../../core/api";
 import { core } from "../../core";
 import { useT } from "../../i18n";
@@ -28,11 +28,24 @@ export function NoteModelChoice({
   const t = useT();
   const activePairingId = useBackgroundAgent(mindId)?.id ?? null;
   const [resolved, setResolved] = useState<{
+    requestedPairingId: string | null;
+    requestedConversationId: string | null;
     pairingId: string | null;
     models: readonly NoteModel[];
     chosenModel: string | null;
     ran: string | null;
-  }>({ pairingId: null, models: [], chosenModel: null, ran: null });
+  }>({
+    requestedPairingId: null,
+    requestedConversationId: null,
+    pairingId: null,
+    models: [],
+    chosenModel: null,
+    ran: null,
+  });
+  const prevTarget = useRef<{ pairingId: string | null; conversationId: string | null }>({
+    pairingId: activePairingId,
+    conversationId,
+  });
   const [reads, setReads] = useState(0);
   const menu = usePopoverMenu({ align: "end", side: "above" });
   // A run hears the list before it names its model, so each run that names one, and each that
@@ -56,24 +69,50 @@ export function NoteModelChoice({
       }),
     [mindId, conversationId],
   );
+  useEffect(() => {
+    if (busy && menu.open) menu.close();
+  }, [busy, menu]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again as each run names its model, as it ends, as one is chosen, and when the active pairing changes.
   useEffect(() => {
+    if (
+      prevTarget.current.pairingId !== activePairingId ||
+      prevTarget.current.conversationId !== conversationId
+    ) {
+      prevTarget.current = { pairingId: activePairingId, conversationId };
+      if (menu.open) menu.close({ instant: true });
+    }
     if (activePairingId === null) {
-      setResolved({ pairingId: null, models: [], chosenModel: null, ran: null });
+      setResolved({
+        requestedPairingId: null,
+        requestedConversationId: null,
+        pairingId: null,
+        models: [],
+        chosenModel: null,
+        ran: null,
+      });
       return;
     }
     setResolved((prev) =>
-      prev.pairingId === activePairingId
+      prev.requestedPairingId === activePairingId && prev.requestedConversationId === conversationId
         ? prev
-        : { pairingId: activePairingId, models: [], chosenModel: null, ran: null },
+        : {
+            requestedPairingId: activePairingId,
+            requestedConversationId: conversationId,
+            pairingId: null,
+            models: [],
+            chosenModel: null,
+            ran: null,
+          },
     );
     let current = true;
     core
       .noteModels(mindId, conversationId, activePairingId)
-      .then(({ models: listed, chosenModel, ran: last }) => {
+      .then(({ pairingId, models: listed, chosenModel, ran: last }) => {
         if (!current) return;
         setResolved({
-          pairingId: activePairingId,
+          requestedPairingId: activePairingId,
+          requestedConversationId: conversationId,
+          pairingId: pairingId ?? activePairingId,
           models: listed,
           chosenModel: chosenModel ?? null,
           ran: last,
@@ -135,8 +174,10 @@ export function NoteModelChoice({
               aria-checked={each.value === current?.value}
               onClick={() => {
                 menu.close();
+                const targetPairingId = resolved.pairingId;
+                if (!targetPairingId) return;
                 core
-                  .chooseNoteModel(mindId, conversationId, each.value, activePairingId)
+                  .chooseNoteModel(mindId, conversationId, each.value, targetPairingId)
                   .then(() => setReads((count) => count + 1))
                   .catch(useAppStore.getState().reportError);
               }}

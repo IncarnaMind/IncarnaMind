@@ -18,6 +18,11 @@ import {
 import { enterFrom, useExitToward } from "../motion";
 import { clearOfBadge, clearOfNoteAsk, noteAskBoxOf, noteCardPadding } from "./claimCardPlace";
 
+export function fixedAnchor(element: Element | null): VirtualElement | null {
+  const rect = element?.getBoundingClientRect();
+  return rect ? { getBoundingClientRect: () => rect } : null;
+}
+
 interface PopoverProps extends HTMLAttributes<HTMLDivElement> {
   /** What the popover sits next to. It follows it as the Mind scrolls. */
   anchor: Element | VirtualElement;

@@ -75,6 +75,7 @@ import {
   applyDiscardedTurn,
   applyTurnChanges,
   finishTurnApplyTracking,
+  isOtherLiveTurn,
   isRequestAppliedEarly,
   patchDiscardedTurn,
   patchEndedTurn,
@@ -1027,8 +1028,8 @@ export async function askInNote(
     start.kind === "started" && useNoteAsks.getState().endedByTurn[start.turnId] !== undefined;
   if (conversationId !== null) {
     const current = useNoteAsks.getState().byConversation[conversationId];
-    if (alreadyEnded) {
-      if (sending && current === sending) putConversation(conversationId, null);
+    if (alreadyEnded || (start.kind === "started" && isOtherLiveTurn(current, base.turnId))) {
+      if (alreadyEnded && sending && current === sending) putConversation(conversationId, null);
     } else if (current?.turnId !== base.turnId || base.turnId === null) {
       putConversation(conversationId, base);
       if (pendingStopping) void core.stopInNote(conversationId);
