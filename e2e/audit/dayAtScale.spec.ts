@@ -17,7 +17,6 @@ import { type ElectronApplication, expect, type Page, test } from "@playwright/t
 import { ALL_SHARED_ID, type CoreBridge } from "../../src/core/api";
 import { openAll } from "../all";
 import {
-  addDocuments,
   coreOf,
   createDataFolder,
   dismissChatSetup,
@@ -53,6 +52,8 @@ import { LATE_PDF_NAME, PDF_NAME, writeDayFiles } from "./dayFixtures";
 
 type Row = { part: string; happened: string; measure: string; verdict: "pass" | "fail" };
 
+type Shift = { value: number; hadRecentInput: boolean; phase: string; sources: string[] };
+
 interface Day {
   dataDir: string;
   home: string;
@@ -62,6 +63,7 @@ interface Day {
   output: string;
   rows: Row[];
   blocks: { ms: number; phase: string }[];
+  shifts: Shift[];
   /** How late the main process ran a 50 ms timer, past 100 ms: it routes every click and key. */
   mainLags: { ms: number; phase: string; at?: string }[];
   app: ElectronApplication | null;
@@ -76,20 +78,45 @@ async function core<T, A>(
   return (await coreOf(window)).evaluate(run as never, arg as never) as Promise<T>;
 }
 
-/** Watches the window's long tasks, each named by the part running then. */
+/** Watches the window's long tasks and layout shifts, each named by the part running then. */
 async function watchBlocks(window: Page): Promise<void> {
   await window.evaluate(() => {
     const at = globalThis as unknown as {
       dayBlocks?: { ms: number; phase: string }[];
+      dayShifts?: Shift[];
       dayPhase?: string;
     };
     if (at.dayBlocks) return;
     at.dayBlocks = [];
+    at.dayShifts = [];
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) {
         at.dayBlocks?.push({ ms: Math.round(entry.duration), phase: at.dayPhase ?? "" });
       }
     }).observe({ type: "longtask", buffered: true });
+    new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) {
+        const shift = entry as unknown as {
+          value?: number;
+          hadRecentInput?: boolean;
+          sources?: { node?: Element | null }[];
+        };
+        if (!shift.value || shift.value <= 0) continue;
+        const sources = (shift.sources ?? []).slice(0, 4).map((src) => {
+          const el = src.node;
+          if (!el) return "detached";
+          const testId = el.getAttribute?.("data-testid");
+          if (testId) return `[data-testid="${testId}"]`;
+          return `${el.tagName?.toLowerCase() ?? "node"}${el.className && typeof el.className === "string" ? `.${el.className.trim().split(/\s+/).slice(0, 2).join(".")}` : ""}`;
+        });
+        at.dayShifts?.push({
+          value: Math.round(shift.value * 10_000) / 10_000,
+          hadRecentInput: Boolean(shift.hadRecentInput),
+          phase: at.dayPhase ?? "",
+          sources,
+        });
+      }
+    }).observe({ type: "layout-shift", buffered: true });
   });
 }
 
@@ -186,14 +213,51 @@ async function collectMain(app: ElectronApplication, day: Day): Promise<void> {
 
 async function collectBlocks(window: Page, day: Day): Promise<void> {
   const found = await window
-    .evaluate(
-      () =>
-        (
-          globalThis as unknown as { dayBlocks?: { ms: number; phase: string }[] }
-        ).dayBlocks?.splice(0) ?? [],
-    )
-    .catch(() => []);
-  day.blocks.push(...found);
+    .evaluate(() => {
+      const at = globalThis as unknown as {
+        dayBlocks?: { ms: number; phase: string }[];
+        dayShifts?: Shift[];
+      };
+      return {
+        blocks: at.dayBlocks?.splice(0) ?? [],
+        shifts: at.dayShifts?.splice(0) ?? [],
+      };
+    })
+    .catch(() => ({ blocks: [], shifts: [] }));
+  day.blocks.push(...found.blocks);
+  day.shifts.push(...found.shifts);
+}
+
+/** Verifies a visible Citation still opens its Document at its place, then closes the viewer tab. */
+async function verifyCitationOpens(
+  window: Page,
+  scope: ReturnType<Page["locator"]>,
+  label: string,
+): Promise<boolean> {
+  const chip = scope.getByTestId("citation").first().getByTestId("citation-chip");
+  const visible = await chip
+    .waitFor({ state: "visible", timeout: 10_000 })
+    .then(() => true)
+    .catch(() => false);
+  if (!visible) {
+    expect.soft(visible, `${label}: a Citation is visible to open`).toBe(true);
+    return false;
+  }
+  await chip.scrollIntoViewIfNeeded().catch(() => undefined);
+  await chip.hover();
+  const card = window.getByTestId("citation-card");
+  await expect.soft(card, `${label}: citation card opens`).toBeVisible({ timeout: 10_000 });
+  const openBtn = card.getByTestId("citation-open");
+  if ((await openBtn.count()) > 0 && (await openBtn.isVisible())) {
+    await pointAndClick(window, openBtn);
+    await expect
+      .soft(window.getByTestId("viewer").first(), `${label}: viewer opens at cited place`)
+      .toBeVisible({ timeout: 15_000 });
+    await window.keyboard.press("ControlOrMeta+w").catch(() => undefined);
+    return true;
+  }
+  await window.keyboard.press("Escape").catch(() => undefined);
+  return false;
 }
 
 /** Runs one part of the day; a failed assertion marks the part, and the day goes on where it can. */
@@ -432,6 +496,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
     output: test.info().outputPath(),
     rows: [],
     blocks: [],
+    shifts: [],
     mainLags: [],
     app: null,
     started: Date.now(),
@@ -469,8 +534,14 @@ async function runDay(conversationFiles: boolean): Promise<void> {
     let askId = "";
     await part(day, w, "1 add everything, ask while it reads", async () => {
       const at = Date.now();
-      await addDocuments(window, [...files.transcripts, files.pdf, files.workbook, files.bigText]);
+      // Add everything without waiting for all files to finish reading, then link the 2,000-doc folder.
+      await window
+        .getByTestId("add-documents-input")
+        .setInputFiles([...files.transcripts, files.pdf, files.workbook, files.bigText]);
       await linkFolderFromSidebar(app, window, day.linked);
+      await expect
+        .poll(async () => idOf(window, PDF_NAME).catch(() => ""), { timeout: 60_000 })
+        .not.toBe("");
       const pdfId = await idOf(window, PDF_NAME);
       await expect
         .poll(async () => (await documents(window)).find((each) => each.id === pdfId)?.status, {
@@ -478,7 +549,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
         })
         .toMatch(/ready|embedding/);
       const stillReading = (await documents(window)).filter(
-        (each) => each.status !== "ready",
+        (each) => each.status !== "ready" || Boolean(each.stillReading),
       ).length;
       await newMind(window, { title: true });
       await nameMind(window, "Survey questions");
@@ -499,6 +570,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       const reply = window.getByTestId("note-column-reply").last();
       await expect.soft(reply).toContainText("Rotterdam terminal");
       await expect.soft(reply.getByTestId("citation").first()).toBeVisible();
+      const openedCite = await verifyCitationOpens(window, reply, "part 1 reply");
       for (const each of removed) unlinkSync(each.path);
       await expect
         .poll(
@@ -538,7 +610,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       expect.soft(failed, "no Document failed").toEqual([]);
       expect.soft(all.filter((each) => each.linkedFolderId !== null).length).toBe(2003);
       return {
-        happened: `${all.length} Documents; ${stillReading} were still reading when the question was asked; it landed with a Citation; 3 added in the Linked folder showed up and 3 deleted showed as missing${left.length > 0 ? `; still reading: ${left.join(", ")}` : ""}`,
+        happened: `${all.length} Documents; ${stillReading} were still reading when the question was asked; it landed with a Citation (${openedCite ? "opened its place" : "could not open"}); 3 added in the Linked folder showed up and 3 deleted showed as missing${left.length > 0 ? `; still reading: ${left.join(", ")}` : ""}`,
         measure: `${((Date.now() - at) / 1000).toFixed(0)} s`,
       };
     });
@@ -627,9 +699,11 @@ async function runDay(conversationFiles: boolean): Promise<void> {
           .toBe(citationsSent);
         typed.push(inBlock.trim());
 
+        // Rewrite >50% of the person's own words so the changes wait as cards to accept/reject (#3839).
         const rewrites = [
-          "Opening note from the harbour office, as revised.",
-          "Questions for the dispatch desk, as revised.",
+          "Tuesday summary brief for vessel movements.",
+          "Checklist items awaiting berth confirmation.",
+          "Closing reminder ahead of Friday sailings.",
         ];
         const read = await call<{ version: string; markdown: string }>("read_mind", {
           mindId: reportId,
@@ -641,16 +715,27 @@ async function runDay(conversationFiles: boolean): Promise<void> {
           changes: [
             { paragraph: "¶0", text: rewrites[0] },
             { paragraph: "¶1", text: rewrites[1] },
+            { paragraph: "¶2", text: rewrites[2] },
           ],
         });
         const cards = window.getByTestId("change-card");
-        const pending = proposed.ok && (await cards.count()) > 0;
+        await cards
+          .first()
+          .waitFor({ timeout: 10_000 })
+          .catch(() => undefined);
+        const cardCount = proposed.ok ? await cards.count() : 0;
+        const pending = cardCount > 0;
+        expect
+          .soft(cardCount, "rewriting most of the person's text held as change cards")
+          .toBeGreaterThanOrEqual(2);
         if (pending) {
           await pointAndClick(window, cards.first().getByTestId("change-accept"));
-          await pointAndClick(
-            window,
-            window.getByTestId("change-card").first().getByTestId("change-reject"),
-          );
+          while ((await window.getByTestId("change-card").count()) > 0) {
+            await pointAndClick(
+              window,
+              window.getByTestId("change-card").first().getByTestId("change-reject"),
+            );
+          }
         }
         // What the Note should hold from here on: the person's lines as the AI's accepted changes left them.
         const accepted = pending ? rewrites.slice(0, 1) : proposed.ok ? rewrites : [];
@@ -674,8 +759,13 @@ async function runDay(conversationFiles: boolean): Promise<void> {
         const end = await readSavedNoteFingerprint(window, reportId);
         expect.soft(end.fullText, "closing the tab and opening it again lost nothing").toBe(redone);
         expect.soft(end.citations.length).toBe(citationsSent);
+        const openedCite = await verifyCitationOpens(
+          window,
+          frontMind(window).getByTestId("mind-editor"),
+          "part 2 Day report",
+        );
         return {
-          happened: `300 paragraphs streamed in 30 writes (${refused} refused for the person's typing and written again); typed in another paragraph and in the Block being written; cancelled composition left nothing; changes ${pending ? "shown as cards: one accepted, one rejected" : `applied without cards (${proposed.ok ? "applied" : proposed.text})`}; undo ${undone === before ? "changed nothing" : "took text back"}, redo ${redone === before ? "brought it back" : "did not bring it back"}; the tab closed and opened again ${end.fullText === redone ? "kept the text" : "changed the text"}`,
+          happened: `300 paragraphs streamed in 30 writes (${refused} refused for the person's typing and written again); typed in another paragraph and in the Block being written; cancelled composition left nothing; changes ${pending ? `shown as ${cardCount} cards: first accepted, rest rejected` : `applied without cards (${proposed.ok ? "applied" : proposed.text})`}; undo ${undone === before ? "changed nothing" : "took text back"}, redo ${redone === before ? "brought it back" : "did not bring it back"}; tab closed and reopened ${end.fullText === redone ? "kept the text" : "changed the text"}; Citation ${openedCite ? "opened its place" : "did not open"}`,
           measure: `${end.blocks.length} Blocks, ${end.wordCount} words, ${end.citations.length} Citations`,
         };
       } finally {
@@ -708,7 +798,18 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       const progress = async () =>
         (await check.textContent())?.match(/([\d,]+) of ([\d,]+)/)?.[0] ?? "no count";
       const startCheck = async () => {
+        const state = await check.getAttribute("data-state");
+        if (state === "checking") return;
         await pointAndClick(window, check);
+        // Once a Check has run, pressing the button opens its card where Check again lives.
+        if (state !== "check") {
+          const again = window.getByTestId("check-card-again");
+          const shown = await again
+            .waitFor({ state: "visible", timeout: 15_000 })
+            .then(() => true)
+            .catch(() => false);
+          if (shown) await pointAndClick(window, again);
+        }
         await expect(check).toHaveAttribute("data-state", "checking", { timeout: 30_000 });
       };
       const stopCheck = async () => {
@@ -717,13 +818,16 @@ async function runDay(conversationFiles: boolean): Promise<void> {
         if ((await check.getAttribute("data-state")) !== "checking" || (await stop.count()) === 0) {
           return `it had ended by itself (${(await check.getAttribute("title")) ?? "no title"})`;
         }
-        // A Check that ends as the stop is aimed leaves nothing to click; pointAndClick would keep trying.
-        const gaveUp = await Promise.race([
-          pointAndClick(window, stop).then(() => false),
-          new Promise<boolean>((done) => setTimeout(() => done(true), 90_000)),
-        ]);
-        if (gaveUp)
-          return `the stop could not be pressed in 90 s (${await check.getAttribute("data-state")})`;
+        // Use a bounded click directly so a Check finishing mid-click never leaves a retrying helper behind.
+        const clicked = await stop
+          .click({ timeout: 30_000 })
+          .then(() => true)
+          .catch(() => false);
+        if (!clicked) {
+          const state = await check.getAttribute("data-state");
+          if (state !== "checking") return `it ended while aiming (${state ?? "none"})`;
+          return `the stop could not be pressed in 30 s (${state})`;
+        }
         await expect(check).not.toHaveAttribute("data-state", "checking", { timeout: 60_000 });
         return `stopped in ${Date.now() - at} ms`;
       };
@@ -743,43 +847,65 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       await startMainProfile(app).catch((error) =>
         console.log(`DAY-PROFILE not started: ${error}`),
       );
+      try {
+        await startCheck();
+        const scansReading =
+          (await documents(window)).find((each) => each.id === lateId)?.status !== "ready";
+        await window.waitForTimeout(15_000);
+        const firstAt = await progress();
+        const firstStopMs = await stopCheck();
 
-      await startCheck();
-      const scansReading =
-        (await documents(window)).find((each) => each.id === lateId)?.status !== "ready";
-      await window.waitForTimeout(15_000);
-      const firstAt = await progress();
-      const firstStopMs = await stopCheck();
+        await startCheck();
+        const checkingTypingMs = await typeTimed("Last line before the draft", " Fixed by hand.");
+        await window.waitForTimeout(120_000);
+        const secondAt = await progress();
+        const secondStopMs = await stopCheck();
 
-      await startCheck();
-      const checkingTypingMs = await typeTimed("Last line before the draft", " Fixed by hand.");
-      await window.waitForTimeout(120_000);
-      const secondAt = await progress();
-      const secondStopMs = await stopCheck();
-      const rows = window.getByTestId("health-look");
-      const opened = (await rows.count()) > 0;
-      if (opened) {
-        await pointAndClick(window, rows.first());
-        await expect.soft(window.getByTestId("claim-card")).toBeVisible();
-        await window.keyboard.press("Escape");
+        // Open the Check card and open a sentence card from its Need a look row.
+        if (
+          !(await window
+            .getByTestId("check-card")
+            .isVisible()
+            .catch(() => false))
+        ) {
+          await pointAndClick(window, check);
+        }
+        const rows = window.getByTestId("health-look");
+        const opened = await rows
+          .first()
+          .waitFor({ state: "visible", timeout: 10_000 })
+          .then(() => true)
+          .catch(() => false);
+        if (opened) {
+          await pointAndClick(window, rows.first());
+          await expect.soft(window.getByTestId("claim-card")).toBeVisible({ timeout: 10_000 });
+          await window.keyboard.press("Escape");
+        } else {
+          await window.keyboard.press("Escape").catch(() => undefined);
+        }
+
+        await writeOwnAiCheckConfig(day.scenarios, { mode: "normal", batchDelayMs: 0 });
+        await startCheck();
+        await window.waitForTimeout(30_000);
+        const thirdAt = await progress();
+        await stopCheck();
+        const saved = await readSavedNoteFingerprint(window, reportId);
+        for (const line of typed) expect.soft(saved.fullText).toContain(line);
+        expect.soft(saved.citations.length).toBe(citationsSent);
+        const openedCite = await verifyCitationOpens(window, editor, "part 3 Day report");
+        expect
+          .soft(
+            checkingTypingMs,
+            "typing while the Check runs shows as soon as at rest, within 1 s",
+          )
+          .toBeLessThan(Math.max(1_000, idleTypingMs * 2));
+        return {
+          happened: `checked while "${LATE_PDF_NAME}" was ${scansReading ? "still reading its scans" : "already read"}; ${firstAt} after 15 s, ${firstStopMs}; started again, ${secondAt} after 2 min, ${secondStopMs}; ${opened ? "a card opened from the Checks list" : "no row in Need a look to open"}; fixed a sentence and checked again: ${thirdAt} after 30 s; Citation ${openedCite ? "opened its place" : "did not open"}`,
+          measure: `typing 7 letters at rest ${idleTypingMs} ms, 15 letters while checking ${checkingTypingMs} ms; ${saved.citations.length} Citations kept`,
+        };
+      } finally {
+        await stopMainProfile(app, join(day.output, "part3-main.cpuprofile"));
       }
-
-      await writeOwnAiCheckConfig(day.scenarios, { mode: "normal", batchDelayMs: 0 });
-      await startCheck();
-      await window.waitForTimeout(30_000);
-      const thirdAt = await progress();
-      await stopCheck();
-      await stopMainProfile(app, join(day.output, "part3-main.cpuprofile"));
-      const saved = await readSavedNoteFingerprint(window, reportId);
-      for (const line of typed) expect.soft(saved.fullText).toContain(line);
-      expect.soft(saved.citations.length).toBe(citationsSent);
-      expect
-        .soft(checkingTypingMs, "typing while the Check runs shows as soon as at rest, within 1 s")
-        .toBeLessThan(Math.max(1_000, idleTypingMs * 2));
-      return {
-        happened: `checked while "${LATE_PDF_NAME}" was ${scansReading ? "still reading its scans" : "already read"}; ${firstAt} after 15 s, ${firstStopMs}; started again, ${secondAt} after 2 min, ${secondStopMs}; ${opened ? "a card opened from the Checks list" : "no row in Need a look to open"}; fixed a sentence and checked again: ${thirdAt} after 30 s`,
-        measure: `typing 7 letters at rest ${idleTypingMs} ms, 15 letters while checking ${checkingTypingMs} ms; ${saved.citations.length} Citations kept`,
-      };
     });
 
     // 4. Notes for a meeting twice with two templates; the second undone.
@@ -869,8 +995,29 @@ async function runDay(conversationFiles: boolean): Promise<void> {
         .toContain("MARK-AskA");
       expect.soft((await readSavedNoteFingerprint(window, a)).fullText).not.toContain("MARK-AskB");
       expect.soft((await readSavedNoteFingerprint(window, b)).fullText).not.toContain("MARK-AskA");
-      await openNote(window, "Ask A");
-      const status = await tabOf(window, a).getAttribute("data-status");
+      // Before reopening Ask A, check its finished sign in the sidebar or on Ask B's foot.
+      const askARow = window
+        .getByTestId("sidebar-conversation")
+        .filter({ hasText: "Ask A" })
+        .first();
+      const sidebarSign = await askARow
+        .getByTestId("conversation-ended-dot")
+        .getAttribute("data-state")
+        .catch(() => null);
+      const otherNoteSign = await window
+        .getByTestId("note-ask-other-note")
+        .filter({ hasText: "Ask A" })
+        .first()
+        .getAttribute("data-state")
+        .catch(() => null);
+      const signFound = sidebarSign ?? otherNoteSign;
+      expect.soft(signFound, "Ask A showed a finished sign while its tab was closed").toBeTruthy();
+      if ((await askARow.count()) > 0 && (await askARow.isVisible())) {
+        await pointAndClick(window, askARow.getByTestId("sidebar-conversation-open"));
+        await expect(frontMind(window)).toHaveAttribute("data-mind-id", a);
+      } else {
+        await openNote(window, "Ask A");
+      }
       await expect.soft(frontMind(window).getByTestId("mind-editor")).toContainText("MARK-AskA");
       // The AI only added a paragraph: its card says so, not that it took one out.
       const cards: string[] = [];
@@ -888,12 +1035,12 @@ async function runDay(conversationFiles: boolean): Promise<void> {
         )
         .toEqual([]);
       return {
-        happened: `${cards.length > 0 ? `cards ${JSON.stringify(cards)}; ` : ""}${carried.length > 0 ? `the box in ${carried.join(" and ")} went on with the conversation before it, so a new one was started; ` : ""}both landed in their own Note; Ask A's tab on return: ${status ?? "no sign"}`,
+        happened: `${cards.length > 0 ? `cards ${JSON.stringify(cards)}; ` : ""}${carried.length > 0 ? `the box in ${carried.join(" and ")} went on with the conversation before it, so a new one was started; ` : ""}both landed in their own Note; Ask A's sign before return: sidebar=${sidebarSign ?? "none"}, foot=${otherNoteSign ?? "none"}`,
         measure: "",
       };
     });
 
-    // 6. Word, a page to share with a Chart, and All filtered by a Tag and a Folder.
+    // 6. Word, a page to share with a Chart, and All filtered by a Folder.
     await part(day, w, "6 Word, shared page with a Chart, All filtered", async () => {
       const out = join(day.output, "exports");
       mkdirSync(out, { recursive: true });
@@ -940,16 +1087,21 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       const page = await savedPath(window, "Ask B.html");
       const shared = await openSavedPage(app, page);
       await expect.soft(shared.locator("body")).toContainText("MARK-AskB");
+      const sharedChart = (await shared.locator("svg, canvas, figure").count()) > 0;
+      expect.soft(sharedChart, "shared page shows the Chart").toBe(true);
       await shared.close();
 
-      const ids = await core(
+      // Filter All by a Folder (Tags are no longer in the interface, #4677).
+      const filed = await core(
         window,
         async (bridge) => {
-          const tag = await bridge.createTag({ name: "Survey", colour: "teal" });
+          const folder = await bridge.createLibraryGroup({ name: "Survey", description: "" });
           const docs = await bridge.listDocuments();
-          const chosen = docs.filter((each) => each.linkedFolderId === null).map((each) => each.id);
-          await bridge.addTagToDocuments(chosen, tag.id);
-          return { tag: tag.id, tagged: chosen.length };
+          const chosen = docs
+            .filter((each) => each.linkedFolderId === null && (each.meetingMindId ?? null) === null)
+            .map((each) => each.id);
+          await bridge.moveToFolder({ folderId: folder.id, documentIds: chosen });
+          return { folder: folder.id, moved: chosen.length };
         },
         null as null,
       );
@@ -958,13 +1110,15 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       const menu = window.getByTestId("all-filter-menu");
       await pointAndClick(
         window,
-        menu.locator(`[data-testid="all-filter-tag"][data-value="${ids.tag}"]`),
+        menu.getByTestId("all-filter-folder").filter({ hasText: "Survey" }).first(),
       );
       await window.keyboard.press("Escape");
+      await expect.soft(window.getByTestId("all-folder-line")).toContainText("Survey");
       const shown = await window.getByTestId("all-open").count();
+      expect.soft(shown, "All filtered by Folder shows its Documents").toBe(filed.moved);
       return {
-        happened: `Word ${wordSize} bytes; table ${madeTable ? "pasted" : "not pasted"}, Chart ${chart ? "made" : "not made"}; shared page opened; All filtered by the Tag`,
-        measure: `${shown} rows shown for ${ids.tagged} tagged Documents`,
+        happened: `Word ${wordSize} bytes; table ${madeTable ? "pasted" : "not pasted"}, Chart ${chart ? "made" : "not made"}; shared page opened (Chart ${sharedChart ? "shown" : "missing"}); All filtered by Folder "Survey"`,
+        measure: `${shown} rows shown for ${filed.moved} filed Documents`,
       };
     });
 
@@ -985,7 +1139,26 @@ async function runDay(conversationFiles: boolean): Promise<void> {
         .toMatch(/\S/);
       await collectBlocks(window, day);
       await collectMain(app, day);
-      await forceQuit(app);
+      const quitDone = await Promise.race([
+        forceQuit(app).then(() => "closed" as const),
+        new Promise<"timeout">((resolve) => setTimeout(() => resolve("timeout"), 15_000)),
+      ]);
+      if (quitDone === "timeout") {
+        // An orphaned stand-in blocked on waitGate can keep a pipe open after SIGKILL on Linux.
+        const pidFile = join(day.scenarios, "pid.quit");
+        const standInPid = existsSync(pidFile) ? Number(readFileSync(pidFile, "utf8").trim()) : 0;
+        if (standInPid > 0) {
+          try {
+            process.kill(standInPid, "SIGKILL");
+          } catch {
+            // already gone
+          }
+        }
+        await Promise.race([
+          new Promise<void>((resolve) => app.once("close", () => resolve())),
+          new Promise<void>((resolve) => setTimeout(resolve, 10_000)),
+        ]);
+      }
       running = await launch();
       app = running.app;
       day.app = app;
@@ -996,6 +1169,12 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       const after = await readSavedNoteFingerprint(window, reportId);
       expect.soft(after.fullText, "the report is whole after the quit").toBe(before.fullText);
       expect.soft(after.citations.length).toBe(before.citations.length);
+      await openNote(window, "Day report");
+      const openedCite = await verifyCitationOpens(
+        window,
+        frontMind(window).getByTestId("mind-editor"),
+        "part 7 Day report after restart",
+      );
       const quit = await readSavedNoteFingerprint(window, quitId);
       expect.soft(quit.fullText, "no half-written draft").not.toContain("streamed draft paragraph");
       const outcome = await core(
@@ -1023,7 +1202,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       );
       await askNoteOwnAi(window, "Which quay has fourteen berths?");
       return {
-        happened: `after the restart the report was whole, the cut request ended "${outcome}", and a new request landed`,
+        happened: `forceQuit ${quitDone}; after the restart the report was whole (Citation ${openedCite ? "opened" : "did not open"}), the cut request ended "${outcome}", and a new request landed`,
         measure: `${after.citations.length} Citations`,
       };
     });
@@ -1042,6 +1221,18 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       rows: day.rows,
       longestBlocks: day.blocks.sort((x, y) => y.ms - x.ms).slice(0, 8),
       blocksOver100ms: day.blocks.filter((each) => each.ms > 100).length,
+      unexpectedShifts: day.shifts.filter((each) => !each.hadRecentInput && each.value > 0.001)
+        .length,
+      totalCls:
+        Math.round(
+          day.shifts
+            .filter((each) => !each.hadRecentInput)
+            .reduce((sum, each) => sum + each.value, 0) * 10_000,
+        ) / 10_000,
+      largestShifts: [...day.shifts]
+        .filter((each) => !each.hadRecentInput)
+        .sort((x, y) => y.value - x.value)
+        .slice(0, 8),
       readingAtEnd,
       longestMainLags: [...day.mainLags].sort((x, y) => y.ms - x.ms).slice(0, 8),
       mainLagsOver100ms: day.mainLags.length,
