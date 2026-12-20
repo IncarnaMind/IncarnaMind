@@ -261,7 +261,17 @@ describe("optimistic sidebar fold and unfold (D76)", () => {
     };
     expect(predictViewerBesideNote(noteOnly, openSide, false)).toBe(true);
     expect(predictViewerBesideNote(noteOnly, openSide, true)).toBe(false);
-    expect(predictViewerBesideNote(noteOnly, { ...openSide, behind: true }, false)).toBeNull();
+    // Opening behind in a new side group still activates the sole tab in that new group,
+    // whereas opening behind in the same group keeps the Note active.
+    expect(predictViewerBesideNote(noteOnly, { ...openSide, behind: true }, false)).toBe(true);
+    expect(
+      predictViewerBesideNote(
+        noteOnly,
+        { type: "open", item: { kind: "document", documentId: "d-1" }, behind: true },
+        false,
+      ),
+    ).toBe(false);
+    expect(predictViewerBesideNote(noteOnly, { type: "reopen" }, false)).toBeNull();
 
     expect(predictViewerBesideNote(beside, { type: "close", tabId: "t-doc" }, false)).toBe(false);
     expect(predictViewerBesideNote(beside, { type: "closeGroup", groupId: "g-doc" }, false)).toBe(
