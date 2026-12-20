@@ -35,6 +35,24 @@ function activeFaults(): ReadonlySet<string> {
   );
 }
 
+function testDocsPerFolder(
+  dryRun: boolean,
+  env?: Readonly<Record<string, string>>,
+): number | undefined {
+  if (!dryRun) return undefined;
+  const raw = (
+    env?.EVAL_LARGE_LIBRARY_TEST_DOCS_PER_FOLDER ??
+    process.env.EVAL_LARGE_LIBRARY_TEST_DOCS_PER_FOLDER ??
+    ""
+  ).trim();
+  if (!raw) return undefined;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isInteger(parsed) || String(parsed) !== raw) {
+    throw new Error(`Invalid EVAL_LARGE_LIBRARY_TEST_DOCS_PER_FOLDER value: "${raw}".`);
+  }
+  return parsed;
+}
+
 const LIBRARY_DIR_RE = /^(?:library|incarnamind-library(?:-\d+)?)$/;
 
 function findLibraryDir(cwd: string): string | null {
@@ -148,7 +166,7 @@ function buildDryRunReply(
     reply = req.lang === "zh" ? `查得的数值为 ${values}。` : `The recorded values are ${values}.`;
   }
   if (arm === "note" && faults.has("reply-leak")) {
-    reply = `${reply} (see library/INDEX.txt via propose_changes and [source](file:///tmp/doc.md))`;
+    reply = `${reply} (see /tmp/leaked-report.md via propose_changes and [source](file:///tmp/doc.md))`;
   }
   return reply;
 }
@@ -162,6 +180,7 @@ export const shape: LiveShape = {
   },
   async runDedicated(ctx) {
     const { renderLargeLibraryMarkdown, runLargeLibrary } = await import("../largeLibrary");
+    const docsPerFolder = testDocsPerFolder(ctx.dryRun, ctx.env);
     const report = await runLargeLibrary({
       spec: ctx.spec,
       programId: ctx.programId,
@@ -176,6 +195,7 @@ export const shape: LiveShape = {
       langs: ctx.langs,
       ...(ctx.mode ? { mode: ctx.mode } : {}),
       ...(ctx.model ? { model: ctx.model } : {}),
+      ...(docsPerFolder !== undefined ? { docsPerFolder } : {}),
       timeoutMs: ctx.timeoutMs,
       startedAt: ctx.startedAt,
       workspaceDir: ctx.workspaceDir,
