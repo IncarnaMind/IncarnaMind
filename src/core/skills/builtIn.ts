@@ -110,3 +110,21 @@ export function readBuiltInSkills(
   }
   return skills;
 }
+
+export const templateMetadata = { "incarnamind-kind": "meeting-template" };
+
+export const isMeetingTemplate = (frontmatter: SkillFrontmatter): boolean =>
+  frontmatter.metadata["incarnamind-kind"] === templateMetadata["incarnamind-kind"];
+
+export interface BuiltInScope {
+  meetingTemplatesOnly?: boolean;
+}
+
+export function builtInsInScope(
+  builtIns: readonly BuiltInSkill[],
+  options?: BuiltInScope,
+): readonly BuiltInSkill[] {
+  return options?.meetingTemplatesOnly
+    ? builtIns.filter((skill) => isMeetingTemplate(skill.frontmatter))
+    : builtIns;
+}

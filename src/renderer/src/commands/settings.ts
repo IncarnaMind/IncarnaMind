@@ -1,15 +1,14 @@
 import { useCallHelpOffer } from "../callHelpOffer";
 import { claudeCodeInstallOfferedNow } from "../claudeCodeInstall";
 import { showOutputLocationSetting } from "../outputFiles";
-import { settingsPageOfferedNow } from "../settingsOffered";
-import { offeredSettingsPages, settingsPageLabels } from "../settingsPages";
+import { settingsPageLabels, settingsPages } from "../settingsPages";
 import { transcribesHere } from "../speechModelDownload";
 import { useAppStore } from "../store";
 import type { Command } from "./registry";
 
 /** Each Settings page but General, which is Settings… itself, opened from ⌘K; and adding a model provider. */
 export const settingsPageCommands: readonly Command[] = [
-  ...offeredSettingsPages
+  ...settingsPages
     .filter((page) => page !== "general")
     .map(
       (page): Command => ({
@@ -19,7 +18,6 @@ export const settingsPageCommands: readonly Command[] = [
         keywords:
           page === "ai" ? ["settings.title", "command.settings.ai.keywords"] : ["settings.title"],
         group: "open",
-        when: () => settingsPageOfferedNow(page),
         reversible: true,
         run: () => useAppStore.getState().openSettings(page),
       }),

@@ -82,7 +82,6 @@ npm install && npm run dev
 <summary><b>更多</b></summary>
 
 - 在 OpenAlex、arXiv 和 PubMed 里搜索论文，保存网页，从 Zotero、BibTeX、RIS 或 CSL JSON 导入引用信息。
-- 添加 MCP 服务器和 `SKILL.md` 技能。凡是可能改动内容的操作，都会先问你。
 - 整个应用都有中文和英文。
 
 </details>

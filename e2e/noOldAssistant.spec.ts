@@ -6,7 +6,6 @@ import * as Y from "yjs";
 import { type CoreBridge, MIND_PROPOSAL_REQUESTS_FIELD } from "../src/core/api";
 import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { targetHash } from "../src/shared/proposals";
-import { startFakeRemote } from "../tests/helpers/remoteMcp";
 import {
   allItem,
   fromFolderMenu,
@@ -25,7 +24,6 @@ import {
   expectReadyDocuments,
   frontMind,
   frontMindName,
-  interceptOpenExternal,
   launchApp,
   newMind,
   openCardMenu,
@@ -40,7 +38,6 @@ import {
   setLanguage,
   setWindowSize,
   stopMeeting,
-  urlsOpened,
   useCloudChatModel,
   writeNote,
 } from "./app";
@@ -769,44 +766,21 @@ function waitingComparison(documentId: string): number[] {
   return Array.from(Y.encodeStateAsUpdate(doc));
 }
 
-// protects=#4257: the old assistant panel, composer, dead selection AI commands, and Connector "Try it in the assistant" stay absent across all four profiles, while reachable features (an earlier version's comparison table with its Accept all and its menu, "Make this a Skill", "Show Tasks", "Start a note from these Documents", and meeting templates) keep working; fails_when=a dead surface reappears or any reachable feature stops working.
+// protects=#4257: the old assistant panel, composer, dead selection AI commands, Settings › Connectors and Settings › Skills stay absent across all four profiles, while reachable features (an earlier version's comparison table with its Accept all and its menu, "Start a note from these Documents", and meeting templates) keep working; fails_when=a dead surface reappears or any reachable feature stops working.
 test("dead old-assistant surfaces stay closed across four profiles while reachable commands keep working (#4257)", async () => {
   test.setTimeout(180_000);
   const sources = await mkdtemp(join(tmpdir(), "incarnamind-doors-"));
   const docPath = join(sources, "contract.txt");
   await writeFile(docPath, "The notice period for termination is thirty days.\n");
-  const fake = await startFakeRemote();
-  const directory = join(sources, "directory.json");
-  await writeFile(
-    directory,
-    JSON.stringify([
-      {
-        id: "wiki",
-        name: "Wiki",
-        publisher: "Wiki Inc.",
-        group: "files",
-        summary: { en: "Search the team wiki", "zh-CN": "搜索团队维基" },
-        subscription: { product: "Wiki Pro" },
-        url: fake.url,
-        signIn: "browser",
-        tools: [
-          { title: { en: "Search the wiki", "zh-CN": "搜索维基" }, changes: false },
-          { title: { en: "Edit a wiki page", "zh-CN": "编辑维基页面" }, changes: true },
-        ],
-      },
-    ]),
-  );
 
   try {
     const launched = await launchApp(dataDir, {
       fakeChat: true,
-      connectorDirectory: directory,
     });
     app = launched.app;
     const window = launched.window;
     await setWindowSize(launched.app, window, 1440, 900);
     await dismissChatSetup(window);
-    await interceptOpenExternal(launched.app);
     await acceptPlainTextKeys(window);
 
     // Seed a Note holding both a plain paragraph and a comparison table, inside its own Folder.
@@ -876,15 +850,6 @@ test("dead old-assistant surfaces stay closed across four profiles while reachab
       }, folderId);
     };
 
-    const clearConnectors = async () => {
-      await window.evaluate(async () => {
-        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        for (const connector of await bridge.listConnectors()) {
-          await bridge.deleteConnector(connector.id);
-        }
-      });
-    };
-
     const selectDraftParagraph = async () => {
       const para = editor.locator("p", { hasText: "Notice period draft sentence." }).first();
       await para.click({ clickCount: 3 });
@@ -915,7 +880,7 @@ test("dead old-assistant surfaces stay closed across four profiles while reachab
       ["edit.explain", "Explain"],
     ] as const;
 
-    const checkProfile = async (profile: "new" | "ownAi" | "model" | "both", hasModel: boolean) => {
+    const checkProfile = async (profile: "new" | "ownAi" | "model" | "both") => {
       await noOldAssistant(window);
       await expect(window.getByTestId("composer")).toHaveCount(0);
 
@@ -942,50 +907,26 @@ test("dead old-assistant surfaces stay closed across four profiles while reachab
       await expect(tableMenu).toBeHidden();
       await noOldAssistant(window);
 
-      if (hasModel) {
-        // Reverse case: "Make this a Skill" still opens its card in the Note.
-        await pointAndClick(window, pageMenuButton(window));
-        const pageMenu = window.getByTestId("page-actions");
-        await expect(pageMenu).toBeVisible();
-        await pageMenu.getByTestId("page-more").hover();
-        const moreMenu = window.getByTestId("page-more-menu");
-        await expect(moreMenu).toBeVisible();
-        await moreMenu.getByTestId("skill.fromMind").click();
-        const skillCard = window.getByTestId("make-skill-editor");
-        await expect(skillCard).toBeVisible({ timeout: 15_000 });
-        await skillCard.getByTestId("make-skill-editor-cancel").click();
-        await expect(window.getByTestId("make-skill")).toHaveCount(0);
-      }
+      await pointAndClick(window, pageMenuButton(window));
+      const pageMenu = window.getByTestId("page-actions");
+      await expect(pageMenu).toBeVisible();
+      await pageMenu.getByTestId("page-more").hover();
+      const moreMenu = window.getByTestId("page-more-menu");
+      await expect(moreMenu).toBeVisible();
+      await expect(moreMenu.getByTestId("skill.fromMind")).toHaveCount(0);
+      await window.keyboard.press("Escape");
+      await expect(pageMenu).toBeHidden();
 
       expect(
         await paletteOffersFromSearch("tasks.show", "Show Tasks"),
         `${profile}: tasks.show`,
       ).toBe(0);
 
-      // Dead Connector button "Try it in the assistant" stays absent on the model profiles.
+      // Settings lists no Connectors page and no Skills page on any profile (#4689).
       await openSettings(window, "general");
       const settings = window.getByTestId("settings");
-      if (!hasModel) {
-        await expect(settings.getByTestId("settings-nav-connectors")).toHaveCount(0);
-      } else {
-        await settings.getByTestId("settings-nav-connectors").click();
-        const page = window.getByTestId("settings-page-connectors");
-        await expect(page).toBeVisible();
-        await page.getByTestId("connector-entry").first().click();
-        const urlsBefore = (await urlsOpened(launched.app)).length;
-        await page.getByTestId("connector-connect").click();
-        await expect.poll(async () => (await urlsOpened(launched.app)).length).toBe(urlsBefore + 1);
-        const authorizeUrl = (await urlsOpened(launched.app)).at(-1);
-        const approved = await fetch(fake.approve(authorizeUrl ?? ""), {
-          signal: AbortSignal.timeout(15_000),
-        });
-        expect(approved.status).toBe(200);
-        const done = page.getByTestId("connector-connected");
-        await expect(done).toContainText("Connected to Wiki.");
-        await expect(done.getByTestId("connector-try")).toHaveCount(0);
-        await expect(done.getByRole("button", { name: "Try it in the assistant" })).toHaveCount(0);
-        await clearConnectors();
-      }
+      await expect(settings.getByTestId("settings-nav-connectors")).toHaveCount(0);
+      await expect(settings.getByTestId("settings-nav-skills")).toHaveCount(0);
       await window.keyboard.press("Escape");
       await expect(settings).toBeHidden();
     };
@@ -993,20 +934,20 @@ test("dead old-assistant surfaces stay closed across four profiles while reachab
     // Profile 1: new (no model, no own AI).
     await clearChatProviders();
     await clearAgents();
-    await checkProfile("new", false);
+    await checkProfile("new");
 
     // Profile 2: ownAi (own AI connected to Other folder, no model).
     await connectOutsideAi(seeded.otherId);
-    await checkProfile("ownAi", false);
+    await checkProfile("ownAi");
 
     // Profile 3: model (in-app model set up, no own AI).
     await clearAgents();
     await connectLocalChatModel(window);
-    await checkProfile("model", true);
+    await checkProfile("model");
 
     // Profile 4: both (in-app model + own AI connected to Other folder).
     await connectOutsideAi(seeded.otherId);
-    await checkProfile("both", true);
+    await checkProfile("both");
 
     // Reverse case: "Start a note from these Documents" still makes a titled Note from All.
     await openAll(window);
@@ -1050,7 +991,6 @@ test("dead old-assistant surfaces stay closed across four profiles while reachab
     await expect(card).toBeVisible();
     await expect(card.getByTestId("make-skill-editor-steps")).toHaveValue(/- \*\*Decisions\*\*$/);
   } finally {
-    await fake.close();
     await rm(sources, { recursive: true, force: true });
   }
 });

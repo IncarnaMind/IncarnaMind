@@ -138,7 +138,9 @@ vi.mock("../../src/renderer/src/components/ExportResultLine", () => ({
   ExportResultLine: () => null,
 }));
 vi.mock("../../src/renderer/src/components/GettingStarted", () => ({ useIsExample: () => false }));
-vi.mock("../../src/renderer/src/components/MakeSkillCard", () => ({ MakeSkillCard: () => null }));
+vi.mock("../../src/renderer/src/components/SaveMeetingTemplateCard", () => ({
+  SaveMeetingTemplateCard: () => null,
+}));
 // The page above the notes is drawn by its own tests; the sheet's audio line is drawn here.
 vi.mock("../../src/renderer/src/components/MeetingInMind", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),

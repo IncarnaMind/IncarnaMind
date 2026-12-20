@@ -109,14 +109,6 @@ export function ConsentDialog() {
                 ))}
               </ul>
               <ProviderDataUseNotice service={request.flow.service} />
-              {request.flow.id === "connectors" && (
-                <p className={dialogTextClass}>
-                  {/* A local Connector's service is "connector:<id>"; a remote one's is its server's origin. */}
-                  {request.flow.service.id.startsWith("connector:")
-                    ? t("connectors.consent.note")
-                    : t("remoteConnectors.consent.note")}
-                </p>
-              )}
               {request.flow.service.id === CHATGPT_SERVICE.id && (
                 <p data-testid="consent-chatgpt-note" className={dialogTextClass}>
                   {t("chatgpt.consent.note")}

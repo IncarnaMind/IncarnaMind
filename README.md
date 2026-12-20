@@ -82,7 +82,6 @@ npm install && npm run dev
 <summary><b>More</b></summary>
 
 - Search OpenAlex, arXiv and PubMed for papers, save web pages, and import references from Zotero, BibTeX, RIS or CSL JSON.
-- Add MCP servers and `SKILL.md` Skills. Anything that could change something asks you first.
 - The whole app is in English and Chinese.
 
 </details>

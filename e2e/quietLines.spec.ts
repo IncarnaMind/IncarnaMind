@@ -123,8 +123,7 @@ for (const language of LANGUAGES) {
       await expect(suggestions.getByTestId("suggestion-counts")).toHaveCount(0);
       await expect(suggestions).not.toContainText(w.today);
 
-      // Privacy: no size for a record with nothing in it, no Clear, and no line for an
-      // Approvals list with nothing in it.
+      // Privacy: no size for a record with nothing in it, and no Clear.
       await showSettingsPage(window, "privacy");
       const record = settings.getByTestId("ai-use-record");
       await expect(record).toBeVisible();
@@ -136,10 +135,6 @@ for (const language of LANGUAGES) {
       await expect(record.getByTestId("ai-use-entries")).toHaveCount(0);
       await expect(record.getByTestId("ai-use-clear")).toHaveCount(0);
       await expect(record).not.toContainText(w.entries);
-      const approvals = settings.getByTestId("approvals-settings");
-      await expect(approvals).toBeAttached();
-      await expect(approvals.getByTestId("approval-policy")).toHaveCount(0);
-      await expect(approvals).not.toContainText(w.nothingChanged);
 
       // Once the record holds an entry, its size and Clear are there.
       await window.evaluate(async () => {

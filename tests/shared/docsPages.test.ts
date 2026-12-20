@@ -109,9 +109,6 @@ const QUOTES: readonly DocQuote[] = [
   { page: "check", key: "claim.reason.analysis" },
   { page: "check", key: "health.state.notRecalculated.one" },
   { page: "data", key: "embeddingProviders.localOnly.label" },
-  { page: "data", key: "skills.make.command" },
-  { page: "data", key: "privacy.skills.body" },
-  { page: "data", key: "approvals.card.alwaysAllow" },
   { page: "data", key: "meetings.words.title" },
   { page: "data", key: "ai.jobs.checks" },
 ];

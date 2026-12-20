@@ -93,16 +93,10 @@ import {
   undoMoves,
 } from "./moves";
 import { untitledFolderName } from "./newFolder";
-import { noModelSetUp } from "./noModelSetUp";
 import { useNotices } from "./notices";
 import type { ObjectRef } from "./objects";
 import { useRequests } from "./requests";
-import {
-  pagesOffered,
-  resolveSettingsPage,
-  type SettingsPage,
-  type SettingsTarget,
-} from "./settingsPages";
+import { resolveSettingsPage, type SettingsPage, type SettingsTarget } from "./settingsPages";
 import { focusTabContent, rememberTabReturn, returnFocusAfterTabClose } from "./tabFocus";
 import { tabTitle } from "./tabs";
 import { asOneStep, makeInTurn, sayWhileSlow, type Undoable, UndoRefused, useUndo } from "./undo";
@@ -166,8 +160,6 @@ export interface AppState extends LayoutSlice {
   settings: Settings | null;
   /** Whether Questions can be asked. Set once loaded, then follows the core's event. */
   chatReadiness: ChatReadiness | null;
-  /** Whether a Connector is on. Set once loaded, then follows the core's event. */
-  connectorsOn: boolean;
   /** Most recently added first. */
   documents: Document[];
   /**
@@ -592,7 +584,6 @@ type PushedList =
   | "tags"
   | "skills"
   | "chatReadiness"
-  | "connectorsOn"
   | "embeddingModel"
   | "embedding"
   | "rerank"
@@ -612,12 +603,6 @@ function readList<T>(list: PushedList, request: Promise<T>, readAt: Map<PushedLi
 /** Whether the list was pushed after `load` read it. */
 const pushedSince = (list: PushedList, readAt: Map<PushedList, number>) =>
   (lastPushed.get(list) ?? 0) > (readAt.get(list) ?? 0);
-
-const offeredNow = (state: Pick<AppState, "chatReadiness" | "connectorsOn">) =>
-  pagesOffered({
-    noModel: noModelSetUp(state.chatReadiness),
-    connectorsOn: state.connectorsOn,
-  });
 
 const LOADED_KEY = "incarnamind.window.loaded";
 
@@ -1054,7 +1039,6 @@ export const useAppStore = create<AppState>()((set, get) => {
     pickingDocuments: false,
     settings: null,
     chatReadiness: null,
-    connectorsOn: false,
     documents: [],
     heldDocuments: null,
     keptCitationTexts: [],
@@ -1162,7 +1146,6 @@ export const useAppStore = create<AppState>()((set, get) => {
           linkedFolders,
           keptCitationTexts,
           everyExample,
-          connectors,
           rerank,
           privacy,
         ] = await Promise.all([
@@ -1177,7 +1160,6 @@ export const useAppStore = create<AppState>()((set, get) => {
           readList("linkedFolders", core.listLinkedFolders(), readAt),
           readList("keptCitationTexts", core.listKeptCitationTexts(), readAt),
           readEveryExample(),
-          readList("connectorsOn", core.listConnectors(), readAt),
           readList("rerank", core.getRerankSettings(), readAt),
           readList("privacy", core.getPrivacySettings(), readAt),
           documentsRead,
@@ -1210,11 +1192,10 @@ export const useAppStore = create<AppState>()((set, get) => {
           settings,
           keptCitationTexts,
           chatReadiness,
-          connectorsOn: connectors.some((connector) => connector.enabled),
           folders,
           embeddingModel,
           tags,
-          skills,
+          skills: skills.filter((skill) => skill.meetingTemplate),
           embedding,
           rerank,
           privacy,
@@ -1242,7 +1223,7 @@ export const useAppStore = create<AppState>()((set, get) => {
           void get().updateSettings({ device: { openedBefore: true } });
         }
         await get().refreshLibrary();
-        tickIndexed(connectors.length);
+        tickIndexed();
       } catch (error) {
         set({ status: { kind: "failed", message: errorMessage(error, t) } });
       }
@@ -1797,13 +1778,13 @@ export const useAppStore = create<AppState>()((set, get) => {
       // Also a click handler: anything but a page name opens General.
       set({
         settingsOpen: true,
-        settingsPage: resolveSettingsPage(page, offeredNow(get())),
+        settingsPage: resolveSettingsPage(page),
         settingsAt: at ?? null,
       });
     },
 
     showSettingsPage(page) {
-      set({ settingsPage: resolveSettingsPage(page, offeredNow(get())) });
+      set({ settingsPage: resolveSettingsPage(page) });
     },
 
     closeSettings() {
@@ -2234,7 +2215,7 @@ export const useAppStore = create<AppState>()((set, get) => {
 
     restoreBuiltInSkills: () =>
       attempt(async () => {
-        await core.restoreBuiltInSkills();
+        await core.restoreBuiltInSkills({ meetingTemplatesOnly: true });
       }),
   };
 });
@@ -2322,11 +2303,11 @@ export const exampleMindIds = (state: Pick<AppState, "examples" | "otherExamples
 const readOwnDocument = (document: Document, state: AppState) =>
   isSearchable(document.status) && isOwnDocument(document, allExamples(state));
 
-/** Ticks "Add your Documents" once a Document of the User's own has been read, or there are Connectors. */
-function tickIndexed(connectors: number): void {
+/** Ticks "Add your Documents" once a Document of the User's own has been read. */
+function tickIndexed(): void {
   const state = useAppStore.getState();
   const { documents, updateGettingStarted } = state;
-  if (connectors > 0 || documents.some((each) => readOwnDocument(each, state)))
+  if (documents.some((each) => readOwnDocument(each, state)))
     updateGettingStarted({ indexed: true });
 }
 
@@ -2404,12 +2385,6 @@ core.on("privacy.changed", (privacy) => {
  * sends it only while the User agrees, and drops it otherwise.
  */
 export { recordUsage };
-
-core.on("connectors.changed", (connectors) => {
-  pushed("connectorsOn");
-  useAppStore.setState({ connectorsOn: connectors.some((connector) => connector.enabled) });
-  tickIndexed(connectors.length);
-});
 
 // An Answer to a Question of the User's own: anything but the example Answer, written again.
 // Only one that arrives: not one refused or failed (#766).
@@ -2499,10 +2474,10 @@ core.on("tags.changed", (tags) => {
   useAppStore.setState({ tags });
 });
 
-// Skills are imported, turned on or off, or removed, through this window or another.
+// Meeting templates are imported, turned on or off, or removed, through this window or another.
 core.on("skills.changed", (skills) => {
   pushed("skills");
-  useAppStore.setState({ skills });
+  useAppStore.setState({ skills: skills.filter((skill) => skill.meetingTemplate) });
 });
 
 // Documents' Tags, or their tagging, changed: by the User, by automatic tagging, or with a deleted Tag.

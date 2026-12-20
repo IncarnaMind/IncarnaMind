@@ -12,7 +12,6 @@ const MIND_MORE = [
   "mind.removeAsSource",
   "mind.dontCiteTranscript",
   "mind.citeTranscriptAgain",
-  "skill.fromMind",
   "mind.tidy",
   "folder.newWith",
 ] as const;

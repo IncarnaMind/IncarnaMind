@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { pagesOffered } from "../src/renderer/src/settingsPages";
+import { settingsPages } from "../src/renderer/src/settingsPages";
 import {
   createDataFolder,
   expectHomeInFront,
@@ -105,7 +105,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await setLanguage(window, "en");
     await openSettings(window, "general");
     await setLanguage(window, language);
-    for (const page of pagesOffered({ noModel: true, connectorsOn: false })) {
+    for (const page of settingsPages) {
       await showSettingsPage(window, page);
       await expectNamed(window, `Settings, ${page}`);
     }

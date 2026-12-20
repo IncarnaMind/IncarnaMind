@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge, LinkedFolder } from "../src/core/api";
-import { pagesOffered } from "../src/renderer/src/settingsPages";
+import { settingsPages } from "../src/renderer/src/settingsPages";
 import {
   coreOf,
   createDataFolder,
@@ -163,7 +163,7 @@ test("first run and every Settings page", async () => {
     await assertNoBuiltInChatModel(window);
     await window.getByRole("button", { name: "Settings" }).click();
     const settings = window.getByTestId("settings");
-    for (const page of pagesOffered({ noModel: true, connectorsOn: false })) {
+    for (const page of settingsPages) {
       await settings.getByTestId(`settings-nav-${page}`).click();
       await expect(settings).toHaveAttribute("data-page", page);
       await expect(settings.getByTestId(`settings-page-${page}`)).not.toBeEmpty();

@@ -7,9 +7,20 @@
  * per-stretch breakdown report where every request's stretches sum to its wall-clock time.
  */
 import { constants as fsConstants } from "node:fs";
-import { access, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  appendFile,
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import crossSpawn from "cross-spawn";
 import type {
@@ -83,6 +94,9 @@ interface ProfileArgs {
   model?: string;
   mode?: LiveConversationMode;
   requestsFile?: string;
+  docsDir?: string;
+  docsFolderName?: string;
+  repliesFile?: string;
   appPath?: string;
   dataDir?: string;
   outPath?: string;
@@ -227,6 +241,9 @@ function parseArgs(argv: readonly string[], registeredShapes: readonly LiveShape
       }
       out.mode = value;
     } else if (arg === "--requests") out.requestsFile = resolve(next());
+    else if (arg === "--docs-dir") out.docsDir = resolve(next());
+    else if (arg === "--docs-folder-name") out.docsFolderName = next();
+    else if (arg === "--replies") out.repliesFile = resolve(next());
     else if (arg === "--app") out.appPath = resolve(next());
     else if (arg === "--data-dir") out.dataDir = resolve(next());
     else if (arg === "--out") out.outPath = resolve(next());
@@ -567,6 +584,45 @@ function extractScopedTraceInfo(
   };
 }
 
+async function appendReplyJsonl(
+  filePath: string,
+  entry: {
+    at: string;
+    repeat: number;
+    mode: "note" | "standalone";
+    lang: PromptLang;
+    shape: string;
+    label: string;
+    prompt: string;
+    reply: string;
+    noteText: string | null;
+    errors: readonly string[];
+  },
+): Promise<void> {
+  await mkdir(dirname(filePath), { recursive: true });
+  await appendFile(filePath, `${JSON.stringify(entry)}\n`, "utf8");
+}
+
+async function copyDocsDirAsBytes(sourceDir: string, targetDir: string): Promise<string[]> {
+  const entries = (await readdir(sourceDir))
+    .filter((name) => !name.startsWith("."))
+    .sort((a, b) => a.localeCompare(b));
+  const outPaths: string[] = [];
+  for (const name of entries) {
+    const srcPath = join(sourceDir, name);
+    const info = await stat(srcPath);
+    if (!info.isFile()) continue;
+    const bytes = await readFile(srcPath);
+    const dstPath = join(targetDir, name);
+    await writeFile(dstPath, bytes);
+    outPaths.push(dstPath);
+  }
+  if (outPaths.length === 0) {
+    throw new Error(`--docs-dir contains no files: ${sourceDir}`);
+  }
+  return outPaths;
+}
+
 async function runNoteRepeat(options: {
   repeat: number;
   host: LiveCoreHost;
@@ -575,6 +631,8 @@ async function runNoteRepeat(options: {
   programId: LiveProgramId;
   customAcpCommand?: string;
   docPaths: readonly string[];
+  docsFolderName?: string;
+  repliesFile?: string;
   extraInFolderDocPaths?: readonly string[];
   extraOutsideDocPaths?: readonly string[];
   langs: readonly PromptLang[];
@@ -595,6 +653,8 @@ async function runNoteRepeat(options: {
     programId,
     customAcpCommand,
     docPaths,
+    docsFolderName,
+    repliesFile,
     extraInFolderDocPaths,
     extraOutsideDocPaths,
     langs,
@@ -608,7 +668,7 @@ async function runNoteRepeat(options: {
   let noteModelApplied = true;
   let noteModelUsed: string | null = programId === "goose" ? (options.model ?? null) : null;
 
-  const folderName = `Northwind Profile R${options.repeat}`;
+  const folderName = docsFolderName ?? `Northwind Profile R${options.repeat}`;
   const folderId = await host.createFolder(folderName);
   const folderNameById = new Map<string, string>([[folderId, folderName]]);
   const coreDocIds = await host.addDocuments([...docPaths]);
@@ -868,10 +928,15 @@ async function runNoteRepeat(options: {
       let inspected: InspectedNote | null = null;
       const wroteNoteApplied = (settledEvent?.applied ?? []).some((c) => c.mindId === mindId);
       const allDocuments =
-        isWriter || isChecker || customRequests || wroteNoteApplied || testCase.scopeTarget
+        isWriter ||
+        isChecker ||
+        customRequests ||
+        wroteNoteApplied ||
+        testCase.scopeTarget ||
+        repliesFile
           ? await host.listDocuments()
           : [];
-      if (isWriter || isChecker || customRequests || wroteNoteApplied) {
+      if (isWriter || isChecker || customRequests || wroteNoteApplied || repliesFile) {
         let snapshot = await host.readMindSnapshot(mindId);
         let acceptedProposals = false;
         if ((isWriter || wroteNoteApplied) && snapshot) {
@@ -1046,6 +1111,20 @@ async function runNoteRepeat(options: {
           errors,
         }),
       );
+      if (repliesFile) {
+        await appendReplyJsonl(repliesFile, {
+          at: new Date().toISOString(),
+          repeat: options.repeat,
+          mode: "note",
+          lang,
+          shape: testCase.shape,
+          label: testCase.label,
+          prompt: testCase.notePrompt,
+          reply: settledEvent?.reply ?? "",
+          noteText: inspected?.text ?? "",
+          errors,
+        });
+      }
     }
   };
 
@@ -1137,6 +1216,7 @@ async function runStandaloneRepeat(options: {
   acpArgs: readonly string[];
   docsDir: string;
   wireOut: string;
+  repliesFile?: string;
   langs: readonly PromptLang[];
   selectedShapes: readonly LiveShape[];
   timeoutMs: number;
@@ -1435,6 +1515,20 @@ async function runStandaloneRepeat(options: {
             errors,
           }),
         );
+        if (options.repliesFile) {
+          await appendReplyJsonl(options.repliesFile, {
+            at: new Date().toISOString(),
+            repeat: options.repeat,
+            mode: "standalone",
+            lang,
+            shape: testCase.shape,
+            label: testCase.label,
+            prompt: testCase.standalonePrompt,
+            reply: turnReply,
+            noteText: null,
+            errors,
+          });
+        }
       }
     } finally {
       try {
@@ -1489,6 +1583,9 @@ async function main() {
         "  --model <name>      Model override (for Goose, sets GOOSE_MODEL in both Note and standalone)",
         "  --mode <asks|acts>  Conversation permission mode before turn 1 (Note only: asks=Asks first, acts=On its own)",
         "  --requests <file>   Custom request file (JSON array or newline-delimited prompts) to run against Note",
+        "  --docs-dir <dir>    Use files from this folder (read as raw bytes) instead of the built-in two",
+        "  --docs-folder-name <name>  Folder name in the Library for the Documents (default: folder basename or Northwind Profile)",
+        "  --replies <file>    Append one JSON line per request with its reply and the Note text after it",
         "  --repeats <n>       Number of repeats per cell (default: 1)",
         "  --langs <en,zh>     Comma-separated languages (default: en,zh)",
         `  --shapes <list>     Comma-separated shapes: ${allShapeNames} (default: ${defaultShapeNames})`,
@@ -1550,11 +1647,17 @@ async function main() {
     ]);
 
     const docPaths: string[] = [];
-    for (const doc of TEST_DOCUMENTS) {
-      const filePath = join(docsDir, doc.filename);
-      await writeFile(filePath, doc.content, "utf8");
-      docPaths.push(filePath);
+    if (args.docsDir) {
+      docPaths.push(...(await copyDocsDirAsBytes(args.docsDir, docsDir)));
+    } else {
+      for (const doc of TEST_DOCUMENTS) {
+        const filePath = join(docsDir, doc.filename);
+        await writeFile(filePath, doc.content, "utf8");
+        docPaths.push(filePath);
+      }
     }
+    const effectiveDocsFolderName =
+      args.docsFolderName ?? (args.docsDir ? basename(args.docsDir) : undefined);
     const extraInFolderDocPaths: string[] = [];
     const extraOutsideDocPaths: string[] = [];
     const extraInFolderDocs = selectedShapes.flatMap(
@@ -1733,6 +1836,8 @@ async function main() {
         startedAt,
         workspaceDir,
         docsDir,
+        ...(effectiveDocsFolderName ? { docsFolderName: effectiveDocsFolderName } : {}),
+        ...(args.repliesFile ? { repliesFile: args.repliesFile } : {}),
         docPaths,
         tapShim,
         wireOut,
@@ -1766,6 +1871,8 @@ async function main() {
           programId: spec.id,
           ...(spec.id === "custom-acp" ? { customAcpCommand: tapShim } : {}),
           docPaths,
+          ...(effectiveDocsFolderName ? { docsFolderName: effectiveDocsFolderName } : {}),
+          ...(args.repliesFile ? { repliesFile: args.repliesFile } : {}),
           ...(extraInFolderDocPaths.length > 0 ? { extraInFolderDocPaths } : {}),
           ...(extraOutsideDocPaths.length > 0 ? { extraOutsideDocPaths } : {}),
           langs: args.langs,
@@ -1793,6 +1900,7 @@ async function main() {
           acpArgs: standaloneArgs,
           docsDir,
           wireOut,
+          ...(args.repliesFile ? { repliesFile: args.repliesFile } : {}),
           langs: args.langs,
           selectedShapes: standaloneShapes,
           timeoutMs,

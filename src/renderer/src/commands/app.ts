@@ -12,7 +12,6 @@ import { openFigureSchedule, tieOutFigures } from "../figures";
 import { useFindSources } from "../findSources";
 import { translateNow } from "../i18n";
 import { currentTabOf } from "../layoutSlice";
-import { canStartSkillDraft, startSkillFromMind } from "../makeSkill";
 import { checkFromAssistant, showCheckCard } from "../mindCheck";
 import { useMindTools } from "../mindTools";
 import { forgetNewMindKeys, holdNewMindKeys } from "../newMindKeys";
@@ -390,22 +389,6 @@ const appCommands: readonly Command[] = [
     run: (ctx) => {
       const mindId = mindLiveShown(ctx);
       if (mindId) return startContradictionCheck(mindId);
-    },
-  },
-  {
-    // The AI drafts it in the Mind's card; nothing is saved until the User saves it.
-    id: "skill.fromMind",
-    label: "skills.make.command",
-    keywords: ["skills.settings.title"],
-    group: "main",
-    reversible: true,
-    when: (ctx) => {
-      const mindId = mindLiveShown(ctx);
-      return onlyOne(ctx) && mindId !== null && canStartSkillDraft(mindId);
-    },
-    run: (ctx) => {
-      const mindId = mindLiveShown(ctx);
-      if (mindId) return startSkillFromMind(mindId);
     },
   },
   {

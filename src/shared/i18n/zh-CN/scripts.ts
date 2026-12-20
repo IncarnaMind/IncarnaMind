@@ -40,17 +40,8 @@ export const messages = {
   "scripts.card.skill": "技能",
   "scripts.card.title": "{skill} 想运行 {script}",
   "scripts.card.wouldRun": "它将运行",
-  "scripts.settings.body": "没有沙盒：脚本在这台电脑上运行，每次运行前先问你。",
-  "scripts.settings.bodySandboxed": "脚本在沙盒中运行，每次运行前先问你。",
-  "scripts.settings.bodySandboxed.details":
-    "无法访问你的个人文件夹、IncarnaMind 的数据、其他应用的临时文件或其他磁盘，只能写入自己的工作文件夹，也不能访问互联网。除非你为某个技能选择了“始终运行”，每次运行前都会先问你。",
-  "scripts.settings.enabled": "允许技能运行它们的脚本",
   "scripts.settings.problem.sandboxMissing":
     "沙盒无法启动，整文件数据分析已关闭：请安装 {packages}，然后重启 IncarnaMind。",
   "scripts.settings.problem.sandboxStart":
     "这台电脑不允许 IncarnaMind 启动沙盒，整文件数据分析已关闭。",
-  "scripts.settings.seconds": "秒",
-  "scripts.settings.timeout": "脚本运行超过此时长即停止：",
-
-  "scripts.settings.title": "技能脚本",
 } satisfies Record<keyof typeof english, string>;
