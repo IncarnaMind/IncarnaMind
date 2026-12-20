@@ -117,11 +117,14 @@ export function holdMountedTabEditor(tabId: string, mindId: string, editor: Edit
   entry.mounted += 1;
   return () => {
     entry.mounted = Math.max(0, entry.mounted - 1);
-    if (entry.mounted === 0 && entry.pendingDestroy) {
-      finishDestroy(entry);
-    } else if (entry.mounted === 0) {
-      evictOverflow();
-    }
+    if (entry.mounted > 0) return;
+    // Destroy after React finishes every sibling and child layout/passive unmount cleanup for
+    // this editor so nothing touches `editor.view` after `editor.destroy()`.
+    queueMicrotask(() => {
+      if (entry.mounted > 0) return;
+      if (entry.pendingDestroy) finishDestroy(entry);
+      else evictOverflow();
+    });
   };
 }
 

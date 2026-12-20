@@ -88,7 +88,7 @@ describe("tabEditors", () => {
     expect(first.editor.isDestroyed).toBe(true);
   });
 
-  test("defers destroying a mounted editor until it unmounts, and cleans up when a tab copy ends", () => {
+  test("defers destroying a mounted editor until after unmount cleanups, and cleans up when a tab copy ends", async () => {
     const doc = new Y.Doc();
     const { editor } = acquireTabEditor(
       "tab-1",
@@ -96,10 +96,16 @@ describe("tabEditors", () => {
       { doc, readOnly: false, history: null },
       fakeEditor,
     );
-    const unmount = holdMountedTabEditor("tab-1", "mind-1", editor);
+    const unmountLayout = holdMountedTabEditor("tab-1", "mind-1", editor);
+    const unmountPassive = holdMountedTabEditor("tab-1", "mind-1", editor);
     destroyTabEditor("tab-1", "mind-1");
     expect(editor.isDestroyed).toBe(false);
-    unmount();
+    unmountLayout();
+    expect(editor.isDestroyed).toBe(false);
+    unmountPassive();
+    // Stays alive synchronously so child cleanups in the same commit still see editor.view.
+    expect(editor.isDestroyed).toBe(false);
+    await Promise.resolve();
     expect(editor.isDestroyed).toBe(true);
     expect((editor as unknown as { keepAlive?: boolean }).keepAlive).toBe(false);
 

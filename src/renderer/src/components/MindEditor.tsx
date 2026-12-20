@@ -433,7 +433,7 @@ function useTabPlaceKept(
     return () => {
       stopFocus();
       release();
-      editor.view.dom.removeEventListener("focusout", leaving);
+      if (!editor.isDestroyed) editor.view.dom.removeEventListener("focusout", leaving);
       const bound = editor.isDestroyed ? null : ySyncPluginKey.getState(editor.state)?.binding;
       if (!bound) return;
       const relative = (position: number) =>
@@ -725,6 +725,11 @@ function MindEditorView({
       }
     };
   }, [tabId, mindId, editor, host]);
+  // Hold through passive effect unmount too so child useEffect cleanups finish before destroy.
+  useEffect(
+    () => (tabId ? holdMountedTabEditor(tabId, mindId, editor) : undefined),
+    [tabId, mindId, editor],
+  );
 
   // Before the effects of what the editor holds, which find the history's steps by it.
   useLayoutEffect(() => {

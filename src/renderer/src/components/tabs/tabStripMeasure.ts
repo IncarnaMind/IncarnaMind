@@ -50,10 +50,25 @@ function measureStripTabs(list: HTMLElement, tabs: readonly HTMLElement[]) {
   });
 }
 
+const ghostWidthOf = (controls: HTMLElement | null) =>
+  controls?.querySelector<HTMLElement>(".note-check-ghost")?.offsetWidth ?? 0;
+
+function applyRun(element: HTMLElement, run: number | null, gap: number): void {
+  if (run !== null) {
+    element.style.setProperty("--tab-run", `${run}px`);
+    element.style.setProperty("--tab-run-gap", `${gap}px`);
+  } else {
+    element.style.removeProperty("--tab-run");
+    element.style.removeProperty("--tab-run-gap");
+  }
+}
+
 export interface FitCache {
   bandWidth: number;
   controlsWidth: number;
+  ghostWidth: number;
   room: number;
+  reservedRoom: number;
   run: number | null;
   gap: number;
   hiding: number;
@@ -84,17 +99,18 @@ export function tryCachedStripFit(
 ): FitOutcome | null {
   if (
     !cache ||
-    cache.room < SHOWN_LEAST_PX + END_GAP + leadNow ||
+    tabs.length !== cache.measured.length ||
+    cache.reservedRoom < SHOWN_LEAST_PX + END_GAP + leadNow ||
     band.clientWidth !== cache.bandWidth
   ) {
     return null;
   }
   const controlsEmpty = controlsEl !== null && controlsEl.childElementCount === 0;
   const controlsWidth = controlsEl?.offsetWidth ?? 0;
-  if (
-    !(controlsWidth === cache.controlsWidth || (controlsEmpty && cache.controlsWidth > 0)) ||
-    controlsEl?.querySelector(".note-check:is([data-running], [data-held])")
-  ) {
+  const sameControls =
+    (controlsWidth === cache.controlsWidth && ghostWidthOf(controlsEl) === cache.ghostWidth) ||
+    (controlsEmpty && cache.controlsWidth > 0);
+  if (!sameControls || controlsEl?.querySelector(".note-check:is([data-running], [data-held])")) {
     return null;
   }
   const result = fitStrip({
@@ -107,27 +123,23 @@ export function tryCachedStripFit(
   });
   if (result.squeezed || (result.run !== null && result.first === result.last)) return null;
   const hiding = result.run === null ? 0 : tabs.length - (result.last - result.first + 1);
-  if (result.run !== cache.run || result.gap !== cache.gap) {
-    if (result.run !== null) {
-      element.style.setProperty("--tab-run", `${result.run}px`);
-      element.style.setProperty("--tab-run-gap", `${result.gap}px`);
-    } else {
-      element.style.removeProperty("--tab-run");
-      element.style.removeProperty("--tab-run-gap");
-    }
+  const runChanged = result.run !== cache.run || result.gap !== cache.gap;
+  if (runChanged) {
+    applyRun(element, result.run, result.gap);
     cache.run = result.run;
     cache.gap = result.gap;
   }
+  const currentScroll = runChanged ? element.scrollLeft : was;
+  const scrollChanged = Math.abs(currentScroll - result.scrollLeft) >= 0.5;
+  if (scrollChanged) element.scrollLeft = result.scrollLeft;
   if (hiding > 0) {
     if (band.dataset.fit !== "cut") band.dataset.fit = "cut";
   } else if ("fit" in band.dataset) {
     band.removeAttribute("data-fit");
   }
-  const scrollChanged = Math.abs(was - result.scrollLeft) >= 0.5;
-  if (scrollChanged) element.scrollLeft = result.scrollLeft;
   return {
     hiding,
-    restedAt: scrollChanged ? result.scrollLeft : was,
+    restedAt: scrollChanged ? element.scrollLeft : currentScroll,
     first: result.first,
     last: result.last,
     cache,
@@ -250,14 +262,16 @@ export function fitStripLayout(
       controls?.style.removeProperty("--note-check-reserve");
     }
     const hiding = result.run === null ? 0 : tabs.length - (result.last - result.first + 1);
-    return { result, hiding, tight, squeezed, free, least, measured };
+    return { result, hiding, tight, squeezed, free, reserved: lastRoom - taken, least, measured };
   };
 
   let outcome = fitOnce(0);
   let finalRoom = outcome.free;
+  let finalReserved = outcome.reserved;
   if (outcome.hiding > 0) {
     const nextRoom = outcome.free - SHOW_ALL_PX;
-    const canReuse = !outcome.tight && !outcome.squeezed && nextRoom >= outcome.least;
+    const nextReserved = outcome.reserved - SHOW_ALL_PX;
+    const canReuse = !outcome.tight && !outcome.squeezed && nextReserved >= outcome.least;
     const alone =
       canReuse && shown >= 0 ? fitMeasured(outcome.measured, 0, shown, nextRoom - END_GAP) : null;
     if (canReuse && !(alone?.squeezed && alone.first === shown && alone.last === shown)) {
@@ -265,36 +279,33 @@ export function fitStripLayout(
       const hiding = result.run === null ? 0 : tabs.length - (result.last - result.first + 1);
       outcome = { ...outcome, result, hiding };
       finalRoom = nextRoom;
+      finalReserved = nextReserved;
     } else {
       outcome = fitOnce(SHOW_ALL_PX);
       finalRoom = outcome.free;
+      finalReserved = outcome.reserved;
     }
   }
   const { result, hiding } = outcome;
-  if (result.run !== null) {
-    element.style.setProperty("--tab-run", `${result.run}px`);
-    element.style.setProperty("--tab-run-gap", `${result.gap}px`);
+  if (result.run !== null) applyRun(element, result.run, result.gap);
+  if (Math.abs(element.scrollLeft - result.scrollLeft) >= 0.5) {
+    element.scrollLeft = result.scrollLeft;
   }
   if (hiding > 0) band.dataset.fit = "cut";
-  const scrollChanged = Math.abs(was - result.scrollLeft) >= 0.5;
-  if (scrollChanged) element.scrollLeft = result.scrollLeft;
+  else band.removeAttribute("data-fit");
   const cache =
     !outcome.tight && !outcome.squeezed && !controlsEmpty
       ? {
           bandWidth: band.clientWidth,
           controlsWidth: controlsEl?.offsetWidth ?? 0,
+          ghostWidth: ghostWidthOf(controlsEl),
           room: finalRoom,
+          reservedRoom: finalReserved,
           run: result.run,
           gap: result.gap,
           hiding,
           measured: outcome.measured,
         }
       : null;
-  return {
-    hiding,
-    restedAt: scrollChanged ? result.scrollLeft : was,
-    first: result.first,
-    last: result.last,
-    cache,
-  };
+  return { hiding, restedAt: element.scrollLeft, first: result.first, last: result.last, cache };
 }
