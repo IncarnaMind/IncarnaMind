@@ -56,6 +56,9 @@ function makeRunner() {
   const runs: { client: OwnAiClient; model?: string; listModels?: boolean }[] = [];
   const installedByClient = new Map<OwnAiClient, boolean>();
   const freshByClient = new Map<OwnAiClient, boolean>();
+  let onStatus:
+    | ((client: OwnAiClient) => Promise<Awaited<ReturnType<OwnAiRunner["status"]>>>)
+    | null = null;
   let onRun:
     | ((
         request: Parameters<OwnAiRunner["run"]>[0],
@@ -66,6 +69,7 @@ function makeRunner() {
     installed: async (client) => installedByClient.get(client) ?? true,
     preflightFresh: async (client) => freshByClient.get(client) ?? true,
     status: async (client) => {
+      if (onStatus) return onStatus(client);
       if (!(installedByClient.get(client) ?? true)) return { kind: "missing" };
       freshByClient.set(client, true);
       return { kind: "ready" };
@@ -90,6 +94,9 @@ function makeRunner() {
     },
     setFresh: (client: OwnAiClient, value: boolean) => {
       freshByClient.set(client, value);
+    },
+    setOnStatus: (fn: typeof onStatus) => {
+      onStatus = fn;
     },
     setOnRun: (fn: typeof onRun) => {
       onRun = fn;
@@ -412,5 +419,70 @@ describe("model picked for one AI program stays with it (#4104)", () => {
       lifetime.abort();
       db.close();
     }
+  });
+
+  // protects=Case 3 public Core wiring (#4104): through startCore, a blank Note's first Send stopped during preflight moves the choice onto the new conversation and emits agents.noteModel for both the new conversation and the blank Note; fails_when=public agents.noteModel forwarding or blank-to-conversation move breaks
+  it("Case 3 (public Core): emits agents.noteModel for both the new conversation and the blank Note when a first Send stops during preflight", async () => {
+    const env = await createEnv();
+    const run = makeRunner();
+    run.setOnRun(async (request) => {
+      if (request.listModels) request.progress?.({ kind: "models", models: CLAUDE_MODELS });
+      request.progress?.({ kind: "model", model: request.model ?? "claude-default" });
+      return { kind: "finished", reply: "OK." };
+    });
+
+    const first = await env.open(run.adapter);
+    const warmNote = await first.core.createMind({ title: "Warm note" });
+    const blankNote = await first.core.createMind({ title: "Blank note" });
+    await first.core.setOwnAiProgram("claude-code", true);
+    const claudeId =
+      (await first.core.getAgents()).pairings.find((p) => p.client === "claude-code")?.id ?? "";
+    const warmStart = await first.core.askInNote({
+      mindId: warmNote.id,
+      pairingId: claudeId,
+      words: "Warm",
+    });
+    expect(warmStart.kind).toBe("started");
+    const warmConvId = warmStart.kind === "started" ? warmStart.conversationId : "";
+    await first.waitForTurns(1);
+    first.core.close();
+
+    // After restart, saved models exist without a live run yet; gate status so Stop interrupts preflight.
+    const enteredStatus = Promise.withResolvers<void>();
+    const statusGate = Promise.withResolvers<Awaited<ReturnType<OwnAiRunner["status"]>>>();
+    run.setOnStatus(async () => {
+      enteredStatus.resolve();
+      return statusGate.promise;
+    });
+    const second = await env.open(run.adapter);
+    await second.core.chooseNoteModel(blankNote.id, null, "claude-alt", claudeId);
+    const modelEvents: Array<{ conversationId: string | null; mindId: string | null }> = [];
+    second.core.on("agents.noteModel", (event) => modelEvents.push(event));
+
+    const pendingAsk = second.core.askInNote({
+      mindId: blankNote.id,
+      conversationId: null,
+      pairingId: claudeId,
+      words: "Stopped first send through Core",
+    });
+    await enteredStatus.promise;
+    await second.core.stopInNote(blankNote.id);
+    statusGate.resolve({ kind: "signed-out" });
+
+    const started = await pendingAsk;
+    expect(started.kind).toBe("started");
+    if (started.kind !== "started") throw new Error("Expected started");
+    const newConvId = started.conversationId;
+    await second.waitForTurns(1);
+    expect(second.ended[0]?.state).toBe("stopped");
+
+    expect(modelEvents).toContainEqual({ conversationId: newConvId, mindId: blankNote.id });
+    expect(modelEvents).toContainEqual({ conversationId: null, mindId: blankNote.id });
+
+    await second.core.chooseNoteModel(warmNote.id, warmConvId, null, claudeId);
+    expect((await second.core.noteModels(blankNote.id, newConvId, claudeId)).chosenModel).toBe(
+      "claude-alt",
+    );
+    expect((await second.core.noteModels(blankNote.id, null, claudeId)).chosenModel).toBeNull();
   });
 });

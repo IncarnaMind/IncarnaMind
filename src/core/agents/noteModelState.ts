@@ -14,10 +14,11 @@ export interface NoteModelStateDeps {
   newId: () => string;
   now: () => string;
   listed: ReadonlyMap<OwnAiClient, readonly OwnAiModel[]>;
-  previouslyOffered: ReadonlyMap<OwnAiClient, ReadonlySet<string>>;
+  previouslyOffered: Map<OwnAiClient, Set<string>>;
   invalidatedClients: ReadonlySet<OwnAiClient>;
   chosenModels: Map<string, ChosenModelEntry>;
   pendingModels: Map<string, Map<string, PendingModelEntry>>;
+  agentClient?: (pairingId: string) => OwnAiClient | null;
   modeled?: (conversationId: string | null, mindId: string | null) => void;
 }
 
@@ -122,10 +123,26 @@ export function createNoteModelState(deps: NoteModelStateDeps) {
     }
   };
 
+  const rememberSaved = (pairingIds: readonly string[], client?: OwnAiClient): void => {
+    for (const pairingId of pairingIds) {
+      const saved = notePairingModels.read(deps.db, pairingId)?.models;
+      if (!saved || saved.length === 0) continue;
+      const target = client ?? deps.agentClient?.(pairingId);
+      if (!target) continue;
+      let seen = deps.previouslyOffered.get(target);
+      if (!seen) {
+        seen = new Set<string>();
+        deps.previouslyOffered.set(target, seen);
+      }
+      for (const each of saved) seen.add(each.value);
+    }
+  };
+
   return {
     offersFor,
     wasOffered,
     canChooseFor,
+    rememberSaved,
     resolveExplicit,
     resolveStored,
     movePending,

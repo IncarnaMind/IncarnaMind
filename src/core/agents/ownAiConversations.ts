@@ -985,6 +985,28 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     },
     { once: true },
   );
+  const modelState = createNoteModelState({
+    db: options.db,
+    newId: options.newId,
+    now: options.now,
+    listed,
+    previouslyOffered,
+    invalidatedClients,
+    chosenModels,
+    pendingModels,
+    agentClient: (pairingId) => {
+      const client = options.agentClient?.(pairingId);
+      return client && isNoteConversationClient(client) ? client : null;
+    },
+    ...(options.modeled && { modeled: options.modeled }),
+  });
+  const {
+    offersFor,
+    wasOffered,
+    canChooseFor: canChooseModelFor,
+    resolveExplicit: resolveExplicitModel,
+    resolveStored: resolveStoredModel,
+  } = modelState;
   const dropClientState = (
     client?: OwnAiClient,
     opts?: { replaced?: boolean; invalidated?: boolean },
@@ -1012,6 +1034,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const pairingIds = notePairingModels
         .listPairingIds(db)
         .filter((id) => client === undefined || options.agentClient?.(id) === client);
+      modelState.rememberSaved(pairingIds, client);
       notePairingModels.clearModels(db, options.now(), pairingIds, { keepChosen: true });
     }
     void closeWarmLeases({ ...(client !== undefined && { client }), idleOnly: true });
@@ -1020,24 +1043,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     dropClientState(client);
     options.runner?.invalidatePreflight?.(client);
   };
-  const modelState = createNoteModelState({
-    db: options.db,
-    newId: options.newId,
-    now: options.now,
-    listed,
-    previouslyOffered,
-    invalidatedClients,
-    chosenModels,
-    pendingModels,
-    ...(options.modeled && { modeled: options.modeled }),
-  });
-  const {
-    offersFor,
-    wasOffered,
-    canChooseFor: canChooseModelFor,
-    resolveExplicit: resolveExplicitModel,
-    resolveStored: resolveStoredModel,
-  } = modelState;
   /**
    * The permission mode the User chose by the input, by conversation: it holds for that
    * conversation only and is written nowhere, the agent's settings least (#3765, #3731).

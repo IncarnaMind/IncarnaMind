@@ -29,12 +29,23 @@ export function NoteModelChoice({
   const activePairingId = useBackgroundAgent(mindId)?.id ?? null;
   const [resolved, setResolved] = useState<{
     requestedPairingId: string | null;
+    requestedConversationId: string | null;
     pairingId: string | null;
     models: readonly NoteModel[];
     chosenModel: string | null;
     ran: string | null;
-  }>({ requestedPairingId: null, pairingId: null, models: [], chosenModel: null, ran: null });
-  const prevActivePairing = useRef<string | null>(activePairingId);
+  }>({
+    requestedPairingId: null,
+    requestedConversationId: null,
+    pairingId: null,
+    models: [],
+    chosenModel: null,
+    ran: null,
+  });
+  const prevTarget = useRef<{ pairingId: string | null; conversationId: string | null }>({
+    pairingId: activePairingId,
+    conversationId,
+  });
   const [reads, setReads] = useState(0);
   const menu = usePopoverMenu({ align: "end", side: "above" });
   // A run hears the list before it names its model, so each run that names one, and each that
@@ -63,13 +74,17 @@ export function NoteModelChoice({
   }, [busy, menu]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again as each run names its model, as it ends, as one is chosen, and when the active pairing changes.
   useEffect(() => {
-    if (prevActivePairing.current !== activePairingId) {
-      prevActivePairing.current = activePairingId;
+    if (
+      prevTarget.current.pairingId !== activePairingId ||
+      prevTarget.current.conversationId !== conversationId
+    ) {
+      prevTarget.current = { pairingId: activePairingId, conversationId };
       if (menu.open) menu.close({ instant: true });
     }
     if (activePairingId === null) {
       setResolved({
         requestedPairingId: null,
+        requestedConversationId: null,
         pairingId: null,
         models: [],
         chosenModel: null,
@@ -78,10 +93,11 @@ export function NoteModelChoice({
       return;
     }
     setResolved((prev) =>
-      prev.requestedPairingId === activePairingId
+      prev.requestedPairingId === activePairingId && prev.requestedConversationId === conversationId
         ? prev
         : {
             requestedPairingId: activePairingId,
+            requestedConversationId: conversationId,
             pairingId: null,
             models: [],
             chosenModel: null,
@@ -95,6 +111,7 @@ export function NoteModelChoice({
         if (!current) return;
         setResolved({
           requestedPairingId: activePairingId,
+          requestedConversationId: conversationId,
           pairingId: pairingId ?? activePairingId,
           models: listed,
           chosenModel: chosenModel ?? null,
