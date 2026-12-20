@@ -5,12 +5,13 @@
 
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { expect, test } from "@playwright/test";
-import { launchApp } from "../app";
+import { startLifecycleCopy } from "../lifecycle";
 import {
   DATABASE_FILE,
+  LANGUAGES,
   PROFILES,
   type ProfileName,
   profileDirs,
@@ -71,37 +72,45 @@ async function hashes(folder: string): Promise<Map<string, string>> {
 
 for (const profile of Object.keys(PROFILES) as ProfileName[]) {
   test(`the earlier release refuses the data this version brought up to date, ${profile}`, async () => {
-    test.setTimeout(10 * 60_000);
+    test.setTimeout(5 * 60_000);
     const base = join(WORK, profile);
     await restore(join(SNAPSHOTS, `migrated-${profile}`), base);
     const dirs = profileDirs(WORK, profile);
     const before = await hashes(base);
-    const shownFile = join(UPGRADE_ROOT, `refusal-${profile}.json`);
-    const standIn = join(__dirname, "dialogStandIn.cjs").replaceAll("\\", "/");
-    const launched = await Promise.race([
-      launchApp(dirs.data, {
-        home: dirs.home,
-        extraEnv: {
-          NODE_OPTIONS: `--require ${JSON.stringify(standIn)}`,
-          INCARNAMIND_UPGRADE_DIALOG_FILE: shownFile,
-        },
-      }).then(
-        async ({ app }) => {
-          await app.close();
-          return "opened";
-        },
-        (error: unknown) => `did not open: ${String(error).split("\n")[0]}`,
-      ),
-      new Promise<string>((resolve) =>
-        setTimeout(() => resolve("still running after 2 minutes"), 120_000),
-      ),
-    ]);
-    await expect.poll(() => existsSync(shownFile), { timeout: 60_000 }).toBe(true);
-    const shown = JSON.parse(await readFile(shownFile, "utf8")) as {
-      message?: string;
-      detail?: string;
-      buttons?: string[];
-    }[];
+    const shownFile = join(UPGRADE_ROOT, `refusal-${profile}.jsonl`);
+    const stderrLog = join(UPGRADE_ROOT, `refusal-${profile}.stderr.log`);
+    await rm(shownFile, { force: true });
+    await rm(stderrLog, { force: true });
+    const copy = startLifecycleCopy(
+      dirs.data,
+      dirs.home,
+      ["-r", join(__dirname, "..", "errorBoxes.cjs")],
+      {
+        INCARNAMIND_TEST_ERROR_BOXES: shownFile,
+        INCARNAMIND_TEST_ERROR_LANGUAGE: LANGUAGES[profile],
+      },
+      stderrLog,
+    );
+    let exited: string;
+    try {
+      exited = await Promise.race([
+        new Promise<string>((resolve) =>
+          copy.once("exit", (code, signal) => resolve(`code=${code} signal=${signal}`)),
+        ),
+        new Promise<string>((resolve) => setTimeout(() => resolve("timed-out"), 90_000)),
+      ]);
+    } finally {
+      if (copy.exitCode === null && copy.signalCode === null) copy.kill("SIGKILL");
+    }
+    const raw = existsSync(shownFile) ? (await readFile(shownFile, "utf8")).trim() : "";
+    const shown = raw
+      ? (raw.split("\n").map((line) => JSON.parse(line)) as {
+          title?: string;
+          content?: string;
+          buttons?: string[];
+          ready?: boolean;
+        }[])
+      : [];
     // Wait briefly if SQLite is still releasing its transient -wal/-shm files as Electron exits.
     await expect
       .poll(
@@ -123,11 +132,12 @@ for (const profile of Object.keys(PROFILES) as ProfileName[]) {
       string,
       unknown
     >;
-    kept[`${process.platform}:refused-${profile}`] = { launched, shown, changed, runtimeChanged };
+    kept[`${process.platform}:refused-${profile}`] = { exited, shown, changed, runtimeChanged };
     await writeFile(REPORT, JSON.stringify(kept, null, 1));
-    expect(launched).not.toBe("opened");
-    expect(shown[0]?.message ?? "").toMatch(/Update IncarnaMind|更新 IncarnaMind/);
-    expect(shown[0]?.detail ?? "").not.toBe("");
+    expect(exited).toBe("code=0 signal=null");
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown[0]?.title ?? "").toMatch(/Update IncarnaMind|更新 IncarnaMind/);
+    expect(shown[0]?.content ?? "").not.toBe("");
     expect(changed).toEqual([]);
   });
 }
