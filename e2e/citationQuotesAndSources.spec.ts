@@ -4,7 +4,6 @@ import { expect, type Page, test } from "@playwright/test";
 import type { Editor } from "@tiptap/core";
 import type { CoreBridge, Document as CoreDocument } from "../src/core/api";
 import { buildPdf } from "../tests/helpers/pdf";
-import { openFromAll } from "./all";
 import {
   addDocuments,
   createDataFolder,
@@ -415,8 +414,9 @@ test("a cited Note turned into a report keeps its Citations in the reply, in the
     await expect(reply.getByTestId("citation").first()).toHaveAttribute("data-check", "found");
     await expect(reply).not.toContainText(/C\d|\[Tides|\[cite:/);
 
-    // Open the new report Note created by the AI and check its kept Citations.
-    await openFromAll(window, "Tides report", false);
+    // The new report Note created by the AI opens in its own tab and keeps its Citations.
+    await expect(window.getByTestId("mind-tab")).toHaveCount(2);
+    await pointAndClick(window, window.getByTestId("mind-tab").filter({ hasText: "Tides report" }));
     const reportEditor = window.locator('[data-testid="mind-editor"]:visible').first();
     await expect(reportEditor).toContainText("Tides Report");
     await expect(reportEditor.getByTestId("citation").first()).toHaveAttribute(
@@ -526,7 +526,7 @@ for (const call of CALLS) {
       await expect(sheet).toBeVisible();
       const chip = sheet.getByTestId("citation-chip").first();
       await expect(chip).toHaveAttribute("data-check", "not-checked");
-      await pointAndClick(window, chip);
+      await pointAt(window, chip);
       const card = window.getByTestId("citation-card");
       await expect(card).toBeVisible();
       await expect(card.getByTestId("citation-reason")).toHaveText(call.reason);

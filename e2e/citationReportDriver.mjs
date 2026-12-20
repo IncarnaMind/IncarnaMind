@@ -125,8 +125,12 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     return res.structuredContent;
   };
 
+  const asked =
+    prompt.match(/the User's request:\s*([^\n]*)/)?.[1]?.trim() ??
+    prompt.trim().split("\n").at(-1) ??
+    "";
   let reply = "Done.";
-  if (/report/i.test(prompt)) {
+  if (/turn this note into a report/i.test(asked)) {
     const read = await callTool("read_mind", { mindId, named: true });
     const markdown = String(read?.markdown ?? "");
     const token = markdown.match(/\[cite:[a-z0-9]{8}\]/)?.[0] ?? "";
@@ -135,11 +139,7 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
     reply = reportText;
     say({ type: "assistant", message: { content: [{ type: "text", text: reply }] } });
   } else {
-    const listed = await callTool("search", { query: "spring tides" });
-    const first = Array.isArray(listed?.passages) ? listed.passages[0] : null;
-    const read = first
-      ? await callTool("read_passages", { documentId: first.documentId, cited: true })
-      : null;
+    const read = await callTool("read_passages", { documentId: "Tides", cited: true });
     const passages = Array.isArray(read?.passages) ? read.passages : [];
     const match =
       passages.find((p) => String(p.text ?? "").includes("Spring tides happen")) ?? passages[0];
@@ -153,11 +153,10 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       "";
     const written = `Spring tides occur at new moon and full moon ${handle}.`;
     const current = await callTool("read_mind", { mindId, named: true });
-    const hasContent = Array.isArray(current?.paragraphs) && current.paragraphs.length > 0;
     await callTool("propose_changes", {
       mindId,
       ...(current?.version ? { version: current.version } : {}),
-      changes: [{ paragraph: hasContent ? "¶end+" : "¶0+", text: written }],
+      changes: [{ paragraph: "¶0+", text: written }],
     });
     reply = "Added the spring tides note with its Citation.";
     say({ type: "assistant", message: { content: [{ type: "text", text: reply }] } });
