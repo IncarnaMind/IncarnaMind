@@ -227,6 +227,7 @@ function converse({
 } = {}) {
   const steps: OwnAiProgress[] = [];
   const asked: OwnAiAsk[] = [];
+  const stepListeners = new Set<() => void>();
   let started = 0;
   const own = createOwnAi({
     command: null,
@@ -264,13 +265,27 @@ function converse({
     ...(model !== undefined && { model }),
     ...(conversationFiles && { conversationFiles: true }),
     listModels: true,
-    progress: (step) => steps.push(step),
+    progress: (step) => {
+      steps.push(step);
+      for (const listener of [...stepListeners]) listener();
+    },
     started: () => {
       started++;
     },
     signal,
   });
-  return { own, ended, steps, asked, started: () => started };
+  const waitForStep = (predicate: (seen: readonly OwnAiProgress[]) => boolean): Promise<void> =>
+    predicate(steps)
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => {
+          const check = () => {
+            if (!predicate(steps)) return;
+            stepListeners.delete(check);
+            resolve();
+          };
+          stepListeners.add(check);
+        });
+  return { own, ended, steps, asked, started: () => started, waitForStep };
 }
 
 describe("a Note's conversation on the User's own OpenCode over ACP (#3653)", () => {
@@ -1988,13 +2003,25 @@ rl.on("line", (line) => {
 
   // protects=when helpers close with completed and the parent never wakes, the run waits stallMs (never cutting early at settleMs) and ends through the quiet-waiting settle path with stoppedAnswering:true (#3976); fails_when=a slow parent wake is cut at settleMs or loses the kept reply
   it("waits stallMs rather than settleMs when helpers complete and ends with stoppedAnswering if quiet", async () => {
-    await mode("conv-helper-silent-end");
-    const run = converse({ settleMs: 60, stallMs: 300 });
-    expect(await run.ended).toEqual({
-      kind: "finished",
-      reply: "I'm reading through the documents now.",
-      stoppedAnswering: true,
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
     });
+    try {
+      await mode("conv-helper-silent-end");
+      const run = converse({ settleMs: 60, stallMs: 300 });
+      await run.waitForStep(
+        (steps) => steps.filter((step) => step.kind === "background").length >= 2,
+      );
+      await vi.advanceTimersByTimeAsync(120);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(await run.ended).toEqual({
+        kind: "finished",
+        reply: "I'm reading through the documents now.",
+        stoppedAnswering: true,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // protects=a silent stuck helper ends as stalled after stallMs rather than waiting endlessly (#3976); fails_when=helpers.open()>0 makes busy() true and turns a stuck helper into a 15-minute wait
@@ -2203,39 +2230,66 @@ rl.on("line", (line) => {
 
   // protects=quiet-waiting stall after helper close (P3: reply before helper + wake only thinks; P4: wake writes then only whitespace; P2: nothing said or written) ends through the quiet-waiting settle path with stoppedAnswering:true while keeping progress clean, whereas an open tool call at stallMs still fails as stalled (#3976); fails_when=P3/P4 lose their reply/write to StalledError or an open tool call is masked as finished
   it("handles quiet-waiting stalls (P3, P4, P2) via stoppedAnswering and still fails when a tool call is left open", async () => {
-    // P3: reply before helper closed -> helper completes -> wake only thinks -> waits stallMs -> stoppedAnswering with reply kept.
-    await mode("conv-helper-quiet-think");
-    const p3 = converse({ settleMs: 60, stallMs: 250 });
-    expect(await p3.ended).toEqual({
-      kind: "finished",
-      reply: "Here is the read-only answer.",
-      stoppedAnswering: true,
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
     });
-    expect(p3.steps).toContainEqual({ kind: "background", reply: "Here is the read-only answer." });
+    try {
+      // P3: reply before helper closed -> helper completes -> wake only thinks -> waits stallMs -> stoppedAnswering with reply kept.
+      await mode("conv-helper-quiet-think");
+      const p3 = converse({ settleMs: 60, stallMs: 250 });
+      await p3.waitForStep((steps) => steps.some((step) => step.kind === "thinking"));
+      await vi.advanceTimersByTimeAsync(100);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(await p3.ended).toEqual({
+        kind: "finished",
+        reply: "Here is the read-only answer.",
+        stoppedAnswering: true,
+      });
+      expect(p3.steps).toContainEqual({
+        kind: "background",
+        reply: "Here is the read-only answer.",
+      });
 
-    // P4: no reply -> helper completes -> wake calls propose_changes then only whitespace -> stoppedAnswering (and background step clears finished tool doing).
-    await mode("conv-helper-quiet-write");
-    const p4 = converse({ settleMs: 60, stallMs: 250 });
-    expect(await p4.ended).toEqual({
-      kind: "finished",
-      reply: "",
-      stoppedAnswering: true,
-    });
-    expect(p4.steps.at(-1)).toEqual({ kind: "background", reply: "" });
+      // P4: no reply -> helper completes -> wake calls propose_changes then only whitespace -> stoppedAnswering (and background step clears finished tool doing).
+      await mode("conv-helper-quiet-write");
+      const p4 = converse({ settleMs: 60, stallMs: 250 });
+      await p4.waitForStep(
+        (steps) => steps.filter((step) => step.kind === "background").length >= 3,
+      );
+      await vi.advanceTimersByTimeAsync(100);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(await p4.ended).toEqual({
+        kind: "finished",
+        reply: "",
+        stoppedAnswering: true,
+      });
+      expect(p4.steps.at(-1)).toEqual({ kind: "background", reply: "" });
 
-    // P2: no reply, no change -> helper completes -> wake silent -> stoppedAnswering with empty reply (core fails as stalled).
-    await mode("conv-helper-quiet-empty");
-    const p2 = converse({ settleMs: 60, stallMs: 250 });
-    expect(await p2.ended).toEqual({
-      kind: "finished",
-      reply: "",
-      stoppedAnswering: true,
-    });
+      // P2: no reply, no change -> helper completes -> wake silent -> stoppedAnswering with empty reply (core fails as stalled).
+      await mode("conv-helper-quiet-empty");
+      const p2 = converse({ settleMs: 60, stallMs: 250 });
+      await p2.waitForStep(
+        (steps) => steps.filter((step) => step.kind === "background").length >= 2,
+      );
+      await vi.advanceTimersByTimeAsync(100);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(await p2.ended).toEqual({
+        kind: "finished",
+        reply: "",
+        stoppedAnswering: true,
+      });
 
-    // Open tool call at stall limit -> MUST still fail as stalled (never stoppedAnswering).
-    await mode("conv-helper-open-tool-stall");
-    const openTool = converse({ settleMs: 60, acpStepMs: 80, stallMs: 220 });
-    expect(await openTool.ended).toEqual({ kind: "failed", reason: "stalled" });
+      // Open tool call at stall limit -> MUST still fail as stalled (never stoppedAnswering).
+      await mode("conv-helper-open-tool-stall");
+      const openTool = converse({ settleMs: 60, acpStepMs: 80, stallMs: 220 });
+      await openTool.waitForStep((steps) =>
+        steps.some((step) => step.kind === "tool" && step.name === "propose_changes" && !step.done),
+      );
+      await vi.advanceTimersByTimeAsync(500);
+      expect(await openTool.ended).toEqual({ kind: "failed", reason: "stalled" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // protects=starting a Tool cancels any pending throttled thinking timer so a stale thinking event never overwrites Writing the change, and completing a direct IncarnaMind Tool emits done:true (#4046); fails_when=a throttled thought fires after tool_call starts or completed omits done:true
