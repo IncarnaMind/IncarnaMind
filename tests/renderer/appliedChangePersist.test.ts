@@ -1253,10 +1253,180 @@ describe("Applied-change persistence & Undo safety (#4196 review)", () => {
     const record = appliedChangeRecordOf(doc);
     expect(record).not.toBeNull();
     if (!record) return;
+    expect(record.changed).toBe(1);
+    expect(record.added).toBe(0);
+    expect(record.namedAdded).toBe(false);
     expect(record.removedText).toBe("Old plain line.");
     expect(record.addedText).toBe("New section heading");
     expect(describeAppliedChange(record, (key, params) => translate("en", key, params))).toBe(
       "Replace “Old plain line.” with “New section heading”",
+    );
+  });
+
+  test("1-to-2 whole-block replacement under one proposal id keeps Replace wording and changed count", async () => {
+    const { editor, doc } = createEditor([{ id: "blk-old", text: "Old plain line." }]);
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    doc.transact(() => {
+      const oldBlock = blocks.get(0);
+      if (oldBlock instanceof Y.XmlElement) {
+        setProposal(oldBlock, {
+          id: "prop-rep-2",
+          request: "req-rep-2",
+          kind: "delete",
+          target: targetHash("Old plain line."),
+        });
+      }
+      const heading = new Y.XmlElement("heading");
+      heading.setAttribute("level", "2");
+      heading.setAttribute(BLOCK_ID_ATTRIBUTE, "blk-h2");
+      setProposal(heading, { id: "prop-rep-2", request: "req-rep-2", kind: "insert", target: "" });
+      const hText = new Y.XmlText();
+      hText.insert(0, "New heading", { [GENERATED_MARK]: {} });
+      heading.insert(0, [hText]);
+      const body = new Y.XmlElement("paragraph");
+      body.setAttribute(BLOCK_ID_ATTRIBUTE, "blk-body");
+      setProposal(body, { id: "prop-rep-2", request: "req-rep-2", kind: "insert", target: "" });
+      const bText = new Y.XmlText();
+      bText.insert(0, "New body.", { [GENERATED_MARK]: {} });
+      body.insert(0, [bText]);
+      blocks.insert(1, [heading, body]);
+      recordProposalRequest(doc, "req-rep-2", {
+        source: "outside-agent",
+        agent: "Claude Code",
+        pairingId: "pair-1",
+        createdAt: "2026-12-20T03:00:00.000Z",
+        requested: "edit",
+      });
+    });
+
+    const outcome = applyArrived(
+      editor,
+      "mind-1",
+      new Set(["req-rep-2"]),
+      { created: false, changed: 1, wrote: 0, tables: 0 },
+      { holds: false },
+    );
+    expect(outcome).toBe("applied");
+    await Promise.resolve();
+    const record = appliedChangeRecordOf(doc);
+    expect(record).not.toBeNull();
+    if (!record) return;
+    expect(record.changed).toBe(1);
+    expect(record.added).toBe(0);
+    expect(record.removedText).toBe("Old plain line.");
+    expect(record.addedText).toBe("New heading New body.");
+    expect(describeAppliedChange(record, (key, params) => translate("en", key, params))).toBe(
+      "Replace “Old plain line.” with “New heading New body.”",
+    );
+  });
+
+  test("replacing a paragraph with a horizontal rule and paragraph keeps Replace wording and changed count", async () => {
+    const { editor, doc } = createEditor([{ id: "blk-old", text: "Old plain line." }]);
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    doc.transact(() => {
+      const oldBlock = blocks.get(0);
+      if (oldBlock instanceof Y.XmlElement) {
+        setProposal(oldBlock, {
+          id: "prop-hr",
+          request: "req-hr",
+          kind: "delete",
+          target: targetHash("Old plain line."),
+        });
+      }
+      const rule = new Y.XmlElement("horizontalRule");
+      setProposal(rule, { id: "prop-hr", request: "req-hr", kind: "insert", target: "" });
+      const body = new Y.XmlElement("paragraph");
+      body.setAttribute(BLOCK_ID_ATTRIBUTE, "blk-after-hr");
+      setProposal(body, { id: "prop-hr", request: "req-hr", kind: "insert", target: "" });
+      const bText = new Y.XmlText();
+      bText.insert(0, "After rule.", { [GENERATED_MARK]: {} });
+      body.insert(0, [bText]);
+      blocks.insert(1, [rule, body]);
+      recordProposalRequest(doc, "req-hr", {
+        source: "outside-agent",
+        agent: "Claude Code",
+        pairingId: "pair-1",
+        createdAt: "2026-12-20T03:00:00.000Z",
+        requested: "edit",
+      });
+    });
+
+    const outcome = applyArrived(
+      editor,
+      "mind-1",
+      new Set(["req-hr"]),
+      { created: false, changed: 1, wrote: 0, tables: 0 },
+      { holds: false },
+    );
+    expect(outcome).toBe("applied");
+    await Promise.resolve();
+    const record = appliedChangeRecordOf(doc);
+    expect(record).not.toBeNull();
+    if (!record) return;
+    expect(record.changed).toBe(1);
+    expect(record.added).toBe(0);
+    expect(record.namedAdded).toBe(false);
+    expect(record.removedText).toBe("Old plain line.");
+    expect(record.addedText).toBe("After rule.");
+    expect(describeAppliedChange(record, (key, params) => translate("en", key, params))).toBe(
+      "Replace “Old plain line.” with “After rule.”",
+    );
+  });
+
+  test("replacing an empty starter heading with a new paragraph still describes it as Add", async () => {
+    const { editor, doc } = createEditor([]);
+    const blocks = doc.getXmlFragment(MIND_CONTENT_FIELD);
+    doc.transact(() => {
+      blocks.delete(0, blocks.length);
+      const added = new Y.XmlElement("paragraph");
+      added.setAttribute(BLOCK_ID_ATTRIBUTE, "blk-first");
+      setProposal(added, {
+        id: "prop-empty-h",
+        request: "req-empty-h",
+        kind: "insert",
+        target: "",
+      });
+      const text = new Y.XmlText();
+      text.insert(0, "First real line.", { [GENERATED_MARK]: {} });
+      added.insert(0, [text]);
+      const emptyHeading = new Y.XmlElement("heading");
+      emptyHeading.setAttribute("level", "2");
+      emptyHeading.setAttribute(BLOCK_ID_ATTRIBUTE, "blk-empty-h");
+      setProposal(emptyHeading, {
+        id: "prop-empty-h",
+        request: "req-empty-h",
+        kind: "delete",
+        target: "",
+      });
+      blocks.insert(0, [added, emptyHeading]);
+      recordProposalRequest(doc, "req-empty-h", {
+        source: "outside-agent",
+        agent: "Claude Code",
+        pairingId: "pair-1",
+        createdAt: "2026-12-20T03:00:00.000Z",
+        requested: "edit",
+      });
+    });
+
+    const outcome = applyArrived(
+      editor,
+      "mind-1",
+      new Set(["req-empty-h"]),
+      { created: false, changed: 0, wrote: 1, tables: 0 },
+      { holds: false },
+    );
+    expect(outcome).toBe("applied");
+    await Promise.resolve();
+    const record = appliedChangeRecordOf(doc);
+    expect(record).not.toBeNull();
+    if (!record) return;
+    expect(record.changed).toBe(0);
+    expect(record.added).toBe(1);
+    expect(record.namedAdded).toBe(true);
+    expect(record.removedText).toBeUndefined();
+    expect(record.addedText).toBe("First real line.");
+    expect(describeAppliedChange(record, (key, params) => translate("en", key, params))).toBe(
+      "Add “First real line.”",
     );
   });
 });

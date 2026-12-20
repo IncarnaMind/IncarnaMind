@@ -28,6 +28,7 @@ import {
 import { iconMarkup } from "../components/icons";
 import type { EstimateLine } from "../cost";
 import { anchorOf } from "./arrivedChanges";
+import { countRemovedBlocks } from "./blockProposalParts";
 import { type LineSight, lineSight } from "./lineSight";
 import { fromDocument } from "./proposalReview";
 import { blockAt } from "./writingPlace";
@@ -442,28 +443,10 @@ export function changedBlocksOf(
       if (reached !== null && textBetween(state.doc, reached, place.from)) kinds.push("kept");
       reached = place.to;
     } else reached = null;
-    if (change.block === "removed") {
-      let blocks = 0;
-      let wholeTables = 0;
-      let emptyLines = 0;
-      change.removed.descendants((node) => {
-        if (node.type.name === "table") {
-          wholeTables++;
-          kinds.push("table-removed");
-          return false;
-        }
-        // An empty line taken out is no paragraph, as the core counts it (#3759).
-        if (COUNTED.has(node.type.name) && node.content.size === 0) emptyLines++;
-        else if (COUNTED.has(node.type.name)) {
-          blocks++;
-          kinds.push(node.type.name === "heading" ? "title-removed" : "removed");
-          if (node.type.name !== "heading") removedTexts.push(node.textContent);
-        }
-        return !node.isTextblock;
-      });
-      removedTables += wholeTables;
-      if (blocks === 0 && wholeTables === 0 && emptyLines === 0) kinds.push("removed");
-      continue;
+    const replaced = change.block === "added" && change.removed.size > 0;
+    if (change.block === "removed" || replaced) {
+      removedTables += countRemovedBlocks(change.removed, kinds, removedTexts);
+      if (!replaced) continue;
     }
     state.doc.nodesBetween(place.from, Math.max(place.to, place.from + 1), (node, pos) => {
       if (node.type.name === "table" && change.block === "added") {
@@ -473,7 +456,10 @@ export function changedBlocksOf(
       }
       if (COUNTED.has(node.type.name) && !counted.has(pos)) {
         counted.add(pos);
-        touched.push({ start: paragraphStart(node.textContent), added: change.block !== null });
+        touched.push({
+          start: paragraphStart(node.textContent),
+          added: change.block !== null && !replaced,
+        });
         if (change.block === null) kinds.push("edited");
         else kinds.push(node.type.name === "heading" ? "title-added" : "added");
       }

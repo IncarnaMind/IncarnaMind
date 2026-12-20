@@ -90,4 +90,20 @@ describe("How a waiting change reads", () => {
     ]);
     expect(rewrittenSections(mostlyKept, changedBlocks(mostlyKept, new Set()))).toEqual([]);
   });
+
+  test("a mixed whole-block replacement classifies its deleted block as removed and inserted block as added", () => {
+    const doc = docOf([
+      {
+        type: "paragraph",
+        attrs: { proposal: { id: "p-mix", request: "r1", kind: "delete" } },
+        content: [words("Old plain line.")],
+      },
+      {
+        type: "heading",
+        attrs: { level: 2, proposal: { id: "p-mix", request: "r1", kind: "insert" } },
+        content: [words("New section heading")],
+      },
+    ]);
+    expect(changedBlocks(doc, new Set()).map(({ how }) => how)).toEqual(["removed", "added"]);
+  });
 });

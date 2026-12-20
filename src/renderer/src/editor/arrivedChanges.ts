@@ -79,7 +79,7 @@ interface Beside {
 
 // By Block and place in its text, which hold through the rewrite, as positions don't.
 type Planned =
-  | { kind: "added"; block: BlockAnchor; removed: Fragment }
+  | { kind: "added"; block: BlockAnchor; endBlock?: BlockAnchor; removed: Fragment }
   | {
       kind: "removed";
       removed: Fragment;
@@ -235,13 +235,14 @@ export function anchorChanges(state: EditorState, planned: readonly Planned[]): 
   const { doc } = state;
   return planned.flatMap((change): ChangePlace[] => {
     if (change.kind === "added") {
-      const found = blockOf(doc, change.block);
-      if (!found) return [];
+      const start = blockOf(doc, change.block);
+      const end = change.endBlock ? blockOf(doc, change.endBlock) : start;
+      if (!start || !end) return [];
       // Inside the new Block's end: at the Mind's end, the end itself would take in what comes after it.
       return [
         {
-          from: relative(found.pos),
-          to: relative(found.pos + found.node.nodeSize - 1),
+          from: relative(start.pos),
+          to: relative(end.pos + end.node.nodeSize - 1),
           removed: change.removed,
           block: "added",
         },

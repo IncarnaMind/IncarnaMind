@@ -19,10 +19,15 @@ import * as Y from "yjs";
 import { MIND_CONTENT_FIELD } from "../../src/core";
 import {
   appliedChanges,
+  appliedText,
   type ChangePlace,
   changedBlocksOf,
 } from "../../src/renderer/src/editor/appliedEditLine";
+import { asItWas } from "../../src/renderer/src/editor/arrivedChanges";
+import { blockChangePlaces } from "../../src/renderer/src/editor/blockProposalParts";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
+import { proposalsIn } from "../../src/renderer/src/editor/proposalReview";
+import { translate } from "../../src/shared/i18n";
 
 const dom = new DOMParser().parseFromString(
   "<!doctype html><html><head></head><body></body></html>",
@@ -149,5 +154,48 @@ describe("What an applied edit changed, named", () => {
     const blocks = changedBlocksOf(editor.state, changes);
     expect(blocks.paragraphs).toBe(2);
     expect(blocks.named).toBeUndefined();
+  });
+
+  test("a 1-to-2 whole-block replacement produces one ChangePlace and says Changed 1 paragraph", async () => {
+    const editor = await mindWith([
+      {
+        type: "paragraph",
+        attrs: { id: "old", proposal: { id: "rep-1", request: "r1", kind: "delete" } },
+        content: [{ type: "text", text: "Old plain line." }],
+      },
+      {
+        type: "heading",
+        attrs: {
+          level: 2,
+          id: "h2",
+          proposal: { id: "rep-1", request: "r1", kind: "insert" },
+        },
+        content: [{ type: "text", text: "New heading" }],
+      },
+      {
+        type: "paragraph",
+        attrs: { id: "body", proposal: { id: "rep-1", request: "r1", kind: "insert" } },
+        content: [{ type: "text", text: "New body." }],
+      },
+    ]);
+    const [proposal] = proposalsIn(editor.state.doc);
+    expect(proposal).toBeDefined();
+    if (!proposal) return;
+    const places = blockChangePlaces(editor.state.doc, proposal, asItWas, (pos) =>
+      relativeAt(editor.state, pos),
+    );
+    expect(places).toHaveLength(1);
+    const changes = appliedChanges(editor.state, places);
+    expect(changes[0]?.removed.textBetween(0, changes[0].removed.size, " ", " ")).toBe(
+      "Old plain line.",
+    );
+    expect(changes[0]?.written.textBetween(0, changes[0].written.size, " ", " ")).toBe(
+      "New heading New body.",
+    );
+    const blocks = changedBlocksOf(editor.state, changes);
+    expect(blocks).toEqual({ paragraphs: 1, tables: 0 });
+    expect(appliedText((key, params) => translate("en", key, params), blocks)).toBe(
+      "Changed 1 paragraph",
+    );
   });
 });
