@@ -128,10 +128,6 @@ export function outOfViewSaid(sheet: WorkbookSheet): string[] {
   return said.length > 0 ? [`Out of view in the file but current: ${said.join("; ")}.`] : [];
 }
 
-/** Whether a version's Units are a workbook's rows that keep their formulas (processing version 19 on). */
-export const hasFormulas = (units: readonly UnitText[]): boolean =>
-  units.some((unit) => unit.kind === "rows" && unit.label?.workbook !== undefined);
-
 /** The model of one version of a workbook, from its Units; null when they aren't a workbook's. */
 export function workbookModel(
   documentId: string,

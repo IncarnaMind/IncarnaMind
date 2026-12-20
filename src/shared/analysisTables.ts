@@ -15,8 +15,6 @@ import {
   type AnalysisTableBinding,
   type AnswerAnalysis,
   type AnswerAnalysisInput,
-  CALCULATED_FIGURE_NODE,
-  CITATION_NODE,
   type Citation,
   MIND_CONTENT_FIELD,
   type RetainedFigureAnalysis,
@@ -34,11 +32,9 @@ import {
   sameTableKey,
 } from "./analysis";
 import type { NodeJSON } from "./blockJson";
-import { readCalculatedFigureEvidence } from "./calculatedFigures";
 import { labelRole } from "./figureFooting";
 import { figureRunId, figureRunsFor, readTableBinding, sameBinding } from "./figureRuns";
 import { figureCellText, figureText, rawColumn } from "./figures";
-import { sameNumber } from "./formula";
 import { translate } from "./i18n";
 
 /** An Analysis, and the Answer it ran in, whose tables a Note can hold. */
@@ -251,46 +247,6 @@ export function analysisTableFor(
   return agrees ? first : null;
 }
 
-/** The value of the calculated figure a cell holds alone; null: it holds none, or more than one. */
-function figureValueIn(cell: NodeJSON): number | null {
-  const inline = (cell.content ?? []).flatMap((block) =>
-    (block.content ?? []).filter((node) => node.type !== "text" || (node.text ?? "").trim() !== ""),
-  );
-  const [only] = inline;
-  if (inline.length !== 1 || only?.type !== CALCULATED_FIGURE_NODE) return null;
-  const value = readCalculatedFigureEvidence(only.attrs)?.figure.value;
-  return typeof value === "number" ? value : null;
-}
-
-/**
- * Whether `block`, a table typed in the content, holds `match`'s rows again (#2378): under any
- * headings, the same rows and labels, each other cell the Analysis's text or a figure marker of
- * its value.
- */
-export function holdsTableAgain(block: NodeJSON, match: AnalysisTableMatch): boolean {
-  if (block.type !== "table" || readTableBinding(block.attrs?.[ANALYSIS_TABLE_ATTRIBUTE]))
-    return false;
-  // A table that cites a Document's own lines is that Document's, set beside the Analysis's to compare.
-  const cites = (node: NodeJSON): boolean =>
-    node.type === CITATION_NODE || (node.content ?? []).some(cites);
-  if (cites(block)) return false;
-  const rows = (block.content ?? []).slice(1);
-  if (rows.length === 0 || rows.length !== match.table.rows.length) return false;
-  return rows.every((row, at) => {
-    const cells = row.content ?? [];
-    return (
-      cells.length === match.table.columns.length &&
-      cells.every((cell, column) => {
-        const figure = figureValueIn(cell);
-        const value = match.value(at, column);
-        if (figure !== null) return value !== null && sameNumber(figure, value);
-        const text = textOf(cell).trim();
-        return match.grids.some((grid) => grid[at + 1]?.[column] === text);
-      })
-    );
-  });
-}
-
 /** A line's words as a title reads them: its case, spacing and a closing colon aside. */
 const leadIn = (text: string): string =>
   text
@@ -310,18 +266,6 @@ export function captionOf(match: Pick<AnalysisTableMatch, "binding" | "label">):
     ],
   };
 }
-
-/** How many tables `blocks` hold that are an Analysis's own: what a Note written with them cites. */
-export const countBoundTables = (blocks: readonly NodeJSON[]): number =>
-  blocks.reduce(
-    (count, block) =>
-      count +
-      (block.type === "table" && readTableBinding(block.attrs?.[ANALYSIS_TABLE_ATTRIBUTE])
-        ? 1
-        : 0) +
-      countBoundTables(block.content ?? []),
-    0,
-  );
 
 /**
  * `blocks` with each table that is an Analysis's own bound to its run, under its caption line;

@@ -1801,8 +1801,6 @@ export function createDocuments(options: DocumentsOptions) {
       // A job queued again while one before it ran keeps the pages that one read meanwhile.
       return job.scan ? { ...job, scan: { ...job.scan, keep: keptScans(row) } } : undefined;
     },
-    // Nothing reads a scan's first pages by themselves; the processor takes its turns by them.
-    onHead() {},
     onWaiting(job) {
       // Queued, a quit doesn't count it as what stopped the app; its scan progress, kept, says
       // it is a scan waiting its turn. Stored already, it stays usable, its pages now waiting.
@@ -3136,24 +3134,6 @@ export function createDocuments(options: DocumentsOptions) {
       return (
         db.get<{ found: number }>(
           `SELECT 1 AS found FROM documents d WHERE ${where} AND d.kind IN ${kinds} LIMIT 1`,
-          params,
-        ) !== undefined
-      );
-    },
-
-    /**
-     * Whether any live Document to search (of all of them, or only of these) has a table of
-     * figures its version's Units keep (#448): what an Analysis reads besides sheets.
-     */
-    searchableHasTables(documentIds: readonly string[] | undefined): boolean {
-      const { where, params } = searchable(documentIds);
-      return (
-        db.get<{ found: number }>(
-          `SELECT 1 AS found FROM documents d WHERE ${where} AND d.kind IN ('pdf', 'docx', 'pptx')
-             AND EXISTS (SELECT 1 FROM document_pages p WHERE p.document_id = d.id
-               AND p.content_hash = d.content_hash AND p.deleted_at IS NULL
-               AND p.label LIKE '%"tables":[%')
-           LIMIT 1`,
           params,
         ) !== undefined
       );

@@ -139,10 +139,10 @@ describe("A Run is tainted once it has read untrusted content", () => {
     ]);
   });
 
-  test("with no Documents it stays clean: calling a trusted Tool doesn't taint it", async () => {
+  test("calling a trusted Tool doesn't taint it", async () => {
     const calls = [{ tool: "read_own_note", input: { name: "tide-tables" } }, BOOKING];
 
-    expect(await gated(documentsFinding(0, 0), calls, [trustedTool, book])).toEqual([
+    expect(await gated(documentsFinding(0, 1), calls, [trustedTool, book])).toEqual([
       { tool: "read_own_note", tainted: false },
       { tool: BOOK, tainted: false },
     ]);

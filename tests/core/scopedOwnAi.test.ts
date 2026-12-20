@@ -31,7 +31,7 @@ import {
   type OwnAiCheckEnd,
   type SearchScope,
 } from "../../src/core/api";
-import { openDatabase } from "../../src/core/storage";
+import type { openDatabase } from "../../src/core/storage";
 import { decideNoneNotice } from "../../src/renderer/src/askNoneNotice";
 import { readNoteState } from "../../src/renderer/src/noteState";
 import { translate } from "../../src/shared/i18n";
@@ -52,6 +52,7 @@ import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
 type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
@@ -747,12 +748,13 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
         if (!docD) throw new Error("Harbor-D was not added.");
         await env.core.assignDocumentGroup(docD.id, env.harbor.id);
 
-        const secretTag = await env.core.createTag({ name: "SecretBravoTag" });
-        const harborTag = await env.core.createTag({ name: "HarborSignalTag" });
-        const goneTag = await env.core.createTag({ name: "GoneSignalTag" });
-        await env.core.addDocumentTag(env.docC.id, secretTag.id);
-        await env.core.addDocumentTag(env.docA.id, harborTag.id);
-        await env.core.addDocumentTag(env.docA.id, goneTag.id);
+        const secretTag = seedTag(env.dataDir, { name: "SecretBravoTag" });
+        const harborTag = seedTag(env.dataDir, { name: "HarborSignalTag" });
+        const goneAt = "2026-10-06T09:05:00.000Z";
+        const goneTag = seedTag(env.dataDir, { name: "GoneSignalTag", deletedAt: goneAt });
+        seedDocumentTag(env.dataDir, env.docC.id, secretTag.id);
+        seedDocumentTag(env.dataDir, env.docA.id, harborTag.id);
+        seedDocumentTag(env.dataDir, env.docA.id, goneTag.id, { deletedAt: goneAt });
         // Restrict pairing to Harbor only: SecretBravoTag sits only on Desert's docC.
         await env.core.updateAgent(env.pairing.id, { folderIds: [env.harbor.id] });
 
@@ -837,7 +839,6 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
         }
 
         // (c) A deleted Tag: returns nothing (never widens to Harbor's readable Documents) and lays out no Document files.
-        await env.core.deleteTag(goneTag.id);
         const deletedNote = await env.core.createMind({
           title: "Deleted tag",
           folderId: env.harbor.id,
@@ -1059,8 +1060,8 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
       await env.waitForTurn(5);
 
       // 5. Tag scope whose tagged Document is outside reach (pins resolveNoteScopeOutside tagDocs, N12).
-      const outTag = await env.core.createTag({ name: "DesertOnlyTag" });
-      await env.core.addDocumentTag(env.docC.id, outTag.id);
+      const outTag = seedTag(env.dataDir, { name: "DesertOnlyTag" });
+      seedDocumentTag(env.dataDir, env.docC.id, outTag.id);
       const taggedOutside = await env.core.createMind({
         title: "Tagged outside scope",
         folderId: env.harbor.id,
@@ -1706,7 +1707,7 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
       const filesAdapters = files
         ? await ownAiWithFiles(run.adapter, true)
         : { ...(await ownAiWithFiles(run.adapter, false)), conversationFiles: false as const };
-      const { core, recordMeeting } = await startMeetingAgentsCore(
+      const { core, dataDir, recordMeeting } = await startMeetingAgentsCore(
         {
           mine: ["The quartzite dredging schedule begins on Tuesday morning."],
           theirs: ["Confirmed for berth three."],
@@ -1817,11 +1818,11 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
         expect(p1).not.toContain("only its Transcript is searched here");
 
         // 2. Stored Tag scope with readable Document -> search covers it, no Tag name and no narrowed sentence.
-        const harborTag = await core.createTag({ name: "Harbor Tag" });
-        await core.addDocumentTag(harborDoc.id, harborTag.id);
-        const mixedTag = await core.createTag({ name: "Mixed Tag" });
-        await core.addDocumentTag(harborDoc.id, mixedTag.id);
-        await core.addDocumentTag(desertDoc.id, mixedTag.id);
+        const harborTag = seedTag(dataDir, { name: "Harbor Tag" });
+        seedDocumentTag(dataDir, harborDoc.id, harborTag.id);
+        const mixedTag = seedTag(dataDir, { name: "Mixed Tag" });
+        seedDocumentTag(dataDir, harborDoc.id, mixedTag.id);
+        seedDocumentTag(dataDir, desertDoc.id, mixedTag.id);
         setMindScope(client.doc, { folderIds: [], tagIds: [harborTag.id], documentIds: [] });
         await client.settled();
         const pTagReadable = await askAndGetPrompt(recorded.mindId, "Check the harbor tag.");
@@ -1836,7 +1837,7 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
         expect(pTagPartly).not.toContain(NARROWED_LINE);
 
         // 3. Partly-searched Document scope ([harborDoc, deletedDoc] / [harborDoc, vaultDoc]) -> no line.
-        const emptyTag = await core.createTag({ name: "Empty Tag" });
+        const emptyTag = seedTag(dataDir, { name: "Empty Tag" });
         await core.deleteDocument(deletedDoc.id);
         await core.deleteLibraryGroup(deletedFolder.id);
 

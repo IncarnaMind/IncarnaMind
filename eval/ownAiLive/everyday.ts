@@ -21,7 +21,6 @@ import type {
   NoteQuestion,
   NoteTurnEvent,
 } from "../../src/core/api";
-import { antigravityReplyError } from "../../src/main/antigravityAcp";
 import {
   buildEverydayEditNote,
   buildEverydayFolderDocs,
@@ -57,6 +56,7 @@ import {
   countReadableSentences,
   inspectNoteSnapshot,
 } from "./noteInspect";
+import { detectWireProgramError, formatProgramError, formatWireErrorObject } from "./programError";
 import type { OpenHostOptions } from "./shapeRegistry";
 import {
   buildRequestProfile,
@@ -76,9 +76,10 @@ export interface EverydayRunResult {
   readonly kind: EverydayRequestKind;
   readonly label: string;
   readonly prompt: string;
+  readonly failed: boolean;
   readonly firstWordsMs: number | null;
   readonly onScreenMs: number | null;
-  readonly totalMs: number;
+  readonly totalMs: number | null;
   readonly modelTurns: number;
   readonly ourToolsCount: number;
   readonly ourToolsByName: Readonly<Record<string, number>>;
@@ -399,11 +400,6 @@ async function executeNoteTurn(options: {
       } else if (waited.status === "resolved") {
         settled = waited.value;
         if (waited.value.model) modelUsed = waited.value.model;
-        if (waited.value.state !== "landed") {
-          errors.push(
-            `state=${waited.value.state}${waited.value.problem ? ` (${waited.value.problem})` : ""}`,
-          );
-        }
       } else {
         errors.push(waited.error instanceof Error ? waited.error.message : String(waited.error));
       }
@@ -439,6 +435,17 @@ async function executeNoteTurn(options: {
   const wireEvents = allWire
     .slice(wireStartIdx)
     .filter((ev) => ev.mode === "note" && ev.tsMs <= finishedAtMs + 50);
+
+  const wireError = detectWireProgramError({
+    wireEvents,
+    reply: settled?.reply ?? "",
+    programId,
+  });
+  if (wireError) {
+    errors.push(formatProgramError(wireError));
+  } else if (settled && settled.state !== "landed") {
+    errors.push(`state=${settled.state}${settled.problem ? ` (${settled.problem})` : ""}`);
+  }
 
   return {
     settled,
@@ -495,6 +502,10 @@ async function executeStandaloneTurn(options: {
   const stderrChunks: string[] = [];
   let firstWordsMs: number | null = null;
   let reply = "";
+  let updateError: string | null = null;
+  let promptResult: Record<string, unknown> | null = null;
+  let promptRejectError: string | null = null;
+  let promptTimedOut = false;
   const toolCallsById = new Map<string, StandaloneToolRecord>();
   const toolCallsOrder: StandaloneToolRecord[] = [];
   const errors: string[] = [];
@@ -581,7 +592,10 @@ async function executeStandaloneTurn(options: {
             const update = ((parsed.params as Record<string, unknown> | undefined)?.update ??
               {}) as Record<string, unknown>;
             const updateKind = String(update.sessionUpdate ?? "");
-            if (updateKind === "agent_message_chunk") {
+            if (
+              updateKind === "agent_message_chunk" &&
+              (update.content as Record<string, unknown> | undefined)?.type !== "error"
+            ) {
               const text = String(
                 (update.content as Record<string, unknown> | undefined)?.text ?? "",
               );
@@ -620,13 +634,31 @@ async function executeStandaloneTurn(options: {
                 if (idx >= 0) toolCallsOrder[idx] = merged;
               }
               toolCallsById.set(callId, merged);
+            } else if (
+              updateKind === "error" ||
+              updateKind.endsWith("_error") ||
+              update.error !== undefined ||
+              (update.content as Record<string, unknown> | undefined)?.type === "error"
+            ) {
+              const msg = formatWireErrorObject(
+                update.error ??
+                  (update.content as Record<string, unknown> | undefined)?.text ??
+                  update.content ??
+                  update.message ??
+                  update,
+              );
+              if (msg) updateError ??= msg;
             }
           } else if (parsed.id !== undefined && parsed.id !== null) {
             const entry = pending.get(String(parsed.id));
             if (entry) {
               pending.delete(String(parsed.id));
-              if (parsed.error) entry.reject(new Error(JSON.stringify(parsed.error)));
-              else entry.resolve((parsed.result ?? {}) as Record<string, unknown>);
+              if (parsed.error) {
+                const msg = formatWireErrorObject(parsed.error) || JSON.stringify(parsed.error);
+                entry.reject(new Error(msg));
+              } else {
+                entry.resolve((parsed.result ?? {}) as Record<string, unknown>);
+              }
             }
           }
         } catch {
@@ -669,18 +701,12 @@ async function executeStandaloneTurn(options: {
     });
     const outcome = await waitWithTimeout(promise, timeoutMs);
     if (outcome.status === "resolved") {
-      if (outcome.value.stopReason === "cancelled") {
-        errors.push("Standalone turn returned stopReason=cancelled");
-      }
-      if (programId === "antigravity" && antigravityReplyError(reply)) {
-        errors.push("Antigravity plan-limit");
-      }
-      if (reply.trim().length === 0) {
-        errors.push("Standalone turn produced empty reply");
-      }
+      promptResult = outcome.value;
     } else if (outcome.status === "rejected") {
-      errors.push(outcome.error instanceof Error ? outcome.error.message : String(outcome.error));
+      promptRejectError =
+        outcome.error instanceof Error ? outcome.error.message : String(outcome.error);
     } else {
+      promptTimedOut = true;
       errors.push(`Timeout after ${Math.round(timeoutMs / 1000)}s waiting for session/prompt`);
       if (write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } })) {
         await waitWithTimeout(promise, CANCEL_GRACE_MS);
@@ -707,6 +733,22 @@ async function executeStandaloneTurn(options: {
   const wireEvents = allWire
     .slice(procWireStartIdx)
     .filter((ev) => ev.mode === "standalone" && ev.tsMs <= finishedAtMs + 50);
+
+  const wireError = detectWireProgramError({
+    wireEvents,
+    reply,
+    programId,
+    promptResult,
+  });
+  if (wireError) {
+    errors.push(formatProgramError(wireError));
+  } else if (updateError) {
+    errors.push(formatProgramError({ source: "wire-frame", message: updateError }));
+  } else if (promptRejectError) {
+    errors.push(`program error: ${promptRejectError}`);
+  } else if (!promptTimedOut && errors.length === 0 && reply.trim().length === 0) {
+    errors.push("Standalone turn produced empty reply");
+  }
 
   return {
     startedAtMs,
@@ -797,16 +839,19 @@ async function runNoteEverydayRequest(options: {
         timeoutMs,
       });
       const reply = turn.settled?.reply ?? "";
+      const failed = turn.errors.length > 0;
       const openedDocuments = extractOpenedDocumentsFromSteps(
         turn.settled?.steps ?? [],
         docNameById,
       );
-      const questionScore = scoreEverydayQuestion({
-        reply,
-        expectedFigure: options.largePdf.targetFact.figure,
-        expectedPage: options.largePdf.targetFact.page ?? 1,
-        openedDocuments,
-      });
+      const questionScore = failed
+        ? undefined
+        : scoreEverydayQuestion({
+            reply,
+            expectedFigure: options.largePdf.targetFact.figure,
+            expectedPage: options.largePdf.targetFact.page ?? 1,
+            openedDocuments,
+          });
       const ourTools = summarizeOurTools(turn.traceEvents);
       const label = "1: Question (300p PDF)";
       const profile = buildRequestProfile({
@@ -846,14 +891,15 @@ async function runNoteEverydayRequest(options: {
           kind,
           label,
           prompt: options.largePdf.prompt,
-          firstWordsMs: profile.firstWordsMs,
-          onScreenMs: profile.resultOnScreenMs,
-          totalMs: profile.totalMs,
+          failed,
+          firstWordsMs: failed ? null : profile.firstWordsMs,
+          onScreenMs: failed ? null : profile.resultOnScreenMs,
+          totalMs: failed ? null : profile.totalMs,
           modelTurns: profile.totals.modelTurns,
           ourToolsCount: ourTools.count,
           ourToolsByName: ourTools.byName,
           ourHandlingMs: ourTools.handlingMs,
-          questionScore,
+          ...(questionScore ? { questionScore } : {}),
           reply,
           noteText: turn.noteText,
           profile,
@@ -894,17 +940,20 @@ async function runNoteEverydayRequest(options: {
         timeoutMs,
       });
       const reply = turn.settled?.reply ?? "";
+      const failed = turn.errors.length > 0;
       const openedDocuments = extractOpenedDocumentsFromSteps(
         turn.settled?.steps ?? [],
         docNameById,
       );
       const knownDocuments = options.folder.documents.map((d) => d.filename);
-      const summaryScore = scoreEverydaySummary({
-        text: turn.noteText,
-        facts: options.folder.facts,
-        openedDocuments,
-        knownDocuments,
-      });
+      const summaryScore = failed
+        ? undefined
+        : scoreEverydaySummary({
+            text: turn.noteText,
+            facts: options.folder.facts,
+            openedDocuments,
+            knownDocuments,
+          });
       const ourTools = summarizeOurTools(turn.traceEvents);
       const label = "2: Summary (12-doc Folder)";
       const profile = buildRequestProfile({
@@ -945,14 +994,15 @@ async function runNoteEverydayRequest(options: {
           kind,
           label,
           prompt: options.folder.prompt,
-          firstWordsMs: profile.firstWordsMs,
-          onScreenMs: profile.resultOnScreenMs,
-          totalMs: profile.totalMs,
+          failed,
+          firstWordsMs: failed ? null : profile.firstWordsMs,
+          onScreenMs: failed ? null : profile.resultOnScreenMs,
+          totalMs: failed ? null : profile.totalMs,
           modelTurns: profile.totals.modelTurns,
           ourToolsCount: ourTools.count,
           ourToolsByName: ourTools.byName,
           ourHandlingMs: ourTools.handlingMs,
-          summaryScore,
+          ...(summaryScore ? { summaryScore } : {}),
           reply,
           noteText: turn.noteText,
           profile,
@@ -998,11 +1048,14 @@ async function runNoteEverydayRequest(options: {
       timeoutMs,
     });
     const reply = turn.settled?.reply ?? "";
-    const editScore = scoreEverydayEdit({
-      beforeParagraphs: options.edit.paragraphs,
-      afterParagraphs: turn.noteParagraphs,
-      targetIndex: options.edit.targetIndex,
-    });
+    const failed = turn.errors.length > 0;
+    const editScore = failed
+      ? undefined
+      : scoreEverydayEdit({
+          beforeParagraphs: options.edit.paragraphs,
+          afterParagraphs: turn.noteParagraphs,
+          targetIndex: options.edit.targetIndex,
+        });
     const ourTools = summarizeOurTools(turn.traceEvents);
     const label = "3: Edit (3rd paragraph)";
     const profile = buildRequestProfile({
@@ -1044,14 +1097,15 @@ async function runNoteEverydayRequest(options: {
         kind,
         label,
         prompt: options.edit.prompt,
-        firstWordsMs: profile.firstWordsMs,
-        onScreenMs: profile.resultOnScreenMs,
-        totalMs: profile.totalMs,
+        failed,
+        firstWordsMs: failed ? null : profile.firstWordsMs,
+        onScreenMs: failed ? null : profile.resultOnScreenMs,
+        totalMs: failed ? null : profile.totalMs,
         modelTurns: profile.totals.modelTurns,
         ourToolsCount: ourTools.count,
         ourToolsByName: ourTools.byName,
         ourHandlingMs: ourTools.handlingMs,
-        editScore,
+        ...(editScore ? { editScore } : {}),
         reply,
         noteText: finalNoteText,
         profile,
@@ -1096,15 +1150,18 @@ async function runStandaloneEverydayRequest(options: {
       prompt: options.largePdf.prompt,
       timeoutMs,
     });
+    const failed = turn.errors.length > 0;
     const openedDocuments = extractOpenedDocumentsFromStandaloneTools(turn.toolCalls, [
       options.largePdf.filename,
     ]);
-    const questionScore = scoreEverydayQuestion({
-      reply: turn.reply,
-      expectedFigure: options.largePdf.targetFact.figure,
-      expectedPage: options.largePdf.targetFact.page ?? 1,
-      openedDocuments,
-    });
+    const questionScore = failed
+      ? undefined
+      : scoreEverydayQuestion({
+          reply: turn.reply,
+          expectedFigure: options.largePdf.targetFact.figure,
+          expectedPage: options.largePdf.targetFact.page ?? 1,
+          openedDocuments,
+        });
     const label = "1: Question (300p PDF)";
     const profile = buildRequestProfile({
       repeat,
@@ -1139,14 +1196,15 @@ async function runStandaloneEverydayRequest(options: {
       kind,
       label,
       prompt: options.largePdf.prompt,
-      firstWordsMs: profile.firstWordsMs,
-      onScreenMs: profile.resultOnScreenMs,
-      totalMs: profile.totalMs,
+      failed,
+      firstWordsMs: failed ? null : profile.firstWordsMs,
+      onScreenMs: failed ? null : profile.resultOnScreenMs,
+      totalMs: failed ? null : profile.totalMs,
       modelTurns: profile.totals.modelTurns,
       ourToolsCount: 0,
       ourToolsByName: {},
       ourHandlingMs: 0,
-      questionScore,
+      ...(questionScore ? { questionScore } : {}),
       reply: turn.reply,
       noteText: null,
       profile,
@@ -1168,17 +1226,20 @@ async function runStandaloneEverydayRequest(options: {
       prompt: options.folder.prompt,
       timeoutMs,
     });
+    const failed = turn.errors.length > 0;
     const knownDocuments = options.folder.documents.map((d) => d.filename);
     const openedDocuments = extractOpenedDocumentsFromStandaloneTools(
       turn.toolCalls,
       knownDocuments,
     );
-    const summaryScore = scoreEverydaySummary({
-      text: turn.reply,
-      facts: options.folder.facts,
-      openedDocuments,
-      knownDocuments,
-    });
+    const summaryScore = failed
+      ? undefined
+      : scoreEverydaySummary({
+          text: turn.reply,
+          facts: options.folder.facts,
+          openedDocuments,
+          knownDocuments,
+        });
     const label = "2: Summary (12-doc Folder)";
     const profile = buildRequestProfile({
       repeat,
@@ -1213,14 +1274,15 @@ async function runStandaloneEverydayRequest(options: {
       kind,
       label,
       prompt: options.folder.prompt,
-      firstWordsMs: profile.firstWordsMs,
-      onScreenMs: profile.resultOnScreenMs,
-      totalMs: profile.totalMs,
+      failed,
+      firstWordsMs: failed ? null : profile.firstWordsMs,
+      onScreenMs: failed ? null : profile.resultOnScreenMs,
+      totalMs: failed ? null : profile.totalMs,
       modelTurns: profile.totals.modelTurns,
       ourToolsCount: 0,
       ourToolsByName: {},
       ourHandlingMs: 0,
-      summaryScore,
+      ...(summaryScore ? { summaryScore } : {}),
       reply: turn.reply,
       noteText: null,
       profile,
@@ -1249,11 +1311,14 @@ async function runStandaloneEverydayRequest(options: {
       `Read edited file failed: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
-  const editScore = scoreEverydayEdit({
-    beforeParagraphs: options.edit.paragraphs,
-    afterParagraphs: splitMarkdownParagraphs(afterText),
-    targetIndex: options.edit.targetIndex,
-  });
+  const failed = turn.errors.length > 0;
+  const editScore = failed
+    ? undefined
+    : scoreEverydayEdit({
+        beforeParagraphs: options.edit.paragraphs,
+        afterParagraphs: splitMarkdownParagraphs(afterText),
+        targetIndex: options.edit.targetIndex,
+      });
   const label = "3: Edit (3rd paragraph)";
   const profile = buildRequestProfile({
     repeat,
@@ -1288,14 +1353,15 @@ async function runStandaloneEverydayRequest(options: {
     kind,
     label,
     prompt: options.edit.prompt,
-    firstWordsMs: profile.firstWordsMs,
-    onScreenMs: profile.resultOnScreenMs,
-    totalMs: profile.totalMs,
+    failed,
+    firstWordsMs: failed ? null : profile.firstWordsMs,
+    onScreenMs: failed ? null : profile.resultOnScreenMs,
+    totalMs: failed ? null : profile.totalMs,
     modelTurns: profile.totals.modelTurns,
     ourToolsCount: 0,
     ourToolsByName: {},
     ourHandlingMs: 0,
-    editScore,
+    ...(editScore ? { editScore } : {}),
     reply: turn.reply,
     noteText: afterText,
     profile,
@@ -1416,7 +1482,84 @@ const fmtSec = (ms: number | null | undefined): string =>
 
 const esc = (text: string): string => text.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
 
+const median = (values: readonly number[]): number | null => {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[mid] ?? null;
+  const lo = sorted[mid - 1];
+  const hi = sorted[mid];
+  return lo !== undefined && hi !== undefined ? Math.round((lo + hi) / 2) : null;
+};
+
+export const isEverydayRowFailed = (row: Pick<EverydayRunResult, "failed" | "errors">): boolean =>
+  row.failed === true || row.errors.length > 0;
+
+export interface EverydayMedianRow {
+  readonly arm: "note" | "standalone";
+  readonly lang: PromptLang;
+  readonly kind: EverydayRequestKind;
+  readonly label: string;
+  readonly totalCount: number;
+  readonly succeededCount: number;
+  readonly failedCount: number;
+  readonly passedCount: number;
+  readonly firstWordsMs: number | null;
+  readonly onScreenMs: number | null;
+  readonly totalMs: number | null;
+  readonly modelTurns: number | null;
+  readonly ourToolsCount: number | null;
+}
+
+/**
+ * Computes per-(arm, lang, request) medians over successful runs only, leaving failed rows out of
+ * every median while tracking how many failed.
+ */
+export function summarizeEverydayMedians(
+  results: readonly EverydayRunResult[],
+): EverydayMedianRow[] {
+  const groups = new Map<string, EverydayRunResult[]>();
+  for (const row of results) {
+    const key = `${row.arm}:${row.lang}:${row.kind}`;
+    const list = groups.get(key) ?? [];
+    list.push(row);
+    groups.set(key, list);
+  }
+  const out: EverydayMedianRow[] = [];
+  for (const group of groups.values()) {
+    const first = group[0];
+    if (!first) continue;
+    const succeeded = group.filter((r) => !isEverydayRowFailed(r));
+    const failedCount = group.length - succeeded.length;
+    const passedCount = succeeded.filter(
+      (r) =>
+        r.questionScore?.passed === true ||
+        r.summaryScore?.passed === true ||
+        r.editScore?.passed === true,
+    ).length;
+    out.push({
+      arm: first.arm,
+      lang: first.lang,
+      kind: first.kind,
+      label: first.label,
+      totalCount: group.length,
+      succeededCount: succeeded.length,
+      failedCount,
+      passedCount,
+      firstWordsMs: median(
+        succeeded.map((r) => r.firstWordsMs).filter((v): v is number => v !== null),
+      ),
+      onScreenMs: median(succeeded.map((r) => r.onScreenMs).filter((v): v is number => v !== null)),
+      totalMs: median(succeeded.map((r) => r.totalMs).filter((v): v is number => v !== null)),
+      modelTurns: median(succeeded.map((r) => r.modelTurns)),
+      ourToolsCount: median(succeeded.map((r) => r.ourToolsCount)),
+    });
+  }
+  return out;
+}
+
 function formatScoreCell(row: EverydayRunResult): string {
+  if (isEverydayRowFailed(row)) return "failed";
   if (row.questionScore) {
     const q = row.questionScore;
     const pages = q.namedPages.length > 0 ? q.namedPages.join(",") : "none";
@@ -1462,12 +1605,38 @@ export function renderEverydayMarkdown(report: EverydayReport): string {
 
   for (const row of report.results) {
     const armLabel = row.arm === "note" ? "Note" : "Alone";
+    const failed = isEverydayRowFailed(row);
     lines.push(
-      `| R${row.repeat} | ${armLabel} | ${row.lang.toUpperCase()} | ${esc(row.label)} | ${esc(formatScoreCell(row))} | ${fmtSec(row.firstWordsMs)} | ${fmtSec(row.onScreenMs)} | ${fmtSec(row.totalMs)} | ${row.modelTurns} | ${esc(formatOurToolsCell(row))} | ${esc(row.errors.length > 0 ? row.errors.join("; ") : "none")} |`,
+      `| R${row.repeat} | ${armLabel} | ${row.lang.toUpperCase()} | ${esc(row.label)} | ${esc(formatScoreCell(row))} | ${failed ? "—" : fmtSec(row.firstWordsMs)} | ${failed ? "—" : fmtSec(row.onScreenMs)} | ${failed ? "—" : fmtSec(row.totalMs)} | ${row.modelTurns} | ${esc(formatOurToolsCell(row))} | ${esc(row.errors.length > 0 ? row.errors.join("; ") : "none")} |`,
     );
   }
 
-  const questionRows = report.results.filter((r) => r.questionScore !== undefined);
+  const medians = summarizeEverydayMedians(report.results);
+  if (report.repeats > 1 || medians.some((m) => m.totalCount > 1)) {
+    lines.push(
+      "",
+      "## Summary medians (successful runs)",
+      "",
+      "| Arm | Lang | Request | Runs | Score | First words (s) | On screen (s) | Total (s) | Model turns | Our Tools |",
+      "| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |",
+    );
+    for (const m of medians) {
+      const armLabel = m.arm === "note" ? "Note" : "Alone";
+      const runsCell =
+        m.failedCount > 0
+          ? `${m.succeededCount}/${m.totalCount} ok (${m.failedCount} failed)`
+          : `${m.succeededCount}/${m.totalCount} ok`;
+      const scoreCell =
+        m.succeededCount === 0 ? "failed" : `${m.passedCount}/${m.succeededCount} passed`;
+      lines.push(
+        `| ${armLabel} | ${m.lang.toUpperCase()} | ${esc(m.label)} | ${runsCell} | ${scoreCell} | ${fmtSec(m.firstWordsMs)} | ${fmtSec(m.onScreenMs)} | ${fmtSec(m.totalMs)} | ${m.modelTurns ?? "—"} | ${m.ourToolsCount ?? "—"} |`,
+      );
+    }
+  }
+
+  const questionRows = report.results.filter(
+    (r) => r.kind === "question" || r.questionScore !== undefined,
+  );
   if (questionRows.length > 0) {
     lines.push(
       "",
@@ -1477,15 +1646,21 @@ export function renderEverydayMarkdown(report: EverydayReport): string {
       "| ---: | --- | --- | --- | --- | --- | --- |",
     );
     for (const r of questionRows) {
+      const armLabel = r.arm === "note" ? "Note" : "Alone";
+      if (isEverydayRowFailed(r) || !r.questionScore) {
+        lines.push(`| R${r.repeat} | ${armLabel} | ${r.lang.toUpperCase()} | failed | — | — | — |`);
+        continue;
+      }
       const q = r.questionScore;
-      if (!q) continue;
       lines.push(
-        `| R${r.repeat} | ${r.arm === "note" ? "Note" : "Alone"} | ${r.lang.toUpperCase()} | ${q.figureExact ? "yes" : "no"} (${q.expectedFigure}) | ${q.namedPages.join(", ") || "none"} | ${q.pageMatches ? "yes" : "no"} (exp ${q.expectedPage}) | ${esc(q.openedDocuments.join(", ") || "none")} |`,
+        `| R${r.repeat} | ${armLabel} | ${r.lang.toUpperCase()} | ${q.figureExact ? "yes" : "no"} (${q.expectedFigure}) | ${q.namedPages.join(", ") || "none"} | ${q.pageMatches ? "yes" : "no"} (exp ${q.expectedPage}) | ${esc(q.openedDocuments.join(", ") || "none")} |`,
       );
     }
   }
 
-  const summaryRows = report.results.filter((r) => r.summaryScore !== undefined);
+  const summaryRows = report.results.filter(
+    (r) => r.kind === "summary" || r.summaryScore !== undefined,
+  );
   if (summaryRows.length > 0) {
     lines.push(
       "",
@@ -1495,15 +1670,19 @@ export function renderEverydayMarkdown(report: EverydayReport): string {
       "| ---: | --- | --- | ---: | --- | ---: |",
     );
     for (const r of summaryRows) {
+      const armLabel = r.arm === "note" ? "Note" : "Alone";
+      if (isEverydayRowFailed(r) || !r.summaryScore) {
+        lines.push(`| R${r.repeat} | ${armLabel} | ${r.lang.toUpperCase()} | failed | — | — |`);
+        continue;
+      }
       const s = r.summaryScore;
-      if (!s) continue;
       lines.push(
-        `| R${r.repeat} | ${r.arm === "note" ? "Note" : "Alone"} | ${r.lang.toUpperCase()} | ${s.factsMatched} / ${s.factsTotal} | ${esc(s.missedFactIds.join(", ") || "none")} | ${s.openedCount} / ${s.openedTotal} |`,
+        `| R${r.repeat} | ${armLabel} | ${r.lang.toUpperCase()} | ${s.factsMatched} / ${s.factsTotal} | ${esc(s.missedFactIds.join(", ") || "none")} | ${s.openedCount} / ${s.openedTotal} |`,
       );
     }
   }
 
-  const editRows = report.results.filter((r) => r.editScore !== undefined);
+  const editRows = report.results.filter((r) => r.kind === "edit" || r.editScore !== undefined);
   if (editRows.length > 0) {
     lines.push(
       "",
@@ -1513,11 +1692,15 @@ export function renderEverydayMarkdown(report: EverydayReport): string {
       "| ---: | --- | --- | --- | --- | --- | --- |",
     );
     for (const r of editRows) {
+      const armLabel = r.arm === "note" ? "Note" : "Alone";
+      if (isEverydayRowFailed(r) || !r.editScore) {
+        lines.push(`| R${r.repeat} | ${armLabel} | ${r.lang.toUpperCase()} | failed | — | — | — |`);
+        continue;
+      }
       const e = r.editScore;
-      if (!e) continue;
       const kept = e.expectedNumbers.length - e.missingNumbers.length;
       lines.push(
-        `| R${r.repeat} | ${r.arm === "note" ? "Note" : "Alone"} | ${r.lang.toUpperCase()} | ${e.onlyThirdChanged ? "yes" : "no"} | ${e.isShorter ? "yes" : "no"} (${e.beforeChars} -> ${e.afterChars}) | ${e.allNumbersKept ? "yes" : "no"} (${kept}/${e.expectedNumbers.length}) | ${esc(e.missingNumbers.join(", ") || "none")} |`,
+        `| R${r.repeat} | ${armLabel} | ${r.lang.toUpperCase()} | ${e.onlyThirdChanged ? "yes" : "no"} | ${e.isShorter ? "yes" : "no"} (${e.beforeChars} -> ${e.afterChars}) | ${e.allNumbersKept ? "yes" : "no"} (${kept}/${e.expectedNumbers.length}) | ${esc(e.missingNumbers.join(", ") || "none")} |`,
       );
     }
   }

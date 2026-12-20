@@ -139,10 +139,6 @@ function replyTo(body: Record<string, unknown>): Reply {
           calculations: [FIGURE],
         }),
       };
-    case "change-claims":
-      return { text: JSON.stringify({ claims: [] }) };
-    case "request-done":
-      return { text: JSON.stringify({ asks_change: "no", request: "none" }) };
     case "calculations":
       return { text: JSON.stringify({ calculations: [] }) };
     case "quotes":

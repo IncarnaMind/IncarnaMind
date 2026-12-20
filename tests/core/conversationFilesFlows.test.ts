@@ -96,7 +96,7 @@ describe("a Note's conversation on its files: the User's everyday flows (#4392)"
       });
       const [question] = env.events.at(-1)?.questions ?? [];
       expect(question).toMatchObject({ action: ASKED.action, answers: ["deny", "once"] });
-      expect(env.runs[0]?.prompt).toContain(CONVERSATION_LIBRARY_DIR);
+      expect(env.runs[0]?.instructions).toContain(CONVERSATION_LIBRARY_DIR);
       // A window opened meanwhile reads the same question.
       expect((await env.core.noteTurnNow(start.conversationId))?.questions).toEqual([question]);
       expect((await env.core.noteConversation(start.conversationId)).at(-1)?.questions).toEqual([
@@ -177,7 +177,7 @@ describe("a Note's conversation on its files: the User's everyday flows (#4392)"
       const laterEnd = await waitTurnEnded(env.core, later, env.events);
       expect(env.runs).toHaveLength(1);
       expect(taken[0]?.prompt).toContain("the User's request: and the fares?");
-      expect(taken[0]?.prompt).toContain(CONVERSATION_LIBRARY_DIR);
+      expect(env.runs[0]?.instructions).toContain(CONVERSATION_LIBRARY_DIR);
       expect(firstEnd).toMatchObject({ state: "landed", reply: "212,000 passengers." });
       expect(laterEnd).toMatchObject({ state: "landed", reply: "Ten percent." });
     } finally {

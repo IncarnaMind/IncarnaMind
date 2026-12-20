@@ -434,15 +434,7 @@ describe("Usage data: a week's model spend (#1993)", { timeout: 30_000 }, () => 
   const TUESDAY = "2026-10-13T12:00:00.000Z";
   const okModel = () =>
     scriptedModel(() => ({ text: "OK" }), {
-      // The Answer's change-claim check reads a JSON verdict; "OK" would be logged as unreadable.
-      generate: (call) =>
-        call.question === "claimed-changes"
-          ? { text: '{"claims":[]}' }
-          : call.question === "request-done"
-            ? { text: '{"asks_change":"no","request":"none"}' }
-            : call.question
-              ? unscripted(call.question, call.system)
-              : { text: "OK" },
+      generate: (call) => (call.question ? unscripted(call.question, call.system) : { text: "OK" }),
       judgesItsAnswers: true,
     });
 

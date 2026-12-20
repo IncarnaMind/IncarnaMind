@@ -214,6 +214,76 @@ describe("everyday live-profile set and CLI options (#4392)", () => {
     }
   }, 180_000);
 
+  it.each(["summary-error", "summary-rpc-error"] as const)(
+    "marks program errors as failed without times or answers in both arms (EVAL_EVERYDAY_FAULT=%s)",
+    (fault) => {
+      const scratch = makeScratch(`im-everyday-${fault}-`);
+      const outMd = join(scratch.root, `everyday-${fault}.md`);
+      const outJson = join(scratch.root, `everyday-${fault}.json`);
+      try {
+        const res = runProfile(
+          [
+            "--program",
+            "antigravity",
+            "--shapes",
+            "everyday",
+            "--langs",
+            "en",
+            "--conversation-files",
+            "--dry-run",
+            "--data-dir",
+            scratch.data,
+            "--out",
+            outMd,
+          ],
+          scratch.home,
+          scratch.tmp,
+          { EVAL_EVERYDAY_FAULT: fault },
+        );
+        expect(res.status, res.stdout).toBe(1);
+
+        const report = JSON.parse(readFileSync(outJson, "utf8")) as EverydayReport;
+        const markdown = readFileSync(outMd, "utf8");
+        expect(report.results).toHaveLength(6);
+
+        for (const arm of ["note", "standalone"] as const) {
+          const q = report.results.find((r) => r.arm === arm && r.kind === "question");
+          expect(q?.failed, `${arm} question`).toBe(false);
+          expect(q?.questionScore?.passed, `${arm} question`).toBe(true);
+          expect(q?.totalMs, `${arm} question`).not.toBeNull();
+
+          const s = report.results.find((r) => r.arm === arm && r.kind === "summary");
+          expect(s?.failed, `${arm} summary`).toBe(true);
+          expect(s?.summaryScore, `${arm} summary`).toBeUndefined();
+          expect(s?.firstWordsMs, `${arm} summary`).toBeNull();
+          expect(s?.onScreenMs, `${arm} summary`).toBeNull();
+          expect(s?.totalMs, `${arm} summary`).toBeNull();
+          expect(s?.errors.join("; "), `${arm} summary`).toContain(
+            "the file or media data is empty, corrupted, or malformed",
+          );
+
+          const e = report.results.find((r) => r.arm === arm && r.kind === "edit");
+          expect(e?.failed, `${arm} edit`).toBe(false);
+          expect(e?.editScore?.passed, `${arm} edit`).toBe(true);
+          expect(e?.totalMs, `${arm} edit`).not.toBeNull();
+        }
+
+        expect(markdown).toContain(
+          "| R1 | Note | EN | 2: Summary (12-doc Folder) | failed | — | — | — |",
+        );
+        expect(markdown).toContain(
+          "| R1 | Alone | EN | 2: Summary (12-doc Folder) | failed | — | — | — |",
+        );
+        expect(markdown).toContain("| R1 | Note | EN | failed | — | — |");
+        expect(markdown).toContain("| R1 | Alone | EN | failed | — | — |");
+        expect(markdown).not.toContain("facts:0/12");
+      } finally {
+        rmSync(scratch.root, { recursive: true, force: true });
+      }
+    },
+    180_000,
+  );
+
   it("loads arbitrary binary files via --docs-dir, names the Folder with --docs-folder-name, and appends --replies JSONL", () => {
     const scratch = makeScratch("im-docs-dir-");
     const customDocs = join(scratch.root, "custom-docs");

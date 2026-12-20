@@ -1,31 +1,42 @@
-import { writeFile } from "node:fs/promises";
+import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import { SHOW_AGENT_CONNECTION } from "../src/shared/agentConnection";
 import { buildPdf } from "../tests/helpers/pdf";
 import {
   addDocuments,
-  useLocalChatModel as connectLocalChatModel,
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
+  expectReadyDocuments,
   frontMind,
   launchApp,
   markSteps,
+  motionSettled,
+  nameMind,
   newMind,
+  openDocumentAt,
   openExample,
   pointAndClick,
   removeDataFolder,
   setLanguage,
+  useOutputLocation as setOutputLocation,
   setWindowSize,
+  wordsBox,
 } from "./app";
+import {
+  askNoteOwnAi,
+  assertNoBuiltInChatModel,
+  connectOwnAiStandIn,
+  launchWithOwnAi,
+  writeOwnAiScenario,
+} from "./ownAiStandIn";
 
 /*
- * "Write as a note" (#1940): the first, labelled button under every Answer makes a note,
- * opens it beside, writes the Answer in with Undo; Add to note never targets the example,
- * by the picker, ⌘⇧A or a viewer selection; the composer says what it can write; a note
- * lists its chat in its ⋯ and History names that chat by its first Question, also after the
- * tab closes and after a restart (#2310); an empty note keeps no second start guide once the
- * first-run card was seen, and keeps it until then. The scripted model answers from the
- * Document, with a Citation.
+ * Writing into a Note and exporting (#1940): Add to note from a Document never targets the
+ * example Mind and never lists it in the Note picker; an empty note keeps the start guide until
+ * the example has been seen, and loses it after; and asking the User's own AI in a Note to write
+ * from a Document and exporting the Note to Word takes eight steps or fewer by mouse and keyboard.
  */
 
 const TIDES = buildPdf([
@@ -37,15 +48,7 @@ const WORDS = {
   en: {
     note: "Harbour notes",
     question: "When do spring tides happen?",
-    write: "Write as a note",
     plain: "Add to note",
-    choose: "Choose a note to add it to",
-    named: (note: string) => `Add to “${note}”`,
-    added: (note: string) => `Added to “${note}”`,
-    wrote: (note: string) => `Wrote “${note}”`,
-    kept: "Kept the Block you edited",
-    placeholder: "Ask, or say ‘write a note on…’",
-    chat: "This note’s chat",
     startGuide: "Start in three steps",
     answerGuide: "add the Answer to your note with one click.",
     addDocuments: "Add Documents…",
@@ -53,15 +56,7 @@ const WORDS = {
   "zh-CN": {
     note: "港口笔记",
     question: "大潮 tides 什么时候出现？",
-    write: "写成笔记",
     plain: "添加到笔记",
-    choose: "选择要添加到的笔记",
-    named: (note: string) => `添加到“${note}”`,
-    added: (note: string) => `已添加到“${note}”`,
-    wrote: (note: string) => `已写入“${note}”`,
-    kept: "保留了 1 个你编辑过的块",
-    placeholder: "提问，或说“写一篇关于……的笔记”",
-    chat: "这篇笔记的对话",
     startGuide: "三步开始",
     answerGuide: "一键把回答加入笔记。",
     addDocuments: "添加文档…",
@@ -69,35 +64,23 @@ const WORDS = {
 } as const;
 const LANGUAGES = ["en", "zh-CN"] as const;
 const WIDTHS = [900, 1600] as const;
-type Language = (typeof LANGUAGES)[number];
 
 let dataDir: string;
 let sources: string;
+let outputDir: string;
+let scenarioDir: string;
 test.beforeEach(async () => {
   dataDir = await createDataFolder();
   sources = await createDataFolder();
+  outputDir = await createDataFolder();
+  scenarioDir = await createDataFolder();
 });
 test.afterEach(async () => {
   await removeDataFolder(dataDir);
   await removeDataFolder(sources);
+  await removeDataFolder(outputDir);
+  await removeDataFolder(scenarioDir);
 });
-
-/** The app with the scripted model, a PDF to answer from, and the window and language asked for. */
-async function start(language: Language, width: number, { examples = false } = {}) {
-  const { app, window } = await launchApp(dataDir, {
-    fakeChat: true,
-    examples,
-  });
-  await dismissChatSetup(window);
-  await connectLocalChatModel(window);
-  await setWindowSize(app, window, width, 760);
-  await setLanguage(window, language);
-  if (!examples) {
-    await writeFile(join(sources, "Tides.pdf"), TIDES);
-    await addDocuments(window, [join(sources, "Tides.pdf")]);
-  }
-  return { app, window };
-}
 
 /** The example's Mind id and tab, once it is opened from its row. */
 async function exampleTaken(window: Page) {
@@ -113,34 +96,215 @@ async function exampleTaken(window: Page) {
   };
 }
 
+/** Drags across words of a PDF page's text layer once layout motion has settled. */
+async function dragPdfWords(window: Page, pageNumber: number, words: string): Promise<void> {
+  const page = window.getByTestId("viewer").locator(`[data-page-number="${pageNumber}"]`);
+  const layer = page.locator(".textLayer");
+  await expect(page).toHaveAttribute("data-drawn", "true");
+  await expect(layer).toContainText(words);
+  await motionSettled(window);
+  const { start, end } = await wordsBox(layer, words);
+  await window.mouse.move(start.x - 8, start.y, { steps: 4 });
+  await window.mouse.move(start.x + 1, start.y, { steps: 2 });
+  await window.mouse.down();
+  await window.mouse.move(end.x + 2, end.y, { steps: 12 });
+  await window.mouse.up();
+  await expect(window.getByTestId("viewer-selection-menu")).toBeVisible();
+}
+
 for (const language of LANGUAGES) {
   const w = WORDS[language];
 
   for (const width of WIDTHS) {
-    test(`an empty note keeps the start guide until the example has been seen, and loses it after, at ${width} px (${language})`, async () => {
-      const { window } = await start(language, width, { examples: true });
-      const example = await exampleTaken(window);
-      // The example has been seen, so no second guide in the User's own empty note.
-      await newMind(window);
-      const guide = window.getByTestId("start-guide");
-      await expect(guide).toHaveCount(0);
+    test(`Add to note never targets the example, and writes into the User's own note, at ${width} px (${language})`, async () => {
+      const { app, window } = await launchApp(dataDir, { examples: true });
+      try {
+        await dismissChatSetup(window);
+        await assertNoBuiltInChatModel(window);
+        await setWindowSize(app, window, width, 760);
+        await setLanguage(window, language);
+        const example = await exampleTaken(window);
+        const beforeText = (await example.editor.textContent()) ?? "";
+        const beforeQuotes = await example.editor.locator("blockquote").count();
 
-      // A device where the example never showed keeps the guide; showing it takes the guide away.
-      await pointAndClick(window, example.tab.locator("..").getByTestId("tab-close"));
-      await markSteps(window, { seen: false });
-      await newMind(window);
-      const emptyId = await frontMind(window).getAttribute("data-mind-id");
-      await expect(guide).toBeVisible();
-      await expect(guide).toContainText(w.startGuide);
-      await expect(guide).toContainText(w.answerGuide);
-      await expect(guide).toContainText(w.addDocuments);
-      await openExample(window);
-      await expect(window.getByTestId("example-line")).toBeVisible();
-      await pointAndClick(
-        window,
-        window.locator(`[data-testid="mind-tab"][data-mind-id="${emptyId}"]`),
-      );
-      await expect(guide).toHaveCount(0);
+        // Add a PDF and open it beside the example Mind.
+        const tidesPath = join(sources, "Tides.pdf");
+        await writeFile(tidesPath, TIDES);
+        await addDocuments(window, [tidesPath]);
+        const tidesId = await documentIdOf(window, "Tides");
+        await openDocumentAt(window, { documentId: tidesId });
+
+        // Selecting words in the Document with only the example Mind open asks which Note instead
+        // of writing into the example, and the picker never lists the example Mind.
+        await dragPdfWords(window, 1, "The Moon raises two bulges");
+        const addButton = window.getByTestId("viewer-selection-add");
+        await expect(addButton).toHaveText(w.plain);
+        await expect(addButton).toHaveAttribute("aria-haspopup", "dialog");
+        await pointAndClick(window, addButton);
+
+        const picker = window.getByTestId("add-to-picker");
+        await expect(picker).toBeVisible();
+        const targets = await picker
+          .getByTestId("add-to-option")
+          .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-target")));
+        expect(targets).not.toContain(example.mindId);
+        await window.keyboard.press("Escape");
+        await expect(picker).toHaveCount(0);
+
+        // Create a Note of the User's own: at 1600 px (side by side) Add to note writes straight
+        // into it without the picker; at 900 px (merged tabs) the picker lists the User's own Note
+        // and still excludes the example.
+        await newMind(window);
+        await nameMind(window, w.note);
+        const ownId = await frontMind(window).getAttribute("data-mind-id");
+        await openDocumentAt(window, { documentId: tidesId });
+        await dragPdfWords(window, 1, "The Moon raises two bulges");
+        if (width >= 1600) {
+          await expect(addButton).not.toHaveAttribute("aria-haspopup", "dialog");
+          await pointAndClick(window, addButton);
+          await expect(picker).toHaveCount(0);
+        } else {
+          await pointAndClick(window, addButton);
+          await expect(picker).toBeVisible();
+          const mergedTargets = await picker
+            .getByTestId("add-to-option")
+            .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-target")));
+          expect(mergedTargets).toContain(ownId);
+          expect(mergedTargets).not.toContain(example.mindId);
+          await motionSettled(window);
+          await pointAndClick(window, picker.locator(`[data-target="${ownId}"]`));
+        }
+
+        const ownEditor = window
+          .locator(`[data-testid="mind-pane"][data-mind-id="${ownId}"]`)
+          .getByTestId("mind-editor");
+        await expect(ownEditor.locator("blockquote")).toContainText("The Moon raises two bulges");
+        await expect(ownEditor.getByTestId("citation-chip").first()).toHaveAttribute(
+          "data-check",
+          "found",
+        );
+
+        // The example Mind is untouched.
+        await pointAndClick(window, example.tab);
+        await expect(example.editor.locator("blockquote")).toHaveCount(beforeQuotes);
+        expect(await example.editor.textContent()).toBe(beforeText);
+      } finally {
+        await app.close();
+      }
+    });
+
+    test(`an empty note keeps the start guide until the example has been seen, and loses it after, at ${width} px (${language})`, async () => {
+      const { app, window } = await launchApp(dataDir, { examples: true });
+      try {
+        await dismissChatSetup(window);
+        await assertNoBuiltInChatModel(window);
+        await setWindowSize(app, window, width, 760);
+        await setLanguage(window, language);
+        const example = await exampleTaken(window);
+        // The example has been seen, so no second guide in the User's own empty note.
+        await newMind(window);
+        const guide = window.getByTestId("start-guide");
+        await expect(guide).toHaveCount(0);
+
+        // A device where the example never showed keeps the guide; showing it takes the guide away.
+        await pointAndClick(window, example.tab.locator("..").getByTestId("tab-close"));
+        await markSteps(window, { seen: false });
+        await newMind(window);
+        const emptyId = await frontMind(window).getAttribute("data-mind-id");
+        await expect(guide).toBeVisible();
+        await expect(guide).toContainText(w.startGuide);
+        await expect(guide).toContainText(w.answerGuide);
+        await expect(guide).toContainText(w.addDocuments);
+        await openExample(window);
+        await expect(window.getByTestId("example-line")).toBeVisible();
+        await pointAndClick(
+          window,
+          window.locator(`[data-testid="mind-tab"][data-mind-id="${emptyId}"]`),
+        );
+        await expect(guide).toHaveCount(0);
+      } finally {
+        await app.close();
+      }
+    });
+
+    test(`from a first request in a Note to a Word file takes eight steps or fewer, by mouse and by keyboard, at ${width} px (${language})`, async () => {
+      test.skip(!SHOW_AGENT_CONNECTION, "Your AI is hidden while SHOW_AGENT_CONNECTION is false.");
+      const { app, window } = await launchWithOwnAi(dataDir, {
+        extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
+      });
+      try {
+        await dismissChatSetup(window);
+        await setWindowSize(app, window, width, 760);
+        await setLanguage(window, language);
+        await connectOwnAiStandIn(window);
+        const tidesPath = join(sources, "Tides.pdf");
+        await writeFile(tidesPath, TIDES);
+        await addDocuments(window, [tidesPath]);
+        await expectReadyDocuments(window, 1);
+        const docId = await documentIdOf(window, "Tides");
+        await setOutputLocation(window, outputDir);
+
+        await writeOwnAiScenario(scenarioDir, {
+          mode: "cite-script",
+          target: "note",
+          entries: [
+            {
+              docId,
+              quoteMatch: "Spring tides happen",
+              citeQuote: "Spring tides happen at new moon and at full moon.",
+              text: "# Spring tides\n\nSpring tides happen at new moon and at full moon. {{H}}",
+            },
+          ],
+          reply: "Wrote the answer into the note.",
+        });
+
+        const done = window.getByTestId("export-result").getByTestId("export-done");
+
+        // By mouse: ask in the Note's own box, then Export -> Word.
+        await newMind(window);
+        await askNoteOwnAi(window, w.question);
+        await expect(frontMind(window).getByTestId("mind-editor")).toContainText(
+          "Spring tides happen at new moon and at full moon",
+        );
+        await expect(frontMind(window).getByTestId("citation-chip").first()).toHaveAttribute(
+          "data-check",
+          "found",
+        );
+
+        let steps = 0;
+        const click = async (target: Locator) => {
+          steps++;
+          await pointAndClick(window, target);
+        };
+        await click(window.getByTestId("export-mind"));
+        await click(window.getByTestId("export-menu").getByTestId("export-as-docx"));
+        await expect(done).toBeVisible();
+        expect(steps, "the mouse path's steps").toBeLessThanOrEqual(8);
+
+        // By keyboard: ask in a second Note, then ⇧⌘E exports it as Word.
+        await newMind(window);
+        await askNoteOwnAi(window, w.question);
+        await expect(window.getByTestId("mind-tab")).toHaveCount(2);
+        await expect(frontMind(window).getByTestId("mind-editor")).toContainText(
+          "Spring tides happen at new moon and at full moon",
+        );
+        let keys = 0;
+        await pointAndClick(window, frontMind(window).getByTestId("mind-editor"));
+        keys++;
+        await window.keyboard.press("ControlOrMeta+Shift+E");
+        keys++;
+        await expect(done).toBeVisible();
+        expect(keys, "the keyboard path's steps").toBeLessThanOrEqual(8);
+
+        // Both exports wrote their Word file.
+        await expect
+          .poll(
+            async () => (await readdir(outputDir)).filter((name) => name.endsWith(".docx")).length,
+          )
+          .toBe(2);
+      } finally {
+        await app.close();
+      }
     });
   }
 }

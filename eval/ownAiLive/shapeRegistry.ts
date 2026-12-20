@@ -96,6 +96,9 @@ export interface DedicatedShapeContext {
   firstDraws?: readonly number[];
   firstDrawFirstSessionOnly?: boolean;
   conversationFiles?: boolean;
+  checkAfter?: boolean;
+  keepData?: boolean;
+  baseDataDir?: string;
   workbookCols?: number;
   timeoutMs: number;
   startedAt: string;
@@ -123,6 +126,7 @@ export interface DryRunSession {
   cwd: string;
   mcp: DryRunMcpClient | null;
   lastMindId: string;
+  stopReason?: string;
 }
 
 export interface DryRunExtractedHandle {

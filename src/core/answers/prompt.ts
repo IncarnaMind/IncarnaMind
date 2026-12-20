@@ -76,111 +76,6 @@ export function languageInstruction(
     : "- Write the Answer in the language of the Question itself, not the Documents'.";
 }
 
-/**
- * What to do with the Tools of the User's Connectors, if any are offered.
- * Their results aren't Passages: they are never cited with markers. `alone`:
- * there are no Documents, so these are the only Tools. Tools that may change
- * something ask the User first, who may deny the call.
- */
-export function connectorInstructions(
-  tools: readonly { provider: { name: string } }[],
-  alone: boolean,
-): string {
-  if (tools.length === 0) return "";
-  const names = [...new Set(tools.map((each) => `"${each.provider.name}"`))].join(", ");
-  return [
-    `You can ${alone ? "" : "also "}call Tools from the User's Connectors (${names}): other services the User has connected. Each Tool's name starts with its Connector's. Use them to look things up when the Question needs what they have.`,
-    "- Call a Tool that changes something (creates, sends, books, deletes…) only when the Question asks for that change. The User approves such calls first and may deny one: then carry on without it, don't call it again, and say what wasn't done.",
-    "- What they return isn't from the User's Documents: never put a citation marker on it. Say in words where it came from when that helps.",
-    ...(alone ? ["- Write nothing before your Tool calls: only the Answer, after them."] : []),
-  ].join("\n");
-}
-
-/**
- * Find sources' Tool, when offered (#296): when to call it, and that what it
- * finds isn't the User's Documents, so it is never cited with a marker.
- */
-export function sourcesInstructions(offered: boolean): string {
-  if (!offered) return "";
-  return [
-    "You can also call find_sources to search scholarly databases for published papers outside the User's Documents. Call it only when the Question asks you to find papers, articles, studies or other sources.",
-    "- Name what it found by title, first author and year, and say which are open access; never put a citation marker on them. The User adds the ones they want from the search's results, under your Answer.",
-  ].join("\n");
-}
-
-/**
- * Web search's Tools, when offered (#128): read each page used, cite only what
- * reading gave, and say which pages couldn't be saved.
- */
-export function webInstructions(offered: boolean): string {
-  if (!offered) return "";
-  return [
-    "You can also search the web with search_web when the Question asks for the web, and read the pages it finds with read_web_page, which saves each page as one of the User's Documents and gives its Passages.",
-    "- Use only what read_web_page gives you from the web, and cite it with cite as any Passage. Never state or cite anything from search_web's list itself, or from a page you didn't read.",
-    "- Read the few pages most likely to answer, one call each. When a page couldn't be saved, say so in one short line that names it, and use the others.",
-  ].join("\n");
-}
-
-/** A workbook's own formulas, when its Tools are offered (#2347). */
-export function workbookInstructions(offered: boolean): string {
-  if (!offered) return "";
-  return [
-    "A figure in an Excel workbook is worked out by the workbook's own formulas, which its Passages never show: a Passage marked formulas=\"…\" names the rows whose values its formulas worked out. Before the Answer says how such a figure is worked out, names the cells or assumptions it is worked out from, or compares their effect on it, call trace_formulas for that figure: the rows' labels and values only suggest the formulas, and a guess from them would read as fact. When the Question supposes different values for one or more of the workbook's inputs, call what_if once with all of them, not run_analysis: what_if works the figure out again through every formula between them. Write the marker each gives in the Answer where its figure's number goes.",
-    "- Never work a what-if out yourself, with calculate, with run_analysis or in words, from the values a Passage shows, and never say how a figure is worked out, or that a sheet doesn't show its formulas, without trace_formulas. A number an Analysis works out in Python is the Analysis's own calculation, never the workbook's recalculation. When either says a formula can't be worked out, say so in the Answer.",
-  ].join("\n");
-}
-
-/**
- * Asked again when an Answer recorded figures from a workbook's formulas and writes none of their
- * markers (#2372): Claude Haiku 5.5 traced a figure, then wrote its number with a Citation instead,
- * which leaves the figure uncalculated and unchecked against its cell.
- */
-export const unplacedWorkbookFiguresNote = (
-  figures: readonly { marker: number; shown: string; label: string }[],
-) =>
-  `You recorded ${figures.map(({ marker, shown, label }) => `[=${marker}] = ${shown} (${label})`).join(", ")} from the workbook's formulas, but your reply writes none of these markers. Write your whole reply again with each marker in place of its figure's number wherever the reply gives that figure, with no number or Citation marker beside it; leave out a figure the reply doesn't give. The User will not read your earlier reply: don't mention it.`;
-
-export function analysisInstructions(offered: boolean): string {
-  if (!offered) return "";
-  return [
-    "A search shows only some rows of a sheet or CSV file. For any total, count, average, share, change or join over its rows, call run_analysis: it runs your Python with pandas over the rows, up to 20,000 of each range. Never answer such a question from the rows you were shown, or say you saw only part of the sheet.",
-    '- Read data only from inputs["name"]: a Passage of a sheet reads all of it (one input per sheet; a range only for part), or a number quoted from a Passage. A number a calculation uses must be an input, cited, never written in the code.',
-    '- A table in a PDF, Word file or deck is an input too, {"name": "costs", "passage": "P5"}: all its rows, over every page, each cited where the Document has it. Use it to add up, count or compare a table\'s rows; for a figure from two or three numbers a Passage shows, calculate is enough. A table\'s rows can hold its totals, subtotals and the lines it carries over a page: leave those out of a sum of its entries, and compare the sum with the total it prints.',
-    '- Call step(label, df) after each change to the rows. Give each sum, mean, min, max or count of an input\'s column with figure(name, df[column], how, label, unit), which IncarnaMind works out again from the cells; a number of rows is the count of a column every row fills, figure("orders", df["order_id"], "count", "Orders"). Give each other figure or table the Answer uses with result(name, value, label, unit): a number or a table, never text. Every figure worked out from an input\'s rows (a coefficient, a forecast, a p-value, a share) passes those rows as of=, the DataFrame after any filtering, so its Citation leads to them: result("slope", fit.params["Price"], "Slope", of=df). For a percent figure, unit % takes a fraction: 0.081 shows 8.1%. Each run starts clean, with no clock: take a date as an input.',
-    "- For statistics, models and forecasts, import scipy, statsmodels or sklearn. Draw a simple series with chart(); plot with matplotlib.pyplot what chart() can't draw, such as points coloured by group, a fitted line or a distribution.",
-    "- In the Answer, put each [=table n], [=chart n] and [=picture n] on a line of its own where it goes, and don't write the table yourself: its label is its caption, so write no line above it that only says the same. Write each label and title in the language the Answer is in.",
-    "- When it stops with an error, fix the code and run it again.",
-  ].join("\n");
-}
-
-/**
- * When to run code in the OS sandbox (`run_code`, ADR-0025) rather than an Analysis in Pyodide:
- * whole files, more rows than an Analysis reads, logs, a workbook's own file, a shell.
- */
-export function codeInstructions(offered: boolean, analysisOffered: boolean): string {
-  if (!offered) return "";
-  return [
-    `run_code runs Python or bash on copies of whole files on this computer. Use it for what ${analysisOffered ? "run_analysis can't do" : "a search can't answer"}: a sheet or CSV of more than 20,000 rows, a log or other text file, a workbook's own file (its formulas, with openpyxl), several files at once, or shell tools.${analysisOffered ? " For anything else over a sheet, use run_analysis: it needs nothing downloaded. When run_analysis says a range was cut, run it again with run_code." : ""}`,
-    "- In Python, read a sheet with read_table(file, sheet). Give each sum, mean, min, max or count of a column with figure(name, df[column], how, label, unit), which IncarnaMind works out again from the cells, and every other figure or table with result(name, value, label, unit). Write each figure's marker, never a number the code printed.",
-    "- bash is for looking around (what a file holds, which lines match). No number it prints may be given in the Answer: give each number the Answer uses with Python's result() or figure(), and write its marker.",
-    `- When it says Python didn't run, ${analysisOffered ? "do the analysis with run_analysis" : "say so"}.`,
-  ].join("\n");
-}
-
-export function commandInstructions(offered: boolean): string {
-  if (!offered) return "";
-  return [
-    "You can also do in the app whatever the User could do there with its commands, through list_commands and run_command: rename, move, tag and delete Documents and Notes; make, rename and delete Folders and Tags; bring back what is in Recently deleted; open things, also beside the Note, open Settings at a page, record, and the rest of what ⌘K offers; a Note's citation style and look; export a Note; add files from a folder; and the User's settings.",
-    "- First find what to act on with list_commands, by the words of the request, then run a command on exactly what it found, by id, one call per command. Never act on something it didn't find, and never guess an id. If nothing matches, say so and change nothing; never say a thing isn't there before list_commands looked: it also finds what is in Recently deleted. A command that acts on the window in front needs nothing found: list_commands with kind \"window\" gives its id. Checking the Note in front against the Documents, in any words, is the window's Check, mind.check: run it, never check the Note in your reply. It isn't for spelling.",
-    "- Renaming by date: use the dates list_commands gives, as YYYY-MM-DD before the name, unless the User says otherwise.",
-    "- The request names one thing and list_commands finds several with that name: ask which, saying where each is, and change nothing. In Recently deleted, run deleted.restore on all of them instead: it asks the User which.",
-    "- Cutting down or tidying the Tags means merging them, never deleting one: run tag.merge once, with ids and tag for the one Tag kept, or with merges (each ids and tag) when more than one Tag stays. Its card lists every merge and the User allows them once, so never ask which Tags first: that card is the confirmation. In your reply name each Tag and the Tag it went into, and say the merged Tags are in Recently deleted where the User can restore them; one Undo brings them back.",
-    "- A request for several things: make all of its calls in one step, once list_commands has found what they act on, and do every part of it, also after one that is the User's alone. Set done only on the call that does its last part.",
-    "- A Question about the Documents isn't a command: answer it. Writing into a Note is the Notes' Tools' work.",
-    "- Say only what the calls returned, in a sentence or two: what changed, and what didn't and why, but not what is the User's alone, which IncarnaMind says after your reply. A command that failed or that the User didn't allow didn't happen: never say it did. The User can undo the changes with Undo.",
-  ].join("\n");
-}
-
 const ON_SCREEN = "On screen now:";
 
 /** The line just before the Question when Documents are open on screen (#1334); "" for none. */
@@ -188,44 +83,6 @@ export function onScreenLine(names: readonly string[]): string {
   if (names.length === 0) return "";
   return `${ON_SCREEN} ${names.map((name) => `"${listedName(name)}"`).join(", ")}`;
 }
-
-const YOUR_MINDS = "The User's Notes:";
-
-/** The most Mind names `mindsLine` gives: the most recently changed. */
-export const LISTED_MINDS = 30;
-
-// Shorter than a Document name's cap: the line goes with every Question.
-const MIND_NAME_LENGTH = 80;
-
-/**
- * The line just before the Question naming the User's Minds (#1790), marking those an earlier
- * Answer made so a new piece starts somewhere new; "" for none. Given no names, models took
- * "the Project plan" for a Document and wrote nothing.
- */
-export function mindsLine(minds: readonly { name: string; fromAnswer: boolean }[]): string {
-  const unique = [...new Map(minds.map((mind) => [mind.name, mind])).values()];
-  const listed = unique.slice(0, LISTED_MINDS).map((mind) => {
-    const line = mind.name.replace(/\s+/g, " ").trim();
-    return {
-      ...mind,
-      name: line.length > MIND_NAME_LENGTH ? `${line.slice(0, MIND_NAME_LENGTH - 1)}…` : line,
-    };
-  });
-  if (listed.length === 0) return "";
-  return `${YOUR_MINDS} ${listed
-    .map((mind) => `"${mind.name}"${mind.fromAnswer ? " (from an earlier Answer)" : ""}`)
-    .join(", ")}`;
-}
-
-/**
- * What "this document" and a short piece mean in the assistant (#1334), told once: given only
- * the Documents in scope, models summarised every one, at length.
- */
-export const THIS_DOCUMENT_RULE = [
-  `A line "${ON_SCREEN} …" before the Question names the Documents the User has open.`,
-  '- "This document", "this contract", "这份文件", "这份合同" and the like mean the Document the User\'s selection cites, else the one on screen, else the one the words name. Answer or write about that Document alone, from its own text: don\'t mention or compare the others, even one that disagrees with it (comparing Documents that disagree is for a Question about several), unless the User asks about them too. When two or more fit, two on screen among them, and nothing tells which, ask which one with ask_user before writing anything.',
-  "- When the User asks for it short, keep it to five lines at most in all: a heading, a paragraph and each list item each count as one.",
-].join("\n");
 
 const inAttribute = (text: string) => listedName(text).replace(/"/g, "'");
 
@@ -241,58 +98,12 @@ const selected = (
 ) =>
   `<selected document="${inAttribute(quote.documentName)}"${place ? ` location="${inAttribute(place)}"` : ""}>\n${asData(quote.table ? tableText(quote.table) : quote.quote, CALL_TAGS)}\n</selected>`;
 
-/** A selected block's entry: the words (or a range's cells), and the picture of an area (#118) when there is one. */
-export interface SelectedBlockQuote {
-  documentName: string;
-  quote: string;
-  place: string | null;
-  shown: string;
-  table?: AskedTable;
-  /** An area of a page's picture: attached to the message, or withheld from a model that can't read it. */
-  pictureState?: "sent" | "withheld";
-}
-
-/**
- * Words the User selected in their Documents to ask about (#101), each followed by the Passages
- * it is in as the model reads them (`shown`), to cite it from. A sheet range (#118) comes with its
- * header row; an area of a page (`picture`) has its picture attached to the message.
- */
-export function selectedTextBlock(quotes: readonly SelectedBlockQuote[]): string {
-  const each = quotes.map((quote) => {
-    const picture =
-      quote.pictureState === "sent"
-        ? "\nThe picture at this place is attached to this message."
-        : quote.pictureState === "withheld"
-          ? "\nThe picture at this place is not attached to this message: this model can’t read pictures."
-          : "";
-    return `${selected(quote, quote.place)}${picture}\n\n${quote.shown}`;
-  });
-  return `<selected-text>\nThe User selected these words in their Documents to ask about them, in <selected>: "this", "it", "这段", "这句" and the like in the Question mean them. Answer about them, and cite them before anything else, from the Passage that follows them, at the location their <selected> gives.\n\n${each.join("\n\n")}\n</selected-text>`;
-}
-
 /** An earlier Question as its conversation's context reads it: the words it asked about, then its text. */
 export function askedAbout(question: {
   text: string;
   quotes: readonly { documentName: string; quote: string; table?: AskedTable }[];
 }): string {
   return [...question.quotes.map((quote) => selected(quote, null)), question.text].join("\n\n");
-}
-
-/** The Document the Mind in focus is the working copy of (#1036), by name; empty for none. */
-export function workingCopyNote(original: string | null): string {
-  if (original === null) return "";
-  return `The Note in <mind> is the User's working copy of the Document "${listedName(original)}", imported from it: "this document", "the file", "this résumé" ("这份文档", "这份简历") and the like mean that Document. It is among the User's Documents: never say it isn't there or couldn't be found.`;
-}
-
-/**
- * The example's Documents, by name, when the Mind in focus is an example's;
- * empty for any other. Asked beside it about their own file, a model told the
- * User it "has nothing to do with Northwind" (#1172).
- */
-export function exampleNote(documents: readonly string[] | null): string {
-  if (documents === null) return "";
-  const names = documents.map((name) => `"${listedName(name)}"`).join(", ");
-  return `The Note in <mind> is an example IncarnaMind made${names ? `, with Documents of its own (${names})` : ""}: none of it is the User's own work. Mention the example only when the Question is about it, never to say the User's Documents have nothing to do with it.`;
 }
 
 /**
@@ -319,7 +130,6 @@ export function withPassageNotes(
     fileDatesNote(passages),
     notCitedNote(passages),
     bracketedAmountsNote(passages),
-    formulaRowsNote(passages),
     setAsideRowsNote(passages),
     unreadNote,
     partialNote,
@@ -328,86 +138,6 @@ export function withPassageNotes(
   ]
     .filter((part) => part !== "")
     .join("\n\n");
-}
-
-const NO_MIND_TOOLS =
-  "You can't change the User's Notes or make new ones in this chat. When the User asks you to write into a Note or to change one, write the text in your reply, and never say or promise that you wrote, added, changed or made anything in a Note: the User can put your reply into a Note themselves.";
-
-/**
- * The kinds of turn in the assistant's rule (#1559), in the agreed words, with the Chinese words
- * for each kind of request beside the English: the model reads both, as the User may write
- * either, or a mix.
- */
-const TURN_RULE = [
-  "- A piece of writing to keep: they ask you to write, draft, summarise, prepare or put together something (写、起草、整理、总结、准备一份), such as a summary, report, memo, notes, plan or letter (总结、报告、备忘录、笔记、计划、信). Write it into a Note with the write command: into the empty Note in front if there is one, otherwise into a new Note. Start the piece with a title line (a Heading 1; 以一行标题开头), which names the Note. Never put the piece itself in your reply.",
-  "- A change to their text: shorten, expand, fix, rewrite, translate, add or remove a part (缩短、扩写、修正、改写、翻译、增加或删去一部分). Make it in place with the edit command. Don't repeat the new text in your reply.",
-  "- A question, an explanation, an opinion or ideas (提问、解释、征求意见或想法): answer in your reply and change nothing.",
-  "- Unsure: if the request names something to produce, write it into a Note (it can be undone); otherwise answer.",
-  "After a write or an edit, reply in one short sentence saying what you did and where. Never say you wrote or changed anything unless the command ran.",
-];
-
-/**
- * With the commands' Tools, what they do is a kind of turn of its own, decided first (#2252):
- * each other kind has a way to do a command's work in words, a Note or the reply, which the model
- * otherwise took, and a refusal in words shows the User no way to where they do it.
- */
-const COMMAND_TURN =
-  "- Something done to the User's Documents, Notes or Folders themselves, or in the app: check whether the Note is right, file or sort Documents into Folders, open, rename, delete, change a setting (核对、归档、打开、改名、删除、设置). A request about the User's files themselves, all those on a subject too, rather than for a piece of writing, is this kind, and the place they go is a Folder, never a Note. Run the app's command for it (below), also when it is the User's alone, never a Note or a reply that does it instead.";
-
-const turnRule = (commands: boolean) =>
-  [
-    "You work beside the User's page (a Note). Each turn, decide:",
-    ...(commands ? [COMMAND_TURN] : []),
-    ...TURN_RULE,
-  ].join("\n");
-
-/**
- * The Minds' Tools, when offered (#202), on every turn in the assistant: the
- * model decides, by the turn's rule, whether the Answer answers, changes a
- * Mind or makes one (#1559). IncarnaMind, not the reply, shows the new text.
- * `inAssistant`: the Answer is the assistant's, so a model that can't call
- * the Tools is told it can't write; `lastAnswer`: the conversation has an
- * Answer before, which can go into a Mind as it is; `commands`: the
- * commands' Tools are offered too, so the rule lists a command as a kind.
- */
-export function mindInstructions(
-  offered: boolean,
-  {
-    inAssistant = false,
-    lastAnswer = false,
-    commands = false,
-  }: { inAssistant?: boolean; lastAnswer?: boolean; commands?: boolean } = {},
-): string {
-  if (!offered) return inAssistant ? NO_MIND_TOOLS : "";
-  return [
-    turnRule(commands),
-    "",
-    "The write command is create_mind for a new Note, or add_to_mind for the empty Note in front and to add a part to the User's text; the edit command is edit_mind. read_mind reads a Note the User names. A change applies at once, with Undo, unless it would take out most of the User's own text: then it waits for them. Each call's result says which.",
-    `- A line "${YOUR_MINDS} …" before the Question names their Notes, the most recently changed first. A name the User gives that one of their Notes has is that Note, also when they don't call it a Note ("the trip plan", "会议记录"): to write from it, read it with read_mind first; give its name in mind to add a part to it with add_to_mind (where it goes in after), or to change its text with edit_mind. A Note marked "from an earlier Answer" can be read and named as a source too; a new piece never goes into it unless the User explicitly names it for a change. Only a name that no Note has can be a Document's. A name that is neither on the line nor a Document's may still be a Note's, as read_mind finds any Note by its name; when none has it, say so in one sentence that names it, and change nothing. A piece of writing the User asks for goes into the empty Note in front or a new Note, even when a Note on the line has the same or a similar title. Change or add to a Note on the line only when the User names it.`,
-    '- The Library is every Document the User has added (资料库：用户添加的所有文档), not a Document or a Note named "Library". A request about "this Library" or 这个知识库 is about all of them: never ask which Library they mean (不要追问用户指的是哪个知识库); search all of them and write the requested piece into the empty Note in front or a new Note.',
-    "- A <tool-record> is IncarnaMind's record of what an earlier Answer's Tools really did, and what the User did with the changes since: trust it over that Answer's words, and never write one. A change the User undid or rejected is gone: don't bring it back or say it is still there. In <mind>, earlier Answers and read_mind, a Citation reads as its source and its id in brackets, like [Tides, p. 3 · C2].",
-    "- The Note to change is the one in <mind>, unless the User names another, or means a page your <tool-record> says you made or changed earlier in this conversation: then give that Note's name in mind. If they ask to change their text but none is in <mind> and they name none, change nothing: say so, and that they can open one or ask for a new Note.",
-    "- In <mind> and read_mind, [waiting change, adds: …] and [waiting change, removes: …] mark changes still waiting for the User, often your own. To change text that waits (make it longer or shorter, reword it, remove part of it), call edit_mind on it, naming its heading in part: that revises the waiting text itself. Never add a second copy. To add more from the Documents, search and cite first, then give edit_mind the section's whole new text as content.",
-    "- edit_mind's rewrite reads only the text it changes: it can't search or cite. To add facts from the Documents to the User's text, a table of them too, search and cite first, then add them with add_to_mind, cited in each table cell as in a paragraph. To make text you wrote longer from the Documents, a summary added from an Answer among it, search and cite first, then give edit_mind its whole new text as content: it replaces that text, so the Note never holds two versions. Never write a source or an id into a Note as text, like [Tides, p. 3 · C2]: record it with cite before the call (an id as the passage keeps that Citation) and write its marker, like [^3]. Text with a source written out is refused.",
-    '- A chart ("make a bar chart of revenue by quarter", "画一个各季度收入的柱状图"): search and cite the figures, then write them as a table into a Note, each cell cited, and give chart with the kind the User named and a short title from their words: IncarnaMind draws it from that table, right after it. For a table already in the Note, call add_to_mind with chart and content empty. Chart only figures the Documents state: for a series they don\'t state, say you can chart only the figures the Documents state.',
-    ...(lastAnswer
-      ? [
-          '- To put your last Answer into a Note as it is ("add this to my notes", "make it a document", "put that in this page", "把这个加到我的笔记里", "做成文档"), give answer: true to add_to_mind for the Note in <mind>, or to create_mind when there is none or the User asks for a new one, and nothing else: it goes in with its Citations and every Document it covered, so don\'t search again or write it anew. Write new notes about Documents only when the User asks for notes about them.',
-        ]
-      : []),
-    "- If a Tool says nothing was changed, say that first, in one sentence, with why, and don't make the change another way.",
-    "- What you write into a Note follows the same rules as your replies: the language of the Question, and quotation marks only around a Document's own words.",
-    "- Your reply after a write or an edit has no Citation markers and none of the new text, unless a Tool asks you to give its text in your reply instead.",
-  ].join("\n");
-}
-
-/**
- * The Mind in focus has nothing in it yet (#1212): read as an empty <mind>,
- * models took it for no Mind open and refused to write there.
- */
-export function emptyMindNote(offered: boolean, empty: boolean): string {
-  if (!offered || !empty) return "";
-  return "- The Note in <mind> is open and still empty: it is the page the User is in. A request to write something goes into it; never say that no Note is open.";
 }
 
 /**
@@ -478,17 +208,6 @@ export const CALL_TAGS: readonly PromptTag[] = [
   "passage",
   "tool-record",
 ];
-
-/**
- * Connectors that are on but can't be used until the User signs in to them
- * again: their Tools aren't offered, and the Answer says so if it needed them.
- */
-export function signInNeededInstructions(connectorNames: readonly string[]): string {
-  if (connectorNames.length === 0) return "";
-  const names = connectorNames.map((name) => `"${name}"`).join(", ");
-  const plural = connectorNames.length > 1;
-  return `The User's ${plural ? "Connectors" : "Connector"} ${names} ${plural ? "need" : "needs"} the User to sign in again (in Settings → Connectors), so ${plural ? "their" : "its"} Tools can't be used for this Answer. If the Question needs ${plural ? "them" : "it"}, say so in one short sentence, then answer as well as you can without ${plural ? "them" : "it"}.`;
-}
 
 /**
  * What the Documents don't answer is said, and left there (#548): in an app
@@ -605,18 +324,6 @@ const NOT_CITED_PASSAGE = new RegExp(`<passage [^>]*${NOT_CITED_ATTRIBUTE}`);
 export function notCitedNote(passages: string): string {
   if (!NOT_CITED_PASSAGE.test(passages)) return "";
   return `A Passage marked cite="never" is from the User's own working file. Read it to understand the Question, but never cite it, never offer it as support for or agreement with another Document, and rest nothing on it: a record naming it is refused. Where only such a Passage states something, say in one sentence that only the User's own working file says it, with no marker.`;
-}
-
-const FORMULA_ROWS_PASSAGE = /<passage [^>]*\bformulas="/;
-
-/**
- * A reminder after a workbook's Passages that name the rows its formulas work out (#2372): told
- * only in its instructions, Claude Haiku 5.5 answered from the rows' labels how such figures are
- * worked out. Empty when no Passage names any.
- */
-export function formulaRowsNote(passages: string): string {
-  if (!FORMULA_ROWS_PASSAGE.test(passages)) return "";
-  return "In a Passage marked formulas=\"…\", the rows it names hold values the workbook's own formulas worked out, and no Passage shows those formulas. Before saying how such a figure is worked out, which cells or assumptions it comes from, or how much each one counts, call trace_formulas for the figure; for the figure with one or more of the workbook's inputs at other values, call what_if once with all of them.";
 }
 
 /**

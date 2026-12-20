@@ -52,21 +52,6 @@ const OUT_DIR =
 const SUPPORTED_SENTENCE = "项目清单记录了示例市第一医院发热门诊小程序于2026年上线运行。";
 const UNSUPPORTED_SENTENCE = "东区港口新建冷链仓库计划在明年春季竣工验收。";
 
-const EXTRA_CHINESE_TAGS = [
-  "合规审查",
-  "年度预算",
-  "供应链",
-  "基础设施",
-  "法务复核",
-  "招投标",
-  "运营指标",
-  "风控评估",
-  "客户访谈",
-  "产品规划",
-  "安全审计",
-  "会议纪要",
-] as const;
-
 const MEETING_LINES_MINE = [
   "我们先核对一下本季度各项重点工程的里程碑节点。",
   "第一医院发热门诊二期接口联调预计下周三完成。",
@@ -471,8 +456,8 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
     await addDocuments(window, [projectDoc, financeDoc, contractDoc, ...extraDocPaths]);
     await expectReadyDocuments(window, 24);
 
-    // Seed Chinese Folders and Tags so the Library and the Sidebar overflow.
-    await window.evaluate(async (extraTags) => {
+    // Seed Chinese Folders so the Library and the Sidebar overflow.
+    await window.evaluate(async () => {
       const api = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       const docs = await api.listDocuments();
       const financeFolder = await api.createLibraryGroup({
@@ -487,11 +472,6 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
         name: "运营与周报",
         description: "各周运营复盘与指标汇总",
       });
-      const reportTag = await api.createTag({ name: "季度报告", description: "" });
-      const projectTag = await api.createTag({ name: "重点项目", description: "" });
-      for (const name of extraTags) {
-        await api.createTag({ name, description: "" });
-      }
       const financeIds = docs.filter((doc) => doc.name.includes("财务")).map((doc) => doc.id);
       const projectIds = docs
         .filter((doc) => doc.name.includes("项目") || doc.name.includes("冷链"))
@@ -501,17 +481,14 @@ test("Chinese typography and scrolling panes on Note, Library, Settings, Convers
       const opsFolderIds = opsDocs.slice(0, 14).map((doc) => doc.id);
       if (financeIds.length > 0) {
         await api.moveToFolder({ documentIds: financeIds, folderId: financeFolder.id });
-        await api.addTagToDocuments(financeIds, reportTag.id);
       }
       if (projectIds.length > 0) {
         await api.moveToFolder({ documentIds: projectIds, folderId: projectFolder.id });
-        await api.addTagToDocuments(projectIds, projectTag.id);
       }
       if (opsFolderIds.length > 0) {
         await api.moveToFolder({ documentIds: opsFolderIds, folderId: opsFolder.id });
-        await api.addTagToDocuments(opsFolderIds.slice(0, 4), reportTag.id);
       }
-    }, EXTRA_CHINESE_TAGS);
+    });
 
     const cdp = await openCdp(window);
     try {

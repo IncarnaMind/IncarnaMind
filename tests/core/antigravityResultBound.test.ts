@@ -988,11 +988,13 @@ describe("Antigravity host result bound (#4339)", () => {
       // to Antigravity's bound), and its Note prompt keeps the exact check_this_note guidance.
       expect(claudeCheck.checkCalls).toBe(2);
       expect(claudeCheck.reportCalls).toBe(1);
-      expect(claudeCheck.prompts[0]).toContain(
-        files
-          ? "call check_this_note before reading the Note or files for the check"
-          : "call check_this_note before reading the Note or Documents for the check",
-      );
+      if (files) {
+        expect(claudeCheck.prompts[0]).not.toContain("check_this_note");
+      } else {
+        expect(claudeCheck.prompts[0]).toContain(
+          "call check_this_note before reading the Note or Documents for the check",
+        );
+      }
       expect(claudeCheck.prompts[1]).toContain(
         "Please review the factual claims here against my Documents and mark any issues.",
       );

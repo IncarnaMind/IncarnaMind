@@ -23,6 +23,7 @@ import {
 } from "./replyWritingText";
 import {
   type ActiveReplyWriting,
+  cleanWritingText,
   emptyReplyWritingState,
   type InFlightLanding,
   isCleanWritingFinish,
@@ -30,6 +31,7 @@ import {
   type ReplyWritingHears,
   type ReplyWritingStart,
   type ReplyWritingTurn,
+  recordStoppedWriting,
   type TurnReplyWritingState,
 } from "./replyWritingTypes";
 import type { DraftTargetResolver, StreamedDrafts } from "./streamedDrafts";
@@ -60,6 +62,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
   conversationId: string;
   drafts: StreamedDrafts;
   resolveTarget(mindId: string, version?: string): DraftTargetResolver | null;
+  cleanText?(raw: string, landed: boolean): string;
   isStopped(): boolean;
   /** Whether the run stopped because its Note is no longer shared, not by the User's Stop. */
   unshared(): boolean;
@@ -88,20 +91,15 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
     return state;
   };
 
-  const applyDelta = (entry: ActiveReplyWriting<TTurn>, delta: string): void => {
-    applyReplyWritingDelta(entry, delta, deps);
-  };
-
   const finishEntry = (entry: ActiveReplyWriting<TTurn>, endedTurn = false): Promise<void> => {
     const state = stateOf(entry.of);
-    const fullText = entry.chunks.join("");
+    const rawText = entry.chunks.join("");
+    const fullText = cleanWritingText(rawText, true, deps.cleanText);
     const trimmed = fullText.trim();
-    entry.segment.text = trimmed;
+    entry.segment.text = rawText.trim();
     state.suppressEndReply = true;
     if (trimmed === "" || deps.isStopped()) {
-      if (trimmed !== "" && deps.isStopped() && !deps.isLost?.()) {
-        entry.segment.stoppedText = trimmed;
-      }
+      recordStoppedWriting(entry, deps.cleanText, deps.isStopped() && !deps.isLost?.());
       deps.drafts.clearForCall(deps.conversationId, entry.mindId, entry.callId);
       return Promise.resolve();
     }
@@ -138,13 +136,11 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
     if (!active) return;
     const entry = active;
     active = null;
-    const trimmed = entry.chunks.join("").trim();
-    // Words that never landed stay in the finished reply unless Stop keeps them in their own place;
-    // a writing's text is what gets taken out of the reply (#4392).
-    if (keepIfStopped && trimmed !== "" && deps.isStopped() && !deps.isLost?.()) {
-      entry.segment.text = trimmed;
-      entry.segment.stoppedText = trimmed;
-    }
+    recordStoppedWriting(
+      entry,
+      deps.cleanText,
+      keepIfStopped && deps.isStopped() && !deps.isLost?.(),
+    );
     deps.drafts.clearForCall(deps.conversationId, entry.mindId, entry.callId);
   };
   const discardAll = (): void => clearActive(false);
@@ -242,7 +238,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
       }
       entry.receivedSaid = true;
       const next = nextWritingDelta(entry, text, delta, partId);
-      if (next !== null) applyDelta(entry, next);
+      if (next !== null) applyReplyWritingDelta(entry, next, deps);
       return true;
     },
 
@@ -289,7 +285,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
         stateOf(of).endedInWriting = true;
         const tail = finalWritingTail(entry, end.reply);
         const streamed = entry.chunks.join("").trim();
-        if (tail !== null) applyDelta(entry, tail.text);
+        if (tail !== null) applyReplyWritingDelta(entry, tail.text, deps);
         const finished = finishEntry(entry, true);
         if (tail?.alsoReply) keepTailInReply(entry, stateOf(of), streamed, tail.text);
         await finished;

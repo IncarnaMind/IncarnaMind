@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  type EverydayReport,
+  type EverydayRunResult,
+  renderEverydayMarkdown,
+  summarizeEverydayMedians,
+} from "../../eval/ownAiLive/everyday";
+import {
   buildEverydayEditNote,
   buildEverydayFolderDocs,
   buildEverydayLargePdf,
@@ -16,6 +22,7 @@ import {
   scoreEverydaySummary,
   splitMarkdownParagraphs,
 } from "../../eval/ownAiLive/everydayScoring";
+import { buildRequestProfile } from "../../eval/ownAiLive/stretches";
 import type { NoteStep } from "../../src/core/api";
 import { extractText } from "../../src/core/documents/extract";
 
@@ -365,4 +372,172 @@ describe("everyday generated fixtures (#4392)", () => {
       }
     });
   }
+});
+
+describe("everyday failed-row scoring and medians (#4392)", () => {
+  it("marks failed rows without times in summary tables and excludes them from medians", () => {
+    const makeRow = (overrides: {
+      repeat: number;
+      arm: "note" | "standalone";
+      kind: "question" | "summary" | "edit";
+      totalMs: number;
+      firstWordsMs?: number;
+      errors?: string[];
+      passed?: boolean;
+    }): EverydayRunResult => {
+      const errors = overrides.errors ?? [];
+      const failed = errors.length > 0;
+      const profile = buildRequestProfile({
+        repeat: overrides.repeat,
+        mode: overrides.arm,
+        lang: "en",
+        shape: `everyday-${overrides.kind}`,
+        label:
+          overrides.kind === "summary"
+            ? "2: Summary (12-doc Folder)"
+            : overrides.kind === "question"
+              ? "1: Question (300p PDF)"
+              : "3: Edit (3rd paragraph)",
+        startedAtMs: 1000,
+        finishedAtMs: 1000 + overrides.totalMs,
+        firstWordsMs: overrides.firstWordsMs ?? 1000,
+        wireEvents: [],
+        traceEvents: [],
+        noteSummary: "—",
+        checkCounts: null,
+        errors,
+      });
+      return {
+        repeat: overrides.repeat,
+        arm: overrides.arm,
+        lang: "en",
+        kind: overrides.kind,
+        label: profile.label,
+        prompt: "Summarise this folder.",
+        failed,
+        firstWordsMs: failed ? null : (overrides.firstWordsMs ?? 1000),
+        onScreenMs: failed ? null : overrides.totalMs,
+        totalMs: failed ? null : overrides.totalMs,
+        modelTurns: 2,
+        ourToolsCount: 0,
+        ourToolsByName: {},
+        ourHandlingMs: 0,
+        ...(!failed && overrides.kind === "summary"
+          ? {
+              summaryScore: {
+                factsMatched: overrides.passed === false ? 4 : 12,
+                factsTotal: 12,
+                matchedFactIds: [],
+                missedFactIds: [],
+                openedCount: 12,
+                openedTotal: 12,
+                openedDocuments: [],
+                passed: overrides.passed !== false,
+              },
+            }
+          : {}),
+        reply: failed ? "the file or media data is empty, corrupted, or malformed" : "summary",
+        noteText: null,
+        profile,
+        errors,
+      };
+    };
+
+    const results: EverydayRunResult[] = [
+      // Standalone summary: R1 ok (10s), R2 failed fast (2s), R3 ok (20s) -> median MUST be 15s, NOT 10s.
+      makeRow({
+        repeat: 1,
+        arm: "standalone",
+        kind: "summary",
+        firstWordsMs: 2000,
+        totalMs: 10000,
+      }),
+      makeRow({
+        repeat: 2,
+        arm: "standalone",
+        kind: "summary",
+        firstWordsMs: 500,
+        totalMs: 2000,
+        errors: ["program error (error): the file or media data is empty, corrupted, or malformed"],
+      }),
+      makeRow({
+        repeat: 3,
+        arm: "standalone",
+        kind: "summary",
+        firstWordsMs: 4000,
+        totalMs: 20000,
+      }),
+      // Note summary: both repeats failed -> median must be null and score "failed".
+      makeRow({
+        repeat: 1,
+        arm: "note",
+        kind: "summary",
+        totalMs: 3000,
+        errors: ["program error: upstream 503"],
+      }),
+      makeRow({
+        repeat: 2,
+        arm: "note",
+        kind: "summary",
+        totalMs: 4000,
+        errors: ["program error: upstream 503"],
+      }),
+    ];
+
+    const medians = summarizeEverydayMedians(results);
+    const aloneMed = medians.find((m) => m.arm === "standalone" && m.kind === "summary");
+    expect(aloneMed).toMatchObject({
+      totalCount: 3,
+      succeededCount: 2,
+      failedCount: 1,
+      passedCount: 2,
+      firstWordsMs: 3000,
+      onScreenMs: 15000,
+      totalMs: 15000,
+    });
+
+    const noteMed = medians.find((m) => m.arm === "note" && m.kind === "summary");
+    expect(noteMed).toMatchObject({
+      totalCount: 2,
+      succeededCount: 0,
+      failedCount: 2,
+      passedCount: 0,
+      firstWordsMs: null,
+      onScreenMs: null,
+      totalMs: null,
+    });
+
+    const report: EverydayReport = {
+      program: "antigravity",
+      title: "Antigravity",
+      host: "source",
+      dryRun: true,
+      conversationFiles: true,
+      standaloneSupported: true,
+      mode: null,
+      model: null,
+      repeats: 3,
+      langs: ["en"],
+      startedAt: "2026-12-20T00:00:00.000Z",
+      finishedAt: "2026-12-20T00:01:00.000Z",
+      results,
+    };
+    const md = renderEverydayMarkdown(report);
+
+    // Failed row kept in ## Summary, marked "failed", times shown as "—", program message in Errors.
+    expect(md).toContain(
+      "| R2 | Alone | EN | 2: Summary (12-doc Folder) | failed | — | — | — | 2 | 0 | program error (error): the file or media data is empty, corrupted, or malformed |",
+    );
+    // Failed row kept in ## Summary scores, marked "failed" (not "0 / 12").
+    expect(md).toContain("| R2 | Alone | EN | failed | — | — |");
+    expect(md).not.toContain("0 / 12");
+    // Summary medians table keeps both groups, excludes failed R2 from Alone median (15.00s, not 10.00s).
+    expect(md).toContain("## Summary medians (successful runs)");
+    expect(md).toContain(
+      "| Alone | EN | 2: Summary (12-doc Folder) | 2/3 ok (1 failed) | 2/2 passed | 3.00 | 15.00 | 15.00 | 2 | 0 |",
+    );
+    expect(md).toContain(
+      "| Note | EN | 2: Summary (12-doc Folder) | 0/2 ok (2 failed) | failed | — | — | — | — | — |",
+    );
+  });
 });

@@ -89,3 +89,21 @@ npm run eval:live:profile -- --program antigravity --shapes everyday --conversat
 # Real run on a custom folder of Documents (read as bytes)
 npm run eval:live:profile -- --program antigravity --docs-dir /path/to/docs --docs-folder-name "My Folder" --requests /path/to/requests.json --replies /tmp/im-custom/replies.jsonl --conversation-files --home "$HOME" --out /tmp/im-custom/report.md
 ```
+
+## Large Library: 2,000 Documents in two languages (#4392)
+
+Generates a deterministic 2,000-Document bilingual Library (1,000 English, 1,000 Simplified Chinese across 20 subject Folders, plain text and Markdown only) from a fixed seed, then compares Note conversations against the program alone on six search requests:
+
+1. Single-Document answer with five near-wrong same-project distractors in other years (English; Chinese).
+2. Three-part answer spread across three Documents in three Folders (English; Chinese).
+3. Cross-language answer: English question answered only in a Chinese Document, and the reverse.
+
+Setup (adding and reading 2,000 Documents) is timed separately. Pass `--keep-data` with a stable `--data-dir` to keep and reuse the prepared data folder whenever the Library hash and app version match. Pass `--check-after` to write request 2's reply into the Note and measure the conversation's Check (`firstMarkMs` and sentences with a source).
+
+```sh
+# Dry run with the scripted fake (both arms, English and Chinese, no sign-in)
+npm run eval:live:profile -- --program antigravity --shapes largeLibrary --conversation-files --langs en,zh --dry-run --out /tmp/im-ll-dry/report.md
+
+# Real run keeping the prepared 2,000-Document data folder and running Check after request 2
+npm run eval:live:profile -- --program antigravity --shapes largeLibrary --conversation-files --langs en,zh --keep-data --check-after --data-dir /tmp/im-ll-data --home "$HOME" --out /tmp/im-ll-agy/report.md
+```

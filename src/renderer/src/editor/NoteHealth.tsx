@@ -19,11 +19,11 @@ import {
 } from "../checks";
 import { type ProblemAction, ProblemLine } from "../components/ProblemLine";
 import { UnreadFilesLine } from "../components/UnreadFilesLine";
-import { useComposer } from "../composer";
 import { useContradictionLine } from "../contradictions";
 import { errorMessage } from "../errors";
 import { openFigureSchedule } from "../figures";
 import { useLanguage, useT } from "../i18n";
+import { focusNoteScope } from "../keptScope";
 import { turnOffLocalMode } from "../localMode";
 import { startMindCheck, useMindCheck, useMindCheckRun } from "../mindCheck";
 import { type NoteState, unreadForCard } from "../noteState";
@@ -550,7 +550,8 @@ export function HealthCard({
             testId: "checks-change-scope",
             onClick: () => {
               dismissCheckProblem(mindId);
-              useComposer.getState().requestScope();
+              setCheckCardOpen(place, false);
+              focusNoteScope(mindId);
             },
           }}
         >
