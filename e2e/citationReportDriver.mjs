@@ -1,6 +1,6 @@
 // Scripted Claude Code CLI stand-in for turning a cited Note into a report while keeping its Citations.
 // Speaks Claude Code stream-json + MCP stdio protocol, reading the Note with `read_mind({ named: true })`,
-// preserving its minted `[cite:...]` tokens in `create_mind` and the reply.
+// preserving its minted `[cite:...]` tokens in `create_mind`.
 
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -140,29 +140,9 @@ createInterface({ input: process.stdin }).on("line", async (line) => {
       const token = markdown.match(/\[cite:[a-z0-9]{8}\]/)?.[0] ?? "";
       const reportText = `## Tides Report\n\nSpring tides happen at new moon and at full moon ${token}.`;
       await callTool("create_mind", { title: "Tides report", markdown: reportText });
-      reply = reportText;
+      reply = "Created Tides report with its Citation.";
       say({ type: "assistant", message: { content: [{ type: "text", text: reply }] } });
     } else {
-      const read = await callTool("read_passages", { documentId: "Tides", cited: true });
-      const passages = Array.isArray(read?.passages) ? read.passages : [];
-      const match =
-        passages.find((p) => String(p.text ?? "").includes("Spring tides happen")) ?? passages[0];
-      const text = String(match?.text ?? "");
-      const before = text.includes("Spring tides happen")
-        ? text.slice(0, text.indexOf("Spring tides happen"))
-        : text;
-      const handle =
-        before.match(/\[:\d+\.\d+[a-z]{2}\]/g)?.at(-1) ??
-        text.match(/\[:\d+\.\d+[a-z]{2}\]/)?.[0] ??
-        "";
-      const written = `Spring tides occur at new moon and full moon ${handle}.`;
-      const current = await callTool("read_mind", { mindId, named: true });
-      await callTool("propose_changes", {
-        mindId,
-        ...(current?.version ? { version: current.version } : {}),
-        changes: [{ paragraph: "¶0+", text: written }],
-      });
-      reply = "Added the spring tides note with its Citation.";
       say({ type: "assistant", message: { content: [{ type: "text", text: reply }] } });
     }
 

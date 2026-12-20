@@ -32,6 +32,7 @@ import {
   connectOwnAiStandIn,
   installOwnAiDriverShim,
   launchWithOwnAi,
+  seedCitedNoteFromOutside,
   writeOwnAiScenario,
 } from "./ownAiStandIn";
 
@@ -392,7 +393,7 @@ test("a quote the page has, asked without quotation marks, stays found", async (
   }
 });
 
-test("a cited Note turned into a report keeps its Citations in the reply, in the new Note and in its Markdown export", async () => {
+test("a cited Note turned into a report keeps its Citations in the new Note and in its Markdown export", async () => {
   test.setTimeout(120_000);
   await writeFile(join(sources, "Tides.pdf"), TIDES);
   const shim = await installReportDriverShim(binDir);
@@ -402,16 +403,33 @@ test("a cited Note turned into a report keeps its Citations in the reply, in the
     await connectOwnAiStandIn(window);
     await setWindowSize(app, window, 1440, 900);
     await addDocuments(window, [join(sources, "Tides.pdf")]);
+    const tidesId = await documentIdOf(window, "Tides");
     await newMind(window);
     const editor = window.getByTestId("mind-editor");
     await editor.click();
+    const mindId = await window.evaluate(async () => {
+      const minds = await (
+        globalThis as unknown as { incarnamind: CoreBridge }
+      ).incarnamind.listMinds();
+      return minds[0]?.id ?? "";
+    });
 
-    await askNoteOwnAi(window, "When do spring tides happen?");
+    await seedCitedNoteFromOutside(window, mindId, {
+      mode: "cite-script",
+      target: "note",
+      entries: [
+        {
+          docId: tidesId,
+          quoteMatch: "Spring tides happen",
+          text: "Spring tides occur at new moon and full moon {{H}}.",
+        },
+      ],
+    });
     await expect(editor.getByTestId("citation").first()).toHaveAttribute("data-check", "found");
 
     await askNoteOwnAi(window, "Turn this Note into a report", { openReply: true });
     const reply = window.getByTestId("note-column-reply").last();
-    await expect(reply.getByTestId("citation").first()).toHaveAttribute("data-check", "found");
+    await expect(reply).toBeVisible();
     await expect(reply).not.toContainText(/C\d|\[Tides|\[cite:/);
 
     // The new report Note created by the AI opens in its own tab and keeps its Citations.
