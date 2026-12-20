@@ -188,10 +188,12 @@ const {
   preloadAgentsToAsk,
   useAgentsToAsk,
   useAgentsToAskRead,
+  useConnectedAgentsRead,
   useNoteAgentsRead,
   useOwnAiRunsHere,
   useReadAgentsToAsk,
 } = await import("../../src/renderer/src/askYourAi");
+const { useAskable } = await import("../../src/renderer/src/askYourAiStore");
 const { cantReadWordingFor, decideNoneNotice } = await import(
   "../../src/renderer/src/askNoneNotice"
 );
@@ -620,6 +622,80 @@ describe("the agents read again as they were (#3943)", () => {
       expect(document.activeElement).toBe(editor);
     } finally {
       bridge.listNoteAgents = realListNoteAgents;
+    }
+  });
+
+  // protects=a failed listNoteAgents read reports the error and keeps the last known hosted list instead of publishing an empty list, while a successful empty read stays authoritative (#4800)
+  test("failed listNoteAgents keeps the cached hosted list while a successful empty list clears it", async () => {
+    const claude = pairing("Claude Code", "claude-code");
+    user(NO_MODEL, [claude]);
+    bridge.runsHere = ["claude-code"];
+    bridge.changed = [];
+    const realListNoteAgents = bridge.listNoteAgents;
+    const realReportError = useAppStore.getState().reportError;
+    const reported: unknown[] = [];
+    useAppStore.setState({ reportError: (error: unknown) => reported.push(error) });
+
+    const seen: {
+      hosted: readonly AgentPairing[] | null;
+      connected: readonly AgentPairing[] | null;
+    } = { hosted: null, connected: null };
+    const Probe = () => {
+      useReadAgentsToAsk(MIND);
+      seen.hosted = useNoteAgentsRead(MIND);
+      seen.connected = useConnectedAgentsRead(MIND);
+      return null;
+    };
+    const container = page.createElement("div", {});
+    page.body.append(container);
+    const root = createRoot(container);
+    unmount = async () => {
+      await act(() => root.unmount());
+      container.remove();
+    };
+
+    try {
+      // Seed the hosted list first (runsHereRead is still false, then becomes true).
+      bridge.listNoteAgents = async () => [claude];
+      await act(async () => root.render(createElement(Probe)));
+      await act(async () => undefined);
+      expect(seen.hosted?.map((each) => each.name)).toEqual(["Claude Code"]);
+      expect(seen.connected?.map((each) => each.name)).toEqual(["Claude Code"]);
+
+      // A failing reload after runsHereRead=true reports the error and keeps the cached hosted list.
+      const firstFailure = new Error("hosted read failed");
+      bridge.listNoteAgents = async () => {
+        throw firstFailure;
+      };
+      for (const read of bridge.changed) read();
+      await act(async () => undefined);
+      await act(async () => undefined);
+      expect(reported).toContain(firstFailure);
+      expect(seen.hosted?.map((each) => each.name)).toEqual(["Claude Code"]);
+      expect(seen.connected?.map((each) => each.name)).toEqual(["Claude Code"]);
+
+      // A failing reload on the unread runsHereRead=false path also keeps the cached hosted list.
+      useAskable.setState({ runsHereRead: false });
+      const secondFailure = new Error("hosted read failed before runsHere");
+      bridge.listNoteAgents = async () => {
+        throw secondFailure;
+      };
+      for (const read of bridge.changed) read();
+      await act(async () => undefined);
+      await act(async () => undefined);
+      expect(reported).toContain(secondFailure);
+      expect(seen.hosted?.map((each) => each.name)).toEqual(["Claude Code"]);
+      expect(seen.connected?.map((each) => each.name)).toEqual(["Claude Code"]);
+
+      // A successful empty list stays authoritative and clears the cached hosted list.
+      bridge.listNoteAgents = async () => [];
+      for (const read of bridge.changed) read();
+      await act(async () => undefined);
+      await act(async () => undefined);
+      expect(seen.hosted).toEqual([]);
+    } finally {
+      bridge.listNoteAgents = realListNoteAgents;
+      useAppStore.setState({ reportError: realReportError });
     }
   });
 });

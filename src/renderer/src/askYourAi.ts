@@ -211,18 +211,18 @@ export function useReadAgentsToAsk(mindId: string | null, documentId?: string): 
       // known or no agent reads the Note, `byMind` updates immediately without stalling on PATH
       // lookups (#1741).
       const runs = readRunsHere();
-      const noteList = readHosted
+      const noteList: Promise<readonly AgentPairing[] | "failed" | undefined> = readHosted
         ? core.listNoteAgents(mindId).catch((error: unknown) => {
             if (current) reportError(error);
-            return NONE;
+            return "failed" as const;
           })
         : Promise.resolve(undefined);
+      const hostedOf = (read: readonly AgentPairing[] | "failed" | undefined) =>
+        Array.isArray(read) ? read : undefined;
       if (useAskable.getState().runsHereRead) {
         Promise.all([core.listAgentsToAsk(mindId, documentId), noteList]).then(
           ([agents, noteAgents]) => {
-            if (current && isLatestRead(key, seq)) {
-              putAgentsPair(key, agents, Array.isArray(noteAgents) ? noteAgents : undefined);
-            }
+            if (current && isLatestRead(key, seq)) putAgentsPair(key, agents, hostedOf(noteAgents));
           },
           reportError,
         );
@@ -248,7 +248,7 @@ export function useReadAgentsToAsk(mindId: string | null, documentId?: string): 
       Promise.all([list, noteList, runs]).then(
         ([agents, noteAgents, runsHere]) => {
           if (current && isLatestRead(key, seq)) {
-            putAgentsAndRunsHere(key, agents, runsHere, noteAgents);
+            putAgentsAndRunsHere(key, agents, runsHere, hostedOf(noteAgents));
           }
         },
         (error: unknown) => {
