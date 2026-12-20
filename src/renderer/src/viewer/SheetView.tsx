@@ -1242,7 +1242,6 @@ function Grid({
       columns,
       rows,
       frozen: model.frozen,
-      pinned,
       headerRow: sheetHeaderRow,
       citedRows,
       ...spills,
@@ -1278,9 +1277,11 @@ function Grid({
       const merge = model.merges.get(cellIndex(row, column));
       // A merged range is drawn once, from its first row and column drawn (or its first frozen row).
       const anchorRow = merge
-        ? frozen || captureHeader
-          ? merge.top
-          : Math.max(merge.top, capturePlan ? (capturePlan.bodyRows[0] ?? first) : first)
+        ? captureHeader
+          ? Math.max(merge.top, capturePlan?.headerRows[0] ?? row)
+          : frozen
+            ? merge.top
+            : Math.max(merge.top, capturePlan ? (capturePlan.bodyRows[0] ?? first) : first)
         : row;
       const anchorColumn = merge ? Math.max(merge.left, activeColumns[from] ?? 0) : column;
       if (merge && (column !== anchorColumn || row !== anchorRow)) continue;
@@ -1323,9 +1324,10 @@ function Grid({
       let boxHeight = height;
       let bottom = row;
       if (merge) {
-        const lastRow =
-          frozen || captureHeader
-            ? Math.min(merge.bottom, captureHeader ? row : model.frozen.rows)
+        const lastRow = captureHeader
+          ? Math.min(merge.bottom, capturePlan?.headerRows.at(-1) ?? row)
+          : frozen
+            ? Math.min(merge.bottom, model.frozen.rows)
             : Math.min(merge.bottom, capturePlan ? (capturePlan.bodyRows.at(-1) ?? last) : last);
         const mergedRows = rows.visible(anchorRow, lastRow);
         spanRows = Math.max(1, mergedRows.length);
@@ -1564,7 +1566,7 @@ function Grid({
             )}
           </tbody>
         </table>
-        {!capturePlan?.sliced &&
+        {!capturePlan &&
           model.look?.drawings.map((drawing, index) => (
             <Drawing
               // biome-ignore lint/suspicious/noArrayIndexKey: the drawings never reorder

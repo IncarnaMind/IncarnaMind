@@ -22,10 +22,11 @@ export interface SheetCapturePlanInput {
   columns: Axis;
   rows: Axis;
   frozen: { rows: number; columns: number };
-  pinned: number;
   headerRow: number | null;
   citedRows: { from: number; to: number };
   citedColumns?: { from: number; to: number };
+  /** Leftmost column of a merge touching `citedColumns.from` in `citedRows`, kept only if it fits. */
+  leftMergeFrom?: number;
   /** Rightmost column reached by spill or merge from `citedColumns.from` in `citedRows`. */
   leftSpillRight?: number;
   /** Rightmost column reached by spill or merge from `citedColumns.to` in `citedRows`. */
@@ -100,7 +101,7 @@ function appendRun(
  * capturing a cited page. Pure and deterministic so every layout case can be tested directly.
  */
 export function planSheetCapture(input: SheetCapturePlanInput): SheetCapturePlan {
-  const { columns, rows, frozen, pinned, headerRow, citedRows, citedColumns } = input;
+  const { columns, rows, frozen, headerRow, citedRows, citedColumns } = input;
   const viewportWidth = input.viewportWidth ?? CITED_PAGE_WIDTH;
   const rowHeaderWidth = input.rowHeaderWidth ?? SHEET_ROW_HEADER_WIDTH;
   const contentBudget = Math.max(1, viewportWidth - rowHeaderWidth);
@@ -141,10 +142,14 @@ export function planSheetCapture(input: SheetCapturePlanInput): SheetCapturePlan
   const shownColumns: number[] = [];
   const gapBefore: number[] = [];
 
-  // Frozen columns stay on the left, capped so they can't crowd out an unfrozen quoted column.
-  const frozenCols = columns.visible(columns.first, pinned - 1);
-  const frozenBudget =
-    to < pinned ? contentBudget : Math.max(1, Math.floor(contentBudget * MAX_FROZEN_FRACTION));
+  // Frozen columns stay on the left, capped at a fraction of width so they never crowd out or clip
+  // the quoted column past `viewportWidth` (never expanding across banner merges into unfrozen cols).
+  const frozenEnd =
+    from < frozen.columns && to >= frozen.columns
+      ? frozen.columns - 1
+      : Math.min(frozen.columns, from) - 1;
+  const frozenCols = frozenEnd >= columns.first ? columns.visible(columns.first, frozenEnd) : [];
+  const frozenBudget = Math.max(1, Math.floor(contentBudget * MAX_FROZEN_FRACTION));
   let aheadWidth = 0;
   for (const col of frozenCols) {
     const size = columns.size(col);
@@ -170,35 +175,51 @@ export function planSheetCapture(input: SheetCapturePlanInput): SheetCapturePlan
     );
     const unfrozenTo = nearestVisible(columns, to, aheadLast + 1, columns.last);
     if (unfrozenFrom !== null && unfrozenTo !== null) {
-      const targetStart = from <= aheadLast ? unfrozenTo : unfrozenFrom;
+      let effectiveFrom = unfrozenFrom;
+      if (input.leftMergeFrom !== undefined && input.leftMergeFrom < from) {
+        const mergedStart = nearestVisible(
+          columns,
+          Math.max(clampCol(input.leftMergeFrom), aheadLast + 1),
+          aheadLast + 1,
+          columns.last,
+        );
+        if (mergedStart !== null && mergedStart < unfrozenFrom) {
+          const mergedGap = hasVisibleBetween(columns, aheadLast, mergedStart);
+          const mergedBudget = Math.max(1, remaining - (mergedGap ? CAPTURE_GAP_WIDTH : 0));
+          if (columns.start(endCol + 1) - columns.start(mergedStart) <= mergedBudget) {
+            effectiveFrom = mergedStart;
+          }
+        }
+      }
+      const targetStart = from <= aheadLast ? unfrozenTo : effectiveFrom;
       const singleLeadGap = hasVisibleBetween(columns, aheadLast, targetStart);
       const singleBudget = Math.max(1, remaining - (singleLeadGap ? CAPTURE_GAP_WIDTH : 0));
-      const fullLeadGap = hasVisibleBetween(columns, aheadLast, unfrozenFrom);
+      const fullLeadGap = hasVisibleBetween(columns, aheadLast, effectiveFrom);
       const fullBudget = Math.max(1, remaining - (fullLeadGap ? CAPTURE_GAP_WIDTH : 0));
-      const fullWidth = columns.start(endCol + 1) - columns.start(unfrozenFrom);
+      const fullWidth = columns.start(endCol + 1) - columns.start(effectiveFrom);
 
       if (fullWidth <= fullBudget) {
         if (fullLeadGap) gapBefore.push(shownColumns.length);
-        appendRun(columns, unfrozenFrom, columns.last, fullBudget, shownColumns, columnWidths);
-      } else if (from <= aheadLast || unfrozenFrom >= unfrozenTo) {
+        appendRun(columns, effectiveFrom, columns.last, fullBudget, shownColumns, columnWidths);
+      } else if (from <= aheadLast || effectiveFrom >= unfrozenTo) {
         if (singleLeadGap) gapBefore.push(shownColumns.length);
         appendRun(columns, targetStart, columns.last, singleBudget, shownColumns, columnWidths);
       } else {
         // Two far-apart unfrozen columns: show a left run and a right run with a gap between.
-        const leadGap = hasVisibleBetween(columns, aheadLast, unfrozenFrom);
+        const leadGap = hasVisibleBetween(columns, aheadLast, effectiveFrom);
         const twoBudget = Math.max(
           2,
           remaining - (leadGap ? CAPTURE_GAP_WIDTH : 0) - CAPTURE_GAP_WIDTH,
         );
         const leftMax = Math.max(1, Math.floor(twoBudget / 2));
         const leftEnd = Math.min(
-          Math.max(unfrozenFrom, clampCol(input.leftSpillRight ?? unfrozenFrom)),
+          Math.max(effectiveFrom, clampCol(input.leftSpillRight ?? effectiveFrom)),
           unfrozenTo - 1,
         );
         if (leadGap) gapBefore.push(shownColumns.length);
         const leftUsed = appendRun(
           columns,
-          unfrozenFrom,
+          effectiveFrom,
           leftEnd,
           leftMax,
           shownColumns,
@@ -242,7 +263,7 @@ export function runBounds(
   return { from, to };
 }
 
-/** Expands `citedColumns` left across merges and computes right spill for `from` and `to`. */
+/** Finds merge-left hint and right spill extents for `citedColumns` without moving `from`. */
 export function captureSpills(
   citedRows: { from: number; to: number },
   citedColumns: { from: number; to: number } | undefined,
@@ -250,80 +271,25 @@ export function captureSpills(
   spillRightOf: (row: number, column: number) => number,
 ): {
   citedColumns?: { from: number; to: number };
+  leftMergeFrom?: number;
   leftSpillRight?: number;
   rightSpillRight?: number;
 } {
   if (!citedColumns) return {};
-  let from = citedColumns.from;
-  for (let row = citedRows.from; row <= citedRows.to; row++) {
-    from = Math.min(from, mergeLeftOf(row, citedColumns.from));
-  }
-  let leftSpillRight = from;
+  let leftMergeFrom = citedColumns.from;
+  let leftSpillRight = citedColumns.from;
   let rightSpillRight = citedColumns.to;
   for (let row = citedRows.from; row <= citedRows.to; row++) {
-    leftSpillRight = Math.max(leftSpillRight, spillRightOf(row, from));
+    leftMergeFrom = Math.min(leftMergeFrom, mergeLeftOf(row, citedColumns.from));
+    leftSpillRight = Math.max(leftSpillRight, spillRightOf(row, citedColumns.from));
     rightSpillRight = Math.max(rightSpillRight, spillRightOf(row, citedColumns.to));
   }
   return {
-    citedColumns: { from, to: Math.max(from, citedColumns.to) },
+    citedColumns,
+    ...(leftMergeFrom < citedColumns.from && { leftMergeFrom }),
     leftSpillRight,
     rightSpillRight,
   };
 }
 
-/** Width in grid slots (counting `colSpan`) up to the rightmost non-empty cell in `rows`. */
-function usedSlots(rows: readonly Element[]): number {
-  let used = 0;
-  for (const row of rows) {
-    let slot = 0;
-    for (const cell of row.children) {
-      const span = Math.max(1, Number(cell.getAttribute("colspan")) || 1);
-      if (cell.textContent?.trim()) used = Math.max(used, slot + span - 1);
-      slot += span;
-    }
-  }
-  return used;
-}
-
-/** Cells of `row` covering slots `0 .. maxSlot` (counting `colSpan`). */
-function cellsUpToSlot(row: Element, maxSlot: number): Element[] {
-  const kept: Element[] = [];
-  let slot = 0;
-  for (const cell of row.children) {
-    if (slot > maxSlot) break;
-    kept.push(cell);
-    slot += Math.max(1, Number(cell.getAttribute("colspan")) || 1);
-  }
-  return kept;
-}
-
-/**
- * Selects the rendered table cells to capture for a cited page: cited rows only when unsliced
- * (matching existing captures), or column headers + pinned header rows + cited rows when sliced.
- */
-export function citedAreaCells(
-  root: Element | null,
-  first: number,
-  last: number,
-  sliced: boolean,
-): Element[] | null {
-  if (!root) return null;
-  const bodyRows = [...root.querySelectorAll("th[data-row-header]")]
-    .filter((header) => {
-      const row = Number(header.getAttribute("data-row-header"));
-      return !header.closest("tr[data-capture-header]") && row >= first && row <= last;
-    })
-    .flatMap((header) => header.closest("tr") ?? []);
-  if (bodyRows.length === 0) return null;
-  const maxSlot = usedSlots(bodyRows);
-  if (!sliced) {
-    const cells = bodyRows.flatMap((row) => cellsUpToSlot(row, maxSlot));
-    return cells.length > 0 ? cells : null;
-  }
-  const head = root.querySelector("thead tr");
-  const headers = [...root.querySelectorAll("tbody tr[data-capture-header]")];
-  const gap = root.querySelector("tbody tr[data-capture-row-gap]");
-  const allRows = [...(head ? [head] : []), ...headers, ...(gap ? [gap] : []), ...bodyRows];
-  const cells = allRows.flatMap((row) => cellsUpToSlot(row, maxSlot));
-  return cells.length > 0 ? cells : null;
-}
+export { citedAreaCells } from "./SheetGridParts";

@@ -84,6 +84,29 @@ describe("a range of cells cited from a sheet (#118)", () => {
       columns: { from: 0, to: 4 },
     });
   });
+
+  test("recheckWhereSelected keeps a legacy AskedQuote without columns found on an unchanged workbook", async () => {
+    const core = startCore(await createTempDataFolder());
+    const document = await addWorkbook(core);
+    const { recheckWhereSelected } = await import("../../src/core/answers/citations");
+    const { units } = await extractXlsx(new Uint8Array(REVENUE));
+    const result = recheckWhereSelected(
+      {
+        currentVersion: () => document.contentHash,
+        pageTexts: () => units,
+        documentName: () => document.name,
+        passagesCovering: () => [{ id: "p1", text: units.map((u) => u.text).join("\n") }],
+      },
+      {
+        documentId: document.id,
+        quote: "Stores\t1431\t1452\t1470\t4353",
+        pageFrom: 1,
+        pageTo: 1,
+        location: { kind: "rows", sheet: "Revenue", from: 12, to: 12 },
+      },
+    );
+    expect(result.check).toBe("found");
+  });
 });
 
 /** 220 rows in one sheet: the header, then figures. */

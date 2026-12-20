@@ -9,6 +9,7 @@ import { describe, expect, test } from "vitest";
 import { extractXlsx } from "../../src/core/documents/formats/xlsx";
 import {
   CAPTURE_GAP_WIDTH,
+  captureSpills,
   citedAreaCells,
   planSheetCapture,
   SHEET_ROW_HEADER_WIDTH,
@@ -102,7 +103,6 @@ describe("wide sheet cited-page capture (#3963)", () => {
       columns: columns80,
       rows: rows10,
       frozen: { rows: 0, columns: 0 },
-      pinned: 0,
       headerRow: 1,
       citedRows: { from: 2, to: 2 },
       citedColumns: { from: 2, to: 2 },
@@ -126,7 +126,6 @@ describe("wide sheet cited-page capture (#3963)", () => {
         columns: columns80,
         rows: rows10,
         frozen: { rows: 0, columns: 0 },
-        pinned: 0,
         headerRow: 1,
         citedRows: { from: 2, to: 2 },
         citedColumns: { from: col, to: col },
@@ -148,7 +147,6 @@ describe("wide sheet cited-page capture (#3963)", () => {
       columns: columns80,
       rows: rows10,
       frozen: { rows: 1, columns: 1 },
-      pinned: 1,
       headerRow: 1,
       citedRows: { from: 2, to: 2 },
       citedColumns: { from: 77, to: 77 },
@@ -169,7 +167,6 @@ describe("wide sheet cited-page capture (#3963)", () => {
       columns: wideFrozen,
       rows: rows10,
       frozen: { rows: 1, columns: 1 },
-      pinned: 1,
       headerRow: 1,
       citedRows: { from: 2, to: 2 },
       citedColumns: { from: 77, to: 77 },
@@ -187,7 +184,6 @@ describe("wide sheet cited-page capture (#3963)", () => {
       columns: columns80,
       rows: rows10,
       frozen: { rows: 0, columns: 0 },
-      pinned: 0,
       headerRow: 1,
       citedRows: { from: 2, to: 2 },
       citedColumns: { from: 0, to: 77 },
@@ -206,7 +202,6 @@ describe("wide sheet cited-page capture (#3963)", () => {
       columns: columns80,
       rows: rows10,
       frozen: { rows: 0, columns: 0 },
-      pinned: 0,
       headerRow: 1,
       citedRows: { from: 2, to: 2 },
       citedColumns: { from: 2, to: 77 },
@@ -226,7 +221,6 @@ describe("wide sheet cited-page capture (#3963)", () => {
       columns: columns80,
       rows: rows600,
       frozen: { rows: 0, columns: 0 },
-      pinned: 0,
       headerRow: 1,
       citedRows: { from: 500, to: 500 },
       citedColumns: { from: 77, to: 77 },
@@ -247,7 +241,6 @@ describe("wide sheet cited-page capture (#3963)", () => {
       columns: wideA,
       rows: rows10,
       frozen: { rows: 0, columns: 0 },
-      pinned: 0,
       headerRow: 1,
       citedRows: { from: 2, to: 2 },
       citedColumns: { from: 0, to: 0 },
@@ -264,7 +257,6 @@ describe("wide sheet cited-page capture (#3963)", () => {
       columns: wideBE,
       rows: rows10,
       frozen: { rows: 0, columns: 0 },
-      pinned: 0,
       headerRow: 1,
       citedRows: { from: 2, to: 2 },
       citedColumns: { from: 56, to: 56 },
@@ -282,7 +274,6 @@ describe("wide sheet cited-page capture (#3963)", () => {
       columns: wideA,
       rows: rows10,
       frozen: { rows: 0, columns: 0 },
-      pinned: 0,
       headerRow: 1,
       citedRows: { from: 2, to: 2 },
       citedColumns: { from: 1, to: 1 },
@@ -299,7 +290,6 @@ describe("wide sheet cited-page capture (#3963)", () => {
       columns: hiddenMid,
       rows: rows10,
       frozen: { rows: 0, columns: 0 },
-      pinned: 0,
       headerRow: 1,
       citedRows: { from: 2, to: 2 },
       citedColumns: { from: 56, to: 58 },
@@ -320,7 +310,6 @@ describe("wide sheet cited-page capture (#3963)", () => {
       columns: allHiddenBetween,
       rows: rows10,
       frozen: { rows: 0, columns: 0 },
-      pinned: 0,
       headerRow: 1,
       citedRows: { from: 2, to: 2 },
       citedColumns: { from: 77, to: 77 },
@@ -336,7 +325,6 @@ describe("wide sheet cited-page capture (#3963)", () => {
       columns: columns80,
       rows: rows10,
       frozen: { rows: 0, columns: 0 },
-      pinned: 0,
       headerRow: 1,
       citedRows: { from: 2, to: 2 },
     });
@@ -372,6 +360,87 @@ describe("wide sheet cited-page capture (#3963)", () => {
       "2",
       "…",
       "Ballast: tonnage",
+    ]);
+  });
+
+  test("B1: wide frozen pane never overflows 1,000 px or crushes a quoted frozen column", () => {
+    // Wide frozen col A (1,400 px) with frozen.columns=2, quoting frozen col B (1..1)
+    const wideA = new Axis(0, 10, 64, new Map([[0, 1400]]));
+    const onB = planSheetCapture({
+      columns: wideA,
+      rows: rows10,
+      frozen: { rows: 0, columns: 2 },
+      headerRow: 1,
+      citedRows: { from: 2, to: 2 },
+      citedColumns: { from: 1, to: 1 },
+    });
+    expect(onB.sliced).toBe(true);
+    expect(onB.shownColumns).toContain(1);
+    expect(onB.columnWidths.get(1)).toBeUndefined();
+    expect(sliceWidth(onB, wideA)).toBeLessThanOrEqual(CITED_PAGE_WIDTH);
+
+    // 20 frozen columns with col 0 = 120 px, quoting frozen col 18 (18..18)
+    const manyFrozen = new Axis(0, 30, 64, new Map([[0, 120]]));
+    const on18 = planSheetCapture({
+      columns: manyFrozen,
+      rows: rows10,
+      frozen: { rows: 0, columns: 20 },
+      headerRow: 1,
+      citedRows: { from: 2, to: 2 },
+      citedColumns: { from: 18, to: 18 },
+    });
+    expect(on18.sliced).toBe(true);
+    expect(on18.shownColumns).toContain(18);
+    expect(on18.columnWidths.get(18)).toBeUndefined();
+    expect(sliceWidth(on18, manyFrozen)).toBeLessThanOrEqual(CITED_PAGE_WIDTH);
+  });
+
+  test("B3: unrelated wide merge on another cited row does not evict a quoted column into a gap", () => {
+    // Rows 2..3, quoted cols 77..79 (BZ..CB); row 2 has an unquoted merge AX2:CA2 (49..78).
+    const spills = captureSpills(
+      { from: 2, to: 3 },
+      { from: 77, to: 79 },
+      (row, col) => (row === 2 && col >= 49 && col <= 78 ? 49 : col),
+      (row, col) => (row === 2 && col >= 49 && col <= 78 ? 78 : col),
+    );
+    const plan = planSheetCapture({
+      columns: columns80,
+      rows: rows10,
+      frozen: { rows: 0, columns: 0 },
+      headerRow: 1,
+      citedRows: { from: 2, to: 3 },
+      ...spills,
+    });
+    expect(plan.sliced).toBe(true);
+    expect(plan.shownColumns).toContain(77);
+    expect(plan.shownColumns).toContain(78);
+    expect(plan.shownColumns).toContain(79);
+    expect(sliceWidth(plan, columns80)).toBeLessThanOrEqual(CITED_PAGE_WIDTH);
+  });
+
+  test("Follow-up 3: citedAreaCells tracks rowSpan across multi-row captures", () => {
+    const dom = new DOMParser().parseFromString(
+      `<table>
+        <thead><tr><td></td><th data-quote-skip="">A</th><th data-quote-skip="">B</th><th data-quote-skip="">C</th></tr></thead>
+        <tbody>
+          <tr><th data-row-header="2">2</th><td rowspan="2">Group</td><td>10</td><td></td></tr>
+          <tr><th data-row-header="3">3</th><td>20</td><td></td></tr>
+        </tbody>
+      </table>`,
+      "text/html",
+    );
+    const table = dom.querySelector("table");
+    const kept = citedAreaCells(table, 2, 3, true);
+    // Max used visual slot is 2 (col B); slot 3 (col C, empty) is trimmed on both rows 2 and 3.
+    expect(kept?.map((el) => el.textContent)).toEqual([
+      "",
+      "A",
+      "B",
+      "2",
+      "Group",
+      "10",
+      "3",
+      "20",
     ]);
   });
 });

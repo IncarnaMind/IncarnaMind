@@ -1679,14 +1679,19 @@ export function recheckWhereSelected(
   const quote = cleanQuote(input.quote);
   const version = versionOf(documents, input.documentId, contentHash);
   const covered = version.inRange(cited);
-  const wanted = JSON.stringify(withoutArea(parseLocation(input.location)));
+  const parsedWanted = withoutArea(parseLocation(input.location));
+  const dropColumns = parsedWanted?.kind === "rows" && !parsedWanted.columns;
+  const comparable = (location: CitationLocation | null) =>
+    dropColumns && location?.kind === "rows" ? { ...location, columns: undefined } : location;
+  const wanted = JSON.stringify(parsedWanted);
   const options = { ...version.matching, numbers: numbersIn(covered) };
   const place =
     quote === "" || covered.length === 0 || covered.length > MAX_CITED_PAGES
       ? undefined
       : placesOf(joinUnits(covered).text, quote, options).find(
           (found) =>
-            JSON.stringify(withoutArea(parseLocation(locationOf(covered, found)))) === wanted,
+            JSON.stringify(comparable(withoutArea(parseLocation(locationOf(covered, found))))) ===
+            wanted,
         );
   const own = place ? foldRadicals(readableQuote(joinUnits(covered).text, place)) : "";
   const found = place ? quoteInUnits(covered, cleanQuote(own), version.matching) : null;

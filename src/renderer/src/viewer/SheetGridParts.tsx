@@ -125,9 +125,12 @@ export function CaptureRowGap({ columns }: { columns: number }) {
       <th scope="row" className="viewer-grid-gap" data-quote-skip="">
         …
       </th>
-      <td colSpan={columns - 1} className="viewer-grid-gap" data-quote-skip="">
-        …
-      </td>
+      {Array.from({ length: Math.max(0, columns - 1) }, (_, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: static per-slot placeholders for row gap
+        <td key={index} className="viewer-grid-gap" data-quote-skip="">
+          {index === 0 ? "…" : null}
+        </td>
+      ))}
     </tr>
   );
 }
@@ -196,4 +199,92 @@ export function Drawing({
       {drawing.text && <span className="viewer-sheet-placeholder-title">{drawing.text}</span>}
     </div>
   );
+}
+
+/** Maps each child cell of `row` to its visual `[start, end]` slots, advancing `rowSpan` carry. */
+function mapRowSlots(
+  row: Element,
+  carry: number[],
+): { cell: Element; start: number; end: number }[] {
+  const mapped: { cell: Element; start: number; end: number }[] = [];
+  let slot = 0;
+  for (const cell of row.children) {
+    while ((carry[slot] ?? 0) > 0) slot++;
+    const colSpan = Math.max(
+      1,
+      Number(cell.getAttribute("colspan") ?? cell.getAttribute("colSpan")) || 1,
+    );
+    const rowSpan = Math.max(
+      1,
+      Number(cell.getAttribute("rowspan") ?? cell.getAttribute("rowSpan")) || 1,
+    );
+    mapped.push({ cell, start: slot, end: slot + colSpan - 1 });
+    if (rowSpan > 1) {
+      for (let at = slot; at < slot + colSpan; at++) carry[at] = Math.max(carry[at] ?? 0, rowSpan);
+    }
+    slot += colSpan;
+  }
+  for (let at = 0; at < carry.length; at++) {
+    if ((carry[at] ?? 0) > 0) carry[at] = (carry[at] ?? 0) - 1;
+  }
+  return mapped;
+}
+
+/** Width in visual grid slots (counting `colSpan` and `rowSpan`) up to the rightmost non-empty cell. */
+function usedSlots(rows: readonly Element[]): number {
+  let used = 0;
+  const carry: number[] = [];
+  for (const row of rows) {
+    for (const { cell, end } of mapRowSlots(row, carry)) {
+      if (cell.textContent?.trim()) used = Math.max(used, end);
+    }
+  }
+  return used;
+}
+
+/** Cells across `rows` covering visual slots `0 .. maxSlot` (tracking `colSpan` and `rowSpan`). */
+function sectionCellsUpToSlot(rows: readonly Element[], maxSlot: number): Element[] {
+  const kept: Element[] = [];
+  const carry: number[] = [];
+  for (const row of rows) {
+    for (const { cell, start } of mapRowSlots(row, carry)) {
+      if (start <= maxSlot) kept.push(cell);
+    }
+  }
+  return kept;
+}
+
+/**
+ * Selects the rendered table cells to capture for a cited page: cited rows only when unsliced
+ * (matching existing captures), or column headers + pinned header rows + cited rows when sliced.
+ */
+export function citedAreaCells(
+  root: Element | null,
+  first: number,
+  last: number,
+  sliced: boolean,
+): Element[] | null {
+  if (!root) return null;
+  const bodyRows = [...root.querySelectorAll("th[data-row-header]")]
+    .filter((header) => {
+      const row = Number(header.getAttribute("data-row-header"));
+      return !header.closest("tr[data-capture-header]") && row >= first && row <= last;
+    })
+    .flatMap((header) => header.closest("tr") ?? []);
+  if (bodyRows.length === 0) return null;
+  const maxSlot = usedSlots(bodyRows);
+  if (!sliced) {
+    const cells = sectionCellsUpToSlot(bodyRows, maxSlot);
+    return cells.length > 0 ? cells : null;
+  }
+  const head = root.querySelector("thead tr");
+  const headers = [...root.querySelectorAll("tbody tr[data-capture-header]")];
+  const gap = root.querySelector("tbody tr[data-capture-row-gap]");
+  const cells = [
+    ...sectionCellsUpToSlot(head ? [head] : [], maxSlot),
+    ...sectionCellsUpToSlot(headers, maxSlot),
+    ...sectionCellsUpToSlot(gap ? [gap] : [], maxSlot),
+    ...sectionCellsUpToSlot(bodyRows, maxSlot),
+  ];
+  return cells.length > 0 ? cells : null;
 }
