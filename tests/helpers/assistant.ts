@@ -1,27 +1,6 @@
 import type { MockLanguageModelV4 } from "ai/test";
-import { expect } from "vitest";
-import type {
-  AnswerToolCall,
-  AskInConversationInput,
-  ConversationAnswer,
-  Core,
-  MindChange,
-} from "../../src/core";
-import { answerEnded, answerJudged } from "./citations";
+import type { AnswerToolCall, ConversationAnswer, MindChange } from "../../src/core";
 import { answerRequests } from "./models";
-
-/** Asks in the assistant and resolves with the Answer as stored once it has ended. */
-export async function askAssistant(
-  core: Core,
-  input: AskInConversationInput,
-  ends: "finished" | "failed" = "finished",
-  judgedTimeout?: number,
-): Promise<ConversationAnswer> {
-  const result = await core.askInConversation(input);
-  if (!result.asked) throw new Error(`The Question wasn't asked: ${JSON.stringify(result)}`);
-  expect((await answerEnded(core, result.answerId, judgedTimeout)).event).toBe(ends);
-  return answerJudged(core, result.conversation.id, result.answerId, judgedTimeout);
-}
 
 export const mindCalls = (answer: ConversationAnswer): AnswerToolCall[] =>
   answer.toolCalls.filter((call) => call.source === "minds");

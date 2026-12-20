@@ -969,6 +969,11 @@ export interface OutsideAgentRequest {
   instruction?: string;
   /** Held for the User because the change would rewrite most of their own text (#3839). */
   held?: true;
+  /**
+   * An Update the sentence that rewrote the words the program named past the app's own sentence:
+   * it waits for the User, wherever it was asked (#4637).
+   */
+  pastSentence?: true;
   /** Temporary staging for an immediate open-editor accept; rolled back on reload if left behind by a crash (#3839). */
   staging?: true;
   /** Proposed in response to "Ask your AI to fix" from a check result (#4048). */
@@ -14390,20 +14395,6 @@ export interface CoreApi extends VersionsApi {
   ): Promise<RenamedCheckpoint>;
 
   /**
-   * Asks a Question in the assistant (ADR-0017): adds it to the conversation, or starts
-   * a conversation with it, and the Answer streams into the conversation ("answer.*"
-   * events with its `conversationId`, and each write as "conversation.message"). The
-   * Question records the Mind in focus, which its Answer reads, the selection first; a
-   * new conversation belongs to that Mind's Folder, or to none. When the Question can't be
-   * asked, nothing is kept: no Question, and no conversation. "conversations.changed" follows.
-   */
-  askInConversation(input: AskInConversationInput): Promise<ConversationAskResult>;
-  /**
-   * Writes an Answer of a conversation again, in place, for its Question as it was asked,
-   * reading the Mind it was asked from as that Mind is now.
-   */
-  regenerateConversationAnswer(input: ConversationAnswerInput): Promise<ConversationAskResult>;
-  /**
    * How many Documents a Search scope covers that can be searched now; for a
    * scope of none (null), every Document's. 0: the scope holds none (#748).
    */
@@ -15190,23 +15181,6 @@ export interface CoreApi extends VersionsApi {
   estimateRun(input: RunEstimateInput): Promise<RunEstimate>;
 
   /**
-   * Asks a Question: its Answer is written into the Mind right after it, as the
-   * model streams it ("answer.*" events follow its progress). Asking a Question
-   * that already has an Answer writes it again in place. An Answer the User
-   * has edited isn't replaced: the new one is written, once it is finished,
-   * as Proposals over the User's version (#94), which stays until they accept
-   * a change to it. Nothing is sent when Questions can't be asked yet.
-   */
-  askQuestion(input: AskQuestionInput): Promise<AskResult>;
-  /** Writes an Answer again, in place, from its Question. Same rules as `askQuestion`. */
-  regenerateAnswer(input: RegenerateAnswerInput): Promise<AskResult>;
-  /**
-   * Stops an Answer being written. It keeps what was written so far and is
-   * marked "stopped". Stopping a finished Answer does nothing.
-   */
-  stopAnswer(input: StopAnswerInput): Promise<void>;
-
-  /**
    * At a pause at the end of a paragraph: how it may go on, from the
    * Documents of `scope`, with a checked Citation (#282). The paragraph's end
    * is searched as an Answer's Question is; only when the best Passage
@@ -15245,7 +15219,7 @@ export interface CoreApi extends VersionsApi {
    * new Proposals, written as `editWithAi` writes them; when the model gives
    * the text back as it is, the change just goes ("unchanged"). If the model
    * fails or is stopped, the change stays. Not for changes from other
-   * requests (an Answer's Regenerate is `regenerateAnswer`).
+   * requests.
    */
   regenerateProposal(input: RegenerateProposalInput): Promise<EditWithAiResult>;
   /** Stops an Edit with AI request: it gives "cancelled". Stopping one that ended does nothing. */
@@ -16971,8 +16945,6 @@ const methods: Record<CoreApiMethod, true> = {
   compareCheckpoints: true,
   restoreCheckpoint: true,
   renameCheckpoint: true,
-  askInConversation: true,
-  regenerateConversationAnswer: true,
   countScopeDocuments: true,
   checkReach: true,
   stopConversationAnswer: true,
@@ -17097,9 +17069,6 @@ const methods: Record<CoreApiMethod, true> = {
   setChatModelInMenu: true,
   getCostSummary: true,
   estimateRun: true,
-  askQuestion: true,
-  regenerateAnswer: true,
-  stopAnswer: true,
   suggestNext: true,
   cancelSuggestion: true,
   acceptSuggestion: true,

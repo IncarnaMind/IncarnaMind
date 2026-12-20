@@ -9,7 +9,7 @@ import {
 } from "react";
 import { type DrawnText, drawnText, rangesOf } from "./drawnText";
 import { clearFindHighlights, showFindHighlights } from "./findHighlights";
-import { useFindBar } from "./useFindBar";
+import { stepMatch, useFindBar } from "./useFindBar";
 import { bringIntoView } from "./viewScroll";
 
 /** Room the bar takes over the top of the view: a match under it is out of view. */
@@ -79,6 +79,14 @@ function openFoldsAround(range: Range): void {
   }
 }
 
+interface DomFindResult {
+  query: string;
+  ranges: readonly Range[];
+  current: number;
+}
+
+const EMPTY_DOM_RESULT: DomFindResult = { query: "", ranges: [], current: -1 };
+
 export type DomFind = ReturnType<typeof useDomFind>;
 
 /**
@@ -103,10 +111,9 @@ export function useDomFind(
   const { tabId, active = true } = given;
   const owner = useId();
   const findBar = useFindBar({ tabId, active, focusAfter: scroller });
-  const { open, searched, navSeq, navigate } = findBar;
-  const [current, setCurrent] = useState(-1);
+  const { open, query, searched, navSeq, navigate, steps } = findBar;
   const [drawnSeq, setDrawnSeq] = useState(0);
-  const [found, setFound] = useState<readonly Range[]>([]);
+  const [result, setResult] = useState<DomFindResult>(EMPTY_DOM_RESULT);
   const drawn = useRef<{ seq: number; body: HTMLElement; text: DrawnText } | null>(null);
   const scrolledSeq = useRef(-1);
   const lastAsked = useRef<string | null>(null);
@@ -131,38 +138,54 @@ export function useDomFind(
     };
   }, [open, body]);
 
-  // A new query or a replaced root starts at the first match in view; words drawn again keep the
-  // place. Closing drops the cached text, since nothing watches it while the bar is closed.
+  // A new query or a replaced root starts at the first match in view, plus any steps held while
+  // the search was catching up; words drawn again keep the place. Closing drops the cached text,
+  // since nothing watches it while the bar is closed.
   useLayoutEffect(() => {
     const asked = open && body ? searched : null;
     const replaced = drawn.current !== null && drawn.current.body !== body;
     const isNew = asked !== lastAsked.current || replaced;
     lastAsked.current = asked;
     if (!open || !body || replaced) drawn.current = null;
-    if (!open || !body || searched.trim() === "") {
-      setFound([]);
+    if (!open || searched.trim() === "") {
+      steps.reset();
+      setResult(EMPTY_DOM_RESULT);
+      return;
+    }
+    if (!body) {
+      steps.unsettled();
+      setResult(EMPTY_DOM_RESULT);
       return;
     }
     if (drawn.current?.seq !== drawnSeq) {
       drawn.current = { seq: drawnSeq, body, text: drawnText(body) };
     }
     const ranges = rangesOf(drawn.current.text, searched);
-    setFound(ranges);
-    if (!isNew) return;
-    setCurrent(firstInView(ranges, scroller.current));
-    navigate();
-  }, [open, searched, drawnSeq, body, scroller, navigate]);
+    const held = steps.settle(searched);
+    if (isNew) {
+      const start = firstInView(ranges, scroller.current);
+      setResult({ query: searched, ranges, current: stepMatch(start, held, ranges.length) });
+      navigate();
+    } else {
+      setResult((now) => ({
+        query: searched,
+        ranges,
+        current: ranges.length === 0 ? -1 : Math.min(Math.max(now.current, 0), ranges.length - 1),
+      }));
+    }
+  }, [open, searched, drawnSeq, body, scroller, navigate, steps]);
 
-  const bounded = found.length === 0 ? -1 : Math.min(Math.max(current, 0), found.length - 1);
+  const searching = open && query.trim() !== "" && result.query !== query;
+  const { ranges: found, current: bounded } = result;
 
   useLayoutEffect(() => {
-    if (!open || found.length === 0) {
+    if (!open || query.trim() === "" || found.length === 0) {
       clearFindHighlights(owner);
       return;
     }
     const range = found[bounded] ?? null;
     const view = scroller.current;
-    if (range && view && scrolledSeq.current !== navSeq) {
+    if (!searching && range && view && scrolledSeq.current !== navSeq) {
       scrolledSeq.current = navSeq;
       openFoldsAround(range);
       bringIntoView(view, range, BAR_CLEARANCE);
@@ -185,23 +208,27 @@ export function useDomFind(
       cancelAnimationFrame(frame);
       view.removeEventListener("scroll", onScroll);
     };
-  }, [owner, open, found, bounded, navSeq, scroller]);
+  }, [owner, open, query, searching, found, bounded, navSeq, scroller]);
 
   useEffect(() => () => clearFindHighlights(owner), [owner]);
 
   const onStep = useCallback(
     (delta: 1 | -1) => {
-      if (found.length === 0) return;
-      setCurrent((at) => (Math.max(at, 0) + delta + found.length) % found.length);
+      if (steps.holdIfBehind(delta)) return;
+      setResult((now) =>
+        now.ranges.length === 0
+          ? now
+          : { ...now, current: stepMatch(now.current, delta, now.ranges.length) },
+      );
       navigate();
     },
-    [found.length, navigate],
+    [navigate, steps],
   );
 
   return {
     open,
     toggle: findBar.toggle,
-    bar: findBar.bar(found.length, bounded, onStep),
+    bar: findBar.bar(found.length, bounded, onStep, searching),
     /** For a viewer that gave none: the element that scrolls, and the one holding the words. */
     scroller: ownScroller,
     root: ownRoot,

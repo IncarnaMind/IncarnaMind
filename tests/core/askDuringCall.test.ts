@@ -81,10 +81,6 @@ async function written(core: Core, result: ConversationAskResult): Promise<Conve
 const ask = async (core: Core, meetingId: string, text: string) =>
   written(core, await core.askMeetingQuestion({ meetingId, text }));
 
-/** A question from a Note's conversation. */
-const askFromNote = async (core: Core, mindId: string, text: string) =>
-  written(core, await core.askInConversation({ mindId, text }));
-
 describe("Asking during a call", { timeout: 60_000 }, () => {
   test("a Question from the meeting's Mind goes with the transcript up to now, and its Answer cites a line by time; the note is untouched", async () => {
     const calls: ModelCall[] = [];
@@ -252,63 +248,5 @@ describe("Asking during a call", { timeout: 60_000 }, () => {
     expect(sent).toMatch(/\[\d+:\d{2} Them\] /);
     expect(firstCall.system).toContain('"Them" is the other side of the call');
     expect(firstCall.system).toContain("never guess");
-  });
-
-  test("a Question from a voice memo's Mind never listens to its live speech", async () => {
-    const calls: ModelCall[] = [];
-    const { core, record } = await transcribingCore(await createTempDataFolder(), {
-      model: listeningModel(calls),
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const memo = await core.recordMemo();
-    record(10 * SECOND, ["microphone"]);
-    await until(core, memo.id, (transcript) => transcript.lines >= 4);
-
-    await askFromNote(core, memo.mindId, "What did I say about the payment provider?");
-
-    const [firstCall] = calls;
-    if (!firstCall) throw new Error("The model wasn't asked.");
-    expect(userText(firstCall)).not.toContain("<live-transcript>");
-    expect(firstCall.system).not.toContain("being recorded");
-  });
-
-  test("a Question that isn't a button is not told the live text is behind, whatever the Transcript's state (#1366)", async () => {
-    const calls: ModelCall[] = [];
-    const dataDir = await createTempDataFolder();
-    const { core, record } = await transcribingCore(dataDir, {
-      model: listeningModel(calls),
-      engine: { decodeMs: 30 },
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const meeting = await core.createMeeting();
-    await core.startMeeting({ meetingId: meeting.id });
-    await until(core, meeting.id, (transcript) => transcript.state === "live");
-    record(40 * SECOND);
-    await until(core, meeting.id, (transcript) => transcript.state === "behind");
-
-    const answer = await askFromNote(
-      core,
-      meeting.mindId,
-      "What did they say about the payment provider?",
-    );
-
-    expect(calls[0]?.system).not.toContain("fell behind");
-    expect(answer.steps?.textBehind).toBeUndefined();
-  });
-
-  test("a Question from another Mind, or after Stop, goes without the transcript", async () => {
-    const calls: ModelCall[] = [];
-    const { core, record, meeting } = await setUp(listeningModel(calls));
-    await core.startMeeting({ meetingId: meeting.id });
-    record(14 * SECOND);
-    await until(core, meeting.id, (transcript) => transcript.lines >= 6);
-    const other = await core.createMind({ title: "Elsewhere" });
-
-    await askFromNote(core, other.id, "What did they say about the payment provider?");
-    expect(calls.at(-1)?.system).not.toContain("being recorded");
-
-    await core.stopMeeting(meeting.id);
-    await askFromNote(core, meeting.mindId, "What did they say about the payment provider?");
-    expect(calls.at(-1)?.system).not.toContain("being recorded");
   });
 });

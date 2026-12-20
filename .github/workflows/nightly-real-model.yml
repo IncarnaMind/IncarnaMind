@@ -1,9 +1,9 @@
 name: Nightly real models
 
 # The checks that ask real models: the live tests (tests/live, sharded into four parallel jobs so
-# the full suite finishes every night) and the everyday requests (eval/everyday) on Claude Haiku
-# 5.5, Kimi International for Chinese, and DeepSeek V4.1 Flash for Chinese (skipped when
-# NIGHTLY_DEEPSEEK_KEY is absent). Every night on main, and by hand (workflow_dispatch). It costs
+# the full suite finishes every night), the Kimi International and DeepSeek live smoke tests
+# (DeepSeek skipped when NIGHTLY_DEEPSEEK_KEY is absent), and the change-claim probes on Claude
+# Haiku 5.5. Every night on main, and by hand (workflow_dispatch). It costs
 # money, so it is a file of its own: nightly.yml's jobs can be run by hand without it.
 # scripts/nightlyRealModel.ts says how it picks a key, what it writes and what it needs;
 # docs/agents/checks.md says how to run it and which secrets to set.
@@ -14,11 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       steps:
-        description: "Only these steps, separated by commas: live, everyday, kimi-live, kimi-everyday, deepseek-live, deepseek-everyday, claim-probes. Empty: all of them."
-        required: false
-        default: ""
-      requests:
-        description: "Only these everyday requests, as INCARNAMIND_EVAL_EVERYDAY takes them (hard, research, dates, chinese, or ids). Empty: all of them."
+        description: "Only these steps, separated by commas: live, kimi-live, deepseek-live, claim-probes. Empty: all of them."
         required: false
         default: ""
 
@@ -125,7 +121,6 @@ jobs:
         with:
           steps: ${{ inputs.steps }}
           skip-steps: live
-          requests: ${{ inputs.requests }}
           artifact-name: nightly-real-model
           save-cache: "true"
           anthropic-key-1: ${{ secrets.NIGHTLY_ANTHROPIC_KEY_1 }}

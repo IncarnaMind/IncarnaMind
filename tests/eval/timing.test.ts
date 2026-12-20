@@ -6,35 +6,23 @@
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
-import { type CitationRun, runCitations, summariseGroup } from "../../eval/lib/citations";
-import { type ChatSettings, readConfig } from "../../eval/lib/config";
+import { type CitationRun, summariseGroup } from "../../eval/lib/citations";
+import { readConfig } from "../../eval/lib/config";
 import type { EvalQuestion } from "../../eval/lib/evaluationSet";
 import { expectedCounts, summariseHanded } from "../../eval/lib/handed";
-import type { Library } from "../../eval/lib/library";
-import { type EvalReport, terminalSummary, writeReports } from "../../eval/lib/report";
+import { type EvalReport, writeReports } from "../../eval/lib/report";
 import { GATING_MODE, summarise } from "../../eval/lib/retrieval";
 import {
   type AnswerTiming,
   answerOptionsOf,
-  answerSearchOf,
-  createTimingRecorder,
   firstKeptText,
   isWrittenTwice,
   spreadOf,
   summariseTiming,
 } from "../../eval/lib/timing";
 import { timingLine, timingTable } from "../../eval/lib/timingReport";
-import { citingModel, type ShownPassage, setUpWithDocuments } from "../helpers/citations";
-import { queryDatabase } from "../helpers/core";
-import { scriptedModel } from "../helpers/models";
-import { buildPdf } from "../helpers/pdf";
 
-const TIDES = buildPdf([
-  { lines: ["Tides and the Moon", "Most coasts see two high tides every day."] },
-  { lines: ["Spring and neap tides", "Spring tides happen at new moon and at full moon."] },
-]);
 const SPRING = "Spring tides happen at new moon and at full moon.";
 
 const QUESTION: EvalQuestion = {
@@ -54,82 +42,6 @@ const CHAT = {
   endpoint: null,
   citing: null,
 } as const;
-const CONFIG = { minCitations: 1, maxRounds: 1, answerTimeoutMs: 30_000 };
-
-const first = (passages: ShownPassage[]) => passages[0]?.id ?? "none";
-
-const citing = (preamble?: string) =>
-  citingModel({
-    query: "spring tides",
-    preamble,
-    records: (passages) => [
-      { marker: 1, passage: first(passages), pageFrom: 2, pageTo: 2, quote: SPRING },
-    ],
-    answer: "Spring tides come at new moon [^1].",
-  });
-
-const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
-
-/** What a request carried, without the ids a data folder makes up (a Passage's, a Mind's cache key) and the signal each call owns. */
-const sent = (model: MockLanguageModelV4) =>
-  model.doStreamCalls.map((call) =>
-    JSON.stringify({
-      prompt: call.prompt,
-      tools: call.tools,
-      toolChoice: call.toolChoice,
-      temperature: call.temperature,
-      maxOutputTokens: call.maxOutputTokens,
-      providerOptions: call.providerOptions,
-    })
-      .replace(UUID, "<id>")
-      .replace(/"promptCacheKey":"[0-9a-f]+"/g, '"promptCacheKey":"<key>"'),
-  );
-
-/** The evaluation's library over a core the test set up, with the Documents it added. */
-function libraryOf(
-  setup: Awaited<ReturnType<typeof setUpWithDocuments>>,
-  timings: Library["timings"],
-): Library {
-  const { core, dataDir, documents } = setup;
-  return {
-    core,
-    timings,
-    dataDir,
-    documents: new Map(
-      documents.map((document) => [document.name.replace(/\.pdf$/, "").toLowerCase(), document]),
-    ),
-    processingSeconds: 0,
-    passageCount: 0,
-    pageTexts: (documentId) =>
-      queryDatabase(
-        dataDir,
-        "SELECT page, text FROM document_pages WHERE document_id = ? AND deleted_at IS NULL ORDER BY page",
-        [documentId],
-      ),
-    passagePages: () => null,
-    passages: () => [],
-    close: async () => {},
-  };
-}
-
-/** Asks QUESTION with `model`, recording or not. */
-async function ask(model: MockLanguageModelV4, record: boolean, chat: ChatSettings = CHAT) {
-  const recorder = record ? createTimingRecorder() : null;
-  const search = answerSearchOf({}, recorder);
-  const setup = await setUpWithDocuments(
-    model,
-    [{ name: "Tides.pdf", contents: TIDES }],
-    recorder
-      ? {
-          createChatModel: recorder.chatModels(() => model),
-          answerEngine: recorder.engine,
-          ...(search && { answerSearch: search }),
-        }
-      : {},
-  );
-  const run = await runCitations(libraryOf(setup, recorder), [QUESTION], chat, CONFIG, () => {});
-  return { run, recorder };
-}
 
 describe("The first text of an Answer", () => {
   test("is the first text that stays: a preamble taken back doesn't count", () => {
@@ -174,104 +86,6 @@ describe("The written-twice check", () => {
   });
 });
 
-describe("Recording an Answer", () => {
-  test("changes nothing that is sent to the model", async () => {
-    const plain = citing();
-    const recorded = citing();
-    await ask(plain, false);
-    const { recorder } = await ask(recorded, true);
-
-    expect(recorded.doStreamCalls.length).toBeGreaterThan(1);
-    expect(sent(recorded)).toEqual(sent(plain));
-    expect(recorder).not.toBeNull();
-  });
-
-  test("times each model call and search, and counts what the model was handed", async () => {
-    const { run } = await ask(citing(), true);
-    const [answer] = run.answers;
-    const timing = answer?.timing;
-
-    expect(answer?.status).toBe("done");
-    // The scripted model refuses a request that is not streamed (the core's probe of it): a call with no first byte.
-    const calls = (timing?.modelCalls ?? []).filter((call) => call.firstByteMs !== null);
-    expect(calls).toHaveLength(3);
-    for (const call of calls) {
-      expect(call.endMs ?? 0).toBeGreaterThanOrEqual(call.firstByteMs ?? 0);
-      expect(call.firstByteMs ?? 0).toBeGreaterThanOrEqual(call.startMs);
-    }
-    expect(calls.map((call) => call.startMs)).toEqual(
-      [...calls.map((call) => call.startMs)].sort((a, b) => a - b),
-    );
-    expect(timing?.searches).toHaveLength(1);
-    expect(timing?.searches[0]?.passages).toBeGreaterThan(0);
-    expect(timing?.searches[0]?.rerankMs).toBeNull();
-    expect(timing?.firstTextMs).not.toBeNull();
-    expect(timing?.firstTextMs ?? 0).toBeGreaterThanOrEqual(calls[1]?.endMs ?? 0);
-    expect(timing?.totalMs ?? 0).toBeGreaterThanOrEqual(timing?.firstTextMs ?? Infinity);
-    expect(timing?.writtenTwice).toBe(false);
-    expect(timing?.loadAverage).toBeGreaterThanOrEqual(0);
-    expect(answer?.expected).toEqual({ needed: 1, handed: 1, cited: 1 });
-    expect(run.summary.en.timing?.answers).toBe(1);
-    expect(run.summary.en.handed).toEqual({ answers: 1, handed: 1, cited: 1 });
-  });
-
-  test("starts the first text after the preamble the engine took back", async () => {
-    const { run } = await ask(citing("Let me look that up for you."), true);
-    const timing = run.answers[0]?.timing;
-    const [searchCall] = timing?.modelCalls ?? [];
-
-    expect(run.answers[0]?.text).toBe("Spring tides come at new moon [^1].");
-    // The preamble streamed in the first call; the text that stayed came after the search.
-    expect(timing?.firstTextMs ?? 0).toBeGreaterThanOrEqual(searchCall?.endMs ?? Infinity);
-    expect(timing?.searches[0]?.endMs ?? Infinity).toBeLessThanOrEqual(timing?.firstTextMs ?? 0);
-  });
-
-  test("finds an Answer a model wrote, cited and wrote again written once, since the engine keeps one copy (#466)", async () => {
-    const twice = scriptedModel((call) => {
-      if (!call.results.some((result) => result.tool === "search_documents")) {
-        return { calls: [{ tool: "search_documents", input: { query: "spring tides" } }] };
-      }
-      const answer = "Spring tides come at new moon and at full moon [^1].";
-      if (!call.results.some((result) => result.tool === "cite")) {
-        const passages = call.results.at(-1)?.text.match(/<passage id="([^"]+)"/);
-        return {
-          text: answer,
-          calls: [
-            {
-              tool: "cite",
-              input: {
-                citations: [
-                  { marker: 1, passage: passages?.[1], pageFrom: 2, pageTo: 2, quote: SPRING },
-                ],
-              },
-            },
-          ],
-        };
-      }
-      return { text: answer };
-    });
-    const { run } = await ask(twice, true);
-
-    expect(run.answers[0]?.timing?.writtenTwice).toBe(false);
-    expect(run.summary.en.timing?.writtenTwice).toBe(0);
-  });
-
-  test("records no model call, nor a timing, without a recorder", async () => {
-    const { run } = await ask(citing(), false);
-
-    expect(run.answers[0]?.timing).toBeUndefined();
-    expect(run.summary.en.timing).toBeNull();
-  });
-
-  test("keeps no key, request or Passage in what it records", async () => {
-    const { run } = await ask(citing(), true);
-    const written = JSON.stringify(run.answers[0]?.timing);
-
-    expect(written).not.toContain("Spring tides");
-    expect(written).not.toMatch(/api[-_]?key|authorization|prompt/i);
-  });
-});
-
 describe("Tuning the search Tool for Answers", () => {
   test("INCARNAMIND_EVAL_RERANK_DEPTH takes a number or off, and INCARNAMIND_EVAL_MAX_PASSAGES a number", () => {
     expect(readConfig("/repo", {})).toMatchObject({ rerankDepth: null, maxPassages: null });
@@ -288,52 +102,6 @@ describe("Tuning the search Tool for Answers", () => {
     expect(() => readConfig("/repo", { INCARNAMIND_EVAL_MAX_PASSAGES: "0" })).toThrow(
       "INCARNAMIND_EVAL_MAX_PASSAGES must be a whole number",
     );
-  });
-
-  test("a run that changes the search is reported as set by the run, and never gates", async () => {
-    const model = citing();
-    const setup = await setUpWithDocuments(model, [{ name: "Tides.pdf", contents: TIDES }]);
-    const run = await runCitations(
-      libraryOf(setup, null),
-      [QUESTION],
-      { ...CHAT, kind: "anthropic", modelId: "a-cloud-model", apiKey: "a-key" },
-      { ...CONFIG, rerankDepth: "off", maxPassages: 12 },
-      () => {},
-    );
-
-    expect(run.overrides).toEqual(["reranking off", "12 Passages a search"]);
-    expect(run.gating).toBe(false);
-  });
-
-  test("leaves reranking out, or changes how many Passages a search hands over", async () => {
-    const searchesOnce = scriptedModel((call) =>
-      call.tools.length > 0
-        ? { error: { status: 400, message: "this model does not support tools" } }
-        : { text: JSON.stringify({ answer: "Spring tides come at new moon.", citations: [] }) },
-    );
-    const searched = async (settings: { rerankDepth?: number | "off"; maxPassages?: number }) => {
-      const recorder = createTimingRecorder();
-      const setup = await setUpWithDocuments(
-        searchesOnce,
-        [{ name: "Tides.pdf", contents: TIDES }],
-        {
-          answerSearch: answerSearchOf(settings, recorder),
-        },
-      );
-      const run = await runCitations(
-        libraryOf(setup, recorder),
-        [QUESTION],
-        CHAT,
-        CONFIG,
-        () => {},
-      );
-      return run.answers[0]?.timing?.searches[0];
-    };
-
-    expect((await searched({}))?.rerankMs).not.toBeNull();
-    expect((await searched({ rerankDepth: 20 }))?.rerankMs).not.toBeNull();
-    expect((await searched({ rerankDepth: "off" }))?.rerankMs).toBeNull();
-    expect((await searched({ maxPassages: 1 }))?.passages).toBe(1);
   });
 
   test("is read from the run's settings", () => {
@@ -412,31 +180,6 @@ const reportOf = (citations: CitationRun) =>
   }) satisfies EvalReport;
 
 describe("The reports", () => {
-  test("carry the timings, and no key", async () => {
-    const { run } = await ask(citing(), true, {
-      ...CHAT,
-      kind: "anthropic",
-      modelId: "a-cloud-model",
-      apiKey: "a-secret-key",
-    });
-    const report = reportOf(run);
-    const results = await mkdtemp(join(tmpdir(), "timing-report-"));
-
-    const dir = await writeReports(report, results, "/");
-    const markdown = await readFile(join(dir, "report.md"), "utf8");
-    const json = await readFile(join(dir, "report.json"), "utf8");
-
-    expect(markdown).toContain("### Where the time went");
-    expect(markdown).toContain("| **Whole Answer** |");
-    expect(markdown).toContain("| A search handed every Passage the Question needs | 1/1 |");
-    expect(JSON.parse(json).citations.answers[0].timing.modelCalls.length).toBeGreaterThan(0);
-    expect(JSON.parse(json).citations.summary.en.timing.answers).toBe(1);
-    expect(markdown + json).not.toContain("a-secret-key");
-    expect(terminalSummary(report, join(results, "x"), results)).toMatch(
-      /time: .* an Answer, first text /,
-    );
-  });
-
   test("have no timing section without a chat model's Answers", async () => {
     const results = await mkdtemp(join(tmpdir(), "timing-report-"));
     const run = {

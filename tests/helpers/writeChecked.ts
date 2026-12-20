@@ -9,9 +9,7 @@ import type { Core } from "../../src/core";
 import { CLAIM_TIME_LIMIT_MS } from "../../src/core/answers/checks/runCheck";
 import type { PaceTimers } from "../../src/core/sources/pace";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
-import { askAssistant } from "./assistant";
-import { checkReply, isCheckRun, type Plan, sentenceOf } from "./checks";
-import { shownPassages } from "./citations";
+import { checkReply, type Plan, sentenceOf } from "./checks";
 import { createTempDataFolder, startCore } from "./core";
 import { addAndProcess, writeSourceFile } from "./documents";
 import { connectToMind, type MindClient } from "./mindClient";
@@ -105,60 +103,6 @@ async function noteChecked(
       );
       await note.settled();
       await core.checkMind({ requestId: `check-${notes}`, mindId: into.id, mode: "all" });
-      return note;
-    },
-  };
-}
-
-/**
- * The assistant writes `count` cited sentences, each its own paragraph, into a new Note each time
- * `write` is called, in one session; each check replies as `PLANS` says, unless `hold` holds or
- * replaces its reply.
- */
-async function writeChecked(
-  count: number,
-  hold: (call: ModelCall, reply: ScriptedReply) => ScriptedReply,
-  timers: PaceTimers,
-) {
-  const content = Array.from(
-    { length: count },
-    (_, index) => `${words(index + 1)} [^${index + 1}].`,
-  ).join("\n\n");
-  const model = scriptedModel(
-    (call): ScriptedReply => {
-      if (isCheckRun(call)) return hold(call, checkReply(call, PLANS));
-      const search = call.results.find((result) => result.tool === "search_documents");
-      if (!search)
-        return { calls: [{ tool: "search_documents", input: { query: "spring tides" } }] };
-      if (!call.results.some((result) => result.tool === "cite")) {
-        const shown = shownPassages(search.text);
-        const citations = LINES.slice(0, count).map((quote, index) => ({
-          marker: index + 1,
-          passage: shown.find((passage) => passage.text.includes(quote))?.id,
-          quote,
-        }));
-        return { calls: [{ tool: "cite", input: { citations } }] };
-      }
-      if (!call.results.some((result) => result.tool === "add_to_mind"))
-        return { calls: [{ tool: "add_to_mind", input: { content } }] };
-      return { text: "Wrote it from your Documents." };
-    },
-    { generate: judgesNothing },
-  );
-  const { core, folder } = await coast(model, timers);
-  let notes = 0;
-  return {
-    core,
-    /** The write into a new Note of the session, which it gives once written. */
-    async write(): Promise<MindClient> {
-      notes++;
-      const into = await core.createMind({ title: `Harbour notes ${notes}`, folderId: folder.id });
-      const note = await connectToMind(core, into.id);
-      await askAssistant(core, {
-        text: "Add a short note on tides to this Mind",
-        mindId: into.id,
-        scope: { folderIds: [folder.id], tagIds: [], documentIds: [] },
-      });
       return note;
     },
   };
@@ -309,26 +253,8 @@ export interface KeyWrite {
 }
 
 /**
- * `writes` writes of `count` sentences, one after another in one session, checked as the app
- * checks them, on a key shaped as `key`: each check request takes `replyMs`, and one the key has
- * no room for is refused as the provider refuses it, an HTTP 429 the AI SDK may send again. With
- * `states`, each reply says what is left of the key's minute, as for `keyNotes`.
- */
-export const keyWrites = (
-  count: number,
-  replyMs: number,
-  key: KeyShape,
-  writes = 2,
-  states = false,
-): Promise<KeyWrite[]> =>
-  onKey(replyMs, key, states, writes, async (hold, timers) => {
-    const { core, write } = await writeChecked(count, hold, timers);
-    return { core, run: write };
-  });
-
-/**
  * `checks` Notes of `count` sentences checked with Check this Note, one after another in one
- * session, on a key shaped as `key`, as `keyWrites` runs a write. With `states`, each reply says
+ * session, on a key shaped as `key`. With `states`, each reply says
  * what is left of the key's minute, in Anthropic's headers. A scripted reply's headers come as
  * its request is sent; a service's come with the reply's first byte.
  */

@@ -340,4 +340,66 @@ describe("sharing that ends between the plan and the write (#4392)", () => {
     ).toEqual([]);
     expect([...files.keys()].some((path) => path.endsWith("Alpha/Kept.txt"))).toBe(true);
   });
+
+  it("clearAll aggregates multiple per-conversation clear failures into an AggregateError (throwSettled, #4689)", async () => {
+    const base = await createTempDataFolder();
+    const root = join(base, "conversations");
+    const real = createConversationFilesStore({
+      folderOf: async (key) => {
+        const dir = join(root, key);
+        await mkdir(dir, { recursive: true });
+        return dir;
+      },
+      conversationsRoot: () => root,
+      stateFile: join(base, "state.json"),
+    });
+    const store: ConversationFilesAdapter = {
+      ...real,
+      clear: async (key) => {
+        throw new Error(`disk refused ${key}`);
+      },
+    };
+    const sync = createConversationFilesSync({
+      store,
+      reach: () => ({
+        nothingShared: false,
+        documentIds: new Set(["doc-1"]),
+        mindIds: new Set<string>(),
+        notSharedCount: 0,
+      }),
+      folders: () => [{ id: "f1", name: "Alpha", parentId: null }],
+      documents: () => [
+        {
+          id: "doc-1",
+          name: "Harbour",
+          kind: "pdf",
+          folderId: "f1",
+          contentHash: "hash-1",
+          updatedAt: "2026-12-16T00:00:00.000Z",
+          status: "ready",
+          fileStatus: "available",
+          failureReason: null,
+        },
+      ],
+      minds: () => [],
+      readUnits: () => [
+        { page: 1, kind: "page", text: "Harbour text", label: null, anchors: null },
+      ],
+      readNoteText: () => "",
+    });
+    await sync.prepare("c1", "p1", "m1");
+    await sync.prepare("c2", "p1", "m2");
+
+    let caught: unknown;
+    try {
+      await sync.clearAll();
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(AggregateError);
+    expect((caught as AggregateError).errors).toHaveLength(2);
+    expect((caught as AggregateError).message).toBe(
+      "Failed to clear one or more mirrored Library folders.",
+    );
+  });
 });

@@ -96,6 +96,8 @@ export interface Workbook {
   facts?: WorkbookFacts;
   /** Relationships parts that couldn't be read; the rest was read without what they name. */
   unreadable: string[];
+  /** Its shared strings were cut short: a sheet is read up to a cell whose words were lost (#3963). */
+  stringsCut?: true;
 }
 
 /** A figure's text: digits, with the separators, currency and percent a sheet shows. */

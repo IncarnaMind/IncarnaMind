@@ -37,6 +37,7 @@ import { originOf, restoreOrigins } from "./blockOrigins";
 import { dropEmptied, LISTS } from "./emptiedLists";
 import { keyedMarkOf, markValueOf } from "./markKeys";
 import { markMindCheckUncheckedBlocks, readMindCheck } from "./mindCheck";
+import { outsideAgentRequestOf } from "./outsideAgentRequest";
 import { decidedWithinBlocks, followsOf, staleWithinBlocks } from "./proposalChanges";
 import {
   deepestFirst,
@@ -1268,23 +1269,7 @@ export function proposalRequestOf(doc: Y.Doc, request: string): ProposalRequest 
       author: isText(record.author) ? record.author : null,
       date: isText(record.date) ? record.date : null,
     };
-  if (source === "outside-agent") {
-    return isText(record.agent) && isText(record.pairingId) && isText(createdAt)
-      ? {
-          source,
-          agent: record.agent,
-          pairingId: record.pairingId,
-          ...(isText(modelId) && { modelId }),
-          createdAt,
-          ...(record.requested === "edit" && { requested: "edit" as const }),
-          ...(record.requested === "edit" &&
-            isText(record.instruction) && { instruction: record.instruction }),
-          ...(record.held === true && { held: true as const }),
-          ...(record.staging === true && { staging: true as const }),
-          ...(record.fixAsk === true && { fixAsk: true as const }),
-        }
-      : null;
-  }
+  if (source === "outside-agent") return outsideAgentRequestOf(record);
   if (!isText(providerId) || !isText(modelId) || !isText(createdAt)) return null;
   const made = { providerId, modelId, createdAt };
   if (source === "answer") {
