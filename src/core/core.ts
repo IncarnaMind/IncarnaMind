@@ -259,7 +259,6 @@ import {
   type UnsavedAtEnd,
   type Unsubscribe,
 } from "./api";
-import { createApprovals } from "./approvals";
 import { createBackgroundQueue } from "./backgroundQueue";
 import { createCalendars } from "./calendars";
 import { createCanvases } from "./canvases";
@@ -1918,16 +1917,6 @@ export function createCore(adapters: CoreAdapters): Core {
         })
       : undefined;
   const pythonRuntime = codeHost?.python ?? null;
-
-  const approvals = createApprovals({
-    db,
-    events,
-    now,
-    owners: {
-      connectors: () => new Map(),
-      skills: () => new Map(skills.list().map((each) => [each.id, each.name])),
-    },
-  });
 
   // Requests to one service kept apart, as its operator asks: Look up and Find sources share them.
   const paceTimers = adapters.paceTimers ?? realTimers;
@@ -8620,13 +8609,6 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     getCheckDecision: () => decisionChoice.status(),
 
-    listApprovalPolicies: async () => approvals.list(),
-    setApprovalPolicy: async (input) => approvals.set(input),
-    revokeApprovalPolicy: async (policyId) => approvals.revoke(policyId),
-    listApprovalRequests: async () => approvals.requests(),
-    respondToApproval: async (requestId, decision, options) =>
-      approvals.respond(requestId, decision, options),
-
     listSkills: async () => skills.list(),
     previewSkillImport: (path) => skills.preview(path),
     importSkill: async (importId) => {
@@ -8643,7 +8625,6 @@ export function createCore(adapters: CoreAdapters): Core {
     removeSkill: async (skillId) => {
       await skills.remove(skillId);
       skillsChanged();
-      approvals.forgetSkill(skillId);
     },
     duplicateSkill: async (skillId) => {
       const skill = await skills.duplicate(skillId);
@@ -9705,7 +9686,6 @@ export function createCore(adapters: CoreAdapters): Core {
       checks.stopAll();
       adapters.analysisRuntime?.close();
       pythonRuntime?.close();
-      approvals.close();
       batches.close();
       skills.close();
       modelSpend.close();

@@ -1,22 +1,18 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { NodeViewContent, NodeViewWrapper, type ReactNodeViewProps } from "@tiptap/react";
-import { Fragment, type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useMemo, useState } from "react";
 import {
   type AnswerToolCall,
-  type ApprovalRequest,
   BLOCK_ID_ATTRIBUTE,
   type ChatModelChoice,
   type ProviderErrorKind,
   QUESTION_BLOCK,
   type SearchScope,
   type SignInRouteProblem,
-  type SkillScriptApprovalRequest,
   SOURCE_KIND_PROVIDERS,
   type TooLongPart,
-  type ToolApprovalRequest,
 } from "../../../core/api";
 import { isSignInRoute, isSignInRouteProblem } from "../../../core/providers/signInRoutes";
-import { asksAfterThirdParty } from "../../../shared/approvalRules";
 import { searchScopeOf } from "../../../shared/searchScope";
 import { toolCallsOf } from "../../../shared/toolCalls";
 import { type AnswerFigures, figuresOf, uncalculatedWords } from "../answerFigures";
@@ -24,9 +20,7 @@ import { AnswerWriting } from "../answerPhase";
 import { RUN_SCRIPT, SEARCH } from "../answerSteps";
 import { documentReadText } from "../answerStepWords";
 import { useAnswers } from "../answers";
-import { useApprovals, waitingFor } from "../approvals";
 import { copyEditorNode } from "../clipboard";
-import { DetailsLine } from "../components/DetailsLine";
 import { useIsExampleAnswer } from "../components/GettingStarted";
 import {
   ChevronRightLineIcon,
@@ -68,13 +62,10 @@ import { useAppStore } from "../store";
 import { reasonKey } from "../webPages";
 import { AnalysisCall } from "./AnalysisCall";
 import { AskCall } from "./AskCall";
-import { CommandApprovalCard } from "./CommandApprovalCard";
 import { CommandCall } from "./CommandCall";
 import { FoundPassages } from "./FoundPassages";
 import { MindCall } from "./MindCall";
 import { useMindId } from "./mindContext";
-import { ThirdPartyLine } from "./ThirdPartyLine";
-import { withShortcut } from "./withShortcut";
 
 const text = (value: unknown) => (typeof value === "string" ? value : null);
 
@@ -132,8 +123,6 @@ export function AnswerView({ node, editor, getPos }: ReactNodeViewProps) {
   const [searchesOpen, setSearchesOpen] = useState(false);
   // Written again, it starts with its searches closed.
   if (searchesOpen && searches.length === 0) setSearchesOpen(false);
-  const waiting = useApprovals((state) => state.waiting);
-  const approvals = useMemo(() => waitingFor(waiting, answerId), [waiting, answerId]);
   const isExample = useIsExampleAnswer(answerId);
   // The Question above it, for what an offline failure can show of the Documents (#763).
   const askedQuestion = useMemo(() => {
@@ -161,7 +150,7 @@ export function AnswerView({ node, editor, getPos }: ReactNodeViewProps) {
 
   const meta: ReactNode[] = [];
   if (streaming) {
-    meta.push(<AnswerWriting answerId={answerId} waitingForApproval={approvals.length > 0} />);
+    meta.push(<AnswerWriting answerId={answerId} />);
   } else if (status === "stopped") {
     meta.push(<span data-testid="answer-stopped">{t("answer.status.stopped")}</span>);
   }
@@ -198,7 +187,7 @@ export function AnswerView({ node, editor, getPos }: ReactNodeViewProps) {
       <span contentEditable={false} className="sr-only">
         {t("answer.label")}
       </span>
-      <CallRows calls={toolCalls} approvals={approvals} />
+      <CallRows calls={toolCalls} />
 
       {text(node.attrs.citationSupport) === "none" && (
         <div contentEditable={false}>
@@ -233,15 +222,6 @@ export function AnswerView({ node, editor, getPos }: ReactNodeViewProps) {
           asked="question"
           onOpenSettings={openSettings}
         />
-      )}
-
-      {approvals.length > 0 && (
-        <div contentEditable={false} className="answer-approvals">
-          {/* Keyed by request, so a card keeps its state (the "Always run" warning) as its call comes in. */}
-          {approvals.map((request) => (
-            <ApprovalCard key={request.requestId} request={request} />
-          ))}
-        </div>
       )}
 
       {/* Under its last line, in the room before the next Block: shown on hover or focus. */}
@@ -504,24 +484,16 @@ export function AnswerError({
  * rows, Skills first. A call waiting for the User's approval has no row: its
  * approval card shows instead, after the Answer's text.
  */
-export function CallRows({
-  calls,
-  approvals,
-}: {
-  calls: AnswerToolCall[];
-  approvals: ApprovalRequest[];
-}) {
-  const waitingIds = new Set(approvals.map((request) => request.toolCallId));
+export function CallRows({ calls }: { calls: AnswerToolCall[] }) {
   const rows = calls
     .filter(
       (call) =>
-        !waitingIds.has(call.id) &&
-        (call.source === "connector" ||
-          call.source === "sources" ||
-          call.source === "web" ||
-          call.source === "analysis" ||
-          call.tool === "read_document" ||
-          (call.source === "skill" && call.tool === RUN_SCRIPT)),
+        call.source === "connector" ||
+        call.source === "sources" ||
+        call.source === "web" ||
+        call.source === "analysis" ||
+        call.tool === "read_document" ||
+        (call.source === "skill" && call.tool === RUN_SCRIPT),
     )
     .map((call) => <CallRow key={call.id} call={call} />);
   const skills = skillRows(calls);
@@ -554,309 +526,6 @@ function DocumentReadCall({ call }: { call: AnswerToolCall }) {
     <div contentEditable={false} data-testid="answer-document-read" className="answer-call">
       <DocumentLineIcon kind="text" className="answer-call-icon" />
       <span className="answer-call-text">{documentReadText(t, call)}</span>
-    </div>
-  );
-}
-
-/**
- * The approval card for a request: a Connector's Tool, or a Skill script.
- * `keys`: the shortcut that allows it once, shown on its button.
- */
-export function ApprovalCard({ request, keys }: { request: ApprovalRequest; keys?: string }) {
-  if ("ask" in request) return <CommandApprovalCard request={request} keys={keys} />;
-  return request.subject.kind === "skill-script" ? (
-    <ScriptApprovalCard request={request as SkillScriptApprovalRequest} keys={keys} />
-  ) : (
-    <ToolApprovalCard request={request as ToolApprovalRequest} keys={keys} />
-  );
-}
-
-/** Stands for the name in a title, which is then drawn in mono (see `TitleWithCode`). */
-const NAME_SLOT = "\u0000";
-
-/** A title with a Tool or script name in it, the name in mono. */
-function TitleWithCode({ title, code }: { title: string; code: string }) {
-  const [before, after = ""] = title.split(NAME_SLOT);
-  return (
-    <span className="approval-title-text">
-      {before}
-      <code>{code}</code>
-      {after}
-    </span>
-  );
-}
-
-/**
- * A Tool call waiting for the User: a ruled block in three sections. Which
- * Tool of which Connector, and whether it may change something or the User
- * asked to approve it every time, and why it asks when its Answer had read
- * third-party text; the arguments it would send; and three choices, or two
- * when its Answer had read third-party text: "Always allow" wouldn't cover
- * such a call, so it isn't offered. The Answer waits meanwhile.
- */
-function ToolApprovalCard({ request, keys }: { request: ToolApprovalRequest; keys?: string }) {
-  const t = useT();
-  const respond = useApprovals((state) => state.respond);
-  const titleId = useId();
-  const params = { connector: request.connector.name, tool: request.tool };
-  const decide = (decision: Parameters<typeof respond>[1]) => respond(request.requestId, decision);
-  const thirdParty = asksAfterThirdParty(request);
-  return (
-    <div
-      contentEditable={false}
-      role="alertdialog"
-      aria-labelledby={titleId}
-      data-testid="approval-card"
-      data-tool={request.tool}
-      data-read-only={request.readOnly}
-      className="approval-card"
-    >
-      <div className="approval-head">
-        <p id={titleId} className="approval-title">
-          <span aria-hidden="true" className="approval-dot" />
-          <TitleWithCode
-            title={t("approvals.card.title", { ...params, tool: NAME_SLOT })}
-            code={request.tool}
-          />
-        </p>
-        {request.title && request.title !== request.tool && (
-          <p className="approval-explanation">{request.title}</p>
-        )}
-        <p className="approval-explanation">
-          {request.readOnly
-            ? t("approvals.card.readOnly", params)
-            : t("approvals.card.changes", params)}
-        </p>
-        <ThirdPartyLine request={request} />
-      </div>
-      <ApprovalArguments input={request.input} />
-      <div className="approval-actions approval-actions--row">
-        <button
-          type="button"
-          data-testid="approval-deny"
-          onClick={() => decide("deny")}
-          className="approval-button approval-button--ghost"
-        >
-          {t("approvals.card.deny")}
-        </button>
-        {!thirdParty && (
-          <button
-            type="button"
-            data-testid="approval-always-allow"
-            title={t("approvals.card.alwaysAllowHint", params)}
-            onClick={() => decide("always-allow")}
-            className="approval-button"
-          >
-            {t("approvals.card.alwaysAllow")}
-          </button>
-        )}
-        <button
-          type="button"
-          data-testid="approval-allow-once"
-          onClick={() => decide("allow-once")}
-          className="approval-button approval-button--primary"
-          {...withShortcut(t, t("approvals.card.allowOnce"), keys)}
-        >
-          {t("approvals.card.allowOnce")}
-          {keys && <span className="approval-keys">{keys}</span>}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/**
- * A Skill script waiting for the User, in the same three sections: which
- * script of which Skill, and what it can reach (in the OS sandbox, or with
- * no sandbox: `Settings.scriptSandbox`), and why it asks when its Answer had
- * read third-party text; the Skill, script and arguments it would run with;
- * and three choices, without "Always run" when its Answer had read
- * third-party text. "Always run" first shows a warning in the last section,
- * which must be confirmed. The Answer waits meanwhile.
- */
-function ScriptApprovalCard({
-  request,
-  keys,
-}: {
-  request: SkillScriptApprovalRequest;
-  keys?: string;
-}) {
-  const t = useT();
-  const respond = useApprovals((state) => state.respond);
-  const sandboxed = useAppStore((state) => state.settings?.scriptSandbox === "os");
-  const [warning, setWarning] = useState(false);
-  const titleId = useId();
-  const warningId = useId();
-  const params = { skill: skillTitle(request.skill.name, t), script: request.script };
-  return (
-    <div
-      contentEditable={false}
-      role="alertdialog"
-      aria-labelledby={titleId}
-      data-testid="approval-card"
-      data-tool={request.tool}
-      data-kind="skill-script"
-      className="approval-card"
-    >
-      <div className="approval-head">
-        <p id={titleId} className="approval-title">
-          <span aria-hidden="true" className="approval-dot" />
-          <TitleWithCode
-            title={t("scripts.card.title", { ...params, script: NAME_SLOT })}
-            code={request.script}
-          />
-        </p>
-        <div
-          data-testid="approval-sandbox"
-          data-sandbox={sandboxed ? "os" : "none"}
-          className="approval-explanation"
-        >
-          {sandboxed ? (
-            <DetailsLine
-              testId="approval-sandbox-reach"
-              details={t("scripts.card.sandboxed.details")}
-            >
-              {t("scripts.card.sandboxed")}
-            </DetailsLine>
-          ) : (
-            <p>{t("scripts.card.noSandbox")}</p>
-          )}
-        </div>
-        <ThirdPartyLine request={request} />
-      </div>
-      <div className="approval-details">
-        <p className="approval-label">{t("scripts.card.wouldRun")}</p>
-        <dl data-testid="approval-script" className="approval-args">
-          <dt>{t("scripts.card.skill")}</dt>
-          <dd data-testid="approval-script-skill">{skillTitle(request.skill.name, t)}</dd>
-          <dt>{t("scripts.card.script")}</dt>
-          <dd data-testid="approval-script-path" className="font-mono">
-            {request.script}
-          </dd>
-          <dt>{t("scripts.card.args")}</dt>
-          <dd>
-            {request.args.length === 0 ? (
-              <span className="approval-empty">{t("scripts.card.noArgs")}</span>
-            ) : (
-              <ol className="list-none">
-                {request.args.map((arg, index) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: arguments are positional and may repeat.
-                  <li key={index} data-testid="approval-argument" className="font-mono">
-                    {arg}
-                  </li>
-                ))}
-              </ol>
-            )}
-          </dd>
-        </dl>
-      </div>
-      {warning ? (
-        <div
-          role="alertdialog"
-          aria-labelledby={warningId}
-          data-testid="always-run-warning"
-          className="approval-actions approval-warning"
-        >
-          <p id={warningId} className="approval-warning-title">
-            <ProblemMark />
-            {t("scripts.alwaysRun.title", params)}
-          </p>
-          {sandboxed ? (
-            <DetailsLine
-              testId="always-run-reach"
-              className="approval-warning-body"
-              details={t("scripts.alwaysRun.bodySandboxed.details")}
-            >
-              {t("scripts.alwaysRun.bodySandboxed", params)}
-            </DetailsLine>
-          ) : (
-            <p className="approval-warning-body">{t("scripts.alwaysRun.body", params)}</p>
-          )}
-          <p className="approval-warning-body">{t("scripts.alwaysRun.trust")}</p>
-          <div className="approval-buttons">
-            <button
-              type="button"
-              data-testid="always-run-confirm"
-              onClick={() => respond(request.requestId, "always-allow", { riskAccepted: true })}
-              className="approval-button"
-            >
-              {t("scripts.alwaysRun.confirm", params)}
-            </button>
-            <button
-              type="button"
-              data-testid="always-run-cancel"
-              onClick={() => setWarning(false)}
-              className="approval-button approval-button--ghost"
-            >
-              {t("scripts.alwaysRun.cancel")}
-            </button>
-          </div>
-        </div>
-      ) : (
-        <div className="approval-actions approval-actions--row">
-          <button
-            type="button"
-            data-testid="approval-deny"
-            onClick={() => respond(request.requestId, "deny")}
-            className="approval-button approval-button--ghost"
-          >
-            {t("scripts.card.deny")}
-          </button>
-          {!asksAfterThirdParty(request) && (
-            <button
-              type="button"
-              data-testid="approval-always-run"
-              title={t("scripts.card.alwaysRunHint", params)}
-              onClick={() => setWarning(true)}
-              className="approval-button"
-            >
-              {t("scripts.card.alwaysRun")}
-            </button>
-          )}
-          <button
-            type="button"
-            data-testid="approval-allow-once"
-            onClick={() => respond(request.requestId, "allow-once")}
-            className="approval-button approval-button--primary"
-            {...withShortcut(t, t("scripts.card.allowOnce"), keys)}
-          >
-            {t("scripts.card.allowOnce")}
-            {keys && <span className="approval-keys">{keys}</span>}
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/**
- * The arguments a call would send, readably: a key/value grid with the names
- * in mono, text as text (line breaks kept), anything else as indented JSON.
- */
-function ApprovalArguments({ input }: { input: Record<string, unknown> }) {
-  const t = useT();
-  const entries = Object.entries(input);
-  return (
-    <div data-testid="approval-arguments" className="approval-details">
-      <p className="approval-label">{t("approvals.card.arguments")}</p>
-      {entries.length === 0 ? (
-        <p className="approval-empty">{t("approvals.card.noArguments")}</p>
-      ) : (
-        <dl className="approval-args">
-          {entries.map(([name, value]) => (
-            <div key={name} data-testid="approval-argument" className="contents">
-              <dt>{name}</dt>
-              <dd>
-                {typeof value === "string" ? (
-                  value
-                ) : (
-                  <pre className="whitespace-pre-wrap">{JSON.stringify(value, null, 2)}</pre>
-                )}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
     </div>
   );
 }

@@ -10439,137 +10439,10 @@ export interface SaveJevSettingsInput {
 }
 
 // ---------------------------------------------------------------------------
-// Approvals (#38)
+// Effects and historical command metadata
 
 /**
- * What an approval policy is about:
- * - "tool": one Tool of one Connector;
- * - "skill-script": the scripts of one Skill;
- * - "command": a command the assistant runs for the User (#1110), which no policy covers: it
- *   asks every time it reaches outside IncarnaMind.
- */
-export type ApprovalSubject =
-  | {
-      kind: "tool";
-      connectorId: string;
-      /** The Tool's name as the Connector gives it. */
-      tool: string;
-    }
-  | { kind: "skill-script"; skillId: string }
-  | { kind: "command"; command: CommandId };
-
-export type ApprovalSubjectKind = ApprovalSubject["kind"];
-
-/**
- * What the User chose for a subject, replacing the default:
- * - "always": it runs without asking ("always allow" a Tool; "always run" a Skill's scripts).
- * - "ask": it asks every time, even a Tool its Connector says only reads.
- * - "off": a Connector's Tool only: Answers aren't offered it, so it never runs.
- *
- * Without a policy, a Tool asks first unless its Connector says it only reads
- * (`ConnectorTool.readOnly`), and a Skill script always asks.
- */
-export type ApprovalPolicyValue = "always" | "ask" | "off";
-
-/** One of the User's approval policies, as the approvals page lists it. */
-export interface ApprovalPolicy {
-  /** A random UUID generated on this device. */
-  id: string;
-  subject: ApprovalSubject;
-  policy: ApprovalPolicyValue;
-  /** What the subject belongs to, as named now: the Connector (for a Tool) or the Skill. */
-  ownerName: string;
-  /** ISO 8601, UTC. */
-  createdAt: string;
-  /** ISO 8601, UTC. */
-  updatedAt: string;
-}
-
-export interface SetApprovalPolicyInput {
-  /** A Connector that exists, or a Skill that exists. */
-  subject: ApprovalSubject;
-  /** Null goes back to the default, removing the User's policy. A Skill script takes "always" or null. */
-  policy: ApprovalPolicyValue | null;
-  /**
-   * "Always run" a Skill's scripts only: the User has seen the warning that
-   * its scripts will then run on this computer without asking (in the OS
-   * sandbox where `Settings.scriptSandbox` is "os", with none otherwise), and
-   * confirmed it. Without it, that policy is refused.
-   */
-  riskAccepted?: boolean;
-}
-
-/**
- * What the User decides about a Tool call that asks first:
- * - "allow-once": this call runs;
- * - "always-allow": this call runs, and so will every later call of the Tool
- *   without asking (the policy becomes "always"), except a call that writes
- *   or sends data in a Run that has read third-party text
- *   (`ApprovalRequest.thirdParty`). For a Skill script this is "always run":
- *   every script of the Skill runs from now on without asking, with the same
- *   exception, which needs `ApprovalResponseOptions.riskAccepted`;
- * - "deny": the call doesn't run; the model is told the User denied it, and
- *   the Answer carries on without it.
- */
-export type ApprovalDecision = "allow-once" | "always-allow" | "deny";
-
-export interface ApprovalResponseOptions {
-  /**
-   * "always-allow" of a Skill script ("always run") only: the User has seen
-   * the warning that the Skill's scripts will then run on this computer
-   * without asking (in the OS sandbox where `Settings.scriptSandbox` is "os",
-   * with none otherwise), and confirmed it. Without it, that decision is
-   * refused and the request keeps waiting.
-   */
-  riskAccepted?: boolean;
-}
-
-/**
- * A call waiting for the User's approval: of a Connector's Tool, or a run of
- * a Skill script (`subject.kind` tells which). Its Answer is paused until they
- * decide; stopping the Answer, or closing IncarnaMind, denies it.
- */
-export type ApprovalRequest =
-  | ToolApprovalRequest
-  | SkillScriptApprovalRequest
-  | CommandApprovalRequest;
-
-interface ApprovalRequestBase extends AnswerPlace {
-  requestId: string;
-  /** The Answer whose call this is. */
-  answerId: string;
-  /** The call's id among the Answer's `toolCalls`. */
-  toolCallId: string;
-  /** What the call can do, as its Tool declares it: why it asks. */
-  effects: Effect[];
-  /**
-   * Its Answer had read content the User didn't write before this call, such
-   * as Passages of their Documents or a Connector's reply
-   * (docs/designs/agent-extensibility.md §4.6). On its own it doesn't change
-   * whether a call asks: `thirdParty` does.
-   */
-  tainted: boolean;
-  /**
-   * Why its Answer counts as having read third-party text (#78, ADR-0013): it
-   * read a saved web page or the document being checked, or its Question
-   * context holds third-party text. Then a Tool-level "always" (always allow,
-   * always run) no longer covers a call that writes or sends data, so the
-   * call asks, and the card says why. Absent when there is none.
-   */
-  thirdParty?: ThirdPartyReason[];
-  /**
-   * For a command of the assistant's (#1421, #2240): what its Answer read that the User didn't
-   * write, by the kinds the card names, in the card's order. It never says which of them asked
-   * for the command. Absent: it read none of them.
-   */
-  readText?: ApprovalReadText;
-}
-
-/**
- * What an approval card names the Answer read (#2240). A web page is its host, never its
- * title: a page writes its own, and could pass for the User's file. A page whose title alone
- * reached the Answer is its title, by host; a page both title and text reached is a web page.
- * Other text is every read the kinds here cannot name, so a kind added later is still on the card.
+ * What an approval card named the Answer read (#2240).
  */
 export interface ApprovalReadText {
   /** One entry per Document, by its id: two Documents with one name are two. */
@@ -10619,104 +10492,6 @@ export type EffectScope =
   | { kind: "output" } // the Output location, the folder the User chose for new files
   | { kind: "anywhere" };
 
-/**
- * A run of a Skill script waiting for the User's approval: which Skill, which
- * of its scripts, and its arguments. Scripts run on this computer: in the OS
- * sandbox on macOS and Linux (#65, `Settings.scriptSandbox` "os"), and with
- * none on Windows, where they can do whatever the User can (`effects` says which).
- */
-export interface SkillScriptApprovalRequest extends ApprovalRequestBase {
-  subject: Extract<ApprovalSubject, { kind: "skill-script" }>;
-  /** The Skill the script belongs to, as named when the run was asked for. */
-  skill: { id: string; name: string };
-  tool: "run_skill_script";
-  /** The script's path inside the Skill, e.g. "scripts/convert.py". */
-  script: string;
-  /** The arguments it would run with, in order. */
-  args: string[];
-}
-
-/** A call of a Connector's Tool waiting for the User's approval. */
-export interface ToolApprovalRequest extends ApprovalRequestBase {
-  subject: Extract<ApprovalSubject, { kind: "tool" }>;
-  /** The Connector the Tool belongs to, as named when the call was made. */
-  connector: { id: string; name: string };
-  /** The Tool's name as its Connector gives it, e.g. "create_issue". */
-  tool: string;
-  /** The Tool's display name, when the Connector gives one. */
-  title: string | null;
-  /** The arguments the model wants to send. */
-  input: Record<string, unknown>;
-  /**
-   * The Connector says this Tool only reads: it asks only because the User
-   * switched it to "ask". False: the Tool may change something.
-   */
-  readOnly: boolean;
-}
-
-/**
- * Why a change inside IncarnaMind waits for the User (#1110): it would take the Answer's changes
- * past `COMMAND_AT_ONCE`, it deletes, which the assistant never does without asking; Organize
- * files what the User asked to have sorted (#2252); or a Tag merge is proposed, every merge in
- * the one call.
- */
-export type CommandAskReason = "many" | "delete" | "merge";
-
-/** How many things one Answer's commands may change before the next change asks the User first (#1110). */
-export const COMMAND_AT_ONCE = 20;
-
-/**
- * What a command the assistant runs for the User would do, as its approval shows it (#1110):
- * save a Mind as a file in a folder other than the Output location; read a folder's files
- * (`files`, by name, nothing outside it) and add them to the Library; change things inside
- * IncarnaMind that need the User's say (`reason`); run a command of the window's that can't be
- * taken back ("final", #1421); start a recording or turn the microphone on ("listen"); or make a
- * folder the Output location, where files are then saved without asking ("output", #1421). `items` are the first of them, each by the name the User knew
- * it by, with `renamed` when the Conversation's commands renamed it.
- */
-export type CommandAsk =
-  | {
-      kind: "change";
-      command: CommandId;
-      reason: CommandAskReason;
-      count: number;
-      items: CommandItem[];
-      /** The Folder or Tag it would put them in, by name. */
-      into: string | null;
-      /** A Tag merge's pairs, by name, when one call merges into more than one Tag (#2252). */
-      merges?: readonly { from: string; into: string }[];
-      /** The cloud service that would read the Documents for the first time, by name (#2252). */
-      service?: string;
-      /** The User said no before, so this Allow sends them this time only (#2252). */
-      declined?: boolean;
-      /** How many things the Answer changed without asking before this call. */
-      changed: number;
-    }
-  | {
-      kind: "export";
-      mind: { id: string; name: string };
-      format: ExportFormat;
-      /** Absolute, links followed. */
-      folder: string;
-      /** The name it would be saved under; the next free one if that is taken. */
-      fileName: string;
-      /** The picture files it saves beside that one, each once, by the names it writes; none unless the format writes them. */
-      pictures: readonly string[];
-      /**
-       * The list an earlier Allow saw, when the files changed since: the card names the new list
-       * and marks what wasn't there, and none is written until the User allows again (#2514).
-       */
-      previous?: { fileName: string; pictures: readonly string[] };
-    }
-  | { kind: "add"; folder: string; files: string[] }
-  | { kind: "final"; command: CommandId; items: CommandItem[] }
-  | { kind: "listen"; command: CommandId }
-  | {
-      kind: "output";
-      /** Absolute, links followed. */
-      folder: string;
-    };
-
 /** A Folder or Tag the commands of a Run made, left in place by their Undo: the User filed things in it since. */
 export interface CommandKept {
   kind: "folder" | "tag";
@@ -10733,18 +10508,6 @@ export interface CommandsUndone {
    * Document, say). False once a try again took back nothing more.
    */
   failed: { reasons: string[]; again: boolean } | null;
-}
-
-/**
- * A command the assistant runs for the User (#1110) waiting for their approval: it would
- * write outside IncarnaMind, read a folder of theirs, delete, or change more than an Answer
- * changes at once. It offers no "always allow". `tainted`: its Run had read text the User didn't
- * write: Passages, a Connector's reply, a web page or a web page's title.
- */
-export interface CommandApprovalRequest extends ApprovalRequestBase {
-  subject: Extract<ApprovalSubject, { kind: "command" }>;
-  tool: "run_command";
-  ask: CommandAsk;
 }
 
 /**
@@ -15144,34 +14907,6 @@ export interface CoreApi extends VersionsApi {
    */
   getCheckDecision(): Promise<CheckDecisionStatus>;
 
-  /**
-   * The User's approval policies, for the approvals page: every Tool always
-   * allowed, every Tool switched to "ask", and every Skill whose scripts
-   * always run. Policies of deleted Connectors and Skills aren't listed.
-   */
-  listApprovalPolicies(): Promise<ApprovalPolicy[]>;
-  /**
-   * Sets a policy, or with `policy: null` removes it (back to the default).
-   * Returns the policy now in effect, or null for the default. "Always run"
-   * for a Skill's scripts needs `riskAccepted`.
-   */
-  setApprovalPolicy(input: SetApprovalPolicyInput): Promise<ApprovalPolicy | null>;
-  /** Removes a policy by its id: its subject goes back to the default. Revoking one that's gone does nothing. */
-  revokeApprovalPolicy(policyId: string): Promise<void>;
-  /** Tool calls still waiting for the User's approval, e.g. for a window that opened after they were raised. */
-  listApprovalRequests(): Promise<ApprovalRequest[]>;
-  /**
-   * Answers an approval request. Answering one that's no longer waiting (decided
-   * in another window, or its Answer stopped) does nothing. "always-allow" of a
-   * Skill script ("always run") is refused unless `options.riskAccepted`: the
-   * User must have seen and confirmed the risk warning first.
-   */
-  respondToApproval(
-    requestId: string,
-    decision: ApprovalDecision,
-    options?: ApprovalResponseOptions,
-  ): Promise<void>;
-
   /** Skills that are not removed, in name order. */
   listSkills(): Promise<Skill[]>;
   /**
@@ -16223,15 +15958,6 @@ export interface CoreEvents {
    * the list as `listSkills` now returns it.
    */
   "skills.changed": Skill[];
-  /** Approval policies were set or revoked: the list as `listApprovalPolicies` now returns it. */
-  "approvals.changed": ApprovalPolicy[];
-  /** A Tool call is waiting for the User's approval: its Answer shows an approval card, in every window. */
-  "approval.requested": ApprovalRequest;
-  /**
-   * An approval request was decided, here or in another window, or its Answer
-   * stopped ("deny"): every window takes its card away.
-   */
-  "approval.resolved": { requestId: string; decision: ApprovalDecision };
   /**
    * The Answer event stream. The core writes each Answer into its Mind's Yjs
    * document as it streams (its text, Citations and Tool calls), so every
@@ -16609,11 +16335,6 @@ const methods: Record<CoreApiMethod, true> = {
   createExamples: true,
   removeExamples: true,
   restoreExamples: true,
-  listApprovalPolicies: true,
-  setApprovalPolicy: true,
-  revokeApprovalPolicy: true,
-  listApprovalRequests: true,
-  respondToApproval: true,
   listSkills: true,
   previewSkillImport: true,
   importSkill: true,

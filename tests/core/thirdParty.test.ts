@@ -1,15 +1,7 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test, vi } from "vitest";
-import type {
-  ApprovalPolicyValue,
-  ApprovalSubject,
-  Effect,
-  ThirdPartyReason,
-} from "../../src/core";
+import type { Effect, ThirdPartyReason } from "../../src/core";
 import { type AnswerTools, createAiSdkAnswerEngine } from "../../src/core/answers/engine";
-import { createApprovals, type ToolCallToApprove } from "../../src/core/approvals";
-import { createEventHub } from "../../src/core/events";
-import { migrate, openDatabase } from "../../src/core/storage";
 import type { Tool } from "../../src/core/tools";
 import { setTextOrigin, textOriginOf } from "../../src/shared/textOrigins";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -18,38 +10,12 @@ import { editMind, note, readMind, writeMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel } from "../helpers/models";
 
 const CONNECTOR = { id: "connector-1", name: "Tides" };
-const SKILL = { skillId: "skill-1", skillDir: "/data/skills/skill-1" };
 
 /** A Block's stable id, as the editor gives it. */
 const idOf = (block: JSONContent): string => String(block.attrs?.id);
 
 const WEB_PAGE: ThirdPartyReason = { via: "read", source: "web-page" };
 const CHECKED: ThirdPartyReason = { via: "read", source: "checked-document" };
-const IMPORTED: ThirdPartyReason = { via: "context", source: "imported" };
-
-/** Approvals over an empty database, with one Connector and one Skill. */
-function approvalsWith(policy: ApprovalPolicyValue | null, subject: ApprovalSubject) {
-  const db = openDatabase(":memory:");
-  migrate(db);
-  const approvals = createApprovals({
-    db,
-    events: createEventHub(),
-    now: () => new Date().toISOString(),
-    owners: {
-      connectors: () => new Map([[CONNECTOR.id, CONNECTOR.name]]),
-      skills: () => new Map([[SKILL.skillId, "toolbox"]]),
-    },
-  });
-  if (policy) approvals.set({ subject, policy, riskAccepted: true });
-  return approvals;
-}
-
-const tool = (name: string): ApprovalSubject => ({
-  kind: "tool",
-  connectorId: CONNECTOR.id,
-  tool: name,
-});
-const script: ApprovalSubject = { kind: "skill-script", skillId: SKILL.skillId };
 
 /** What an external tool call can do, marked read-only or not. */
 const connectorCall = (readOnly: boolean): Effect[] => {
@@ -63,141 +29,6 @@ const connectorCall = (readOnly: boolean): Effect[] => {
     { action: "network", scope },
   ];
 };
-
-/** What a script run can do at a sandbox level. */
-const scriptRun = (level: "none" | "os"): Effect[] =>
-  level === "none"
-    ? [
-        { action: "execute", scope: { kind: "skill", skillId: SKILL.skillId } },
-        { action: "read", scope: { kind: "anywhere" } },
-        { action: "write", scope: { kind: "anywhere" } },
-        { action: "network", scope: { kind: "anywhere" } },
-      ]
-    : [
-        { action: "execute", scope: { kind: "skill", skillId: SKILL.skillId } },
-        { action: "read", scope: { kind: "skill", skillId: SKILL.skillId } },
-      ];
-
-describe('After third-party text, a Tool-level "always" doesn\'t cover writes or sends', () => {
-  const book = tool("book_boat");
-
-  const cases: {
-    run: string;
-    tainted: boolean;
-    thirdParty: ThirdPartyReason[];
-    outcome: "run" | "ask";
-  }[] = [
-    { run: "read only the User's own Documents", tainted: true, thirdParty: [], outcome: "run" },
-    { run: "read a web page", tainted: true, thirdParty: [WEB_PAGE], outcome: "ask" },
-    {
-      run: "read the document under verification",
-      tainted: true,
-      thirdParty: [CHECKED],
-      outcome: "ask",
-    },
-    {
-      run: "has imported text in its Question context",
-      tainted: false,
-      thirdParty: [IMPORTED],
-      outcome: "ask",
-    },
-  ];
-
-  test.each(cases)(
-    'an "always" Connector write, in a Run that $run: $outcome',
-    ({ tainted, thirdParty, outcome }) => {
-      const approvals = approvalsWith("always", book);
-
-      expect(
-        approvals.decide({ subject: book, effects: connectorCall(false), tainted, thirdParty }),
-      ).toBe(outcome);
-    },
-  );
-
-  test("a read-only Connector Tool still runs: the User's consent to its service covers what it sends", () => {
-    const lookup = tool("lookup_tide");
-    for (const policy of [null, "always"] as const) {
-      const approvals = approvalsWith(policy, lookup);
-      expect(
-        approvals.decide({
-          subject: lookup,
-          effects: connectorCall(true),
-          tainted: true,
-          thirdParty: [WEB_PAGE],
-        }),
-      ).toBe("run");
-    }
-  });
-
-  test('"ask" still asks', () => {
-    const approvals = approvalsWith("ask", tool("lookup_tide"));
-
-    expect(
-      approvals.decide({
-        subject: tool("lookup_tide"),
-        effects: connectorCall(true),
-        tainted: false,
-        thirdParty: [WEB_PAGE],
-      }),
-    ).toBe("ask");
-  });
-
-  test("a Skill's \"always run\" asks for a script with no sandbox, and still covers one in the OS sandbox, which can't write out or go online", () => {
-    const approvals = approvalsWith("always", script);
-    const decide = (effects: Effect[]) =>
-      approvals.decide({ subject: script, effects, tainted: true, thirdParty: [WEB_PAGE] });
-
-    expect(decide(scriptRun("none"))).toBe("ask");
-    expect(decide(scriptRun("os"))).toBe("run");
-  });
-
-  test("a side effect no Tool-level policy covers asks in every Run, as a new side-effecting Tool's does until a scope grant covers it", () => {
-    const approvals = approvalsWith(null, book);
-    const runs: { tainted: boolean; thirdParty: ThirdPartyReason[] }[] = [
-      { tainted: false, thirdParty: [] },
-      { tainted: true, thirdParty: [] },
-      { tainted: true, thirdParty: [WEB_PAGE] },
-    ];
-
-    for (const run of runs) {
-      expect(approvals.decide({ subject: book, effects: connectorCall(false), ...run })).toBe(
-        "ask",
-      );
-    }
-  });
-});
-
-describe('"Always allow" settles waiting calls of the same Tool only where it covers them', () => {
-  test("a call waiting in a Run that read a web page keeps waiting", async () => {
-    const approvals = approvalsWith(null, tool("book_boat"));
-    const call = (toolCallId: string, thirdParty?: ThirdPartyReason[]): ToolCallToApprove => ({
-      mindId: "mind-1",
-      answerId: `answer-${toolCallId}`,
-      toolCallId,
-      subject: { kind: "tool", connectorId: CONNECTOR.id, tool: "book_boat" },
-      connector: CONNECTOR,
-      tool: "book_boat",
-      title: null,
-      input: { place: "Dover" },
-      readOnly: false,
-      effects: connectorCall(false),
-      tainted: true,
-      ...(thirdParty && { thirdParty }),
-    });
-    const signal = new AbortController().signal;
-    const own = approvals.request(call("own"), signal);
-    const web = approvals.request(call("web", [WEB_PAGE]), signal);
-    const [first] = approvals.requests();
-    if (!first) throw new Error("Nothing is waiting.");
-
-    approvals.respond(first.requestId, "always-allow");
-
-    expect(await own).toBe(true);
-    expect(approvals.requests()).toMatchObject([{ toolCallId: "web", thirdParty: [WEB_PAGE] }]);
-    approvals.close();
-    expect(await web).toBe(false);
-  });
-});
 
 const QUESTION = "Book me a boat from Dover.";
 const BOOKING = { tool: "tides__book_boat", input: { place: "Dover" } };
