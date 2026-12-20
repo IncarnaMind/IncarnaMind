@@ -17,24 +17,17 @@
  * as a provider refuses an account with nothing left (HTTP 402). A model whose id ends "-no-tools" refuses
  * Tools and structured output, as a small server model does, so its Answers have no Citations;
  * a test's hold stops every sentence judgement until it releases it.
- * A Document whose text says "slowly" takes a moment to tag or organize; one whose text says "unreachable"
- * can't reach the model the first time it is tagged or organized (nor on the retry that follows; one that
- * says "stays unreachable" never can), one that says
- * "rate-limited" meets its rate limit, and one that says "out of credit" meets an account with none
- * the first time it is tagged or organized.
  */
 
 import { APICallError, StreamProviderError } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import type { ChatModelFactory, MeetingSummaryItem } from "../../core";
 import { searchParts } from "./answers";
-import { isCell } from "./cells";
 import { CHECK_RUN, fakeRestate, fakeSentenceBatch, thinksPastItsRoom } from "./checks";
 import { fakeClaims, findsClaims } from "./claims";
 import { fakeRecordJudgement } from "./confirm";
 import { editParts, fakeEdit } from "./edit";
 import { asksForCitations, helpModelParts, holdsHelp } from "./meetingHelp";
-import { asksForPlan, fakePlan } from "./plan";
 import {
   type GenerateOptions,
   lastQuestion,
@@ -44,18 +37,9 @@ import {
   systemOf,
   USAGE,
 } from "./prompt";
-import { fakeResearchTags } from "./researchTags";
 import { fakeSkillDraft } from "./skillDraft";
 import { refusal, replyParts, streamedText } from "./stream";
-import {
-  fakeStructuredOutput,
-  SLOW_TAGGING_MS,
-  tagsOutOfCredit,
-  tagsRateLimited,
-  tagsRefused,
-  tagsSlowly,
-  tagsUnreachable,
-} from "./structured";
+import { fakeStructuredOutput } from "./structured";
 
 /** Time between two streamed words: slow enough for a test to watch the Answer grow. */
 const WORD_DELAY_MS = 60;
@@ -85,8 +69,6 @@ const QUESTION_FAILURES: readonly {
   { when: /\bno connection\b/i, message: "Cannot connect to API: fetch failed" },
 ];
 
-/** The cells whose provider has refused them once already ("busy" in the Question). */
-const refusedOnce = new Set<string>();
 const offline = new Set<string>();
 const overloadedOnce = new Set<string>();
 /** The Questions a provider has told to "slow down" once already (#2944). */
@@ -271,8 +253,6 @@ const GENERATE_HANDLERS: readonly ((options: GenerateOptions) => string | null)[
   fakeMeetingReview,
   fakeSentenceBatch,
   fakeRestate,
-  fakePlan,
-  fakeResearchTags,
   fakeClaims,
   fakeRecordJudgement,
   fakeSkillDraft,
@@ -300,8 +280,6 @@ const slowCheck = {
   holdSort: false,
   holdCite: false,
   holdAsked: false,
-  holdCellStart: false,
-  holdCellFinish: false,
   waiting: [] as (() => void)[],
   /** What each step in `waiting` is: a step of a sentence's check Run, or another. */
   kinds: [] as ("check-run" | "other")[],
@@ -403,59 +381,6 @@ export const createFakeChatModel: ChatModelFactory = (spec) => {
         warnings: [],
       };
     }
-    if (tagsSlowly(options)) await new Promise((resolve) => setTimeout(resolve, SLOW_TAGGING_MS));
-    if (tagsUnreachable(options)) {
-      throw new APICallError({
-        message: "Cannot connect to API: fetch failed",
-        url: "https://fake.invalid/chat",
-        requestBodyValues: {},
-        isRetryable: false,
-      });
-    }
-    if (tagsRateLimited(options)) {
-      throw new APICallError({
-        message: "Rate limit reached for requests",
-        url: "https://fake.invalid/chat",
-        requestBodyValues: {},
-        statusCode: 429,
-        responseHeaders: { "retry-after": "600" },
-        isRetryable: true,
-      });
-    }
-    if (tagsRefused(options)) {
-      throw new APICallError({
-        message: "Invalid API key.",
-        url: "https://fake.invalid/chat",
-        requestBodyValues: {},
-        statusCode: 401,
-        isRetryable: false,
-      });
-    }
-    if (tagsOutOfCredit(options)) {
-      throw new APICallError({
-        message: "You exceeded your current quota, please check your plan and billing details.",
-        url: "https://fake.invalid/chat",
-        requestBodyValues: {},
-        statusCode: 429,
-        responseBody: JSON.stringify({
-          error: {
-            message: "You exceeded your current quota, please check your plan and billing details.",
-            type: "insufficient_quota",
-            code: "insufficient_quota",
-          },
-        }),
-        isRetryable: false,
-      });
-    }
-    // A model id ending "-always-thinks" thinks through its whole reply to a plan, as one with no off switch may (#1369).
-    if (spec.modelId.endsWith("-always-thinks") && asksForPlan(options)) {
-      return {
-        content: [{ type: "text", text: "" }],
-        finishReason: { unified: "length", raw: undefined },
-        usage: USAGE,
-        warnings: [],
-      };
-    }
     if (thinksPastItsRoom(options)) {
       return {
         content: [{ type: "text", text: "" }],
@@ -487,8 +412,8 @@ export const createFakeChatModel: ChatModelFactory = (spec) => {
   return new MockLanguageModelV4({
     provider: "incarnamind-fake",
     modelId: spec.modelId,
-    // Structured output (automatic tagging) gets its Tags as JSON; Edit with AI its new text;
-    // anything else (a connection test) gets "OK".
+    // Structured output gets its JSON; Edit with AI its new text; anything else (a connection
+    // test) gets "OK".
     doGenerate: (options) => {
       sent();
       return generate(options);
@@ -516,19 +441,6 @@ export const createFakeChatModel: ChatModelFactory = (spec) => {
           url: "https://fake.invalid/chat",
           requestBodyValues: {},
           statusCode: 404,
-        });
-      }
-      // A busy provider refuses each "busy" cell's first request once, as an HTTP 429.
-      const cell =
-        isCell(prompt) && /\bbusy\b/i.test(lastQuestion(prompt)) ? lastUserText(prompt) : null;
-      if (cell && !refusedOnce.has(cell)) {
-        refusedOnce.add(cell);
-        throw new APICallError({
-          message: "Too Many Requests",
-          url: "http://127.0.0.1/v1/chat/completions",
-          requestBodyValues: {},
-          statusCode: 429,
-          isRetryable: false,
         });
       }
       const question = lastQuestion(prompt);
@@ -624,20 +536,7 @@ export const createFakeChatModel: ChatModelFactory = (spec) => {
             if (headings >= 2) await holdUntilStopped();
             if (part.delta.includes("##")) headings++;
           }
-          if (slow && part.type === "stream-start") {
-            if (slowCheck.holdCellStart && isCell(prompt)) await held("other");
-            else await wait(SLOW_STEP_MS);
-          }
-          // A slow cell's words stand a moment before its Answer ends, for a test to see them.
-          if (
-            slow &&
-            part.type === "finish" &&
-            part.finishReason.unified === "stop" &&
-            isCell(prompt)
-          ) {
-            if (slowCheck.holdCellFinish) await held("other");
-            else await wait(SLOW_STEP_MS);
-          }
+          if (slow && part.type === "stream-start") await wait(SLOW_STEP_MS);
           if (part.type === "text-delta" || part.type === "tool-input-delta") {
             await wait(slow ? SLOW_WORD_MS : edit ? EDIT_WORD_MS : WORD_DELAY_MS);
           }

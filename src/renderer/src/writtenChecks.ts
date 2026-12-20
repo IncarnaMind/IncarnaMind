@@ -52,10 +52,6 @@ export function installWrittenChecks(): void {
     .catch(() => undefined);
 }
 
-/** How far the check under `request` is, while it runs; null once it ended, or before its first word. */
-export const useWrittenProgress = (request: string): WrittenCheckProgress | null =>
-  useWrittenChecks((state) => state.running[request] ?? null);
-
 /** How far a Note's checks of what the assistant wrote are, as one, while any runs; null when none does. */
 export function writtenInNote(
   state: ReturnType<typeof useWrittenChecks.getState>,

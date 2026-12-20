@@ -7,7 +7,6 @@
 import { basename, dirname, sep } from "node:path";
 import type { DocumentKind } from "../api";
 import type { Database } from "../storage";
-import { markArrived } from "../tags/held";
 import { type FileIdentity, isGone } from "./files";
 
 export const FRESH_BATCH_SIZE = 25;
@@ -125,10 +124,9 @@ export interface FreshDocumentRow {
   mtimeMs: number;
   identity: readonly [string | null, string | null, string | null];
   at: string;
-  arrival: { at: string; seq: number } | null;
 }
 
-/** Inserts one newly discovered Document row and its arrival marker (caller holds the transaction). */
+/** Inserts one newly discovered Document row (caller holds the transaction). */
 export function insertDocumentRow(db: Database, row: FreshDocumentRow): void {
   db.run(
     `INSERT INTO documents (id, content_hash, name, kind, size, status, path, linked_folder_id,
@@ -149,7 +147,6 @@ export function insertDocumentRow(db: Database, row: FreshDocumentRow): void {
       row.at,
     ],
   );
-  if (row.arrival !== null) markArrived(db, row.id, row.arrival.at, row.arrival.seq);
 }
 
 /**

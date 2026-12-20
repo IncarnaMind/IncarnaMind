@@ -146,8 +146,6 @@ describe("every place that opens Settings › AI with no spot named", () => {
       "components/MeetingFillLine.tsx",
       // A Note's foot or Home's foot with no AI connected or AI paused: Connect your AI / Settings › AI (#3764, #4292).
       "components/NoAiLine.tsx",
-      // A Note's foot or check card with no AI of theirs that reads it: Move to… / Settings › AI (#3536) or Connect your AI (#3764).
-      "components/assistant/NoteCantReadLine.tsx",
       // Home's input with no AI app connected, or none that reads a new note: Connect, Settings › AI (#3791).
       "components/home/HomeAsk.tsx",
       // A meeting's notes and its summary, when the agent can't read what they need.
@@ -162,6 +160,8 @@ describe("every place that opens Settings › AI with no spot named", () => {
       "components/noteAsk/NoteAskInput.tsx",
       // A Note conversation hit its AI plan or API key limit: Change in Settings › AI.
       "components/noteAsk/NoteAskPill.tsx",
+      // A Note's foot or check card with no AI of theirs that reads it: Move to… / Settings › AI (#3536) or Connect your AI (#3764).
+      "components/noteAsk/NoteCantReadLine.tsx",
       // A reply's Check button with no connected AI reachable: Settings › AI (#3889).
       "components/noteAsk/ReplyCheckButton.tsx",
       // Empty-state "Connect your AI" beside Install Claude Code (#3638).

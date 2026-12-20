@@ -4,7 +4,7 @@ import { describe, expect, test } from "vitest";
 import type { UnreadFile, UnreadParts } from "../../src/core";
 import { createFakeTextRecognizer } from "../../src/core/documents/scan/fake";
 import { translate } from "../../src/shared/i18n";
-import { unreadCountText, unreadFileText, unreadPartsCounts } from "../../src/shared/unreadFiles";
+import { unreadFileText, unreadPartsCounts } from "../../src/shared/unreadFiles";
 import { createTempDataFolder, NO_MODEL_FILES, startCore } from "../helpers/core";
 import { createSourceFolder, linkAndProcess, writeSourceFile } from "../helpers/documents";
 import { encryptedOfficeFile } from "../helpers/office";
@@ -117,7 +117,7 @@ describe("listUnreadFiles", () => {
 });
 
 /** The line an Answer, a check and an export show, and each file's line with its reason. */
-describe("unreadCountText and unreadFileText", () => {
+describe("unreadFileText", () => {
   const file = (name: string): UnreadFile => ({
     id: name,
     name,
@@ -125,16 +125,6 @@ describe("unreadCountText and unreadFileText", () => {
     extension: ".doc",
     documentId: null,
     pages: [],
-  });
-
-  test.each([
-    ["en", 1, "1 file couldn’t be read"],
-    ["en", 3, "3 files couldn’t be read"],
-    ["zh-CN", 1, "1 个文件未能读取"],
-    ["zh-CN", 3, "3 个文件未能读取"],
-  ] as const)("says the count in %s: %i", (language, count, said) => {
-    const files = Array.from({ length: count }, (_, index) => file(`Old ${index}.doc`));
-    expect(unreadCountText(files, (key, params) => translate(language, key, params))).toBe(said);
   });
 
   test("names a file and why it couldn't be read, in English and Chinese", () => {

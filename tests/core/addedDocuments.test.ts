@@ -4,9 +4,10 @@
  * to the scope they used; Check again checks only those, each in its scope.
  */
 import { join } from "node:path";
+import { StatementSync } from "node:sqlite";
 import type { JSONContent } from "@tiptap/core";
-import { describe, expect, test } from "vitest";
-import { type CheckMindInput, DATABASE_FILE, type DocumentGroupAssignment } from "../../src/core";
+import { describe, expect, test, vi } from "vitest";
+import { type CheckMindInput, DATABASE_FILE } from "../../src/core";
 import { openDatabase } from "../../src/core/storage";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { checkGenerate, checkReply, isCheckRun, type Plan } from "../helpers/checks";
@@ -23,9 +24,6 @@ const PUFFINS = "Puffins dig their burrows in the turf.";
 const WEEKLY = "The harbour office publishes the times of high water every week.";
 
 const text = (value: string): JSONContent => ({ type: "text", text: value });
-
-/** An assignment without the Document's tagging row it was read with: the tagger's own business. */
-const withoutTagging = ({ tagging: _tagging, ...item }: DocumentGroupAssignment) => item;
 
 async function setUp() {
   const plans: Record<string, Plan> = {
@@ -225,7 +223,7 @@ describe("Documents added since a Mind's checks", () => {
         (each) => each.documentId === moved.id,
       );
       if (!restored) throw new Error("No assignment.");
-      expect(withoutTagging(restored)).toEqual(withoutTagging(before));
+      expect(restored).toEqual(before);
       expect(await core.documentsAddedSinceChecks(mindId)).toEqual([]);
       expect(await core.planMindCheck(mindId, "added")).toEqual({ kind: "nothing" });
     }
@@ -235,15 +233,12 @@ describe("Documents added since a Mind's checks", () => {
     await core.restore([{ kind: "folder", id: folderId }]);
     expect(await core.documentsAddedSinceChecks(mindId)).toEqual([]);
     expect(await core.planMindCheck(mindId, "added")).toEqual({ kind: "nothing" });
-    const { documentId: goneId, tagging: _tagging, ...fields } = before;
+    const { documentId: goneId, ...fields } = before;
     await expect(
       core.restoreAssignment(
         goneId,
-        {
-          assignment: { ...fields, filedAt: "yesterday" },
-          tagging: null,
-        },
-        { assignment: null, tagging: null },
+        { assignment: { ...fields, filedAt: "yesterday" } },
+        { assignment: null },
       ),
     ).rejects.toThrow();
   });
@@ -282,7 +277,57 @@ describe("Documents added since a Mind's checks", () => {
       (each) => each.documentId === added.id,
     );
     if (!restored) throw new Error("No assignment.");
-    expect(withoutTagging(restored)).toEqual(withoutTagging(before));
+    expect(restored).toEqual(before);
     expect(await reopened.documentsAddedSinceChecks(mindId)).toEqual(expected);
+  });
+
+  // protects=the window asks for the Documents added since a Note's checks again as marks land and Documents are read, and the main process answers it: it reads no Passage, since reading every Passage of a large Library held the window for seconds each time; fails_when=a statement it runs scans the passages table
+  test("counts the Documents added since without reading every Passage", async () => {
+    const { core, clock, add, dataDir, mindId, folderId } = await setUp();
+    clock.advance(60_000);
+    await core.checkMind(request(mindId, "all"));
+    clock.advance(60_000);
+    const added = await add("Seabirds.md", `# Seabirds\n\n${PENGUINS}\n`);
+    await core.moveToFolder({ documentIds: [added.id], folderId });
+    const ran: string[] = [];
+    const all = StatementSync.prototype.all;
+    const get = StatementSync.prototype.get;
+    const spies = [
+      vi.spyOn(StatementSync.prototype, "all").mockImplementation(function (
+        this: StatementSync,
+        ...args: Parameters<typeof all>
+      ) {
+        ran.push(this.sourceSQL);
+        return all.apply(this, args);
+      }),
+      vi.spyOn(StatementSync.prototype, "get").mockImplementation(function (
+        this: StatementSync,
+        ...args: Parameters<typeof get>
+      ) {
+        ran.push(this.sourceSQL);
+        return get.apply(this, args);
+      }),
+    ];
+    try {
+      expect(await core.documentsAddedSinceChecks(mindId)).toHaveLength(2);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    core.close();
+
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      const scans = [...new Set(ran)].filter((sql) =>
+        db
+          .all<{ detail: string }>(
+            `EXPLAIN QUERY PLAN ${sql}`,
+            Array.from(sql.matchAll(/\?/g), () => null),
+          )
+          .some((step) => /^SCAN passages\b/.test(step.detail)),
+      );
+      expect(scans).toEqual([]);
+    } finally {
+      db.close();
+    }
   });
 });

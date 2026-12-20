@@ -58,7 +58,6 @@
 import { readFigures } from "../../shared/figures";
 import { writtenNumbers, writtenValue } from "../../shared/plainFigures";
 import { namesIn } from "./asks";
-import { cellReply, isCell } from "./cells";
 import {
   FORTY_CITATIONS,
   FOUR_CITATIONS,
@@ -775,7 +774,6 @@ export function answerReply(prompt: Prompt, tools: readonly string[]): Reply {
   const question = lastQuestion(prompt);
   const shared = screenReply(prompt, question, tools);
   if (shared) return shared;
-  if (tools.includes("search_documents") && isCell(prompt)) return cellReply(prompt);
   if (tools.includes("use_skill") && toolResults(prompt, "use_skill").length === 0) {
     const named = skillNamed(prompt, question);
     if (named) return { tool: "use_skill", input: { name: named } };

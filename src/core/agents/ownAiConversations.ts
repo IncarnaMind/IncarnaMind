@@ -172,7 +172,7 @@ import {
   type StoredResultMeta,
 } from "./ownAiTurnPersist";
 import { type ActiveCall, changedNothing, landedIn, type Taken, taking } from "./ownAiTurnState";
-import { checkCameBack } from "./ownCheckProblems";
+import { checkCameBack, lostConnection } from "./ownCheckProblems";
 import type { OwnAiNoteCheck } from "./ownRun";
 import { applyCallLandedUpdate, buildPreloadChecks } from "./preloadCheckTask";
 import {
@@ -247,6 +247,7 @@ const PROBLEM_OF: Record<Exclude<OwnAiFailure, "lost-conversation">, NoteTurnPro
   timeout: "timeout",
   isolation: "isolation",
   stalled: "stalled",
+  offline: "offline",
   compaction: "compaction",
   unsupported: "failed",
   "check-unsupported": "failed",
@@ -3723,6 +3724,12 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ...(readBatch && { readBatch }),
       };
     };
+    const turnProblemOf = (failure: OwnAiFailure): NoteTurnProblem =>
+      lostConnection(failure, options.runner)
+        ? "offline"
+        : failure === "lost-conversation"
+          ? "failed"
+          : PROBLEM_OF[failure];
     const outcomeOf = (
       of: Taken,
       end: OwnAiEnd,
@@ -3731,7 +3738,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         ? {
             // What it made or changed stays: the request is told as landed, with why it stopped (#3955).
             state: landedIn(of) ? "landed" : "failed",
-            problem: end.reason === "lost-conversation" ? "failed" : PROBLEM_OF[end.reason],
+            problem: turnProblemOf(end.reason),
             ...(end.reason === "plan-limit" && end.limit && { limit: end.limit }),
           }
         : of.readOnly && of.applied.length === 0 && of.waiting.size === 0 && of.made.length === 0
@@ -3754,7 +3761,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       // Ended early after its words (#3955): what it changed lands with why, and with nothing
       // changed it failed, its words kept, so that sending it again never writes twice.
       if (end.kind === "finished" && end.endedBy !== undefined) {
-        const problem = end.endedBy === "lost-conversation" ? "failed" : PROBLEM_OF[end.endedBy];
+        const problem = turnProblemOf(end.endedBy);
         const limit = end.endedBy === "plan-limit" ? end.endedLimit : undefined;
         return changedNothing(of) && end.endedAtAsk !== true
           ? { state: "failed", problem, ...(limit && { limit }) }
@@ -5968,6 +5975,13 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         // The User's edit is in already; a draft not checked against it stays until its writing ends.
         console.error(`Note ${mindId}: checking its streamed drafts after an edit failed`, error);
       }
+    },
+
+    /** Whether a mode or model was chosen in the Note's box for a conversation not started yet. */
+    choiceWaits(mindId: string): boolean {
+      return (
+        (pendingModes.get(mindId)?.size ?? 0) > 0 || (pendingModels.get(mindId)?.size ?? 0) > 0
+      );
     },
 
     /** Every active streamed Note draft right now, for a window or Note opened mid-write (#4046). */

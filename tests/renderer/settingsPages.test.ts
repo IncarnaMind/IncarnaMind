@@ -65,9 +65,8 @@ describe("every place that names a page held back while no model is set up (#353
     expect(naming).toEqual([
       // Not offered with no model (the empty note's tip).
       "components/GettingStarted.tsx",
-      // Land on AI: the Skill just saved, and Manage Skills… in the chat box.
+      // Lands on AI: the Skill just saved.
       "components/MakeSkillCard.tsx",
-      "editor/Composer.tsx",
     ]);
   });
 

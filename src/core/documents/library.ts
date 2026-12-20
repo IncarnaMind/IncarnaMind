@@ -50,7 +50,6 @@ import type {
 import { InvalidInputError, NotFoundError } from "../errors";
 import { type Folders, folderIdFor } from "../folders";
 import type { Database } from "../storage";
-import { arrivalPlace } from "../tags/held";
 import { insertDocumentRow, processFreshInBatches, repeatedNames, topmost } from "./batchFound";
 import {
   createIgnore,
@@ -74,14 +73,18 @@ import {
   unknownKindReason,
   walk,
 } from "./files";
+import { createFolderAccess } from "./folderAccess";
 import {
   closeInSize,
+  emptyRequest,
   FORGET_FILE_IDENTITY,
   fileMetadataChanged,
+  fileTimeMoved,
   IDENTITY_COLUMNS,
   identityValues,
   isRacilyClean,
   isRecoveredFromFailure,
+  type PassRequest,
   PLACE_COLUMNS,
   type Place,
   placeDiffers,
@@ -133,13 +136,11 @@ interface LinkedFolderRow {
   layout: string | null;
   paused: number;
   ignore_patterns: string;
-  created_seq: number;
   created_at: string;
   updated_at: string;
 }
 
-const FOLDER_COLUMNS =
-  "id, path, layout, paused, ignore_patterns, created_seq, created_at, updated_at";
+const FOLDER_COLUMNS = "id, path, layout, paused, ignore_patterns, created_at, updated_at";
 
 /** Statuses of a Document once processing has finished with it. */
 const PROCESSED = "('ready', 'no-text', 'failed')";
@@ -158,8 +159,8 @@ export interface LibraryHooks {
    * A job still queued, waiting its turn in the scan lane or under way keeps its place.
    */
   stillQueued(documentId: string, contentHash?: string): void;
-  /** Push a Document's current state. */
-  announce(documentId: string): void;
+  /** Push a Document's current state; `unchanged` when what it says is as it was. */
+  announce(documentId: string, unchanged?: boolean): void;
   /** A new Document was stored and announced; its processing isn't queued yet. */
   added(documentId: string): void;
   /**
@@ -205,8 +206,6 @@ export interface LibraryOptions {
   detectDataless: boolean;
   /** How long reading these files takes on this computer, in seconds (./readingSpeed). */
   readingSeconds(files: readonly FoundFile[]): number | null;
-  /** Local mode: what arrives now never goes to a cloud service by itself (../tags/held). */
-  localOnly(): boolean;
   /**
    * Whether the file at `path` is being written by a part of IncarnaMind that asks for it to be
    * read when it chooses, so a watcher's report of it changing is left alone: true for a recording
@@ -215,18 +214,6 @@ export interface LibraryOptions {
    */
   readsTimedByWriter(path: string): boolean;
 }
-
-/** What one pass looks at. */
-interface PassRequest {
-  /** Every Linked folder, whole, and every single file. */
-  all: boolean;
-  /** These Linked folders, whole. */
-  folders: Set<string>;
-  /** These paths, and everything below them. */
-  paths: Set<string>;
-}
-
-const emptyRequest = (): PassRequest => ({ all: false, folders: new Set(), paths: new Set() });
 
 /** A file found on disk, with the Linked folder it is in. */
 interface Found extends FoundFile {
@@ -410,6 +397,7 @@ export function createLibrary(options: LibraryOptions) {
       path: row.path,
       folderId: folderIdFor(row.id, ""),
       status: statusOf(row),
+      ...access.of(row.id, row.path),
       layout: row.layout === "flat" ? "flat" : "tree",
       progress: {
         files: (counts?.files ?? 0) + (pendingNew.get(row.id) ?? 0),
@@ -507,6 +495,7 @@ export function createLibrary(options: LibraryOptions) {
   // --- Watching -------------------------------------------------------------
 
   const unreadableLog = createUnreadableLogger();
+  const access = createFolderAccess();
   const folderWatchers = createLibraryWatchers({
     db,
     dataDir: options.dataDir,
@@ -695,11 +684,10 @@ export function createLibrary(options: LibraryOptions) {
         [row.id],
       );
     }
-    // Only what the UI shows is announced: a modified time alone isn't. (A new
-    // version is announced as it is queued.)
-    if (placeChanged || recovered || current.file_status !== "available") {
-      changes.announced.add(row.id);
-    }
+    // A new version is announced as it is queued; a modified time that moved alone, as it was.
+    const shown = placeChanged || recovered || current.file_status !== "available";
+    if (shown) changes.announced.add(row.id);
+    else if (!newVersion && fileTimeMoved(current, file)) hooks.announce(row.id, true);
     if (placeChanged) noteMoved(row, place, changes);
     // A new version is processed; its text replaces the old one's in search once indexed.
     if (newVersion) hooks.process(row.id, true, hashed.contentHash);
@@ -953,8 +941,6 @@ export function createLibrary(options: LibraryOptions) {
     changes: Changes,
     explicit: boolean,
     twins: ReadonlySet<string>,
-    /** When and where IncarnaMind saw it arrive new (see `arrivalOf`); null when a later scan found it. */
-    arrival: { at: string; seq: number } | null,
   ): Promise<string | undefined> {
     if (!explicit && file.owner && removedByUser(file.path, file.owner)) return undefined;
     const hashStartMs = Date.now();
@@ -1005,7 +991,6 @@ export function createLibrary(options: LibraryOptions) {
         mtimeMs: file.mtimeMs,
         identity: identityValues(identity),
         at,
-        arrival,
       }),
     );
     hashedAtMs.set(id, hashStartMs);
@@ -1177,6 +1162,7 @@ export function createLibrary(options: LibraryOptions) {
       if (parts.length === 0) continue;
       const probed = await probeFolder(row.path);
       if (closed) return;
+      access.root(row.id, probed === "ok" || probed === "gone" ? null : probed.unreadable);
       if (probed !== "ok") {
         if (probed !== "gone") unreadableLog.log(row.id, probed.unreadable);
         unreachable(row, changes);
@@ -1215,7 +1201,11 @@ export function createLibrary(options: LibraryOptions) {
         scanned,
         onUnreadable: unreadableLog.log,
         onReadable: unreadableLog.clear,
-        onRootUnreachable: () => unreachable(row, changes),
+        onRootUnreachable: (code) => {
+          access.root(row.id, code);
+          unreachable(row, changes);
+        },
+        onWalked: (part, unreadable) => access.walked(row.id, part, unreadable),
         settling: (path) => folderWatchers.settling(row.id, path),
       });
       if (closed) return;
@@ -1291,20 +1281,6 @@ export function createLibrary(options: LibraryOptions) {
       if (file.owner) pendingNew.set(file.owner.id, (pendingNew.get(file.owner.id) ?? 0) + 1);
     }
     const twins = repeatedNames([...fresh, ...arrivals].map((file) => file.path));
-    /**
-     * When and where IncarnaMind saw a file arrive new (#2308): a Linked folder's first scan finds
-     * what the User linked, as they linked it; after that, its watcher reports a file the moment it
-     * arrives. A later scan, on a resume or a restart, finds files that were there before, and so
-     * is an online-only file seen before that has downloaded: null.
-     */
-    const arrivalOf = (file: Found): { at: string; seq: number } | null => {
-      const { owner } = file;
-      if (!owner) return null;
-      if (!baselineScanned(owner.id)) return { at: owner.created_at, seq: owner.created_seq };
-      if (scanned.has(owner.id) || wasPlaceholder.has(file.path)) return null;
-      const at = now();
-      return { at, seq: arrivalPlace(db, at, options.localOnly()) };
-    };
     announceFolders();
     const batchHashStartMs = new Map<string, number>();
     try {
@@ -1354,7 +1330,6 @@ export function createLibrary(options: LibraryOptions) {
             mtimeMs: file.mtimeMs,
             identity: identityValues(identity),
             at: now(),
-            arrival: arrivalOf(file),
           });
           hashedAtMs.set(id, batchHashStartMs.get(file.path) ?? Date.now());
           return { id, linkedFolderId: place.linkedFolderId };
@@ -1605,9 +1580,8 @@ export function createLibrary(options: LibraryOptions) {
       const taken: string[] = [];
       db.transaction(() => {
         db.run(
-          `INSERT INTO linked_folders (id, path, created_seq, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?)`,
-          [id, path, arrivalPlace(db, at, options.localOnly()), at, at],
+          `INSERT INTO linked_folders (id, path, created_at, updated_at) VALUES (?, ?, ?, ?)`,
+          [id, path, at, at],
         );
         for (const inner of linked.filter(
           (row) => isInside(path, row.path) && (appsOwn || !inAppsFolder(row.path)),
@@ -1685,6 +1659,7 @@ export function createLibrary(options: LibraryOptions) {
       });
       if (kept.length > 0) hooks.moved(kept.map((each) => each.id));
       statuses.delete(row.id);
+      access.forget(row.id);
       onlineOnly.delete(row.id);
       unsupported.delete(row.id);
       downloading.delete(row.id);
@@ -1935,12 +1910,8 @@ export function createLibrary(options: LibraryOptions) {
             }
             continue;
           }
-          const at = now();
           results.push(
-            (await addFound(file, [], changes, true, twins, {
-              at,
-              seq: arrivalPlace(db, at, options.localOnly()),
-            })) ?? { skipped: "unreadable" },
+            (await addFound(file, [], changes, true, twins)) ?? { skipped: "unreadable" },
           );
         }
         finish(changes, new Set());

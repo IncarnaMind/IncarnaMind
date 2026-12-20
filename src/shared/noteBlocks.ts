@@ -18,7 +18,6 @@ import type { NodeJSON } from "./blockJson";
 import { figureShownText, readCalculatedFigureAttributes } from "./calculatedFigures";
 import { parseQuotedWords, parseQuotedWordsCheck } from "./citations";
 import { parseLocation } from "./locations";
-import { cutTitle, cutTitleShown } from "./naming";
 import { isRecord } from "./record";
 
 /** At most this many Blocks go into a note at once, and this deep. */
@@ -197,37 +196,6 @@ const textOf = (node: NodeJSON): string =>
     : node.type === CALCULATED_FIGURE_NODE
       ? figureShownText(node.attrs)
       : (node.content ?? []).map(textOf).join("");
-
-const holdsWords = (node: NodeJSON) => node.type === "text" || node.type === CALCULATED_FIGURE_NODE;
-
-/** The first stretch of text in a Block: a list's first item or a table's first cell, not all of them run together. */
-function firstText(node: NodeJSON): string {
-  const children = node.content ?? [];
-  if (holdsWords(node) || children.some(holdsWords)) return textOf(node);
-  for (const child of children) {
-    const text = firstText(child);
-    if (text.trim() !== "") return text;
-  }
-  return "";
-}
-
-/** The text of the first Block that has any: what an unnamed Mind is called once they are in it. */
-export const firstLineOfBlocks = (blocks: readonly NodeJSON[]): string =>
-  blocks.map(firstText).find((text) => text.trim() !== "") ?? "";
-
-/**
- * What a Note made from an Answer is called (#2870): the Answer's first heading, else its
- * Question, each cut as every name is; a Question's cut ends with "…", as no Block holds the rest
- * (#3487). Only an Answer with neither falls back to its first line, which can be a sentence from
- * the middle of what it says.
- */
-export function nameFromAnswer(blocks: readonly NodeJSON[], question: string): string {
-  const heading = blocks
-    .filter((block) => block.type === "heading")
-    .map(textOf)
-    .find((text) => text.trim() !== "");
-  return cutTitle(heading ?? "") || cutTitleShown(question) || cutTitle(firstLineOfBlocks(blocks));
-}
 
 const holdsCitation = (node: NodeJSON): boolean =>
   node.type === CITATION_NODE || (node.content ?? []).some(holdsCitation);

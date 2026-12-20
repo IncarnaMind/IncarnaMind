@@ -70,7 +70,6 @@ import type { OllamaModels } from "./providers/ollamaModels";
 import type { RerankingModelFactory } from "./providers/rerank";
 import type { CodeHost } from "./runCode";
 import type { RunEngine } from "./runs/engine";
-import type { TaskKind } from "./runs/tasks";
 import type { PaceTimers } from "./sources/pace";
 import type { SourceProviderUrls } from "./sources/providers";
 import type { PublicFetchOptions } from "./tools/web/fetcher";
@@ -1451,11 +1450,6 @@ export interface CoreAdapters {
    */
   readingHeldUntil?: Promise<void>;
   /**
-   * Overrides the frozen-Tags switch (`BACKGROUND_TAGGING` in `core.ts`, #4169). The app passes
-   * nothing so background tagging never runs; tests of the kept tagging engine pass `true`.
-   */
-  backgroundTagging?: boolean;
-  /**
    * Where the built-in reranking model's files come from. Defaults to the
    * pinned Hugging Face revision; tests give no files for a fake that needs none.
    */
@@ -1487,18 +1481,6 @@ export interface CoreAdapters {
   ollamaModels?: OllamaModels;
   /** Looks for the servers of the presets on this computer. Tests pass a stand-in, so none is asked. */
   localServers?: LocalServers;
-  /**
-   * Where Ollama is for the Tagging setting's Automatic when no Ollama
-   * provider is saved. Defaults to OLLAMA_HOST, else 127.0.0.1:11434.
-   */
-  ollamaUrl?: string;
-  /**
-   * Which models Ollama has installed at an address, for Automatic tagging's
-   * local decision models. Defaults to asking Ollama (`/api/tags`);
-   * tests, and the smoke tests' scripted model, give their own, so nothing
-   * reaches an Ollama that happens to run on the computer.
-   */
-  localModels?(baseUrl: string): Promise<readonly string[]>;
   /**
    * Where the ChatGPT plan provider signs in and sends Questions. Defaults to
    * OpenAI's servers; tests point it at a local fake authorization server and API.
@@ -1560,12 +1542,6 @@ export interface CoreAdapters {
    * official one; tests point it at a local stand-in. Consent is still the Registry's.
    */
   connectorRegistryUrl?: string;
-  /**
-   * Where requests to TypeSafe's hosted Jev go. Defaults to
-   * https://api.typesafe.ai; tests point it at a local fake server. Consent
-   * still treats them as going to TypeSafe.
-   */
-  jevHostedUrl?: string;
   /** Where each decision model host's requests go (#1907). Defaults to the hosts'; tests use a local fake. */
   decisionOrigins?: Partial<Record<DecisionHost, string>>;
   /**
@@ -1610,16 +1586,14 @@ export interface CoreAdapters {
    */
   runEngine?: RunEngine;
   /**
-   * Shows a Task's system notification (#126) when the User isn't looking
-   * at its Mind. Absent: Tasks notify nobody.
+   * Shows a system notification, such as a Meeting's notes being ready, when
+   * the User isn't looking at its Mind. Absent: nobody is notified.
    */
   notifications?: SystemNotifications;
   /** Which call apps use the microphone, for the offers to take notes (#208). Absent: no offers. */
   callWatcher?: CallWatcher;
   /** Opening at login (#189). Absent: Settings doesn't offer it. */
   loginItem?: LoginItem;
-  /** Kinds of Task the host adds to the core's own (`Core.startTask`): a test build's scripted one. */
-  taskKinds?: readonly TaskKind[];
   /**
    * Builds embedding models for the providers the User can choose instead of
    * the built-in model. Defaults to the AI SDK providers; tests pass AI SDK
@@ -1869,6 +1843,8 @@ export type OwnAiFailure =
   | "unreadable"
   /** The agent's service ended the request with an error it gave no category for. */
   | "service"
+  /** The agent said it couldn't connect to its service: no answer came back at all. */
+  | "offline"
   /**
    * Before anything was sent, the agent didn't take what a Note's conversation needs of it (#3653):
    * Claude Code didn't register the hook that makes a write to its own instructions ask. An update
@@ -1984,6 +1960,11 @@ export type OwnAiDeliverPrompt = (() => string) & { readonly plain: string };
 export interface OwnAiRunner {
   /** Whether the agent's command is on this computer, found without starting anything of it. */
   installed(client: OwnAiClient): Promise<boolean>;
+  /**
+   * Whether this computer has a network connection now, as its system says: a run that fails
+   * while it hasn't is told as a lost connection. Absent: taken as connected.
+   */
+  online?(): boolean;
   /**
    * Whether a Note's input chooses the agent's permission mode for its conversation (#3765), as a
    * run's `modes`; where it doesn't, the agent keeps the User's own settings for it.

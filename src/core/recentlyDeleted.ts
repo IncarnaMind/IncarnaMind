@@ -384,7 +384,8 @@ export function createRecentlyDeleted(options: {
               `SELECT id, ${NAMES[kind]} AS name, deleted_at,
                  COALESCE(folder_id, ${wasIn(kind, TABLES[kind])}) AS group_id
                FROM ${TABLES[kind]}
-               WHERE deleted_at >= ? AND purged_at IS NULL`,
+               WHERE deleted_at >= ? AND purged_at IS NULL
+                 ${kind === "mind" ? "AND discarded_at IS NULL" : ""}`,
               [since],
             )
             .map((row) => item(kind, row)),
@@ -568,9 +569,8 @@ export function createRecentlyDeleted(options: {
       if (done.documents.length > 0) {
         documents.restored(done.documents);
         // Their assignments are as they were: said again for a client that read the Library while
-        // they waited, and Organize goes on with one it was already working on. Never claimed anew (#1433).
+        // they waited. Never claimed anew (#1433).
         library.announce(done.documents);
-        library.resume();
       }
       if (done.folderIds.length > 0) library.restored();
       if (done.canvases) options.canvases.announce();

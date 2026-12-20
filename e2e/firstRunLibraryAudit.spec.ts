@@ -14,6 +14,7 @@ import {
   setLanguage,
   setWindowSize,
 } from "./app";
+import { chooseMeetings } from "./firstRunSetup";
 import { assertNoBuiltInChatModel } from "./ownAiStandIn";
 
 const STILLS = process.env.UI_FIX_STILLS_DIR;
@@ -79,7 +80,7 @@ for (const { language, appearance, width, height } of MATRIX) {
 
       const panel = window.getByTestId("setup-panel");
       await expect(panel).toHaveAttribute("data-step", "work");
-      await panel.getByTestId("setup-skip").click();
+      await chooseMeetings(window);
       await expect(panel).toHaveAttribute("data-step", "ai");
       await panel.getByTestId("setup-skip").click();
       await expect(panel).toHaveAttribute("data-step", "meetings");

@@ -15,12 +15,12 @@ import {
   newMind,
   pointAndClick,
   removeDataFolder,
-  saveProvider,
   setLanguage,
   setWindowSize,
   stubClipboard,
   wordsBox,
 } from "./app";
+import { connectOwnAiStandIn } from "./ownAiStandIn";
 
 /**
  * Selecting text in a PDF (#101): the menu under it adds it to the note as a
@@ -69,18 +69,13 @@ test.afterEach(async () => {
 });
 
 /** The app with the paper beside a new Mind of two paragraphs, typed so the cursor has been in it. */
-async function paperBesideMind({ mind = true, model = false } = {}) {
+async function paperBesideMind({ mind = true, ownAi = false } = {}) {
   const path = join(sources, "Rate cuts.pdf");
   await writeFile(path, PAPER);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
-  if (model) {
-    // Before the paper is drawn: the assistant that arrives narrows the pane, and the page redraws.
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
-    await expect(window.getByTestId("composer")).toBeVisible();
-    await motionSettled(window);
-  }
+  if (ownAi) await connectOwnAiStandIn(window);
   await addDocuments(window, [path]);
   await expectReadyDocuments(window, 1);
   if (mind) {
@@ -212,8 +207,8 @@ test("across a page break, the quote leaves out the footer and header, and copie
 });
 
 test("the keys reach the menu: ⌘/ moves into it, the arrows go through it, and ⌘K has its actions", async () => {
-  // Ask is in the menu only where an AI can take the words: a model in IncarnaMind here (#3767).
-  const { window, layer } = await paperBesideMind({ model: true });
+  // Ask is in the menu only where an AI of the User's can take the words (#3764).
+  const { window, layer } = await paperBesideMind({ ownAi: true });
   const copied = await stubClipboard(window);
   await dragOver(window, layer(1), "Grocers studied across the eleven chains.");
   await expect(menuOf(window)).toBeVisible();
@@ -357,7 +352,7 @@ test("on a scanned page, the text read from its picture is selected across lines
     path,
     buildPdf(scans.map((id) => ({ scan: readFileSync(join(SCANS, `${id}.jpg`)) }))),
   );
-  const { app, window } = await launchApp(dataDir, { scans: script, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { scans: script });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await addDocuments(window, [path]);
@@ -413,7 +408,7 @@ test("a scanned selection that covers a word its reading may have misread is add
   );
   const path = join(sources, "Lease scan.pdf");
   await writeFile(path, buildPdf([{ scan: readFileSync(join(SCANS, "en-clean.jpg")) }]));
-  const { app, window } = await launchApp(dataDir, { scans: script, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { scans: script });
   await setWindowSize(app, window, 1440, 900);
   await dismissChatSetup(window);
   await addDocuments(window, [path]);

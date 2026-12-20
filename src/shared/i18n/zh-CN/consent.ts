@@ -13,11 +13,8 @@ export const messages = {
     "你核对的笔记中的每个句子及其所在段落，以及为它找到或它引用的文档段落，连同所属文档的名称和页码",
   "consent.data.connector-search":
     "你在连接器搜索框里输入的内容，每次搜索都会发送；第一次搜索前会先询问",
-  "consent.data.document-excerpts":
-    "每个文档的名称、类型和开头的一段摘录（约 1,500 token），演示文稿还有幻灯片标题，工作簿还有工作表名称",
   "consent.data.document-names": "问题或命令找到的文档和笔记：名称、文件夹和标签（最多 50 个文档）",
   "consent.data.document-text": "每个文档的文字，每段都带着所属文档的名称；更换模型时会重新发送",
-  "consent.data.groups": "文件夹名称及描述",
   "consent.data.identifiers": "文档的 DOI 或 arXiv 编号，不含文档的其他任何内容",
   "consent.data.installer-request":
     "此电脑的操作系统与架构信息，发送给 Anthropic 以下载 Claude Code",
@@ -66,7 +63,6 @@ export const messages = {
     "在笔记的对话里，OpenCode 按它自己的设置加入的内容：你的全局 OpenCode 配置、说明和技能，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限。这里不使用对话文件夹里的项目配置",
   "consent.data.own-ai-context.qwen-code":
     "在笔记的对话里，Qwen Code 按它自己的设置加入的内容：你的 QWEN.md 文件、技能、记忆，以及你自己的工具服务器、命令、文件和网页给它的内容，以它的设置允许的为限",
-  "consent.data.page-images": "没有文字的扫描件：最多 3 页的页面图片",
   "consent.data.passages": "文档中与问题相关的段落，连同所属文档的名称和页码",
   "consent.data.pictures": "你在笔记中选中的图片，以及会议中针对画面提问时所选窗口的一张截图",
   "consent.data.provider-key": "你为此服务添加的密钥，它需要密钥才能使用",
@@ -75,14 +71,13 @@ export const messages = {
   "consent.data.scoped-minds":
     "共享文件夹的名称、内部 ID 和文档数，以及其中每个文档的名称、类型和内部 ID；智能体列出时，其中笔记的名称、内部 ID 和最后修改时间，以及页面的标题、内部 ID、版本号和最后修改时间；智能体读取时，笔记的部分内容和下一部分的起始位置，或页面的 HTML 及其中文件的名称、类型和大小；以及它的代码在这台电脑上根据这些名称、类型和文档的标签算出的数字，不含列表本身",
   "consent.data.scoped-passages":
-    "整理时会读取待整理文档的名称、类型、开头的文字和版本，以及可选文件夹和标签的名称和内部 ID。所选文件夹中文档的段落，每段连同文档名称和内部 ID、位置及该段的内部 ID；读取某段前后内容时，还会发送相邻段落的内部 ID；搜索时还会发送结果的页码和是否还有更多；以及 IncarnaMind 在这台电脑上为它推算的结果：根据它引用的数字推算，或用代码处理这些文件夹中的表格或 CSV 文件（代码给出的数字、表格和打印的文字）",
+    "所选文件夹中文档的段落，每段连同文档名称和内部 ID、位置及该段的内部 ID；读取某段前后内容时，还会发送相邻段落的内部 ID；搜索时还会发送结果的页码和是否还有更多；以及 IncarnaMind 在这台电脑上为它推算的结果：根据它引用的数字推算，或用代码处理这些文件夹中的表格或 CSV 文件（代码给出的数字、表格和打印的文字）",
   "consent.data.search-terms":
     "你或回答要搜索的内容：关键词和筛选条件，例如年份。回答的搜索词由模型根据问题和它读过的内容写出，因此可能包含其中的文字。",
   "consent.data.selection": "你选中的文字及其所在段落，每次提出要求时发送",
   "consent.data.skill-files": "已开启技能的名称和描述，以及回答加载的技能的说明和文件",
   "consent.data.source-quotes":
     "选中文字中引用所指的文档引文，在修改会改写或删除带引用的文字时发送",
-  "consent.data.tags": "文档类别以及你自己的标签的名称和描述",
   "consent.data.tool-arguments": "回答向工具提出的请求，例如要查询的内容",
   "consent.data.tool-results": "回答所用连接器和技能脚本返回的结果",
   "consent.data.verified-document": "你要核对的文档中的句子，用于找出需核对的说法",
@@ -112,8 +107,6 @@ export const messages = {
   "consent.flow.chat.purpose": "回答你的问题",
   "consent.flow.checks": "核对",
   "consent.flow.checks.purpose": "对照你的文档核对句子、笔记和文档",
-  "consent.flow.classification": "文档整理",
-  "consent.flow.classification.purpose": "将文档整理到文件夹并添加标签",
   "consent.flow.connector-registry": "连接器搜索",
   "consent.flow.connector-registry.purpose": "在 MCP 注册表里查找社区连接器",
   "consent.flow.connectors": "连接器",
@@ -145,12 +138,8 @@ export const messages = {
   "consent.flow.reference-lookup.purpose": "补全文档的引用信息",
   "consent.flow.rerank": "重新排序",
   "consent.flow.rerank.purpose": "把最好的搜索结果排在前面",
-  "consent.flow.scan-images": "扫描件的页面图片",
-  "consent.flow.scan-images.purpose": "读取没有文字的扫描件，以便整理",
   "consent.flow.suggestions": "写作建议",
   "consent.flow.suggestions.purpose": "建议你接下来可以怎么写",
-  "consent.flow.tagging": "自动打标签",
-  "consent.flow.tagging.purpose": "自动为你的文档打标签",
   "consent.flow.transcription": "会议转写",
   "consent.flow.transcription.purpose": "把会议中说的话转成文字",
   "consent.flow.web-search": "联网搜索",

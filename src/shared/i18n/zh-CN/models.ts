@@ -26,7 +26,6 @@ export const messages = {
   "models.provider.inMenu": "在菜单中",
   "models.provider.inMenu.help": "开启的模型会出现在模型菜单中。",
   "models.provider.isDefault": "回答所用的模型始终在菜单中",
-  "models.provider.model": "模型",
   "models.provider.models": "模型",
   "models.provider.pricing": "价格",
   "models.provider.saveKey": "保存密钥",
@@ -42,5 +41,4 @@ export const messages = {
   "models.removed.answers": "已移除{provider}。回答现在使用 {model}。",
   "models.removed.automatic": "已移除{provider}。原先使用它的默认模型已改回“自动”。",
   "models.removed.noAnswers": "已移除{provider}。请为回答选择一个模型。",
-  "models.sorting.chat": "使用 {model}",
 } satisfies Record<keyof typeof english, string>;

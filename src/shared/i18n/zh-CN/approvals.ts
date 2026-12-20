@@ -48,11 +48,6 @@ export const messages = {
   "approvals.thirdParty.read.sharedScreen": "这条回答读过共享屏幕，所以会先问你。",
   "approvals.thirdParty.read.transcript": "这条回答读过会议中别人说的话，所以会先问你。",
   "approvals.thirdParty.read.webPage": "会先问你：这条回答读过网页。",
-  "approvals.thirdParty.task.checkedDocument": "会先问你：这个任务读过正在核对的文档。",
-  "approvals.thirdParty.task.imported": "会先问你：这个任务读过含有导入文字的笔记。",
-  "approvals.thirdParty.task.outsideAgent":
-    "会先问你：这个任务读过一篇笔记，里面有已连接智能体写的文字。",
-  "approvals.thirdParty.task.webPage": "会先问你：这个任务读过网页。",
   "approvals.tools.always": "始终允许",
   "approvals.tools.ask": "每次询问",
   "approvals.tools.off": "关闭",

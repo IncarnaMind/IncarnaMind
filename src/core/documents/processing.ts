@@ -43,12 +43,11 @@ import { extractCsv } from "./formats/csv";
 import { htmlTitleOf } from "./formats/html";
 import { readWebPage, SAVED_PICTURE } from "./formats/web";
 import { readWorkbook, workbookSheets } from "./formats/xlsx";
-import { isPackageKind } from "./formats/zip";
 import { headOf, ownText, processedOf } from "./laidOut";
 import { keywordRows } from "./ownText";
 import type { BuiltPassage } from "./passages";
 import type { FileAnnotation } from "./pdfAnnotations";
-import { finishReadStamp, refuseTooLargePackage, startReadStamp } from "./readFreshness";
+import { finishReadStamp, refuseTooLarge, startReadStamp } from "./readFreshness";
 import { documentTitle } from "./title";
 import type { PictureProblem } from "./web/pictures";
 
@@ -321,12 +320,16 @@ export interface ScanJob {
   keep: { contentHash: string; units: TextUnit[] } | null;
   /**
    * How many of the first pages, and of their first Passages, to say as soon as they are read
-   * (`DocumentHead`), before the pages after them (#2308).
+   * (`DocumentHead`), before the pages after them (#2308). Past them a scan gives way to a scan
+   * whose first pages are unread (`processor.ts`).
    */
   head?: { pages: number; passages: number };
   /** A version already stored while its scanned pages are read: not stored early again (#3289). */
   earlyStored?: string;
 }
+
+/** A scan's first pages (`ScanJob.head`): a long scan takes turns with the others past them. */
+export const SCAN_HEAD = { pages: 12, passages: 6 } as const;
 
 /**
  * The start of a version whose scanned pages are still being read: its first pages and first
@@ -674,9 +677,7 @@ export async function processFile(
   channel: ReadingChannel | null = null,
   password?: string,
 ): Promise<ProcessingResult> {
-  const refused = isPackageKind(job.kind)
-    ? await refuseTooLargePackage(job.file, job.kind, unreadable)
-    : null;
+  const refused = await refuseTooLarge(job.file, job.kind, unreadable);
   if (refused) return refused;
   const beforeStamp = await startReadStamp(job.file);
   const bytes = await readBytes(job.file);

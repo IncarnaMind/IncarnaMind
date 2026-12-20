@@ -323,15 +323,6 @@ export const countBoundTables = (blocks: readonly NodeJSON[]): number =>
     0,
   );
 
-/** How many Citations `blocks` hold: what a Note written with them cites. */
-export function countCitations(blocks: readonly NodeJSON[]): number {
-  return blocks.reduce(
-    (count, block) =>
-      count + ((block.type === "citation" ? 1 : 0) + countCitations(block.content ?? [])),
-    0,
-  );
-}
-
 /**
  * `blocks` with each table that is an Analysis's own bound to its run, under its caption line;
  * a table that isn't one is left as it is. A table already bound keeps its caption.

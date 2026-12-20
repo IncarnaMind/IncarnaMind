@@ -437,7 +437,10 @@ async function makeExample(core: Core, language: "en" | "zh-CN") {
   return { mindId };
 }
 
-async function importWord(library: Library, word: NonNullable<EverydayCase["word"]>) {
+export async function importWord(
+  library: Pick<Library, "core" | "dataDir">,
+  word: NonNullable<EverydayCase["word"]>,
+) {
   const [title = "", ...body] = word.paragraphs;
   const folder = join(library.dataDir, "word");
   await mkdir(folder, { recursive: true });
@@ -516,7 +519,7 @@ async function quoteOf(
 }
 
 export async function runCase(
-  library: Library,
+  library: Pick<Library, "core" | "dataDir">,
   scoped: { id: string; name: string }[],
   judge: ReturnType<typeof createAiSdkChatModel>,
   model: string,
@@ -749,7 +752,7 @@ export async function runCase(
     const found = minds.find((each) => each.id === id);
     return found ? mindName(found) || null : null;
   };
-  const judged = each.research || watched ? await judgedAnswer(core, answer) : answer;
+  const judged = each.research || watched || quoted ? await judgedAnswer(core, answer) : answer;
   const support = each.research ? await checkCitedSentences(core, judged, checkModel, hear) : null;
   const changed = new Set(
     answer.toolCalls.flatMap((call) => (call.mindChange ? [call.mindChange.mindId] : [])),
@@ -856,7 +859,7 @@ export async function runCase(
   const outcome: RequestOutcome = {
     expected: each.expected,
     absenceSentences,
-    answer,
+    answer: judged,
     verdict,
     toolVerdict,
     calculates,

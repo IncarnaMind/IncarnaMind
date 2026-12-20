@@ -5,6 +5,7 @@ export const messages = {
   "linkedFolders.locate.pickTitle": "Locate “{name}”",
   "linkedFolders.locateAction": "Locate folder…",
   "linkedFolders.more": "More actions for {name}",
+  "linkedFolders.noAccess.notice": "IncarnaMind isn’t allowed to read “{folder}”.",
   "linkedFolders.nothingToRead.notice":
     "No files IncarnaMind can read in “{folder}” yet. New ones are read as they arrive.",
   "linkedFolders.pause": "Pause reading",
@@ -46,6 +47,8 @@ export const messages = {
   "linkedFolders.state.indexing": "Reading {indexed} of {files} files",
   "linkedFolders.state.indexing.compact": "{indexed} of {files}",
   "linkedFolders.state.indexing.full": "Reading {indexed} of {files} files, newest first",
+  "linkedFolders.state.noAccess": "No access",
+  "linkedFolders.state.noAccess.full": "IncarnaMind isn’t allowed to read this folder.",
   "linkedFolders.state.onlineOnly": "{count} online-only",
   "linkedFolders.state.onlineOnly.full.one":
     "1 online-only file isn’t downloaded, so it isn’t read",
@@ -65,4 +68,8 @@ export const messages = {
   "linkedFolders.unlink.notes": "Its notes stay in the Folder “{folder}”.",
   "linkedFolders.unlink.title": "Unlink “{name}”?",
   "linkedFolders.unlinkAction": "Unlink…",
+  "linkedFolders.unreadableFolders.one":
+    "IncarnaMind isn’t allowed to read “{folder}” in this folder.",
+  "linkedFolders.unreadableFolders.other":
+    "IncarnaMind isn’t allowed to read {count} folders in this folder, “{folder}” among them.",
 } as const satisfies Record<string, string>;

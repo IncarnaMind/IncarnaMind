@@ -5,7 +5,6 @@ import {
   folderName,
   formatCount,
   formatDuration,
-  indexingShare,
   linkedFolderRowState,
   rowStateLabel,
 } from "../../src/renderer/src/linkedFolders";
@@ -15,7 +14,7 @@ import { type MessageKey, type MessageParams, translate } from "../../src/shared
 const en = (key: MessageKey, params?: MessageParams) => translate("en", key, params);
 const zh = (key: MessageKey, params?: MessageParams) => translate("zh-CN", key, params);
 
-type Shape = Pick<LinkedFolder, "status" | "progress" | "onlineOnly">;
+type Shape = Pick<LinkedFolder, "status" | "progress" | "onlineOnly" | "noAccess">;
 
 /** A Linked folder that is up to date, with ten files indexed and nothing online only. */
 const folder = (changes: Partial<Shape> = {}): Shape => ({
@@ -76,6 +75,21 @@ describe("a Linked folder's row state", () => {
     });
   });
 
+  // protects=a folder that is there but may not be read says No access, not Unavailable, in both languages; fails_when=it reads as an unplugged drive
+  test("a folder IncarnaMind may not read says No access", () => {
+    for (const noAccess of ["system", "permissions"] as const) {
+      const state = linkedFolderRowState(folder({ status: "unavailable", noAccess }), true);
+      expect(state).toEqual({ kind: "no-access" });
+      expect(rowStateLabel(state, en, "en")).toEqual({
+        short: "No access",
+        compact: "No access",
+        full: "IncarnaMind isn’t allowed to read this folder.",
+      });
+      expect(rowStateLabel(state, zh, "zh-CN")?.short).toBe("无权访问");
+    }
+    expect(linkedFolderRowState(folder({ status: "unavailable" }), true).kind).toBe("unavailable");
+  });
+
   test("online-only files show once everything else is indexed, ahead of an empty folder", () => {
     const onlineOnly = { files: 12, bytes: 5_000_000, downloading: false };
     expect(linkedFolderRowState(folder({ onlineOnly }), true)).toEqual({
@@ -85,14 +99,6 @@ describe("a Linked folder's row state", () => {
     expect(
       linkedFolderRowState(folder({ onlineOnly, progress: { files: 0, indexed: 0 } }), false),
     ).toEqual({ kind: "online-only", files: 12 });
-  });
-
-  test("the thin bar shows how far indexing is, only while there is some left", () => {
-    expect(indexingShare({ kind: "indexing", files: 4, indexed: 1 })).toBe(0.25);
-    expect(indexingShare({ kind: "paused", files: 4, indexed: 3 })).toBe(0.75);
-    expect(indexingShare({ kind: "paused", files: 4, indexed: 4 })).toBeNull();
-    expect(indexingShare({ kind: "checking" })).toBeNull();
-    expect(indexingShare({ kind: "idle" })).toBeNull();
   });
 });
 

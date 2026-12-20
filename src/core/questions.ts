@@ -82,5 +82,3 @@ export function createQuestions(events: ReturnType<typeof createEventHub>) {
     },
   };
 }
-
-export type Questions = ReturnType<typeof createQuestions>;

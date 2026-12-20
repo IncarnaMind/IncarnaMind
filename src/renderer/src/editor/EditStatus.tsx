@@ -2,83 +2,12 @@ import { REFUSAL_WORDS } from "../../../shared/changeRefusals";
 import { ProblemLine } from "../components/ProblemLine";
 import { readinessAction, readinessAlso } from "../components/providers/ChatReadinessNotice";
 import { readinessKey, serviceName } from "../components/providers/shared";
-import { estimateLine } from "../cost";
-import {
-  answerEditAsk,
-  dismissEditProblem,
-  type EditProblem,
-  stopEdit,
-  TRANSLATE_LANGUAGES,
-  useEdits,
-} from "../editWithAi";
+import { dismissEditProblem, type EditProblem } from "../editWithAi";
 import { providerErrorText } from "../errors";
 import { useLanguage, useT } from "../i18n";
 import { turnOffLocalMode } from "../localMode";
 import { localModelSavedNow } from "../savedProviders";
 import { useAppStore } from "../store";
-
-/**
- * Edit with AI in the composer's row (#93): what the AI is doing with the
- * selected text, with Stop, while it works; or, when it gave no changes, why,
- * as one line with the one thing that helps (DESIGN.md, Problems).
- */
-export function EditStatus({ mindId }: { mindId: string }) {
-  const t = useT();
-  const language = useLanguage();
-  const pending = useEdits((state) => state.pending[mindId]);
-  const problem = useEdits((state) => state.problems[mindId]);
-
-  if (pending?.menu || problem?.menu) return null;
-  if (pending?.ask) {
-    // The run waits for the User: what it is, what it would cost, and the two ways out (#83, #2348).
-    const run = pending.ask.estimate;
-    const estimate = run ? estimateLine(run, t, language, { always: true }) : null;
-    return (
-      <ProblemLine
-        role="status"
-        testId="edit-ask"
-        className="composer-problem"
-        details={estimate?.parts ?? []}
-        title={estimate?.title}
-        action={{
-          label: t("edit.ask.start"),
-          testId: "edit-ask-start",
-          onClick: () => answerEditAsk(mindId, true),
-        }}
-        also={{
-          label: t("edit.ask.cancel"),
-          testId: "edit-ask-cancel",
-          onClick: () => answerEditAsk(mindId, false),
-        }}
-      >
-        {t("edit.ask.parts", { count: pending.ask.parts })}
-      </ProblemLine>
-    );
-  }
-  if (pending) {
-    const target =
-      TRANSLATE_LANGUAGES.find((each) => each.prompt === pending.language)?.name ??
-      pending.language ??
-      "";
-    const estimate = pending.runEstimate ? estimateLine(pending.runEstimate, t, language) : null;
-    return (
-      <ProblemLine
-        role="status"
-        testId="edit-pending"
-        className="composer-problem"
-        details={estimate?.parts ?? []}
-        title={estimate?.title}
-        action={{ label: t("edit.stop"), testId: "edit-stop", onClick: () => stopEdit(mindId) }}
-      >
-        <span className="edit-pending-dot" aria-hidden="true" />
-        {pending.part
-          ? t("edit.pending.part", { at: pending.part.at, of: pending.part.of })
-          : t(`edit.pending.${pending.action}`, { language: target })}
-      </ProblemLine>
-    );
-  }
-  return problem ? <EditProblemLine mindId={mindId} problem={problem} /> : null;
-}
 
 /** What an Edit with AI problem's line says and offers. */
 export interface EditProblemParts {

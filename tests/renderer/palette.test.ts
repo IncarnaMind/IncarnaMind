@@ -3,7 +3,7 @@ import type { ConversationMatch, Mind, Settings } from "../../src/core/api";
 import type { FindableKind, FoundObject } from "../../src/renderer/src/finding";
 import type { ObjectKind, ObjectRef } from "../../src/renderer/src/objects";
 import type * as Palette from "../../src/renderer/src/palette";
-import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
+import { type MessageKey, translate } from "../../src/shared/i18n";
 
 let palette: typeof Palette;
 
@@ -13,14 +13,11 @@ beforeAll(async () => {
   (globalThis as unknown as { window: unknown }).window = {
     incarnamind: bridge,
     incarnamindFiles: bridge,
-    location: { search: "?testAssistantPanel=1" },
   };
   await import("../../src/renderer/src/commands/app");
   palette = await import("../../src/renderer/src/palette");
 });
 
-const en = (key: MessageKey, params?: MessageParams) => translate("en", key, params);
-const zh = (key: MessageKey, params?: MessageParams) => translate("zh-CN", key, params);
 const AT = "2026-10-13T09:00:00.000Z";
 
 const kindOf = (kind: ObjectKind, group: string, title: MessageKey): FindableKind => ({
@@ -81,15 +78,11 @@ const found = findingsOf([
     ],
   ],
   [
-    kindOf("folder", "foldersAndTags", "palette.group.foldersAndTags"),
+    kindOf("folder", "folders", "palette.group.folders"),
     [
       object("folder", "f-finance", "财务", "Folder · 1 Document"),
       object("folder", "f-contracts", "Contracts & agreements"),
     ],
-  ],
-  [
-    kindOf("tag", "foldersAndTags", "palette.group.foldersAndTags"),
-    [object("tag", "t-contract", "Contract", "Tag · on 2 Documents")],
   ],
 ]);
 
@@ -98,22 +91,22 @@ const shown = (groups: Palette.PaletteGroup[]) =>
 const names = (query: string) => shown(palette.nameGroups(palette.readQuery(query).words, found));
 
 describe("⌘K's names", () => {
-  test("each registered kind, in the order registered, kinds sharing a group ranked together", () => {
+  test("each registered kind, in the order registered", () => {
     expect(names("contract")).toEqual([
       ["minds", ["Contract checklist"]],
       ["conversations", ["Carrier contracts ending in 2027"]],
       ["documents", ["Contracts register 2026"]],
-      ["foldersAndTags", ["Contract", "Contracts & agreements"]],
+      ["folders", ["Contracts & agreements"]],
     ]);
-    const [, , , foldersAndTags] = palette.nameGroups(["contract"], found);
-    expect(foldersAndTags?.title).toBe("palette.group.foldersAndTags");
+    const [, , , folders] = palette.nameGroups(["contract"], found);
+    expect(folders?.title).toBe("palette.group.folders");
   });
 
   test("Chinese names by their characters, their pinyin and its initials, and a name with a typo", () => {
     const finance = [
       ["minds", ["财务月报：九月"]],
       ["documents", ["2026 财务报表"]],
-      ["foldersAndTags", ["财务"]],
+      ["folders", ["财务"]],
     ];
     expect(names("财务")).toEqual(finance);
     expect(names("caiwu")).toEqual(finance);
@@ -123,7 +116,7 @@ describe("⌘K's names", () => {
       ["minds", ["Contract checklist"]],
       ["conversations", ["Carrier contracts ending in 2027"]],
       ["documents", ["Contracts register 2026"]],
-      ["foldersAndTags", ["Contract", "Contracts & agreements"]],
+      ["folders", ["Contracts & agreements"]],
     ]);
   });
 
@@ -384,7 +377,6 @@ describe("⌘K's actions", () => {
     "mind.moveTo": noop,
     "document.rename": noop,
     "document.moveTo": noop,
-    "document.tags": noop,
     "folder.rename": noop,
   };
   const list = (words: string[], focus: ObjectRef | null = null, all = false) =>
@@ -399,7 +391,11 @@ describe("⌘K's actions", () => {
       .flatMap((group) => group.items.map((item) => item.key));
 
   test("with nothing typed, are the few that are on top, in their own order, and never ⌘K itself", () => {
-    expect(list([])).toEqual(["command:mind.new", "command:library.open"]);
+    expect(list([])).toEqual([
+      "command:composer.focus",
+      "command:mind.new",
+      "command:library.open",
+    ]);
     expect(list([])).not.toContain("command:palette.open");
   });
 
@@ -417,18 +413,11 @@ describe("⌘K's actions", () => {
     }
     expect(mind).toEqual(expect.arrayContaining(["command:mind.rename"]));
     expect(document).toEqual(
-      expect.arrayContaining([
-        "command:document.moveTo",
-        "command:document.tags",
-        "command:document.rename",
-      ]),
+      expect.arrayContaining(["command:document.moveTo", "command:document.rename"]),
     );
     expect(folder).toEqual(expect.arrayContaining(["command:folder.rename"]));
-    // Move to…, Tags…, then Rename.
+    // Move to…, then Rename.
     expect(document.indexOf("command:document.moveTo")).toBeLessThan(
-      document.indexOf("command:document.tags"),
-    );
-    expect(document.indexOf("command:document.tags")).toBeLessThan(
       document.indexOf("command:document.rename"),
     );
   });
@@ -521,7 +510,7 @@ describe("what is typed", () => {
     expect(palette.searchesWords("财")).toBe(true);
   });
 
-  test("Enter's row: the one chosen, else the first found; the Ask row only once the search for words inside is over", () => {
+  test("Enter's row: the one chosen, else the first found, never a row from an earlier query", () => {
     const name = (key: string): Palette.PaletteItem => ({
       kind: "command",
       id: "library.open",
@@ -532,15 +521,11 @@ describe("what is typed", () => {
       shortcut: null,
       ranges: [],
     });
-    const [ask] = palette.askGroup("Rotterdam", "New chat", en).flatMap((group) => group.items);
-    if (!ask) throw new Error("no Ask row");
     const found = [name("a"), name("b")];
 
-    expect(palette.activeOf([ask], null, true)).toBeUndefined();
-    expect(palette.activeOf([ask], null, false)).toBe(ask);
-    expect(palette.activeOf([...found, ask], null, true)).toBe(found[0]);
-    expect(palette.activeOf([...found, ask], "b", true)).toBe(found[1]);
-    expect(palette.activeOf([ask], "ask", true)).toBe(ask);
+    expect(palette.activeOf([], null)).toBeUndefined();
+    expect(palette.activeOf(found, null)).toBe(found[0]);
+    expect(palette.activeOf(found, "b")).toBe(found[1]);
 
     // Stale async rows from an earlier query are skipped while the refined query is loading.
     const stalePassage: Palette.PaletteItem = {
@@ -557,13 +542,13 @@ describe("what is typed", () => {
       highlights: [],
     };
     const isStale = (item: Palette.PaletteItem) => item.kind === "passage";
-    expect(palette.activeOf([stalePassage, ask], null, true, isStale)).toBeUndefined();
-    expect(palette.activeOf([stalePassage, ask], stalePassage.key, true, isStale)).toBeUndefined();
-    expect(palette.activeOf([stalePassage, ...found, ask], null, true, isStale)).toBe(found[0]);
-    expect(palette.activeOf([stalePassage, ask], null, false, () => false)).toBe(stalePassage);
+    expect(palette.activeOf([stalePassage], null, isStale)).toBeUndefined();
+    expect(palette.activeOf([stalePassage], stalePassage.key, isStale)).toBeUndefined();
+    expect(palette.activeOf([stalePassage, ...found], null, isStale)).toBe(found[0]);
+    expect(palette.activeOf([stalePassage], null, () => false)).toBe(stalePassage);
   });
 
-  test("words in conversations show the first message that holds them, and asking names the conversation", () => {
+  test("words in conversations show the first message that holds them", () => {
     const match: ConversationMatch = {
       conversation: {
         id: "c-carriers",
@@ -594,10 +579,5 @@ describe("what is typed", () => {
         excerpt: "Leeds Docks ends its lease on 31 December.",
       }),
     ]);
-    expect(shown(palette.askGroup("how long is the warranty", "New chat", en))).toEqual([
-      ["ask", ["Ask “how long is the warranty”"]],
-    ]);
-    const [ask] = palette.askGroup("保修期多长", "供应商审查", zh);
-    expect(ask?.items[0]).toMatchObject({ name: "提问“保修期多长”", meta: "在“供应商审查”里" });
   });
 });

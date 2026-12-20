@@ -35,7 +35,6 @@ beforeAll(async () => {
     incarnamind: bridge,
     matchMedia: () => ({ matches: false, addEventListener: () => undefined }),
     innerWidth: 1440,
-    location: { search: "?testAssistantPanel=1" },
   };
   opened = await import("../../src/renderer/src/openCited");
   store = await import("../../src/renderer/src/store");
@@ -183,7 +182,7 @@ const NOTE_AND_PAGE: WindowLayout = {
   assistant: DEFAULT_ASSISTANT,
 };
 
-describe("Open the current version leaves the assistant as the page it opens from found it", () => {
+describe("Open the current version keeps where the page was opened from", () => {
   const placeAssistant = vi.fn();
 
   beforeEach(() => {
@@ -203,30 +202,6 @@ describe("Open the current version leaves the assistant as the page it opens fro
     openDocument.mockClear();
     return { ...location, request: 1 };
   }
-
-  test("a page opened from the assistant opens its current version with the assistant still open", async () => {
-    const page = await pageOpenedFrom("assistant");
-    await opened.openCurrentVersionOf(page);
-    await openDocument.mock.results[0]?.value;
-    expect(openDocument.mock.calls[0]?.[0]).toMatchObject({ currentVersion: true });
-    expect(placeAssistant).not.toHaveBeenCalled();
-  });
-
-  test("a page opened from a Note opens its current version as before, the assistant folding for the room", async () => {
-    const page = await pageOpenedFrom("note");
-    await opened.openCurrentVersionOf(page);
-    await openDocument.mock.results[0]?.value;
-    expect(openDocument.mock.calls[0]?.[0]).toMatchObject({ currentVersion: true });
-    expect(placeAssistant).toHaveBeenCalledWith({ folded: true, foldedBy: null });
-  });
-
-  test("a page whose origin was not kept, as one saved before it was, is taken as opened from a Note", async () => {
-    const { citation, ...rest } = await pageOpenedFrom("assistant");
-    const { origin: _origin, ...kept } = citation;
-    await opened.openCurrentVersionOf({ ...rest, citation: kept });
-    await openDocument.mock.results[0]?.value;
-    expect(placeAssistant).toHaveBeenCalledWith({ folded: true, foldedBy: null });
-  });
 
   test("the current version it opens keeps the origin, so another round stays as the first", async () => {
     const page = await pageOpenedFrom("assistant");

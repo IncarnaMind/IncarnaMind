@@ -2,15 +2,12 @@
  * A model the lists beside the catalog don't name, and a listed one in a flow they don't admit it
  * to, is sent what main sends it, word for word (#489): every request of a Question, a follow-up
  * that keeps a Citation, an assistant turn, an assistant follow-up, and a Question and a check
- * whose record is fixed before the model writes on; and Claude Haiku 5.5's in a comparison
- * table's cell and a Meeting's notes. Each with its system prompt, messages, Tool definitions and
+ * whose record is fixed before the model writes on; and Claude Haiku 5.5's in a Meeting's notes. Each with its system prompt, messages, Tool definitions and
  * Tool results, against the requests recorded on main: so its Runs also end where main's do. A
  * change meant for every model, a prompt's or a Tool description's, records them again in the
  * same pull request: `npx vitest run tests/core/unlistedRequests.test.ts -u`.
  */
-import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test, vi } from "vitest";
-import type { Core } from "../../src/core";
 import { EDIT_INSTRUCTIONS, EDIT_INSTRUCTIONS_NAMED } from "../../src/core/edits/prompt";
 import { DRAFT_INSTRUCTIONS } from "../../src/core/skills/draft";
 import { askAssistant } from "../helpers/assistant";
@@ -21,9 +18,7 @@ import {
   shownPassages,
   transcriptCitations,
 } from "../helpers/citations";
-import { cellModel, compare } from "../helpers/comparisons";
-import { createTempDataFolder, startCore } from "../helpers/core";
-import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { createTempDataFolder } from "../helpers/core";
 import { connectToMind } from "../helpers/mindClient";
 import { heading, note, question, readMind, writeMind } from "../helpers/minds";
 import {
@@ -31,8 +26,8 @@ import {
   type ModelCall,
   type ScriptedReply,
   scriptedModel,
-  scriptedModels,
 } from "../helpers/models";
+import { normalised, requestsSent, withHaiku } from "../helpers/sentRequests";
 import { transcribingCore } from "../helpers/transcription";
 
 const SPRING = "Spring tides happen just after a new moon or a full moon.";
@@ -87,44 +82,6 @@ const fixingModel = (first: string, then: string) =>
     { judgesItsAnswers: true },
   );
 
-/** Claude Haiku 5.5, saved as the User saves it, its service allowed. */
-async function withHaiku(core: Core) {
-  core.on("consent.requested", (asked) => void core.respondToConsent(asked.requestId, true));
-  const saved = await core.saveChatProvider({
-    kind: "anthropic",
-    apiKey: "sk-test",
-    modelId: "claude-haiku-5-5",
-  });
-  if (saved.service) await core.allowDataFlow("chat", saved.service.id);
-}
-
-/** One cell of a comparison table, filled by Claude Haiku 5.5: every request it made. */
-async function cellFilled() {
-  const model = cellModel();
-  const core = startCore(await createTempDataFolder(), {
-    createChatModel: scriptedModels(model).createChatModel,
-  });
-  await withHaiku(core);
-  const sources = await createSourceFolder();
-  const [corvane] = await addAndProcess(core, [
-    await writeSourceFile(
-      sources,
-      "Corvane.txt",
-      "Corvane Agreement.\nTermination notice: 90 days.",
-    ),
-  ]);
-  if (!corvane) throw new Error("The Document wasn't added.");
-  const mind = await core.createMind({ title: "Shortlist" });
-  const client = await connectToMind(core, mind.id);
-  await compare(core, client, {
-    mindId: mind.id,
-    documentIds: [corvane.id],
-    questions: ["Termination notice"],
-  });
-  core.close();
-  return requests(model);
-}
-
 const PRICE = "We agreed the enterprise price is 45 dollars a seat";
 
 /** A Meeting's notes, one line under one heading, filled in by Claude Haiku 5.5 after Stop: every request it made. */
@@ -178,22 +135,8 @@ async function notesFilled() {
     timeout: 20_000,
   });
   core.close();
-  return requests(model);
+  return requestsSent(model);
 }
-
-const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g;
-
-/** The requests from the `from`th on, without what changes from run to run: ids, hashes and file dates. */
-const requests = (model: MockLanguageModelV4, from = 0) =>
-  model.doStreamCalls
-    .slice(from)
-    .map(({ prompt, tools, toolChoice, temperature, providerOptions }) => ({
-      prompt,
-      tools,
-      toolChoice,
-      temperature,
-      providerOptions,
-    }));
 
 /**
  * What the interface calls a Note was once a Mind in what the model reads (#2312); the Chinese
@@ -263,16 +206,10 @@ const ASKED = {
   },
 } as const;
 
-const normalised = (value: unknown) =>
-  `${JSON.stringify(value, null, 1)
-    .replace(UUID, "<id>")
-    .replace(/("promptCacheKey": )"[0-9a-f]+"/g, '$1"<hash>"')
-    .replace(/(file-(?:created|modified)=\\")\d{4}-\d{2}-\d{2}/g, "$1<date>")}\n`;
-
 describe("A model no list names, or one in a flow no list admits it to", {
   timeout: 60_000,
 }, () => {
-  test("is sent main's requests, word for word, for Questions, follow-ups, fixes and checks, as is Claude Haiku 5.5 for a cell and a Meeting's notes", async () => {
+  test("is sent main's requests, word for word, for Questions, follow-ups, fixes and checks, as is Claude Haiku 5.5 for a Meeting's notes", async () => {
     const asked = tidesModel();
     const inMind = await setUpWithDocuments(asked, [TIDES]);
     await askAndFinish(inMind.core, inMind.client, inMind.mind.id, FIRST);
@@ -321,13 +258,12 @@ describe("A model no list names, or one in a flow no list admits it to", {
 
     await expect(
       normalised({
-        question: requests(asked),
-        followUp: requests(followed, before),
-        assistant: requests(inAssistant).slice(0, turn),
-        assistantFollowUp: requests(inAssistant, turn),
-        fixedThenWritten: requests(fixed),
-        checkFixedThenVerdict: requests(checked),
-        haikuComparisonCell: await cellFilled(),
+        question: requestsSent(asked),
+        followUp: requestsSent(followed, before),
+        assistant: requestsSent(inAssistant).slice(0, turn),
+        assistantFollowUp: requestsSent(inAssistant, turn),
+        fixedThenWritten: requestsSent(fixed),
+        checkFixedThenVerdict: requestsSent(checked),
         haikuMeetingNotes: await notesFilled(),
       }),
     ).toMatchFileSnapshot("../fixtures/answers/unlisted-requests.json.snap");
@@ -440,7 +376,7 @@ describe("A model no list names, or one in a flow no list admits it to", {
       );
       expect(checked.some(({ place }) => place.includes(" › responseFormat › "))).toBe(true);
       // The request that asks again must carry every phrase, so a judge that names nothing can't pass.
-      const again = requests(reasked).find((request) =>
+      const again = requestsSent(reasked).find((request) =>
         JSON.stringify(request).includes("but no Tool did that"),
       );
       expect(again).toBeDefined();

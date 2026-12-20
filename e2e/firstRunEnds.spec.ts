@@ -30,8 +30,8 @@ import {
 
 /** What the two lines said, in each language: the count of steps left, and what to try next. */
 const GONE = {
-  en: { setup: /more to set up|Skip these steps/, next: /Try next|Compare documents in a table/ },
-  "zh-CN": { setup: /项可设置|跳过这些步骤/, next: /接下来可以试试|用表格对比文档/ },
+  en: { setup: /more to set up|Skip these steps/, next: /Try next/ },
+  "zh-CN": { setup: /项可设置|跳过这些步骤/, next: /接下来可以试试/ },
 } as const;
 
 let dataDir: string;

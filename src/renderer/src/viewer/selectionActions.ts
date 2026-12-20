@@ -16,7 +16,6 @@ import {
   type CitationCheckReason,
   type CitedSelection,
   type Document,
-  MOST_ASKED_QUOTES,
   type SelectedPart,
 } from "../../../core/api";
 import type { NodeJSON } from "../../../shared/blockJson";
@@ -29,9 +28,7 @@ import { type AddTarget, addInEditor } from "../addToNote";
 import { askFirstAgent } from "../askYourAi";
 import { citationAttributesOf } from "../citedSelection";
 import { writeClipboardHtml } from "../clipboard";
-import { focusComposer } from "../commands/assistant";
 import { readMindHandle } from "../commands/handles";
-import { holdsQuote, NO_MIND, useComposer } from "../composer";
 import { core } from "../core";
 import { flashBlocks } from "../editor/blockOrigins";
 import { sourceContext } from "../editor/copyCitations";
@@ -41,7 +38,6 @@ import { noteExtensions } from "../editor/noteSchema";
 import { whenMindEditor } from "../editor/openEditors";
 import { translateNow } from "../i18n";
 import { useNotices } from "../notices";
-import { hiddenForOwnAiNow } from "../ownAiPanel";
 import { exampleMindIds, useAppStore } from "../store";
 import { rangeTsv, type SheetRange } from "./sheetSelection";
 
@@ -252,21 +248,8 @@ async function askOwnAiAbout(asked: AskedQuote): Promise<void> {
  * the pick goes to it instead, and no chip waits (null).
  */
 export function putQuoteInComposer(asked: AskedQuote): AskedQuote | null {
-  if (hiddenForOwnAiNow()) {
-    void askOwnAiAbout(asked);
-    return null;
-  }
-  const composer = useComposer.getState();
-  const key = composer.seat?.mindId ?? NO_MIND;
-  const quotes = composer.draft(key).quotes ?? [];
-  if (!holdsQuote(quotes, asked)) {
-    if (quotes.length >= MOST_ASKED_QUOTES) {
-      throw new Error(translateNow("composer.quote.tooMany", { count: MOST_ASKED_QUOTES }));
-    }
-    composer.update(key, { quotes: [...quotes, asked] });
-  }
-  focusComposer();
-  return asked;
+  void askOwnAiAbout(asked);
+  return null;
 }
 
 /**

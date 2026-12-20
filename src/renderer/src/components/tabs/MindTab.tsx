@@ -1,17 +1,11 @@
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { mindName } from "../../../../shared/naming";
 import { isWordFile, isWordType } from "../../../../shared/wordFileTypes";
 import { useAskedState } from "../../askedChanges";
 import { files } from "../../core";
 import { useDropTarget } from "../../dragDrop";
-import {
-  CompareSheetSlotContext,
-  ComposerDockContext,
-  PageSlotsContext,
-  type ReviewShown,
-  WordPageContext,
-} from "../../editor/mindContext";
+import { PageSlotsContext, type ReviewShown, WordPageContext } from "../../editor/mindContext";
 import { mindEditor } from "../../editor/openEditors";
 import { useDraftScrollFollow } from "../../editor/useDraftScrollFollow";
 import { stopEditing } from "../../editWithAi";
@@ -19,15 +13,11 @@ import { useT } from "../../i18n";
 import { assistantTabOf } from "../../layoutSlice";
 import { useWritingProperties } from "../../mindStyles";
 import { useActiveConversation } from "../../ownAiInNote";
-import { useOwnAiOnly } from "../../ownAiPanel";
-import { useAskPillShown } from "../../quietAssistant";
 import { useReviewPanes, useRoomBeside } from "../../reviewPane";
 import { useAppStore } from "../../store";
 import { undoBandFor, useUndoPillBands } from "../../undoPill";
 import { useGroupsMerged } from "../../useWindowWidth";
 import { useWordImport } from "../../wordImport";
-import { NoteFootAsk } from "../assistant/NoteFootAsk";
-import { ExampleLine } from "../ExampleLine";
 import { ExportResultLine } from "../ExportResultLine";
 import { useIsExample } from "../GettingStarted";
 import { MoveDownIcon, PlusLineIcon } from "../icons";
@@ -41,7 +31,7 @@ import {
   useMeetingFootShown,
   useSheetOpen,
 } from "../meetings/MeetingFoot";
-import { ChatReadinessNotice } from "../providers/ChatReadinessNotice";
+import { NoteFootAsk } from "../noteAsk/NoteFootAsk";
 import { dropIntoClass } from "../sidebarRows";
 import { buttonStyle } from "../ui";
 import { ReadOnlyVersionView } from "../versions/ReadOnlyVersionView";
@@ -62,8 +52,8 @@ export function MindTab({ mindId }: { mindId: string }) {
   const [top, setTop] = useState<HTMLElement | null>(null);
   const [count, setCount] = useState<HTMLElement | null>(null);
   const [badge, setBadge] = useState<HTMLElement | null>(null);
+  const [example, setExample] = useState<HTMLElement | null>(null);
   const [ask, setAsk] = useState<HTMLElement | null>(null);
-  const [sheetSlot, setSheetSlot] = useState<HTMLElement | null>(null);
   const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const [foot, setFoot] = useState<HTMLDivElement | null>(null);
   const [fade, setFade] = useState<HTMLDivElement | null>(null);
@@ -73,7 +63,6 @@ export function MindTab({ mindId }: { mindId: string }) {
   const [outlineButton, setOutlineButton] = useState<HTMLElement | null>(null);
   const [outline, setOutline] = useState<HTMLElement | null>(null);
   const [onPaper, setOnPaper] = useState(false);
-  const assistantSlot = useContext(ComposerDockContext);
   const place = useTabPlace();
   const tabId = place?.tabId;
   // Its own controls, in the strip that shows it (#3765).
@@ -83,17 +72,8 @@ export function MindTab({ mindId }: { mindId: string }) {
   const read = useAppStore((state) => assistantTabOf(state.layout, merged)?.id === tabId);
   const wordDrop = useWordFileDrop();
   const writing = useWritingProperties(mindId);
-  const ownAiOnly = useOwnAiOnly();
   const meetingFoot = useMeetingFootShown(mindId);
   const meetingSheetOpen = useSheetOpen(tabId, mindId);
-  // The page fades out above the Ask pill a quiet assistant floats over it. Above the way to ask at
-  // the Note's own foot, the foot fades it, and only while something stands there (styles.css). A
-  // call's control at the foot puts the pill away (AskPill).
-  const floatingPill = useAskPillShown() && !meetingFoot;
-  // The Ask pill stands at the middle of all the groups, where a group's foot may be (#2527).
-  const besidePill = useAppStore(
-    (state) => floatingPill && !merged && (state.layout?.groups.length ?? 0) > 1,
-  );
   const review = useReviewShown(mindId);
   // The finished change is said once (#3762): where the active conversation shows its Undo for
   // this Note, the page draws no line of that change's own.
@@ -204,33 +184,27 @@ export function MindTab({ mindId }: { mindId: string }) {
                   <div ref={setTop} data-testid="mind-top-slot" />
                   <EventBar mindId={mind.id} />
                   <MeetingInMind mindId={mind.id} />
-                  {/* The example works without a chat model: it says so in its Answer instead. */}
-                  {/* With only their own AI, the Note's foot says what asking needs (#3764). */}
-                  {!isExample && ownAiOnly === false && <ChatReadinessNotice mindId={mind.id} />}
-                  <ComposerDockContext.Provider value={read ? assistantSlot : null}>
-                    <PageSlotsContext.Provider
-                      value={{
-                        top,
-                        menu: viewingThis ? null : (placed?.controls ?? null),
-                        more: viewingThis ? null : (placed?.more ?? null),
-                        count,
-                        badge: viewingThis ? null : badge,
-                        review: review.slot,
-                        reviewShown,
-                        outlineButton,
-                        outline,
-                        ask,
-                        suspended: viewingThis,
-                        front: read,
-                      }}
-                    >
-                      <CompareSheetSlotContext.Provider value={sheetSlot}>
-                        <WordPageContext.Provider value={setOnPaper}>
-                          <MindEditor mindId={mind.id} />
-                        </WordPageContext.Provider>
-                      </CompareSheetSlotContext.Provider>
-                    </PageSlotsContext.Provider>
-                  </ComposerDockContext.Provider>
+                  <PageSlotsContext.Provider
+                    value={{
+                      top,
+                      menu: viewingThis ? null : (placed?.controls ?? null),
+                      more: viewingThis ? null : (placed?.more ?? null),
+                      count,
+                      badge: viewingThis ? null : badge,
+                      review: review.slot,
+                      reviewShown,
+                      outlineButton,
+                      outline,
+                      example,
+                      ask,
+                      suspended: viewingThis,
+                      front: read,
+                    }}
+                  >
+                    <WordPageContext.Provider value={setOnPaper}>
+                      <MindEditor mindId={mind.id} />
+                    </WordPageContext.Provider>
+                  </PageSlotsContext.Provider>
                   <MakeSkillCard mindId={mind.id} />
                 </div>
               </article>
@@ -238,13 +212,12 @@ export function MindTab({ mindId }: { mindId: string }) {
                 ref={setFade}
                 aria-hidden="true"
                 data-testid="ask-pill-fade"
-                data-pill={floatingPill || undefined}
                 className="ask-pill-fade"
               />
             </div>
             {/* A meeting's one place is its control at the foot and the sheet it raises (#3762). */}
             {meetingFoot && <MeetingSheet mindId={mind.id} />}
-            <div className={`mind-foot-slot ${besidePill ? "mind-foot-slot--over-pill" : ""}`}>
+            <div className="mind-foot-slot">
               <div ref={setCount} className="mind-foot-count" />
               {showGoToWriting && (
                 <button
@@ -267,7 +240,9 @@ export function MindTab({ mindId }: { mindId: string }) {
             className={`note-ask-foot ${meetingFoot ? "note-ask-foot--meeting" : ""}`}
             style={{ paddingRight: scrollbar }}
           >
-            {isExample && <ExampleLine mindId={mind.id} />}
+            {isExample && (
+              <div ref={setExample} data-mind-id={mind.id} className="mind-measure example-line" />
+            )}
             {meetingFoot ? (
               <div className="mind-measure meeting-foot-row">
                 <MeetingFoot mindId={mind.id} />
@@ -281,8 +256,6 @@ export function MindTab({ mindId }: { mindId: string }) {
         </div>
         <div ref={review.setSlot} data-shown={reviewShown} className="review-slot" />
       </div>
-      {/* The Compare Documents sheet docks here, in the column's measure, below the note. */}
-      <div ref={setSheetSlot} className="compare-sheet-dock" />
       <ExportResultLine mindId={mind.id} />
     </div>
   );
@@ -361,7 +334,7 @@ export function NoTabOpen() {
     if (creating) return;
     setCreating(true);
     try {
-      await createMind({ titled: true });
+      await createMind({ titled: true, discardIfLeftEmpty: true });
     } finally {
       setCreating(false);
     }

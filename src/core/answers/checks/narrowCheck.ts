@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import type * as Y from "yjs";
-import { recordCheckRead } from "../../../shared/checkRead";
 import { isSkippedLine } from "../../../shared/mindCheck";
 import type {
   NarrowCheckTarget,
@@ -108,20 +107,6 @@ export function isLineSkipped(
     return resolvedBasis.isSkipped(sentence.blockId, sentence.occurrence, sentence.text);
   }
   return isSkippedLine(skipped, sentence.blockId, sentence.key);
-}
-
-export function recordOutsideCheckRead(
-  blocks: Y.XmlFragment,
-  request: string,
-  sessionReadIds: readonly string[] | null | undefined,
-): void {
-  if (!blocks.doc || sessionReadIds == null) return;
-  const liveOutsideRequests = new Set(
-    markedSentences(blocks)
-      .filter(({ check }) => check.outside === true && check.providerId === null)
-      .map(({ check }) => check.request),
-  );
-  recordCheckRead(blocks.doc, request, sessionReadIds, liveOutsideRequests);
 }
 
 /** Appends single-sentence check instructions to the standard `how` rules when needed (#4265). */

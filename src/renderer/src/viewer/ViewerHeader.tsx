@@ -19,7 +19,6 @@ import { InlineName } from "../components/InlineName";
 import { AreaIcon, DocumentLineIcon } from "../components/icons";
 import { ObjectMenu, useObjectMenu } from "../components/ObjectMenu";
 import { ProblemLine } from "../components/ProblemLine";
-import { DocumentTagChips } from "../components/TagChips";
 import { useVersionView } from "../components/versions/useVersions";
 import { VersionChip, VersionsMenuItem } from "../components/versions/VersionChip";
 import { useLeftOutOfEvidence } from "../evidence";
@@ -224,7 +223,7 @@ function Toolbar({
   }
 
   // Every non-historical Document renders a Check pill (disabled when uncheckable), so narrow
-  // fold widths count it without triggering the wider 800px tag-hiding rule on transcripts/images.
+  // fold widths count it.
   const hasCheckPill = Boolean(document && !viewingOldVersion);
   const hasCheck =
     hasCheckPill &&
@@ -297,10 +296,7 @@ ${sourceOf(document)}`
             </button>
           ) : null}
         </div>
-        <div className="viewer-name-area">
-          {document && <YourNoteLabel item={document} />}
-          {document && isListedDocument(document) && <DocumentTagChips document={document} />}
-        </div>
+        <div className="viewer-name-area">{document && <YourNoteLabel item={document} />}</div>
         {fetchedAt && (
           <span data-testid="viewer-web-fetched" className="viewer-meta">
             {t("webPages.fetched", { date: pageDate(fetchedAt, language) })}

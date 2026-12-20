@@ -10,7 +10,7 @@ import {
   STREAMING_ZIPFORMER_ZH_EN,
 } from "../../src/core/transcription/model";
 import { createTempDataFolder } from "../helpers/core";
-import { startModelServer } from "../helpers/embedding";
+import { startModelServer, waitForPartialFile } from "../helpers/embedding";
 import { recordingLog } from "../helpers/log";
 
 const disk = vi.hoisted(() => ({ full: false }));
@@ -138,12 +138,15 @@ describe.each(["embedding", "speech"] as const)("%s downloads", (kind) => {
 
   test("a stopped download keeps its bytes and resumes on retry", async () => {
     const { server, folder, create } = await fixture();
-    server.behave("model.bin", { cutAfter: 40_000 });
+    server.behave("model.bin", { stallAfter: 40_000 });
     const model = create();
     model.ensure();
+    const partial = join(folder, "model.bin.partial");
+    await waitForPartialFile(partial);
+    server.release();
     await vi.waitFor(() => expect(model.status().state).toBe("failed"));
     expect(model.status().error?.kind).toBe("network");
-    const kept = (await stat(join(folder, "model.bin.partial"))).size;
+    const kept = (await stat(partial)).size;
     expect(kept).toBeGreaterThan(0);
     server.behave("model.bin", {});
     model.retry();
@@ -157,9 +160,7 @@ describe.each(["embedding", "speech"] as const)("%s downloads", (kind) => {
     server.behave("model.bin", { chunkDelayMs: 80 });
     const first = create();
     first.ensure();
-    await vi.waitFor(async () =>
-      expect((await stat(join(folder, "model.bin.partial"))).size).toBeGreaterThan(0),
-    );
+    await waitForPartialFile(join(folder, "model.bin.partial"));
     first.close();
     await vi.waitFor(() => expect(server.requests[0]?.closed).toBe(true));
     const kept = (await stat(join(folder, "model.bin.partial"))).size;

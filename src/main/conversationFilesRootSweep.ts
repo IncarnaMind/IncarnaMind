@@ -9,9 +9,9 @@ import {
 import { EVERY_CONVERSATION } from "../core/agents/conversationFilesWork";
 import {
   canSafelyClearDir,
-  readManifestStatus,
   removeMirroredFolder,
   runBatchedAll,
+  wholeLibraryOf,
 } from "./conversationFilesDirs";
 import { clearOneConversationFolder } from "./conversationFilesEvict";
 import { errorCode } from "./conversationFilesIo";
@@ -58,8 +58,7 @@ export async function markUnfinishedPendingClear(
   }
   for (const key of keys) {
     const folder = deps.knownFolders.get(key);
-    const read = folder ? await readManifestStatus(folder) : null;
-    const libraryDir = read?.kind === "ok" ? read.manifest.libraryDir : undefined;
+    const libraryDir = folder ? await wholeLibraryOf(folder) : undefined;
     await deps.state.markPendingClear(key, folder ? { folder, libraryDir } : undefined);
   }
 }

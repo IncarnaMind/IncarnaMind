@@ -7,6 +7,7 @@ export const messages = {
   "linkedFolders.locate.pickTitle": "定位“{name}”",
   "linkedFolders.locateAction": "定位文件夹…",
   "linkedFolders.more": "{name} 的更多操作",
+  "linkedFolders.noAccess.notice": "IncarnaMind 无权读取“{folder}”。",
   "linkedFolders.nothingToRead.notice":
     "“{folder}”里还没有 IncarnaMind 能读取的文件。之后放进去的文件会自动读取。",
   "linkedFolders.pause": "暂停读取",
@@ -47,6 +48,8 @@ export const messages = {
   "linkedFolders.state.indexing": "正在读取 {indexed}/{files} 个文件",
   "linkedFolders.state.indexing.compact": "{indexed}/{files}",
   "linkedFolders.state.indexing.full": "正在读取 {files} 个文件，已完成 {indexed} 个，最新的优先",
+  "linkedFolders.state.noAccess": "无权访问",
+  "linkedFolders.state.noAccess.full": "IncarnaMind 无权读取这个文件夹。",
   "linkedFolders.state.onlineOnly": "{count} 个仅在云端",
   "linkedFolders.state.onlineOnly.full.one": "1 个仅在云端的文件尚未下载，因此尚未读取",
   "linkedFolders.state.onlineOnly.full.other": "{count} 个仅在云端的文件尚未下载，因此尚未读取",
@@ -63,4 +66,7 @@ export const messages = {
   "linkedFolders.unlink.notes": "其中的笔记仍留在文件夹“{folder}”中。",
   "linkedFolders.unlink.title": "移除关联文件夹“{name}”？",
   "linkedFolders.unlinkAction": "移除关联文件夹…",
+  "linkedFolders.unreadableFolders.one": "IncarnaMind 无权读取其中的“{folder}”。",
+  "linkedFolders.unreadableFolders.other":
+    "IncarnaMind 无权读取其中的 {count} 个文件夹，包括“{folder}”。",
 } satisfies Record<keyof typeof english, string>;

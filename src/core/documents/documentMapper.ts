@@ -5,8 +5,6 @@ import type {
   DocumentFileStatus,
   DocumentKind,
   DocumentStatus,
-  ProviderErrorKind,
-  TaggingState,
   TranscriptSpeakers,
 } from "../api";
 import { referenceOf } from "../referenceRecords/store";
@@ -15,8 +13,19 @@ import type { Database } from "../storage";
 import { tagsOfDocument } from "../tags";
 import { isPlaceholderDate } from "./creationDate";
 import { fileCreatedAt, parseFileProperties } from "./fileProperties";
+import { tooLargeLimit } from "./formats/errors";
+import { fileSizeLimit } from "./readFreshness";
 import { type DocumentSideTables, loadDocumentSides } from "./sideTables";
 import { webPageInfo } from "./web/store";
+
+/**
+ * The limit a "too-large" failure is over, where it is the file's own size: a part, or parts
+ * together, over theirs isn't a number the User can see in the file's size.
+ */
+function tooLargeLimitOf(kind: string, message: string | null): Pick<DocumentFailure, "limit"> {
+  const limit = message === null ? null : tooLargeLimit(message);
+  return limit !== null && limit === fileSizeLimit(kind as DocumentKind) ? { limit } : {};
+}
 
 export interface DocumentMapperRow {
   id: string;
@@ -31,10 +40,6 @@ export interface DocumentMapperRow {
   unread_parts: string | null;
   read_hidden_sheets: number;
   folder_id: string | null;
-  tagging_status: string;
-  tagging_error_kind: string | null;
-  tagging_error_message: string | null;
-  tagging_error_resets_at: string | null;
   embedding_model: string | null;
   path: string;
   linked_folder_id: string | null;
@@ -66,8 +71,6 @@ export interface DocumentMapperDeps<TRow extends DocumentMapperRow> {
   log: Logger;
   parseUnreadParts(raw: string | null): Document["unreadParts"];
   readStoredSpeakers(raw: string | null): { speakers: TranscriptSpeakers | null; dropped: number };
-  taggingOf(status: string, taggingStatus: string, hasHead: boolean): TaggingState;
-  hasHead(row: TRow): boolean;
   statusOf(row: TRow): DocumentStatus;
   progressOf(row: TRow): Document["progress"];
   scanProgressOf(documentId: string): Document["scan"];
@@ -115,7 +118,6 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
       loggedSpeakers.add(row.id);
       log.warn("documents.speakersUnreadable", { documentId: row.id, dropped: speakers.dropped });
     }
-    const tagging = deps.taggingOf(row.status, row.tagging_status, deps.hasHead(row));
     const status = deps.statusOf(row);
     const failed = status === "failed";
     const stillReading = deps.stillReadingOf(row);
@@ -143,12 +145,14 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
             message: row.failure_message ?? "",
             ...(row.failure_reason === "pages-unread"
               ? { pages: deps.unreadPages(row) }
-              : row.failure_reason === "forms-unread"
-                ? (() => {
-                    const pages = deps.unreadPages(row);
-                    return pages.length > 0 ? { pages } : {};
-                  })()
-                : {}),
+              : row.failure_reason === "too-large"
+                ? tooLargeLimitOf(row.kind, row.failure_message)
+                : row.failure_reason === "forms-unread"
+                  ? (() => {
+                      const pages = deps.unreadPages(row);
+                      return pages.length > 0 ? { pages } : {};
+                    })()
+                  : {}),
           }
         : null,
       unreadParts,
@@ -156,17 +160,6 @@ export function createDocumentMapper<TRow extends DocumentMapperRow>(
       readHiddenSheets: row.read_hidden_sheets === 1,
       folderId: row.folder_id,
       tags: sides ? (sides.tags.get(row.id) ?? []) : tagsOfDocument(db, row.id),
-      tagging,
-      taggingError:
-        tagging === "failed" || (tagging === "waiting-for-provider" && row.tagging_error_kind)
-          ? {
-              kind: (row.tagging_error_kind ?? "unknown") as ProviderErrorKind,
-              message: row.tagging_error_message ?? "",
-              ...(row.tagging_error_resets_at !== null && {
-                resetsAt: row.tagging_error_resets_at,
-              }),
-            }
-          : null,
       creationDate:
         row.creation_date && !isPlaceholderDate(row.creation_date) ? row.creation_date : null,
       modifiedAt: row.file_mtime_ms === null ? null : new Date(row.file_mtime_ms).toISOString(),

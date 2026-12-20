@@ -1,7 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import type { CoreBridge } from "../src/core/api";
 import {
   allPage,
   documentInAll,
@@ -50,15 +49,6 @@ async function moveRow(window: Page, row: Locator, folder: string) {
   await expect(picker.getByTestId("move-to-search")).toBeFocused();
   await pointAndClick(window, picker.getByTestId("move-to-option").filter({ hasText: folder }));
   await expect(picker).toBeHidden();
-}
-
-/** Get info on a row, as ⌘I: its panel. Esc closes it. */
-async function infoOf(window: Page, row: Locator): Promise<Locator> {
-  await row.locator("[data-row-main]").focus();
-  await window.keyboard.press("ControlOrMeta+i");
-  const panel = window.getByTestId("info-panel");
-  await expect(panel).toBeVisible();
-  return panel;
 }
 
 test("Folders, search, edits and removal in All update the index while originals stay in place", async () => {
@@ -117,39 +107,6 @@ test("Folders, search, edits and removal in All update the index while originals
       .toBe(true);
     await row.getByTestId("all-open").click();
     await expect(window.getByTestId("viewer")).toBeVisible();
-  } finally {
-    await app.close();
-  }
-});
-
-test("a Document waiting for Ollama says why in the interface language, in its info", async () => {
-  const { app, window } = await launchApp(dataDir);
-  try {
-    await dismissChatSetup(window);
-    await assertNoBuiltInChatModel(window);
-    await makeFolders(window, [{ name: "Papers", description: "Scientific papers" }]);
-    // A port nothing listens on: Auto finds no Ollama, and the Document waits.
-    await (await coreOf(window)).evaluate((core) =>
-      core.saveLibrarySettings({
-        classifier: { kind: "auto", baseUrl: "http://127.0.0.1:9" },
-        automatic: true,
-        turnOn: true,
-      }),
-    );
-    await window.evaluate(async () =>
-      (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.updateSettings({
-        user: { language: "zh-CN" },
-      }),
-    );
-    const path = join(sources, "Tides.txt");
-    await writeFile(path, "Spring tides happen at new moon and at full moon.");
-    await addDocuments(window, [path]);
-    await (await coreOf(window)).evaluate((core) => core.classifyDocuments());
-    await openAll(window);
-    const info = await infoOf(window, documentInAll(window, "Tides"));
-    const organized = info.getByTestId("info-organize");
-    await expect(organized).toContainText("启动 Ollama 后，才能使用本地自动分类。");
-    await expect(organized).not.toContainText("Start Ollama");
   } finally {
     await app.close();
   }

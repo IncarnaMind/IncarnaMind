@@ -212,5 +212,3 @@ export function createMindSources(deps: MindSourcesDependencies) {
     },
   };
 }
-
-export type MindSources = ReturnType<typeof createMindSources>;

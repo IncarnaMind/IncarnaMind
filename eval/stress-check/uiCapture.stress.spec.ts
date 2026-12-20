@@ -734,6 +734,7 @@ test.describe("UI/UX Full-Window Capture Suite for Check (#4226)", () => {
         configPath,
         JSON.stringify({
           mode: "normal",
+          referenceLines: paper.referenceLines,
           truth: [
             {
               match: "Alderwick Berth 1 handled 511 vessels",
@@ -787,16 +788,7 @@ test.describe("UI/UX Full-Window Capture Suite for Check (#4226)", () => {
           },
           [pdfPath, docxPath, pptxPath, xlsxPath, notesPath],
         );
-        await expectReadyDocuments(window, 4);
-        await expect
-          .poll(async () =>
-            window.evaluate(async () => {
-              const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-              const all = await bridge.listDocuments();
-              return all.filter((d) => d.status === "ready" || d.status === "no-text").length;
-            }),
-          )
-          .toBe(5);
+        await expectReadyDocuments(window, 5);
         const docs = await window.evaluate(() =>
           (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind.listDocuments(),
         );

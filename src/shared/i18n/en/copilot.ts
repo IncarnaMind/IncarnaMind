@@ -10,7 +10,7 @@ export const messages = {
   "copilot.notice.sends":
     "What you ask, edit or check, with the notes and the parts of your Documents it needs, goes to GitHub.",
   "copilot.notice.sends.details":
-    "Your Questions, the note you’re in, passages from your Documents, and Document text for Tags go to GitHub under your account.",
+    "Your Questions, the note you’re in and passages from your Documents go to GitHub under your account.",
   "copilot.notice.title": "Use your Copilot plan",
   "copilot.notice.usage": "Answers count toward your Copilot plan’s usage limits.",
   "copilot.plan.business": "Copilot Business",

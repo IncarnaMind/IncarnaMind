@@ -22,7 +22,6 @@ import type {
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
 import { LANGUAGES, type Language } from "../language";
 import type { Database } from "../storage";
-import type { TagDecision } from "./classify";
 import {
   isTagKind,
   KIND_COLOURS,
@@ -264,7 +263,7 @@ export function createTags(db: Database, now: () => string, language: () => Lang
     source: TagSource,
     at: string,
     deletedAt: string | null = null,
-    decision: Pick<TagDecision, "confidence"> & { needsReview?: boolean } = { confidence: null },
+    decision: { confidence: number | null; needsReview?: boolean } = { confidence: null },
   ) =>
     db.run(
       `INSERT INTO document_tags
@@ -752,26 +751,6 @@ export function createTags(db: Database, now: () => string, language: () => Lang
             );
         }
         return [...changed];
-      });
-    },
-
-    /**
-     * Puts these Tags on a Document as Research's own, where neither the User nor anything else
-     * has: a Tag the User added or took off there, and a deleted Tag, are left alone. Returns
-     * whether its Tags changed. Run it in the caller's transaction.
-     */
-    addAutomatic(documentId: string, tagIds: readonly string[]): boolean {
-      return db.transaction(() => {
-        const at = now();
-        const decided = new Set(owned(documentId));
-        const live = new Set(list().map((tag) => tag.id));
-        let changed = false;
-        for (const tagId of new Set(tagIds)) {
-          if (!live.has(tagId) || decided.has(tagId) || liveLink(documentId, tagId)) continue;
-          insertLink(documentId, tagId, "automatic", at);
-          changed = true;
-        }
-        return changed;
       });
     },
   };

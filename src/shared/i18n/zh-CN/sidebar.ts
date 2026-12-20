@@ -25,6 +25,5 @@ export const messages = {
   "sidebar.search": "搜索",
   "sidebar.settings": "设置",
   "sidebar.show": "显示侧边栏",
-  "sidebar.show.taggingNeedsYou": "显示侧边栏 · 打标签需要你处理",
   "sidebar.shown.announce": "侧边栏已显示",
 } satisfies Record<keyof typeof english, string>;

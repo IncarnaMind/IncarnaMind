@@ -5,6 +5,7 @@ import { figureRunsOfAnswer } from "../../../shared/figureRuns";
 import { conversationName } from "../../../shared/naming";
 import { citedBy } from "../answerSteps";
 import { CallStartsContext, useCallStarts } from "../callStarts";
+import { AnswerText } from "../editor/AnswerText";
 import { AskedQuoteLines } from "../editor/AskedQuotes";
 import { ConversationIdContext } from "../editor/mindContext";
 import { useT } from "../i18n";
@@ -13,7 +14,6 @@ import {
   closeOldConversation,
   useOldConversationSheet,
 } from "../oldConversationSheet";
-import { AnswerText } from "./assistant/AnswerText";
 import { CloseLineIcon } from "./icons";
 import { dialogFrameClass } from "./ui";
 import { useBackdropClose, useModal } from "./useModal";
@@ -176,7 +176,6 @@ function ReadOnlyAnswer({ answer, sought }: { answer: ConversationAnswer; sought
         >
           {written && (
             <AnswerText
-              answerId={id}
               blocks={blocks}
               figureRuns={figureRunsOfAnswer(answer, blocks)}
               label={t("answer.label")}

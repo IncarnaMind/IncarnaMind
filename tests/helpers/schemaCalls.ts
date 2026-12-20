@@ -10,12 +10,8 @@ import { retryQuotes } from "../../src/core/answers/quoteRetry";
 import { citeUnmarked } from "../../src/core/answers/unmarkedQuotes";
 import { createWindowBudget } from "../../src/core/answers/window";
 import { judgeWorkingText } from "../../src/core/answers/workingText";
-import { chatGroupClassifier } from "../../src/core/library/classifier";
-import { chatPlanModel } from "../../src/core/library/planModel";
 import type { ChatLanguageModel } from "../../src/core/providers/models";
 import { suggestionSchema } from "../../src/core/suggestions/prompt";
-import { chatClassifier } from "../../src/core/tags/classify";
-import { TAG_KINDS } from "../../src/core/tags/kinds";
 
 /** Every call under src/core that makes a model reply to a schema, and the names of the schemas it sends. */
 export const SCHEMA_CALLS = {
@@ -25,10 +21,7 @@ export const SCHEMA_CALLS = {
   "answers/quoteRetry.ts": ["quotes"],
   "answers/unmarkedQuotes.ts": ["citations"],
   "answers/workingText.ts": ["parts"],
-  "library/classifier.ts": ["document_group"],
-  "library/planModel.ts": ["folder_plan", "placements", "subfolders"],
   "suggestions/index.ts": ["suggestion"],
-  "tags/classify.ts": ["document_tags"],
 } as const;
 
 const PASSAGE = "Spring tides happen at new moon and at full moon.";
@@ -85,45 +78,6 @@ export async function callEverySchema(model: ChatLanguageModel): Promise<AnswerE
     names: () => null,
     signal,
   });
-  const tags = [{ id: "t-report", name: "Report", description: "A report of findings" }];
-  const excerpt = { name: "QBR", kind: "pdf" as const, pageCount: 2, text: "Quarterly review." };
-  await chatClassifier(model).decide({ tags, excerpt, signal });
-  await chatClassifier(model).decideMany?.({
-    documents: [
-      { ref: "D1", excerpt, tags },
-      { ref: "D2", excerpt: { ...excerpt, name: "QBR 2" }, tags: [] },
-    ],
-    kinds: TAG_KINDS,
-    language: "en",
-    signal,
-  });
-  await chatGroupClassifier(model, false).organize(
-    [
-      {
-        id: "g-reports",
-        name: "Reports",
-        description: "Reports",
-      },
-    ],
-    tags,
-    excerpt,
-    signal,
-  );
-  const plan = chatPlanModel(model);
-  const sampled = { ref: "D1", name: "QBR", type: "PDF, 2 pages", text: "Quarterly review." };
-  const reports = { id: "g-reports", name: "Reports", description: "Reports" };
-  await plan.sort(
-    {
-      documents: [sampled],
-      folders: [reports],
-      language: "en",
-      within: null,
-      aim: { least: 3, most: 7 },
-    },
-    signal,
-  );
-  await plan.place([sampled], [reports], signal);
-  await plan.nameSubfolders([{ ref: "G1", parent: "Reports", documents: [sampled] }], "en", signal);
   await generateText({
     model,
     prompt: "Continue the paragraph: Spring tides come at new moon.",

@@ -1,7 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page, test } from "@playwright/test";
-import { translate } from "../src/shared/i18n";
 import { documentsInAll, openAll } from "./all";
 import {
   addDocuments,
@@ -12,7 +11,6 @@ import {
   dismissChatSetup,
   launchApp,
   motionSettled,
-  openManageTags,
   pointAndClick,
   removeDataFolder,
   setLanguage,
@@ -92,23 +90,6 @@ for (const language of ["en", "zh-CN"] as const) {
           minds,
         );
         await window.keyboard.press("Escape");
-
-        await openManageTags(window, language);
-        const tags = window.getByTestId("tags-dialog");
-        const search = tags.getByTestId("tag-search");
-        await pointAndClick(window, search);
-        await window.keyboard.type("caiwu");
-        await selectAll(search);
-        await window.keyboard.type("cw");
-        await expect(search).toHaveValue("cw");
-        await selectAll(search);
-        await window.keyboard.press("Backspace");
-        await expect(search).toHaveValue("");
-        await pointAndClick(
-          window,
-          tags.getByRole("button", { name: translate(language, "tags.dialog.done"), exact: true }),
-        );
-        await expect(tags).toBeHidden();
 
         await window.keyboard.press("ControlOrMeta+,");
         const settings = await showSettingsPage(window, "ai");

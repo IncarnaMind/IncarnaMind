@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { AskedQuote, CitationLocation } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
-import { areaCheck, areaLabel } from "../../src/renderer/src/editor/areaWords";
+import { areaLabel } from "../../src/renderer/src/editor/areaWords";
 import { translate } from "../../src/shared/i18n";
 
 const t =
@@ -49,55 +49,5 @@ describe("an area's chip words", () => {
   test("names no place where its section has no heading, rather than a trailing separator", () => {
     expect(areaLabel(quote(headingless), t("en"))).toEqual({ where: "", label: "Figure" });
     expect(areaLabel(quote(headingless), t("zh-CN"))).toEqual({ where: "", label: "图" });
-  });
-
-  test("says the figure's words were found, with and without a place", () => {
-    expect(areaCheck(quote(page, "found", null), "p. 7", t("en"))).toBe(
-      "The figure’s words were found on p. 7",
-    );
-    expect(areaCheck(quote(headingless, "found", null), "", t("en"))).toBe(
-      "The figure’s words were found.",
-    );
-    expect(areaCheck(quote(page, "found", null), "第 7 页", t("zh-CN"))).toBe(
-      "已在第 7 页找到图中的文字",
-    );
-    expect(areaCheck(quote(headingless, "found", null), "", t("zh-CN"))).toBe("已找到图中的文字。");
-  });
-
-  test("says Picture, not checked only for a picture's reason", () => {
-    expect(areaCheck(quote(page, "cant-check", "picture"), "p. 7", t("en"))).toBe(
-      "Picture, not checked",
-    );
-    expect(areaCheck(quote(page, "cant-check", "picture"), "第 7 页", t("zh-CN"))).toBe(
-      "图片，未核对",
-    );
-  });
-
-  test("gives any other can't-check its own words, not the picture's", () => {
-    expect(areaCheck(quote(headingless, "cant-check", "unsure-word"), "", t("en"))).toBe(
-      "Check the page",
-    );
-    expect(areaCheck(quote(headingless, "cant-check", "document-removed"), "", t("en"))).toBe(
-      "Can’t check",
-    );
-    expect(areaCheck(quote(headingless, "cant-check", "unsure-word"), "", t("zh-CN"))).toBe(
-      "请核对原页",
-    );
-    expect(areaCheck(quote(headingless, "cant-check", "document-removed"), "", t("zh-CN"))).toBe(
-      "无法核对",
-    );
-  });
-
-  test("gives a not-found area the Citation's badge", () => {
-    expect(areaCheck(quote(page, "not-found", null), "p. 7", t("en"))).toBe(
-      "Quote not found on p. 7",
-    );
-    expect(areaCheck(quote(page, "not-found", null), "第 7 页", t("zh-CN"))).toBe(
-      "未在第 7 页找到引文",
-    );
-  });
-
-  test("says nothing before a check", () => {
-    expect(areaCheck(quote(page), "p. 7", t("en"))).toBe("");
   });
 });

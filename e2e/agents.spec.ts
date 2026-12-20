@@ -12,6 +12,7 @@ import {
   launchApp,
   removeDataFolder,
 } from "./app";
+import { checkClaudeDesktopInstall } from "./claudeDesktop";
 
 test.skip(
   !SHOW_AGENT_CONNECTION,
@@ -100,3 +101,10 @@ test("an agent reaches the app through the shipped shim, and cites only its Fold
     await agent.close();
   }
 });
+
+for (const language of ["en", "zh-CN"] as const) {
+  test(`Claude Desktop can cite a Document from the install file opened by Connect (${language})`, async () => {
+    const { app, window } = await launchApp(dataDir);
+    await checkClaudeDesktopInstall(app, window, sources, language);
+  });
+}

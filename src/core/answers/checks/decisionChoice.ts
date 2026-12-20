@@ -8,11 +8,11 @@
  */
 import type { CheckDecisionModel, CheckDecisionStatus, DataKind, ExternalService } from "../../api";
 import type { Consent } from "../../consent";
-import { InvalidInputError, TaggingNotReadyError } from "../../errors";
+import { DecisionHostNotReadyError, InvalidInputError } from "../../errors";
 import { DECISION_HOST_ENTRIES, isDecisionModelChoice } from "../../providers/catalog/decisions";
+import type { DecisionHosts } from "../../providers/decisionHosts";
 import { classifyProviderError } from "../../providers/providerErrors";
 import { slots } from "../../runs/stop";
-import type { DecisionHosts } from "../../tags/decisionHosts";
 import type { DecisionReader } from "./decisionFirst";
 import { decisionLinesFor, MEASURED_DECISION_MODELS } from "./decisionLines";
 
@@ -42,8 +42,6 @@ export interface DecisionChoiceOptions {
   checksService(): ExternalService | null;
   readsByDefault?: boolean;
 }
-
-export type DecisionChoice = ReturnType<typeof createDecisionChoice>;
 
 export function createDecisionChoice(options: DecisionChoiceOptions) {
   const { hosts, consent } = options;
@@ -175,7 +173,7 @@ export function createDecisionChoice(options: DecisionChoiceOptions) {
       const ask = await hosts
         .asker(choice.host, choice.modelId, "decision-checks", LIMITS)
         .catch((error: unknown) => {
-          if (error instanceof TaggingNotReadyError) return null;
+          if (error instanceof DecisionHostNotReadyError) return null;
           throw error;
         });
       if (!ask) return null;

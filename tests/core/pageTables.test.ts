@@ -250,6 +250,82 @@ describe("tables on a page", () => {
     expect(textLayerParts(references)).toBeNull();
   });
 
+  const labelsAndValues = (rows: readonly (readonly string[])[]) =>
+    rows.flatMap((row, index) =>
+      line(700 - index * 14, [
+        [row[0] ?? "", 72],
+        [row[1] ?? "", 220],
+      ]),
+    );
+
+  // protects=a PDF's table of labels and values keeps every row as a row, none said under another row's cells (#3318); fails_when=a row of a label and its value is read as the columns' headings
+  test.each([
+    [
+      "words above its figures",
+      [
+        ["Founded", "2019"],
+        ["Head office", "Port Ellery"],
+        ["Chair", "Dana Reyes"],
+        ["Auditor", "Hale and Co"],
+        ["Staff", "240"],
+        ["Offices", "12"],
+      ],
+    ],
+    [
+      "as many words as figures",
+      [
+        ["Founded", "2019"],
+        ["Staff", "240"],
+        ["Offices", "12"],
+        ["Head office", "Port Ellery"],
+        ["Chair", "Dana Reyes"],
+      ],
+    ],
+    [
+      "in Chinese",
+      [
+        ["成立年份", "2019"],
+        ["总部", "东港"],
+        ["董事长", "林岚"],
+        ["审计机构", "恒信会计师事务所"],
+        ["员工人数", "240"],
+        ["办公室", "12"],
+      ],
+    ],
+  ])(
+    "a table of labels and values, a year in its first row, %s, keeps every row (#3318)",
+    (_shape, rows) => {
+      expect(tables(labelsAndValues(rows))).toEqual([{ headings: ["", ""], rows }]);
+    },
+  );
+
+  test("a table of labels and mostly words, a year in its first row, is lines with no table below its first row (#3318)", () => {
+    const rows = [
+      ["Founded", "2019"],
+      ["Head office", "Port Ellery"],
+      ["Chair", "Dana Reyes"],
+      ["Auditor", "Hale and Co"],
+      ["Sector", "Retail"],
+      ["Staff", "240"],
+      ["Offices", "12"],
+    ];
+    expect(tables(labelsAndValues(rows))).toEqual([]);
+  });
+
+  test("a year over a column of figures still heads it, whatever stray word the column holds", () => {
+    const rows = [
+      ["Item", "2025"],
+      ["Revenue", "21,640"],
+      ["Cost", "16,930"],
+      ["Profit", "4,710"],
+      ["Note", "restated"],
+      ["Tax", "1,020"],
+    ];
+    expect(tables(labelsAndValues(rows))).toEqual([
+      { headings: ["Item", "2025"], rows: rows.slice(1) },
+    ]);
+  });
+
   test.each([0, 90, 180, 270] as const)(
     "a scanned page's lines make a table from their displayed boxes at %i degrees",
     (turn) => {

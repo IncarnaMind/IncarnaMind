@@ -13,16 +13,6 @@ const READ: Record<ReadThirdPartySource, MessageKey> = {
   "outside-agent": "approvals.thirdParty.read.outsideAgent",
 };
 
-/** The line for text a Task read itself, such as Research's web pages (#130). */
-const TASK_READ: Record<ReadThirdPartySource, MessageKey> = {
-  imported: "approvals.thirdParty.task.imported",
-  "web-page": "approvals.thirdParty.task.webPage",
-  "checked-document": "approvals.thirdParty.task.checkedDocument",
-  "outside-agent": "approvals.thirdParty.task.outsideAgent",
-  transcript: "approvals.thirdParty.read.transcript",
-  "shared-screen": "approvals.thirdParty.read.sharedScreen",
-};
-
 /** The line for text in its Question context: in a Mind, or the Mind a Question in a conversation read. */
 const IN_MIND: Record<ThirdPartySource, MessageKey> = {
   imported: "approvals.thirdParty.mind.imported",
@@ -55,7 +45,7 @@ export function ThirdPartyLine({ request }: { request: ApprovalRequest }) {
   if (!reason || !asksAfterThirdParty(request)) return null;
   const key =
     reason.via === "read"
-      ? (request.taskId ? TASK_READ : READ)[reason.source]
+      ? READ[reason.source]
       : (reason.via === "context" && request.mindId === null ? IN_CONVERSATION : IN_MIND)[
           reason.source
         ];

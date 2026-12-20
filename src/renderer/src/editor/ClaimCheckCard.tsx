@@ -113,7 +113,6 @@ import { useNotices } from "../notices";
 import { citationStepOpen } from "../nudges";
 import { openCited } from "../openCited";
 import { useBackgroundAgent, useNoteAgentName } from "../ownAiInNote";
-import { ownAiOnlyNow } from "../ownAiPanel";
 import { acceptChange, changeToMake } from "../ownChange";
 import { useQuotedWordsOnPage } from "../quotedWordsOnPage";
 import { useNotReadLine, useScopeName } from "../scopeDocuments";
@@ -218,7 +217,7 @@ import { PropertySource } from "./PropertySource";
 import { keyboardTakesOver, onKeyboardTakesOver, pointerMayAsk } from "./pointerRest";
 import { MoreQuotes, type MoreShown, QuoteLink } from "./QuoteLink";
 import { isQuietFocus } from "./quietFocus";
-import { quoteGroups } from "./quoteGroups";
+import { evidenceCheck, quoteGroups, quotePlace } from "./quoteGroups";
 import { RecordCiteResults } from "./RecordCiteResults";
 import { ReplacedQuotes, useVisibleReplaced } from "./ReplacedQuotes";
 import { readDocumentsText } from "./readDocumentsText";
@@ -1641,9 +1640,6 @@ export function ClaimCard({
   const t = useT();
   const mindId = useContext(MindIdContext);
   const language = useLanguage();
-  const webSearchOn = useAppStore((store) => store.settings?.user.webSearch === true);
-  // Search the web with web search off says why, and where to turn it on, before anything else happens.
-  const [webOffShown, setWebOffShown] = useState(false);
   // Opened on an opinion the User asked to see (the opinions line's Show), its row shows.
   const [foldedShown, setFoldedShown] = useState(() => {
     const { from, to } = editor.state.selection;
@@ -1999,9 +1995,10 @@ export function ClaimCard({
     !partRows && evidence?.documentId && !property && !library
       ? () => {
           if (!evidence.documentId) return;
+          const how = scanOpenOptions(scanCantCheck, origin, where);
           void openCited(
             { ...evidence, documentId: evidence.documentId },
-            scanOpenOptions(scanCantCheck, origin, where),
+            { ...how, check: evidenceCheck(claim, evidence, how.check) },
           );
           onOpen();
         }
@@ -2169,7 +2166,7 @@ export function ClaimCard({
           testId: "claim-search-web",
           icon: FindSourcesLineIcon,
           label: t("claim.searchWeb"),
-          onClick: () => (webSearchOn || ownAiOnlyNow() ? onSearchWeb() : setWebOffShown(true)),
+          onClick: onSearchWeb,
         },
       canEdit &&
         state === "unsupported" &&
@@ -2353,6 +2350,7 @@ export function ClaimCard({
       key={row.key}
       editor={editor}
       row={row}
+      claim={claim}
       stale={stale}
       checking={checking}
       lookedIn={lookedIn}
@@ -2452,17 +2450,10 @@ export function ClaimCard({
     return (
       soleRow && (
         <PartQuote
-          key={
-            citation.id ??
-            JSON.stringify([
-              citation.documentId,
-              citation.contentHash,
-              citation.location,
-              citation.quote,
-            ])
-          }
+          key={citation.id ?? quotePlace(citation)}
           editor={editor}
           citation={citation}
+          claim={claim}
           part={soleRow.part}
           decision={
             decision?.kind === "already" || citation === soleFirstCiting ? decision : undefined
@@ -2960,19 +2951,6 @@ export function ClaimCard({
       </div>
       <div className="claim-card-end">
         {changeShown && <CheckChangeView view={changeShown} titled={!foldedLine} />}
-        {webOffShown && !webSearchOn && (
-          <p data-testid="claim-web-off" className="citation-card-note">
-            {t("claim.webSearchOff")}{" "}
-            <button
-              type="button"
-              data-testid="claim-web-off-settings"
-              className="text-accent underline-offset-2 hover:underline"
-              onClick={onTurnOnWebSearch}
-            >
-              {t("claim.webSearchOff.action")}
-            </button>
-          </p>
-        )}
         {added > 0 && (
           <div className="citation-card-note">
             <MetaLine

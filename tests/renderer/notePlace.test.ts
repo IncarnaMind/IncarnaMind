@@ -2,11 +2,7 @@ import { Editor, type JSONContent } from "@tiptap/core";
 import { NodeSelection, type Selection, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { ANSWER_BLOCK, QUESTION_BLOCK } from "../../src/core";
-import {
-  cursorBelowAnswer,
-  notePlace,
-  whenAnswerShown,
-} from "../../src/renderer/src/editor/notePlace";
+import { cursorBelowQuestion, notePlace } from "../../src/renderer/src/editor/notePlace";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 
 const paragraph = (text: string): JSONContent => ({
@@ -134,14 +130,21 @@ describe("where Add to note puts an Answer", () => {
   });
 });
 
-describe("a Question asked again in the note", () => {
+describe("Enter in a Question from an earlier version", () => {
+  /** The cursor at the end of the top-level Block at `index`. */
+  const cursorIn = (editor: Editor, index: number) => {
+    const end = posOf(editor, index) + editor.state.doc.child(index).nodeSize - 1;
+    editor.commands.setTextSelection(end);
+  };
+
   test("puts the cursor on a new empty line under its Answer, or the one already there", () => {
     const middle = editorWith([
       question("q1", "Why?"),
       answer("q1", "Because."),
       paragraph("Next"),
     ]);
-    expect(cursorBelowAnswer(middle, "answer-of-q1")).toBe(true);
+    cursorIn(middle, 0);
+    expect(cursorBelowQuestion(middle)).toBe(true);
     expect(blocks(middle)).toEqual([
       "question: Why?",
       "answer: Because.",
@@ -151,18 +154,21 @@ describe("a Question asked again in the note", () => {
     expect(middle.state.selection.$from.index(0)).toBe(2);
 
     const end = editorWith([question("q1", "Why?"), answer("q1", "Because."), paragraph("")]);
-    expect(cursorBelowAnswer(end, "answer-of-q1")).toBe(true);
+    cursorIn(end, 0);
+    expect(cursorBelowQuestion(end)).toBe(true);
     expect(blocks(end)).toHaveLength(3);
     expect(end.state.selection.$from.index(0)).toBe(2);
-    expect(cursorBelowAnswer(end, "no-such-answer")).toBe(false);
   });
 
-  test("waits for its Answer when the change reaches the editor after the reply to the ask", async () => {
-    const editor = editorWith([question("q1", "Why?"), paragraph("")]);
-    const shown = whenAnswerShown(editor, "answer-of-q1", 2_000);
-    editor.commands.insertContentAt(posOf(editor, 1), answer("q1", "Because."));
-    await expect(shown).resolves.toBe(true);
-    await expect(whenAnswerShown(editor, "answer-of-q1")).resolves.toBe(true);
-    await expect(whenAnswerShown(editor, "never-written", 50)).resolves.toBe(false);
+  test("goes right under a Question with no Answer, and leaves any other Block alone", () => {
+    const alone = editorWith([question("q1", "Why?"), paragraph("Next")]);
+    cursorIn(alone, 0);
+    expect(cursorBelowQuestion(alone)).toBe(true);
+    expect(blocks(alone)).toEqual(["question: Why?", "paragraph: ", "paragraph: Next"]);
+    expect(alone.state.selection.$from.index(0)).toBe(1);
+
+    cursorIn(alone, 2);
+    expect(cursorBelowQuestion(alone)).toBe(false);
+    expect(blocks(alone)).toHaveLength(3);
   });
 });

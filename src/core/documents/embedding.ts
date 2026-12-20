@@ -34,7 +34,7 @@ export interface EmbeddingQueueOptions {
   vectors: VectorIndex;
   /** Pushes a Document's current state as a "document.status" event. */
   announce(documentId: string): void;
-  /** A Document just became ready (e.g. for automatic tagging). Called before it is announced. */
+  /** A Document just became ready. Called before it is announced. */
   onReady?: (documentId: string) => void;
   /**
    * It became ready, embedded in `ms` (by `performance.now()`) once the model had loaded; null

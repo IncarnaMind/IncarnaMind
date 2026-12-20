@@ -208,6 +208,7 @@ export async function transcribingCore(
     paceTimers,
     notifications,
     adapters,
+    clock: clockGiven,
   }: {
     engine?: FakeTranscriberOptions;
     /** The cloud's connections, to watch them; the pretend service as `engine.cloud` says by default. */
@@ -255,12 +256,14 @@ export async function transcribingCore(
     systemCalendar?: CoreAdapters["systemCalendar"];
     /** A watcher the test reports changes through, instead of the file system's. */
     linkedFolders?: CoreAdapters["linkedFolders"];
+    /** The clock the core reads, for a restart that goes on from where the last core stopped. */
+    clock?: ReturnType<typeof manualClock>;
     /** The core's waits on a clock the test moves, e.g. between a Transcript's reads. */
     paceTimers?: CoreAdapters["paceTimers"];
     notifications?: CoreAdapters["notifications"];
   } = {},
 ) {
-  const clock = manualClock();
+  const clock = clockGiven ?? manualClock();
   const capture = createFakeCapture({ now: () => clock.now().getTime(), ...captureOptions });
   const engineHost = inProcessTranscriber(
     engine,

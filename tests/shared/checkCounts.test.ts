@@ -4,7 +4,6 @@ import {
   type ClaimCheckShown,
   checkedSentence,
   keptOn,
-  toCheckCount,
 } from "../../src/shared/claimChecks";
 import { en } from "../../src/shared/i18n/en";
 import { zhCN } from "../../src/shared/i18n/zh-CN";
@@ -99,19 +98,6 @@ describe("The one count of sentences to check (#1909)", () => {
     expect(state(CLAIM, null, { skipped: true })).toEqual({ kind: "not-claim" });
   });
 
-  test("counts them the one way, whatever their marks", () => {
-    expect(
-      toCheckCount([
-        state(CLAIM, null),
-        state(CLAIM, { state: "not-checked", reason: "failed" }),
-        state(CLAIM, { state: "needs-recheck", why: "edited" }),
-        state(CLAIM, { state: "supported" }),
-        state(CLAIM, { state: "checking" }),
-        state(SHORT, null),
-      ]),
-    ).toBe(3);
-  });
-
   test("waiting check labels use 'not checked yet' in English and keep 'can’t be checked' separate (#3270)", () => {
     for (const key of [
       "checks.row.notChecked.one",
@@ -123,10 +109,6 @@ describe("The one count of sentences to check (#1909)", () => {
       "health.state.needsCheck",
       "health.state.needsCheck.short.one",
       "health.state.needsCheck.short",
-      "selfCheck.stopped.one",
-      "selfCheck.stopped",
-      "selfCheck.leftPart.one",
-      "selfCheck.leftPart",
     ] as const) {
       expect(en[key].toLowerCase(), key).toContain("not checked yet");
       expect(en[key].toLowerCase(), key).not.toMatch(/\b(?:to check|needs a check)\b/);

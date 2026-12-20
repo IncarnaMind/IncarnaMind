@@ -884,26 +884,24 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
     await expect(leftMind.locator(".mind-editor > p").nth(0)).toHaveText(p1TextBeforeStale);
     await expect(leftMind).not.toContainText("Refused replacement");
 
-    // Refusal after a concurrent Note change restores the hidden straight-in replaced paragraph intact.
+    // A replacement written while the User types in another paragraph lands beside their words (#4392).
+    const besideEdit = "Replacement that lands beside the typing in another paragraph.";
     await setScenario({
       chunks: [
         {
           emit: '{"mindId":"{{MIND_ID}}","version":"{{VERSION}}","changes":[{"paragraph":"¶1","text":"',
         },
-        { emitJsonText: "Replacement that must disappear when the note changes." },
+        { emitJsonText: besideEdit },
         { gate: 1 },
         { emit: '"}]}' },
       ],
-      changes: [
-        { paragraph: "¶1", text: "Replacement that must disappear when the note changes." },
-      ],
-      reply: "Skipped conflicted replacement.",
+      changes: [{ paragraph: "¶1", text: besideEdit }],
+      reply: "Reworded the first paragraph.",
     });
     await sendAsk(window, "Reword the first paragraph before a concurrent edit");
-    await expect(leftMind.getByTestId("streamed-draft")).toContainText(
-      "Replacement that must disappear when the note changes.",
-      { timeout: 20_000 },
-    );
+    await expect(leftMind.getByTestId("streamed-draft")).toContainText(besideEdit, {
+      timeout: 20_000,
+    });
     await expect(leftMind.getByTestId("streamed-draft-replaced")).toBeHidden();
     const leftP2 = leftMind.locator(".mind-editor > p", { hasText: secondParagraph });
     await pointAndClick(window, leftP2);
@@ -913,13 +911,11 @@ test("streams empty fill, table arrival, paragraph rewrite + user typing, landin
     await expect(leftP2).toContainText("Revised.");
     await expect(leftMind.getByTestId("streamed-draft-replaced")).toBeHidden();
     await stepTo(1);
-    await expect(landedPill).toContainText("Skipped conflicted replacement.", { timeout: 20_000 });
+    await expect(landedPill).toContainText("Reworded the first paragraph.", { timeout: 20_000 });
     await expect(leftMind.getByTestId("streamed-draft")).toHaveCount(0);
     await expect(leftMind.getByTestId("streamed-draft-replaced")).toHaveCount(0);
-    await expect(leftMind.locator(".mind-editor > p").nth(0)).toBeVisible();
-    await expect(leftMind.locator(".mind-editor > p").nth(0)).toHaveText(p1TextBeforeStale);
+    await expect(leftMind.locator(".mind-editor > p").nth(0)).toHaveText(besideEdit);
     await expect(leftMind).toContainText("Revised.");
-    await expect(leftMind).not.toContainText("Replacement that must disappear");
 
     // Cases 3 & 11: removal in straight-in mode keeps the dimmed .mind-rewriting look; editing it
     // mid-stream clears the look at once, as the removal can't land any more (#4392), keeps

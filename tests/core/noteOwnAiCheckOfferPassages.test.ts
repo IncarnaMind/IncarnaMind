@@ -835,7 +835,6 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
 
     const makeAccess = (search: AgentAccessDeps["search"]) => {
       const deps: AgentAccessDeps = {
-        sorting: { list: vi.fn(), submit: vi.fn() },
         admit: () => {
           admitCalls += 1;
           if (revokeOnSecondAdmit && admitCalls >= 2) {

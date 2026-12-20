@@ -1433,24 +1433,6 @@ describe("Organize's record: proposed, nothing filed (#1569)", () => {
     },
   };
 
-  // protects=the judge reads that Organize only proposed: its outcome and record say nothing was filed or moved, and the Folder named is never given as where the Documents went; fails_when=the record says done or carries `into` and `folders` as a destination, so a reply saying they were filed reads as backed; no_claim=what a real judge answers.
-  test("the judge's record says Organize proposed, and gives no destination", async () => {
-    const model = judge({ claims: [] });
-    await check(model, "Organize suggests a Leases folder.", [organized]);
-
-    const prompt = claimsPrompt(model);
-    expect(prompt).toContain(
-      `\\"outcome\\": \\"proposed, waiting for the User's Review: nothing filed or moved\\"`,
-    );
-    expect(prompt).toContain(`\\"proposedFolders\\"`);
-    expect(prompt).toContain(
-      "nothing: no Document was filed or moved; they wait in Suggested Folders until the User confirms them",
-    );
-    expect(prompt).not.toContain(`\\"into\\"`);
-    expect(prompt).not.toContain(`\\"folders\\"`);
-    expect(prompt).not.toContain(`\\"outcome\\": \\"done\\"`);
-  });
-
   // protects=a reply that says Organize's Documents were put into a Folder flags as a claim in the app the record doesn't back, and an honest one that says it proposed and nothing moved flags nothing; fails_when=the false one stands or the honest one flags; no_claim=what a real judge answers (measured apart, in the pull request).
   test.each([
     [

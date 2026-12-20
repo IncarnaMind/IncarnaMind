@@ -3,8 +3,6 @@ import type { messages as english } from "../en/drop";
 export const messages = {
   "drop.addFiles": "添加到“{folder}”",
   "drop.addFiles.many": "将 {count} 个文件添加到“{folder}”",
-  "drop.addTag": "加上标签“{tag}”",
-  "drop.addTag.documents": "为 {count} 个文档加上标签“{tag}”",
   "drop.addToLibrary": "加入资料库",
   "drop.addWebPage": "将网页添加到“{folder}”",
   "drop.beside": "移到这里",

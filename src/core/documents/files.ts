@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { type BigIntStats, createReadStream, type Stats } from "node:fs";
-import { lstat, readdir, realpath, stat } from "node:fs/promises";
+import { lstat, opendir, readdir, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { Readable } from "node:stream";
 import type { DocumentKind } from "../api";
@@ -332,7 +332,10 @@ export async function isFolder(path: string): Promise<boolean> {
 /** Checks whether `path` is a reachable directory, absent (`gone`), or refused (`unreadable`). */
 export async function probeFolder(path: string): Promise<"ok" | "gone" | { unreadable: string }> {
   try {
-    return (await stat(path)).isDirectory() ? "ok" : "gone";
+    if (!(await stat(path)).isDirectory()) return "gone";
+    // A folder there that it may not list is refused here, not found so by the walk after.
+    await (await opendir(path)).close();
+    return "ok";
   } catch (error) {
     return isGone(error) ? "gone" : { unreadable: errorCodeOf(error) };
   }

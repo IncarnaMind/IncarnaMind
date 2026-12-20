@@ -1,7 +1,7 @@
 /**
- * The whole-table actions of a comparison table (#1839): a copy below it, the table taken out
- * with Undo, and the table turned into a plain one that keeps its words and Citations. Each is
- * one change of the note, so its Undo is the note's own.
+ * The whole-table actions of a comparison table (#1839): a hidden column shown again, the table
+ * taken out with Undo, and the table turned into a plain one that keeps its words and
+ * Citations. Each is one change of the note, so its Undo is the note's own.
  */
 import type { Editor } from "@tiptap/core";
 import { Fragment, type Node as ProseMirrorNode } from "@tiptap/pm/model";
@@ -11,10 +11,9 @@ import {
   comparisonLabelOf,
   comparisonQuestionsOf,
   comparisonTitleOf,
-  renewedQuestions,
 } from "../../shared/comparisons";
-import type { ComparisonTableHandle } from "./comparisonStructure";
 import { expandComparisonTable } from "./comparisons";
+import type { ComparisonTableHandle } from "./comparisonTableState";
 import { comparisonTableIn } from "./editor/comparisonCommands";
 import { asOneStep, offerEditorUndo } from "./editor/editorUndo";
 import { translateNow } from "./i18n";
@@ -88,48 +87,20 @@ function plainTableOf(editor: Editor, table: ProseMirrorNode): ProseMirrorNode |
   return tableType.create(null, rows);
 }
 
-/** A copy of the table below it, titled "(copy)", with the words and Citations it has now. */
-export function duplicateComparisonTable(handle: ComparisonTableHandle): void {
+/** A hidden column shown again, as one change of the note. */
+export function showComparisonColumn(handle: ComparisonTableHandle, questionId: string): void {
   const { editor, tableId } = handle;
   if (!editor.isEditable) return;
   const found = comparisonTableIn(editor, tableId);
   if (!found) return;
-  const source = found.table;
-  const name = nameOf(source);
-  const { questions, ids } = renewedQuestions(source.attrs);
-  const rows: ProseMirrorNode[] = [];
-  source.forEach((row) => {
-    const cells: ProseMirrorNode[] = [];
-    row.forEach((cell) => {
-      const { status } = comparisonCellOf(cell.attrs);
-      cells.push(
-        cell.type.create(
-          {
-            ...cell.attrs,
-            questionId: ids.get(String(cell.attrs.questionId ?? "")) ?? cell.attrs.questionId,
-            status: status === "writing" ? "waiting" : status,
-            fillId: null,
-          },
-          cell.content,
-        ),
-      );
-    });
-    rows.push(row.type.create(row.attrs, cells));
+  const questions = comparisonQuestionsOf(found.table.attrs).map((question) => {
+    if (question.id !== questionId) return question;
+    const { hidden: _hidden, ...shown } = question;
+    return shown;
   });
-  const copy = source.type.create(
-    {
-      ...source.attrs,
-      id: crypto.randomUUID(),
-      title: translateNow("comparison.table.copyName", { name }),
-      questions,
-      proposal: null,
-    },
-    rows,
-  );
   asOneStep(editor, () => {
-    editor.view.dispatch(editor.state.tr.insert(found.pos + source.nodeSize, copy));
+    editor.view.dispatch(editor.state.tr.setNodeAttribute(found.pos, "questions", questions));
   });
-  offerEditorUndo(editor, (t) => t("comparison.table.duplicated", { name }));
 }
 
 /** The table taken out of the note whole; Undo puts it back with its Answers as they were. */

@@ -4,8 +4,8 @@
  * and Notes its program may read for that Note now, and nothing else of ours. Operations are drawn
  * from a seeded generator; the expected set is worked out from the core's public reads.
  */
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join, relative, sep } from "node:path";
 import { formatByteSize } from "../../src/core/agents/conversationFilesFormat";
 import { ALL_SHARED_ID, NOT_IN_A_FOLDER_ID, type SearchScope } from "../../src/core/api";
 import { setMindScope } from "../../src/shared/mindScope";
@@ -60,7 +60,9 @@ export type Op =
   | { k: "quitLayout"; note: number; prog: number }
   | { k: "removeOverLayout"; pick: number; note: number; prog: number; clear: boolean }
   | { k: "quitClear"; what: number; note: number; prog: number }
-  | { k: "overlapLayouts"; note: number; prog: number; doc: number };
+  | { k: "overlapLayouts"; note: number; prog: number; doc: number }
+  | { k: "foreign"; conv: number; where: number }
+  | { k: "lostRecord" };
 
 const NAMES = [
   "Report",
@@ -107,6 +109,16 @@ interface ConvM {
   prog: number;
   pairingId: string;
   deleted: boolean;
+}
+/**
+ * A file the person put in a conversation's folder (#4553): it stays, unless it is in the library
+ * the app's own record names, whose index says a file added there is removed at the next layout.
+ */
+interface ForeignM {
+  path: string;
+  text: string;
+  conv: string;
+  inLive: boolean;
 }
 
 export interface Violation {
@@ -172,6 +184,8 @@ const WEIGHTS: [Op["k"], number][] = [
   ["quitClear", 1],
   ["removeOverLayout", 2],
   ["overlapLayouts", 1],
+  ["foreign", 3],
+  ["lostRecord", 1],
 ];
 
 /** Text the User took away is gone from every copy this long after the change (#4392). */
@@ -270,6 +284,9 @@ export function generate(seed: number, length: number): Op[] {
       case "overlapLayouts":
         ops.push({ k: kind, note: int(2), prog: int(2), doc: r });
         break;
+      case "foreign":
+        ops.push({ k: kind, conv: r, where: int(4) });
+        break;
       default:
         ops.push({ k: kind } as Op);
     }
@@ -294,6 +311,7 @@ interface State {
   step: number;
   runsChecked: number;
   outcomes: Map<string, number>;
+  foreign: ForeignM[];
 }
 
 const pick = <T>(list: readonly T[], at: number): T | undefined =>
@@ -339,6 +357,7 @@ async function setUp(): Promise<State> {
     step: -1,
     runsChecked: 0,
     outcomes: new Map(),
+    foreign: [],
   };
   const shared = () => {
     const alpha = state.folders[0] ?? "";
@@ -847,6 +866,7 @@ async function ask(state: State, noteAt: number, progAt: number, fresh: boolean)
     compare(state, each, await expectedFor(state, tracked), `request ${start.turnId.slice(0, 8)}`);
     await checkRead(state, tracked, each, before);
   }
+  if (seen.length > 0) await checkForeign(state, tracked.id);
 }
 
 /** Rejects when `promise` takes longer than `ms`, so a run that never starts fails the step. */
@@ -1149,7 +1169,92 @@ async function apply(state: State, op: Op): Promise<void> {
     case "overlapLayouts":
       await overlapLayouts(state, op);
       return;
+    case "foreign":
+      await placeForeign(state, op);
+      return;
+    case "lostRecord":
+      await loseRecord(state);
+      return;
   }
+}
+
+/** Whether the app's own record names `lib` as the library of the conversation in `folder`. */
+async function recordNames(state: State, conv: string, lib: string): Promise<boolean> {
+  const text = await readFile(state.world.stateFile, "utf8").catch(() => null);
+  if (text === null) return false;
+  const { conversations } = JSON.parse(text) as {
+    conversations?: Record<string, { folder?: string; libraryDir?: string }>;
+  };
+  const entry = conversations?.[conv];
+  return entry?.libraryDir === lib && entry.folder === join(state.world.conversationsDir, conv);
+}
+
+async function placeForeign(state: State, op: Extract<Op, { k: "foreign" }>): Promise<void> {
+  const conv = pick(
+    state.convs.filter((c) => !c.deleted),
+    op.conv,
+  );
+  if (!conv) return;
+  const folder = join(state.world.conversationsDir, conv.id);
+  const lib = libraryOf(await filesUnder(folder, folder));
+  const n = state.foreign.length;
+  const at = [
+    `My notes ${n}.txt`,
+    `Drafts/Plan ${n}.txt`,
+    `${lib}/Mine ${n}.txt`,
+    `${lib}/Docs/Mine ${n}.txt`,
+  ][op.where];
+  if (!at || (op.where >= 2 && !lib)) return;
+  const inLive = lib !== null && op.where >= 2 && (await recordNames(state, conv.id, lib));
+  const path = join(folder, at);
+  const text = `The person's own words, ${n}.\n`;
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, text, "utf8");
+  state.foreign.push({ path, text, conv: conv.id, inLive });
+  count(
+    state,
+    `foreign ${inLive ? "in the live library" : op.where >= 2 ? "in a library not recorded" : "beside the copies"}`,
+  );
+}
+
+/** Restarts with the app's record of each conversation's library gone, as a restore leaves it. */
+async function loseRecord(state: State): Promise<void> {
+  await state.world.restart(() => rm(state.world.stateFile, { force: true }));
+  // What the person added to a library no record names any more is theirs to keep from now on.
+  const kept: ForeignM[] = [];
+  for (const each of state.foreign) {
+    const there = await readFile(each.path, "utf8").catch(() => null);
+    if (each.inLive && there === null) continue;
+    if (each.inLive) count(state, "foreign kept once the record was lost");
+    kept.push({ ...each, inLive: false });
+  }
+  state.foreign = kept;
+}
+
+/** The person's files: each is where they put it, unchanged, unless it was in the live library. */
+async function checkForeign(state: State, ranFor?: string): Promise<void> {
+  const left: ForeignM[] = [];
+  for (const each of state.foreign) {
+    const there = await readFile(each.path, "utf8").catch(() => null);
+    const rel = relative(state.world.conversationsDir, each.path);
+    if (each.inLive) {
+      if (each.conv !== ranFor) left.push(each);
+      else if (there !== null)
+        state.violations.push({
+          step: state.step,
+          what: `${rel}, added to the live library, outlived a layout`,
+        });
+      continue;
+    }
+    if (there !== each.text) {
+      state.violations.push({
+        step: state.step,
+        what: `the person's file ${rel} was ${there === null ? "removed" : "changed"}`,
+      });
+    }
+    left.push(each);
+  }
+  state.foreign = left;
 }
 
 /** Which Document each copy in a conversation's folder holds, by the token in its text. */
@@ -1566,9 +1671,17 @@ async function takenAwayIn(state: State, conv: ConvM, expected: Expected): Promi
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
+  const theirs = new Set(
+    state.foreign
+      .filter((each) => each.conv === conv.id)
+      .map((each) => relative(folder, each.path).split(sep).join("/")),
+  );
+  // A folder named as ours that holds only the person's files is theirs now.
+  const onlyTheirs = (name: string) =>
+    [...files.keys()].every((rel) => !rel.startsWith(`${name}/`) || theirs.has(rel));
   for (const name of names) {
     if (name === lib) continue;
-    if (name === MANIFEST ? !lib : OURS.test(name))
+    if (name === MANIFEST ? !lib : OURS.test(name) && !onlyTheirs(name))
       problems.push(`${name} is left without its copies`);
   }
   if (lib && !names.includes(MANIFEST)) problems.push(`${lib} has no record`);
@@ -1587,7 +1700,7 @@ async function takenAwayIn(state: State, conv: ConvM, expected: Expected): Promi
   for (const rel of indexes)
     if (!files.has(rel)) problems.push(`the index lists ${rel} with no file`);
   for (const rel of files.keys()) {
-    if (rel.startsWith(`${lib}/`) && !indexes.has(rel) && !listed.has(rel)) {
+    if (rel.startsWith(`${lib}/`) && !indexes.has(rel) && !listed.has(rel) && !theirs.has(rel)) {
       problems.push(`${rel} is not in the index`);
     }
   }
@@ -1641,6 +1754,7 @@ async function noTakenAwayText(
  * the Note's Search scope left out, stays until the next request by design.
  */
 async function checkSettled(state: State, sinceMs: number): Promise<void> {
+  await checkForeign(state);
   for (const conv of state.convs) {
     const folder = join(state.world.conversationsDir, conv.id);
     const expected = await expectedFor(state, conv);

@@ -32,6 +32,7 @@ import {
   useLocalChatModel,
   widthOf,
 } from "./app";
+import { connectOwnAiStandIn } from "./ownAiStandIn";
 
 /** Office files to view (see tests/core/formats.test.ts). */
 const FORMATS = join(__dirname, "..", "tests", "fixtures", "formats");
@@ -156,7 +157,7 @@ async function writeSources() {
 
 test("a PDF opened from All shows its pages, and goes from page to page and zooms", async () => {
   const { report } = await writeSources();
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [report]);
   const viewer = window.getByTestId("viewer");
@@ -198,7 +199,7 @@ test("a PDF's outline shows beside its pages, and an entry goes to its page", as
   const guide = join(sources, "Guide.pdf");
   await writeFile(guide, GUIDE);
   const { report } = await writeSources();
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [guide, report]);
   const viewer = window.getByTestId("viewer");
@@ -281,7 +282,7 @@ test("in a narrow viewer with the outline open, Fit width fits the page in the w
   const word = join(sources, "Coastal Flood Risk Review.docx");
   await writeFile(guide, GUIDE);
   await copyFile(join(FORMATS, "Coastal Flood Risk Review.docx"), word);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await window.getByTestId("new-tab").click();
   await addDocuments(window, [guide, word]);
@@ -446,7 +447,7 @@ test("a pinch zooms a PDF smoothly around the pointer; the wheel with Ctrl held 
     long,
     buildPdf(Array.from({ length: 6 }, (_, index) => ({ lines: [`Page ${index + 1} of 6`] }))),
   );
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await window.getByTestId("new-tab").click();
   await addDocuments(window, [long]);
@@ -540,7 +541,7 @@ test("a long PDF draws only the pages near the view", async () => {
     long,
     buildPdf(Array.from({ length: 40 }, (_, index) => ({ lines: [`Page ${index + 1} of 40`] }))),
   );
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [long]);
   await openDocumentFromAll(window, /./);
@@ -563,7 +564,7 @@ test("a long PDF draws only the pages near the view", async () => {
 
 test("opened at a page range with a quote, the viewer shows that page with the quote highlighted", async () => {
   const { report, notes } = await writeSources();
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [report, notes]);
   const viewer = window.getByTestId("viewer");
@@ -670,7 +671,7 @@ test("a page the User goes to while the quote is still being found stays in view
       { lines: ["Tidal streams", "The stream turns an hour after high water."] },
     ]),
   );
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [tides]);
   // Fit to the width, a page stays under twice the view's height with no assistant column (#3767).
@@ -719,7 +720,7 @@ test("a page the User goes to while the quote is still being found stays in view
 
 test("a Document deleted while it is open, or already deleted, shows Document removed", async () => {
   const { report } = await writeSources();
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [report]);
   const viewer = window.getByTestId("viewer");
@@ -760,7 +761,7 @@ test("the open viewer follows its file on disk: the new version once indexed, an
   const SECOND_DRAFT = "# Notes\n\nThe second draft, rewritten.\n\nThe tide turns at noon.\n";
   await writeFile(notes, "# Notes\n\nThe first draft.\n\nThe tide turns at noon.\n");
   await writeFile(report, REPORT);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await linkFolderFromSidebar(app, window, library);
   await expectDocumentCount(window, 2);
@@ -874,7 +875,7 @@ test("the open viewer follows its file on disk: the new version once indexed, an
 test("a Document's tab keeps its main controls in order and the others in More", async () => {
   const guide = join(sources, "Guide.pdf");
   await writeFile(guide, GUIDE);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   // A model, so the toolbar has the area pick: with no model and no AI it offers no Ask (#3767).
   await useLocalChatModel(window);
@@ -961,27 +962,18 @@ test("a Document's tab keeps its main controls in order and the others in More",
   if (opened) await rm(dirname(opened), { recursive: true, force: true });
 });
 
-test("the toolbar keeps Tags in More as it narrows, in English and Chinese", async () => {
+test("the toolbar gives up its read-outs and dividers as it narrows, in English and Chinese", async () => {
   const guide = join(sources, "Guide.pdf");
   await writeFile(guide, GUIDE);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   // A model, so the toolbar has the area pick: with no model and no AI it offers no Ask (#3767).
   await useLocalChatModel(window);
   await addDocuments(window, [guide]);
-  await (await coreOf(window)).evaluate(async (core) => {
-    const [first] = await core.listDocuments();
-    if (!first) throw new Error("The Document isn't there.");
-    for (const name of ["Alpha", "Beta", "Gamma"]) {
-      const tag = await core.createTag({ name });
-      await core.addDocumentTag(first.id, tag.id);
-    }
-  });
   await newMind(window);
   await openDocumentBeside(window, /./);
   const viewer = window.getByTestId("viewer");
   const header = viewer.getByTestId("viewer-header");
-  const tagsButton = header.getByTestId("document-tags-menu");
   const zoom = header.getByTestId("pdf-zoom-level");
   const count = header.getByTestId("pdf-page-count");
   const divider = header.locator(".viewer-divider");
@@ -1014,50 +1006,25 @@ test("the toolbar keeps Tags in More as it narrows, in English and Chinese", asy
     // The zoom percentage, page count and dividers give way as the viewer narrows.
     await setViewerWidth(window, 880);
     expect(await folded(zoom)).toBe(false);
-    await expect(tagsButton).toBeHidden();
     expect(await folded(count)).toBe(false);
     await expect(divider).toBeVisible();
     await kept(880);
 
     await setViewerWidth(window, 860);
     expect(await folded(zoom)).toBe(true);
-    await expect(tagsButton).toBeHidden();
     expect(await folded(count)).toBe(false);
     await expect(divider).toBeVisible();
     await kept(860);
 
     await setViewerWidth(window, 805);
-    await expect(tagsButton).toBeHidden();
     expect(await folded(count)).toBe(false);
     await expect(divider).toBeVisible();
     await kept(805);
 
     await setViewerWidth(window, 795);
-    await expect(tagsButton).toBeHidden();
     expect(await folded(count)).toBe(false);
     await expect(divider).toBeVisible();
     await kept(795);
-
-    // The Tags action that left the bar is in the Document's ⋯ menu.
-    await pointAndClick(window, menu);
-    const tagsItem = window.getByTestId("document.tags");
-    await expect(tagsItem).toBeVisible();
-    await pointAndClick(window, tagsItem);
-    const picker = header.getByTestId("document-tags-popover");
-    await expect(picker).toBeVisible();
-    // It opens at the ⋯ that opened it, not at the window's top-left over the sidebar.
-    const pickerBox = await boxOf(picker);
-    const headerBox = await boxOf(header);
-    const menuBox = await boxOf(menu);
-    expect(pickerBox.x).toBeGreaterThanOrEqual(headerBox.x);
-    expect(pickerBox.y).toBeLessThan(menuBox.y + menuBox.height);
-    expect(pickerBox.y + pickerBox.height).toBeGreaterThan(menuBox.y);
-    expect(pickerBox.x).toBeLessThanOrEqual(menuBox.x + menuBox.width);
-    expect(pickerBox.x + pickerBox.width).toBeGreaterThanOrEqual(menuBox.x);
-    await expect(picker.getByTestId("tag-token")).toHaveCount(3);
-    await expect(picker.getByTestId("tag-picker-input")).toBeFocused();
-    await window.keyboard.press("Escape");
-    await expect(picker).toBeHidden();
 
     await setViewerWidth(window, 780);
     expect(await folded(count)).toBe(false);
@@ -1083,12 +1050,12 @@ const LONG_NAME =
     .trim();
 
 /**
- * Expects no two of a toolbar's drawn controls, kind icon and chips to overlap,
- * and the toolbar not to scroll sideways.
+ * Expects no two of a toolbar's drawn controls and its kind icon to overlap, and the toolbar not
+ * to scroll sideways.
  */
 async function expectToolbarClear(header: Locator, where: string): Promise<void> {
   const found = await header.evaluate((element) =>
-    [...element.querySelectorAll("button, input, [data-testid='tag-chip'], .viewer-kind")]
+    [...element.querySelectorAll("button, input, .viewer-kind")]
       .map((item) => ({
         id: item.getAttribute("data-testid") ?? item.tagName,
         box: item.getBoundingClientRect(),
@@ -1110,33 +1077,18 @@ async function expectToolbarClear(header: Locator, where: string): Promise<void>
     .toBeLessThanOrEqual(0);
 }
 
-test("a long Document name and three Tags do not overlap the toolbar, in English and Chinese", async () => {
+test("a long Document name does not overlap the toolbar, in English and Chinese", async () => {
   const name = LONG_NAME;
   expect(name).toHaveLength(120);
   const survey = join(sources, `${name}.md`);
   await writeFile(survey, "# Harbour\n\nSediment survey notes.\n");
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [survey]);
-  // As long as a Tag's chip goes before it is cut (10rem), so two of them need a wide toolbar.
-  const tagNames = [
-    "Harbour sediment cores, 2025 season",
-    "East basin transects 1 to 14",
-    "Grain-size tables and field logs",
-  ];
-  await (await coreOf(window)).evaluate(async (core, names) => {
-    const [first] = await core.listDocuments();
-    if (!first) throw new Error("The Document isn't there.");
-    for (const tagName of names) {
-      const tag = await core.createTag({ name: tagName });
-      await core.addDocumentTag(first.id, tag.id);
-    }
-  }, tagNames);
   await newMind(window);
   const viewer = window.getByTestId("viewer");
   const header = viewer.getByTestId("viewer-header");
   const title = header.getByTestId("viewer-title");
-  const row = header.getByTestId("document-tags");
 
   const expectNoOverlap = (where: string) => expectToolbarClear(header, where);
 
@@ -1160,40 +1112,24 @@ test("a long Document name and three Tags do not overlap the toolbar, in English
         ).toBe(true);
       }
       await expectNoOverlap(where);
-
-      await expect(row.getByTestId("document-tags-menu"), where).toBeHidden();
     }
   }
 
-  // Every Tag remains in the picker at each viewer width.
   await setWindowSize(app, window, 1868, 800);
   await setViewerWidth(window, 1050);
   for (const width of [1050, 930, 850, 810]) {
     await setViewerWidth(window, width);
     await expectNoOverlap(`viewer ${width}px`);
-    await pointAndClick(window, header.getByTestId("document-file-menu"));
-    await pointAndClick(window, window.getByTestId("document.tags"));
-    const picker = header.getByTestId("document-tags-popover");
-    await expect(picker.getByTestId("tag-token")).toHaveCount(tagNames.length);
-    await window.keyboard.press("Escape");
   }
   await app.close();
 });
 
-test("a PDF's busier toolbar, with a 120-character name and three Tags, overlaps nothing from 900 to 1920px, in English and Chinese", async () => {
+test("a PDF's busier toolbar, with a 120-character name, overlaps nothing from 900 to 1920px, in English and Chinese", async () => {
   const guide = join(sources, `${LONG_NAME}.pdf`);
   await writeFile(guide, GUIDE);
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [guide]);
-  await (await coreOf(window)).evaluate(async (core) => {
-    const [first] = await core.listDocuments();
-    if (!first) throw new Error("The Document isn't there.");
-    for (const name of ["Harbour cores", "East basin transects", "Grain-size tables"]) {
-      const tag = await core.createTag({ name });
-      await core.addDocumentTag(first.id, tag.id);
-    }
-  });
   await newMind(window);
   const header = window.getByTestId("viewer").getByTestId("viewer-header");
 
@@ -1212,7 +1148,7 @@ test("a PDF's busier toolbar, with a 120-character name and three Tags, overlaps
 
 test("a Citation's quote is washed in its check's colour, with its mark beside the first highlighted line", async () => {
   const { report, notes } = await writeSources();
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await addDocuments(window, [report, notes]);
   const viewer = window.getByTestId("viewer");
@@ -1299,13 +1235,10 @@ test("Check, ⋯, and page steps never clip or disappear across narrow and fract
     transcript,
     "WEBVTT\n\n00:00:00.000 --> 00:00:04.000\nSpeaker 1: Harbour operations review.\n",
   );
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
-  await useLocalChatModel(window);
-  if (await window.getByTestId("assistant-fold").isVisible()) {
-    await pointAndClick(window, window.getByTestId("assistant-fold"));
-    await motionSettled(window);
-  }
+  // An AI of the User's, so the toolbar has the area pick (#3764).
+  await connectOwnAiStandIn(window);
   await addDocuments(window, [guide, transcript]);
   await window.getByTestId("add-documents-input").setInputFiles([photo]);
   await expect

@@ -52,9 +52,6 @@ export const messages = {
   "settings.openAtLogin.openSettings": "Open System Settings",
   "settings.pages.ai": "AI",
   "settings.pages.meetings": "Meetings",
-  "settings.taskNotifications": "Task notifications",
-  "settings.taskNotifications.tip":
-    "When a Task needs you or finishes, unless its note is on screen.",
 
   "settings.title": "Settings",
 } as const satisfies Record<string, string>;

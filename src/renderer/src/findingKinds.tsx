@@ -14,7 +14,6 @@ import {
   MindLineIcon,
   OutlineToggleIcon,
 } from "./components/icons";
-import { TagDot } from "./components/TagColour";
 import { conversationLabel, openConversation, useConversations } from "./conversations";
 import { nameWithPlace, placesOf } from "./documentPlaces";
 import { noteTabsOf, openNoteTab } from "./editor/noteTabs";
@@ -230,7 +229,7 @@ findable.register({
 
 findable.register({
   kind: "folder",
-  group: { id: "foldersAndTags", title: "palette.group.foldersAndTags" },
+  group: { id: "folders", title: "palette.group.folders" },
   objects(t) {
     const { library, documents } = store();
     const inFolder = folderCounts(library?.groups ?? [], documents, library?.assignments ?? []);
@@ -248,34 +247,4 @@ findable.register({
     (state) => state.documents,
   ),
   open: (ref) => openWith("folder.open", ref),
-});
-
-findable.register({
-  kind: "tag",
-  group: { id: "foldersAndTags", title: "palette.group.foldersAndTags" },
-  objects(t) {
-    const { tags, documents } = store();
-    const tagged = new Map<string, number>();
-    for (const document of documents) {
-      for (const link of document.tags) tagged.set(link.tagId, (tagged.get(link.tagId) ?? 0) + 1);
-    }
-    return tags.map((tag): FoundObject => {
-      const n = tagged.get(tag.id) ?? 0;
-      return {
-        ref: { kind: "tag", id: tag.id },
-        name: tag.name,
-        meta: `${t("palette.kind.tag")} · ${t(n === 1 ? "palette.tag.count.one" : "palette.tag.count", { count: n })}`,
-        icon: (className) => (
-          <span aria-hidden="true" className={`flex items-center justify-center ${className}`}>
-            <TagDot colour={tag.colour} />
-          </span>
-        ),
-      };
-    });
-  },
-  subscribe: onStore(
-    (state) => state.tags,
-    (state) => state.documents,
-  ),
-  open: (ref) => openWith("tag.open", ref),
 });

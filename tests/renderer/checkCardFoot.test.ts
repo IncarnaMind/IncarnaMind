@@ -249,8 +249,8 @@ test("nothing changed takes the place of Check again", async () => {
   expect(container.querySelector('[data-testid="check-card-again"]')).toBeNull();
 });
 
-// protects=a check asked of the User's own AI is forgotten once a model is set up, while an Organize asked of that AI stays (#3587); fails_when=the asked check outlives the model being set up, or the Organize's ask goes with it
-test("a check asked of the User's own AI goes once a model is set up; an Organize's stays", async () => {
+// protects=a check asked of the User's own AI is forgotten once a model is set up (#3587); fails_when=the asked check outlives the model being set up
+test("a check asked of the User's own AI goes once a model is set up", async () => {
   const { rememberAsked, useAgentAsked } = await import("../../src/renderer/src/askedAgent");
   const codex = { id: "pairing-codex", name: "Codex", client: "codex" } as AgentPairing;
   const asked = () => Object.values(useAgentAsked.getState().byKey).map((each) => each.for.kind);
@@ -263,15 +263,14 @@ test("a check asked of the User's own AI goes once a model is set up; an Organiz
   await readiness({ ready: false, reason: "no-provider" });
   const at = new Date().toISOString();
   rememberAsked(codex, { kind: "check", mindId: "mind" }, { copied: true, at });
-  rememberAsked(codex, { kind: "organize", target: { ids: null } }, { copied: true, at });
   await render(planned);
-  expect(asked().sort()).toEqual(["check", "organize"]);
+  expect(asked()).toEqual(["check"]);
 
   await readiness({ ready: true } as ChatReadiness);
-  expect(asked()).toEqual(["organize"]);
+  expect(asked()).toEqual([]);
   // An ask that answers after the model was set up leaves no check asked either.
   rememberAsked(codex, { kind: "check", mindId: "mind" }, { copied: true, at });
-  expect(asked()).toEqual(["organize"]);
+  expect(asked()).toEqual([]);
 });
 
 // protects=#3840: a check run on the User's own AI in the background is stopped by the Note's button's square, as a run on a model is, so the card has no Stop of its own; a card whose line offers the next step has no foot at all (#3756); fails_when=a second Stop is drawn in the card, or an empty foot under the line

@@ -10,14 +10,13 @@ import {
   createDataFolder,
   dismissChatSetup,
   launchApp,
-  openManageTags,
   pointAndClick,
   removeDataFolder,
   setWindowSize,
 } from "./app";
 
 /*
- * Recently deleted (#228): deleting a Mind, Document, Folder or Tag asks nothing and shows
+ * Recently deleted (#228): deleting a Mind, Document or Folder asks nothing and shows
  * the undo line; Recently deleted, at the foot of All, lists them, newest first, with Restore
  * and Delete Permanently, the only question. Set INCARNAMIND_SCREENSHOTS to a folder to also
  * save screenshots there.
@@ -144,7 +143,7 @@ async function restoreAndOpen(window: Page, name: string): Promise<Locator> {
   return viewer;
 }
 
-test("deleting a Mind, a Document, a Folder and a Tag asks nothing and lands in Recently deleted; Restore puts each back exactly", async () => {
+test("deleting a Mind, a Document and a Folder asks nothing and lands in Recently deleted; Restore puts each back exactly", async () => {
   test.setTimeout(120_000);
   const invoice = join(sources, "Invoice 4471.txt");
   await writeFile(invoice, "Invoice 4471: the rent for October is due on the first.\n");
@@ -161,7 +160,6 @@ test("deleting a Mind, a Document, a Folder and a Tag asks nothing and lands in 
       const [document] = await core.listDocuments();
       if (document) await core.assignDocumentGroup(document.id, folderId);
       await core.createMind({ title: "Shortlist", folderId });
-      await core.createTag({ name: "Vendor" });
     },
     finance,
   );
@@ -178,17 +176,6 @@ test("deleting a Mind, a Document, a Folder and a Tag asks nothing and lands in 
   await screenshot(undoLine(window), "undo-line-en");
   await noQuestion(window);
 
-  // A Tag, in Manage Tags, from ⌘K.
-  await openManageTags(window);
-  const slides = window.locator('[data-testid="tag-row"]', { hasText: "Vendor" });
-  await pointAndClick(window, slides.getByTestId("delete-tag"));
-  await expect(slides).toHaveCount(0);
-  await expect(window.locator("dialog[open]")).toHaveCount(1);
-  await pointAndClick(window, window.getByRole("button", { name: "Done" }));
-  await expect(undoLine(window).getByTestId("undo-message")).toHaveText(
-    "Moved “Vendor” to Recently deleted",
-  );
-
   // A Document, from its menu.
   await openAll(window);
   await fromAllItemMenu(window, allItem(window, "Invoice 4471"), "document.delete");
@@ -204,23 +191,19 @@ test("deleting a Mind, a Document, a Folder and a Tag asks nothing and lands in 
     "Moved “Finance” to Recently deleted",
   );
   await noQuestion(window);
-  await expect
-    .poll(() => deletedNames(window))
-    .toEqual(["Finance", "Invoice 4471", "Vendor", "Shortlist"]);
+  await expect.poll(() => deletedNames(window)).toEqual(["Finance", "Invoice 4471", "Shortlist"]);
 
   // The section lists them newest first, each with where it was and its 30 days.
   const view = await openDeleted(window);
   await expect(rows(window).getByTestId("deleted-name")).toHaveText([
     "Finance",
     "Invoice 4471",
-    "Vendor",
     "Shortlist",
   ]);
   await expect(row(window, "Shortlist").getByTestId("deleted-was-in")).toHaveText("Finance");
   await expect(row(window, "Invoice 4471").getByTestId("deleted-was-in")).toHaveText("Finance");
-  await expect(row(window, "Vendor").getByTestId("deleted-was-in")).toHaveText("Tags");
   await expect(row(window, "Finance").getByTestId("deleted-was-in")).toHaveText("Library");
-  await expect(rows(window).getByTestId("deleted-left")).toHaveText(Array(4).fill("30 days"));
+  await expect(rows(window).getByTestId("deleted-left")).toHaveText(Array(3).fill("30 days"));
   await expect(rows(window).getByTestId("deleted-when").first()).toContainText("Today");
   await screenshot(window, "recently-deleted-rows-en");
 
@@ -229,16 +212,16 @@ test("deleting a Mind, a Document, a Folder and a Tag asks nothing and lands in 
   await row(window, "Shortlist")
     .getByTestId("deleted-select")
     .click({ modifiers: ["Shift"] });
-  await expect(window.getByTestId("deleted-selection")).toContainText("4 selected");
+  await expect(window.getByTestId("deleted-selection")).toContainText("3 selected");
   await window.getByTestId("deleted-restore-selected").click();
-  await expect(undoLine(window).getByTestId("undo-message")).toHaveText("Restored 4 items");
+  await expect(undoLine(window).getByTestId("undo-message")).toHaveText("Restored 3 items");
   await nothingDeleted(window);
   expect(await stateOf(window)).toEqual(before);
 
   // Undo deletes them again; one more Undo... is the stack's: Restore is one change.
   await undoLine(window).getByTestId("undo-action").click();
-  await expect.poll(() => deletedNames(window)).toHaveLength(4);
-  await expect(rows(window)).toHaveCount(4);
+  await expect.poll(() => deletedNames(window)).toHaveLength(3);
+  await expect(rows(window)).toHaveCount(3);
   // Deleted again at the time each was, so where it was is still the Folder (#2238).
   await expect(row(window, "Invoice 4471").getByTestId("deleted-was-in")).toHaveText("Finance");
   await expect(row(window, "Shortlist").getByTestId("deleted-was-in")).toHaveText("Finance");
@@ -340,9 +323,7 @@ test("Delete Permanently asks once and says what is lost; the Document's file st
   const dialog = window.getByTestId("delete-permanently-dialog");
   await expect(dialog).toBeVisible();
   await expect(dialog.getByRole("heading")).toHaveText("Delete “Tides” permanently?");
-  await expect(dialog).toContainText(
-    "IncarnaMind forgets the text it read from “Tides” and its Tags.",
-  );
+  await expect(dialog).toContainText("IncarnaMind forgets the text it read from “Tides”.");
   await expect(dialog).toContainText("Your files stay where they are.");
   await screenshot(window, "delete-permanently-en");
 
@@ -413,7 +394,7 @@ test("one an older build deleted, its copy already gone, comes back as a Documen
   );
 });
 
-test("a Document restored from Recently deleted comes back with no Organize mark, in English and Chinese (#1433)", async () => {
+test("a Document restored from Recently deleted comes back filed in no Folder (#1433)", async () => {
   test.setTimeout(120_000);
   const file = join(sources, "Harbour notes.txt");
   await writeFile(file, "Notes about the harbour and its tides.\n");
@@ -430,28 +411,6 @@ test("a Document restored from Recently deleted comes back with no Organize mark
   await openDeleted(window);
   await row(window, "Harbour notes").getByTestId("deleted-restore").click();
   await expect(undoLine(window).getByTestId("undo-message")).toHaveText("Restored “Harbour notes”");
-
-  // The Library read again, as a restart or another change reads it, so the row shows the assignment the core holds.
-  await window.reload();
-  const item = allItem(window, "Harbour notes");
-  const organizeOf = async () => {
-    await openAll(window);
-    await item.getByTestId("all-open").focus();
-    await window.keyboard.press("ControlOrMeta+i");
-    const info = window.getByTestId("info-panel");
-    await expect(info).toBeVisible();
-    return info.getByTestId("info-organize");
-  };
-  const english = await organizeOf();
-  await expect(english).toContainText("Not organized yet");
-  await expect(english).not.toContainText("Needs attention");
-  await window.keyboard.press("Escape");
-
-  await read(window, (core) => core.updateSettings({ user: { language: "zh-CN" } }));
-  const chinese = await organizeOf();
-  await expect(chinese).toContainText("尚未整理");
-  await expect(chinese).not.toContainText("需要处理");
-  await window.keyboard.press("Escape");
 
   expect(await read(window, async (core) => (await core.getLibrary()).assignments)).toEqual([]);
 });
