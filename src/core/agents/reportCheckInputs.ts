@@ -15,11 +15,15 @@ const buildReportCheckInputSchema = (
     file: z
       .string()
       .describe(`Relative path in ${libraryDir}/ from ${conversationIndexRel(libraryDir)}.`),
-    quote: z.string().describe("Exact words copied from that file."),
+    quote: z
+      .string()
+      .describe(
+        "Short exact span copied from that file holding only the deciding words or figure.",
+      ),
   });
   const citeEntry = withFileQuotes ? z.union([z.string(), fileQuoteCiteSchema]) : z.string();
   const citeDesc = withFileQuotes
-    ? `The handle from passages, or { file, quote } from ${libraryDir}/, it rests on.`
+    ? `The handle from passages, or { file, quote } from ${libraryDir}/, it rests on — deciding quote(s) only, no duplicates.`
     : "The [:…] or [cite:…] it rests on.";
   const otherwiseDesc = withFileQuotes
     ? "Of its sources (passage handles or { file, quote }), each one whose quote says otherwise than the sentence, a contradicting one too."
@@ -33,6 +37,12 @@ const buildReportCheckInputSchema = (
   const changeWithDesc = withFileQuotes
     ? "The words to put in their place: plain words only, no source handles."
     : "The words to put in their place: words only, no [:…]/[cite:…].";
+  const runDesc = withFileQuotes
+    ? "Or the id of a run_analysis result it rests on (sheets, CSVs, or Library lists only)."
+    : "Or the id of a run_analysis result it rests on.";
+  const workingDesc = withFileQuotes
+    ? "Or, for a figure worked out from at most 8 source numbers, its working: IncarnaMind confirms each number in its quote and that the expression gives the figure. For aggregates over many entries or text files, verify from the files and cite deciding or boundary quotes in cites instead."
+    : "Or, for a figure you worked out yourself from numbers Passages give, its working: IncarnaMind confirms each number in its quote and that the expression gives the figure.";
   return z.object({
     mindId: z.string(),
     task: z.string().describe("The task the sentences came with."),
@@ -54,7 +64,7 @@ const buildReportCheckInputSchema = (
           .describe(
             "For an overstated, partly supported or contradicted sentence, the change that makes it state what its quotes say of its own subject; none where they don't say it.",
           ),
-        run: z.string().optional().describe("Or the id of a run_analysis result it rests on."),
+        run: z.string().optional().describe(runDesc),
         working: z
           .object({
             inputs: z
@@ -76,9 +86,7 @@ const buildReportCheckInputSchema = (
               ),
           })
           .optional()
-          .describe(
-            "Or, for a figure you worked out yourself from numbers Passages give, its working: IncarnaMind confirms each number in its quote and that the expression gives the figure.",
-          ),
+          .describe(workingDesc),
         explanation: z
           .string()
           .optional()

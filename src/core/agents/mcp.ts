@@ -1052,7 +1052,7 @@ export function createAgentServer(
     {
       title: "Run code over a file or the Library's lists",
       description: filesMode
-        ? FILES_MODE_TOOL_TEXT.runAnalysis(Object.keys(DOCUMENT_KINDS).join("/"))
+        ? FILES_MODE_TOOL_TEXT.runAnalysis(Object.keys(DOCUMENT_KINDS).join("/"), filesDir)
         : `Run Python in IncarnaMind, on this computer, for a figure no Passage states: a total, average or count over a whole sheet or CSV file, or a count of the Documents, Folders or Notes you may read. An input is {name, documentId} of the file, or {name, passageId} of a Passage of it (either reads the whole sheet, row 1 its headings), or {name, library}: "documents" (name, kind: ${Object.keys(DOCUMENT_KINDS).join("/")}, folder, folder_path), "folders" (name, inside, path, documents) or "notes" (name, folder, folder_path), rows you never see. The code reads inputs["name"], a pandas DataFrame, and gives each figure with result("name", value). Returns the run's id, to name in report_check.`,
       inputSchema: z.object({
         title: z.string().optional(),
