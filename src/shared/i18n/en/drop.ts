@@ -11,5 +11,4 @@ export const messages = {
   "drop.moveTo.documents": "Move {count} Documents to {folder}",
   "drop.moveTo.items": "Move {count} items to {folder}",
   "drop.moveTo.minds": "Move {count} notes to {folder}",
-  "drop.topLevel": "Move to the top level",
 } as const satisfies Record<string, string>;

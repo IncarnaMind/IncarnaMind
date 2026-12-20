@@ -139,7 +139,7 @@ describe("a Folder dragged onto another (#246)", () => {
     );
   });
 
-  test("a Folder already inside one takes no drop there, and one going out changes where it is", () => {
+  test("a Folder already inside one takes no drop there", () => {
     // Chapter 2 is already in Thesis: its middle is no move, and nothing is refused.
     const thesis = targets.folderTarget("thesis", rect);
     const chapter = { kind: "objects" as const, refs: [folder("chapter")] };
@@ -149,11 +149,6 @@ describe("a Folder dragged onto another (#246)", () => {
     const other = { kind: "objects" as const, refs: [folder("other")] };
     expect(thesis.accepts(other, topEdge)).toBeNull();
     expect(thesis.refuses?.(other, topEdge)).toBeNull();
-    // The top level takes a Folder out of its Folder.
-    expect(targets.folderTopTarget().accepts(chapter, middle)).toMatchObject({ kind: "move" });
-    expect(
-      targets.folderTopTarget().accepts({ kind: "objects", refs: [folder("thesis")] }, middle),
-    ).toBeNull();
   });
 
   test("several selected Folders drag together into one, and one inside itself refuses them all", () => {
@@ -164,13 +159,6 @@ describe("a Folder dragged onto another (#246)", () => {
     store.setState({ moveFolders });
     thesis.drop({ kind: "objects", refs: dragged.refs }, { kind: "move", place: "into" });
     expect(moveFolders).toHaveBeenCalledWith(["other", "notes"], "thesis");
-
-    // The top level takes them all out: Chapter 2 is inside Thesis, so it accepts the two.
-    expect(
-      targets
-        .folderTopTarget()
-        .accepts({ kind: "objects", refs: [folder("chapter"), folder("other")] }, middle),
-    ).toMatchObject({ kind: "move" });
 
     // With Chapter 2's own Folder among them, into Chapter 2 is inside itself: refused, not moved.
     const insideItself = { kind: "objects" as const, refs: [folder("thesis"), folder("chapter")] };
