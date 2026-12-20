@@ -170,6 +170,8 @@ for (const language of ["en", "zh-CN"] as const) {
       )
       .toBe(`citation:${lease.id}`);
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", ids[1] ?? "");
+    const chip = frontMind(window).getByTestId("citation-chip");
+    const before = await chip.getAttribute("data-check");
 
     // A Note in Recently deleted cites nothing; restored, it counts again.
     await (await coreOf(window)).evaluate((core, mindId) => core.deleteMind(mindId), ids[2] ?? "");
@@ -190,8 +192,6 @@ for (const language of ["en", "zh-CN"] as const) {
     await window.keyboard.press("Escape");
 
     // Deleted, the line says so, and asks nothing.
-    const chip = frontMind(window).getByTestId("citation-chip");
-    const before = await chip.getAttribute("data-check");
     await openAll(window);
     await fromAllItemMenu(window, allItem(window, "Lease"), "document.delete");
     const message = window.getByTestId("undo-line").getByTestId("undo-message");
@@ -269,9 +269,13 @@ for (const language of ["en", "zh-CN"] as const) {
       )
       .toBe(true);
     await openAll(window);
-    await allItem(window, "Lease").getByTestId("all-open").focus();
-    await window.keyboard.press(`${PRIMARY}+a`);
-    await window.keyboard.press(process.platform === "darwin" ? "Meta+Backspace" : "Delete");
+    await pointAndClick(window, allItem(window, "Lease").getByTestId("all-open"), {
+      modifiers: [PRIMARY],
+    });
+    await pointAndClick(window, allItem(window, "Deposit").getByTestId("all-open"), {
+      modifiers: [PRIMARY],
+    });
+    await fromAllItemMenu(window, allItem(window, "Lease"), "document.delete");
     await expect(message).toHaveText(
       t("object.withCitedIn", {
         said: t("object.deleted.documents", { count: "2" }),
