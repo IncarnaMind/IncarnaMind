@@ -1633,7 +1633,9 @@ export function createChecks(given: ChecksOptions) {
   });
 
   const searched = (documentIds: readonly string[] | null) =>
-    options.documents.searchableBySize(documentIds).map((each) => each.id);
+    options.documents.searchableIds
+      ? options.documents.searchableIds(documentIds)
+      : options.documents.searchableBySize(documentIds).map((each) => each.id);
 
   const mindCheck = createMindCheck({
     ...options,

@@ -86,6 +86,8 @@ export interface ClaimCheckDependencies {
       to: number,
     ): import("../../documents/search").WindowedPassage[];
     searchableLanguages(documentIds: readonly string[] | null): DocumentLanguage[];
+    /** The ids of Documents with Passages to search, without reading Passage text lengths. */
+    searchableIds?(documentIds: readonly string[] | null): readonly string[];
     /** The Documents with Passages to search, with their names: what a search names one by. */
     searchableBySize(documentIds: readonly string[] | null): { id: string; name: string }[];
     savedBySearch(documentId: string): boolean;

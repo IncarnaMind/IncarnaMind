@@ -12,7 +12,7 @@ export interface HostedReachDeps {
     documentOf(targetId: string): { id: string } | null;
   };
   ownAi?: Pick<OwnAiRunner, "installed">;
-  documents: { searchableBySize(documentIds?: readonly string[]): readonly { id: string }[] };
+  documents: { searchableIds(documentIds?: readonly string[]): readonly string[] };
   embedding: { localOnly(): boolean };
   consent: { allows(flowId: "hosted-agents", service: ReturnType<typeof serviceOf>): boolean };
   events: Pick<ReturnType<typeof createEventHub>, "on">;
@@ -63,7 +63,7 @@ export function createHostedReach(deps: HostedReachDeps) {
 
   /** The Documents this program may search in a Check of `mindId`. */
   const checkReach = (pairingId: string, mindId: string): Set<string> => {
-    const all = deps.documents.searchableBySize(undefined).map((each) => each.id);
+    const all = [...deps.documents.searchableIds(undefined)];
     const named = { folderIds: [], documentIds: all };
     return new Set(deps.agents.reads(pairingId, named, mindId, { hosted: true }).documentIds);
   };
@@ -96,7 +96,7 @@ export function createHostedReach(deps: HostedReachDeps) {
       for (const pairing of checkable(mindId)) {
         const client = ownAiClientOf(pairing);
         if (!client || !(await deps.ownAi?.installed(client))) continue;
-        const every = deps.documents.searchableBySize(undefined).length;
+        const every = deps.documents.searchableIds(undefined).length;
         const documents = checkReach(pairing.id, mindId).size;
         return documents < every ? { agent: pairing.name, documents } : null;
       }

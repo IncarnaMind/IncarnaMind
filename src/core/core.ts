@@ -3062,6 +3062,7 @@ export function createCore(adapters: CoreAdapters): Core {
     documents: {
       searchableCount: (documentIds) => documents.searchableCount(documentIds ?? undefined),
       unsearchable: (documentIds) => documents.unsearchable(documentIds ?? undefined),
+      searchableIds: (documentIds) => documents.searchableIds(documentIds ?? undefined),
       searchableBySize: (documentIds) => documents.searchableBySize(documentIds ?? undefined),
       searchableHasSheets: (documentIds) => documents.searchableHasSheets(documentIds ?? undefined),
       passagesBetween: (documentId, from, to) => documents.passagesBetween(documentId, from, to),
