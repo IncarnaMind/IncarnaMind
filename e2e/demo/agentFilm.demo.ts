@@ -16,7 +16,12 @@ import { runAgentFilm } from "./agentFilmRun";
 const language = (process.env.DEMO_LANGUAGE ?? "en") as "en" | "zh-CN";
 const OUT = process.env.DEMO_OUT ?? "";
 const WRITER = process.env.DEMO_WRITER ?? "claude-haiku-5-5";
-const REHEARSAL = process.env.DEMO_REHEARSE !== "0" && !process.env.ANTHROPIC_API_KEY;
+const REHEARSAL =
+  process.env.DEMO_REHEARSE === "1"
+    ? true
+    : process.env.DEMO_REHEARSE === "0"
+      ? false
+      : !process.env.ANTHROPIC_API_KEY;
 
 test.describe.configure({ mode: "serial" });
 

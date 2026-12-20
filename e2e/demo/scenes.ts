@@ -610,12 +610,14 @@ async function check(take: Take): Promise<void> {
   await hand.cut(() =>
     expect(window.getByTestId("claim-mark").first()).toBeAttached({ timeout: 180_000 }),
   );
-  const counted = film.kept;
-  film.speed(2);
-  while ((await stop.count()) > 0 && film.kept - counted < 1.6) {
-    await hand.hold(100);
+  if (!film.isDryRun) {
+    const counted = film.kept;
+    film.speed(2);
+    while ((await stop.count()) > 0 && film.kept - counted < 1.6) {
+      await hand.hold(100);
+    }
+    film.speed(1);
   }
-  film.speed(1);
   await hand.cut(async () => {
     await expect(stop).toHaveCount(0, { timeout: 240_000 });
     await window.keyboard.press("Escape");

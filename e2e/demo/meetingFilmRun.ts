@@ -9,14 +9,11 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  urlsOpened,
 } from "../app";
 import { assertNoBuiltInChatModel, launchWithOwnAi, writeOwnAiScenario } from "../ownAiStandIn";
 import { writeNorthwindPapers } from "./agentDocuments";
-import { atSurface, type Box, claudeCode, film, pointer, SURFACE, sleep } from "./agentTake";
-import { connectCall, learnLines, sayLine, speech } from "./call";
+import { atSurface, type Box, film, pointer, SURFACE, sleep } from "./agentTake";
 import { openMind } from "./steps";
-import { seedModels } from "./workspace";
 
 interface Line {
   side: "me" | "them";
@@ -92,11 +89,11 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
 }> {
   const language = options.language ?? "en";
   const outDir = options.outDir ?? "";
-  const writer = options.writer ?? "claude-haiku-5-5";
   const rehearse = options.rehearse ?? true;
   const recordFilm = options.recordFilm ?? Boolean(outDir);
-  const key = process.env.ANTHROPIC_API_KEY ?? "";
-  if (!rehearse && !key) throw new Error("Set ANTHROPIC_API_KEY.");
+  if (!rehearse) {
+    throw new Error("Live films need a connected AI program and are not wired yet.");
+  }
   if (recordFilm && !outDir) throw new Error("Set DEMO_OUT to the folder the take goes in.");
 
   const words = WORDS[language];
@@ -114,21 +111,18 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
   const take: Record<string, unknown> = {
     language,
     part: "meeting",
-    writer: rehearse ? "rehearsal" : writer,
+    writer: "rehearsal",
     surface: SURFACE,
     started,
     outcome: "unfinished",
   };
   const pause = (ms: number) => (recordFilm ? sleep(ms) : Promise.resolve());
-  if (!rehearse) await seedModels(dataDir);
   const myLines = words.call.filter((line) => line.side === "me").map((line) => line.text);
   const theirLines = words.call.filter((line) => line.side === "them").map((line) => line.text);
   const { app, window } = await launchWithOwnAi(dataDir, {
     home,
     extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
-    ...(rehearse
-      ? { transcriber: { lines: myLines, theirLines } }
-      : { real: ["embedder", "transcriber"], sandboxed: true }),
+    transcriber: { lines: myLines, theirLines },
   });
   const shot = (name: string) =>
     recordFilm
@@ -188,18 +182,6 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
     await writeFile(mcpFile, JSON.stringify({ mcpServers: { incarnamind: launch } }), {
       mode: 0o600,
     });
-    const written =
-      !rehearse && outDir ? claudeCode({ home, mcpFile, key, model: writer, out: outDir }) : null;
-
-    if (!rehearse) {
-      const voices = join(papers, "voices");
-      const spoken: number[][] = [];
-      for (const [index, line] of words.call.entries()) {
-        spoken.push(await speech(voices, `line-${index}`, words.voices[line.side], line.text));
-      }
-      await connectCall(app);
-      await learnLines(app, spoken);
-    }
     take.call = words.call;
 
     await expect
@@ -253,16 +235,6 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
     await pause(900);
     await shot("03-recording");
 
-    const talk = rehearse
-      ? Promise.resolve()
-      : (async () => {
-          for (const [index, line] of words.call.entries()) {
-            mark(`say-${index}`);
-            await sayLine(app, line.side === "me" ? "microphone" : "system", index);
-            await sleep(700);
-          }
-          mark("said");
-        })();
     await pause(2500);
     mark("to-transcript");
     await pressTarget(control.getByTestId("meeting-foot-transcript"), "view-transcript");
@@ -270,7 +242,6 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
     await expect(sheet).toBeVisible();
     mark("transcript");
     if (recordFilm) await leave();
-    await talk;
     const lines = sheet.getByTestId("transcript-line");
     await expect
       .poll(() => lines.count(), { timeout: 120_000 })
@@ -312,54 +283,15 @@ export async function runMeetingFilm(options: MeetingFilmOptions = {}): Promise<
     take.readyLine = await ready.textContent();
     await pause(1800);
 
-    if (rehearse) {
-      // With the User's own AI stand-in wired, Write notes runs directly in the Note's own
-      // conversation and writes cited notes straight into the Note with an Undo line.
-      await writeOwnAiScenario(scenarioDir, { mode: "meeting-fill" });
-      mark("ask");
-      await pressTarget(ready, "ask");
-      mark("asked");
-      await expect(window.getByTestId("note-ask-undo")).toBeVisible({ timeout: 120_000 });
-      await shot("08-notes");
-      take.note = (await editor.textContent())?.slice(0, 4000);
-    } else {
-      mark("ask");
-      await pressTarget(ready, "ask");
-      mark("asked");
-      await expect
-        .poll(async () => (await urlsOpened(app)).some((url) => url.startsWith("claude-cli://")))
-        .toBe(true);
-      const link = (await urlsOpened(app)).find((url) => url.startsWith("claude-cli://")) ?? "";
-      const line = new URL(link).searchParams.get("q") ?? "";
-      take.line = line;
-      if (!line) throw new Error("The link to Claude Code carried no line.");
-      await pause(1200);
-      if (recordFilm) await leave();
-      await shot("06-asked");
-
-      mark("turn-1");
-      if (written) take.turn1 = await written(line, "turn-1");
-      mark("turn-1-end");
-      await pause(2500);
-      await shot("07-proposed");
-      take.noteProposed = (await editor.textContent())?.slice(0, 4000);
-      const accept = window.getByTestId("proposals-accept-all");
-      if (!(await accept.isVisible().catch(() => false))) {
-        take.afterTurn = (await window.locator("body").textContent())?.slice(0, 4000);
-        return finish("no proposal to accept");
-      }
-      if (recordFilm) await boxOf(window.getByTestId("proposals-bar"), "proposals");
-      take.proposals = await window.getByTestId("proposals-bar").textContent();
-      await pause(1500);
-      mark("accept");
-      await pressTarget(accept, "accept");
-      mark("accepted");
-      await expect(accept).toBeHidden({ timeout: 30_000 });
-      if (recordFilm) await leave();
-      await pause(2500);
-      await shot("08-notes");
-      take.note = (await editor.textContent())?.slice(0, 4000);
-    }
+    // With the User's own AI stand-in wired, Write notes runs directly in the Note's own
+    // conversation and writes cited notes straight into the Note with an Undo line.
+    await writeOwnAiScenario(scenarioDir, { mode: "meeting-fill" });
+    mark("ask");
+    await pressTarget(ready, "ask");
+    mark("asked");
+    await expect(window.getByTestId("note-ask-undo")).toBeVisible({ timeout: 120_000 });
+    await shot("08-notes");
+    take.note = (await editor.textContent())?.slice(0, 4000);
 
     const quotes = editor.getByTestId("citation");
     if ((await quotes.count()) === 0) return finish("notes written, no quote");

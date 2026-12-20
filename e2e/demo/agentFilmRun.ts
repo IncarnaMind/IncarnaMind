@@ -10,14 +10,12 @@ import {
   removeDataFolder,
   setLanguage,
   setWindowSize,
-  urlsOpened,
 } from "../app";
 import { assertNoBuiltInChatModel, launchWithOwnAi, writeOwnAiScenario } from "../ownAiStandIn";
 import { writeNorthwindPapers } from "./agentDocuments";
 import {
   atSurface,
   type Box,
-  claudeCode,
   film,
   keepStream,
   pointer,
@@ -77,11 +75,11 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
 }> {
   const language = options.language ?? "en";
   const outDir = options.outDir ?? "";
-  const writer = options.writer ?? "claude-haiku-5-5";
   const rehearse = options.rehearse ?? true;
   const recordFilm = options.recordFilm ?? Boolean(outDir);
-  const key = process.env.ANTHROPIC_API_KEY ?? "";
-  if (!rehearse && !key) throw new Error("Set ANTHROPIC_API_KEY.");
+  if (!rehearse) {
+    throw new Error("Live films need a connected AI program and are not wired yet.");
+  }
   if (recordFilm && !outDir) throw new Error("Set DEMO_OUT to the folder the take goes in.");
 
   const words = WORDS[language];
@@ -99,7 +97,7 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
   const rects: Record<string, Box> = {};
   const take: Record<string, unknown> = {
     language,
-    writer: rehearse ? "rehearsal" : writer,
+    writer: "rehearsal",
     surface: SURFACE,
     started,
     outcome: "unfinished",
@@ -108,7 +106,6 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
   const { app, window } = await launchWithOwnAi(dataDir, {
     home,
     extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
-    ...(rehearse ? {} : { real: ["embedder"], sandboxed: true }),
   });
   const shot = (name: string) =>
     recordFilm
@@ -185,8 +182,6 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
     await writeFile(mcpFile, JSON.stringify({ mcpServers: { incarnamind: launch } }), {
       mode: 0o600,
     });
-    const written =
-      !rehearse && outDir ? claudeCode({ home, mcpFile, key, model: writer, out: outDir }) : null;
 
     type Call = (name: string, input: Record<string, unknown>) => Promise<Record<string, unknown>>;
     const rehearsed = async (
@@ -269,35 +264,32 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
       return { outcome, marks };
     };
     await shot("01-library");
-    await pause(rehearse ? 3000 : 3000 + (request.length / 9) * 1000);
+    await pause(3000);
 
     mark("turn-1");
-    const first =
-      rehearse || !written
-        ? await rehearsed(request, "turn-1", async (call) => {
-            const made = await call("create_mind", {
-              title: REHEARSED.title,
-              folderId: creditId,
-              markdown: REHEARSED.memo.join("\n\n"),
-            });
-            const mindId = String(made.mindId);
-            const asked = await call("check_mind_yourself", { mindId });
-            const sentences = asked.sentences as { n: number; text: string }[];
-            const wrong = sentences.find((each) => each.text === REHEARSED.wrong);
-            await call("report_check", {
-              mindId,
-              task: asked.task,
-              results: [
-                {
-                  n: wrong?.n,
-                  verdict: "overstated",
-                  explanation: "Net debt rose modestly over the half, rather than doubling.",
-                },
-              ],
-            });
-            return "The memo is written and one sentence is reported as overstated.";
-          })
-        : await written(request, "turn-1");
+    const first = await rehearsed(request, "turn-1", async (call) => {
+      const made = await call("create_mind", {
+        title: REHEARSED.title,
+        folderId: creditId,
+        markdown: REHEARSED.memo.join("\n\n"),
+      });
+      const mindId = String(made.mindId);
+      const asked = await call("check_mind_yourself", { mindId });
+      const sentences = asked.sentences as { n: number; text: string }[];
+      const wrong = sentences.find((each) => each.text === REHEARSED.wrong);
+      await call("report_check", {
+        mindId,
+        task: asked.task,
+        results: [
+          {
+            n: wrong?.n,
+            verdict: "overstated",
+            explanation: "Net debt rose modestly over the half, rather than doubling.",
+          },
+        ],
+      });
+      return "The memo is written and one sentence is reported as overstated.";
+    });
     mark("turn-1-end");
     take.turn1 = first;
     take.checkTools = first.events.filter((each) => /check/.test(each.text)).map((e) => e.text);
@@ -343,12 +335,10 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
     const before = await labels();
     take.labelsBefore = before;
     take.noteBefore = (await window.getByTestId("mind-editor").textContent())?.slice(0, 4000);
-    const ownCheck =
-      rehearse || first.events.some((each) => each.kind === "tool" && each.text === "report_check");
     const marked = before.flatMap((label, index) => (MARKED.test(label) ? [index] : []));
     take.marked = marked.map((index) => before[index]);
-    if (!ownCheck || marked.length === 0) {
-      return finish(ownCheck ? "checked, nothing marked" : "check not run");
+    if (marked.length === 0) {
+      return finish("checked, nothing marked");
     }
 
     const flag = window.getByTestId("claim-mark").nth(marked[0] ?? 0);
@@ -388,58 +378,31 @@ export async function runAgentFilm(options: AgentFilmOptions = {}): Promise<{
     }
     await shot("04-ask");
 
-    if (rehearse) {
-      // With the Note's own conversation wired to the stand-in, clicking Fix in Claude Code fixes
-      // the flagged sentence directly in the Note with an Undo line.
-      await writeOwnAiScenario(scenarioDir, {
-        mode: "propose-existing",
-        changes: [
-          {
-            matchText: REHEARSED.wrong,
-            text: REHEARSED.fixed,
-          },
-        ],
-        reply: "Updated the sentence to match the first-half results.",
-      });
-      mark("ask");
-      await pressTarget(ask, "ask");
-      mark("asked");
-      await expect(card).toBeHidden();
-      await expect(window.getByTestId("mind-editor")).toContainText(REHEARSED.fixed, {
-        timeout: 60_000,
-      });
-      await expect(window.getByTestId("mind-editor")).not.toContainText(REHEARSED.wrong);
-      await expect(window.getByTestId("applied-line")).toBeVisible({ timeout: 30_000 });
-      await shot("07-fixed");
-      take.labelsAfterFix = await labels();
-      take.noteAfterFix = (await window.getByTestId("mind-editor").textContent())?.slice(0, 4000);
-      return finish("fixed in note");
-    }
-
+    // With the Note's own conversation wired to the stand-in, clicking Fix in Claude Code fixes
+    // the flagged sentence directly in the Note with an Undo line.
+    await writeOwnAiScenario(scenarioDir, {
+      mode: "propose-existing",
+      changes: [
+        {
+          matchText: REHEARSED.wrong,
+          text: REHEARSED.fixed,
+        },
+      ],
+      reply: "Updated the sentence to match the first-half results.",
+    });
     mark("ask");
     await pressTarget(ask, "ask");
     mark("asked");
-    await expect
-      .poll(async () => (await urlsOpened(app)).some((url) => url.startsWith("claude-cli://")))
-      .toBe(true);
-    const link = (await urlsOpened(app)).find((url) => url.startsWith("claude-cli://")) ?? "";
-    const line = new URL(link).searchParams.get("q") ?? "";
-    take.line = line;
-    if (!line) throw new Error("The link to Claude Code carried no line.");
     await expect(card).toBeHidden();
-    await pause(1500);
-    mark("turn-2");
-    if (written) take.turn2 = await written(line, "turn-2");
-    mark("turn-2-end");
-    await pause(3000);
+    await expect(window.getByTestId("mind-editor")).toContainText(REHEARSED.fixed, {
+      timeout: 60_000,
+    });
+    await expect(window.getByTestId("mind-editor")).not.toContainText(REHEARSED.wrong);
+    await expect(window.getByTestId("applied-line")).toBeVisible({ timeout: 30_000 });
     await shot("07-fixed");
     take.labelsAfterFix = await labels();
     take.noteAfterFix = (await window.getByTestId("mind-editor").textContent())?.slice(0, 4000);
-    return finish(
-      (take.labelsAfterFix as string[]).some((label) => MARKED.test(label))
-        ? "asked to fix, marks left"
-        : "asked to fix, no mark left",
-    );
+    return finish("fixed in note");
   } finally {
     if (marks.end === undefined) mark("end");
     await stopFilm?.().catch(() => undefined);
