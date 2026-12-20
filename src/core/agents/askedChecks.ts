@@ -88,6 +88,8 @@ export interface CheckRun {
   reply?: { turnId: string; scopeMindId: string };
   /** Present when checking specific sentence(s) rather than the whole Note (#4265). */
   narrow?: SingleSentenceCheckScope;
+  /** True when widening a whole-Note check to all shared Documents (#4670). */
+  allDocuments?: boolean;
   tools: readonly AgentToolName[];
   /**
    * Whether the User stopped the check, or it is over: a call heard after Stop writes nothing and

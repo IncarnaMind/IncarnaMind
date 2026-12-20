@@ -16,6 +16,8 @@ import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 import { agreement } from "../helpers/sameTextAgreements";
 import { printedPdf, wordOf } from "../helpers/sameTextFiles";
+import { wordFile, paragraph as wordParagraph } from "../helpers/word";
+import { importWordBytes } from "../helpers/wordMinds";
 
 interface Task {
   mindId: string;
@@ -237,6 +239,89 @@ test("outside-agent Note checks attach own-note and own-workings exclusions and 
     expect(unrelated?.check.state).toBe("unsupported");
     expect(unrelated?.check.excluded).toEqual([]);
 
+    expect(models.specs).toHaveLength(0);
+  } finally {
+    await agent.close();
+  }
+}, 60_000);
+
+// protects=an outside-agent check of a Note imported from a Word file attaches checked-document exclusions to unsupported sentences from the imported file and not to unrelated sentences (#4670); fails_when=outside-agent checks drop checked-document exclusions when a Note was imported from a Word file
+test("an outside-agent check of a Word-imported Note names its source file as checked-document excluded", async () => {
+  const { core, models } = await startAgentsCore(checkingModel({}), {}, { modelSetUp: false });
+  const folder = await createSourceFolder();
+  const importedClaim = "Harbours publish the times of high water every week.";
+  const unrelatedClaim = "Volcanic ash closed the northern runway in October.";
+  const otherPath = join(folder, "Seabirds.txt");
+  await writeFile(otherPath, "Penguins nest on the harbour cliffs every spring.\n");
+  await addAndProcess(core, [otherPath], 60_000);
+
+  const { mindId, client } = await importWordBytes(
+    core,
+    folder,
+    wordFile({ body: wordParagraph(importedClaim) }),
+    { name: "Draft memo.docx", origin: "own", folderId: null, addOriginal: true },
+  );
+  await expect
+    .poll(
+      async () => (await core.listDocuments()).find((each) => each.name === "Draft memo")?.status,
+      { timeout: 30_000 },
+    )
+    .toBe("ready");
+  const memo = (await core.listDocuments()).find((each) => each.name === "Draft memo");
+  if (!memo) throw new Error("Expected Draft memo document to be added.");
+
+  writeMind(client, [note(importedClaim), note(unrelatedClaim)]);
+  await client.settled();
+
+  await core.setAgentsEnabled(true);
+  const { pairing, launch } = await core.connectAgent({
+    name: "Claude Code",
+    client: "claude-code",
+    folderIds: [ALL_SHARED_ID],
+    propose: true,
+  });
+  const agent = await connectLegacyAgent(launch);
+  try {
+    await core.askAgent({ pairingId: pairing.id, mindId, ask: { kind: "check" } });
+    const task = await callJson<Task>(agent, "check_mind_yourself", {
+      mindId,
+      from: 0,
+      count: 10,
+    });
+    const byText = (wanted: string) => {
+      const hit = task.sentences.find((each) => each.text.includes(wanted));
+      if (!hit) throw new Error(`Missing sentence in check task: ${wanted}`);
+      return hit;
+    };
+
+    await callJson(agent, "report_check", {
+      mindId,
+      task: task.task,
+      results: [
+        {
+          n: byText(importedClaim).n,
+          verdict: "not found",
+          explanation: "Only stated in the imported Word file itself.",
+        },
+        {
+          n: byText(unrelatedClaim).n,
+          verdict: "not found",
+          explanation: "Not stated in any Document.",
+        },
+      ],
+    });
+
+    await client.settled();
+    const spans = claimSpans(readMind(client), null);
+    const imported = spans.find((each) => each.check.text.includes(importedClaim));
+    expect(imported?.check.state).toBe("unsupported");
+    expect(imported?.check.excluded).toEqual([
+      { documentId: memo.id, documentName: memo.name, reason: "checked-document" },
+    ]);
+
+    const unrelated = spans.find((each) => each.check.text.includes(unrelatedClaim));
+    expect(unrelated?.check.state).toBe("unsupported");
+    expect(unrelated?.check.excluded).toEqual([]);
     expect(models.specs).toHaveLength(0);
   } finally {
     await agent.close();
