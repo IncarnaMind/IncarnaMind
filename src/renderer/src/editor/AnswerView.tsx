@@ -5,6 +5,7 @@ import {
   type AnswerToolCall,
   BLOCK_ID_ATTRIBUTE,
   type ChatModelChoice,
+  type PassageSearchPlace,
   type ProviderErrorKind,
   QUESTION_BLOCK,
   type SearchScope,
@@ -50,7 +51,7 @@ import {
   useKeyRefusals,
   useKeySavedSince,
 } from "../keyRefusals";
-import { useFoundPassages, useQuestionPlace } from "../localPassages";
+import { useFoundPassages } from "../localPassages";
 import { requestModelMenu, retryModel } from "../modelMenu";
 import { useModelNames, useServiceName } from "../modelNames";
 import { useOnline } from "../online";
@@ -133,7 +134,7 @@ export function AnswerView({ node, editor, getPos }: ReactNodeViewProps) {
       : {
           text: block.textContent,
           scope: searchScopeOf(block.attrs),
-          askedFrom: mindId === null ? null : { mindId },
+          place: { kind: "turn" as const, mindId, conversationId: null },
         };
   }, [status, editor.state.doc, questionId, mindId]);
 
@@ -318,8 +319,7 @@ export function AnswerError({
   question?: {
     text: string;
     scope: SearchScope | null;
-    askedFrom?: { mindId: string | null; deleted?: boolean } | null;
-    folderAskedIn?: string;
+    place: PassageSearchPlace;
   } | null;
   /** Where the Answer was asked: its line for a window too small says so. */
   asked?: AskedWhere;
@@ -370,11 +370,10 @@ export function AnswerError({
   const online = useOnline();
   // A model on this computer can't be away because the computer is: its own problem is said instead.
   const offline = kind === "network" && !online && providerInUse?.service != null;
-  const place = useQuestionPlace(question ?? { askedFrom: null });
   const found = useFoundPassages(
     offline && question ? question.text : null,
     question?.scope ?? null,
-    place,
+    question?.place ?? null,
   );
   if (offline) {
     return (

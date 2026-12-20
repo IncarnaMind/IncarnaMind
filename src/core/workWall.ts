@@ -18,6 +18,7 @@ import {
   type SearchScope,
   type TurnPlace,
 } from "./api";
+import type { RecordedQuestionPlace } from "./conversations/questionPlace";
 import type { DocumentFilter } from "./documents";
 import { NotFoundError } from "./errors";
 import { resolveSearchScope, type ScopeSources } from "./scope";
@@ -57,6 +58,8 @@ export interface WorkWallOptions {
   unscopedDocuments(mindId: string | null, focusOnly?: boolean): string[] | null;
   /** Whether the User can read a Note now. */
   readableNote(mindId: string): boolean;
+  /** A recorded Question's Note, Folder and deleted state, by id; null when gone or not a Question. */
+  askedQuestion(questionId: string): RecordedQuestionPlace | null;
 }
 
 export type WorkWall = ReturnType<typeof createWorkWall>;
@@ -310,15 +313,24 @@ export function createWorkWall(options: WorkWallOptions) {
   ): string[] | null => {
     if (place.kind === "turn") {
       const wall = turnWall(place);
-      return wall === null ? scopeDocuments(scope, place.mindId) : resolveScope(folderScope(wall));
+      return wall !== null && place.mindId === null
+        ? resolveScope(folderScope(wall))
+        : scopeDocuments(scope, place.mindId);
     }
-    const mindId = place.askedFrom?.mindId ?? null;
+    const recorded = options.askedQuestion(place.questionId);
+    if (recorded === null) return [];
+    const mindId = recorded.askedFrom?.mindId ?? null;
     const readsMind =
-      mindId !== null && place.askedFrom?.deleted !== true && options.readableNote(mindId);
+      mindId !== null && !recorded.askedFrom?.deleted && options.readableNote(mindId);
     if (readsMind) return scopeDocuments(scope, mindId, true);
-    if (place.folderAskedIn === undefined) return [];
-    const wall = walledFolderId(place.folderAskedIn);
-    return wall === null ? scopeDocuments(scope, null) : resolveScope(folderScope(wall));
+    if (recorded.folderAskedIn === undefined) return [];
+    const wall = walledFolderId(recorded.folderAskedIn);
+    if (wall !== null) return resolveScope(folderScope(wall));
+    if (scope && hasSearchScope(scope)) {
+      const constrained = constrainedScope(scope, null);
+      return hasSearchScope(constrained) ? scopeDocuments(constrained, null) : [];
+    }
+    return scopeDocuments(null, null);
   };
   /** What a Question from a Note searches, by the one rule (`mindSearchScope`); null: every Document. */
   const searchedScope = (scope: SearchScope | null, mindId: string | null) => {

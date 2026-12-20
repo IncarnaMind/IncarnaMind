@@ -41,28 +41,15 @@ export function setupScope(ctx: Stage6) {
     documentsToSearch,
     searchedScope,
   } = wall;
-  /** A search's place from input; null when it has none. */
+  /** A search's place from input; null when it has none. Only ids cross from the window (#2451). */
   const parsePassagePlace = (input: unknown): PassageSearchPlace | null => {
     if (input === undefined || input === null) return null;
     const invalid = () => new InvalidInputError({ key: "error.search.place" });
     if (!isRecord(input)) throw invalid();
     if (input.kind === "turn") return { kind: "turn", ...parseTurnPlace(input) };
     if (input.kind !== "asked") throw invalid();
-    let askedFrom: { mindId: string | null; deleted?: boolean } | null = null;
-    if (input.askedFrom !== undefined && input.askedFrom !== null) {
-      if (!isRecord(input.askedFrom)) throw invalid();
-      const { mindId, deleted } = input.askedFrom;
-      if (mindId !== null && (typeof mindId !== "string" || mindId === "")) throw invalid();
-      if (deleted !== undefined && typeof deleted !== "boolean") throw invalid();
-      askedFrom = { mindId, ...(deleted !== undefined && { deleted }) };
-    }
-    const { folderAskedIn } = input;
-    if (folderAskedIn !== undefined && typeof folderAskedIn !== "string") throw invalid();
-    return {
-      kind: "asked",
-      askedFrom,
-      ...(folderAskedIn !== undefined && { folderAskedIn }),
-    };
+    if (typeof input.questionId !== "string" || input.questionId === "") throw invalid();
+    return { kind: "asked", questionId: input.questionId };
   };
   // A scope's Folder is a Library Folder, or one of a Linked folder's (the "@" picker offers both).
   const scopeItemName = (kind: ScopeKind, id: string): string | null =>
