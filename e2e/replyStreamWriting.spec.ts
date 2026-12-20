@@ -260,11 +260,13 @@ test("streams reply writing into the Note, persists across reopen, undoes in one
             "<<note ¶end+>>\n## Added findings\n\n",
             "- First finding from the transcripts.\n- Second finding from the transcripts.\n\n",
             "| Item | Value |\n| --- | --- |\n| Count | 10 |\n",
-            "<</note>>\nAdded the findings at the end of the note.",
           ],
         },
+        {
+          waitStep: 1,
+          chunks: ["<</note>>\nAdded the findings at the end of the note."],
+        },
       ],
-      finishStep: 1,
     });
     await sendAsk(window, "Add the findings to this Note");
     const undoDraft = frontMind(window).getByTestId("streamed-draft");
