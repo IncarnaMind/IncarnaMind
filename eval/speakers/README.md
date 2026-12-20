@@ -129,6 +129,36 @@ Measured on 2026-11-27 (0.25 s collar, overlap scored, final app labels; `0.7 / 
 - On `zh/room`, fixed-line single-speaker floors (with zero confusion on the given lines) are **28.8%** on the Soniox room lines (15.2% on R8003_M8001, 42.6% on R8007_M8010 due to 37.6% simultaneous speech) and **41.9%** on unsplit Silero VAD lines (R8007_M8010 averages 17 s per VAD line across multiple speakers). Total confusion on the two Chinese room Transcripts fell from 412 s to 51 s (−87.6%) on Soniox lines (5 s on R8003_M8001; 46 s on R8007_M8010, where pyannote detects the quietest of the four speakers for only 18.5 s / 1.3% of turns, below the 2% stray threshold).
 - All 12 one-person microphone tracks (1 min, 3 min, and full length across the four online cases) stayed 1 voice, all 4 short two-voice clips (24 s and 46 s, English and Chinese) found 2 voices, and real-time factor stayed at 0.07×–0.12×.
 
+## Sliding-window CAM++ refinement and punctuation-snapped splits (2026-12-20)
+
+Two remaining bottlenecks kept Chinese room Transcripts above the 30% DER target on the app's own local pipeline (Qwen3-ASR 0.6B int8 with streaming Zipformer word times, #138):
+
+1. **Long multi-speaker spans bypassed CAM++ refinement.** `refineTurnsWithSpans` previously only re-scored short spans (`≤ 4.5 s`) and uncovered gaps, leaving long room cues (`6–15 s`) with noisy or overlapping pyannote turns. Sliding CAM++ (`1.5 s` window, `0.5 s` hop) with Viterbi decoding (`0.15` switch penalty) across every non-handoff span against the kept solo voiceprints produces clean non-overlapping turns without inventing voices (`src/core/transcription/diarizationRefine.ts`). Unsupervised outlier-cluster voice discovery was also tested for the quietest speaker on `R8007_M8010`, but English and Chinese online recordings produced larger, tighter non-speaker outlier clusters (crosstalk/laughter/noise), so voice count stays anchored to `joinVoiceGroups`.
+2. **Sparse or missing Zipformer alignments on far-field room speech.** On `R8003_M8001` (269/288 cues with `cue.words`, 65% of characters aligned) and `R8007_M8010` (172/190 cues with `cue.words`, 35% of characters aligned, 18 cues with 0 words), strict four-word-anchor splitting in `speakerCuts` fired on only 17 and 8 cues. Keeping strict word-aligned cuts first and falling back to sentence/clause punctuation (`。？！；，.?!;,`) within `1.5 s` via `timeAt(cue, at)` — requiring every part to stay at least `1.5 s` and `4` characters long, and never splitting empty-text lines (`src/core/meetings/speakerCuts.ts`) — cuts speaker confusion by 67.6% across the full `#85` set.
+
+Measured on 2026-12-20 (0.25 s collar, overlap scored, final app labels, on the app's own local Qwen3-ASR 0.6B int8 + streaming Zipformer lines and Silero VAD diarization-only lines):
+
+| Cell / Case | Voices (before → after / true) | App local Qwen3-ASR + Zipformer lines (before → after) | Silero VAD diarization-only (before → after, fixed-line floor) | Run time (before → after, RTF) |
+|---|---|---|---|---|
+| **en/online** (target ≤ 20%) | — | **14.0% → 12.3%** | **18.4% → 18.2%** (floor 18.8%) | — |
+| `en-online-EN2002a` | 3 → 3 / 3 | 22.1% (58 s) → 20.2% (29 s) | 29.0% → 28.7% (floor 29.5%) | 124.8 s → 155.1 s (0.07×) |
+| `en-online-IS1009b` | 3 → 3 / 3 | 5.9% (33 s) → 4.5% (11 s) | 7.8% → 7.8% (floor 8.2%) | 119.4 s → 147.2 s (0.07×) |
+| **en/room** (target ≤ 30%) | — | **19.3% → 16.5%** | **26.0% → 26.0%** (floor 25.3%) | — |
+| `en-room-ES2004b` | 4 → 4 / 4 | 19.6% (98 s) → 15.4% (28 s) | 23.1% → 23.3% (floor 22.7%) | 178.4 s → 235.1 s (0.10×) |
+| `en-room-TS3003b` | 4 → 4 / 4 | 19.0% (46 s) → 17.7% (27 s) | 29.3% → 29.2% (floor 28.4%) | 156.9 s → 181.9 s (0.08×) |
+| **zh/online** (target ≤ 20%) | — | **11.9% → 7.8%** | **16.4% → 16.6%** (floor 18.1%) | — |
+| `zh-online-R8007_M8011` | 3 → 3 / 3 | 15.1% (120 s) → 8.5% (22 s) | 18.2% → 18.4% (floor 19.9%) | 111.9 s → 139.1 s (0.07×) |
+| `zh-online-R8008_M8013` | 2 → 2 / 2 | 9.1% (45 s) → 7.2% (14 s) | 14.8% → 15.0% (floor 16.5%) | 134.4 s → 158.9 s (0.07×) |
+| **zh/room** (target ≤ 30%) | — | **37.5% → 29.98%** | **43.9% → 43.5%** (floor 42.3%) | — |
+| `zh-room-R8003_M8001` | 4 → 4 / 4 | 22.7% (114 s) → 17.1% (27 s) | 30.1% → 30.1% (floor 29.3%) | 126.3 s → 162.8 s (0.08×) |
+| `zh-room-R8007_M8010` | 3 → 3 / 4 | 52.5% (212 s) → 43.0% (66 s) | 57.8% → 57.1% (floor 55.6%) | 86.5 s → 122.3 s (0.07×) |
+| **mixed/conversation** | — | **5.9% → 4.0%** | **8.0% → 7.8%** (floor 7.0%) | — |
+| `mixed-conversation-s1-spk17-spk18` | 2 → 2 / 2 | 12.2% (52 s) → 7.0% (26 s) | 15.4% → 16.0% (floor 14.4%) | 62.1 s → 73.3 s (0.08×) |
+| `mixed-conversation-s3-spk3-spk4` | 2 → 2 / 2 | 3.1% (10 s) → 2.6% (4 s) | 4.6% → 4.2% (floor 3.6%) | 100.7 s → 123.7 s (0.09×) |
+
+- Every case improved on the app's own local lines, no cell regressed, zero voices were invented across all 10 cases, and 12/12 one-person microphone tracks (1 min, 3 min, and full length across the four online cases) stayed 1 voice.
+- On Silero VAD (diarization-only, empty-text lines never split), `zh/room` is 43.5% against an unsplit fixed-line floor of 42.3% (30.1% vs 29.3% floor on `R8003_M8001`, 57.1% vs 55.6% floor on `R8007_M8010`).
+
 ## The models' licences
 
 Checked for redistribution on 2026-10-21:

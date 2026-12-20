@@ -115,23 +115,19 @@ describe("Voices joined by voiceprint after the engine's clustering (#138)", () 
   });
 });
 
-describe("Cue-span refinement fills missed speech and clarifies short cues (#138)", () => {
+describe("Cue-span refinement slides CAM++ across Transcript spans (#138)", () => {
   const prints = new Map([
-    [0, print(1, 0)],
-    [1, print(0, 1)],
+    [0, print(1, 0, 0)],
+    [1, print(0, 1, 0)],
   ]);
 
-  // protects=when the engine missed a stretch of speech inside a Transcript line, CAM++ classifies the uncovered gap (splitting long gaps) against the kept voiceprints, and clarifies short non-handoff cues without masking speakerPass's 50% coverage guard or breaking clean consecutive voice handoffs for word-aligned splits; fails_when=uncovered gaps stay empty, a clean consecutive two-voice handoff is overwritten, or a broken <50% separation gets fabricated coverage; no_claim=real CAM++ accuracy, which eval/speakers measures.
-  test("fills uncovered cue gaps, overrides ambiguous short cues, and preserves clean consecutive handoffs", () => {
+  test("preserves short clean handoffs, clarifies ambiguous short cues, and decodes long spans", () => {
     const base = [
       { startMs: 0, endMs: 2000, voice: 0 },
-      // Clean consecutive handoff inside the 4000..7000 cue (must be preserved for word-aligned splits).
       { startMs: 4000, endMs: 5400, voice: 0 },
       { startMs: 5500, endMs: 7000, voice: 1 },
-      // Simultaneous overlap on a short cue (10000..12000): should be re-scored as a single voice.
       { startMs: 10_000, endMs: 12_000, voice: 0 },
       { startMs: 10_200, endMs: 11_800, voice: 1 },
-      // Long cue 15000..25000: covered 15000..20000, uncovered 20000..25000 (5 s -> split into 2 sub-chunks).
       { startMs: 15_000, endMs: 20_000, voice: 0 },
     ];
     const spans = [
@@ -143,23 +139,58 @@ describe("Cue-span refinement fills missed speech and clarifies short cues (#138
     const embedded: [number, number][] = [];
     const refined = refineTurnsWithSpans(base, prints, spans, (startMs, endMs) => {
       embedded.push([startMs, endMs]);
-      if (startMs >= 10_000 && endMs <= 12_000) return print(0, 1);
-      if (startMs >= 20_000 && endMs <= 22_500) return print(0, 1);
-      if (startMs >= 22_500) return print(1, 0);
-      return print(1, 0);
+      const mid = (startMs + endMs) / 2;
+      if (mid >= 10_000 && mid <= 12_000) return print(0, 1, 0);
+      if (mid >= 20_000 && mid < 22_500) return print(0, 1, 0);
+      return print(1, 0, 0);
     });
-    // Clean consecutive handoff inside 4000..7000 must stay intact as two distinct turns.
     expect(refined).toContainEqual({ startMs: 4000, endMs: 5400, voice: 0 });
     expect(refined).toContainEqual({ startMs: 5500, endMs: 7000, voice: 1 });
-    // Ambiguous short cue 10000..12000 replaced cleanly with voice 1 (no leftover voice 0 inside it).
     expect(refined.filter((t) => t.startMs < 12_000 && t.endMs > 10_000)).toEqual([
       { startMs: 10_000, endMs: 12_000, voice: 1 },
     ]);
-    // 5 s uncovered gap 20000..25000 split into two 2.5 s turns classified as voice 1 then voice 0.
+    expect(refined).toContainEqual({ startMs: 15_000, endMs: 20_000, voice: 0 });
     expect(refined).toContainEqual({ startMs: 20_000, endMs: 22_500, voice: 1 });
     expect(refined).toContainEqual({ startMs: 22_500, endMs: 25_000, voice: 0 });
-    // Handoff cue 4000..7000 was NOT embedded as a whole override.
-    expect(embedded).not.toContainEqual([4000, 7000]);
+    expect(embedded.some(([startMs, endMs]) => startMs >= 4000 && endMs <= 7000)).toBe(false);
+  });
+
+  test("smooths single-window flicker with Viterbi decoding and never invents voices", () => {
+    const base = [
+      { startMs: 0, endMs: 10_000, voice: 0 },
+      { startMs: 10_000, endMs: 20_000, voice: 1 },
+    ];
+    const spans = [
+      { startMs: 0, endMs: 10_000 },
+      { startMs: 10_000, endMs: 20_000 },
+    ];
+    const refined = refineTurnsWithSpans(base, prints, spans, (startMs, endMs) => {
+      const mid = (startMs + endMs) / 2;
+      // One brief noisy hop inside voice 0's span should be smoothed away by Viterbi.
+      if (mid >= 5000 && mid < 5500) return print(0.65, 0.76, 0);
+      if (mid < 10_000) return print(1, 0, 0);
+      return print(0, 1, 0);
+    });
+    expect(refined).toEqual([
+      { startMs: 0, endMs: 10_000, voice: 0 },
+      { startMs: 10_000, endMs: 20_000, voice: 1 },
+    ]);
+  });
+
+  test("leaves a one-person track untouched without calling embed", () => {
+    const singleBase = [{ startMs: 0, endMs: 10_000, voice: 0 }];
+    let calls = 0;
+    const singleRefined = refineTurnsWithSpans(
+      singleBase,
+      new Map([[0, print(1, 0, 0)]]),
+      [{ startMs: 0, endMs: 10_000 }],
+      () => {
+        calls++;
+        return print(0, 0, 1);
+      },
+    );
+    expect(singleRefined).toEqual(singleBase);
+    expect(calls).toBe(0);
   });
 
   test("does not fill gaps when base turns cover less than half of the spans", () => {
@@ -171,7 +202,7 @@ describe("Cue-span refinement fills missed speech and clarifies short cues (#138
     let calls = 0;
     const refined = refineTurnsWithSpans(base, prints, spans, () => {
       calls++;
-      return print(0, 1);
+      return print(0, 1, 0);
     });
     expect(refined).toEqual(base);
     expect(calls).toBe(0);
