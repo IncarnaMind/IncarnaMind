@@ -149,4 +149,69 @@ describe("a request that fails while the computer is offline", () => {
       }
     }
   });
+
+  // protects=a program that quits mid-request ends with problem "failed" and preserves the model and mode choices already reported for the conversation; fails_when=a mid-request crash drops the offered models, last-ran/chosen model, or current mode
+  it("keeps offered models and mode after a program quits mid-request", async () => {
+    let calls = 0;
+    const run = runner(async (_agent, request) => {
+      calls += 1;
+      if (calls === 1) {
+        request.progress?.({
+          kind: "models",
+          models: [
+            {
+              value: "sonnet",
+              resolvedModel: "claude-sonnet-5-5",
+              displayName: "Sonnet 5.5",
+              description: "Default",
+            },
+            {
+              value: "haiku",
+              resolvedModel: "claude-haiku-5-5",
+              displayName: "Haiku 5.5",
+              description: "Fast",
+            },
+          ],
+        });
+        request.progress?.({ kind: "model", model: "claude-sonnet-5-5" });
+        request.progress?.({ kind: "mode", mode: "default" });
+        return { kind: "finished", reply: "Here are the figures." };
+      }
+      return { kind: "failed", reason: "other" };
+    });
+    const started = await written(
+      { ...run.adapter, choosesModes: () => true, online: () => true },
+      LOG.slice(0, 2),
+    );
+    try {
+      const turns: NoteTurnEvent[] = [];
+      started.core.on("agents.noteTurn", (turn) => turns.push(turn));
+      const first = await started.core.askInNote({
+        mindId: started.mindId,
+        words: "what do the stations log?",
+      });
+      if (first.kind !== "started") throw new Error("Expected started turn.");
+      await expect
+        .poll(() => turns.find((turn) => turn.state !== "working"), { timeout: 30_000 })
+        .toBeDefined();
+
+      turns.length = 0;
+      const second = await started.core.askInNote({
+        mindId: started.mindId,
+        conversationId: first.conversationId,
+        words: "break down the figures",
+      });
+      if (second.kind !== "started") throw new Error("Expected second started turn.");
+      await expect
+        .poll(() => turns.find((turn) => turn.state !== "working"), { timeout: 30_000 })
+        .toMatchObject({ state: "failed", problem: "failed" });
+
+      const models = await started.core.noteModels(started.mindId, first.conversationId);
+      expect(models.models.map((each) => each.value)).toEqual(["sonnet", "haiku"]);
+      expect(models.ran).toBe("claude-sonnet-5-5");
+      expect(models.mode).toBe("default");
+    } finally {
+      started.core.close();
+    }
+  });
 });
