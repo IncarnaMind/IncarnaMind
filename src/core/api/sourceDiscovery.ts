@@ -222,19 +222,3 @@ export interface Tag {
   /** ISO 8601, UTC. */
   updatedAt: string;
 }
-
-export interface CreateTagInput {
-  /** Trimmed; must not be empty, nor another Tag's name (ignoring case). */
-  name: string;
-  /** Trimmed. Defaults to empty. */
-  description?: string;
-  /** Defaults to the colour fewest Tags have. */
-  colour?: TagColour;
-}
-
-/** The fields to change; the others are kept. */
-export interface UpdateTagInput {
-  name?: string;
-  description?: string;
-  colour?: TagColour;
-}
