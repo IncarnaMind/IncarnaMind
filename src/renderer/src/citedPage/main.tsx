@@ -10,6 +10,7 @@ import { createRoot } from "react-dom/client";
 import { CITED_PAGE_BRIDGE_KEY, type CitedPageBridge } from "../../../shared/citedPage";
 import { messageOf } from "../../../shared/errorMessage";
 import { core } from "../core";
+import { describeError } from "../errors";
 import "../fonts.css";
 import "../styles.css";
 import "../viewer/viewer.css";
@@ -113,4 +114,4 @@ async function start(): Promise<void> {
   );
 }
 
-start().catch((error: unknown) => bridge.failed(messageOf(error)));
+start().catch((error: unknown) => bridge.failed(describeError(error).message));

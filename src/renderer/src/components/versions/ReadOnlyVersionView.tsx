@@ -8,6 +8,7 @@ import type {
 } from "../../../../core/api";
 import { formatLocation, unitLocation } from "../../../../shared/locations";
 import { core } from "../../core";
+import { errorMessage } from "../../errors";
 import { useT } from "../../i18n";
 import type { ViewerTarget } from "../../store";
 import { DocumentView } from "../../viewer/DocumentView";
@@ -50,13 +51,13 @@ export function ReadOnlyVersionView({
   const place = useTabPlace();
   const [content, setContent] = useState<VersionContent | null>(null);
   const [comparison, setComparison] = useState<MindComparison | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ error: unknown } | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setError(null);
+    setFailed(null);
     if (comparing && version.canCompare) {
       core
         .compareVersionWithCurrent(target, version.id)
@@ -65,7 +66,7 @@ export function ReadOnlyVersionView({
             if (active) setComparison(loaded);
           },
           (err: unknown) => {
-            if (active) setError(err instanceof Error ? err.message : String(err));
+            if (active) setFailed({ error: err });
           },
         )
         .finally(() => {
@@ -80,7 +81,7 @@ export function ReadOnlyVersionView({
             if (active) setContent(loaded);
           },
           (err: unknown) => {
-            if (active) setError(err instanceof Error ? err.message : String(err));
+            if (active) setFailed({ error: err });
           },
         )
         .finally(() => {
@@ -106,10 +107,10 @@ export function ReadOnlyVersionView({
         onToggleCompare={onToggleCompare}
         onBack={onBack}
       />
-      {error ? (
+      {failed ? (
         <div className="p-6">
           <ProblemLine role="status" testId="version-readonly-error">
-            {error}
+            {errorMessage(failed.error, t)}
           </ProblemLine>
         </div>
       ) : loading ? (

@@ -8,6 +8,7 @@ import { citedVersionHandles } from "../commands/handles";
 import { MetaLine } from "../components/MetaLine";
 import { LineAction } from "../components/ProblemLine";
 import { core } from "../core";
+import { errorMessage } from "../errors";
 import { useLanguage, useT } from "../i18n";
 import { openCurrentVersionOf } from "../openCited";
 import { useAppStore, type ViewerTarget } from "../store";
@@ -34,7 +35,7 @@ type Loaded =
   | { kind: "ready"; version: DocumentVersionText; page: DrawnPage | null }
   /** That version's text isn't kept: the Document is shown as it is now, as before #2159. */
   | { kind: "none" }
-  | { kind: "failed"; message: string };
+  | { kind: "failed"; error: unknown };
 
 /**
  * The version a Citation was made from (#2159): after its Document changed,
@@ -99,7 +100,7 @@ export function CitedVersionView({
       (error: unknown) => {
         if (!current) return;
         console.error("The text of the version this Citation quotes couldn't be read.", error);
-        setLoaded({ kind: "failed", message: error instanceof Error ? error.message : "" });
+        setLoaded({ kind: "failed", error });
       },
     );
     return () => {
@@ -136,7 +137,7 @@ export function CitedVersionView({
             onClick: openCurrent,
           }}
         >
-          {t("viewer.failed", { message: loaded.message })}
+          {t("viewer.failed", { message: errorMessage(loaded.error, t) })}
         </ViewerMessage>
       </>
     );
