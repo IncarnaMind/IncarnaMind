@@ -165,8 +165,28 @@ async function setup(
   const mind = await core.createMind({ title: "Ferry notes", folderId: harbour.id });
   mindId = mind.id;
   const events: NoteTurnEvent[] = [];
-  core.on("agents.noteTurn", (event) => events.push(event));
-  return { core, dataDir, log, mindId: mind.id, runs, events };
+  const waiters = new Set<() => void>();
+  core.on("agents.noteTurn", (event) => {
+    events.push(event);
+    for (const wake of waiters) wake();
+  });
+  const waitForEvent = (
+    match: (event: NoteTurnEvent) => boolean,
+    from = 0,
+  ): Promise<NoteTurnEvent> => {
+    const existing = events.slice(from).find(match);
+    if (existing) return Promise.resolve(existing);
+    return new Promise((resolve) => {
+      const check = () => {
+        const found = events.slice(from).find(match);
+        if (!found) return;
+        waiters.delete(check);
+        resolve(found);
+      };
+      waiters.add(check);
+    });
+  };
+  return { core, dataDir, log, mindId: mind.id, runs, events, waitForEvent };
 }
 
 const settledSummary = (events: readonly NoteTurnEvent[]) =>
@@ -198,24 +218,27 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
         failClose = shouldFailClose;
         const listening = gate();
         const mid = gate();
-        const { core, log, mindId, runs, events } = await setup(async (request, citeFerry) => {
-          if (runs.length === 1) {
-            const cited = await citeFerry();
-            request.own?.meanwhile?.((id) => {
-              request.progress?.({
-                kind: "answered",
-                end: { kind: "finished", reply: `First reply.${cited}` },
+        const { core, log, mindId, runs, events, waitForEvent } = await setup(
+          async (request, citeFerry) => {
+            if (runs.length === 1) {
+              const cited = await citeFerry();
+              request.own?.meanwhile?.((id) => {
+                request.progress?.({
+                  kind: "answered",
+                  end: { kind: "finished", reply: `First reply.${cited}` },
+                });
+                request.progress?.({ kind: "taken", id });
+                mid.reached();
               });
-              request.progress?.({ kind: "taken", id });
-              mid.reached();
-            });
-            listening.reached();
-            await mid.at;
-            await mid.shut;
-            return { kind: "finished", reply: `Second reply.${cited}` };
-          }
-          return { kind: "finished", reply: "Third reply." };
-        }, files);
+              listening.reached();
+              await mid.at;
+              await mid.shut;
+              return { kind: "finished", reply: `Second reply.${cited}` };
+            }
+            return { kind: "finished", reply: "Third reply." };
+          },
+          files,
+        );
         const firstStart = await core.askInNote({ mindId, words: "first" });
         const convId = convOf(firstStart);
         await listening.at;
@@ -225,51 +248,61 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
         await core.sendNowInNote(convId, secondId);
         await mid.at;
         mid.open();
-        await expect
-          .poll(async () => (await core.noteConversation(convId)).map(recordOf))
-          .toEqual([
-            {
-              request: "first",
-              outcome: "landed",
-              reply: `First reply.${citeSuffix}`,
-              problem: null,
-              citations: expectedCitations,
-            },
-            {
-              request: "second",
-              outcome: "landed",
-              reply: `Second reply.${citeSuffix}`,
-              problem: null,
-              citations: expectedCitations,
-            },
-          ]);
+        await waitForEvent(
+          (event) =>
+            event.conversationId === convId &&
+            event.turnId === secondId &&
+            event.state !== "working",
+        );
+        expect((await core.noteConversation(convId)).map(recordOf)).toEqual([
+          {
+            request: "first",
+            outcome: "landed",
+            reply: `First reply.${citeSuffix}`,
+            problem: null,
+            citations: expectedCitations,
+          },
+          {
+            request: "second",
+            outcome: "landed",
+            reply: `Second reply.${citeSuffix}`,
+            problem: null,
+            citations: expectedCitations,
+          },
+        ]);
         // A subsequent request starts cleanly (running map wasn't leaked).
-        await core.askInNote({ mindId, words: "third", conversationId: convId });
-        await expect
-          .poll(async () => (await core.noteConversation(convId)).map(recordOf))
-          .toEqual([
-            {
-              request: "first",
-              outcome: "landed",
-              reply: `First reply.${citeSuffix}`,
-              problem: null,
-              citations: expectedCitations,
-            },
-            {
-              request: "second",
-              outcome: "landed",
-              reply: `Second reply.${citeSuffix}`,
-              problem: null,
-              citations: expectedCitations,
-            },
-            {
-              request: "third",
-              outcome: "landed",
-              reply: "Third reply.",
-              problem: null,
-              citations: [],
-            },
-          ]);
+        const thirdId = idOf(
+          await core.askInNote({ mindId, words: "third", conversationId: convId }),
+        );
+        await waitForEvent(
+          (event) =>
+            event.conversationId === convId &&
+            event.turnId === thirdId &&
+            event.state !== "working",
+        );
+        expect((await core.noteConversation(convId)).map(recordOf)).toEqual([
+          {
+            request: "first",
+            outcome: "landed",
+            reply: `First reply.${citeSuffix}`,
+            problem: null,
+            citations: expectedCitations,
+          },
+          {
+            request: "second",
+            outcome: "landed",
+            reply: `Second reply.${citeSuffix}`,
+            problem: null,
+            citations: expectedCitations,
+          },
+          {
+            request: "third",
+            outcome: "landed",
+            reply: "Third reply.",
+            problem: null,
+            citations: [],
+          },
+        ]);
         return {
           turns: (await core.noteConversation(convId)).map(recordOf),
           settled: settledSummary(events),
@@ -303,25 +336,28 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
         failClose = shouldFailClose;
         const waiting = gate();
         const delivered = gate();
-        const { core, log, mindId, runs, events } = await setup(async (request, citeFerry) => {
-          if (runs.length === 1) {
-            const cited = await citeFerry();
-            request.own?.meanwhile?.(() => {
-              // Do not take M2; let it stay in `sent` untaken.
-              delivered.reached();
-            });
-            request.progress?.({
-              kind: "answered",
-              end: { kind: "finished", reply: `First kept.${cited}` },
-            });
-            waiting.reached();
-            await waiting.shut;
-            return runOutcome === "finished"
-              ? { kind: "finished", reply: "" }
-              : { kind: "failed", reason: "other" };
-          }
-          return { kind: "finished", reply: `Carried: ${askedIn(request)}` };
-        }, files);
+        const { core, log, mindId, runs, events, waitForEvent } = await setup(
+          async (request, citeFerry) => {
+            if (runs.length === 1) {
+              const cited = await citeFerry();
+              request.own?.meanwhile?.(() => {
+                // Do not take M2; let it stay in `sent` untaken.
+                delivered.reached();
+              });
+              request.progress?.({
+                kind: "answered",
+                end: { kind: "finished", reply: `First kept.${cited}` },
+              });
+              waiting.reached();
+              await waiting.shut;
+              return runOutcome === "finished"
+                ? { kind: "finished", reply: "" }
+                : { kind: "failed", reason: "other" };
+            }
+            return { kind: "finished", reply: `Carried: ${askedIn(request)}` };
+          },
+          files,
+        );
         const firstStart = await core.askInNote({ mindId, words: "first" });
         const convId = convOf(firstStart);
         await waiting.at;
@@ -330,6 +366,7 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
         );
         await core.sendNowInNote(convId, secondId);
         await delivered.at;
+        const after = events.length;
         waiting.open();
         const expected =
           runOutcome === "finished"
@@ -365,9 +402,14 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
                   citations: [],
                 },
               ];
-        await expect
-          .poll(async () => (await core.noteConversation(convId)).map(recordOf), { timeout: 5_000 })
-          .toEqual(expected);
+        await waitForEvent(
+          (event) =>
+            event.conversationId === convId &&
+            event.state !== "working" &&
+            (runOutcome === "finished" ? event.turnId === secondId : event.queued.length === 0),
+          after,
+        );
+        expect((await core.noteConversation(convId)).map(recordOf)).toEqual(expected);
         return {
           turns: (await core.noteConversation(convId)).map(recordOf),
           settled: settledSummary(events),
@@ -396,7 +438,7 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
         failClose = shouldFailClose;
         const started = gate();
         const delivered = gate();
-        const { core, log, mindId, runs, events } = await setup(async (request) => {
+        const { core, log, mindId, runs, events, waitForEvent } = await setup(async (request) => {
           if (runs.length === 1) {
             request.own?.meanwhile?.(() => {
               delivered.reached();
@@ -419,18 +461,22 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
         await core.sendNowInNote(convId, secondId);
         await delivered.at;
         await core.stopInNote(convId);
-        await expect
-          .poll(async () => (await core.noteConversation(convId)).map(recordOf), { timeout: 5_000 })
-          .toEqual([
-            { request: "first", outcome: "stopped", reply: "", problem: null, citations: [] },
-            {
-              request: "after stop",
-              outcome: "landed",
-              reply: "After stop: after stop",
-              problem: null,
-              citations: [],
-            },
-          ]);
+        await waitForEvent(
+          (event) =>
+            event.conversationId === convId &&
+            event.turnId === secondId &&
+            event.state !== "working",
+        );
+        expect((await core.noteConversation(convId)).map(recordOf)).toEqual([
+          { request: "first", outcome: "stopped", reply: "", problem: null, citations: [] },
+          {
+            request: "after stop",
+            outcome: "landed",
+            reply: "After stop: after stop",
+            problem: null,
+            citations: [],
+          },
+        ]);
         return {
           turns: (await core.noteConversation(convId)).map(recordOf),
           settled: settledSummary(events),
@@ -459,25 +505,29 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
       const expectedCitations = files ? [] : FERRY_CITED;
       const runScenario = async (shouldFailClose: boolean) => {
         failClose = shouldFailClose;
-        const { core, log, mindId, events } = await setup(
+        const { core, log, mindId, events, waitForEvent } = await setup(
           async (_request, citeFerry) => ({
             kind: "finished",
             reply: `Single done.${await citeFerry()}`,
           }),
           files,
         );
-        const convId = convOf(await core.askInNote({ mindId, words: "once" }));
-        await expect
-          .poll(async () => (await core.noteConversation(convId)).map(recordOf))
-          .toEqual([
-            {
-              request: "once",
-              outcome: "landed",
-              reply: `Single done.${citeSuffix}`,
-              problem: null,
-              citations: expectedCitations,
-            },
-          ]);
+        const firstStart = await core.askInNote({ mindId, words: "once" });
+        const convId = convOf(firstStart);
+        const turnId = idOf(firstStart);
+        await waitForEvent(
+          (event) =>
+            event.conversationId === convId && event.turnId === turnId && event.state !== "working",
+        );
+        expect((await core.noteConversation(convId)).map(recordOf)).toEqual([
+          {
+            request: "once",
+            outcome: "landed",
+            reply: `Single done.${citeSuffix}`,
+            problem: null,
+            citations: expectedCitations,
+          },
+        ]);
         return {
           turns: (await core.noteConversation(convId)).map(recordOf),
           settled: settledSummary(events),
@@ -504,16 +554,19 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
       const expectedCitations = files ? [] : FERRY_CITED;
       failClose = false;
       const ready = gate();
-      const { core, dataDir, log, mindId, events } = await setup(async (request, citeFerry) => {
-        const cited = await citeFerry();
-        request.progress?.({
-          kind: "answered",
-          end: { kind: "finished", reply: `Already landed.${cited}` },
-        });
-        ready.reached();
-        await ready.shut;
-        return { kind: "failed", reason: "lost-conversation" };
-      }, files);
+      const { core, dataDir, log, mindId, events, waitForEvent } = await setup(
+        async (request, citeFerry) => {
+          const cited = await citeFerry();
+          request.progress?.({
+            kind: "answered",
+            end: { kind: "finished", reply: `Already landed.${cited}` },
+          });
+          ready.reached();
+          await ready.shut;
+          return { kind: "failed", reason: "lost-conversation" };
+        },
+        files,
+      );
       const convId = convOf(await core.askInNote({ mindId, words: "first" }));
       await ready.at;
       // No `meanwhile` was registered, so this second message is held.
@@ -525,34 +578,36 @@ describe("closing a Note conversation run's grant when grant.end() fails (#3815)
          WHEN NEW.id = '${convId}' AND NEW.session_id != OLD.session_id
          BEGIN SELECT RAISE(FAIL, 'renew failed'); END`,
         );
+        const after = events.length;
         ready.open();
-        await expect
-          .poll(() => log.lines.some((line) => line.includes("agents.ownAiConversation.broke")), {
-            timeout: 5_000,
-          })
-          .toBe(true);
+        await waitForEvent(
+          (event) =>
+            event.conversationId === convId && event.state !== "working" && event.held.length === 0,
+          after,
+        );
+        expect(log.lines.some((line) => line.includes("agents.ownAiConversation.broke"))).toBe(
+          true,
+        );
       } finally {
         db.run("DROP TRIGGER IF EXISTS refuse_renew");
         db.close();
       }
-      await expect
-        .poll(async () => (await core.noteConversation(convId)).map(recordOf))
-        .toEqual([
-          {
-            request: "first",
-            outcome: "landed",
-            reply: `Already landed.${citeSuffix}`,
-            problem: null,
-            citations: expectedCitations,
-          },
-          {
-            request: "held behind",
-            outcome: "unsent",
-            reply: "",
-            problem: null,
-            citations: [],
-          },
-        ]);
+      expect((await core.noteConversation(convId)).map(recordOf)).toEqual([
+        {
+          request: "first",
+          outcome: "landed",
+          reply: `Already landed.${citeSuffix}`,
+          problem: null,
+          citations: expectedCitations,
+        },
+        {
+          request: "held behind",
+          outcome: "unsent",
+          reply: "",
+          problem: null,
+          citations: [],
+        },
+      ]);
       expect(events.at(-1)).toMatchObject({
         state: "landed",
         problem: null,

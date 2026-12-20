@@ -292,7 +292,12 @@ describe("live recording Meeting Transcript on the conversation-files path (#439
         // Confirm line 2 (about the price) 2.5 s later (well inside the 20 s periodic index window)
         // plus an unconfirmed partial of line 3.
         env.pushSystem(3_000);
-        await until(env.core, meeting.id, (t) => t.lines >= 2 && t.partials.length > 0);
+        await until(
+          env.core,
+          meeting.id,
+          (t) =>
+            t.lines >= 2 && t.partials.some((partial) => partial.text.includes("And we can waive")),
+        );
 
         const { pairing } = await env.core.connectAgent({
           name: "Claude Code",
@@ -664,7 +669,12 @@ describe("live recording Meeting Transcript on the conversation-files path (#439
         if (!first.documentId) throw new Error("Missing transcript documentId");
         await transcriptRead(env.core, env.dataDir, meeting.id, first.documentId);
         env.pushSystem(3_000);
-        await until(env.core, meeting.id, (t) => t.lines >= 2 && t.partials.length > 0);
+        await until(
+          env.core,
+          meeting.id,
+          (t) =>
+            t.lines >= 2 && t.partials.some((partial) => partial.text.includes("And we can waive")),
+        );
 
         const client = await connectToMind(env.core, meeting.mindId);
         writeMind(client, [note(shape.sentence)]);
