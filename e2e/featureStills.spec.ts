@@ -115,7 +115,7 @@ test("a moment too big for the crop, or off the screen, is refused rather than s
     await expect(captureFeature(page, article)).rejects.toThrow("not visible");
     await expect(
       writeFeatures(new Map(), test.info().outputPath("none"), "out", "en"),
-    ).rejects.toThrow("No sort");
+    ).rejects.toThrow("No ask");
   } finally {
     await context.close();
     await browser.close();

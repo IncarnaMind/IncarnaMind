@@ -12,7 +12,7 @@ import * as Y from "yjs";
 import type { CoreBridge } from "../../src/core/api";
 import { isTraced, mindNode } from "../app";
 import { type DemoLanguage, writeTermSheets } from "./documents";
-import { type ResearchFiles, writeResearchFiles } from "./research";
+import { writeResearchFiles } from "./research";
 import type { Block, DemoScript } from "./script";
 
 /** The model the recording is made with. */
@@ -103,12 +103,6 @@ const blockElement = (block: Block) =>
 export interface Workspace {
   /** The Mind of the draft. */
   paperId: string;
-  /** Where the lenders' new Documents are, on disk. */
-  lendersPath: string;
-  /** Every Document the Library holds: the shipped credit pair, the term sheets and the research files. */
-  documentCount: number;
-  /** The workbook, the interview guide and the background deck, and their names in the Library. */
-  research: ResearchFiles;
 }
 
 /**
@@ -179,8 +173,7 @@ export async function buildWorkspace(
   // The workbook and the interview guide are filed in the review's Folder before the first
   // frame: the paper's scope is that Folder, so the Analysis reads the workbook and the call
   // help reads the guide. The term sheets are filed in Contracts for the same reason: the
-  // comparison reads that Folder, and Organize's own suggestions must not decide its Documents.
-  // The deck is still Organize's to sort on camera.
+  // comparison reads that Folder.
   const filed = await window.evaluate(
     async ({ review, contracts }) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -250,7 +243,7 @@ export async function buildWorkspace(
       change: Array.from(Y.encodeStateAsUpdate(options)),
     },
   );
-  return { paperId, lendersPath, documentCount, research };
+  return { paperId };
 }
 
 /**
