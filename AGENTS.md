@@ -4,7 +4,7 @@ Rules for everyone who changes this repository, people and coding agents alike. 
 
 ## Words and decisions
 
-- Use the words in [`CONTEXT.md`](CONTEXT.md) (a Passage, not a chunk; a Connector, not a plugin), in code, strings, tests and issues.
+- Use the words in [`CONTEXT.md`](CONTEXT.md) (a Passage, not a chunk; a Linked folder, not a sync folder), in code, strings, tests and issues.
 - Decisions that are hard to reverse are ADRs in [`docs/adr/`](docs/adr/). Read the ones your change touches, and say so in the pull request when a change goes against one.
 
 ## Agent skills
@@ -27,7 +27,7 @@ Issues are GitHub Issues on `IncarnaMind/IncarnaMind`, through the `gh` CLI ([`d
    - Take the next free number after the highest on `main`, and check it again after merging `main`.
    - Never edit a migration that has shipped.
    - Keep tables ready to sync: random UUID ids, ISO 8601 UTC timestamps, and soft deletes with `deleted_at`.
-8. **Add few dependencies.** A new one must be open source under a permissive licence, maintained and small, and the pull request says why it's needed. The named exceptions, each shipped unmodified with its licence texts: Pyodide (MPL-2.0, ADR-0023), and python-build-standalone (MPL-2.0) with the libraries its wheels bundle, as ADR-0025 lists them. No LangChain (ADR-0005). The lockfile changes only through `npm install`.
+8. **Add few dependencies.** A new one must be open source under a permissive licence, maintained and small, and the pull request says why it's needed. The named exception, shipped unmodified with its licence texts: Pyodide (MPL-2.0, ADR-0023). No LangChain (ADR-0005). The lockfile changes only through `npm install`.
 9. **Keep secrets and the User's data safe.**
    - No keys or tokens in code, logs, tests, issues or pull requests. Store secrets only through `src/core/secrets.ts`.
    - Nothing leaves the computer without the User's consent, which they give where they choose the service (ADR-0022, `src/core/consent.ts`); background work never asks. Usage data follows ADR-0014.

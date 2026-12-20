@@ -2138,14 +2138,6 @@ export function createAgentAccess(
    */
   const directKey = (pairingId: string, mindId: string) => `${pairingId}\u0000${mindId}`;
 
-  /**
-   * The facts a page of a check leads with once the check has given out sentences before (#3948):
-   * the results it holds that stand, by the task that gave them; that IncarnaMind gave those
-   * sentences in full, though the AI's program may have cleared that result from view since; and
-   * that the page's sentences are the next of the check's `total`, under their own task. A model
-   * shown a cleared result, its own report of more sentences than the page holds and nothing after
-   * it, told the User it had made up its earlier results (#3948).
-   */
   const checkRunIds = new Map<string, string>();
 
   /**

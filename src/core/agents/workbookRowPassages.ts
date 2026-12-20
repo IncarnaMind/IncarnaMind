@@ -127,7 +127,7 @@ export async function resolveCheckTaskPassages<P extends WorkbookPassageCandidat
     byQuery.set(query, hits);
     found.push(hits);
   }
-  turnStarted = await yieldTurnIfLong(turnStarted);
+  await yieldTurnIfLong(turnStarted);
   const state = deps.refreshScope();
   const ofCitations = state.resolveCited(sentences);
   const resolved: WorkbookSentencePassages[] = [];
@@ -185,7 +185,7 @@ export async function resolveWorkbookRowPassages<P extends WorkbookPassageCandid
     found.push(hits);
   }
 
-  turnStarted = await yieldTurnIfLong(turnStarted);
+  await yieldTurnIfLong(turnStarted);
   const state = deps.refreshScope();
   const ofCitations = state.resolveCited(sentences);
   const resolved: WorkbookSentencePassages[] = [];

@@ -52,7 +52,6 @@ import { type LocalServers, scriptedLocalServers } from "../core/providers/local
 import type { FakeTranscriberOptions } from "../core/transcription/fake";
 import { SHOW_AGENT_CONNECTION } from "../shared/agentConnection";
 import type { AnalysisJob } from "../shared/analysis";
-import { PLOT_FONT } from "../shared/analysisWindow";
 import { processes as agentProcesses } from "./agentCommand";
 import { agentLauncher } from "./agentLauncher";
 import { appFolders } from "./agentPlaces";
@@ -71,6 +70,7 @@ import { createHostDeckFiles } from "./deckFiles";
 import { documentsFolder } from "./documentsFolder";
 import { createUtilityProcessEmbedder } from "./embedder";
 import { isInHostedProcessTree } from "./hostedProcessTree";
+import { scheduleLeftoverPythonCleanup } from "./leftoverPython";
 import { summarizeWithMeetingAgent } from "./meetingSummaryAgent";
 import { createElectronAudioCapture } from "./meetings/capture";
 import { type CaptureWindows, createCaptureWindows } from "./meetings/captureWindow";
@@ -87,8 +87,6 @@ import { createElectronPrinter } from "./printPdf";
 import { createLoginShellProcesses } from "./processes";
 import { createRequestTraceStore } from "./requestTraceStore";
 import { createUtilityProcessCrossEncoder } from "./reranker";
-import { createCodeHost } from "./runCode/host";
-import { readPythonManifest, runtimePlatform } from "./runCode/manifest";
 import { interpreterRoots, loadOsSandbox, readDeniedFolders } from "./sandbox";
 import { createUtilityProcessTextRecognizer } from "./scanReader";
 import { createFileKeychain, SECRETS_FILE, type SecretCipher } from "./secretsFile";
@@ -547,32 +545,6 @@ function testAgentCallHold(): Pick<NonNullable<CoreAdapters["agents"]>, "beforeC
       await new Promise<void>((go) => waiting.push(go));
     },
   };
-}
-
-/**
- * What `run_code` runs with (ADR-0025): the manifest of IncarnaMind's own Python this build was
- * made with, beside the app's other resources (in a test build, the one the test names), and
- * the plot font Analyses bundle. None on Windows, where code has no OS sandbox to run in.
- */
-function codeRuntime(log: Logger): CoreAdapters["codeRuntime"] {
-  if (process.platform === "win32") return undefined;
-  const testManifest =
-    import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_PYTHON_RUNTIME : undefined;
-  const manifest =
-    testManifest ||
-    (app.isPackaged
-      ? join(process.resourcesPath, "python-native", "runtime.json")
-      : join(app.getAppPath(), "resources", "python-native", "runtime.json"));
-  return createCodeHost({
-    python: readPythonManifest(
-      manifest,
-      runtimePlatform(process.platform, process.arch),
-      (reason) => log.warn("pythonRuntime.manifest", { reason }),
-      { standIn: import.meta.env.MODE === "test" },
-    ),
-    font: join(pythonFolder(), PLOT_FONT),
-    appVersion: app.getVersion(),
-  });
 }
 
 export function analysisRuntime(log: Logger): AnalysisRuntime {
@@ -1114,6 +1086,7 @@ export async function createElectronAdapters(
   log.info("secrets.encryption.waiting");
   await secretsReady;
   log.info("secrets.encryption.ready", { protection: safeStorageCipher.protection() });
+  scheduleLeftoverPythonCleanup(dataDir, log);
   const crashReporter = createCrashReporter(dataDir);
   const usageData = createUsageDataSender();
   const chatGptStore = chatGptTestProfile(log, safeStorageCipher);
@@ -1212,7 +1185,6 @@ export async function createElectronAdapters(
     ...calendarAdapters(log),
     capturePage: createCitedPageCapture({ rendererUrl: process.env.ELECTRON_RENDERER_URL, log }),
     analysisRuntime: analysisRuntime(log),
-    codeRuntime: codeRuntime(log),
     ...testModelFacts(),
     ...testReadingHold(),
     build: buildIdentity(app.getVersion(), app.isPackaged, __dirname),

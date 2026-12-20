@@ -1,5 +1,5 @@
 ---
-status: accepted (2026-12-05); proposed 2026-10-31
+status: accepted (2026-12-05), narrowed by #4689 (#4257, #4712, #4723, #4741) — hosting an agent in the removed built-in assistant panel went with it; ACP hosting stays for Note conversations (ADR-0034), background Checks (ADR-0032, ADR-0037), Meeting summaries and Call help
 ---
 
 # The assistant can run on the User's own agent, over the Agent Client Protocol
