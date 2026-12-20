@@ -6,7 +6,6 @@ export const messages = {
   "error.doing.noun.citationStyle": "the citation style",
   "error.doing.noun.citations": "Citations",
   "error.doing.noun.comparisons": "comparison tables",
-  "error.doing.noun.connectors": "Connectors",
   "error.doing.noun.conversations": "Conversations",
   "error.doing.noun.documents": "Documents",
   "error.doing.noun.examples": "the examples",

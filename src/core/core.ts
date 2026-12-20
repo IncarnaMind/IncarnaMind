@@ -259,7 +259,6 @@ import {
   type UnsavedAtEnd,
   type Unsubscribe,
 } from "./api";
-import { createApprovals } from "./approvals";
 import { createBackgroundQueue } from "./backgroundQueue";
 import { createCalendars } from "./calendars";
 import { createCanvases } from "./canvases";
@@ -271,9 +270,6 @@ import { createWallGate, NO_READING_REASONS, withheldDocumentLabel } from "./che
 import { createCitationStyles } from "./citationStyles";
 import { createCitedIn } from "./citedIn";
 import { type CitedPages, type CitedPlace, createCitedPages } from "./citedPages";
-import { createConnectors } from "./connectors";
-import { connectorDirectory } from "./connectors/directory";
-import { createConnectorRegistry, REGISTRY, REGISTRY_SENDS } from "./connectors/registry";
 import { createConsent, type DataFlowRegistry } from "./consent";
 import { createConversations, type QuestionInput, type Turn } from "./conversations";
 import { createMeter } from "./cost/meter";
@@ -458,7 +454,7 @@ import {
   DECISION_HOSTS,
   type DecisionHost,
 } from "./providers/catalog/decisions";
-import { CHAT_FLOW_SENDS, createChat, type PreparedChatModel } from "./providers/chat";
+import { createChat, type PreparedChatModel } from "./providers/chat";
 import { CHATGPT_PLAN_ENDPOINTS, createChatGptPlan } from "./providers/chatgpt/plan";
 import { createClaudeAccount } from "./providers/claudeAccount/account";
 import { ANTHROPIC_OAUTH } from "./providers/claudeAccount/config";
@@ -501,8 +497,6 @@ import { parseSearchScope } from "./scope";
 import { createSecrets } from "./secrets";
 import { createSettings, isChatModelChoice } from "./settings";
 import { createSkills } from "./skills";
-import { createSkillDrafts } from "./skills/draft";
-import { createScriptRunner } from "./skills/scripts";
 import { createSources, FIND_SOURCES_SENDS } from "./sources";
 import { createSourceHttp, SourceError } from "./sources/http";
 import { createPace, realTimers } from "./sources/pace";
@@ -1692,7 +1686,6 @@ export function createCore(adapters: CoreAdapters): Core {
   /** Skills changed: say so; whether scripts can run, and so what chat sends, may have too. */
   const skillsChanged = () => {
     events.emit("skills.changed", skills.list());
-    if (syncChatFlow()) readinessChanged().catch((error: unknown) => console.error(error));
   };
 
   /** The embedding settings, with the rebuild's progress; a rebuild that has finished ends here. */
@@ -1789,7 +1782,6 @@ export function createCore(adapters: CoreAdapters): Core {
    */
   let transcriptionGateChanged = (): Promise<void> => Promise.resolve();
   /** Set once Connectors exist: Local mode pauses those on other computers. */
-  let connectorsLocalModeChanged = () => {};
   /** Set once calendars exist: Local mode stops reading Google and Microsoft. */
   let calendarsLocalModeChanged = () => {};
   let claudeCodeInstallLocalModeChanged = () => {};
@@ -1816,7 +1808,6 @@ export function createCore(adapters: CoreAdapters): Core {
       // Documents waiting to be allowed on a cloud service aren't, in Local mode (#2308).
       events.emit("library.changed", null);
       await agentsLocalModeChanged();
-      connectorsLocalModeChanged();
       calendarsLocalModeChanged();
       claudeCodeInstallLocalModeChanged();
       await rerankChanged();
@@ -1903,67 +1894,6 @@ export function createCore(adapters: CoreAdapters): Core {
     }),
   });
 
-  /** Set once readiness can be reported: Connectors turned on or off change what chat sends. */
-  let connectorsToggled = () => {};
-  const connectors = createConnectors({
-    db,
-    now,
-    clock: () => (adapters.now?.() ?? new Date()).getTime(),
-    secrets,
-    processes: adapters.processes,
-    browser: adapters.browser,
-    consent,
-    localOnly: () => embedding.localOnly(),
-    signInPages: (name) => {
-      const { language } = settings.get();
-      return {
-        success: {
-          title: translate(language, "remoteConnectors.page.success.title", { name }),
-          body: translate(language, "remoteConnectors.page.success.body"),
-        },
-        failure: {
-          title: translate(language, "remoteConnectors.page.failure.title", { name }),
-          body: translate(language, "remoteConnectors.page.failure.body"),
-        },
-      };
-    },
-    onChange: (list) => events.emit("connectors.changed", list),
-    onEnabledChange: () => connectorsToggled(),
-    reportError: (error) => console.error(error),
-    fetch: adapters.connectorFetch ?? globalThis.fetch,
-    ...(adapters.connectorSignInTimeoutMs !== undefined && {
-      timing: { signInTimeoutMs: adapters.connectorSignInTimeoutMs },
-    }),
-  });
-  connectorsLocalModeChanged = () => connectors.localModeChanged();
-  /** Skill scripts can run: the User hasn't turned them off, and a Skill that is on has some. */
-  const scriptsOffered = () =>
-    settings.get().device.skillScriptsEnabled && skills.anyEnabledWithScripts();
-  /**
-   * With a Connector on, Answers send the chat model what its Tools return,
-   * so the chat flow sends "tool-results" too, and asks again for it. So do
-   * Skill scripts that can run (#41): what they print could be anything.
-   *
-   * Skills alone don't add "tool-results": their Tools (`use_skill`,
-   * `read_skill_file`) return only a Skill's own instructions and files, which
-   * the chat flow names as "skill-files".
-   */
-  const sendsToolResults = () => connectors.anyEnabled() || scriptsOffered();
-  /** Whether the chat flow sends "tool-results", as last registered. */
-  let toolResultsSent: boolean | null = null;
-  /** Registers what the chat flow sends now; true if "tool-results" came or went. */
-  const syncChatFlow = (): boolean => {
-    const flow = consent.registry.get("chat");
-    if (!flow) return false;
-    const withResults = sendsToolResults();
-    const sends = withResults ? [...CHAT_FLOW_SENDS, "tool-results" as const] : CHAT_FLOW_SENDS;
-    consent.registry.register({ ...flow, sends });
-    const changed = toolResultsSent !== null && toolResultsSent !== withResults;
-    toolResultsSent = withResults;
-    return changed;
-  };
-  syncChatFlow();
-
   // The programs Tools start go through one Executor (#61): by default the local one, at
   // sandbox level "none".
   const executor =
@@ -1987,23 +1917,6 @@ export function createCore(adapters: CoreAdapters): Core {
         })
       : undefined;
   const pythonRuntime = codeHost?.python ?? null;
-  // Running Skill scripts (#41), each in its own temporary folder.
-  const scriptRunner = createScriptRunner({
-    executor,
-    runtimes: adapters.scriptRuntimes,
-    python: () => pythonRuntime?.installed() ?? null,
-  });
-
-  // Asking the User before a Connector Tool that may change something runs (#38).
-  const approvals = createApprovals({
-    db,
-    events,
-    now,
-    owners: {
-      connectors: () => new Map(connectors.list().map((each) => [each.id, each.name])),
-      skills: () => new Map(skills.list().map((each) => [each.id, each.name])),
-    },
-  });
 
   // Requests to one service kept apart, as its operator asks: Look up and Find sources share them.
   const paceTimers = adapters.paceTimers ?? realTimers;
@@ -3414,22 +3327,6 @@ export function createCore(adapters: CoreAdapters): Core {
       mindSettings.doc ? mindModelOf(mindSettings.doc) : null,
     );
   const modelInUseIn = (mindId: string) => chat.modelInUse(ownModelIn(mindId));
-  // Make this a Skill: the chat model drafts it from the Mind, on the chat flow's consent.
-  const skillDrafts = createSkillDrafts({
-    mindMarkdown: async (mindId) => {
-      const mind = new TextDecoder().decode(
-        (await mindExports.export(mindId, { format: "markdown", includeQuestions: true })).data,
-      );
-      // Questions are asked in the assistant (#201): those asked from this Mind are its work too.
-      const label = translate(settings.get().language, "export.question");
-      const asked = conversations
-        .askedFromMind(mindId)
-        .map(({ question, answer }) => [`**${label}** ${question}`, answer].filter(Boolean));
-      return [mind, ...asked.flat()].join("\n\n");
-    },
-    modelFor: modelInUseIn,
-    chat,
-  });
   // New files: in the Output location, or inside a Linked folder the User allowed.
   const outputs = createOutputFiles({
     db,
@@ -4312,10 +4209,6 @@ export function createCore(adapters: CoreAdapters): Core {
     services: () => [...copilotHosts].map(([id, name]) => ({ id, name })),
     listed: () => copilot.used(),
   });
-  privacy.traffic.register({
-    id: "remote-connectors",
-    services: () => connectors.remoteTraffic(),
-  });
   const usageSender = adapters.usageData;
   if (usageSender) {
     privacy.traffic.register({
@@ -4330,11 +4223,6 @@ export function createCore(adapters: CoreAdapters): Core {
   usageData.start();
   const stopTrackingUsage = trackUsage(events, (event) => usageData.record(event), {
     chatProvider: (providerId) => chat.describe(providerId),
-    connectorIsRemote: (connectorId) => {
-      const connector = connectors.list().find((each) => each.id === connectorId);
-      return connector ? connector.transport === "http" : null;
-    },
-    skillIsBuiltIn: (name) => skills.list().some((skill) => skill.name === name && skill.builtIn),
     now: () => (adapters.now?.() ?? new Date()).getTime(),
     answerStarted: () => modelSpend.answerStarted(),
   });
@@ -4354,22 +4242,6 @@ export function createCore(adapters: CoreAdapters): Core {
     await readinessChanged();
   };
 
-  connectorsToggled = () => {
-    syncChatFlow();
-    readinessChanged().catch((error: unknown) => console.error(error));
-  };
-  const directory = connectorDirectory(adapters.connectorDirectory);
-  const registry = createConnectorRegistry({
-    baseUrl: adapters.connectorRegistryUrl ?? REGISTRY.id,
-    consent,
-    localOnly: () => embedding.localOnly(),
-  });
-  // Asked only once the User searches, as Find sources' providers are.
-  consent.registry.register({
-    id: "connector-registry",
-    sends: REGISTRY_SENDS,
-    services: async () => [],
-  });
   const layouts = createLayouts({
     readValue: (key) => settings.readDeviceValue(key),
     writeValue: (key, value) => settings.writeDeviceValue(key, value),
@@ -7733,7 +7605,6 @@ export function createCore(adapters: CoreAdapters): Core {
           throw new InvalidInputError("That chat provider doesn't exist.");
         }
       }
-      const scriptsWere = settings.get().device.skillScriptsEnabled;
       let change = patch;
       // Suggestions turned on: the User allows what they send first. Declined, they stay as they were.
       if (isRecord(patch) && isRecord(patch.user) && patch.user.suggestWhileWriting === true) {
@@ -7766,13 +7637,7 @@ export function createCore(adapters: CoreAdapters): Core {
       }
       if (!updated.user.suggestWhileWriting) suggestions.stop();
       events.emit("settings.changed", updated);
-      // Skill scripts turned off: none runs any more, and none waits to.
-      if (scriptsWere && !updated.device.skillScriptsEnabled) {
-        approvals.denyScripts();
-        scriptRunner.stopAll();
-      }
-      const flowChanged = syncChatFlow();
-      if (chatModel !== undefined || flowChanged) await readinessChanged();
+      if (chatModel !== undefined) await readinessChanged();
       // The examples follow the new language before this returns, so whoever awaits it can rely on it.
       if (updated.language !== languageWas) {
         // Each kind's Tag is named in the interface's language: switching it renames them (#2339).
@@ -8553,7 +8418,6 @@ export function createCore(adapters: CoreAdapters): Core {
         revokedAt ??= now();
         checkDecisionTakenBack = { at: revokedAt, was };
       }
-      connectors.consentChanged();
       if (typeof flowId === "string" && typeof serviceId === "string") {
         cloudTranscription.revoked(flowId, serviceId);
       }
@@ -8573,7 +8437,6 @@ export function createCore(adapters: CoreAdapters): Core {
         settings.update({ device: { checkDecisionModel: checkDecisionTakenBack.was } });
       // Undo may bring back the choice that let embeddings run: Documents waiting carry on.
       if (flowId === "embeddings") embedding.retry();
-      connectors.consentChanged();
       transcriptionGateChanged();
       settingsChanged();
       await dataFlowsChanged();
@@ -8583,7 +8446,6 @@ export function createCore(adapters: CoreAdapters): Core {
       await consent.allow(flowId, serviceId);
       // Documents waiting for embeddings carry on now that the User allowed it.
       if (flowId === "embeddings") embedding.retry();
-      connectors.consentChanged();
       await dataFlowsChanged();
     },
 
@@ -8747,49 +8609,6 @@ export function createCore(adapters: CoreAdapters): Core {
     },
     getCheckDecision: () => decisionChoice.status(),
 
-    listConnectors: async () => connectors.list(),
-    addConnector: async (input) => {
-      const connector = await connectors.add(input);
-      await dataFlowsChanged();
-      return connector;
-    },
-    editConnector: (connectorId, input) => connectors.edit(connectorId, input),
-    setConnectorEnabled: async (connectorId, enabled) =>
-      connectors.setEnabled(connectorId, enabled),
-    restartConnector: (connectorId) => connectors.restart(connectorId),
-    deleteConnector: async (connectorId) => {
-      await connectors.delete(connectorId);
-      // Its "always allow" and "ask" go with it: added again, it is a new Connector.
-      approvals.forgetConnector(connectorId);
-    },
-    signInToConnector: (connectorId) => connectors.signIn(connectorId),
-    cancelConnectorSignIn: (connectorId) => connectors.cancelSignIn(connectorId),
-    signOutOfConnector: (connectorId) => connectors.signOut(connectorId),
-    setConnectorClient: (connectorId, client) => connectors.setClient(connectorId, client),
-    setConnectorHeaders: (connectorId, headers) => connectors.setHeaders(connectorId, headers),
-    listConnectorDirectory: async () => directory,
-    addConnectorFromDirectory: async (entryId, client) => {
-      const entry = directory.find((each) => each.id === entryId);
-      if (!entry) throw new NotFoundError({ key: "error.connector.notInDirectory" });
-      const connector = await connectors.addFromDirectory(entry, client);
-      await dataFlowsChanged();
-      return connector;
-    },
-    searchConnectorRegistry: (query) => registry.search(query),
-    previewConnectorImport: async (json) => connectors.previewImport(json),
-    importConnectors: async (json) => {
-      const imported = await connectors.import(json);
-      await dataFlowsChanged();
-      return imported;
-    },
-
-    listApprovalPolicies: async () => approvals.list(),
-    setApprovalPolicy: async (input) => approvals.set(input),
-    revokeApprovalPolicy: async (policyId) => approvals.revoke(policyId),
-    listApprovalRequests: async () => approvals.requests(),
-    respondToApproval: async (requestId, decision, options) =>
-      approvals.respond(requestId, decision, options),
-
     listSkills: async () => skills.list(),
     previewSkillImport: (path) => skills.preview(path),
     importSkill: async (importId) => {
@@ -8806,7 +8625,6 @@ export function createCore(adapters: CoreAdapters): Core {
     removeSkill: async (skillId) => {
       await skills.remove(skillId);
       skillsChanged();
-      approvals.forgetSkill(skillId);
     },
     duplicateSkill: async (skillId) => {
       const skill = await skills.duplicate(skillId);
@@ -8829,8 +8647,6 @@ export function createCore(adapters: CoreAdapters): Core {
       if (result.ok) skillsChanged();
       return result;
     },
-    draftSkillFromMind: (input) => inFlow("skill-draft", () => skillDrafts.draft(input)),
-    cancelSkillDraft: async (requestId) => skillDrafts.cancel(requestId),
     listRemovedBuiltInSkills: async (options) => skills.removedBuiltIns(options),
     restoreBuiltInSkills: async (options) => {
       const restored = await skills.restoreBuiltIns(options);
@@ -9868,12 +9684,8 @@ export function createCore(adapters: CoreAdapters): Core {
       suggestions.stop();
       edits.stopAll();
       checks.stopAll();
-      skillDrafts.stopAll();
-      scriptRunner.close();
       adapters.analysisRuntime?.close();
       pythonRuntime?.close();
-      approvals.close();
-      connectors.close();
       batches.close();
       skills.close();
       modelSpend.close();

@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { SettingsPatch } from "../../src/core/api";
-import { readCheckpointsFromDb } from "./inspect";
+import { readCheckpointsFromDb, readSkillNamesFromDb } from "./inspect";
 import { viaCore } from "./layout";
 import { type NoteRead, readNote } from "./notes";
 
@@ -133,7 +133,6 @@ export async function takeManifest(window: Page): Promise<Manifest> {
           })),
         });
       }
-      const skills = (await core.listSkills()).map((skill) => skill.name);
       const canvases = (await core.listCanvases()).map((canvas) => canvas.title);
       const annotations: { documentId: string; quote: string; note: string | null }[] = [];
       for (const document of documents) {
@@ -155,7 +154,6 @@ export async function takeManifest(window: Page): Promise<Manifest> {
         groups: library.groups,
         meetings,
         conversations: turns,
-        skills,
         canvases,
         annotations,
       };
@@ -221,7 +219,7 @@ export async function takeManifest(window: Page): Promise<Manifest> {
       })
       .sort((a, b) => a.id.localeCompare(b.id)),
     conversations: raw.conversations.sort((a, b) => a.mindId.localeCompare(b.mindId)),
-    skills: raw.skills.sort(),
+    skills: [],
     canvases: raw.canvases.sort(),
     annotations: raw.annotations.sort((a, b) =>
       `${a.documentId}:${a.quote}:${a.note ?? ""}`.localeCompare(
@@ -236,12 +234,16 @@ export async function takeManifest(window: Page): Promise<Manifest> {
  * History comparison verifies every saved version's content as well as its reason.
  */
 export async function attachCheckpoints(manifest: Manifest, dataDir: string): Promise<void> {
-  const byId = await readCheckpointsFromDb(dataDir);
+  const [byId, skills] = await Promise.all([
+    readCheckpointsFromDb(dataDir),
+    readSkillNamesFromDb(dataDir),
+  ]);
   for (const note of manifest.notes) {
     for (const checkpoint of note.checkpoints) {
       checkpoint.read = byId.get(checkpoint.id) ?? null;
     }
   }
+  manifest.skills = skills;
 }
 
 /** Counts of every kind of item in `manifest`, for before-and-after reporting. */

@@ -1,5 +1,4 @@
 import { create } from "zustand";
-import { useApprovals } from "./approvals";
 import { core } from "./core";
 import { useNoteAsks } from "./ownAiInNote";
 
@@ -54,9 +53,6 @@ core.on("answer.phase", ({ answerId, mindId, conversationId, phase }) =>
 export type MindStatus = "waiting-for-approval" | "writing" | null;
 
 export function useMindStatus(mindId: string): MindStatus {
-  const approving = useApprovals((state) =>
-    Object.values(state.waiting).some((request) => request.mindId === mindId),
-  );
   const consenting = useWritingAnswers((state) => Object.values(state.consenting).includes(mindId));
   const writing = useWritingAnswers((state) => Object.values(state.minds).includes(mindId));
   // What the User's own AI asks in a conversation waits on them as an approval does (#3653).
@@ -65,7 +61,7 @@ export function useMindStatus(mindId: string): MindStatus {
       (ask) => ask.mindId === mindId && ask.state === "working" && ask.questions.length > 0,
     ),
   );
-  return approving || consenting || asking ? "waiting-for-approval" : writing ? "writing" : null;
+  return consenting || asking ? "waiting-for-approval" : writing ? "writing" : null;
 }
 
 /** Whether an Answer is being written into the Mind now: for what runs outside React, such as the editor's plugins. */

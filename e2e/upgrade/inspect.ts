@@ -69,6 +69,16 @@ export async function readCheckpointsFromDb(dataDir: string): Promise<Map<string
   });
 }
 
+/** Reads every live Skill row's name from `skills` on a closed data folder (including unlisted general Skills). */
+export async function readSkillNamesFromDb(dataDir: string): Promise<string[]> {
+  return withDbCopy(dataDir, (db) => {
+    const rows = db
+      .prepare("SELECT name FROM skills WHERE deleted_at IS NULL ORDER BY name")
+      .all() as { name: string }[];
+    return rows.map((row) => row.name);
+  });
+}
+
 /** Each live Document's id, kind and the version of the reading that made its Passages. */
 export async function readVersions(
   dataDir: string,
