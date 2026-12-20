@@ -2832,7 +2832,7 @@ export async function openConversationMenu(window: Page, scope: Locator): Promis
       await pointAndClick(window, scope.getByTestId("conversation-name").first());
     }
     await expect(menu.getByRole("menuitem").first()).toBeVisible({ timeout: 2000 });
-  }).toPass();
+  }).toPass({ timeout: 20_000 });
   return menu;
 }
 
@@ -3066,6 +3066,8 @@ function shownMiddle(target: Locator): Promise<{ x: number; y: number; whole: bo
         });
         watch.observe(element);
       }),
+    undefined,
+    { timeout: 5_000 },
   );
 }
 
@@ -3098,62 +3100,85 @@ export async function pointAndClick(
       // under it would carry its anchor, and the menu with it, so there is nothing to bring in.
       const inSelectionMenu = await target.evaluate(
         (element) => element.closest(".viewer-selection-menu") !== null,
+        undefined,
+        { timeout: 5_000 },
       );
-      if (!inSelectionMenu) await target.scrollIntoViewIfNeeded();
+      if (!inSelectionMenu) await target.scrollIntoViewIfNeeded({ timeout: 5_000 });
       scrolled = true;
     }
-    const held = await target.evaluate(async (element) => {
-      const at = element.getBoundingClientRect();
-      const off = at.right <= 0 || at.bottom <= 0 || at.left >= innerWidth || at.top >= innerHeight;
-      if (off) return "off";
-      const read = () => {
+    const held = await target.evaluate(
+      async (element) => {
         const at = element.getBoundingClientRect();
-        return `${Math.round(at.left)} ${Math.round(at.top)} ${Math.round(at.width)} ${Math.round(at.height)}`;
-      };
-      const first = read();
-      for (let frame = 0; frame < 3; frame++) {
-        await new Promise((next) => requestAnimationFrame(next));
-        if (read() !== first) return false;
-      }
-      return true;
-    });
+        const off =
+          at.right <= 0 || at.bottom <= 0 || at.left >= innerWidth || at.top >= innerHeight;
+        if (off) return "off";
+        const read = () => {
+          const at = element.getBoundingClientRect();
+          return `${Math.round(at.left)} ${Math.round(at.top)} ${Math.round(at.width)} ${Math.round(at.height)}`;
+        };
+        const first = read();
+        for (let frame = 0; frame < 3; frame++) {
+          await new Promise((next) => requestAnimationFrame(next));
+          if (read() !== first) return false;
+        }
+        return true;
+      },
+      undefined,
+      { timeout: 5_000 },
+    );
     if (held === "off") {
       // Drawn again somewhere out of the window: the next look brings it back.
       scrolled = false;
-      throw new Error("The element is out of the window.");
+      throw new Error(`The element is out of the window: ${target}`);
     }
-    if (!held) throw new Error("The element is still moving.");
+    if (!held) throw new Error(`The element is still moving: ${target}`);
     // A card of the User's AI takes no press for a moment after it shows (#3942): a person reads it first.
-    if (await target.evaluate((element) => element.closest("[data-answers-wait]") !== null))
-      throw new Error("The card's answers don't take a press yet.");
+    if (
+      await target.evaluate(
+        (element) => element.closest("[data-answers-wait]") !== null,
+        undefined,
+        { timeout: 5_000 },
+      )
+    )
+      throw new Error(`The card's answers don't take a press yet: ${target}`);
     // What scrolls it can cut most of it away, as the tab strip, resting on whole tabs, can undo
     // the scroll that brought a tab in (#1741): a person brings it in again, and presses what shows.
     const shown = await shownMiddle(target);
     if (!shown || (!shown.whole && !scrolledAgain)) {
       if (shown) scrolledAgain = true;
       scrolled = false;
-      throw new Error("What scrolls the element cuts it: it is brought into view again.");
+      throw new Error(
+        `What scrolls the element cuts it: it is brought into view again (${target}).`,
+      );
     }
     aim = shown;
     // Scrolled only just into view, it may lie under what floats at the view's edge, such as the
     // check's badge at a page's foot: a person scrolls it out from under that, once, before pressing.
     const covered =
       !centered &&
-      (await target.evaluate((element, aim) => {
-        if (element.closest(".viewer-selection-menu")) return false;
-        const at = element.getBoundingClientRect();
-        const hit = document.elementFromPoint(at.left + aim.x, at.top + aim.y);
-        return hit !== null && !element.contains(hit) && !hit.contains(element);
-      }, aim));
+      (await target.evaluate(
+        (element, aim) => {
+          if (element.closest(".viewer-selection-menu")) return false;
+          const at = element.getBoundingClientRect();
+          const hit = document.elementFromPoint(at.left + aim.x, at.top + aim.y);
+          return hit !== null && !element.contains(hit) && !hit.contains(element);
+        },
+        aim,
+        { timeout: 5_000 },
+      ));
     if (covered) {
       centered = true;
-      await target.evaluate((element) => element.scrollIntoView({ block: "center" }));
-      throw new Error("Something lies over the element: it is brought to the middle of its view.");
+      await target.evaluate((element) => element.scrollIntoView({ block: "center" }), undefined, {
+        timeout: 5_000,
+      });
+      throw new Error(
+        `Something lies over the element: it is brought to the middle of its view (${target}).`,
+      );
     }
-    box = await target.boundingBox();
-    if (!box) throw new Error("The element isn't visible.");
-  }).toPass();
-  if (!box) throw new Error("The element isn't visible.");
+    box = await target.boundingBox({ timeout: 5_000 });
+    if (!box) throw new Error(`The element isn't visible: ${target}`);
+  }).toPass({ timeout: 20_000 });
+  if (!box) throw new Error(`The element isn't visible: ${target}`);
   const { x: left, y: top } = box;
   let x = left + aim.x;
   let y = top + aim.y;
@@ -3585,7 +3610,7 @@ export async function slideSelect(
     // mouse comes up; a key pressed before that task runs is undone by it. This waits for it.
     await window.evaluate(() => new Promise((resolve) => setTimeout(resolve)));
     if (!to) expect(await window.evaluate(() => getSelection()?.toString())).toBe(words);
-  }).toPass();
+  }).toPass({ timeout: 20_000 });
 }
 
 /**
