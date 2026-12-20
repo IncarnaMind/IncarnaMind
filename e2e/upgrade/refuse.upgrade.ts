@@ -5,7 +5,7 @@
 
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { expect, test } from "@playwright/test";
 import { startLifecycleCopy } from "../lifecycle";
@@ -25,8 +25,6 @@ const REPORT = join(UPGRADE_ROOT, "upgrade-report.json");
 
 const USER_DATA_ENTRIES = new Set([
   DATABASE_FILE,
-  `${DATABASE_FILE}-wal`,
-  `${DATABASE_FILE}-shm`,
   "secrets.json",
   "Notes",
   "Sources",
@@ -76,7 +74,10 @@ for (const profile of Object.keys(PROFILES) as ProfileName[]) {
     const base = join(WORK, profile);
     await restore(join(SNAPSHOTS, `migrated-${profile}`), base);
     const dirs = profileDirs(WORK, profile);
+    const walPath = join(dirs.data, `${DATABASE_FILE}-wal`);
+    const walSize = async () => (await stat(walPath).catch(() => null))?.size ?? 0;
     const before = await hashes(base);
+    const walSizeBefore = await walSize();
     const shownFile = join(UPGRADE_ROOT, `refusal-${profile}.jsonl`);
     const stderrLog = join(UPGRADE_ROOT, `refusal-${profile}.stderr.log`);
     await rm(shownFile, { force: true });
@@ -123,6 +124,11 @@ for (const profile of Object.keys(PROFILES) as ProfileName[]) {
       .toBe(true)
       .catch(() => undefined);
     const after = await hashes(base);
+    const walSizeAfter = await walSize();
+    const walUnchanged =
+      walSizeAfter === 0 ||
+      (walSizeAfter === walSizeBefore &&
+        after.get(`data/${DATABASE_FILE}-wal`) === before.get(`data/${DATABASE_FILE}-wal`));
     const allChanged = [...new Set([...before.keys(), ...after.keys()])].filter(
       (path) => before.get(path) !== after.get(path),
     );
@@ -132,12 +138,20 @@ for (const profile of Object.keys(PROFILES) as ProfileName[]) {
       string,
       unknown
     >;
-    kept[`${process.platform}:refused-${profile}`] = { exited, shown, changed, runtimeChanged };
+    kept[`${process.platform}:refused-${profile}`] = {
+      exited,
+      shown,
+      changed,
+      walSizeBefore,
+      walSizeAfter,
+      runtimeChanged,
+    };
     await writeFile(REPORT, JSON.stringify(kept, null, 1));
     expect(exited).toBe("code=0 signal=null");
     expect(shown.length).toBeGreaterThan(0);
     expect(shown[0]?.title ?? "").toMatch(/Update IncarnaMind|更新 IncarnaMind/);
     expect(shown[0]?.content ?? "").not.toBe("");
     expect(changed).toEqual([]);
+    expect(walUnchanged).toBe(true);
   });
 }
