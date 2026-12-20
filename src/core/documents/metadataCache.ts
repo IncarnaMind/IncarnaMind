@@ -29,8 +29,11 @@ export function createDocumentMetadataCache(db: Database) {
         .all<{ id: string }>(
           `SELECT id FROM documents WHERE deleted_at IS NULL
            AND file_status <> 'missing' AND status <> 'no-text'
-           AND (status <> 'failed'
-                OR (failure_reason IN ('pages-unread', 'forms-unread') AND page_count IS NOT NULL))`,
+           AND (
+             (status <> 'failed'
+              AND NOT (failure_reason IS NOT NULL AND status IN ('ready', 'embedding', 'waiting-for-model')))
+             OR (failure_reason IN ('pages-unread', 'forms-unread') AND page_count IS NOT NULL)
+           )`,
         )
         .map((row) => row.id),
     );
@@ -60,7 +63,7 @@ export function createDocumentMetadataCache(db: Database) {
     for (const row of db.all<{ id: string; name: string; path: string }>(
       `SELECT d.id, d.name, d.path FROM documents d
        WHERE d.deleted_at IS NULL
-         AND (d.kind <> 'web' OR NOT EXISTS (SELECT 1 FROM web_pages w WHERE w.document_id = d.id))`,
+         AND (d.kind <> 'web' OR NOT EXISTS (SELECT 1 FROM web_pages w WHERE w.document_id = d.id AND w.deleted_at IS NULL))`,
     )) {
       const file = fileNameOf(row.path);
       if (file.length > row.name.length + 1 && file.startsWith(`${row.name}.`)) {

@@ -2749,6 +2749,8 @@ export function createCore(adapters: CoreAdapters): Core {
       walledFolderId,
       scopeDocuments,
       language: () => settings.get().language,
+      exampleIds: () => examples.made().documentIds,
+      isFileCheck: (mindId) => mindId !== null && fileCheckIdOf(mindId) !== null,
     });
   const versionsFor = (mindId: string | null) =>
     versionsWithLibrary(documentVersions(), () => userLibraryVersion(mindId));

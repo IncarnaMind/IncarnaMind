@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { StatementSync } from "node:sqlite";
 import { expect, test, vi } from "vitest";
 import { resolveCheckTaskPassages } from "../../src/core/agents/workbookRowPassages";
@@ -311,4 +312,102 @@ test("cachedSystemLanguages reuses the OS language list within its TTL and refre
   await new Promise((resolve) => setTimeout(resolve, 60));
   expect(read()).toEqual(["zh-CN"]);
   expect(reads).toBe(2);
+});
+
+test("libraryListsVersion updates when a Note starts citing an example Document", async () => {
+  const { randomUUID } = await import("node:crypto");
+  const { connectToMind } = await import("../helpers/mindClient");
+  const { writeMind } = await import("../helpers/minds");
+  const dir = await createTempDataFolder();
+  const folder = await createSourceFolder();
+  const userPath = await writeSourceFile(folder, "User file.md", "# User\n\nUser fact.");
+  const core = startCore(dir, {
+    paths: { dataDir: dir, examples: join(process.cwd(), "resources/examples") },
+  });
+  try {
+    const made = await core.createExamples();
+    await addAndProcess(core, [userPath]);
+    const exampleDocs = await vi.waitFor(
+      async () => {
+        const read = await core.listDocuments({ linkedFolderId: made.linkedFolderId ?? "" });
+        expect(read.length).toBeGreaterThan(0);
+        expect(read.every((each) => each.status === "ready")).toBe(true);
+        return read;
+      },
+      { timeout: 30_000 },
+    );
+    const exampleDoc = exampleDocs[0];
+    expect(exampleDoc).toBeDefined();
+    if (!exampleDoc) return;
+
+    const note = await core.createMind({ title: "My Note" });
+    const client = await connectToMind(core, note.id);
+    const p1 = {
+      type: "paragraph",
+      attrs: { id: randomUUID() },
+      content: [{ type: "text", text: "First line stays unchanged." }],
+    };
+    writeMind(client, [p1]);
+    await client.settled();
+
+    const versionBefore = await core.libraryListsVersion(note.id);
+    writeMind(client, [
+      p1,
+      {
+        type: "paragraph",
+        attrs: { id: randomUUID() },
+        content: [
+          { type: "text", text: "Second line cites example " },
+          {
+            type: "citation",
+            attrs: {
+              id: randomUUID(),
+              documentId: exampleDoc.id,
+              contentHash: exampleDoc.contentHash,
+              quote: "example quote",
+            },
+          },
+          { type: "text", text: "." },
+        ],
+      },
+    ]);
+    await client.settled();
+    const versionAfter = await core.libraryListsVersion(note.id);
+    expect(versionAfter).not.toBe(versionBefore);
+  } finally {
+    await core.close();
+  }
+});
+
+test("metadataCache hasText matches failedNow on failed re-reads and fileNames ignores soft-deleted web_pages", async () => {
+  const { createDocumentMetadataCache } = await import("../../src/core/documents/metadataCache");
+  const dir = await createTempDataFolder();
+  const core = startCore(dir);
+  await core.close();
+  const db = openDatabase(join(dir, "incarnamind.db"));
+  try {
+    const at = new Date().toISOString();
+    // Document with status='ready' + failure_reason='corrupt' (failedNow === true).
+    db.run(
+      `INSERT INTO documents (id, content_hash, name, kind, size, status, failure_reason, path, created_at, updated_at)
+       VALUES ('d-corrupt', 'h1', 'Broken', 'pdf', 100, 'ready', 'corrupt', '/tmp/Broken.pdf', ?, ?)`,
+      [at, at],
+    );
+    // Web Document whose only web_pages row is soft-deleted (doc.web === null -> fileName should still show).
+    db.run(
+      `INSERT INTO documents (id, content_hash, name, kind, size, status, path, created_at, updated_at)
+       VALUES ('d-web', 'h2', 'SavedPage', 'web', 100, 'ready', '/tmp/SavedPage.html', ?, ?)`,
+      [at, at],
+    );
+    db.run(
+      `INSERT INTO web_pages (id, document_id, content_hash, address, site_name, fetched_at, created_at, updated_at, deleted_at)
+       VALUES ('wp-1', 'd-web', 'h2', 'https://example.com', 'example.com', ?, ?, ?, ?)`,
+      [at, at, at, at],
+    );
+    const cache = createDocumentMetadataCache(db);
+    expect(cache.hasText(["d-corrupt"])).toBe(false);
+    expect(cache.fileNames(["d-web"]).get("d-web")).toBe("SavedPage.html");
+  } finally {
+    db.close();
+  }
 });

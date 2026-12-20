@@ -86,7 +86,6 @@ import {
 import { notReadSummary } from "../documents/notRead";
 import type { WindowedPassage } from "../documents/search";
 import { isRecord, MindReadOnlyError } from "../errors";
-import type { Language } from "../language";
 import type { CheckReportUsage, CheckVerdictEntry } from "../ownAiUsage";
 import { createAccessAnalysis } from "./access/analysis";
 import type { AccessStage1, AccessStage2, AccessStage3, AccessStage4 } from "./access/base";
@@ -2147,8 +2146,6 @@ export function createAgentAccess(
    * shown a cleared result, its own report of more sentences than the page holds and nothing after
    * it, told the User it had made up its earlier results (#3948).
    */
-  const holdsSaid = new WeakMap<object, { language: Language; text: string }>();
-
   const checkRunIds = new Map<string, string>();
 
   /**
@@ -2177,7 +2174,6 @@ export function createAgentAccess(
     directKey,
     formatPassageWindow,
     heldTasks,
-    holdsSaid,
     lastDirectTaskByMind,
     phraseSearch,
     readPart,

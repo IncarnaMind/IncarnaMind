@@ -63,6 +63,8 @@ export function createLibraryListsCache(
     walledFolderId: (folderId: string | null) => string | null;
     scopeDocuments: (scope: null, mindId: string | null) => string[] | null;
     language: () => Language;
+    exampleIds: () => readonly string[];
+    isFileCheck: (mindId: string | null) => boolean;
   },
 ) {
   let cachedVersions: { stamp: string; versions: ReadonlyMap<string, string> } | null = null;
@@ -105,14 +107,18 @@ export function createLibraryListsCache(
   const libraryListsOf = (mindId: string | null): LibraryLists => {
     const stamp = documentDataStamp(db);
     const language = deps.language();
-    const stampLang = `${stamp}\0${language}`;
+    const exampleIds = deps.exampleIds();
+    const stampLang = `${stamp}\0${language}\0${exampleIds.join(",")}`;
     if (userListsStamp !== stampLang) {
       userListsStamp = stampLang;
       userListsByKey.clear();
     }
+    const cacheable = mindId === null || (exampleIds.length === 0 && !deps.isFileCheck(mindId));
     const cacheKey = mindId ?? "\0";
-    const hit = userListsByKey.get(cacheKey);
-    if (hit) return hit;
+    if (cacheable) {
+      const hit = userListsByKey.get(cacheKey);
+      if (hit) return hit;
+    }
 
     const base = baseFor(stamp);
     const ownWall = deps.walledFolder(mindId);
@@ -144,7 +150,7 @@ export function createLibraryListsCache(
           folderId: mind.folderId,
         })),
     });
-    userListsByKey.set(cacheKey, lists);
+    if (cacheable) userListsByKey.set(cacheKey, lists);
     return lists;
   };
 

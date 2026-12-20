@@ -48,7 +48,7 @@ export function cachedSystemLanguages(
   let cached: { at: number; value: readonly string[] } | null = null;
   return () => {
     const now = Date.now();
-    if (cached && now - cached.at < ttlMs) return cached.value;
+    if (cached && now >= cached.at && now - cached.at < ttlMs) return cached.value;
     cached = { at: now, value: read() };
     return cached.value;
   };
