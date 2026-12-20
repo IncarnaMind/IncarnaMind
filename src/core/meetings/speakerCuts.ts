@@ -35,9 +35,44 @@ const ONE_WORD =
   /^\s*(?:[\p{Script=Latin}\p{N}]+(?:['’][\p{Script=Latin}\p{N}]+)*|\p{Script=Han})[\p{P}\s]*$/u;
 const STARTS_INSIDE_WORD = /[\p{Script=Latin}\p{N}]{2}/u;
 const CLAUSE_BREAK = /[。？！；，.?!;,]/gu;
+const SENTENCE_END = /[.?!。？！]/u;
+const SENTENCE_SNAP_MS = 900;
 const PUNCT_SNAP_MS = 1500;
 const PUNCT_MIN_PART_MS = 1500;
 const PUNCT_MIN_PART_CHARS = 4;
+
+function snapToSentenceEnd(
+  cue: Cue,
+  before: WordTime,
+  left: WordTime,
+  right: WordTime,
+  after: WordTime,
+  boundary: number,
+): WordTime {
+  if (SENTENCE_END.test(cue.text.slice(left.at, right.at))) return right;
+  const candidates: WordTime[] = [];
+  if (
+    after.at > 0 &&
+    after.at < cue.text.length &&
+    after.ms < cue.endMs &&
+    SENTENCE_END.test(cue.text.slice(right.at, after.at)) &&
+    Math.abs(after.ms - boundary) <= SENTENCE_SNAP_MS
+  ) {
+    candidates.push(after);
+  }
+  if (
+    left.at > 0 &&
+    left.at < cue.text.length &&
+    left.ms > cue.startMs &&
+    SENTENCE_END.test(cue.text.slice(before.at, left.at)) &&
+    Math.abs(left.ms - boundary) <= SENTENCE_SNAP_MS
+  ) {
+    candidates.push(left);
+  }
+  if (candidates.length === 0) return right;
+  candidates.sort((a, b) => Math.abs(a.ms - boundary) - Math.abs(b.ms - boundary));
+  return candidates[0] as WordTime;
+}
 
 function adjacentWords(text: string, before: WordTime, after: WordTime): boolean {
   return (
@@ -93,8 +128,14 @@ function wordAlignedCuts(
       !adjacentWords(cue.text, right, after)
     )
       return [];
-    if (used.has(lineKey(right.ms, cue.speaker))) return [];
-    cuts.push({ ...right, previousVoice: previous.voice, nextVoice: next.voice });
+    const cut = snapToSentenceEnd(cue, before, left, right, after, boundary);
+    const previousCut = cuts.at(-1);
+    if (
+      used.has(lineKey(cut.ms, cue.speaker)) ||
+      (previousCut && (cut.at <= previousCut.at || cut.ms <= previousCut.ms))
+    )
+      return [];
+    cuts.push({ ...cut, previousVoice: previous.voice, nextVoice: next.voice });
   }
   for (const [index, cut] of cuts.entries()) {
     const before = { startMs: cuts[index - 1]?.ms ?? cue.startMs, endMs: cut.ms };

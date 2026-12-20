@@ -242,6 +242,104 @@ describe("A speaker change inside a timed Transcript line", () => {
     expect(partsOf(overlapping, fileLine).map((part) => part.text)).toEqual([text]);
   });
 
+  test("snaps a word-aligned cut to a sentence end one word away when overlap pulls the change point inside the final word", () => {
+    const english: Cue = {
+      startMs: 574,
+      endMs: 12_908,
+      text: "All men are created equal. Thank you. Our next meeting is on Thursday morning.",
+      speaker: "Speaker ?",
+      words: [
+        { at: 8, ms: 6040 },
+        { at: 12, ms: 6200 },
+        { at: 20, ms: 6720 },
+        { at: 27, ms: 7160 },
+        { at: 33, ms: 7280 },
+      ],
+    };
+    const englishTurns = [
+      { startMs: 574, endMs: 6574, voice: 0 },
+      { startMs: 6574, endMs: 12_908, voice: 1 },
+    ];
+    const englishSpeakers = speakerLabels([english], englishTurns, false);
+    if (!englishSpeakers) throw new Error("No speaker labels");
+    const englishLine = { ...english, label: "Speaker ?" };
+    expect(splitsHold(englishSpeakers, [englishLine])).toBe(true);
+    expect(
+      partsOf(englishSpeakers, englishLine).map((part) => [
+        part.text,
+        speakerOf(englishSpeakers, part.startMs, part.label),
+      ]),
+    ).toEqual([
+      ["All men are created equal.", "Speaker 1"],
+      ["Thank you. Our next meeting is on Thursday morning.", "Speaker 2"],
+    ]);
+
+    const chinese: Cue = {
+      startMs: 0,
+      endMs: 6000,
+      text: "就是要做这个事情。大家共同努力。",
+      speaker: "Speaker ?",
+      words: [
+        { at: 5, ms: 2100 },
+        { at: 6, ms: 2300 },
+        { at: 7, ms: 2550 },
+        { at: 9, ms: 2950 },
+      ],
+    };
+    const chineseSpeakers = speakerLabels(
+      [chinese],
+      [
+        { startMs: 0, endMs: 2500, voice: 0 },
+        { startMs: 2500, endMs: 6000, voice: 1 },
+      ],
+      false,
+    );
+    if (!chineseSpeakers) throw new Error("No speaker labels");
+    const chineseLine = { ...chinese, label: "Speaker ?" };
+    expect(
+      partsOf(chineseSpeakers, chineseLine).map((part) => [
+        part.text,
+        speakerOf(chineseSpeakers, part.startMs, part.label),
+      ]),
+    ).toEqual([
+      ["就是要做这个事情。", "Speaker 1"],
+      ["大家共同努力。", "Speaker 2"],
+    ]);
+
+    // A sentence end one word earlier (boundary lands one word into the new sentence) also snaps back.
+    const lateBoundary: Cue = {
+      startMs: 0,
+      endMs: 6000,
+      text: "It is ringing. Yeah. So you know where it is.",
+      speaker: "Speaker ?",
+      words: [
+        { at: 15, ms: 2000 },
+        { at: 21, ms: 2450 },
+        { at: 24, ms: 2620 },
+        { at: 28, ms: 2900 },
+      ],
+    };
+    const lateSpeakers = speakerLabels(
+      [lateBoundary],
+      [
+        { startMs: 0, endMs: 2550, voice: 0 },
+        { startMs: 2550, endMs: 6000, voice: 1 },
+      ],
+      false,
+    );
+    if (!lateSpeakers) throw new Error("No speaker labels");
+    const lateLine = { ...lateBoundary, label: "Speaker ?" };
+    expect(
+      partsOf(lateSpeakers, lateLine).map((part) => [
+        part.text,
+        speakerOf(lateSpeakers, part.startMs, part.label),
+      ]),
+    ).toEqual([
+      ["It is ringing. Yeah.", "Speaker 1"],
+      ["So you know where it is.", "Speaker 2"],
+    ]);
+  });
+
   test("a later voice cannot take a part whose word timings support an earlier voice", () => {
     const text = "Alpha left. Bravo goes on. Charlie speaks.";
     const cue = {
