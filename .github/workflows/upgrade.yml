@@ -1,0 +1,141 @@
+name: Upgrade pass
+
+# A person who used the last release opens this build (e2e/upgrade/). The earlier release, built
+# from its tag, fills an English and a Chinese profile through its window; this build opens copies
+# of them after a clean quit, a crash while reading, kills during the storage migration, a kill
+# while reading Documents again and, on macOS, a nearly full disk, and compares every item; then
+# the earlier release must refuse what this build left, with no user data file differing and the
+# write-ahead file ending at 0 bytes in the final state. By hand before a release, with temporary
+# home and data folders and stand-ins for every AI program.
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: The earlier release's tag, such as v0.1.0-alpha.9
+        required: true
+        type: string
+      os:
+        description: Machine to run on
+        type: choice
+        options: [macos, windows, linux]
+        default: macos
+      size:
+        description: "small: a tenth of full, enough to prove every kind; full: 300 Documents, 60 Notes, 900 Citations"
+        type: choice
+        options: [small, full]
+        default: small
+
+permissions:
+  contents: read
+
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+
+concurrency:
+  group: upgrade-${{ github.ref }}-${{ inputs.os || 'macos' }}
+  cancel-in-progress: true
+
+jobs:
+  upgrade:
+    name: Upgrade from ${{ inputs.from || 'v0.1.0-alpha.9' }} on ${{ inputs.os || 'macos' }}
+    runs-on: ${{ fromJSON('{"linux":"ubuntu-latest","macos":"macos-latest","windows":"windows-latest"}')[inputs.os || 'macos'] }}
+    timeout-minutes: 300
+    env:
+      FROM: ${{ inputs.from || 'v0.1.0-alpha.9' }}
+      INCARNAMIND_UPGRADE_SIZE: ${{ inputs.size || 'small' }}
+      CONFIG: e2e/upgrade/playwright.upgrade.config.ts
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: now
+      - name: Check the tag
+        shell: bash
+        run: '[[ "$FROM" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]'
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.FROM }}
+          path: before
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: now/.nvmrc
+          cache: npm
+          cache-dependency-path: |
+            now/package-lock.json
+            before/package-lock.json
+      # Each checkout installs its own dependencies and Electron, as its release was built with.
+      - name: Install both
+        shell: bash
+        run: |
+          for side in before now; do
+            (cd "$side" && npm ci)
+            for attempt in 1 2 3; do
+              (cd "$side" && node node_modules/electron/install.js) && break
+              [ "$attempt" = 3 ] && exit 1
+              sleep 20
+            done
+            (cd "$side" && npx playwright install ffmpeg)
+          done
+      - name: Let Electron's sandbox start
+        if: runner.os == 'Linux'
+        run: |
+          for side in before now; do
+            sudo chown root:root "$side/node_modules/electron/dist/chrome-sandbox"
+            sudo chmod 4755 "$side/node_modules/electron/dist/chrome-sandbox"
+          done
+      - name: Start a display
+        if: runner.os == 'Linux'
+        run: |
+          Xvfb :98 -screen 0 1920x1080x24 -nolisten tcp -noreset >/dev/null 2>&1 &
+          for _ in $(seq 100); do [ -S /tmp/.X11-unix/X98 ] && break; sleep 0.2; done
+          echo "DISPLAY=:98" >> "$GITHUB_ENV"
+      # The specs keep everything in the system's temporary folder, the only place a test may run
+      # the app on.
+      - name: Find the pass's folder
+        shell: bash
+        run: echo "UPGRADE_ROOT=$(node -p 'require("node:path").join(require("node:os").tmpdir(), "incarnamind-upgrade")')" >> "$GITHUB_ENV"
+      - name: Build both
+        shell: bash
+        run: |
+          rm -rf before/e2e/upgrade
+          cp -R now/e2e/upgrade before/e2e/upgrade
+          (cd before && npx electron-vite build --mode test)
+          (cd now && npx electron-vite build --mode test)
+      - name: Fill the profiles with the earlier release
+        shell: bash
+        working-directory: before
+        run: npx playwright test -c "$CONFIG" seed.upgrade.ts
+      - name: Open them with this build
+        shell: bash
+        working-directory: now
+        run: npx playwright test -c "$CONFIG" open.upgrade.ts
+      - name: Open this build's data with the earlier release
+        if: success()
+        shell: bash
+        run: |
+          if [ -d before/test-results ]; then
+            rm -rf before/test-results-seed
+            cp -R before/test-results before/test-results-seed
+          fi
+          (cd before && npx playwright test -c "$CONFIG" refuse.upgrade.ts)
+      - name: Say what was found
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p now/test-results/upgrade-json
+          cp "$UPGRADE_ROOT"/*.json "$UPGRADE_ROOT"/refusal-*.jsonl "$UPGRADE_ROOT"/refusal-*.stderr.log "$UPGRADE_ROOT"/kill-*.stderr.log now/test-results/upgrade-json/ 2>/dev/null || true
+          {
+            echo '```json'
+            cat "$UPGRADE_ROOT/upgrade-report.json" 2>/dev/null || echo '{}'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: upgrade-${{ inputs.os || 'macos' }}-${{ github.run_id }}
+          path: |
+            before/test-results-seed/
+            before/test-results/
+            now/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
