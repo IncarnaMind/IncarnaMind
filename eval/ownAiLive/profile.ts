@@ -2016,11 +2016,10 @@ export async function runProfileCli(
       const markdown = renderCustomRequestsMarkdown(customReport);
       await writeFile(outPath, markdown, "utf8");
       await writeFile(outJsonPath, `${JSON.stringify(customReport, null, 2)}\n`, "utf8");
-      process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
-      if (results.some((r) => isCustomRunFailed(r))) {
-        process.exitCode = 1;
+      if (!options?.quiet) {
+        process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
       }
-      return;
+      return results.some((r) => isCustomRunFailed(r)) ? 1 : 0;
     }
 
     const profiles: RequestProfile[] = [];
