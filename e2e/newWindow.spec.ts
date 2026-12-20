@@ -154,8 +154,23 @@ async function focusNativeWindow(app: ElectronApplication, windowId: string): Pr
       win.webContents.getURL().includes(`window=${id}`),
     );
     if (!target) throw new Error(`Window ${id} not found.`);
-    target.show();
-    target.focus();
+    if (target.isFocused()) {
+      target.show();
+      return;
+    }
+    return new Promise<void>((resolve, reject) => {
+      const onFocus = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        target.off("focus", onFocus);
+        reject(new Error(`Window ${id} did not take focus within 5s.`));
+      }, 5_000);
+      target.once("focus", onFocus);
+      target.show();
+      target.focus();
+    });
   }, windowId);
 }
 
@@ -428,7 +443,14 @@ test("Quit and restart restores both windows with their tabs and sidebars; secon
   expect(appPages(app)).toHaveLength(2);
 
   // An app link opens ONLY in the window used last (Window 2), never in Window 1.
+  await focusNativeWindow(app, "main");
+  await expect
+    .poll(async () => (await fileMenuItems(app)).find((item) => item.id === "mind.export")?.label)
+    .toBe("Export “Alpha”");
   await focusNativeWindow(app, win2Id);
+  await expect
+    .poll(async () => (await fileMenuItems(app)).find((item) => item.id === "mind.export")?.label)
+    .toBe("Export “Beta”");
   await app.evaluate(
     ({ app: electron }, url) => {
       electron.emit("open-url", { preventDefault: () => undefined }, url);

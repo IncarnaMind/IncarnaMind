@@ -229,14 +229,19 @@ describe("The built-in embedding model", { timeout: 30_000 }, () => {
 
   test("quitting during the download keeps what arrived, and the next start resumes it", async () => {
     const server = await startModelServer(MODEL_FILES);
-    server.behave("onnx/model.onnx", { chunkDelayMs: 100 });
+    server.behave("onnx/model.onnx", { stallAfter: 150_000 });
     const { dataDir, sources, start } = await setUp({ server });
     const before = await start();
     const [added] = (
       await before.addDocuments([await writeSourceFile(sources, "plants.md", PLANTS)])
     ).documents;
     if (!added) throw new Error("Nothing was added.");
-    await waitForModel(before, (status) => status.downloadedBytes > 100_000);
+    // Wait until the stalled prefix is flushed to the partial file so quitting cannot race an
+    // active write stream or complete the whole file under a runner pause (#1741).
+    const partial = join(modelFolder(dataDir), "onnx/model.onnx.partial");
+    await vi.waitFor(async () => expect((await stat(partial)).size).toBe(150_000), {
+      timeout: 10_000,
+    });
     before.close();
     // Its download has stopped when the server's end of the connection is closed.
     await vi.waitFor(() => expect(server.requests.every((request) => request.closed)).toBe(true), {
@@ -250,6 +255,7 @@ describe("The built-in embedding model", { timeout: 30_000 }, () => {
     expect(ready?.status).toBe("ready");
     // It went on from what had arrived, not from the start: the Range names a place inside the file.
     const modelRequests = server.requests.filter((request) => request.path === "onnx/model.onnx");
+    expect(modelRequests.map((request) => request.range)).toEqual([null, "bytes=150000-"]);
     const resumedFrom = Number(modelRequests.at(-1)?.range?.match(/^bytes=(\d+)-$/)?.[1]);
     expect(resumedFrom).toBeGreaterThan(0);
     expect(resumedFrom).toBeLessThan(server.contents.get("onnx/model.onnx")?.byteLength ?? 0);

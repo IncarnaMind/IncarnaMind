@@ -22,19 +22,34 @@ export function TableGridPicker({ editor }: { editor: Editor }) {
   const [picker, setPicker] = useState<PickerState | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const movedRef = useRef(false);
+  const focusFrameRef = useRef<number | null>(null);
+  const closingRef = useRef(false);
   const focusReturn = useFocusReturn();
+
+  const cancelFocusFrame = useCallback(() => {
+    if (focusFrameRef.current === null) return;
+    cancelAnimationFrame(focusFrameRef.current);
+    focusFrameRef.current = null;
+  }, []);
+
+  const closePicker = useCallback(() => {
+    closingRef.current = true;
+    cancelFocusFrame();
+    setPicker(null);
+  }, [cancelFocusFrame]);
 
   const cancel = useCallback(() => {
     const overlay = popoverRef.current;
-    setPicker(null);
+    closePicker();
     const fallback = editor.isDestroyed ? null : editor.view.dom;
     if (!focusReturn.giveBack(overlay, fallback) && !editor.isDestroyed) editor.view.focus();
-  }, [editor, focusReturn]);
+  }, [closePicker, editor, focusReturn]);
 
   useEffect(() => {
     editor.storage.tableKeys.openGridPicker = () => {
       if (editor.isDestroyed || !editor.isEditable) return;
       focusReturn.remember();
+      closingRef.current = false;
       movedRef.current = false;
       setPicker({
         anchorPos: editor.state.selection.from,
@@ -51,16 +66,19 @@ export function TableGridPicker({ editor }: { editor: Editor }) {
 
   useEffect(() => {
     if (!isOpen) return;
-    const focusEdge = () =>
+    const focusEdge = () => {
+      focusFrameRef.current = null;
+      if (closingRef.current) return;
       popoverRef.current?.querySelector<HTMLButtonElement>('[data-edge="true"]')?.focus();
+    };
     focusEdge();
-    const frame = requestAnimationFrame(focusEdge);
+    focusFrameRef.current = requestAnimationFrame(focusEdge);
     const onMove = () => {
       movedRef.current = true;
     };
     const onPointerDown = (event: PointerEvent) => {
       if (event.target instanceof Node && popoverRef.current?.contains(event.target)) return;
-      setPicker(null);
+      closePicker();
     };
     const onWindowKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.key !== "Escape") return;
@@ -72,17 +90,17 @@ export function TableGridPicker({ editor }: { editor: Editor }) {
     window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("keydown", onWindowKeyDown, true);
     return () => {
-      cancelAnimationFrame(frame);
+      cancelFocusFrame();
       window.removeEventListener("pointermove", onMove, { capture: true });
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("keydown", onWindowKeyDown, true);
     };
-  }, [isOpen, cancel]);
+  }, [isOpen, cancel, cancelFocusFrame, closePicker]);
 
   const activeRows = picker?.rows ?? 0;
   const activeCols = picker?.columns ?? 0;
   useEffect(() => {
-    if (!isOpen || activeRows === 0 || activeCols === 0) return;
+    if (!isOpen || closingRef.current || activeRows === 0 || activeCols === 0) return;
     if (popoverRef.current?.contains(document.activeElement)) {
       popoverRef.current
         .querySelector<HTMLButtonElement>(
@@ -136,7 +154,7 @@ export function TableGridPicker({ editor }: { editor: Editor }) {
 
   const confirm = (rows: number, columns: number) => {
     const pos = Math.min(Math.max(picker.anchorPos, 0), editor.state.doc.content.size);
-    setPicker(null);
+    closePicker();
     insertEmptyTable(editor, rows, columns, { from: pos, to: pos });
   };
 
@@ -193,7 +211,7 @@ export function TableGridPicker({ editor }: { editor: Editor }) {
         ) {
           return;
         }
-        setPicker(null);
+        closePicker();
       }}
     >
       <div className="table-grid-header" data-testid="table-grid-size" aria-live="polite">

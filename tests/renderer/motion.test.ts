@@ -1,10 +1,13 @@
+import { DOMParser } from "linkedom";
 import { spring as motionSpring } from "motion";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
+  afterMotion,
   fade,
   fadeQuick,
   frameAt,
   type MotionMode,
+  motionRunning,
   type Plan,
   physics,
   planBreathe,
@@ -15,6 +18,8 @@ import {
   resolveMotion,
   SOURCE_SCALE,
   SOURCE_SHIFT,
+  setMotionPreference,
+  slideSidebar,
   spring,
   staggerDelays,
   towardSource,
@@ -250,5 +255,79 @@ describe("a panel's frame", () => {
   test("starts as the old box and ends as the new, by transform alone", () => {
     expect(frameAt(from, to, 0)).toEqual({ x: 900, y: 100, scaleX: 0.5, scaleY: 1.25 });
     expect(frameAt(from, to, 1)).toEqual({ x: 0, y: 0, scaleX: 1, scaleY: 1 });
+  });
+});
+
+describe("a sidebar slide interrupted by a window resize (#1741)", () => {
+  afterEach(() => {
+    setMotionPreference("system");
+    vi.unstubAllGlobals();
+  });
+
+  test("stops the stale spring and clears transforms on the strip and its children immediately", () => {
+    const dom = new DOMParser().parseFromString(
+      '<div id="sidebar"></div><div id="card"><header id="strip"><button id="add">+</button></header></div>',
+      "text/html",
+    );
+    const win = dom.defaultView as unknown as Window & typeof globalThis;
+    Object.assign(win, { matchMedia: () => ({ matches: false }) });
+    vi.stubGlobal("window", win);
+    vi.stubGlobal("document", dom);
+    vi.stubGlobal(
+      "HTMLElement",
+      (win as unknown as { HTMLElement: typeof HTMLElement }).HTMLElement,
+    );
+    vi.stubGlobal("getComputedStyle", () => ({ display: "flex" }));
+    setMotionPreference("on");
+
+    const sidebar = dom.getElementById("sidebar") as unknown as HTMLElement;
+    const card = dom.getElementById("card") as unknown as HTMLElement;
+    const strip = dom.getElementById("strip") as unknown as HTMLElement;
+    const add = dom.getElementById("add") as unknown as HTMLElement;
+    const rectOf = (left: number, top: number, width: number, height: number) =>
+      ({
+        left,
+        top,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    let rectSidebar = rectOf(0, 0, 240, 760);
+    let rectCard = rectOf(248, 8, 1024, 744);
+    let rectStrip = rectOf(760, 8, 512, 36);
+    let rectAdd = rectOf(1140, 12, 28, 28);
+    sidebar.getBoundingClientRect = () => rectSidebar;
+    card.getBoundingClientRect = () => rectCard;
+    strip.getBoundingClientRect = () => rectStrip;
+    add.getBoundingClientRect = () => rectAdd;
+
+    const finish = slideSidebar(sidebar, [card], false);
+    rectSidebar = rectOf(-240, 0, 240, 760);
+    rectCard = rectOf(8, 8, 1264, 744);
+    rectStrip = rectOf(640, 8, 632, 36);
+    rectAdd = rectOf(1020, 12, 28, 28);
+    finish([strip]);
+
+    expect(motionRunning()).toBeGreaterThan(0);
+    expect(strip.style.transform).not.toBe("");
+    expect(add.style.transform).not.toBe("");
+
+    let rested = 0;
+    afterMotion(() => {
+      rested += 1;
+    });
+
+    win.dispatchEvent(new win.Event("resize"));
+
+    expect(motionRunning()).toBe(0);
+    expect(card.style.transform).toBe("");
+    expect(strip.style.transform).toBe("");
+    expect(add.style.transform).toBe("");
+    expect(rested).toBe(1);
   });
 });
