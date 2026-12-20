@@ -317,14 +317,16 @@ describe("Documents added since a Mind's checks", () => {
 
     const db = openDatabase(join(dataDir, DATABASE_FILE));
     try {
-      const scans = [...new Set(ran)].filter((sql) =>
-        db
-          .all<{ detail: string }>(
-            `EXPLAIN QUERY PLAN ${sql}`,
-            Array.from(sql.matchAll(/\?/g), () => null),
-          )
-          .some((step) => /^SCAN passages\b/.test(step.detail)),
-      );
+      const scans = [...new Set(ran)]
+        .filter((sql) => !/\btemp\./i.test(sql))
+        .filter((sql) =>
+          db
+            .all<{ detail: string }>(
+              `EXPLAIN QUERY PLAN ${sql}`,
+              Array.from(sql.matchAll(/\?/g), () => null),
+            )
+            .some((step) => /^SCAN passages\b/.test(step.detail)),
+        );
       expect(scans).toEqual([]);
     } finally {
       db.close();

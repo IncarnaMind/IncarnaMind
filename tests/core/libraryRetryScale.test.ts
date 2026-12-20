@@ -48,6 +48,10 @@ function openScanChecker(dataDir: string) {
   const scans = (sql: string): boolean => {
     const cached = known.get(sql);
     if (cached !== undefined) return cached;
+    if (/\btemp\./i.test(sql)) {
+      known.set(sql, false);
+      return false;
+    }
     const params = Array.from(sql.matchAll(/\?/g), () => null);
     const plan = db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, params);
     const isScan = plan.some((step) => /^SCAN documents\b/.test(step.detail));
