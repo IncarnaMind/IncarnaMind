@@ -1,0 +1,188 @@
+import { rm } from "node:fs/promises";
+import { silentLogger } from "../activityLog";
+import { unsavedReason } from "../unsavedChanges";
+import type { Stage36 } from "./setupFinalWiring";
+import type { Core } from "./types";
+
+export function apiLifecycle(
+  ctx: Stage36,
+): Pick<
+  Core,
+  | "getAgentLaunch"
+  | "listAgentActivity"
+  | "reconcileDocuments"
+  | "systemSleeping"
+  | "sessionEnding"
+  | "systemAwake"
+  | "checkWatchedFolders"
+  | "windowCalled"
+  | "windowGone"
+  | "windowReloaded"
+  | "dropLayout"
+  | "on"
+  | "onAnyEvent"
+  | "dataFlows"
+  | "networkTraffic"
+  | "retention"
+  | "citedPageImage"
+  | "prepareChatModel"
+  | "close"
+> {
+  const {
+    activity,
+    adapters,
+    agents,
+    aiUse,
+    answers,
+    background,
+    batches,
+    calendars,
+    candidateReviews,
+    canvases,
+    chat,
+    chatGpt,
+    checkItems,
+    checkpoints,
+    checks,
+    citationStyles,
+    citedIn,
+    citedPages,
+    consent,
+    content,
+    db,
+    documents,
+    edits,
+    embeddingModel,
+    events,
+    filesClosing,
+    keepUnsentLine,
+    layouts,
+    leftEmptyNotes,
+    lifetime,
+    liveSummaries,
+    meetingFill,
+    meetingOffers,
+    meetings,
+    mindIndex,
+    modelSpend,
+    outputs,
+    ownAiConversations,
+    privacy,
+    publicFetcher,
+    quickNoteDrafts,
+    reframed,
+    rerankingModel,
+    retention,
+    skills,
+    speakerModel,
+    stopTrackingUsage,
+    suggestions,
+    textRecognitionModel,
+    transcripts,
+    unsaved,
+    windows,
+    wordConversions,
+    wordImports,
+  } = ctx;
+  return {
+    getAgentLaunch: (pairingId) => agents.launch(pairingId),
+    listAgentActivity: async (pairingId) => agents.activity(pairingId),
+    reconcileDocuments: () => documents.linkedFolders.sync(),
+    systemSleeping: () => meetings.sleeping(),
+    sessionEnding: () => {
+      content.storeWaiting();
+      // A disk that refuses the Meeting's save mustn't keep the host from recording the end.
+      try {
+        meetings.sleeping();
+      } catch (error) {
+        (adapters.log ?? silentLogger).error("meeting.sessionEndSaveFailed", {
+          error: error instanceof Error ? error.name : "unknown",
+          reason: unsavedReason(error),
+        });
+      }
+      return unsaved.atEnd();
+    },
+    systemAwake: () => {
+      meetings.awake();
+      calendars.awake();
+      meetingOffers.refresh();
+      documents.linkedFolders.checkWatchedFolders();
+    },
+    checkWatchedFolders: () => documents.linkedFolders.checkWatchedFolders(),
+    windowCalled: (window, method, input) => windows.called(window, method, input),
+    windowGone: (window) => windows.gone(window),
+    windowReloaded: (window) => windows.reloaded(window),
+    dropLayout: (windowId) => leftEmptyNotes.windowClosed(windowId, () => layouts.drop(windowId)),
+    on: (event, listener) => events.on(event, listener),
+    onAnyEvent: (listener) => events.onAny(listener),
+    dataFlows: consent.registry,
+    networkTraffic: privacy.traffic,
+    retention,
+    citedPageImage: (citation) => citedPages.image(citation),
+    prepareChatModel: (choice) => chat.prepareModel(choice),
+    close: () => {
+      if (lifetime.signal.aborted) return;
+      // As if each tab closed, before anything below stops (#1337).
+      leftEmptyNotes.quitting();
+      lifetime.abort();
+      // First, so no layout reads a Document after the database below has closed.
+      filesClosing.close();
+      checkItems.close();
+      candidateReviews.close();
+      // What a Meeting has captured is saved before anything else stops, a line left unsent too.
+      for (const meetingId of [...quickNoteDrafts.keys()]) keepUnsentLine(meetingId);
+      liveSummaries.close();
+      meetingOffers.close();
+      meetings.close();
+      calendars.close();
+      transcripts?.close();
+      speakerModel?.close();
+      // Notes being filled in are left as they were: the next start says so.
+      meetingFill.close();
+      // Outside agents can't reach the core while it closes.
+      void ownAiConversations.closeWarm().catch((error: unknown) => console.error(error));
+      void agents.close().catch((error: unknown) => console.error(error));
+      // First, so stopping the Answers below starts no background work.
+      citedPages.close();
+      background.close();
+      // An import goes on from where it got to at the next start.
+      wordImports.close();
+      void chatGpt.cancelSignIn();
+      // Answers being written keep what they have, marked "stopped"; Tool calls waiting for
+      // the User's approval are denied, and Skill scripts running are stopped.
+      answers.stopAll();
+      void publicFetcher.close().catch((error: unknown) => console.error(error));
+      suggestions.stop();
+      edits.stopAll();
+      checks.stopAll();
+      adapters.analysisRuntime?.close();
+      batches.close();
+      skills.close();
+      modelSpend.close();
+      stopTrackingUsage();
+      consent.close();
+      outputs.close();
+      citationStyles.close();
+      canvases.close();
+      documents.close();
+      embeddingModel.close();
+      rerankingModel.close();
+      textRecognitionModel?.close();
+      activity.stop();
+      checkpoints.close();
+      aiUse.close();
+      mindIndex.close();
+      citedIn.close();
+      reframed.close();
+      events.clear();
+      content.closeAll();
+      unsaved.quit();
+      // The Word import screen's temporary .docx copies go with the app.
+      for (const folder of wordConversions.values()) {
+        void rm(folder, { recursive: true, force: true }).catch(() => undefined);
+      }
+      wordConversions.clear();
+      db.close();
+    },
+  };
+}
