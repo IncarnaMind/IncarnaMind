@@ -251,6 +251,8 @@ const preloadedHasPassages = (raw: string): boolean => {
 export interface AgentNoteSearchScope {
   folders: readonly { id: string; name: string }[];
   documents: readonly { id: string; name: string }[];
+  /** True when the stored scope also reaches readable Documents not named above. */
+  includesMore?: true;
   folderParts?: AgentNoteFolderParts | null;
   /** True when a meeting Note's Search scope includes live Documents that aren't searched here (#4292). */
   narrowed?: true;
@@ -266,6 +268,12 @@ function scopeLines(scope: AgentNoteSearchScope | null): string[] {
     return scope.narrowed
       ? ["Part of this note's Search scope wasn't searched here; tell the User."]
       : [];
+  }
+  if (scope.includesMore) {
+    return [
+      `This note's Search scope includes: ${items.join("; ")}, plus other Documents in this note's scope. Look there first (search defaults to this note's full Search scope) and answer from that scope unless the User asks to look elsewhere.`,
+      ...folderLines(scope.folderParts ?? null),
+    ];
   }
   const docsOnly = scope.folders.length === 0 && scope.documents.length > 0;
   const line = docsOnly

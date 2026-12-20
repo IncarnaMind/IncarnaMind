@@ -204,6 +204,11 @@ function filesScopeLines(scope: AgentNoteSearchScope | null, dir: string): strin
       ? ["Part of this note's Search scope isn't available here; tell the User."]
       : [];
   }
+  if (scope.includesMore) {
+    return [
+      `This note's Search scope includes: ${items.join("; ")}, plus other Documents in this note's scope. \`${dir}/\` holds every file in this note's Search scope (listed in \`${conversationIndexRel(dir)}\`).`,
+    ];
+  }
   return [
     `This note's Search scope is narrowed to: ${items.join("; ")}. \`${dir}/\` holds only those files (listed in \`${conversationIndexRel(dir)}\`).`,
   ];

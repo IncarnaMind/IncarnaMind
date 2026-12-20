@@ -715,7 +715,7 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
   });
 
   it.each([false, true])(
-    "never names a scoped Tag to the connected AI while still narrowing search to its reachable Documents (conversation files %s)",
+    "handles stored Tag scopes (one Tag only, Tag + Document, and deleted Tag) without naming Tags or widening search (conversation files %s)",
     async (files) => {
       const foundDocs: string[][] = [];
       const indexes: string[] = [];
@@ -737,10 +737,22 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
         files,
       );
       try {
+        const [docD] = await addAndProcess(env.core, [
+          await writeSourceFile(
+            env.sources,
+            "Harbor-D.md",
+            "# Harbor D\n\nThe beacon log records spare buoys in the south shed.\n",
+          ),
+        ]);
+        if (!docD) throw new Error("Harbor-D was not added.");
+        await env.core.assignDocumentGroup(docD.id, env.harbor.id);
+
         const secretTag = await env.core.createTag({ name: "SecretBravoTag" });
         const harborTag = await env.core.createTag({ name: "HarborSignalTag" });
+        const goneTag = await env.core.createTag({ name: "GoneSignalTag" });
         await env.core.addDocumentTag(env.docC.id, secretTag.id);
         await env.core.addDocumentTag(env.docA.id, harborTag.id);
+        await env.core.addDocumentTag(env.docA.id, goneTag.id);
         // Restrict pairing to Harbor only: SecretBravoTag sits only on Desert's docC.
         await env.core.updateAgent(env.pairing.id, { folderIds: [env.harbor.id] });
 
@@ -765,7 +777,7 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
           expect(foundDocs[0]).toEqual([]);
         }
 
-        // Stored Tag scope on an in-reach Document still reads that Document, without naming the Tag.
+        // (a) One Tag only: never names the Tag, leaves out the Search scope line, and narrows search and library/ to the Tag's Documents only.
         const inNote = await env.core.createMind({
           title: "In-reach tag",
           folderId: env.harbor.id,
@@ -781,13 +793,73 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
         await env.waitForTurn(2);
         expect(env.run.prompts[1]).not.toContain("HarborSignalTag");
         expect(env.run.prompts[1]).not.toContain("Tag “");
+        expect(env.run.prompts[1]).not.toContain("This note's Search scope");
         if (files) {
+          expect(indexes[1]).toContain("Scope: this note’s Search scope");
           expect(indexes[1]).not.toContain("HarborSignalTag");
           expect(indexes[1]).not.toContain("Tag “");
           expect(indexes[1]).toContain(env.docA.name);
           expect(indexes[1]).not.toContain(env.docB.name);
+          expect(indexes[1]).not.toContain(docD.name);
         } else {
           expect(foundDocs[1]).toEqual([env.docA.id]);
+        }
+
+        // (b) A Tag and a Document: never treats the scope as Document-only, names no Tag, and covers both the Tag's Document and the scoped Document (not unscoped docD).
+        const mixedNote = await env.core.createMind({
+          title: "Tag and Document",
+          folderId: env.harbor.id,
+          scope: { folderIds: [], tagIds: [harborTag.id], documentIds: [env.docB.id] },
+        });
+        const mixedStart = await env.core.askInNote({
+          mindId: mixedNote.id,
+          words: "Check the beacon across both.",
+          pairingId: env.pairing.id,
+          conversationId: null,
+        });
+        expect(mixedStart.kind).toBe("started");
+        await env.waitForTurn(3);
+        expect(env.run.prompts[2]).not.toContain("HarborSignalTag");
+        expect(env.run.prompts[2]).not.toContain("Tag “");
+        expect(env.run.prompts[2]).toContain(
+          `This note's Search scope includes: “${env.docB.name}”`,
+        );
+        expect(env.run.prompts[2]).toContain("plus other Documents in this note's scope");
+        expect(env.run.prompts[2]).not.toContain("read them directly with read_passages");
+        expect(env.run.prompts[2]).not.toContain("holds only those files");
+        if (files) {
+          expect(indexes[2]).toContain("Scope: this note’s Search scope");
+          expect(indexes[2]).toContain(env.docA.name);
+          expect(indexes[2]).toContain(env.docB.name);
+          expect(indexes[2]).not.toContain(docD.name);
+        } else {
+          expect(new Set(foundDocs[2])).toEqual(new Set([env.docA.id, env.docB.id]));
+        }
+
+        // (c) A deleted Tag: returns nothing (never widens to Harbor's readable Documents) and lays out no Document files.
+        await env.core.deleteTag(goneTag.id);
+        const deletedNote = await env.core.createMind({
+          title: "Deleted tag",
+          folderId: env.harbor.id,
+          scope: { folderIds: [], tagIds: [goneTag.id], documentIds: [] },
+        });
+        const deletedStart = await env.core.askInNote({
+          mindId: deletedNote.id,
+          words: "Check the deleted tag beacon.",
+          pairingId: env.pairing.id,
+          conversationId: null,
+        });
+        expect(deletedStart.kind).toBe("started");
+        await env.waitForTurn(4);
+        expect(env.run.prompts[3]).not.toContain("GoneSignalTag");
+        expect(env.run.prompts[3]).not.toContain("This note's Search scope");
+        if (files) {
+          expect(indexes[3]).toContain("Scope: this note’s Search scope");
+          expect(indexes[3]).not.toContain(env.docA.name);
+          expect(indexes[3]).not.toContain(env.docB.name);
+          expect(indexes[3]).not.toContain(docD.name);
+        } else {
+          expect(foundDocs[3]).toEqual([]);
         }
       } finally {
         await env.stop();

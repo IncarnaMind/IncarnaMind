@@ -21,6 +21,7 @@ export function liveDocumentsWithTags(db: Database, tagIds: readonly string[]): 
     .all<{ document_id: string }>(
       `SELECT DISTINCT dt.document_id FROM document_tags dt
        JOIN documents d ON d.id = dt.document_id AND d.deleted_at IS NULL
+       JOIN tags t ON t.id = dt.tag_id AND t.deleted_at IS NULL
        WHERE dt.deleted_at IS NULL AND dt.tag_id IN (SELECT value FROM json_each(?))`,
       [JSON.stringify(tagIds)],
     )

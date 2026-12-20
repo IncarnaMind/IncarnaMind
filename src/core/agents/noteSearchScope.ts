@@ -73,17 +73,22 @@ export function resolveNoteSearchScope(
     const name = docById.get(id);
     return name !== undefined ? [{ id, name }] : [];
   });
+  const readableTagDocs =
+    chosen.tagIds.length > 0
+      ? (() => {
+          const tagDocs = deps.tagDocuments?.(chosen.tagIds) ?? [];
+          return tagDocs.length > 0
+            ? deps.reads({ folderIds: [], documentIds: tagDocs }).documentIds
+            : [];
+        })()
+      : [];
   // Preserve an empty chosen scope object so callers don't fall back to the Note's Folder when every chosen item became unreachable (#4275).
   if (folders.length === 0 && documents.length === 0) {
-    let narrowed = false;
-    if (deps.hasTranscript?.()) {
-      const tagDocs = chosen.tagIds.length > 0 ? (deps.tagDocuments?.(chosen.tagIds) ?? []) : [];
-      const readable =
-        tagDocs.length > 0 ? deps.reads({ folderIds: [], documentIds: tagDocs }).documentIds : [];
-      narrowed = readable.length === 0;
-    }
+    const narrowed = deps.hasTranscript?.() === true && readableTagDocs.length === 0;
     return { folders: [], documents: [], ...(narrowed && { narrowed: true as const }) };
   }
+  const explicitDocs = new Set(allowed.documentIds);
+  const includesMore = readableTagDocs.some((id) => !explicitDocs.has(id));
   const singleFolder = oneFolderOf(chosen);
   const folderParts =
     singleFolder && allowed.folderIds.includes(singleFolder)
@@ -92,6 +97,7 @@ export function resolveNoteSearchScope(
   return {
     folders,
     documents,
+    ...(includesMore && { includesMore: true as const }),
     ...(folderParts && { folderParts }),
   };
 }
