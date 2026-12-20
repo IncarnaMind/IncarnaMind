@@ -169,6 +169,34 @@ const extractToolIdentity = (obj) => {
   };
 };
 
+const extractErrorMessage = (err) => {
+  if (typeof err === "string") return err.trim() || null;
+  if (!err || typeof err !== "object") return null;
+  const parts = [];
+  if (typeof err.message === "string" && err.message.trim()) parts.push(err.message.trim());
+  const data = err.data && typeof err.data === "object" ? err.data : null;
+  const detail =
+    typeof data?.details === "string"
+      ? data.details.trim()
+      : typeof data?.message === "string"
+        ? data.message.trim()
+        : typeof err.details === "string"
+          ? err.details.trim()
+          : "";
+  if (detail && !parts.some((p) => p.includes(detail))) parts.push(detail);
+  if (parts.length === 0 && typeof err.error === "string" && err.error.trim()) {
+    parts.push(err.error.trim());
+  } else if (parts.length === 0 && err.error && typeof err.error === "object") {
+    const nested = extractErrorMessage(err.error);
+    if (nested) parts.push(nested);
+  }
+  if (parts.length === 0 && Array.isArray(err)) {
+    const joined = err.map((item) => extractErrorMessage(item)).filter(Boolean).join("; ");
+    if (joined) parts.push(joined);
+  }
+  return parts.length > 0 ? parts.join(": ") : null;
+};
+
 const sniffFromAgent = createLineSniffer((frame) => {
   const method = typeof frame.method === "string" ? frame.method : "";
   if (method === "session/request_permission") {
@@ -197,7 +225,10 @@ const sniffFromAgent = createLineSniffer((frame) => {
     const update = frame.params?.update;
     const kind = typeof update?.sessionUpdate === "string" ? update.sessionUpdate : "";
     const sessionId = frame.params?.sessionId ?? null;
-    if (kind === "agent_message_chunk" || kind === "agent_thought_chunk") {
+    if (
+      (kind === "agent_message_chunk" || kind === "agent_thought_chunk") &&
+      update?.content?.type !== "error"
+    ) {
       const textVal = typeof update?.content?.text === "string" ? update.content.text : "";
       logWire({
         direction: "agent->client",
@@ -243,6 +274,24 @@ const sniffFromAgent = createLineSniffer((frame) => {
       });
       return;
     }
+    const isUpdateError =
+      kind === "error" ||
+      kind.endsWith("_error") ||
+      update?.error !== undefined ||
+      update?.content?.type === "error";
+    if (isUpdateError) {
+      const errorMessage = extractErrorMessage(
+        update?.error ?? update?.content?.text ?? update?.content ?? update?.message ?? update,
+      );
+      logWire({
+        direction: "agent->client",
+        kind: kind || "error",
+        sessionId,
+        isError: true,
+        ...(errorMessage ? { errorMessage } : {}),
+      });
+      return;
+    }
     if (kind) {
       logWire({ direction: "agent->client", kind, sessionId });
     }
@@ -270,13 +319,30 @@ const sniffFromAgent = createLineSniffer((frame) => {
     return;
   }
   if (frame.type === "result") {
+    const isError =
+      frame.is_error === true || (typeof frame.subtype === "string" && frame.subtype !== "success");
+    const errorMessage = isError
+      ? extractErrorMessage(frame.result ?? frame.errors ?? frame.error)
+      : null;
     logWire({
       direction: "agent->client",
       kind: "claude.result",
       subtype: frame.subtype ?? null,
+      isError,
+      ...(errorMessage ? { errorMessage } : {}),
       numTurns: typeof frame.num_turns === "number" ? frame.num_turns : null,
       usage: frame.usage ?? null,
       modelUsage: frame.modelUsage ?? null,
+    });
+    return;
+  }
+  if (frame.type === "turn.failed" || frame.type === "error") {
+    const errorMessage = extractErrorMessage(frame.error ?? frame.message ?? frame);
+    logWire({
+      direction: "agent->client",
+      kind: `codex.${frame.type}`,
+      isError: true,
+      ...(errorMessage ? { errorMessage } : {}),
     });
     return;
   }
@@ -301,13 +367,30 @@ const sniffFromAgent = createLineSniffer((frame) => {
   if (method === "" && frame.id !== undefined && frame.id !== null) {
     const reqMethod = pendingClientRequests.get(String(frame.id)) ?? "unknown";
     pendingClientRequests.delete(String(frame.id));
+    const resultObj = frame.result && typeof frame.result === "object" ? frame.result : null;
+    const resultHasError =
+      resultObj !== null &&
+      (resultObj.isError === true || resultObj.is_error === true || resultObj.error !== undefined);
+    const isError = frame.error !== undefined || resultHasError;
+    const errorCode =
+      frame.error && typeof frame.error === "object" && typeof frame.error.code === "number"
+        ? frame.error.code
+        : null;
+    const errorMessage =
+      frame.error !== undefined
+        ? extractErrorMessage(frame.error)
+        : resultHasError
+          ? extractErrorMessage(resultObj.error ?? resultObj.message ?? resultObj)
+          : null;
     logWire({
       direction: "agent->client",
       kind: `response:${reqMethod}`,
       id: frame.id,
-      sessionId: frame.result?.sessionId ?? null,
-      stopReason: frame.result?.stopReason ?? null,
-      isError: frame.error !== undefined,
+      sessionId: resultObj?.sessionId ?? null,
+      stopReason: resultObj?.stopReason ?? null,
+      isError,
+      ...(errorCode !== null ? { errorCode } : {}),
+      ...(errorMessage ? { errorMessage } : {}),
     });
   }
 });

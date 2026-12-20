@@ -77,6 +77,14 @@ export interface ConversationOnly {
   installed: boolean;
 }
 
+/** Options for starting a whole-Note check on the User's own AI. */
+export type OwnAiNoteCheckStart = (
+  targetId: string,
+  pairingId?: string,
+  again?: boolean,
+  allDocuments?: boolean,
+) => Promise<OwnAiCheckStart>;
+
 /** The Check in a Note's conversation, where no program of the User's runs a background Check. */
 export interface ConversationChecks {
   /** After the background Check's answer `before`; null when that answer stands. */

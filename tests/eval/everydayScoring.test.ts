@@ -1,21 +1,31 @@
 import { describe, expect, it } from "vitest";
 import {
+  type EverydayReport,
+  type EverydayRunResult,
+  renderEverydayMarkdown,
+  summarizeEverydayMedians,
+} from "../../eval/ownAiLive/everyday";
+import {
   buildEverydayEditNote,
   buildEverydayFolderDocs,
   buildEverydayLargePdf,
   EVERYDAY_LARGE_PDF_PAGE_COUNT,
 } from "../../eval/ownAiLive/everydayFixtures";
 import {
+  detectReplyFormError,
+  detectWireProgramError,
   extractNamedPages,
   extractOpenedDocumentsFromStandaloneTools,
   extractOpenedDocumentsFromSteps,
   extractParagraphNumbers,
+  formatProgramError,
   hasExactFigure,
   scoreEverydayEdit,
   scoreEverydayQuestion,
   scoreEverydaySummary,
   splitMarkdownParagraphs,
 } from "../../eval/ownAiLive/everydayScoring";
+import { buildRequestProfile } from "../../eval/ownAiLive/stretches";
 import type { NoteStep } from "../../src/core/api";
 import { extractText } from "../../src/core/documents/extract";
 
@@ -365,4 +375,293 @@ describe("everyday generated fixtures (#4392)", () => {
       }
     });
   }
+});
+
+describe("everyday program error detection, scoring, and medians (#4392)", () => {
+  it("detects wire stopReason, JSON-RPC error, update error, Claude/Codex error, and reply-form errors", () => {
+    // 1. Wire stopReason !== "end_turn" catches plain error text without matching prose wording.
+    const stopSignal = detectWireProgramError({
+      wireEvents: [{ tsMs: 100, kind: "response:session/prompt", stopReason: "error" }],
+      reply: "the file or media data is empty, corrupted, or malformed",
+      programId: "antigravity",
+    });
+    expect(stopSignal).toEqual({
+      source: "stop-reason",
+      stopReason: "error",
+      message: "the file or media data is empty, corrupted, or malformed",
+    });
+    expect(stopSignal ? formatProgramError(stopSignal) : "").toBe(
+      "program error (error): the file or media data is empty, corrupted, or malformed",
+    );
+
+    // 2. Direct promptResult stopReason (standalone arm).
+    const refusalSignal = detectWireProgramError({
+      wireEvents: [],
+      promptResult: { stopReason: "refusal" },
+      reply: "Cannot process this attachment.",
+    });
+    expect(refusalSignal).toMatchObject({ source: "stop-reason", stopReason: "refusal" });
+
+    // 3. JSON-RPC error frame on session/prompt.
+    const rpcSignal = detectWireProgramError({
+      wireEvents: [
+        {
+          tsMs: 100,
+          kind: "response:session/prompt",
+          isError: true,
+          errorCode: -32000,
+          errorMessage: "INVALID_ARGUMENT: malformed workbook",
+        },
+      ],
+      reply: "",
+    });
+    expect(rpcSignal).toEqual({
+      source: "wire-frame",
+      message: "INVALID_ARGUMENT: malformed workbook",
+    });
+    expect(rpcSignal ? formatProgramError(rpcSignal) : "").toBe(
+      "program error: INVALID_ARGUMENT: malformed workbook",
+    );
+
+    // 4. session/update error frame and Claude/Codex result error frames.
+    expect(
+      detectWireProgramError({
+        wireEvents: [{ tsMs: 50, kind: "error", isError: true, errorMessage: "upstream 503" }],
+        reply: "",
+      }),
+    ).toEqual({ source: "wire-frame", message: "upstream 503" });
+
+    expect(
+      detectWireProgramError({
+        wireEvents: [
+          {
+            tsMs: 50,
+            kind: "claude.result",
+            subtype: "error",
+            isError: true,
+            errorMessage: "API Error: 529 Overloaded",
+          },
+        ],
+        reply: "",
+      }),
+    ).toEqual({ source: "wire-frame", message: "API Error: 529 Overloaded" });
+
+    expect(
+      detectWireProgramError({
+        wireEvents: [
+          { tsMs: 50, kind: "codex.turn.failed", isError: true, errorMessage: "quota exceeded" },
+        ],
+        reply: "",
+      }),
+    ).toEqual({ source: "wire-frame", message: "quota exceeded" });
+
+    // 5. Recoverable probe errors (session/set_model) and recovered tool errors do not fail a clean turn.
+    expect(
+      detectWireProgramError({
+        wireEvents: [
+          {
+            tsMs: 10,
+            kind: "response:session/set_model",
+            isError: true,
+            errorMessage: "Method not found",
+          },
+          { tsMs: 20, kind: "tool_call_update", isError: true, errorMessage: "ENOENT" },
+          { tsMs: 30, kind: "response:session/prompt", stopReason: "end_turn", isError: false },
+        ],
+        reply: "The approved rated peak output is 38.45 MW on page 187.",
+        programId: "antigravity",
+      }),
+    ).toBeNull();
+
+    // 6. Reply-form fallback catches standalone CLI banners and raw JSON error envelopes, not normal prose.
+    expect(
+      detectReplyFormError(
+        "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.",
+        "antigravity",
+      ),
+    ).toMatchObject({ source: "reply-form" });
+    expect(detectReplyFormError("API Error: 400 Invalid argument")).toEqual({
+      source: "reply-form",
+      message: "API Error: 400 Invalid argument",
+    });
+    expect(
+      detectReplyFormError(
+        '{"error":{"code":400,"message":"the file or media data is malformed"}}',
+      ),
+    ).toEqual({
+      source: "reply-form",
+      message: "the file or media data is malformed",
+    });
+    expect(
+      detectReplyFormError(
+        "The log reported: Error: 500 during testing. Approved peak output is 38.45 MW on page 187.",
+      ),
+    ).toBeNull();
+  });
+
+  it("marks failed rows without times in summary tables and excludes them from medians", () => {
+    const makeRow = (overrides: {
+      repeat: number;
+      arm: "note" | "standalone";
+      kind: "question" | "summary" | "edit";
+      totalMs: number;
+      firstWordsMs?: number;
+      errors?: string[];
+      passed?: boolean;
+    }): EverydayRunResult => {
+      const errors = overrides.errors ?? [];
+      const failed = errors.length > 0;
+      const profile = buildRequestProfile({
+        repeat: overrides.repeat,
+        mode: overrides.arm,
+        lang: "en",
+        shape: `everyday-${overrides.kind}`,
+        label:
+          overrides.kind === "summary"
+            ? "2: Summary (12-doc Folder)"
+            : overrides.kind === "question"
+              ? "1: Question (300p PDF)"
+              : "3: Edit (3rd paragraph)",
+        startedAtMs: 1000,
+        finishedAtMs: 1000 + overrides.totalMs,
+        firstWordsMs: overrides.firstWordsMs ?? 1000,
+        wireEvents: [],
+        traceEvents: [],
+        noteSummary: "—",
+        checkCounts: null,
+        errors,
+      });
+      return {
+        repeat: overrides.repeat,
+        arm: overrides.arm,
+        lang: "en",
+        kind: overrides.kind,
+        label: profile.label,
+        prompt: "Summarise this folder.",
+        failed,
+        firstWordsMs: failed ? null : (overrides.firstWordsMs ?? 1000),
+        onScreenMs: failed ? null : overrides.totalMs,
+        totalMs: failed ? null : overrides.totalMs,
+        modelTurns: 2,
+        ourToolsCount: 0,
+        ourToolsByName: {},
+        ourHandlingMs: 0,
+        ...(!failed && overrides.kind === "summary"
+          ? {
+              summaryScore: {
+                factsMatched: overrides.passed === false ? 4 : 12,
+                factsTotal: 12,
+                matchedFactIds: [],
+                missedFactIds: [],
+                openedCount: 12,
+                openedTotal: 12,
+                openedDocuments: [],
+                passed: overrides.passed !== false,
+              },
+            }
+          : {}),
+        reply: failed ? "the file or media data is empty, corrupted, or malformed" : "summary",
+        noteText: null,
+        profile,
+        errors,
+      };
+    };
+
+    const results: EverydayRunResult[] = [
+      // Standalone summary: R1 ok (10s), R2 failed fast (2s), R3 ok (20s) -> median MUST be 15s, NOT 10s.
+      makeRow({
+        repeat: 1,
+        arm: "standalone",
+        kind: "summary",
+        firstWordsMs: 2000,
+        totalMs: 10000,
+      }),
+      makeRow({
+        repeat: 2,
+        arm: "standalone",
+        kind: "summary",
+        firstWordsMs: 500,
+        totalMs: 2000,
+        errors: ["program error (error): the file or media data is empty, corrupted, or malformed"],
+      }),
+      makeRow({
+        repeat: 3,
+        arm: "standalone",
+        kind: "summary",
+        firstWordsMs: 4000,
+        totalMs: 20000,
+      }),
+      // Note summary: both repeats failed -> median must be null and score "failed".
+      makeRow({
+        repeat: 1,
+        arm: "note",
+        kind: "summary",
+        totalMs: 3000,
+        errors: ["program error: upstream 503"],
+      }),
+      makeRow({
+        repeat: 2,
+        arm: "note",
+        kind: "summary",
+        totalMs: 4000,
+        errors: ["program error: upstream 503"],
+      }),
+    ];
+
+    const medians = summarizeEverydayMedians(results);
+    const aloneMed = medians.find((m) => m.arm === "standalone" && m.kind === "summary");
+    expect(aloneMed).toMatchObject({
+      totalCount: 3,
+      succeededCount: 2,
+      failedCount: 1,
+      passedCount: 2,
+      firstWordsMs: 3000,
+      onScreenMs: 15000,
+      totalMs: 15000,
+    });
+
+    const noteMed = medians.find((m) => m.arm === "note" && m.kind === "summary");
+    expect(noteMed).toMatchObject({
+      totalCount: 2,
+      succeededCount: 0,
+      failedCount: 2,
+      passedCount: 0,
+      firstWordsMs: null,
+      onScreenMs: null,
+      totalMs: null,
+    });
+
+    const report: EverydayReport = {
+      program: "antigravity",
+      title: "Antigravity",
+      host: "source",
+      dryRun: true,
+      conversationFiles: true,
+      standaloneSupported: true,
+      mode: null,
+      model: null,
+      repeats: 3,
+      langs: ["en"],
+      startedAt: "2026-12-20T00:00:00.000Z",
+      finishedAt: "2026-12-20T00:01:00.000Z",
+      results,
+    };
+    const md = renderEverydayMarkdown(report);
+
+    // Failed row kept in ## Summary, marked "failed", times shown as "—", program message in Errors.
+    expect(md).toContain(
+      "| R2 | Alone | EN | 2: Summary (12-doc Folder) | failed | — | — | — | 2 | 0 | program error (error): the file or media data is empty, corrupted, or malformed |",
+    );
+    // Failed row kept in ## Summary scores, marked "failed" (not "0 / 12").
+    expect(md).toContain("| R2 | Alone | EN | failed | — | — |");
+    expect(md).not.toContain("0 / 12");
+    // Summary medians table keeps both groups, excludes failed R2 from Alone median (15.00s, not 10.00s).
+    expect(md).toContain("## Summary medians (successful runs)");
+    expect(md).toContain(
+      "| Alone | EN | 2: Summary (12-doc Folder) | 2/3 ok (1 failed) | 2/2 passed | 3.00 | 15.00 | 15.00 | 2 | 0 |",
+    );
+    expect(md).toContain(
+      "| Note | EN | 2: Summary (12-doc Folder) | 0/2 ok (2 failed) | failed | — | — | — | — | — |",
+    );
+  });
 });

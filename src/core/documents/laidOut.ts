@@ -1,7 +1,7 @@
 /**
  * A Document's extracted Units laid out as they are stored, and the Passages built from them: in
- * the processing worker, for the whole read, for its first pages (#2308) and for the text that can
- * be used while its scanned pages are read (#3289).
+ * the processing worker, for the whole read and for the text that can be used while its scanned
+ * pages are read (#3289).
  */
 import { pageScale } from "../../shared/figures";
 import type { TextUnit, UnitLabel } from "../../shared/units";
@@ -11,8 +11,7 @@ import { addDepositionAnchors, hasPrintedLines } from "./deposition";
 import type { ExtractedText } from "./extract";
 import { joinCjkLineWraps } from "./lineWrap";
 import { buildPassagesWithKeywords } from "./ownText";
-import { buildPassages } from "./passages";
-import { type DocumentHead, type Processed, REFERENCE_PAGES } from "./processing";
+import { type Processed, REFERENCE_PAGES } from "./processing";
 import { unreadMessage } from "./unreadMessage";
 
 /** A PDF's page with text of its own, not read from its picture. */
@@ -106,28 +105,6 @@ function withoutRunningLines<Page extends TextUnit>(pages: readonly Page[], star
     starts[index] = ownStarts[at] ?? 0;
   });
   return stripped;
-}
-
-/**
- * A PDF's first pages as the Library reads them (`DocumentHead`). Its first `passages` Passages
- * are given only once a further one shows they are whole, or the first pages are all of it.
- */
-export function headOf(
-  contentHash: string,
-  units: readonly TextUnit[],
-  keptBreaks: ReadonlyMap<number, ReadonlySet<number>>,
-  passages: number,
-  pageCount: number,
-): DocumentHead {
-  const pages = laidOutPages("pdf", units, keptBreaks);
-  const built = buildPassages(pages);
-  const whole = built.length > passages || pages.length >= pageCount;
-  return {
-    contentHash,
-    pageCount,
-    passages: whole ? built.slice(0, passages).map((passage) => passage.text) : [],
-    units: pages.map(({ page, kind, label, text }) => ({ page, kind, label, text })),
-  };
 }
 
 /** The page's kept newlines after the text before them was cut off: the ones cut away are gone. */

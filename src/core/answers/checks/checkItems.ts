@@ -28,7 +28,7 @@ import { InvalidInputError, isRecord, NotFoundError } from "../../errors";
 import { makeCanvasCheck, parseCanvasPage } from "./canvasCheck";
 import { optionalText, parseItem, parseModel } from "./checkItemInput";
 import type { FileChecks } from "./fileChecks";
-import type { ConversationChecks } from "./itemTypes";
+import type { ConversationChecks, OwnAiNoteCheckStart } from "./itemTypes";
 import type { FileCheckRequest } from "./verify";
 
 /** What the marks of a check's document count. */
@@ -53,7 +53,7 @@ export interface CheckItemsOptions {
   cancel(requestId: string): void;
   runningBuiltIn(): RunningNoteCheck[];
   ownAi: {
-    check(targetId: string, pairingId?: string, again?: boolean): Promise<OwnAiCheckStart>;
+    check: OwnAiNoteCheckStart;
     checkReply(turnId: string, pairingId?: string): Promise<OwnAiCheckStart>;
     stop(targetId: string): void;
     stopReply(turnId: string): void;
@@ -279,7 +279,7 @@ export function createCheckItems(options: CheckItemsOptions) {
         }
         if (stop.aborted)
           return { kind: "own-ai", targetId: item.mindId, start: { kind: "stopped" } };
-        const start = await options.ownAi.check(item.mindId, pairingId, again);
+        const start = await options.ownAi.check(item.mindId, pairingId, again, allDocuments);
         const asked = stop.aborted
           ? null
           : await options

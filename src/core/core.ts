@@ -6917,7 +6917,8 @@ export function createCore(adapters: CoreAdapters): Core {
     cancel: (requestId) => checks.cancel(requestId),
     runningBuiltIn: () => checks.runningChecks(),
     ownAi: {
-      check: (targetId, pairingId, again) => ownAiChecks.check(targetId, pairingId, again),
+      check: (targetId, pairingId, again, allDocuments) =>
+        ownAiChecks.check(targetId, pairingId, again, allDocuments),
       checkReply: async (turnId, pairingId) =>
         ownAiChecks.checkReply(replyToCheck(turnId), pairingId),
       stop: (targetId) => ownAiChecks.stop(targetId),

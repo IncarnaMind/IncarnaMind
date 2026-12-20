@@ -1801,8 +1801,6 @@ export function createDocuments(options: DocumentsOptions) {
       // A job queued again while one before it ran keeps the pages that one read meanwhile.
       return job.scan ? { ...job, scan: { ...job.scan, keep: keptScans(row) } } : undefined;
     },
-    // Nothing reads a scan's first pages by themselves; the processor takes its turns by them.
-    onHead() {},
     onWaiting(job) {
       // Queued, a quit doesn't count it as what stopped the app; its scan progress, kept, says
       // it is a scan waiting its turn. Stored already, it stays usable, its pages now waiting.

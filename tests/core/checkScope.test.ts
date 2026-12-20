@@ -6,11 +6,16 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
-import { type Core, MIND_CONTENT_FIELD, type SearchScope } from "../../src/core";
+import {
+  type Core,
+  MIND_CONTENT_FIELD,
+  MIND_SETTINGS_FIELD,
+  type SearchScope,
+} from "../../src/core";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { checkedScope, claimCheckShown } from "../../src/shared/claimChecks";
-import { mindScopeOf, scopeBeforeOf, setMindScope } from "../../src/shared/mindScope";
-import { folderScope, NO_SCOPE } from "../../src/shared/searchScope";
+import { mindScopeOf, setMindScope } from "../../src/shared/mindScope";
+import { folderScope } from "../../src/shared/searchScope";
 import { checkGenerate, checkReply, isCheckRun, type Plan } from "../helpers/checks";
 import { shownPassages } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -287,48 +292,32 @@ describe("A check whose chosen scope holds nothing to check against", () => {
   });
 });
 
-describe("Where one click takes a narrowed scope back to", () => {
-  // protects=a narrowed scope remembers the wide scope it narrowed, the Mind's own or every Document chosen, keeps it while narrowed further and after a restart, and forgets it once the scope is wide again; fails_when=the one click would go back elsewhere, or the way back is lost on a restart; no_claim=the chip that does it (e2e).
-  test("is the Mind's own, or every Document when the User chose that, and survives a restart", async () => {
+describe("A Note whose stored scope still carries an earlier before field", () => {
+  // protects=a Note whose stored scope was written with the retired `before` field still opens with its scope unchanged, and setting a new scope still works without storing `before`; fails_when=a stored `before` field breaks scope reading or stops a later scope update
+  test("opens with its scope unchanged and lets a new scope be set", async () => {
     const { core, dataDir, words, own, other } = await setUp("en");
-    const folder = await core.createLibraryGroup({ name: "Agreements", description: "" });
-    await core.moveToFolder({ documentIds: [own.id], folderId: folder.id });
-    const { mindId, client } = await mindWith(core, words.own.line, folder.id);
+    const { mindId, client } = await mindWith(core, words.own.line);
 
-    setMindScope(client.doc, documentsScope(own.id));
-    expect(scopeBeforeOf(client.doc)).toBeNull();
-    setMindScope(client.doc, NO_SCOPE);
-    expect(scopeBeforeOf(client.doc)).toBeNull();
-    setMindScope(client.doc, documentsScope(own.id));
-    expect(scopeBeforeOf(client.doc)).toEqual(NO_SCOPE);
-    setMindScope(client.doc, documentsScope(own.id, other.id));
-    expect(scopeBeforeOf(client.doc)).toEqual(NO_SCOPE);
+    client.doc.getMap(MIND_SETTINGS_FIELD).set("scope", {
+      folderIds: [],
+      tagIds: [],
+      documentIds: [own.id],
+      before: "all",
+    });
     await client.settled();
 
     core.close();
-    const restarted = await connectToMind(startCore(dataDir), mindId);
-    expect(mindScopeOf(restarted.doc)).toEqual(documentsScope(own.id, other.id));
-    expect(scopeBeforeOf(restarted.doc)).toEqual(NO_SCOPE);
-  });
+    const reopened = await connectToMind(startCore(dataDir), mindId);
+    expect(mindScopeOf(reopened.doc)).toEqual(documentsScope(own.id));
 
-  // protects=two devices narrowing the scope at once end on one device's scope with that device's way back, never one's scope with the other's; fails_when=the scope and its way back come from different devices; no_claim=which device wins (Yjs decides).
-  test("two devices narrowing at once keep one device's scope with its own way back", () => {
-    const first = new Y.Doc();
-    const second = new Y.Doc();
-    setMindScope(first, NO_SCOPE);
-    Y.applyUpdate(second, Y.encodeStateAsUpdate(first));
-    setMindScope(first, documentsScope("okoro"));
-    setMindScope(second, null);
-    setMindScope(second, documentsScope("adeyemi"));
-    Y.applyUpdate(second, Y.encodeStateAsUpdate(first));
-    Y.applyUpdate(first, Y.encodeStateAsUpdate(second));
-
-    const ended = [mindScopeOf(first), scopeBeforeOf(first)];
-    expect([mindScopeOf(second), scopeBeforeOf(second)]).toEqual(ended);
-    expect([
-      [documentsScope("okoro"), NO_SCOPE],
-      [documentsScope("adeyemi"), null],
-    ]).toContainEqual(ended);
+    setMindScope(reopened.doc, documentsScope(own.id, other.id));
+    await reopened.settled();
+    expect(mindScopeOf(reopened.doc)).toEqual(documentsScope(own.id, other.id));
+    expect(reopened.doc.getMap(MIND_SETTINGS_FIELD).get("scope")).toEqual({
+      folderIds: [],
+      tagIds: [],
+      documentIds: [own.id, other.id],
+    });
   });
 });
 
