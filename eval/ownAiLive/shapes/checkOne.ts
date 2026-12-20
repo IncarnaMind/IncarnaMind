@@ -1,10 +1,12 @@
 import { join } from "node:path";
-import { DEFAULT_CHECK_FIRST_DRAW } from "../../../src/core/agents/checkFirstDraw";
-import { formatToolCounts } from "../checkMarkMetrics";
 import type { CheckOneReport } from "../checkOne";
 import type { LiveShape } from "../shapeRegistry";
 
-function renderCheckOneSweepMarkdown(reports: readonly CheckOneReport[]): string {
+function renderCheckOneSweepMarkdown(
+  reports: readonly CheckOneReport[],
+  defaultFirstDraw: number,
+  formatToolCounts: (counts: Readonly<Record<string, number>>) => string,
+): string {
   const first = reports[0];
   if (!first) return "# One-sentence Check Profile\n";
   const fmtMs = (ms: number | null | undefined) =>
@@ -18,7 +20,7 @@ function renderCheckOneSweepMarkdown(reports: readonly CheckOneReport[]): string
   for (const report of reports) {
     const m = report.steps.find((step) => step.id === "whole-note")?.wholeMetrics;
     lines.push(
-      `| ${report.repeat ?? 1} | ${report.firstDraw ?? DEFAULT_CHECK_FIRST_DRAW} | ${fmtMs(m?.firstMarkMs)} | ${fmtMs(m?.longestGapMs)} | ${fmtMs(m?.totalMs)} | ${m?.firstDrawSentences ?? "—"} | ${m?.firstDrawBytes ?? "—"} | ${m?.right ?? "—"} | ${m?.wrong ?? "—"} | ${m?.neverReported ?? "—"} | ${m ? formatToolCounts(m.requestsByTool).replaceAll("|", "\\|") : "—"} |`,
+      `| ${report.repeat ?? 1} | ${report.firstDraw ?? defaultFirstDraw} | ${fmtMs(m?.firstMarkMs)} | ${fmtMs(m?.longestGapMs)} | ${fmtMs(m?.totalMs)} | ${m?.firstDrawSentences ?? "—"} | ${m?.firstDrawBytes ?? "—"} | ${m?.right ?? "—"} | ${m?.wrong ?? "—"} | ${m?.neverReported ?? "—"} | ${m ? formatToolCounts(m.requestsByTool).replaceAll("|", "\\|") : "—"} |`,
     );
   }
   return `${lines.join("\n")}\n`;
@@ -35,7 +37,15 @@ export const shape: LiveShape = {
     };
   },
   async runDedicated(ctx) {
-    const { renderCheckOneMarkdown, runCheckOne } = await import("../checkOne");
+    const [
+      { DEFAULT_CHECK_FIRST_DRAW },
+      { formatToolCounts },
+      { renderCheckOneMarkdown, runCheckOne },
+    ] = await Promise.all([
+      import("../../../src/core/agents/checkFirstDraw"),
+      import("../checkMarkMetrics"),
+      import("../checkOne"),
+    ]);
     const hasSweep = (ctx.firstDraws !== undefined && ctx.firstDraws.length > 0) || ctx.repeats > 1;
     const firstDraws =
       ctx.firstDraws && ctx.firstDraws.length > 0 ? [...ctx.firstDraws] : [undefined];
@@ -96,7 +106,7 @@ export const shape: LiveShape = {
     }
 
     const combinedMarkdown = [
-      renderCheckOneSweepMarkdown(reports),
+      renderCheckOneSweepMarkdown(reports, DEFAULT_CHECK_FIRST_DRAW, formatToolCounts),
       ...reports.map((each) => renderCheckOneMarkdown(each)),
     ].join("\n---\n\n");
     return {
