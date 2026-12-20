@@ -181,12 +181,54 @@ describe("AllPage no-access banner and empty-filter state", () => {
     expect(container.querySelector('[data-testid="linked-folder-no-access"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="all-empty"]')).toBeNull();
 
-    // Selecting another folder hides the unrelated folder's no-access notice.
+    // Selecting another folder hides the unrelated folder's no-access notice and shows All's empty state.
     await act(async () => {
       useAllView.setState({ folderIds: new Set([OTHER_GROUP.id]) });
       await Promise.resolve();
     });
     expect(container.querySelector('[data-testid="linked-folder-no-access"]')).toBeNull();
+    expect(container.querySelector('[data-testid="all-empty"]')).not.toBeNull();
+  });
+
+  // protects=empty views on All (including Made by AI, Documents, Meetings, and an empty Folder) still show all-empty ("Nothing here yet") when nothing exists yet, while filters matching nothing among existing items show all-no-matches with Clear; fails_when=empty Made by AI shows all-no-matches instead of all-empty
+  test("shows Nothing here yet for empty views like Made by AI when nothing exists yet", async () => {
+    useAppStore.setState({
+      documents: [],
+      linkedFolders: [],
+      library: { groups: [OTHER_GROUP], deletedGroups: [], assignments: [] },
+    });
+
+    await act(async () => {
+      root?.render(createElement(AllPage));
+      await Promise.resolve();
+    });
+
+    for (const view of [
+      { filter: "all" as const, folderIds: new Set<string>() },
+      { filter: "added" as const, folderIds: new Set<string>() },
+      { filter: "ai" as const, folderIds: new Set<string>() },
+      { filter: "meetings" as const, folderIds: new Set<string>() },
+      { filter: "all" as const, folderIds: new Set([OTHER_GROUP.id]) },
+    ]) {
+      await act(async () => {
+        useAllView.setState({ ...view, search: "", kinds: new Set(), batchIds: null });
+        await Promise.resolve();
+      });
+      expect(container.querySelector('[data-testid="all-empty"]')?.textContent).toContain(
+        "Nothing here yet",
+      );
+      expect(container.querySelector('[data-testid="all-no-matches"]')).toBeNull();
+    }
+
+    // Once items exist in the Library, Made by AI matching none of them shows No matching items with Clear.
+    await act(async () => {
+      useAppStore.setState({ documents: [CACHED_DOC] });
+      useAllView.setState({ filter: "ai", folderIds: new Set(), search: "" });
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="all-empty"]')).toBeNull();
+    expect(container.querySelector('[data-testid="all-no-matches"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="all-clear-all"]')).not.toBeNull();
   });
 
   // protects=while a folder has no access, an active filter matching nothing still shows all-no-matches with its Clear action (both with cached items and with zero items); fails_when=noAccess suppresses all-no-matches and its clear button

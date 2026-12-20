@@ -241,7 +241,7 @@ export function AllPage() {
             state={emptyLinked}
             name={linkedShown?.name ?? folder?.name ?? ""}
           />
-        ) : items.length === 0 && !extraFilter && view.batchIds === null ? (
+        ) : items.length === 0 && !noAccess ? (
           <AllEmpty />
         ) : shown.length === 0 ? (
           <div data-testid="all-no-matches" className="flex flex-col items-center gap-2 py-16">
