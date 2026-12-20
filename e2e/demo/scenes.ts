@@ -76,7 +76,7 @@ export function paperCheckTruth(script: DemoScript) {
       change: { replace: script.wrong.draft, with: script.wrong.document },
     },
     {
-      match: zh ? "集团毛利率降至 38.6%" : "Gross margin fell to 38.6%",
+      match: "38.6%",
       verdict: "supported",
       sourceQuote: zh ? "38.6%" : "Group gross margin was 38.6%",
     },
@@ -107,8 +107,8 @@ export function paperCheckTruth(script: DemoScript) {
             sourceQuote: zh ? "1.18" : "against £118 million a year earlier",
           },
         ],
-        expression: "(ebitda_2026 - ebitda_2025) / ebitda_2025 * 100",
-        figure: "-18.6%",
+        expression: "(ebitda_2025 - ebitda_2026) / ebitda_2025 * 100",
+        figure: "18.6",
       },
     },
     {
@@ -640,7 +640,13 @@ async function check(take: Take): Promise<void> {
     ],
     "bottom",
   );
-  await hand.click(card.getByTestId("claim-open-place").or(card.getByTestId("claim-open")).first());
+  await hand.click(
+    card
+      .getByTestId("claim-open-quote")
+      .or(card.getByTestId("claim-open-place"))
+      .or(card.getByTestId("claim-open"))
+      .first(),
+  );
   await expect(highlighted(window)).toBeVisible({ timeout: 60_000 });
   await hand.hold(800);
 
@@ -650,11 +656,17 @@ async function check(take: Take): Promise<void> {
     await openMind(window, script.paper.title);
     await editor.locator("p", { hasText: script.wrong.draft }).first().scrollIntoViewIfNeeded();
   });
-  const figure = await figureAt(window, script.wrong.draft);
+  const figure = await figureBounds(window, script.wrong.draft);
   hand.caption(script.captions.fixed);
-  await hand.doubleClickAt(figure.x, figure.y);
+  await hand.glide(figure.x, figure.y);
+  await window.mouse.move(figure.left, figure.y);
+  await window.mouse.down();
+  await window.mouse.move(figure.right, figure.y, { steps: 6 });
+  await window.mouse.up();
   await hand.hold(150);
   await hand.type(script.wrong.document, 80);
+  await expect(editor).toContainText(script.wrong.document);
+  await expect(editor).not.toContainText(script.wrong.draft);
   await hand.hold(200);
 
   await hand.cut(async () => {
@@ -665,6 +677,7 @@ async function check(take: Take): Promise<void> {
       .then(() => true)
       .catch(() => false);
     if (shown) await againAsk.click();
+    await expect(wrong).toHaveCount(0, { timeout: 120_000 });
     await expect(stop).toHaveCount(0, { timeout: 240_000 });
     await expect(window.getByTestId("claim-mark").first()).toBeAttached();
     await window.keyboard.press("Escape");
@@ -751,8 +764,11 @@ async function check(take: Take): Promise<void> {
   await hand.zoomOut();
 }
 
-/** The middle of a text in the Mind, in the window's pixels. */
-async function figureAt(window: Page, text: string): Promise<{ x: number; y: number }> {
+/** The horizontal bounds and middle of a text in the Mind, in the window's pixels. */
+async function figureBounds(
+  window: Page,
+  text: string,
+): Promise<{ left: number; right: number; x: number; y: number }> {
   const at = await window.evaluate((needle) => {
     const root = document.querySelector('[data-testid="mind-editor"]');
     if (!root) return null;
@@ -765,7 +781,12 @@ async function figureAt(window: Page, text: string): Promise<{ x: number; y: num
       range.setStart(node, start);
       range.setEnd(node, start + needle.length);
       const box = range.getBoundingClientRect();
-      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      return {
+        left: box.left + 1,
+        right: box.right - 1,
+        x: box.x + box.width / 2,
+        y: box.y + box.height / 2,
+      };
     }
     return null;
   }, text);
