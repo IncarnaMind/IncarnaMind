@@ -9,7 +9,8 @@
  * - Other programs (`claude-code`, `codex`, `opencode`, unlisted) keep their exact bounds and
  *   byte-identical requests and tool results.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { join } from "node:path";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { Core } from "../../src/core";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import type {
@@ -33,8 +34,14 @@ import {
   resultBoundFor,
 } from "../../src/core/agents/hostResultLimits";
 import { RULES_GIVEN, rulesGivenLine, rulesText } from "../../src/core/agents/ownCheck";
-import { ensureResultFits, resultFits, resultSize } from "../../src/core/agents/resultBound";
+import {
+  ensureResultFits,
+  type ResultBound,
+  resultFits,
+  resultSize,
+} from "../../src/core/agents/resultBound";
 import { type AgentLaunch, ALL_SHARED_ID } from "../../src/core/api";
+import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
@@ -43,6 +50,17 @@ import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/d
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 import { replyingModel } from "../helpers/models";
+import { xlsxOf } from "../helpers/office";
+
+const hostBoundOverride = vi.hoisted<{ current: ResultBound | null }>(() => ({ current: null }));
+vi.mock("../../src/core/agents/hostResultLimits", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/core/agents/hostResultLimits")>();
+  return {
+    ...actual,
+    resultBoundFor: (client: string | null | undefined) =>
+      hostBoundOverride.current ?? actual.resultBoundFor(client),
+  };
+});
 
 type Agent = Awaited<ReturnType<typeof connectLegacyAgent>>;
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
@@ -1595,4 +1613,512 @@ describe("Antigravity host result bound (#4339)", () => {
     },
     60_000,
   );
+
+  // protects=#4339 items 2a-2c, 3, and 4: cross-Note chain tasks leave the other Note's chain intact, rule changes between parts restart cleanly at Part 1, a finished Check clears only that Note's chain, and results: [] on a rules-only part task is refused with the rules-only line; fails_when=another Note's task breaks a pending chain, stale Part 2 follows changed rules, an ended Check leaks RULES_GIVEN without rules, or empty results bypass rulesOnlyTask
+  it("isolates Note chains, restarts when rules change between parts, handles Check end during another chain, and refuses empty reports on rules-only tasks", async () => {
+    const sources = await createSourceFolder();
+    const docPath = await writeSourceFile(
+      sources,
+      "HarbourRef.md",
+      "# Harbour Reference\n\nThe northern depot shipped 4,812 cartons in Q3.\n",
+    );
+    const { core } = await startAgentsCore(replyingModel("ok"), {}, { modelSetUp: false });
+    try {
+      const [doc] = await addAndProcess(core, [docPath]);
+      const folder = await core.createLibraryGroup({ name: "Harbour", description: "" });
+      await core.setAgentsEnabled(true);
+      const { launch } = await core.connectAgent({
+        name: "Antigravity",
+        client: "antigravity",
+        folderIds: [ALL_SHARED_ID],
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(launch);
+      try {
+        const noteA = parseToolResult<{ mindId: string }>(
+          await agent.callTool({
+            name: "create_mind",
+            arguments: {
+              title: "Chain Note A",
+              markdown: makeSentences(2, "Alpha").join("\n\n"),
+            },
+          }),
+        ).parsed.mindId;
+        const noteB = parseToolResult<{ mindId: string }>(
+          await agent.callTool({
+            name: "create_mind",
+            arguments: {
+              title: "Chain Note B",
+              markdown: makeSentences(2, "Beta").join("\n\n"),
+            },
+          }),
+        ).parsed.mindId;
+
+        // 2a + 4: Note B carrying Note A's Part 1 task starts Note B at Part 1 AND leaves Note A's chain intact.
+        const a1 = expectInsideAntigravityBound<AgentCheckTask>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteA } }),
+          "noteA part 1",
+        ).parsed;
+        expect(a1.sentences).toEqual([]);
+        expect(a1.more).toContain("Part 1 of 2");
+
+        // 3 (part 1): report_check with results: [] on a rules-only part task is refused with rulesOnlyTask.
+        const emptyReportRaw = await agent.callTool({
+          name: "report_check",
+          arguments: { mindId: noteA, task: a1.task, results: [] },
+        });
+        expect((emptyReportRaw as { isError?: boolean }).isError).toBe(true);
+        expect(resultText(emptyReportRaw)).toContain(
+          translate("en", "agents.check.rulesOnlyTask", {
+            task: a1.task,
+            call: "check_mind_yourself",
+          }),
+        );
+
+        const b1 = expectInsideAntigravityBound<AgentCheckTask>(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: noteB, task: a1.task },
+          }),
+          "noteB with noteA task",
+        ).parsed;
+        expect(b1.sentences).toEqual([]);
+        expect(b1.more).toContain("Part 1 of 2");
+
+        const a2 = expectInsideAntigravityBound<AgentCheckTask>(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: noteA, task: a1.task },
+          }),
+          "noteA part 2 after noteB",
+        ).parsed;
+        expect(a2.sentences).toEqual([]);
+        expect(a2.more).toContain("Part 2 of 2");
+
+        // 2c (different Note): finishing Note A's Check leaves Note B's pending Part 1 chain intact.
+        const aPage = expectInsideAntigravityBound<AgentCheckTask>(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: noteA, task: a2.task },
+          }),
+          "noteA sentences",
+        ).parsed;
+        expect(aPage.sentences).toHaveLength(2);
+        const aDone = expectInsideAntigravityBound<AgentReported>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: noteA,
+              task: aPage.task,
+              results: aPage.sentences.map((s) => ({
+                n: s.n,
+                verdict: "not found",
+                explanation: "Not in the reference.",
+              })),
+            },
+          }),
+          "noteA report done",
+        ).parsed;
+        expect(aDone.marked).toBe(2);
+
+        // Note B's chain still advances directly to Part 2 after Note A's Check ended.
+        const b2 = expectInsideAntigravityBound<AgentCheckTask>(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: noteB, task: b1.task },
+          }),
+          "noteB part 2 after noteA ended",
+        ).parsed;
+        expect(b2.sentences).toEqual([]);
+        expect(b2.more).toContain("Part 2 of 2");
+
+        // 2c (same Note): while a second caller holds Note B's Part 2 task (b2.task), another
+        // check completes Note B and ends it; carrying b2.task into a recheck must NOT receive
+        // RULES_GIVEN without rules — it restarts from Part 1.
+        const bPage = expectInsideAntigravityBound<AgentCheckTask>(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: noteB, task: b2.task },
+          }),
+          "noteB sentences",
+        ).parsed;
+        expect(bPage.sentences).toHaveLength(2);
+        // Start another pending Part 1 chain on Note B (e.g. second chat calling check_mind_yourself)
+        // before the first finishes Note B.
+        const bHeldP1 = expectInsideAntigravityBound<AgentCheckTask>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteB } }),
+          "noteB second chain part 1",
+        ).parsed;
+        expect(bHeldP1.sentences).toEqual([]);
+        expect(bHeldP1.more).toContain("Part 1 of 2");
+
+        const bDone = expectInsideAntigravityBound<AgentReported>(
+          await agent.callTool({
+            name: "report_check",
+            arguments: {
+              mindId: noteB,
+              task: bPage.task,
+              results: bPage.sentences.map((s) => ({
+                n: s.n,
+                verdict: "not found",
+                explanation: "Not in the reference.",
+              })),
+            },
+          }),
+          "noteB report done",
+        ).parsed;
+        expect(bDone.marked).toBe(2);
+
+        const bAfterEnd = expectInsideAntigravityBound<AgentCheckTask>(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: noteB, again: true, task: bHeldP1.task },
+          }),
+          "noteB held chain after end",
+        ).parsed;
+        expect(bAfterEnd.sentences).toEqual([]);
+        expect(bAfterEnd.more).toContain("Part 1 of 2");
+
+        // 2b: rules changed between Part 1 and Part 2 (Note moves into a Folder -> folderId changes rulesText).
+        const noteC = parseToolResult<{ mindId: string }>(
+          await agent.callTool({
+            name: "create_mind",
+            arguments: {
+              title: "Folder Change Note",
+              markdown: makeSentences(2, "Gamma").join("\n\n"),
+            },
+          }),
+        ).parsed.mindId;
+        const c1 = expectInsideAntigravityBound<AgentCheckTask>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: noteC } }),
+          "noteC part 1 unfiled",
+        ).parsed;
+        expect(c1.sentences).toEqual([]);
+        expect(c1.more).toContain("Part 1 of 2");
+
+        // Move Note C and its Document into a Folder so `folderId` changes rulesText.
+        await core.moveToFolder({
+          mindIds: [noteC],
+          ...(doc && { documentIds: [doc.id] }),
+          folderId: folder.id,
+        });
+
+        const cRestart1 = expectInsideAntigravityBound<AgentCheckTask>(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: noteC, task: c1.task },
+          }),
+          "noteC restart part 1 foldered",
+        ).parsed;
+        expect(cRestart1.sentences).toEqual([]);
+        expect(cRestart1.more).toContain("Part 1 of");
+
+        const cParts = [cRestart1.how];
+        let nextTask = cRestart1.task;
+        let curMore = cRestart1.more ?? "";
+        for (let i = 0; i < 6 && !curMore.includes("(complete)"); i += 1) {
+          const p = expectInsideAntigravityBound<AgentCheckTask>(
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId: noteC, task: nextTask },
+            }),
+            `noteC foldered part ${i + 2}`,
+          ).parsed;
+          expect(p.sentences).toEqual([]);
+          cParts.push(p.how);
+          nextTask = p.task;
+          curMore = p.more ?? "";
+        }
+        expect(cParts.join("\n")).toContain(folder.id);
+        expect(cParts.join("\n")).toBe(
+          rulesText({
+            given: false,
+            folderId: folder.id,
+            framed: false,
+            sheets: false,
+            notRead: false,
+            rows: false,
+          }),
+        );
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      await core.close();
+    }
+  }, 90_000);
+
+  // protects=#4339 items 1 and 2d: at a mocked 1,700-byte bound where a rules part cannot carry how, task, and more whole, check_mind_yourself refuses in plain words without stubbing task or looping; fails_when=ensureResultFits clips task/more to "…" and loops
+  it("refuses an un-fittable rules part end to end at a mocked 1,700-byte bound without stubbing task or looping", async () => {
+    const sources = await createSourceFolder();
+    const docPath = await writeSourceFile(
+      sources,
+      "TightRef.md",
+      "# Tight Ref\n\nRevenue was 100.\n",
+    );
+    hostBoundOverride.current = { tokens: DEFAULT_RESULT_BOUND.tokens, bytes: 1_700 };
+    const { core } = await startAgentsCore(replyingModel("ok"), {}, { modelSetUp: false });
+    try {
+      await addAndProcess(core, [docPath]);
+      await core.setAgentsEnabled(true);
+      const { launch } = await core.connectAgent({
+        name: "Antigravity",
+        client: "antigravity",
+        folderIds: [ALL_SHARED_ID],
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(launch);
+      try {
+        const mindId = parseToolResult<{ mindId: string }>(
+          await agent.callTool({
+            name: "create_mind",
+            arguments: { title: "Tight Note", markdown: "Revenue was 100 in FY24." },
+          }),
+        ).parsed.mindId;
+
+        // Walk parts until one refuses: no part may ever return a stubbed task ("…") or loop.
+        let carriedTask: string | undefined;
+        let refusedText: string | null = null;
+        for (let step = 0; step < 30; step += 1) {
+          const raw = await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId, ...(carriedTask && { task: carriedTask }) },
+          });
+          if ((raw as { isError?: boolean }).isError) {
+            refusedText = resultText(raw);
+            break;
+          }
+          const parsed = JSON.parse(resultText(raw)) as AgentCheckTask;
+          expect(Buffer.byteLength(resultText(raw), "utf8")).toBeLessThanOrEqual(1_700);
+          expect(parsed.task).not.toContain("…");
+          expect(parsed.more ?? "").not.toContain("…");
+          carriedTask = parsed.task;
+        }
+        expect(refusedText).toBe(translate("en", "agents.check.rulesTooLarge"));
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      hostBoundOverride.current = null;
+      await core.close();
+    }
+  }, 60_000);
+
+  // protects=#4339 items 3 and 5: on a 32 kB program (Claude Code), a whole rules-alone task refuses report_check (both with results and with results: []) with rulesOnlyTask, and only a follow-up check_mind_yourself carrying that task receives the long sentence with RULES_GIVEN; fails_when=whole rules-alone bypasses rulesOnlyTask or advances without carrying its task
+  it("refuses report_check on a whole rules-alone task on Claude Code and requires its task on the follow-up call", async () => {
+    const sources = await createSourceFolder();
+    const docPath = await writeSourceFile(
+      sources,
+      "LongSentenceRef.md",
+      "# Long Ref\n\nDepot audit metric confirmed.\n",
+    );
+    const { core } = await startAgentsCore(replyingModel("ok"), {}, { modelSetUp: false });
+    try {
+      await addAndProcess(core, [docPath]);
+      await core.setAgentsEnabled(true);
+      const { launch } = await core.connectAgent({
+        name: "Claude Code",
+        client: "claude-code",
+        folderIds: [ALL_SHARED_ID],
+        propose: true,
+      });
+      const agent = await connectLegacyAgent(launch);
+      try {
+        const big = `${"Depot audit metric ".repeat(Math.ceil(21_000 / 19)).slice(0, 20_999)}.`;
+        const mindId = parseToolResult<{ mindId: string }>(
+          await agent.callTool({
+            name: "create_mind",
+            arguments: {
+              title: "Long Sentence Note",
+              markdown: `${big}\n\nShort follow-up claim about 4,812 cartons.`,
+            },
+          }),
+        ).parsed.mindId;
+
+        const alone = parseToolResult<AgentCheckTask>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        ).parsed;
+        expect(alone.sentences).toEqual([]);
+        expect(alone.more).toContain("with this task");
+
+        const expectedRefusal = translate("en", "agents.check.rulesOnlyTask", {
+          task: alone.task,
+          call: "check_mind_yourself",
+        });
+        const withResults = await agent.callTool({
+          name: "report_check",
+          arguments: {
+            mindId,
+            task: alone.task,
+            results: [{ n: 1, verdict: "not found", explanation: "Premature." }],
+          },
+        });
+        expect((withResults as { isError?: boolean }).isError).toBe(true);
+        expect(resultText(withResults)).toBe(expectedRefusal);
+
+        const withEmpty = await agent.callTool({
+          name: "report_check",
+          arguments: { mindId, task: alone.task, results: [] },
+        });
+        expect((withEmpty as { isError?: boolean }).isError).toBe(true);
+        expect(resultText(withEmpty)).toBe(expectedRefusal);
+
+        // Without carrying the task, the model gets the rules alone again rather than RULES_GIVEN.
+        const withoutTask = parseToolResult<AgentCheckTask>(
+          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+        ).parsed;
+        expect(withoutTask.sentences).toEqual([]);
+
+        // Carrying the returned task delivers the long sentence with RULES_GIVEN.
+        const withTask = parseToolResult<AgentCheckTask>(
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId, task: withoutTask.task },
+          }),
+        ).parsed;
+        expect(withTask.how).toBe(rulesGivenLine(false));
+        expect(withTask.sentences[0]?.text).toBe(big);
+      } finally {
+        await agent.close();
+      }
+    } finally {
+      await core.close();
+    }
+  }, 60_000);
+
+  // protects=#4339 item 8: direct workbook checks inherit unchanged covered sheets on report-handed pages instead of resending sheets and halving the sentence bound on every page; fails_when=Antigravity or Claude Code re-pages sheets on every report_check handed page
+  it("inherits unchanged covered workbook sheets on report-handed direct pages for Antigravity and Claude Code", async () => {
+    const sources = await createSourceFolder();
+    const docPath = await writeSourceFile(
+      sources,
+      "WorkbookRef.md",
+      "# Reference\n\nRevenue was £45,000,000 in FY24.\n",
+    );
+    const makeRows = (sheetIdx: number) => [
+      ["Line item", "Amount", "Note"],
+      ["Revenue", 45000, "Group"],
+      ["Costs", 12000, "Group"],
+      ...Array.from({ length: 160 }, (_, r) => [
+        `Sheet ${sheetIdx} commentary row ${r + 1}: ${"c".repeat(80)}`,
+        "",
+        "",
+      ]),
+      ["Units", "£ thousands", ""],
+    ];
+    const wbPath = await writeSourceFile(
+      sources,
+      "Heavy492.xlsx",
+      xlsxOf([
+        { name: "PL_1", rows: makeRows(1) },
+        { name: "PL_2", rows: makeRows(2) },
+        { name: "PL_3", rows: makeRows(3) },
+      ]),
+    );
+
+    for (const cfg of [
+      {
+        client: "antigravity" as const,
+        maxBytes: ANTIGRAVITY_RESULT_BYTES,
+        maxCalls: 35,
+        maxSheetsFrom: 8,
+      },
+      {
+        client: "claude-code" as const,
+        maxBytes: DEFAULT_RESULT_BOUND.bytes,
+        maxCalls: 20,
+        maxSheetsFrom: 3,
+      },
+    ]) {
+      const { core } = await startAgentsCore(
+        checkingModel({}, []),
+        { canvasFiles: createCanvasFiles(join(sources, `canvases-${cfg.client}`)) },
+        { modelSetUp: false },
+      );
+      try {
+        const [doc] = await addAndProcess(core, [docPath]);
+        const folder = await core.createLibraryGroup({ name: "Finance", description: "" });
+        if (doc) await core.assignDocumentGroup(doc.id, folder.id);
+        await core.updateSettings({ user: { checkAssistantWrites: false } });
+        await core.setAgentsEnabled(true);
+        const { launch } = await core.connectAgent({
+          name: cfg.client,
+          client: cfg.client,
+          folderIds: [ALL_SHARED_ID],
+          propose: true,
+        });
+        const agent = await connectLegacyAgent(launch);
+        try {
+          const { mindId } = parseToolResult<{ mindId: string }>(
+            await agent.callTool({ name: "hand_over_file", arguments: { path: wbPath } }),
+          ).parsed;
+          let totalCalls = 0;
+          let sheetsFromCalls = 0;
+          let pagesWithSheets = 0;
+          let checkedSentences = 0;
+
+          type WorkbookPage = AgentCheckTask & { next?: string | null };
+          const call = async (name: string, args: Record<string, unknown>) => {
+            totalCalls += 1;
+            const raw = await agent.callTool({ name, arguments: args });
+            const out = parseToolResult<WorkbookPage>(raw);
+            expect(out.bytes, `${cfg.client}:${name}`).toBeLessThanOrEqual(cfg.maxBytes);
+            return out.parsed;
+          };
+
+          let partTask: string | undefined;
+          let page: WorkbookPage;
+          for (;;) {
+            const drawn = await call("check_mind_yourself", {
+              mindId,
+              ...(partTask && { task: partTask }),
+            });
+            if (drawn.sentences.length === 0 && drawn.more) {
+              partTask = drawn.task;
+              continue;
+            }
+            page = drawn;
+            break;
+          }
+
+          while (page.sentences.length > 0 && page.task) {
+            checkedSentences += page.sentences.length;
+            if ((page.sheets?.length ?? 0) > 0) pagesWithSheets += 1;
+            let cursor = page.sheetsNext;
+            while (cursor !== undefined) {
+              sheetsFromCalls += 1;
+              const part = await call("check_mind_yourself", {
+                mindId,
+                sheetsFrom: cursor,
+                task: page.task,
+              });
+              cursor = part.sheetsNext;
+            }
+            const rep = await call("report_check", {
+              mindId,
+              task: page.task,
+              results: page.sentences.map((s) => ({
+                n: s.n,
+                verdict: "nothing to check",
+                explanation: "Text row.",
+              })),
+            });
+            if ((rep.sentences?.length ?? 0) > 0 && rep.task) {
+              page = rep;
+            } else {
+              break;
+            }
+          }
+
+          expect(checkedSentences).toBe(498);
+          expect(pagesWithSheets).toBe(1);
+          expect(sheetsFromCalls).toBeLessThanOrEqual(cfg.maxSheetsFrom);
+          expect(totalCalls).toBeLessThanOrEqual(cfg.maxCalls);
+        } finally {
+          await agent.close();
+        }
+      } finally {
+        await core.close();
+      }
+    }
+  }, 120_000);
 });

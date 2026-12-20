@@ -203,7 +203,7 @@ export const messages = {
   "agents.check.rowsNotRead":
     "Not read in rows: {rows}. Name a figure by its row as sheets names it, such as “{example}”, not by its label; a row whose answer isn’t read counts for every figure.",
   "agents.check.rulesAlone":
-    "These are the rules to judge the note’s sentences by; its next sentence is too long to come with them. Call {call} for it.",
+    "These are the rules to judge the note’s sentences by; its next sentence is too long to come with them. Call {call} with this task for it.",
   "agents.check.rulesOnlyTask":
     "Nothing of this report was kept: task {task} gave the rules only, no sentences. Call {call} with that task for the sentences.",
   "agents.check.rulesPart":
@@ -212,6 +212,8 @@ export const messages = {
     "Part {part} of {total} of the rules to judge the note’s sentences by (complete). Call {call} with this task for the sentences.",
   "agents.check.rulesRepeated":
     "These rules are the same as before, repeated here so they are in front of you.",
+  "agents.check.rulesTooLarge":
+    "The check rules are too long to fit this program’s tool-result size limit. Check this note in IncarnaMind instead.",
   "agents.check.sentenceHeld": "Sentence {n}: “{text}”",
   "agents.check.sentenceTooLong.one":
     "1 sentence was too long to check in one piece and was marked not checked.",

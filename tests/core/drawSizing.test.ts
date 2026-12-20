@@ -316,9 +316,12 @@ describe("a Note's draw sizes each sentence as its task built whole (#3948)", ()
           },
         }),
       );
-      const draw = async () =>
+      const draw = async (task?: string) =>
         structured<Given>(
-          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId, ...(task && { task }) },
+          }),
         );
       const measured = vi.spyOn(resultBound, "jsonSize");
       let first: Given;
@@ -382,7 +385,7 @@ describe("a Note's draw sizes each sentence as its task built whole (#3948)", ()
       for (
         let next = first;
         next.sentences.length > 0 || next.more !== undefined;
-        next = await draw()
+        next = await draw(next.sentences.length === 0 ? next.task : undefined)
       ) {
         if (next.sentences.length === 0) continue;
         for (const each of next.sentences) {
