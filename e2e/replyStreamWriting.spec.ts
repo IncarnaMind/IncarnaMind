@@ -354,8 +354,8 @@ test("streams reply writing into the Note, persists across reopen, undoes in one
       await pointAndClick(window, focusedGroup.getByTestId("note-ask-handle-toggle"));
     }
     await expect(stopConversation).toBeVisible();
-    const stoppedReply = stopConversation.getByTestId("note-column-reply");
-    await expect(stoppedReply).toHaveCount(1);
+    const stoppedReply = stopConversation.getByTestId("note-column-reply").last();
+    await expect(stopConversation.getByTestId("note-column-reply")).toHaveCount(2);
     await expect(stoppedReply).toContainText("Partial heading");
     await expect(stoppedReply).toContainText("This half-written bullet must not land on Stop.");
     await expect(stoppedReply).not.toContainText("<<note");
