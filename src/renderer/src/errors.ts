@@ -2,7 +2,7 @@ import type { ProviderError } from "../../core/api";
 import { type ErrorWording, InvalidInputError, TranslatableError } from "../../core/errors";
 import { takeWording } from "../../shared/errorWording";
 import { type MessageKey, type MessageParams, translate } from "../../shared/i18n";
-import { systemReason } from "../../shared/systemReasons";
+import { saveFailureReason, systemReason } from "../../shared/systemReasons";
 
 /**
  * What a failure says, split between the notice's line, its "Details" in plain words
@@ -115,6 +115,21 @@ export function errorMessage(
   if (programError) return t("error.action.plain");
   if (wording) return t(wording.key, wording.values);
   return reason ? t(reason) : message;
+}
+
+/**
+ * Why a file couldn't be saved, opened, or revealed, in the few words a line after
+ * "Couldn't save:" has room for: the short save reason for a system failure, else `errorMessage`.
+ */
+export function saveErrorMessage(
+  error: unknown,
+  t: (key: MessageKey, params?: MessageParams) => string,
+): string {
+  const { message, wording, programError } = describeError(error);
+  if (programError) return t("error.action.plain");
+  if (wording) return t(wording.key, wording.values);
+  const reason = saveFailureReason(message);
+  return reason ? t(reason.key, reason.values) : message;
 }
 
 /** What a provider's error says, in the interface language when the core worded it. */
