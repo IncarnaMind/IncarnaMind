@@ -298,7 +298,11 @@ const ALWAYS_LOAD = { "anthropic/alwaysLoad": true } as const;
 const SEARCHED_FOR = { "anthropic/alwaysLoad": false } as const;
 
 /** A Tool's result that passed the bound, by the Tool's name and its sizes: never its content. */
-export type OversizedResult = (tool: AgentToolName, size: ReturnType<typeof resultSize>) => void;
+export type OversizedResult = (
+  tool: AgentToolName,
+  size: ReturnType<typeof resultSize>,
+  error?: unknown,
+) => void;
 
 /** The MCP server for one connection, and what to tell it when a model becomes ready or stops being. */
 export interface AgentServer {
@@ -427,10 +431,12 @@ export function createAgentServer(
       return refused(error);
     }
     if (!resultFits(result, largest)) {
-      oversized(name, resultSize(result, largest));
+      const size = resultSize(result, largest);
       try {
         result = ensureResultFits(result, largest);
+        oversized(name, size);
       } catch (error) {
+        oversized(name, size, error);
         return refused(error);
       }
     }

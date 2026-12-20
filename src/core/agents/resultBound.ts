@@ -220,13 +220,26 @@ const PROTECTED_KEYS = new Set([
 ]);
 
 /**
- * Keys `ensureResultFits` never shortens, not even to fit: a check's rules (`how`) are given whole
- * or not at all (#4339).
+ * Keys `ensureResultFits` never shortens, not even to fit: a check's rules (`how`), and its
+ * continuation `task`, `more`, and `mindId` beside them, are given whole or refused (#4339).
  */
 const WHOLE_KEYS = new Set(["how"]);
+const CHECK_WHOLE_KEYS = new Set(["how", "task", "more", "mindId"]);
 
-const keeps = (key: string | null, clipProtected: boolean): boolean =>
-  key !== null && (WHOLE_KEYS.has(key) || (!clipProtected && PROTECTED_KEYS.has(key)));
+export class ResultBoundError extends Error {
+  constructor(bound: ResultBound, chars: number) {
+    super(
+      `A result's how of ${chars} characters doesn't fit its bound of ${bound.bytes} bytes whole.`,
+    );
+    this.name = "ResultBoundError";
+  }
+}
+
+const keeps = (
+  key: string | null,
+  clipProtected: boolean,
+  wholeKeys: ReadonlySet<string>,
+): boolean => key !== null && (wholeKeys.has(key) || (!clipProtected && PROTECTED_KEYS.has(key)));
 
 function mapValue(
   value: unknown,
@@ -235,11 +248,12 @@ function mapValue(
   stringCap: number | null,
   arrayCap: number | null,
   cutFields: Set<string>,
+  wholeKeys: ReadonlySet<string>,
   clipProtected = false,
 ): unknown {
   if (typeof value === "string") {
     if (stringCap === null) return value;
-    if (keeps(key, clipProtected)) return value;
+    if (keeps(key, clipProtected, wholeKeys)) return value;
     if (value.length <= stringCap) return value;
     cutFields.add(key ?? parentKey ?? "text");
     return stringCap === 0 ? "…" : `${safeSlice(value, stringCap)}…`;
@@ -249,13 +263,31 @@ function mapValue(
     if (trimmed) cutFields.add(key ?? parentKey ?? "items");
     const sliced = trimmed ? value.slice(0, arrayCap) : value;
     return sliced.map((item) =>
-      mapValue(item, null, key ?? parentKey, stringCap, arrayCap, cutFields, clipProtected),
+      mapValue(
+        item,
+        null,
+        key ?? parentKey,
+        stringCap,
+        arrayCap,
+        cutFields,
+        wholeKeys,
+        clipProtected,
+      ),
     );
   }
   if (value !== null && typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      out[k] = mapValue(v, k, key ?? parentKey, stringCap, arrayCap, cutFields, clipProtected);
+      out[k] = mapValue(
+        v,
+        k,
+        key ?? parentKey,
+        stringCap,
+        arrayCap,
+        cutFields,
+        wholeKeys,
+        clipProtected,
+      );
     }
     return out;
   }
@@ -265,17 +297,18 @@ function mapValue(
 function maxLengths(
   value: unknown,
   key: string | null,
+  wholeKeys: ReadonlySet<string>,
   includeProtected = false,
 ): { str: number; arr: number } {
   if (typeof value === "string") {
-    if (keeps(key, includeProtected)) return { str: 0, arr: 0 };
+    if (keeps(key, includeProtected, wholeKeys)) return { str: 0, arr: 0 };
     return { str: value.length, arr: 0 };
   }
   if (Array.isArray(value)) {
     let str = 0;
     let arr = value.length;
     for (const item of value) {
-      const sub = maxLengths(item, null, includeProtected);
+      const sub = maxLengths(item, null, wholeKeys, includeProtected);
       if (sub.str > str) str = sub.str;
       if (sub.arr > arr) arr = sub.arr;
     }
@@ -285,7 +318,7 @@ function maxLengths(
     let str = 0;
     let arr = 0;
     for (const [k, v] of Object.entries(value)) {
-      const sub = maxLengths(v, k, includeProtected);
+      const sub = maxLengths(v, k, wholeKeys, includeProtected);
       if (sub.str > str) str = sub.str;
       if (sub.arr > arr) arr = sub.arr;
     }
@@ -294,13 +327,16 @@ function maxLengths(
   return { str: 0, arr: 0 };
 }
 
-function wholeChars(value: unknown, key: string | null): number {
-  if (typeof value === "string") return key !== null && WHOLE_KEYS.has(key) ? value.length : 0;
+function wholeChars(value: unknown, key: string | null, wholeKeys = WHOLE_KEYS): number {
+  if (typeof value === "string") return key !== null && wholeKeys.has(key) ? value.length : 0;
   if (Array.isArray(value)) {
-    return value.reduce((most, item) => Math.max(most, wholeChars(item, key)), 0);
+    return value.reduce((most, item) => Math.max(most, wholeChars(item, key, wholeKeys)), 0);
   }
   if (value !== null && typeof value === "object") {
-    return Object.entries(value).reduce((most, [k, v]) => Math.max(most, wholeChars(v, k)), 0);
+    return Object.entries(value).reduce(
+      (most, [k, v]) => Math.max(most, wholeChars(v, k, wholeKeys)),
+      0,
+    );
   }
   return 0;
 }
@@ -383,12 +419,14 @@ export function ensureResultFits<R extends object>(
   ) => string = defaultCutNotice,
 ): R {
   if (resultFits(result, bound)) return result;
+  const howLen = wholeChars(result, null, WHOLE_KEYS);
+  const wholeKeys = howLen > 0 ? CHECK_WHOLE_KEYS : WHOLE_KEYS;
   const build = (stringCap: number | null, arrayCap: number | null): R => {
     const cutFields = new Set<string>();
-    const mapped = mapValue(result, null, null, stringCap, arrayCap, cutFields) as R;
+    const mapped = mapValue(result, null, null, stringCap, arrayCap, cutFields, wholeKeys) as R;
     return withCutNotice(mapped, cutFields, describeCut);
   };
-  const { str: maxStr, arr: maxArr } = maxLengths(result, null);
+  const { str: maxStr, arr: maxArr } = maxLengths(result, null, wholeKeys);
   if (maxStr > 0) {
     const byStrings = fitWhile(maxStr, (cap) => build(cap, null), bound);
     if (resultFits(byStrings.result, bound)) return byStrings.result;
@@ -404,25 +442,20 @@ export function ensureResultFits<R extends object>(
   // Even the minimum shape exceeded `bound` (for instance an oversized protected string): first
   // keep the exact schema shape while shortening oversized protected strings so MCP outputSchema
   // validation still holds; only if even that overflows, fall back to a compact acknowledgement.
-  const { str: maxAllStr } = maxLengths(result, null, true);
+  const { str: maxAllStr } = maxLengths(result, null, wholeKeys, true);
   if (maxAllStr > 0) {
     const byAllStrings = fitWhile(
       maxAllStr,
       (cap) => {
         const cutFields = new Set<string>();
-        const mapped = mapValue(result, null, null, cap, 0, cutFields, true) as R;
+        const mapped = mapValue(result, null, null, cap, 0, cutFields, wholeKeys, true) as R;
         return withCutNotice(mapped, cutFields, describeCut);
       },
       bound,
     );
     if (resultFits(byAllStrings.result, bound)) return byAllStrings.result;
   }
-  const whole = wholeChars(result, null);
-  if (whole > 0) {
-    throw new Error(
-      `A result's how of ${whole} characters doesn't fit its bound of ${bound.bytes} bytes whole.`,
-    );
-  }
+  if (howLen > 0) throw new ResultBoundError(bound, howLen);
   // Preserve resource identity and write status so committed writes are never retried (#3941).
   const rec = result as Record<string, unknown>;
   const noticeSlot = noticeSlotOf(rec);

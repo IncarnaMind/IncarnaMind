@@ -4,6 +4,9 @@ import { type ResultBound, resultFits } from "./resultBound";
 
 export type RulesWay = "call" | "afterAlone" | "handed";
 
+/** How long an abandoned rules-part or rules-alone task entry stays live before expiring (#4339). */
+export const RULES_TASK_TTL_MS = 30 * 60 * 1_000;
+
 /**
  * Parts of a check's rules still to hand out on a connection whose tool-result bound is below
  * `rulesText`'s size (e.g. Antigravity's 10,000-byte limit, #4339), kept by the task of the part
@@ -21,11 +24,12 @@ export interface PendingRulesDelivery<R> {
 export interface RulesDeliveryOutcome<R> {
   readonly mindId: string;
   readonly sent?: R;
-  /** The rules came alone, whole: the next call gets the page they had no room for. */
-  readonly alone?: boolean;
+  /** The rules came alone, whole: the next call carrying `task` gets the page they had no room for. */
+  readonly alone?: { readonly task: string; readonly call: string };
   /** A part of the rules, handed under `task`; `from` is the task of the part it follows. */
   readonly part?: {
     readonly task: string;
+    readonly call: string;
     readonly from?: string;
     readonly pending?: PendingRulesDelivery<R>;
   };
@@ -74,13 +78,17 @@ export function deliverRulesAlone<T extends { task: string }, R>(params: {
   singleResult: T;
   /** The task the call carries: the next part follows only the part handed under it. */
   from: string | undefined;
+  call: string;
   pending: ReadonlyMap<string, PendingRulesDelivery<R>>;
   fits: (result: T) => boolean;
   buildPart: (how: string, part: number, total: number) => T;
 }): { result: T; rules: RulesDeliveryOutcome<R> } {
-  const { mindId, rules, sent, from } = params;
+  const { mindId, rules, sent, from, call } = params;
   if (params.fits(params.singleResult) || sent === undefined) {
-    return { result: params.singleResult, rules: { mindId, sent, alone: true } };
+    return {
+      result: params.singleResult,
+      rules: { mindId, sent, alone: { task: params.singleResult.task, call } },
+    };
   }
   const existing = from === undefined ? undefined : params.pending.get(from);
   const canReuse =
@@ -114,6 +122,7 @@ export function deliverRulesAlone<T extends { task: string }, R>(params: {
       ...(!more && { sent }),
       part: {
         task,
+        call,
         ...(from !== undefined && { from }),
         ...(more && { pending: { mindId, rules, sent, parts, nextIndex: index + 1 } }),
       },
@@ -127,6 +136,8 @@ export interface CheckRulesTracker {
   givenPassages(mindId: string): boolean;
   /** Whether this call gets the page the rules came alone before, `task` the one it carries. */
   takeAfterAlone(mindId: string, task: string | undefined): boolean;
+  /** The call to make instead of `report_check` when `task` only gave rules, no sentences (#4339). */
+  rulesOnlyCall(task: string): string | undefined;
   commit(rules: RulesDeliveryOutcome<JudgingRules> | undefined): void;
   deliverAlone<T extends { task: string; how: string; more?: string }>(params: {
     mindId: string;
@@ -204,13 +215,19 @@ export function createCheckRulesTracker(deps: {
   libraryDir?: () => string | null;
 }): CheckRulesTracker {
   const rulesGiven = new Map<string, JudgingRules>();
-  const rulesAlone = new Set<string>();
-  const pending = new Map<string, PendingRulesDelivery<JudgingRules>>();
-  const lastParts = new Map<string, string>();
+  const pending = new Map<string, PendingRulesDelivery<JudgingRules> & { readonly at: number }>();
+  const afterAlone = new Map<string, { readonly mindId: string; readonly at: number }>();
+  const rulesOnly = new Map<string, { readonly call: string; readonly at: number }>();
   const parted = new Set<string>();
+  const prune = (now = Date.now()) => {
+    const cutoff = now - RULES_TASK_TTL_MS;
+    for (const [task, each] of pending) if (each.at <= cutoff) pending.delete(task);
+    for (const [task, each] of afterAlone) if (each.at <= cutoff) afterAlone.delete(task);
+    for (const [task, each] of rulesOnly) if (each.at <= cutoff) rulesOnly.delete(task);
+  };
   const forget = (mindId: string) => {
     for (const [task, each] of pending) if (each.mindId === mindId) pending.delete(task);
-    for (const [task, each] of lastParts) if (each === mindId) lastParts.delete(task);
+    for (const [task, each] of afterAlone) if (each.mindId === mindId) afterAlone.delete(task);
     if (parted.delete(mindId)) rulesGiven.delete(mindId);
   };
   return {
@@ -259,41 +276,46 @@ export function createCheckRulesTracker(deps: {
         sent,
       };
     },
-    givenPassages(mindId) {
-      return rulesGiven.get(mindId)?.given === true;
-    },
+    givenPassages: (mindId) => rulesGiven.get(mindId)?.given === true,
     takeAfterAlone(mindId, task) {
-      if (task !== undefined && lastParts.get(task) === mindId) {
-        lastParts.delete(task);
-        return true;
-      }
-      return rulesAlone.delete(mindId);
+      prune();
+      if (task === undefined || afterAlone.get(task)?.mindId !== mindId) return false;
+      afterAlone.delete(task);
+      return true;
+    },
+    rulesOnlyCall(task) {
+      prune();
+      return rulesOnly.get(task)?.call;
     },
     commit(rules) {
       if (!rules) return;
-      const { mindId, part } = rules;
+      const now = Date.now();
+      prune(now);
+      const { mindId, part, alone } = rules;
       if (rules.ended) forget(mindId);
-      if (part?.from !== undefined) pending.delete(part.from);
+      if (part?.from !== undefined && pending.get(part.from)?.mindId === mindId) {
+        pending.delete(part.from);
+      }
+      const step = part ?? alone;
+      if (step) rulesOnly.set(step.task, { call: step.call, at: now });
       if (part?.pending) {
-        pending.set(part.task, part.pending);
+        pending.set(part.task, { ...part.pending, at: now });
         return;
       }
-      if (part) {
-        lastParts.set(part.task, mindId);
-        parted.add(mindId);
-      } else if (rules.alone) {
-        rulesAlone.add(mindId);
-      }
+      if (step) afterAlone.set(step.task, { mindId, at: now });
+      if (part) parted.add(mindId);
       if (rules.sent) rulesGiven.set(mindId, rules.sent);
     },
     deliverAlone: ({ mindId, rules, sent, singleResult, from, call, prefixes }) => {
+      prune();
       const task = deps.newTask();
       return deliverRulesAlone({
         mindId,
         rules,
         sent,
-        singleResult,
+        singleResult: { ...singleResult, task },
         from,
+        call,
         pending,
         fits: deps.fits,
         buildPart: (partHow, part, total) => ({

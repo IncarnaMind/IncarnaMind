@@ -430,6 +430,7 @@ import {
   joinedTokens,
   jsonSize,
   type ResultBound,
+  ResultBoundError,
   resultFits as resultFitsBound,
   resultSize,
   safeSlice,
@@ -3427,8 +3428,17 @@ export function createAgentAccess(
       where: t(whereKey),
     });
   };
-  const fitResult = <R extends object>(result: R, largest: ResultBound = bound): R =>
-    ensureResultFits(result, largest, describeCut);
+  const fitResult = <R extends object>(result: R, largest: ResultBound = bound): R => {
+    try {
+      return ensureResultFits(result, largest, describeCut);
+    } catch (error) {
+      if (error instanceof ResultBoundError) {
+        deps.reportError(error);
+        throw new AgentRefusedError("invalid", t("agents.check.rulesTooLarge"));
+      }
+      throw error;
+    }
+  };
 
   const unreadNoteWarning = (
     hears: { coverageStatus?(): { read: number; total: number } | null } | null,
@@ -6272,8 +6282,6 @@ export function createAgentAccess(
    * gives back those of it that have no result yet, so none is left unjudged.
    */
   const heldTasks = new Map<string, string>();
-  /** Tasks whose result gave the rules alone, no sentence, with the call that gets the sentences. */
-  const rulesOnlyTasks = new Map<string, string>();
   const shareOf = (
     hears: CallHears | null,
     mindId: string,
@@ -6868,6 +6876,43 @@ export function createAgentAccess(
     sheets: readonly string[] | undefined,
     sheetFraming: readonly SheetFramingInput[] | undefined,
   ): boolean => (sheets?.length ?? 0) > 0 && rowsWithoutFiguresOf(sheetFraming).listed.length > 0;
+  const buildRequiredForOf = (
+    sheets: readonly string[] | undefined,
+    framingSheets: readonly string[] | undefined,
+    sheetFraming: readonly SheetFramingInput[] | undefined,
+  ) => {
+    const buildRequiredFor = (sentencesToCheck: readonly { cell?: string }[]) => {
+      if (!sheets || sheets.length === 0) return null;
+      const priorities = prioritySheetsFor(sentencesToCheck);
+      const orderedFraming = orderFramingSheets(framingSheets ?? sheets, priorities);
+      if (sheetFraming && sheetFraming.length > 0) {
+        const plan = buildSheetFramingPlan(sheetFraming, priorities);
+        return {
+          framingSheets: orderedFraming,
+          plan,
+          required: plan.entries.slice(0, plan.autoEnd),
+          requiredEnd: plan.autoEnd,
+          totalEntries: plan.entries.length,
+        };
+      }
+      const entries = flattenFramingSheets(orderedFraming);
+      return {
+        framingSheets: orderedFraming,
+        plan: undefined,
+        required: entries,
+        requiredEnd: entries.length,
+        totalEntries: entries.length,
+      };
+    };
+    const sheetsKey = sheets && sheets.length > 0 ? JSON.stringify(sheets) : null;
+    const isCoveredUnderLastKey = (sentencesToCheck: readonly { cell?: string }[]): boolean => {
+      if (sheetsKey === null || sheetsKey !== lastSheetsKey) return false;
+      const req = buildRequiredFor(sentencesToCheck);
+      if (!req || req.required.length === 0) return true;
+      return sheetEntryKeys(req.required).every((key) => deliveredEntryKeys.has(key));
+    };
+    return { sheetsKey, buildRequiredFor, isCoveredUnderLastKey };
+  };
   /**
    * The next sentences of a check IncarnaMind started, drawn from what its runs share (#3946), with
    * their Passages; a draw too long for the shared bound (#3941) keeps what fits and gives back the
@@ -6902,44 +6947,6 @@ export function createAgentAccess(
       };
     },
   ): Promise<Judged<DrawnTask>> => {
-    const buildRequiredForOf = (
-      sheets: readonly string[] | undefined,
-      framingSheets: readonly string[] | undefined,
-      sheetFraming: readonly SheetFramingInput[] | undefined,
-    ) => {
-      const buildRequiredFor = (sentencesToCheck: readonly { cell?: string }[]) => {
-        if (!sheets || sheets.length === 0) return null;
-        const priorities = prioritySheetsFor(sentencesToCheck);
-        const orderedFraming = orderFramingSheets(framingSheets ?? sheets, priorities);
-        if (sheetFraming && sheetFraming.length > 0) {
-          const plan = buildSheetFramingPlan(sheetFraming, priorities);
-          return {
-            framingSheets: orderedFraming,
-            plan,
-            required: plan.entries.slice(0, plan.autoEnd),
-            requiredEnd: plan.autoEnd,
-            totalEntries: plan.entries.length,
-          };
-        }
-        const entries = flattenFramingSheets(orderedFraming);
-        return {
-          framingSheets: orderedFraming,
-          plan: undefined,
-          required: entries,
-          requiredEnd: entries.length,
-          totalEntries: entries.length,
-        };
-      };
-      const sheetsKey = sheets && sheets.length > 0 ? JSON.stringify(sheets) : null;
-      const isCoveredUnderLastKey = (sentencesToCheck: readonly { cell?: string }[]): boolean => {
-        if (sheetsKey === null || sheetsKey !== lastSheetsKey) return false;
-        const req = buildRequiredFor(sentencesToCheck);
-        if (!req || req.required.length === 0) return true;
-        return sheetEntryKeys(req.required).every((key) => deliveredEntryKeys.has(key));
-      };
-      return { sheetsKey, buildRequiredFor, isCoveredUnderLastKey };
-    };
-
     const party =
       grant?.kind === "check"
         ? (grant.runPrefix ?? "check")
@@ -7645,17 +7652,43 @@ export function createAgentAccess(
     const handedOn = (page: AgentCheckTask) =>
       around(page, way === "handed" ? factsOf(page.sentences) : undefined);
     const title = clipLabel(mindName(mind));
+    const { sheetsKey, buildRequiredFor, isCoveredUnderLastKey } = buildRequiredForOf(
+      sheets,
+      framingSheets,
+      sheetFraming,
+    );
+    const includeUnchangedSheets = way !== "handed";
     /**
      * A direct task's result with its workbook's sheets in what is left of the bound, the rest
      * in parts read with `sheetsFrom`, and what was handed out recorded for the task's report
-     * (#3974).
+     * (#3974). Unchanged covered sheets on a report-handed page are inherited instead of resent (#4339).
      */
     const packDirectSheets = <P extends object>(
       listed: readonly { cell?: string }[],
+      sendSheets: boolean,
       build: SheetsBuild<P>,
     ): P => {
       if (!sheets || sheets.length === 0) {
         fallbackNonWorkbookTasks.add(task);
+        return build(undefined, undefined, []);
+      }
+      if (!sendSheets && sheetsKey !== null) {
+        const req = buildRequiredFor(listed);
+        if (req) {
+          sheetDelivery.record({
+            mindId: mind.id,
+            task,
+            connection,
+            pairingId: pairing.id,
+            framingSheets: req.framingSheets,
+            plan: req.plan,
+            sheetsKey,
+            requiredEnd: req.requiredEnd,
+            totalEntries: req.totalEntries,
+            covered: req.requiredEnd > 0 ? [[0, req.requiredEnd]] : [],
+            stale: false,
+          });
+        }
         return build(undefined, undefined, []);
       }
       const priorities = prioritySheetsFor(listed);
@@ -7684,12 +7717,18 @@ export function createAgentAccess(
         packed.totalEntries,
         packed.deliveredEnd,
         packed.usedFraming,
-        JSON.stringify(sheets),
+        sheetsKey ?? JSON.stringify(sheets),
       );
       return build(packed.sheets, packed.sheetsNext, sheetNotes);
     };
     let tooLongNotice: string | undefined;
     if (pendingSentences.length > 0) {
+      const initialSentSheets =
+        sheets &&
+        sheets.length > 0 &&
+        (includeUnchangedSheets || !isCoveredUnderLastKey(pendingSentences.slice(0, 1)))
+          ? sheets
+          : undefined;
       const pointer = rulesGivenLine(every);
       const howTo = howFor(
         mind.id,
@@ -7699,7 +7738,7 @@ export function createAgentAccess(
           framed: framed === true,
           sheets: sheets !== undefined && sheets.length > 0,
           notRead: notRead !== null,
-          rows: rowsAsked(sheets, sheetFraming),
+          rows: rowsAsked(initialSentSheets, initialSentSheets ? sheetFraming : undefined),
         },
         way,
       );
@@ -7857,13 +7896,19 @@ export function createAgentAccess(
           );
         };
         const isWorkbookDirect = hasWorkbookCells(eligible);
+        const pageSentSheets =
+          sheets &&
+          sheets.length > 0 &&
+          (includeUnchangedSheets || !isCoveredUnderLastKey(eligible.slice(0, 1)))
+            ? sheets
+            : undefined;
         const fitting = (how: string, wrap: (page: AgentCheckTask) => object): number =>
           fitInWindows(eligible.length, fittingIn(how, wrap));
         const fittingIn = (
           how: string,
           wrap: (page: AgentCheckTask) => object,
         ): ((window: number) => number) => {
-          if (!sheets || sheets.length === 0) {
+          if (!pageSentSheets || pageSentSheets.length === 0) {
             return (window) =>
               fitWhile(window, (count) => wrap(pageOf(count, undefined, undefined, [], how))).count;
           }
@@ -7874,26 +7919,38 @@ export function createAgentAccess(
           );
           const paged = (count: number) =>
             wrap(pageOf(count, [], Number.MAX_SAFE_INTEGER, sheetNotes, how));
-          const beside = sentencesBesideSheets(paged(0), sheets);
+          const beside = sentencesBesideSheets(paged(0), pageSentSheets);
           return (window) =>
             fitWorkbookDirectSheetCount({
               isWorkbookDirect,
               besideWhole: beside.whole,
               eligibleCount: eligible.length,
               fitWithSheets: () =>
-                fitWhile(window, (each) => wrap(pageOf(each, sheets, undefined, sheetNotes, how)))
-                  .count,
+                fitWhile(window, (each) =>
+                  wrap(pageOf(each, pageSentSheets, undefined, sheetNotes, how)),
+                ).count,
               fitBeside: () => fitWhileBound(window, paged, beside.within).count,
               fitsWholeAt: (each) =>
-                resultFitsBound(wrap(pageOf(each, sheets, undefined, sheetNotes, how)), bound),
+                resultFitsBound(
+                  wrap(pageOf(each, pageSentSheets, undefined, sheetNotes, how)),
+                  bound,
+                ),
               fitPagedFallback: () => fitWhile(window, paged).count,
             });
         };
         const rawShownCount = fitting(rules.how, handedOn);
-        const shownCount =
+        let shownCount =
           isWorkbookDirect && rawShownCount > 0
             ? alignWorkbookRowBoundary(eligible, rawShownCount, false)
             : rawShownCount;
+        if (!pageSentSheets && sheets && sheets.length > 0 && shownCount > 1) {
+          while (shownCount > 1 && !isCoveredUnderLastKey(eligible.slice(0, shownCount))) {
+            shownCount -= 1;
+          }
+          if (isWorkbookDirect) {
+            shownCount = alignWorkbookRowBoundary(eligible, shownCount, false);
+          }
+        }
         if (shownCount === 0) {
           // Too long beside the rules or a report, it may still fit a page of its own.
           const ownPage = fitting(pointer, (page) => page) > 0;
@@ -7925,7 +7982,6 @@ export function createAgentAccess(
               call,
               prefixes: [overWords ?? (held.length > 0 ? factsOf([]) : undefined), tooLongNotice],
             });
-            if (delivered.rules.part) rulesOnlyTasks.set(delivered.result.task, call);
             return { kind: "alone", result: around(delivered.result), rules: delivered.rules };
           }
           const [firstTooLong, ...restEligible] = eligible;
@@ -7954,8 +8010,11 @@ export function createAgentAccess(
         const asks = refs.beside(check, mind, task, sheets, fitWhile, pageOf(shownCount), handedOn);
         return {
           kind: "page",
-          result: packDirectSheets(shown, (useSheets, sheetsNext, sheetNotes) =>
-            handedOn(refs.withAsked(pageOf(shownCount, useSheets, sheetsNext, sheetNotes), asks)),
+          result: packDirectSheets(
+            shown,
+            pageSentSheets !== undefined,
+            (useSheets, sheetsNext, sheetNotes) =>
+              handedOn(refs.withAsked(pageOf(shownCount, useSheets, sheetsNext, sheetNotes), asks)),
           ),
           count: shownCount,
           ...(rules.sent && { sent: rules.sent }),
@@ -14407,7 +14466,6 @@ export function createAgentAccess(
                 call: callAgain,
                 prefixes: [drawn.value.facts],
               });
-              if (delivered.rules.part) rulesOnlyTasks.set(delivered.result.task, callAgain);
               return {
                 result: delivered.result,
                 count: 0,
@@ -14603,10 +14661,9 @@ export function createAgentAccess(
               t("agents.check.results", { max: MAX_REPORTED_SENTENCES }),
             );
           }
-          // Results on a task that gave the rules alone would land on sentences the model never
-          // had (#4339).
-          const rulesOnly = rulesOnlyTasks.get(task);
-          if (rulesOnly !== undefined && input.results.length > 0) {
+          // Results (even empty) on a task that gave the rules alone would never land on sentences (#4339).
+          const rulesOnly = rulesTracker.rulesOnlyCall(task);
+          if (rulesOnly !== undefined) {
             throw new AgentRefusedError(
               "invalid",
               t("agents.check.rulesOnlyTask", { task, call: rulesOnly }),

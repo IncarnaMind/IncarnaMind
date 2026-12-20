@@ -112,7 +112,10 @@ async function answerPages(
     const sentences = page.sentences ?? [];
     if (sentences.length === 0) {
       if ((page.left ?? 0) === 0 && !page.next && !page.more) return;
-      page = await take("check_mind_yourself", { mindId });
+      page = await take("check_mind_yourself", {
+        mindId,
+        ...(page.more && page.task && { task: page.task }),
+      });
       continue;
     }
     if (!page.task) return;

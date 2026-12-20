@@ -1190,7 +1190,14 @@ export function createAgents(options: AgentsOptions) {
             grants.get(grant)?.markToolsListed(outcome);
           },
           reportError: options.reportError,
-          oversized: (tool, size) => options.log.warn("agents.resultOverBound", { tool, ...size }),
+          oversized: (tool, size, error) =>
+            options.log.warn("agents.resultOverBound", {
+              tool,
+              ...size,
+              ...(error !== undefined && {
+                error: error instanceof Error ? error.message : String(error),
+              }),
+            }),
         }),
       (error: unknown) => {
         options.reportError(error);
