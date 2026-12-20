@@ -607,7 +607,8 @@ describe("Linked-folder Not cited recovery across quit and restart (#3860)", () 
       propose: true,
     });
     const other = await connectLegacyAgent(second.launch);
-    const mend = refuseWrites(dataDir, { tables: ["file_checks"] });
+    // Agent 2 adopts Agent 1's existing check (#4392), so fault agent_file_versions.mind_id to cut it short mid-v1.
+    const mend = refuseChangesOf(dataDir, "agent_file_versions", "mind_id");
     try {
       expect((await handOver(other, { path, folderId: coast.id })).isError).toBe(true);
     } finally {

@@ -141,6 +141,8 @@ export function setupHandOver(ctx: Stage27) {
     announceDocument: (documentId) => documents.announce(documentId),
     rename: (documentId, name) => void documents.rename(documentId, name),
     assign: (documentId, folderId) => void library.assign(documentId, folderId),
+    existingCheck: (documentId, contentHash) =>
+      fileChecks.find(documentId, contentHash)?.targetId ?? null,
     makeCheck: (input) => inFlow("verify", () => checks.makeCheck(input)),
     checkUnasked: (mindId, options) => inFlow("verify", () => checks.checkUnasked(mindId, options)),
     mindTitle: (mindId) => (fileCheckIdOf(mindId) === null ? minds.get(mindId).title : ""),

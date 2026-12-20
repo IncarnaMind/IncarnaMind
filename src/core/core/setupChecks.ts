@@ -121,6 +121,8 @@ export function setupChecks(ctx: Stage10) {
       else if (!checkTargets.exists(mindId))
         throw new NotFoundError({ key: "error.check.notFound" });
     },
+    existingCheck: (documentId, contentHash) =>
+      fileChecks.find(documentId, contentHash)?.targetId ?? null,
     createCheck: (documentId, contentHash) => fileChecks.create(documentId, contentHash).targetId,
     document: (documentId) => documents.get(documentId),
     onStatus: (listener) => events.on("document.status", listener),
