@@ -13,7 +13,7 @@ import { beforeAll, describe, expect, test, vi } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
 import { agentSocketPath } from "../../src/core/agents";
 import { PROCESSING_VERSION } from "../../src/core/documents/processing";
-import { UNITS_READ_BYTES } from "../../src/core/documents/unitsInPages";
+import { UNITS_READ_BYTES, UNITS_READ_ROWS } from "../../src/core/documents/unitsInPages";
 import { type Database, openDatabase, type SqlValue } from "../../src/core/storage";
 import { createCanvasFiles } from "../../src/main/canvasFiles";
 import { translate } from "../../src/shared/i18n";
@@ -110,8 +110,6 @@ function replaceTextVersion(
 
 function replaceWorkbookVersion(db: Database, docId: string, nextHash: string, marker: string) {
   const nowIso = new Date().toISOString();
-  const pad = `${marker} Revised quarterly harbour dredging note. `.repeat(40);
-  const unitCount = Math.ceil((UNITS_READ_BYTES * 2.5) / (Buffer.byteLength(pad, "utf8") * 10));
   db.transaction(() => {
     db.run(
       "UPDATE documents SET kind = 'xlsx', content_hash = ?, status = 'ready', processing_version = ?, updated_at = ? WHERE id = ?",
@@ -121,53 +119,41 @@ function replaceWorkbookVersion(db: Database, docId: string, nextHash: string, m
       "UPDATE document_pages SET deleted_at = ? WHERE document_id = ? AND deleted_at IS NULL",
       [nowIso, docId],
     );
-    let page = 1;
-    let row = 1;
-    for (let u = 0; u < unitCount; u += 1) {
-      const blockRows: number[] = [];
-      const lines: string[] = [];
-      const formulas: Record<string, string> = {};
-      const saved: Record<string, number> = {};
-      if (row === 1) {
-        blockRows.push(1);
-        lines.push("Account\tCommentary\tQ1\tQ2\tTotal");
-        row = 2;
-      }
-      for (let r = 0; r < 10; r += 1) {
-        const q1 = 100 + row;
-        const q2 = 200 + row;
-        blockRows.push(row);
-        lines.push(`ACC-${row}\t${marker} Row ${row}: ${pad}\t${q1}\t${q2}\t${q1 + q2}`);
-        formulas[`E${row}`] = `C${row}+D${row}`;
-        saved[`E${row}`] = q1 + q2;
-        row += 1;
-      }
-      const label: UnitLabel = {
-        sheet: "Plan",
-        from: blockRows[0] ?? 1,
-        to: blockRows.at(-1) ?? 1,
-        rows: blockRows,
+    const label: UnitLabel = {
+      sheet: "Plan",
+      from: 1,
+      to: 3,
+      rows: [1, 2, 3],
+      column: 0,
+      formulas: { E2: "C2+D2", E3: "C3+D3" },
+      saved: { E2: 304, E3: 306 },
+      workbook: { names: [] },
+    };
+    const planText = [
+      "Account\tCommentary\tQ1\tQ2\tTotal",
+      `ACC-2\t${marker} Row 2: Revised quarterly harbour dredging note.\t102\t202\t304`,
+      `ACC-3\t${marker} Row 3: Revised quarterly harbour dredging note.\t103\t203\t306`,
+    ].join("\n");
+    db.run(
+      `INSERT INTO document_pages (id, document_id, content_hash, page, kind, label, anchors, scale_marker, text, created_at, updated_at, version_at)
+       VALUES (?, ?, ?, 1, 'rows', ?, NULL, '', ?, ?, ?, ?)`,
+      [randomUUID(), docId, nextHash, JSON.stringify(label), planText, nowIso, nowIso, nowIso],
+    );
+    // Cross UNITS_READ_ROWS with empty trailing units so readUnitsInPages splits into two
+    // WHERE id IN queries (triggering partReads === 2) without checking 1,350 padded rows (#1741).
+    for (let page = 2; page <= UNITS_READ_ROWS + 1; page += 1) {
+      const emptyLabel: UnitLabel = {
+        sheet: "Blank",
+        from: page,
+        to: page,
+        rows: [page],
         column: 0,
-        formulas,
-        saved,
-        ...(page === 1 && { workbook: { names: [] } }),
       };
       db.run(
         `INSERT INTO document_pages (id, document_id, content_hash, page, kind, label, anchors, scale_marker, text, created_at, updated_at, version_at)
-         VALUES (?, ?, ?, ?, 'rows', ?, NULL, '', ?, ?, ?, ?)`,
-        [
-          randomUUID(),
-          docId,
-          nextHash,
-          page,
-          JSON.stringify(label),
-          lines.join("\n"),
-          nowIso,
-          nowIso,
-          nowIso,
-        ],
+         VALUES (?, ?, ?, ?, 'rows', ?, NULL, '', '', ?, ?, ?)`,
+        [randomUUID(), docId, nextHash, page, JSON.stringify(emptyLabel), nowIso, nowIso, nowIso],
       );
-      page += 1;
     }
   });
 }
