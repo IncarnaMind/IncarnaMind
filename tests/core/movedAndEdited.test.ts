@@ -16,6 +16,7 @@ import {
   writeSourceFile,
 } from "../helpers/documents";
 import { docxOf } from "../helpers/office";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 
 /*
  * A file moved and edited where IncarnaMind didn't see it is still its
@@ -66,7 +67,8 @@ describe("A file moved and edited where IncarnaMind didn't see it", { timeout: 6
     const notesPath = await writeSourceFile(library, "A/notes.md", NOTES);
     // Reports what the test says changed, as a watcher does once a path has settled.
     const listeners = new Map<string, WatchListener>();
-    const core = startCore(await createTempDataFolder(), {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir, {
       linkedFolders: {
         watch: (root, listener) => {
           listeners.set(root, listener);
@@ -79,9 +81,9 @@ describe("A file moved and edited where IncarnaMind didn't see it", { timeout: 6
       await writeSourceFile(downloads, "paper.md", PAPER),
       await writeSourceFile(desk, "desk.md", OTHER),
     ]);
-    const tag = await core.createTag({ name: "Coast" });
-    await core.addDocumentTag(notes?.id as string, tag.id);
-    await core.addDocumentTag(paper?.id as string, tag.id);
+    const tag = seedTag(dataDir, { name: "Coast" });
+    seedDocumentTag(dataDir, notes?.id as string, tag.id);
+    seedDocumentTag(dataDir, paper?.id as string, tag.id);
 
     const movedNotes = join(library, "B", "notes.md");
     await mkdir(join(library, "B"));
@@ -451,8 +453,8 @@ async function movedAndSavedByReplacing({ keepCreated }: { keepCreated: boolean 
   const first = startCore(dataDir, { linkedFolders });
   const before = await linkAndProcess(first, library);
   const harbour = documentAt(before, path);
-  const tag = await first.createTag({ name: "Harbours" });
-  await first.addDocumentTag(harbour.id, tag.id);
+  const tag = seedTag(dataDir, { name: "Harbours" });
+  seedDocumentTag(dataDir, harbour.id, tag.id);
   await first.close();
   const original = await stat(path, { bigint: true });
   const moved = join(library, "Reports", "Harbour.docx");

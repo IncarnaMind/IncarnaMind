@@ -11,7 +11,6 @@ import { catalogFacts } from "../../src/core/providers/catalog";
 import { ollamaCloudPrice } from "../../src/core/providers/catalog/billing";
 import type { Price } from "../../src/core/providers/catalog/types";
 import { classifyProviderError } from "../../src/core/providers/providerErrors";
-import { searchWeb } from "../../src/core/providers/webSearch";
 import { currentTask } from "../../src/core/runs/current";
 import { runItems } from "../../src/core/runs/stop";
 import { openDatabase } from "../../src/core/storage";
@@ -150,53 +149,6 @@ const spentUsd = async (core: Core) =>
   (await core.getCostSummary()).spent.find((each) => each.currency === "USD")?.amount ?? 0;
 
 describe("Recording", () => {
-  // protects=server-only search is charged once even without results, and the cap blocks before sending; fails_when=fees depend on a client Tool-call part; no_claim=provider billing accuracy.
-  test.each([false, true])(
-    "OpenRouter search fee without a Tool-call part (sources: %s)",
-    async (hasSource) => {
-      const remote = new MockLanguageModelV4({
-        doStream: async () => ({
-          stream: new ReadableStream<StreamPart>({
-            start(controller) {
-              controller.enqueue({ type: "stream-start", warnings: [] });
-              if (hasSource)
-                controller.enqueue({
-                  type: "source",
-                  sourceType: "url",
-                  id: "s1",
-                  url: "https://example.com",
-                  title: "Example",
-                });
-              controller.enqueue({
-                type: "finish",
-                finishReason: { unified: "stop", raw: undefined },
-                usage: usageOf({ input: 0, output: 0 }),
-              });
-              controller.close();
-            },
-          }),
-        }),
-      });
-      const { core } = await cloudCore(remote, {
-        kind: "openrouter",
-        modelId: "anthropic/claude-haiku-5.5",
-      });
-      const { model } = await core.prepareChatModel();
-      for (let count = 1; count <= 2; count++) {
-        expect(
-          await searchWeb(model, "openrouter", "river", new AbortController().signal),
-        ).toHaveLength(hasSource ? 1 : 0);
-        expect(await spentUsd(core)).toBeCloseTo(count * 0.007, 9);
-      }
-      const calls = remote.doStreamCalls.length;
-      await setCap(core, { currency: "USD", amount: 0.015 });
-      await expect(
-        searchWeb(model, "openrouter", "river", new AbortController().signal),
-      ).rejects.toThrow();
-      expect(remote.doStreamCalls).toHaveLength(calls);
-    },
-  );
-
   test("the cap is off by default, and the month-to-date figure is what the recorded requests cost", async () => {
     const counts = [
       { input: 12_000, cached: 4_800, output: 750 },
@@ -1281,27 +1233,6 @@ describe("A model priced by prompt length is metered at its tier (#2285)", () =>
     // (180,000 at $0.50, 1,000 at $2.50); the average call, 100,000 tokens, would cost $0.0105.
     expect(run.calls).toBe(6);
     expect(run.cost?.amount).toBeCloseTo(0.285, 12);
-  });
-
-  // protects=a search's pages count toward the prompt a request is reserved for, so it is reserved at the tier it may reach; fails_when=the tier comes from the prompt before the search; no_claim=how much a real search reads.
-  test("a request whose search may take its prompt over 100,000 tokens is reserved at the higher prices", async () => {
-    const { core, dataDir, model, text } = await sizedCore();
-    const { model: prepared } = await core.prepareChatModel();
-
-    // The scripted reply calls no search, which the request requires; it was reserved before that.
-    await expect(
-      searchWeb(prepared, "anthropic", text(75_000), new AbortController().signal),
-    ).rejects.toThrow("web_search");
-
-    const call = model.doStreamCalls[1];
-    const prompt = promptTokensOf(call?.prompt ?? [], call?.tools);
-    expect(prompt).toBeGreaterThan(75_000);
-    expect(prompt).toBeLessThan(80_000);
-    // The prompt and 30,000 tokens of pages at $0.625, its output limit at $2.50, and the search's $0.01.
-    expect(rows(dataDir)[1]?.reserved).toBeCloseTo(
-      ((prompt + 30_000) * 0.625 + (call?.maxOutputTokens ?? Number.NaN) * 2.5) / 1_000_000 + 0.01,
-      12,
-    );
   });
 
   // protects=Qwen 3.7 Flash is billed by prompt length on every route the catalog has it on, in its route's currency; fails_when=a route prices it flat, or a prompt of exactly 32,000 tokens pays the higher prices; no_claim=Alibaba Cloud's cache prices.

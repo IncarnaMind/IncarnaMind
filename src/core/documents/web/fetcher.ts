@@ -14,8 +14,6 @@
  */
 import { isIP, type LookupFunction } from "node:net";
 import type { Agent, buildConnector, fetch as UndiciFetch } from "undici";
-import { WebPageError } from "../../documents/web/errors";
-import type { PageFetch, PageRequest } from "../../documents/web/fetch";
 import {
   NotPublicError,
   publicAddresses,
@@ -23,6 +21,8 @@ import {
   type Resolve,
   systemResolve,
 } from "./addresses";
+import { WebPageError } from "./errors";
+import type { PageFetch, PageRequest } from "./fetch";
 
 export const MAX_REDIRECTS = 5;
 

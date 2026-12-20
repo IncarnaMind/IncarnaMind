@@ -66,7 +66,6 @@ import {
   CLAIMED_CHANGES,
   CLAIMED_COMMANDS,
   CLAIMED_TOOLS,
-  MOST_ASKED_QUOTES,
   PROVIDER_ERROR_KINDS,
   SHARED_SCREEN_USES,
   TOO_LONG_PARTS,
@@ -76,7 +75,6 @@ import { isSignInRouteProblem } from "../providers/signInRoutes";
 import { parseSearchScope } from "../scope";
 import { isChatModelChoice } from "../settings";
 import type { Database, SqlValue } from "../storage";
-import { type CommandWindow, parseCommandWindow } from "../tools/commands/offered";
 import { excerptOf, findTerms, searchTerms, termQuery } from "../wordSearch";
 import { indexText, plainText } from "./search";
 import { mergeStoredSteps, PHASES, storedList, timeOrNull, withStoredRawCells } from "./storedJson";
@@ -90,10 +88,6 @@ export interface QuestionInput {
   mind: { id: string; folderId: string | null } | null;
   /** Where the User was in that Mind; null with none. */
   focus: MindFocus | null;
-  /** The Documents open on screen, by id, the focused group's first; not kept with the Question. */
-  onScreen: string[];
-  /** The asking window and its commands (#1421); not kept with the Question. */
-  commands: CommandWindow | null;
   quotes: AskedQuote[];
   scope: SearchScope | null;
   /** The Folder the Library is open on when there is no Note (#2529); not kept with the Question. */
@@ -138,16 +132,6 @@ export interface Turn {
 export interface AddedTurn {
   turn: Turn;
   previousConversationUpdatedAt: string | null;
-}
-
-/**
- * What a Try again reads, kept on its Question in the same transaction as the Answer's reset
- * (#2529): a field left undefined keeps what the Question had. Written together, an interrupted
- * Try again leaves the old origin with its old Answer, never a new Folder over text it holds.
- */
-export interface RetryOrigin {
-  folderId?: string;
-  scope?: SearchScope | null;
 }
 
 interface ConversationRow {
@@ -446,15 +430,6 @@ function storedFocus(value: string | null): MindFocus | null {
   }
 }
 
-/** The Documents open on screen, by id, in order, each once; throws for anything but a list of ids. */
-export function parseOnScreen(value: unknown): string[] {
-  if (value === undefined || value === null) return [];
-  if (!Array.isArray(value) || !value.every((id) => typeof id === "string" && id !== "")) {
-    throw new InvalidInputError({ key: "error.question.onScreen" });
-  }
-  return [...new Set(value as string[])];
-}
-
 // Two pages of dense text, the most a Citation covers, with room to spare.
 const MOST_QUOTED_CHARACTERS = 50_000;
 
@@ -570,23 +545,6 @@ function parseQuote(value: unknown): AskedQuote | null {
     ...(check && { check }),
     ...(value.checkReason !== undefined && { checkReason: checkReason ?? null }),
   };
-}
-
-function parseQuotes(value: unknown): AskedQuote[] {
-  if (value === undefined || value === null) return [];
-  const unreadable = () => new InvalidInputError({ key: "error.question.quotes" });
-  if (!Array.isArray(value)) throw unreadable();
-  if (value.length > MOST_ASKED_QUOTES) {
-    throw new InvalidInputError({
-      key: "error.question.quotes.tooMany",
-      values: { count: MOST_ASKED_QUOTES },
-    });
-  }
-  return value.map((each) => {
-    const quote = parseQuote(each);
-    if (!quote) throw unreadable();
-    return quote;
-  });
 }
 
 /** A `MindFocus`, or null for anything else. */
@@ -1099,9 +1057,7 @@ export function createConversations(db: Database, now: () => string) {
         text: text.trim(),
         mind,
         focus: mind ? where : null,
-        onScreen: parseOnScreen(input.onScreen),
-        commands: parseCommandWindow(input.clientId, input.commands),
-        quotes: parseQuotes(input.quotes),
+        quotes: [],
         scope: parseSearchScope(input.scope),
         folderInFront: typeof folderInFrontId === "string" ? folderInFrontId : null,
         model: model ?? null,
@@ -1119,7 +1075,7 @@ export function createConversations(db: Database, now: () => string) {
      * Question is asked with, kept with its Answer from this first save.
      */
     add(
-      input: Omit<QuestionInput, "onScreen" | "commands">,
+      input: QuestionInput,
       answerModel: ChatModelChoice | null,
       read: AnswerRead | null,
       askedIn?: (conversationFolderId: string | null) => string,
@@ -1290,16 +1246,10 @@ export function createConversations(db: Database, now: () => string) {
         .map((row) => ({ question: row.question, answer: row.answer ?? "" }));
     },
 
-    /** The Question of an Answer, both live, to write the Answer again, and what is on screen now. */
+    /** The Question of an Answer, both live, to check its Citations again. */
     questionOf(input: unknown): {
       answerId: string;
       question: ConversationQuestion;
-      /** The Tool calls the Answer made, as it stands before it is written again. */
-      toolCalls: AnswerToolCall[];
-      onScreen: string[];
-      commands: CommandWindow | null;
-      /** The model to write it with instead of the Question's own, when the caller chose one. */
-      model: ChatModelChoice | null;
     } {
       if (!isRecord(input)) {
         throw new InvalidInputError("Expected { conversationId, answerId }.");
@@ -1313,27 +1263,10 @@ export function createConversations(db: Database, now: () => string) {
       if (question?.kind !== "question") {
         throw new NotFoundError({ key: "error.answer.questionGone" });
       }
-      if (input.model !== undefined && input.model !== null && !isChatModelChoice(input.model)) {
-        throw new InvalidInputError({ key: "error.question.model" });
-      }
       return {
         answerId: answer.id,
         question: toQuestion(question),
-        toolCalls: storedList<AnswerToolCall>(answer.tool_calls),
-        onScreen: parseOnScreen(input.onScreen),
-        commands: parseCommandWindow(input.clientId, input.commands),
-        model: input.model ?? null,
       };
-    },
-
-    /** Keeps a Question on the model its Answer is written with now, so Regenerate goes on with it. */
-    setQuestionModel(questionId: string, model: ChatModelChoice): ConversationQuestion | null {
-      db.run(
-        "UPDATE conversation_messages SET provider_id = ?, model_id = ?, updated_at = ? WHERE id = ? AND kind = 'question'",
-        [model.providerId, model.modelId, now(), questionId],
-      );
-      const row = liveMessage(questionId);
-      return row?.kind === "question" ? toQuestion(row) : null;
     },
 
     /** The Search scope an Answer's Question was asked with; null for none, or once either is gone. */
@@ -1344,16 +1277,6 @@ export function createConversations(db: Database, now: () => string) {
       return question?.kind === "question" ? storedScope(question.scope) : null;
     },
 
-    /** Takes the Search scope off a Question, so its Answers search every Document (#748). */
-    clearScope(questionId: string): ConversationQuestion | null {
-      db.run(
-        "UPDATE conversation_messages SET scope = NULL, updated_at = ? WHERE id = ? AND kind = 'question'",
-        [now(), questionId],
-      );
-      const row = liveMessage(questionId);
-      return row?.kind === "question" ? toQuestion(row) : null;
-    },
-
     /**
      * Empties an Answer, where it is, to write it again with `answerModel` from the Mind it reads;
      * `pressed`, the help button it is written for now, is kept from this save as `add` keeps it.
@@ -1362,7 +1285,6 @@ export function createConversations(db: Database, now: () => string) {
       answerId: string,
       answerModel: ChatModelChoice | null,
       read: AnswerRead | null,
-      origin?: RetryOrigin,
       pressed: MeetingHelpKind | null = null,
     ): Turn {
       return db.transaction(() => {
@@ -1370,21 +1292,6 @@ export function createConversations(db: Database, now: () => string) {
         const question = liveMessage(answer?.question_id);
         if (!answer || !question)
           throw new NotFoundError({ key: "error.answer.notInConversation" });
-        if (origin) {
-          const at = now();
-          if (origin.scope !== undefined) {
-            db.run(
-              "UPDATE conversation_messages SET scope = ?, updated_at = ? WHERE id = ? AND kind = 'question'",
-              [origin.scope ? JSON.stringify(origin.scope) : null, at, question.id],
-            );
-          }
-          if (origin.folderId !== undefined) {
-            db.run(
-              "UPDATE conversation_messages SET folder_asked_in = ?, updated_at = ? WHERE id = ? AND kind = 'question'",
-              [origin.folderId, at, question.id],
-            );
-          }
-        }
         db.run(
           `UPDATE conversation_messages SET text = '', citations = '[]', figures = '[]', analyses = '[]', tool_calls = '[]',
              status = 'streaming', error_kind = NULL, error_message = NULL,
@@ -1402,7 +1309,7 @@ export function createConversations(db: Database, now: () => string) {
           ],
         );
         db.run("DELETE FROM conversation_messages_fts WHERE rowid = ?", [BigInt(answer.seq)]);
-        return turnOf(origin ? (liveMessage(question.id) ?? question) : question, answerId);
+        return turnOf(question, answerId);
       });
     },
 
@@ -1445,21 +1352,6 @@ export function createConversations(db: Database, now: () => string) {
         );
         if (outcome) indexMessage(row.seq, write.text, write.figures);
       });
-      return toAnswer(storedMessage(answerId));
-    },
-
-    /** Writes an ended Answer's Tool calls again; null when it is gone. */
-    writeToolCalls(
-      answerId: string,
-      toolCalls: readonly AnswerToolCall[],
-    ): ConversationAnswer | null {
-      const row = liveMessage(answerId);
-      if (row?.kind !== "answer") return null;
-      db.run("UPDATE conversation_messages SET tool_calls = ?, updated_at = ? WHERE id = ?", [
-        JSON.stringify(toolCalls),
-        now(),
-        answerId,
-      ]);
       return toAnswer(storedMessage(answerId));
     },
 

@@ -64,9 +64,6 @@ export async function pressedBeforeFirstLine(language: Language) {
       generate: (call) => {
         // Stop starts the Transcript's own work (its tags, the notes filled in), none of it this one's.
         if (call.question === undefined) return { error: { status: 500, message: "Not here." } };
-        if (call.question === "claimed-changes") return { text: '{"claims":[]}' };
-        if (call.question === "request-done")
-          return { text: '{"asks_change":"no","request":"none"}' };
         if (call.question !== "sentence-batch") return unscripted(call.question, call.system);
         batches.push(call);
         return {

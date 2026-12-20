@@ -844,7 +844,12 @@ async function executeStandaloneTurn(options: {
   child.stderr.on("data", (chunk: Buffer) => {
     if (stderrChunks.length < 20) stderrChunks.push(chunk.toString("utf8"));
   });
+  let resolveClose: () => void = () => {};
+  const closePromise = new Promise<void>((resolve) => {
+    resolveClose = resolve;
+  });
   child.on("close", (code, signal) => {
+    resolveClose();
     const detail = stderrChunks.join("").trim().slice(0, 300);
     failAll(
       `Standalone exited (code=${code ?? "null"}, signal=${signal ?? "none"})${detail ? `: ${detail}` : ""}`,
@@ -1045,7 +1050,7 @@ async function executeStandaloneTurn(options: {
     }
     if (child.exitCode === null) {
       child.kill("SIGTERM");
-      await delay(200);
+      await waitWithTimeout(closePromise, 200);
       if (child.exitCode === null) child.kill("SIGKILL");
     }
   }
@@ -1227,6 +1232,7 @@ export async function runLargeLibrary(options: {
   mode?: LiveConversationMode;
   model?: string;
   seed?: number;
+  docsPerFolder?: number;
   appVersion?: string;
   timeoutMs: number;
   startedAt: string;
@@ -1256,7 +1262,10 @@ export async function runLargeLibrary(options: {
   } = options;
   const seed = options.seed ?? DEFAULT_LARGE_LIBRARY_SEED;
   const appVersion = options.appVersion ?? readCurrentAppVersion();
-  const fixture = buildLargeLibrarySet(seed);
+  const fixture = buildLargeLibrarySet(
+    seed,
+    options.docsPerFolder !== undefined ? { docsPerFolder: options.docsPerFolder } : undefined,
+  );
   const selectedRequests = fixture.requests.filter((r) => langs.includes(r.lang));
   const standaloneSupported = spec.id === "custom-acp" || spec.acpArgs.length > 0;
   const standaloneArgs: readonly string[] = spec.id === "custom-acp" ? [] : spec.acpArgs;
@@ -1577,8 +1586,9 @@ function formatLeakCell(leaks: ReplyLeakReport | null): string {
 
 export function renderLargeLibraryMarkdown(report: LargeLibraryReport): string {
   const s = report.setup;
+  const docCountLabel = s.documentCount.toLocaleString("en-US");
   const lines: string[] = [
-    `# Large-Library Live Profile (2,000 Documents) — ${report.title} (\`${report.program}\`)`,
+    `# Large-Library Live Profile (${docCountLabel} Documents) — ${report.title} (\`${report.program}\`)`,
     "",
     `- Host: \`${report.host}\`${report.dryRun ? " (`--dry-run`)" : ""} · Conversation files: ${report.conversationFiles ? "on (`--conversation-files`)" : "off (reading Tools)"} · Check after request 2: ${report.checkAfter ? "on (`--check-after`)" : "off"}`,
     ...(report.model ? [`- Model: \`${report.model}\``] : []),
@@ -1620,12 +1630,12 @@ export function renderLargeLibraryMarkdown(report: LargeLibraryReport): string {
 
   lines.push(
     "",
-    "## Setup (2,000 Documents)",
+    `## Setup (${docCountLabel} Documents)`,
     "",
     `- Reused prepared data folder: **${s.reused ? "yes" : "no"}** (${s.reuseReason})${s.kept ? " · kept on disk" : " · cleaned after run"}`,
     `- Library: ${s.documentCount} Documents (${s.englishCount} English, ${s.chineseCount} Simplified Chinese) in ${s.folderCount} Folders · seed \`${s.seed}\``,
     `- Set hash: \`${s.libraryHash}\` · App version: \`${s.appVersion}\``,
-    `- Write 2,000 files: ${s.writeFilesMs === null ? "reused" : `${fmtSec(s.writeFilesMs)} s`} · Add & read 2,000 Documents: ${s.addAndIndexMs === null ? "reused" : `${fmtSec(s.addAndIndexMs)} s`} · Copy prepared data to run: ${fmtSec(s.copyToRunMs)} s · Total setup: ${fmtSec(s.totalSetupMs)} s`,
+    `- Write ${docCountLabel} files: ${s.writeFilesMs === null ? "reused" : `${fmtSec(s.writeFilesMs)} s`} · Add & read ${docCountLabel} Documents: ${s.addAndIndexMs === null ? "reused" : `${fmtSec(s.addAndIndexMs)} s`} · Copy prepared data to run: ${fmtSec(s.copyToRunMs)} s · Total setup: ${fmtSec(s.totalSetupMs)} s`,
     `- Prepared folder size: ${fmtBytes(s.preparedFolderBytes)}`,
     "",
     "## Per-request and arm details",
