@@ -17,11 +17,17 @@ const buildReportCheckInputSchema = (
   });
   const citeEntry = withFileQuotes ? z.union([z.string(), fileQuoteCiteSchema]) : z.string();
   const citeDesc = withFileQuotes
-    ? `Passage handles or { file, quote } in ${libraryDir}/.`
+    ? `Passage handles or { file, quote } in ${libraryDir}/ (short exact deciding quotes, no duplicates).`
     : "[:…] or [cite:…] handles.";
   const changeWithDesc = withFileQuotes
     ? "Replacement words (no handles)."
     : "Replacement words (no [:…]/[cite:…]).";
+  const runDesc = withFileQuotes
+    ? "run_analysis id (sheets/CSV/Library only)."
+    : "run_analysis id.";
+  const workingDesc = withFileQuotes
+    ? "Worked calculation from at most 12 cited numbers (larger aggregates: verify and put deciding quotes in cites)."
+    : "Worked calculation from cited numbers.";
   return z.object({
     mindId: z.string(),
     task: z.string().describe("Task id."),
@@ -39,7 +45,7 @@ const buildReportCheckInputSchema = (
           })
           .optional()
           .describe("Fix for overstated/partly supported/contradicted when quotes state it."),
-        run: z.string().optional().describe("run_analysis id."),
+        run: z.string().optional().describe(runDesc),
         working: z
           .object({
             inputs: z
@@ -55,7 +61,7 @@ const buildReportCheckInputSchema = (
             figure: z.string().describe("Result with unit."),
           })
           .optional()
-          .describe("Worked calculation from cited numbers."),
+          .describe(workingDesc),
         explanation: z
           .string()
           .optional()
