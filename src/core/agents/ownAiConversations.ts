@@ -145,6 +145,7 @@ import { restoreDiscardedTurn } from "./noteAskRestore";
 import { createNoteRequestSizing } from "./noteAskSizing";
 import { CHECKING_TOOLS, createTurnChecks, type NoteCheckShareLease } from "./noteCheckShares";
 import { createNoteControls } from "./noteControls";
+import { createNoteModelState } from "./noteModelState";
 import * as notePairingModels from "./notePairingModels";
 import * as noteChoices from "./notePendingChoices";
 import {
@@ -984,6 +985,28 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     },
     { once: true },
   );
+  const modelState = createNoteModelState({
+    db: options.db,
+    newId: options.newId,
+    now: options.now,
+    listed,
+    previouslyOffered,
+    invalidatedClients,
+    chosenModels,
+    pendingModels,
+    agentClient: (pairingId) => {
+      const client = options.agentClient?.(pairingId);
+      return client && isNoteConversationClient(client) ? client : null;
+    },
+    ...(options.modeled && { modeled: options.modeled }),
+  });
+  const {
+    offersFor,
+    wasOffered,
+    canChooseFor: canChooseModelFor,
+    resolveExplicit: resolveExplicitModel,
+    resolveStored: resolveStoredModel,
+  } = modelState;
   const dropClientState = (
     client?: OwnAiClient,
     opts?: { replaced?: boolean; invalidated?: boolean },
@@ -1011,58 +1034,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       const pairingIds = notePairingModels
         .listPairingIds(db)
         .filter((id) => client === undefined || options.agentClient?.(id) === client);
-      notePairingModels.clearModels(db, options.now(), pairingIds);
-      dropStoredModelsForClient(client);
+      modelState.rememberSaved(pairingIds, client);
+      notePairingModels.clearModels(db, options.now(), pairingIds, { keepChosen: true });
     }
     void closeWarmLeases({ ...(client !== undefined && { client }), idleOnly: true });
   };
   const invalidatePreflight = (client?: OwnAiClient) => {
     dropClientState(client);
     options.runner?.invalidatePreflight?.(client);
-  };
-  const modelsForPairing = (pairingId: string, client: OwnAiClient): readonly OwnAiModel[] =>
-    listed.get(client) ??
-    (invalidatedClients.has(client) ? [] : (notePairingModels.read(db, pairingId)?.models ?? []));
-  const offersFor = (pairingId: string, client: OwnAiClient, model: string) =>
-    modelsForPairing(pairingId, client).some((each) => each.value === model);
-  const wasOffered = (client: OwnAiClient, model: string) =>
-    previouslyOffered.get(client)?.has(model) === true;
-  const resolveExplicitModel = (
-    pairingId: string,
-    client: OwnAiClient,
-    requested: string | undefined,
-  ): string | undefined => {
-    if (requested === undefined) return undefined;
-    if (offersFor(pairingId, client, requested)) return requested;
-    if (wasOffered(client, requested)) return undefined;
-    throw new InvalidInputError({ key: "error.agent.askRequest" });
-  };
-  const resolveStoredModel = (
-    mindId: string,
-    conversationId: string | null,
-    pairingId: string,
-    client: OwnAiClient,
-  ): string | undefined => {
-    const stored =
-      storedModelFor(mindId, conversationId, pairingId) ??
-      (invalidatedClients.has(client)
-        ? null
-        : (notePairingModels.read(db, pairingId)?.chosenModel ?? null));
-    if (stored === null) return undefined;
-    const currentList = listed.get(client);
-    if (
-      currentList &&
-      currentList.length > 0 &&
-      !currentList.some((each) => each.value === stored)
-    ) {
-      if (conversationId !== null) chosenModels.delete(conversationId);
-      else noteChoices.setPendingByMind(pendingModels, mindId, pairingId, null);
-      notePairingModels.saveChosenModel(db, options.newId, options.now(), pairingId, null);
-      options.modeled?.(conversationId, mindId);
-      options.modeled?.(null, null);
-      return undefined;
-    }
-    return stored;
   };
   /**
    * The permission mode the User chose by the input, by conversation: it holds for that
@@ -2136,6 +2115,9 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         conversation =
           (latestId && conversationById(latestId)) || createConversation(mindId, targetPairing.id);
       }
+      if (requestedConversation === null || !hasEarlierTurns(conversation.id, "")) {
+        modelState.movePending(mindId, conversation.id, targetPairing.id);
+      }
       const turnId = options.newId();
       const at = options.now();
       const noteTitle = options.titleOf(mindId);
@@ -2370,6 +2352,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         saveConversationMode(conversation.id, pending);
       }
       noteChoices.setPendingByMind(pendingModes, mindId, pairing.id, null);
+      modelState.movePending(mindId, conversation.id, pairing.id);
     } else if (savedConvMode !== undefined && !chosenModes.has(conversation.id)) {
       chosenModes.set(conversation.id, savedConvMode);
     }
@@ -2839,14 +2822,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       if (askedIn() === null) askers.delete(turnId);
       const effectiveModel = model !== undefined ? explicitModel : storedModel();
       if (blank) {
-        noteChoices.setPendingByMind(pendingModels, mindId, pairing.id, null);
-        if (effectiveModel !== undefined && !chosenModels.has(conversation.id)) {
-          chosenModels.set(conversation.id, {
-            pairingId: pairing.id,
-            client,
-            model: effectiveModel,
-          });
-        }
+        modelState.syncBlankOnBegin(
+          mindId,
+          conversation.id,
+          pairing.id,
+          client,
+          model,
+          effectiveModel,
+        );
       }
       const liveRevise = resolveLiveRevise(mindId, reviseProposal);
       const run = begin({
@@ -5821,7 +5804,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     refusedModes,
     modeAnswers,
     storedModelFor,
-    offersFor,
+    offersFor: canChooseModelFor,
     dropClientState,
     ...(options.modeled && { modeled: options.modeled }),
     moded: options.moded,

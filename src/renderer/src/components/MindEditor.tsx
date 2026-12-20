@@ -433,13 +433,13 @@ function holdBlockAtTop(editor: Editor, view: HTMLElement, top: NonNullable<Note
       stop();
       return;
     }
-    const block = [...editor.view.dom.children].find(
-      (child) => child instanceof HTMLElement && child.dataset.id === top.blockId,
-    );
-    if (!block) return;
-    view.scrollTop +=
-      block.getBoundingClientRect().top - view.getBoundingClientRect().top + top.into;
-    held = view.scrollTop;
+    for (const block of editor.view.dom.children) {
+      if (!(block instanceof HTMLElement) || block.dataset.id !== top.blockId) continue;
+      view.scrollTop +=
+        block.getBoundingClientRect().top - view.getBoundingClientRect().top + top.into;
+      held = view.scrollTop;
+      break;
+    }
   };
   const moved = () => {
     if (held !== null && Math.abs(view.scrollTop - held) > 1) stop();
@@ -480,10 +480,10 @@ function useTabPlaceKept(editor: Editor, mindId: string, tabId: string | undefin
       const size = editor.state.doc.content.size;
       if (anchor !== null && head !== null && anchor <= size && head <= size) {
         const { doc } = editor.state;
-        const selection = TextSelection.between(doc.resolve(anchor), doc.resolve(head));
-        editor.view.dispatch(
-          editor.state.tr.setSelection(selection).setMeta("addToHistory", false),
-        );
+        const next = TextSelection.between(doc.resolve(anchor), doc.resolve(head));
+        if (!next.eq(editor.state.selection)) {
+          editor.view.dispatch(editor.state.tr.setSelection(next).setMeta("addToHistory", false));
+        }
       }
       const shown = scroller();
       if (shown) {

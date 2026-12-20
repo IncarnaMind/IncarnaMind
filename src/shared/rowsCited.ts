@@ -1,5 +1,17 @@
 import { anchorsOf, parseCellRef, type UnitText } from "./units";
 
+/** A Citation's Location on rows of a sheet, with optional 0-based column bounds (#3963). */
+export interface RowLocation {
+  kind: "rows";
+  sheet: string | null;
+  from: number;
+  to: number;
+  /** 0-based columns the quote spans, when known (#3963). */
+  columns?: { from: number; to: number };
+  /** Every row quoted is one the workbook hides by hand (#3963). */
+  hidden?: true;
+}
+
 /** Parses a stored 0-based `{ from, to }` column span, or returns undefined if absent/invalid. */
 export function parseColumnSpan(value: unknown): { from: number; to: number } | undefined {
   if (typeof value !== "object" || value === null || !("from" in value) || !("to" in value)) {
@@ -14,6 +26,23 @@ export function parseColumnSpan(value: unknown): { from: number; to: number } | 
     to >= from
     ? { from, to }
     : undefined;
+}
+
+/** Parses the `rows` branch of a stored Location, preserving optional `columns` and `hidden`. */
+export function parseRowsLocation(location: Record<string, unknown>): RowLocation | null {
+  const { from, to } = location;
+  const isCount = (v: unknown): v is number =>
+    typeof v === "number" && Number.isInteger(v) && v >= 1;
+  if (!isCount(from) || !isCount(to) || to < from) return null;
+  const columns = parseColumnSpan(location.columns);
+  return {
+    kind: "rows",
+    sheet: typeof location.sheet === "string" ? location.sheet : null,
+    from,
+    to,
+    ...(columns && { columns }),
+    ...(location.hidden === true && { hidden: true as const }),
+  };
 }
 
 /**

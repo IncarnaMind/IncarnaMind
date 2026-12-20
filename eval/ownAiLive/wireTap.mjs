@@ -11,6 +11,7 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import crossSpawn from "cross-spawn";
+import { extractToolCallInputText } from "./toolCallInput.mjs";
 
 function parseConfigAndArgs(argv) {
   let configPath = process.env.INCARNAMIND_LIVE_TAP_CONFIG ?? "";
@@ -203,12 +204,18 @@ const sniffFromAgent = createLineSniffer((frame) => {
     if (frame.id !== undefined && frame.id !== null) pendingAskIds.add(String(frame.id));
     const tc = frame.params?.toolCall;
     const ident = extractToolIdentity(tc);
+    const inputText = extractToolCallInputText({
+      ...ident,
+      rawInput: tc?.rawInput,
+      locations: tc?.locations,
+    });
     logWire({
       direction: "agent->client",
       kind: "request_permission",
       id: frame.id ?? null,
       sessionId: frame.params?.sessionId ?? null,
       toolCallId: tc?.toolCallId ?? null,
+      ...(inputText ? { inputText } : {}),
       ...ident,
     });
     appendJsonl(config.asksOut, {
@@ -248,6 +255,11 @@ const sniffFromAgent = createLineSniffer((frame) => {
         rawInput !== null &&
         (typeof rawInput !== "object" || Object.keys(rawInput).length > 0);
       const inputBytes = hasInput ? Buffer.byteLength(JSON.stringify(rawInput), "utf8") : 0;
+      const inputText = extractToolCallInputText({
+        ...ident,
+        rawInput,
+        locations: update?.locations,
+      });
       const hasOutput =
         kind === "tool_call_update" &&
         (update?.content !== undefined || update?.rawOutput !== undefined);
@@ -259,6 +271,7 @@ const sniffFromAgent = createLineSniffer((frame) => {
         status: update?.status ?? null,
         hasInput,
         inputBytes,
+        ...(inputText ? { inputText } : {}),
         ...ident,
         // What the program passed on to its model, so a report can tell a cut result (#4341).
         ...(hasOutput ? { output: { content: update.content, rawOutput: update.rawOutput } } : {}),

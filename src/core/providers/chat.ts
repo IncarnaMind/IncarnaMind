@@ -98,13 +98,10 @@ interface ListAsked {
 }
 
 /**
- * The chat flow: what a Question sends to a cloud chat provider. While a
- * Connector is on, the core adds "tool-results" (what its Tools return),
- * which makes it ask again. Skill files and Analysis reports are named
- * whatever else is on: an Answer may send them with no Connector or script.
- * The names of Documents, another Mind a Question names and a Meeting's live
- * Transcript went before the lines named them: a User who allowed the flow
- * earlier is asked once more.
+ * The chat flow: what a Question sends to a cloud chat provider. Analysis
+ * reports are named whatever else is on. The names of Documents, another Mind
+ * a Question names and a Meeting's live Transcript went before the lines named
+ * them: a User who allowed the flow earlier is asked once more.
  */
 export const CHAT_FLOW_SENDS = [
   "blocks",
@@ -116,7 +113,6 @@ export const CHAT_FLOW_SENDS = [
   // A picture the User selects in a Note to ask about (#1937): it goes only when they ask, never
   // as part of the note's text.
   "pictures",
-  "skill-files",
   "analysis-results",
 ] as const;
 
@@ -947,7 +943,7 @@ export function createChat(options: {
       // a cloud model in it asks once, at its first send. The line doesn't name what a
       // Connector's Tools return either: with one on, the first Question asks for that.
       const service = server.kind === "ollama" || jobsOnly ? null : rowService(row);
-      if (service) consent.choose(CHOSEN_PROVIDER_FLOWS, service, ["tool-results"]);
+      if (service) consent.choose(CHOSEN_PROVIDER_FLOWS, service);
       return toProvider(row);
     },
 

@@ -745,25 +745,6 @@ const contradictionWatchDelay =
   import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_CONTRADICTION_DELAY_MS : undefined;
 
 /**
- * Test-only launch flag: a JSON file of Connectors directory entries (#148)
- * in place of the list that ships with the app, so the smoke tests connect
- * an entry served by a local stand-in. Only a test build honours it.
- */
-function testConnectorDirectory(): unknown {
-  const file =
-    import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_CONNECTOR_DIRECTORY : undefined;
-  return file ? JSON.parse(readFileSync(file, "utf8")) : undefined;
-}
-
-/**
- * Test-only launch flag: where the Connectors search asks the MCP Registry
- * (#148), a local stand-in, so the smoke tests reach no registry. Only a
- * test build honours it.
- */
-const connectorRegistryUrl =
-  import.meta.env.MODE === "test" ? process.env.INCARNAMIND_TEST_CONNECTOR_REGISTRY : undefined;
-
-/**
  * Test-only launch flag: the port of a local server standing in for the web
  * (#128). Web search's fetcher resolves every host to a public address and
  * connects there, its guard still deciding which hosts it reaches, so the
@@ -1141,7 +1122,6 @@ export async function createElectronAdapters(
   const copilotProfiles = copilotStandIn();
   const web = webStandIn();
   const standIn = standInPort();
-  const connectorDirectory = testConnectorDirectory();
   const captureWindows = createCaptureWindows({
     log,
     rendererUrl: process.env.ELECTRON_RENDERER_URL,
@@ -1188,8 +1168,6 @@ export async function createElectronAdapters(
   const deckFiles = createHostDeckFiles();
   return {
     requestTraces: createRequestTraceStore(dataDir, log, (wake) => powerMonitor.on("resume", wake)),
-    ...(connectorDirectory !== undefined && { connectorDirectory }),
-    ...(connectorRegistryUrl && { connectorRegistryUrl }),
     ...(chatGptStore && { chatGptStore }),
     ...(chatGptPlan && { chatGptPlan }),
     ...(claudeAccount && { claudeAccount }),
@@ -1293,10 +1271,6 @@ export async function createElectronAdapters(
     }),
     pictures: createElectronPictures(log),
     processes: loginShellProcesses,
-    // JavaScript Skill scripts run on Electron's own Node, as plain Node: nothing to install.
-    scriptRuntimes: {
-      node: { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: "1" } },
-    },
     // Claude Desktop copies just the script into its extension, so ?modulePath builds it
     // separately. Sharing a build with the app can leave imports pointing inside app.asar.
     agents: {

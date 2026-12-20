@@ -75,7 +75,6 @@ export type {
   ScreenPermission,
   ScreenSession,
   ScreenSink,
-  ScriptRuntimes,
   SpawnOptions,
   SpeakerModelFiles,
   SpeakerSeparator,

@@ -26,7 +26,7 @@ import { type MessageKey, type MessageParams, translate } from "./i18n";
 import { parseLibraryFact, parseLibrarySource } from "./libraryFacts";
 import type { MatchOptions, TextRange } from "./quoteMatch";
 import { quoteInText } from "./quoteWindows";
-import { parseColumnSpan, rowsCited } from "./rowsCited";
+import { parseRowsLocation, rowsCited } from "./rowsCited";
 import { partStartOf, shownSpeaker } from "./speakers";
 import { anchorsOf, isPrintedName, lineAt, parseCueTarget, type UnitText } from "./units";
 
@@ -118,16 +118,8 @@ export function parseLocation(value: unknown): CitationLocation | null {
         : null;
     }
     case "rows": {
-      if (!isCount(from) || !isCount(to) || to < from) return null;
-      const columns = parseColumnSpan(location.columns);
-      return withArea({
-        kind,
-        sheet: typeof location.sheet === "string" ? location.sheet : null,
-        from,
-        to,
-        ...(columns && { columns }),
-        ...(location.hidden === true && { hidden: true as const }),
-      });
+      const parsed = parseRowsLocation(location);
+      return parsed ? withArea(parsed) : null;
     }
     case "section": {
       const comment = location.comment;
