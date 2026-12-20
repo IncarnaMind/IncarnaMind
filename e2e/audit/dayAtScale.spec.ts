@@ -678,7 +678,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
           .getByTestId("mind-editor")
           .locator(":scope > p", { hasText: own[1] ?? "" });
         await pointAndClick(window, second);
-        await window.keyboard.press("End");
+        await window.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
         const words = " Typed while the draft came in.";
         await window.keyboard.type(words, { delay: 25 });
         typed.push(words.trim());
@@ -689,7 +689,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
           .toBeGreaterThan(40);
         const last = frontMind(window).getByTestId("mind-editor").locator(":scope > p").last();
         await pointAndClick(window, last);
-        await window.keyboard.press("End");
+        await window.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
         const inBlock = " Words typed in the Block being written.";
         await window.keyboard.type(inBlock, { delay: 25 });
         const cdp = await window.context().newCDPSession(window);
@@ -846,7 +846,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       // As a person types: from the first key until the words show in the Note.
       const typeTimed = async (paragraph: string, words: string) => {
         await pointAndClick(window, editor.locator(":scope > p", { hasText: paragraph }));
-        await window.keyboard.press("End");
+        await window.keyboard.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
         const at = Date.now();
         await window.keyboard.type(words);
         await expect(editor.locator(":scope > p", { hasText: words.trim() })).toHaveCount(1, {
