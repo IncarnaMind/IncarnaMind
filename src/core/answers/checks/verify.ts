@@ -26,7 +26,6 @@ import { versionsWithLibrary } from "../../../shared/libraryFacts";
 import { readMindCheck, writeMindCheck } from "../../../shared/mindCheck";
 import { mindScopeIn } from "../../../shared/mindScope";
 import { setTextOrigin } from "../../../shared/textOrigins";
-import type { UnitText } from "../../../shared/units";
 import {
   type FormulaDifference,
   isVerifiedBlock,
@@ -57,25 +56,20 @@ import {
   type ClaimCheckPart,
   type ClaimCheckResult,
   type Document,
-  type DocumentStatus,
   type FileCheckMade,
   type FindClaimsResult,
   MIND_COMMENTS_FIELD,
   MIND_SETTINGS_FIELD,
-  type ScannedText,
   type SearchScope,
   type UnreadFile,
   type VerifyClaimsResult,
 } from "../../api";
 import type { PagePart } from "../../documents/extract";
 import type { SlideOutline } from "../../documents/formats/pptx";
-import { unsureSpansIn } from "../../documents/scan/layout";
-import type { UnitsInPages, UnitsReadPace } from "../../documents/unitsInPages";
-import { InvalidInputError, NotFoundError } from "../../errors";
+import { InvalidInputError } from "../../errors";
 import { type LibraryLists, libraryVersion } from "../../library/lists";
 import type { MindContent } from "../../mindContent";
 import type { PreparedChatModel } from "../../providers/chat";
-import { createSliceYielder } from "../../sliceYielder";
 import { recordChanges, recordSources } from "../../wordImports";
 import type { WorkbookSheet } from "../../workbooks/model";
 import { cellName } from "../../workbooks/parse";
@@ -83,7 +77,6 @@ import { createElement } from "../blocks";
 import { markdownToBlocks } from "../markdown";
 import { checkingMark } from "./checkingMark";
 import type { ClaimCheckRequest } from "./claimCheck";
-import type { DocumentPage } from "./claims";
 import { fileCheckIdOf } from "./fileChecks";
 import type { WordCheckSource } from "./fileShapes";
 import { claimsAmong } from "./findClaims";
@@ -107,6 +100,14 @@ import {
 import { slideBlocks, slideText } from "./verifySlides";
 import { createTableCache, documentBlocks } from "./verifyTables";
 import {
+  type MakeFileCheckInput,
+  pagesOf,
+  readUnitsInParts,
+  scannedOf,
+  type VerifyUnitsOptions,
+  waitForTextRead,
+} from "./verifyUnits";
+import {
   cellBlockId,
   checkFormulas,
   type FormulaCheck,
@@ -120,8 +121,7 @@ import {
   workbookOf,
 } from "./verifyWorkbook";
 
-/** A Document whose text is read: its Passages can be searched and its pages read. */
-const READ: readonly DocumentStatus[] = ["waiting-for-model", "embedding", "ready"];
+export type { MakeFileCheckInput } from "./verifyUnits";
 
 /** A result a check landed, which a later version of the file may keep. */
 const LANDED = new Set(["supported", "unsupported", "contradicted"]);
@@ -146,35 +146,6 @@ function within(check: CheckScope, reach: ReadonlySet<string>): CheckScope {
   return { ...check, scope: { ...check.scope, documentIds } };
 }
 
-const pagesOf = (units: readonly UnitText[]): DocumentPage[] =>
-  units.map((unit) => ({
-    page: unit.page ?? 1,
-    text: unit.text,
-    kind: unit.kind ?? "page",
-    label: unit.label ?? null,
-    anchors: unit.anchors ?? null,
-  }));
-
-const scannedOf = (units: readonly UnitText[]): ScannedText["pages"] =>
-  units
-    .filter((unit) => unit.label?.scan?.reader !== undefined)
-    .map((unit) => ({
-      page: unit.page ?? 1,
-      text: unit.text,
-      label: unit.label ?? null,
-      anchors: unit.anchors ?? [],
-      unsure: unsureSpansIn(unit),
-    }));
-
-/** What `makeCheck` needs to build a version's check document (#4170, #4392). */
-export interface MakeFileCheckInput {
-  documentId: string;
-  contentHash?: string;
-  sheet?: string;
-  range?: string;
-  allSheets?: boolean;
-}
-
 /** What a check started with nothing asked did: its claims checked, or why it didn't run. */
 export type UnaskedCheck =
   | VerifyClaimsResult
@@ -192,19 +163,12 @@ type Prepared =
       result: Extract<FindClaimsResult, { kind: "not-ready" | "local-mode" | "cancelled" }>;
     };
 
-export interface VerifyOptions extends CheckRuns {
+export interface VerifyOptions extends CheckRuns, VerifyUnitsOptions {
   content: Pick<MindContent, "read" | "edit" | "readSettings" | "editSettings">;
   /** The title of what is checked; empty for a file. */
   mindTitle?(mindId: string): string;
   /** Throws unless the check's document exists and this version may write to it. */
   requireMind(mindId: string): void;
-  /** Throws NotFoundError for a Document that is gone. */
-  document(documentId: string): Document;
-  onStatus(listener: (document: Document) => void): () => void;
-  /** A live Document's Units a part at a time, a workbook's formulas and saved values too (#3278, #4392). */
-  readUnitsInPages(documentId: string, pace: UnitsReadPace): Promise<UnitsInPages>;
-  /** Aborted when the core closes, ending an in-flight paged read. */
-  lifetime?: AbortSignal;
   /** A PDF's text-layer pages that hold a table, laid out (#1368); none when it can't be read again. */
   readTables(documentId: string): Promise<ReadonlyMap<number, PagePart[]>>;
   /** A deck's slides, read again from its file; null for another kind of file, or when it can't be read again. */
@@ -287,32 +251,7 @@ export function createVerify(options: VerifyOptions) {
   /** The verify run going now: one at a time. */
   let current: { requestId: string; mindId: string } | null = null;
 
-  /** Resolves once the Document's text is read, all of it: true, or false when it can't be (no text, or it failed). */
-  const textRead = (documentId: string) =>
-    new Promise<boolean>((resolve) => {
-      const settled = (document: Document | null): boolean => {
-        const status = document?.status ?? null;
-        // A check of the file holds every page: one whose pictures are being read waits for them;
-        // pictures that wait (paused, or no reader) are left out, as pages it couldn't read (#3289).
-        const reading = document?.stillReading && !document.stillReading.waiting;
-        if (status === "queued" || status === "extracting" || reading) return false;
-        stop();
-        resolve(status !== null && READ.includes(status));
-        return true;
-      };
-      const stop = options.onStatus((document) => {
-        if (document.id === documentId) settled(document);
-      });
-      try {
-        settled(options.document(documentId));
-      } catch (error) {
-        if (!(error instanceof NotFoundError)) {
-          stop();
-          throw error;
-        }
-        settled(null);
-      }
-    });
+  const textRead = (documentId: string) => waitForTextRead(options, documentId);
 
   const verificationOf = (mindId: string): Verification => {
     const verification = content.readSettings(mindId, readVerification);
@@ -778,24 +717,8 @@ export function createVerify(options: VerifyOptions) {
     }
   }
 
-  async function readUnits(
-    documentId: string,
-    expectedHash: string,
-  ): Promise<{ contentHash: string; units: UnitText[] } | null> {
-    if (options.document(documentId).contentHash !== expectedHash) return null;
-    const pace: UnitsReadPace = {
-      yieldNow: createSliceYielder(0),
-      ...(options.lifetime && { stopped: () => options.lifetime?.aborted === true }),
-    };
-    const read = await options.readUnitsInPages(documentId, pace);
-    if (read.kind === "stopped") return null;
-    if (read.kind === "changed") {
-      // Throw NotFoundError when the Document was deleted mid-read; stop without retrying on a version change.
-      options.document(documentId);
-      return null;
-    }
-    return read.contentHash === expectedHash ? read : null;
-  }
+  const readUnits = (documentId: string, expectedHash: string) =>
+    readUnitsInParts(options, documentId, expectedHash);
 
   /**
    * A workbook's sheet, or a range of it, as the check's one table (#3278), or every sheet, each
