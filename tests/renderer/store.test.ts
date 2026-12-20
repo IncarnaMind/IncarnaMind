@@ -678,6 +678,24 @@ describe("changes the User can take back", () => {
     expect(said(top())).toBe("Moved 2 items to Recently deleted · cited in 2 notes");
     expect(chinese(top())).toBe("已将 2 项移到回收站 · 2\u00a0篇笔记引用了它");
 
+    // A citing Note deleted in the same mixed selection isn't counted as still citing the Document.
+    useAppStore.setState({ documents: [doc("a"), doc("b")], minds: [mind, other, earlier] });
+    await useAppStore.getState().deleteSelection([
+      { kind: "document", id: "a" },
+      { kind: "mind", id: "m" },
+    ]);
+    expect(said(top())).toBe("Moved 2 items to Recently deleted · cited in 1 note");
+    expect(chinese(top())).toBe("已将 2 项移到回收站 · 1\u00a0篇笔记引用了它");
+
+    useAppStore.setState({ documents: [doc("a"), doc("b")], minds: [mind, other, earlier] });
+    await useAppStore.getState().deleteSelection([
+      { kind: "document", id: "a" },
+      { kind: "mind", id: "m" },
+      { kind: "mind", id: "m2" },
+    ]);
+    expect(said(top())).toBe("Moved 3 items to Recently deleted");
+    expect(chinese(top())).toBe("已将 3 项移到回收站");
+
     emit("citations.changed", { notes: notes.map(({ mindId }) => ({ mindId, cited: [] })) });
   });
 

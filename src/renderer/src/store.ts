@@ -55,7 +55,7 @@ import { openNewNoteForScope } from "./askScopeReach";
 import { loadConnectedAgents, refreshRunsHere } from "./askYourAi";
 import { canvasOf, loadCanvases } from "./canvases";
 import { deleted, documentsAdded, folderLinked, linkedFolderPaused, renamed } from "./changes";
-import { describeDocumentDelete, loadCitedIn, withCitedIn } from "./citedIn";
+import { describeDocumentDelete, loadCitedIn, withCitedInSelection } from "./citedIn";
 import { useComposer } from "./composer";
 import { core, files } from "./core";
 import { LIBRARY_DELETED } from "./deletedItems";
@@ -1576,7 +1576,7 @@ export const useAppStore = create<AppState>()((set, get) => {
       const ids = (kind: ObjectRef["kind"]) =>
         items.flatMap((each) => (each.kind === kind ? [each.id] : []));
       const count = items.length;
-      const said = withCitedIn((t) => t("object.deleted.items", { count }), ids("document"));
+      const said = withCitedInSelection((t) => t("object.deleted.items", { count }), items);
       // A Folder last: what was in it is put back into it once it is back.
       return asOneStep({ said, name: (t) => t("selection.delete", { count }) }, async () => {
         for (const id of ids("mind")) await get().deleteMind(id);

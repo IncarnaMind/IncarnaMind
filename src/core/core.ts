@@ -4425,6 +4425,7 @@ export function createCore(adapters: CoreAdapters): Core {
     forgotten: (ids) => {
       layouts.forgetClosed(ids);
       aiUse.forget(ids);
+      citedIn.forget(ids);
     },
     foldersRestored: (folderIds) => {
       const live = library.folders();

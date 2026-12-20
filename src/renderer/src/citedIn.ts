@@ -13,7 +13,7 @@ import { languageNow } from "./i18n";
 import { useInfo } from "./info";
 import type { WordsInLine } from "./lineNames";
 import { formatCount } from "./linkedFolders";
-import type { Translate } from "./objects";
+import type { ObjectRef, Translate } from "./objects";
 import { useAppStore } from "./store";
 import type { Undoable } from "./undo";
 
@@ -61,27 +61,35 @@ export function notesCiting(
   documentIds: ReadonlySet<string>,
   minds: readonly Mind[],
   byNote: ReadonlyMap<string, readonly CitedDocument[]>,
+  excludeMindIds?: ReadonlySet<string>,
 ): CitingNote[] {
   const found: CitingNote[] = [];
   for (const mind of minds) {
-    if (!isListedMind(mind)) continue;
+    if (!isListedMind(mind) || excludeMindIds?.has(mind.id)) continue;
     const place = byNote.get(mind.id)?.find((each) => documentIds.has(each.documentId));
     if (place) found.push({ mind, blockId: place.blockId });
   }
   return found;
 }
 
-export function citingNotesNow(documentIds: readonly string[]): CitingNote[] {
+export function citingNotesNow(
+  documentIds: readonly string[],
+  excludeMindIds?: ReadonlySet<string>,
+): CitingNote[] {
   return notesCiting(
     new Set(documentIds),
     useAppStore.getState().minds,
     useCitedIn.getState().byNote,
+    excludeMindIds,
   );
 }
 
 /** How many Notes cite the Documents being deleted, for the line that says so; null when none do. */
-export function citedInWords(documentIds: readonly string[]): ((t: Translate) => string) | null {
-  const count = citingNotesNow(documentIds).length;
+export function citedInWords(
+  documentIds: readonly string[],
+  excludeMindIds?: ReadonlySet<string>,
+): ((t: Translate) => string) | null {
+  const count = citingNotesNow(documentIds, excludeMindIds).length;
   if (count === 0) return null;
   const one = count === 1;
   const key =
@@ -96,11 +104,25 @@ export function citedInWords(documentIds: readonly string[]): ((t: Translate) =>
 }
 
 /** Appends how many Notes cite these Documents to a delete line when any do. */
-export function withCitedIn(said: WordsInLine, documentIds: readonly string[]): WordsInLine {
-  const cited = citedInWords(documentIds);
+export function withCitedIn(
+  said: WordsInLine,
+  documentIds: readonly string[],
+  excludeMindIds?: ReadonlySet<string>,
+): WordsInLine {
+  const cited = citedInWords(documentIds, excludeMindIds);
   return cited
     ? (t, cut) => t("object.withCitedIn", { said: said(t, cut), cited: cited(t) })
     : said;
+}
+
+/** Appends citing Notes to a mixed selection's delete line, ignoring Notes deleted in the same step. */
+export function withCitedInSelection(said: WordsInLine, items: readonly ObjectRef[]): WordsInLine {
+  const liveDocs = new Set(useAppStore.getState().documents.map((each) => each.id));
+  const documentIds = items.flatMap((each) =>
+    each.kind === "document" && liveDocs.has(each.id) ? [each.id] : [],
+  );
+  const deletedMinds = new Set(items.flatMap((each) => (each.kind === "mind" ? [each.id] : [])));
+  return withCitedIn(said, documentIds, deletedMinds);
 }
 
 /** Sets a Document delete step's Undo line, naming a kept file on disk and citing Notes (#345). */
@@ -153,13 +175,27 @@ export function selectCitation(editor: Editor, blockId: string, documentId: stri
   return true;
 }
 
+/** Selects the Block's Citation of the Document, or the Block itself (such as a leaf chart atom). */
+export function focusCitationInBlock(editor: Editor, blockId: string, documentId: string): boolean {
+  if (selectCitation(editor, blockId, documentId)) return true;
+  const block = findBlock(editor.state.doc, blockId);
+  if (!block) return false;
+  openTabAt(editor, block.pos);
+  if (block.node.isAtom && NodeSelection.isSelectable(block.node)) {
+    const { state, view } = editor;
+    view.dispatch(
+      state.tr.setSelection(NodeSelection.create(state.doc, block.pos)).scrollIntoView(),
+    );
+    view.focus();
+    return true;
+  }
+  return cursorAtBlock(editor, blockId);
+}
+
 /** Opens the Note at its first Citation of the Document: at its Block when the Citation is in a chart. */
 export async function openAtCitation(note: CitingNote, documentId: string): Promise<void> {
   useInfo.getState().close();
   useAppStore.getState().openMind(note.mind.id);
-  const editor = await noteShowing(note.blockId);
-  if (!editor || selectCitation(editor, note.blockId, documentId)) return;
-  const block = findBlock(editor.state.doc, note.blockId);
-  if (block) openTabAt(editor, block.pos + 1);
-  cursorAtBlock(editor, note.blockId);
+  const editor = await noteShowing(note.blockId, note.mind.id);
+  if (editor) focusCitationInBlock(editor, note.blockId, documentId);
 }

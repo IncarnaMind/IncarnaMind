@@ -175,6 +175,103 @@ describe("which Notes cite a Document", () => {
     await vi.waitFor(async () => {
       expect((await notesCiting(later, "lease")).map((each) => each.mindId)).toEqual([id]);
     }, SOON);
+
+    await later.deleteMind(id);
+    await later.deletePermanently([{ kind: "mind", id }]);
+    expect(await notesCiting(later, "lease")).toEqual([]);
+  });
+
+  test("a soft-deleted Note restored while the startup walk is still running keeps its Citations", async () => {
+    const dataDir = await createTempDataFolder();
+    const seed = startCore(dataDir);
+    seed.close();
+
+    const now = "2026-12-20T00:00:00.000Z";
+    const restoredId = "mind-restored-mid-walk";
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      db.transaction(() => {
+        for (let m = 0; m < 300; m++) {
+          const mindId = `mind-live-${m}`;
+          db.run(
+            `INSERT INTO minds (id, title, kind, created_at, updated_at)
+             VALUES (?, ?, 'mind', ?, ?)`,
+            [mindId, `Live ${m}`, now, now],
+          );
+          const ydoc = new Y.Doc();
+          const fragment = ydoc.getXmlFragment(MIND_CONTENT_FIELD);
+          ydoc.transact(() => {
+            for (let c = 0; c < 10; c++) {
+              const p = new Y.XmlElement("paragraph");
+              p.setAttribute(BLOCK_ID_ATTRIBUTE, `b-${m}-${c}`);
+              const text = new Y.XmlText();
+              text.insert(0, `Line ${c} `);
+              const citation = new Y.XmlElement(CITATION_NODE);
+              citation.setAttribute("documentId", `other-${m % 20}`);
+              citation.setAttribute("documentName", "Other.pdf");
+              citation.setAttribute("passageId", `p-${m}-${c}`);
+              citation.setAttribute("contentHash", "h");
+              p.insert(0, [text, citation]);
+              fragment.insert(c, [p]);
+            }
+          });
+          db.run(
+            `INSERT INTO mind_updates (id, mind_id, data, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?)`,
+            [randomUUID(), mindId, Y.encodeStateAsUpdate(ydoc), now, now],
+          );
+          ydoc.destroy();
+        }
+        // Soft-deleted Note sits at the end of unread when the walk starts.
+        db.run(
+          `INSERT INTO minds (id, title, kind, created_at, updated_at, deleted_at)
+           VALUES (?, 'Restored mid-walk', 'mind', ?, ?, ?)`,
+          [restoredId, now, now, now],
+        );
+        const ydoc = new Y.Doc();
+        const fragment = ydoc.getXmlFragment(MIND_CONTENT_FIELD);
+        ydoc.transact(() => {
+          const p = new Y.XmlElement("paragraph");
+          p.setAttribute(BLOCK_ID_ATTRIBUTE, "b-restored");
+          const citation = new Y.XmlElement(CITATION_NODE);
+          citation.setAttribute("documentId", "lease-mid-walk");
+          citation.setAttribute("documentName", "Lease.pdf");
+          citation.setAttribute("passageId", "p-restored");
+          citation.setAttribute("contentHash", "h");
+          p.insert(0, [citation]);
+          fragment.insert(0, [p]);
+        });
+        db.run(
+          `INSERT INTO mind_updates (id, mind_id, data, created_at, updated_at, deleted_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [randomUUID(), restoredId, Y.encodeStateAsUpdate(ydoc), now, now, now],
+        );
+        ydoc.destroy();
+      });
+    } finally {
+      db.close();
+    }
+
+    const core = startCore(dataDir);
+    // Let slice 1 snapshot `unread`, then restore and flush mindIndex while walk() still runs.
+    await vi.waitFor(async () => expect((await core.listCitedIn()).length).toBeGreaterThan(0), {
+      timeout: 5_000,
+      interval: 1,
+    });
+    await core.restore([{ kind: "mind", id: restoredId }]);
+    await core.searchMinds("Line");
+
+    // Wait for every background walk slice to finish.
+    await vi.waitFor(
+      async () => expect((await core.listCitedIn()).length).toBeGreaterThanOrEqual(300),
+      {
+        timeout: 20_000,
+        interval: 20,
+      },
+    );
+    expect(await notesCiting(core, "lease-mid-walk")).toEqual([
+      { mindId: restoredId, blockId: "b-restored" },
+    ]);
   });
 
   test("a Document's new version, its move, and merging with its copy keep the Notes citing it", async () => {

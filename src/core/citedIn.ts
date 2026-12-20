@@ -41,7 +41,8 @@ export function createCitedIn(
   changed: (notes: NoteCitations[]) => void,
 ) {
   const byNote = new Map<string, CitedDocument[]>();
-  let unread: { id: string; deleted: boolean }[] | null = null;
+  const seen = new Set<string>();
+  let unread: string[] | null = null;
   let walking: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
 
@@ -63,21 +64,35 @@ export function createCitedIn(
     return { mindId, cited };
   };
 
+  const readOne = (mindId: string): NoteCitations | null => {
+    seen.add(mindId);
+    const row = db.get<{ deleted: number }>(
+      "SELECT deleted_at IS NOT NULL AS deleted FROM minds WHERE id = ? AND purged_at IS NULL",
+      [mindId],
+    );
+    return row
+      ? readNote(mindId, row.deleted === 1)
+      : byNote.delete(mindId)
+        ? { mindId, cited: [] }
+        : null;
+  };
+
   const walk = () => {
     walking = undefined;
     if (closed) return;
     unread ??= db
-      .all<{ id: string; deleted: number }>(
-        `SELECT id, deleted_at IS NOT NULL AS deleted FROM minds
+      .all<{ id: string }>(
+        `SELECT id FROM minds
          WHERE purged_at IS NULL
          ORDER BY deleted_at IS NOT NULL, updated_at DESC`,
       )
-      .map((row) => ({ id: row.id, deleted: row.deleted === 1 }));
+      .map((row) => row.id);
     const read: NoteCitations[] = [];
     const until = performance.now() + SLICE_MS;
     do {
       const next = unread.shift();
-      const note = next && readNote(next.id, next.deleted);
+      if (next === undefined || seen.has(next)) continue;
+      const note = readOne(next);
       if (note) read.push(note);
     } while (unread.length > 0 && performance.now() < until);
     if (read.length > 0) changed(read);
@@ -97,16 +112,19 @@ export function createCitedIn(
     /** A Note was read again after a change, or restored. */
     read(mindId: string): void {
       if (closed) return;
-      const row = db.get<{ deleted: number }>(
-        "SELECT deleted_at IS NOT NULL AS deleted FROM minds WHERE id = ? AND purged_at IS NULL",
-        [mindId],
-      );
-      const note = row
-        ? readNote(mindId, row.deleted === 1)
-        : byNote.delete(mindId)
-          ? { mindId, cited: [] }
-          : null;
+      const note = readOne(mindId);
       if (note) changed([note]);
+    },
+
+    /** Drops Notes deleted permanently from Recently deleted. */
+    forget(mindIds: readonly string[]): void {
+      if (closed) return;
+      const gone: NoteCitations[] = [];
+      for (const mindId of mindIds) {
+        seen.add(mindId);
+        if (byNote.delete(mindId)) gone.push({ mindId, cited: [] });
+      }
+      if (gone.length > 0) changed(gone);
     },
 
     /** See `CoreApi.listCitedIn`: the Notes read so far; the rest come as they are read. */
