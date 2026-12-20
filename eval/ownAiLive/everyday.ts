@@ -31,15 +31,12 @@ import {
 } from "./everydayFixtures";
 import type { EverydayRequestKind } from "./everydayMeta";
 import {
-  detectWireProgramError,
   type EverydayEditScore,
   type EverydayQuestionScore,
   type EverydaySummaryScore,
   extractNoteParagraphs,
   extractOpenedDocumentsFromStandaloneTools,
   extractOpenedDocumentsFromSteps,
-  formatProgramError,
-  formatWireErrorObject,
   type StandaloneToolRecord,
   scoreEverydayEdit,
   scoreEverydayQuestion,
@@ -59,6 +56,7 @@ import {
   countReadableSentences,
   inspectNoteSnapshot,
 } from "./noteInspect";
+import { detectWireProgramError, formatProgramError, formatWireErrorObject } from "./programError";
 import type { OpenHostOptions } from "./shapeRegistry";
 import {
   buildRequestProfile,
