@@ -243,6 +243,21 @@ interface DocxDamage {
   embedded?: readonly { name: string; data: Buffer }[];
 }
 
+const WORD_MAIN = "application/vnd.openxmlformats-officedocument.wordprocessingml";
+
+const EMBEDDED_CONTENT_TYPES: Readonly<Record<string, string>> = {
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  bin: "application/vnd.openxmlformats-officedocument.oleObject",
+};
+
+const embeddedContentType = (name: string): string => {
+  const dot = name.lastIndexOf(".");
+  const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : "";
+  return EMBEDDED_CONTENT_TYPES[ext] ?? "application/octet-stream";
+};
+
 /**
  * A .docx of these paragraphs; a heading has its level, and a paragraph may have a comment. A
  * paragraph may end a Word section with its own header and footer (`endsSection`); the last
@@ -301,9 +316,29 @@ export function docxOf(
     )
     .join("");
   const core = coreProperties(options);
+  const overrides = [
+    `<Override PartName="/word/document.xml" ContentType="${WORD_MAIN}.document.main+xml"/>`,
+    `<Override PartName="/word/styles.xml" ContentType="${WORD_MAIN}.styles+xml"/>`,
+    ...runningParts.map(
+      ({ name, tag }) =>
+        `<Override PartName="/word/${escapeXml(name)}" ContentType="${WORD_MAIN}.${tag === "hdr" ? "header" : "footer"}+xml"/>`,
+    ),
+    ...(comments.length > 0
+      ? [`<Override PartName="/word/comments.xml" ContentType="${WORD_MAIN}.comments+xml"/>`]
+      : []),
+    ...(core.part
+      ? [
+          `<Override PartName="/${escapeXml(core.part.name)}" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>`,
+        ]
+      : []),
+    ...(options.embedded ?? []).map(
+      ({ name }) =>
+        `<Override PartName="/word/embeddings/${escapeXml(name)}" ContentType="${embeddedContentType(name)}"/>`,
+    ),
+  ].join("");
   return buildZip(
     [
-      { name: "[Content_Types].xml", data: CONTENT_TYPES("") },
+      { name: "[Content_Types].xml", data: CONTENT_TYPES(overrides) },
       {
         name: "_rels/.rels",
         data: packageRelationships([
@@ -318,7 +353,11 @@ export function docxOf(
             ({ id, name, tag }) =>
               `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${tag === "hdr" ? "header" : "footer"}" Target="${name}"/>`,
           )
-          .join("")}${(options.embedded ?? [])
+          .join("")}${
+          comments.length > 0
+            ? `<Relationship Id="rIdComments" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>`
+            : ""
+        }${(options.embedded ?? [])
           .map(
             ({ name }, index) =>
               `<Relationship Id="rIdEmbedded${index + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="embeddings/${name}"/>`,
