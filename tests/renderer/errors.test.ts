@@ -1,7 +1,12 @@
 import { describe, expect, test } from "vitest";
 import { InvalidInputError, NotFoundError, TranslatableError } from "../../src/core/errors";
 import type { Language } from "../../src/core/language";
-import { describeError, errorMessage, providerErrorText } from "../../src/renderer/src/errors";
+import {
+  describeError,
+  errorMessage,
+  providerErrorText,
+  saveErrorMessage,
+} from "../../src/renderer/src/errors";
 import { errorForWindow } from "../../src/shared/errorWording";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 
@@ -193,6 +198,47 @@ describe("a failure of the system's", () => {
 
   test("a sentence of the core's that names no code keeps its own words", () => {
     expect(describeError(new Error("Choose the folder that holds them now.")).reason).toBeNull();
+  });
+
+  test("saveErrorMessage keeps the short save reason while errorMessage keeps the system sentence", () => {
+    const gone = ipc(
+      "core:saveMindExport",
+      "Error",
+      "ENOENT: no such file or directory, open '/gone/Tides.pdf'",
+    );
+    expect(errorMessage(gone, english)).toBe("That file or folder isn’t there any more.");
+    expect(saveErrorMessage(gone, english)).toBe("the folder isn’t there any more");
+    expect(saveErrorMessage(gone, words("zh-CN"))).toBe("这个文件夹已不存在");
+
+    const readOnly = ipc(
+      "core:saveMindExport",
+      "Error",
+      "EACCES: permission denied, open '/ro/Tides.docx'",
+    );
+    expect(errorMessage(readOnly, english)).toBe(
+      "IncarnaMind isn’t allowed to change that file or folder.",
+    );
+    expect(saveErrorMessage(readOnly, english)).toBe("the folder is read-only");
+    expect(saveErrorMessage(readOnly, words("zh-CN"))).toBe("这个文件夹是只读的");
+
+    const busy = ipc(
+      "core:saveMindExport",
+      "Error",
+      "EBUSY: resource busy or locked, open '/Exports/Tides.docx'",
+    );
+    expect(saveErrorMessage(busy, english)).toBe(
+      "“Tides.docx” is open in another program, so close it and try again",
+    );
+
+    expect(saveErrorMessage(crossed("core:saveMindExport", tooLong()), words("zh-CN"))).toBe(
+      "文档名称不能超过 500 个字符。",
+    );
+    expect(saveErrorMessage(new TypeError("Cannot read properties of undefined"), english)).toBe(
+      translate("en", "error.action.plain"),
+    );
+    expect(saveErrorMessage(new Error("Something else happened."), english)).toBe(
+      "Something else happened.",
+    );
   });
 });
 

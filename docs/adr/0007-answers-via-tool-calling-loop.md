@@ -1,3 +1,7 @@
+---
+status: narrowed by #4689 (#4723, #4741, #4747) — the built-in assistant's general Answer loop, end-of-turn change/tool claim checks, in-app Connectors and in-app Skills were removed; the Tool-calling loop stays for Checks, Call help and a Meeting's notes (#4705, #4718)
+---
+
 # Answers are produced by a tool-calling loop, not a fixed pipeline
 
 ## Context

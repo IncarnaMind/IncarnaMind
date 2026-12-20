@@ -68,7 +68,6 @@ import type { LocalServers } from "./providers/localServers";
 import type { ChatModelFactory } from "./providers/models";
 import type { OllamaModels } from "./providers/ollamaModels";
 import type { RerankingModelFactory } from "./providers/rerank";
-import type { CodeHost } from "./runCode";
 import type { RunEngine } from "./runs/engine";
 import type { PaceTimers } from "./sources/pace";
 import type { SourceProviderUrls } from "./sources/providers";
@@ -1330,14 +1329,8 @@ export interface CoreAdapters {
    */
   executor?: Executor;
   /**
-   * Runs `run_code` (ADR-0025), on an `executor` at level "os" only: the host copies the
-   * Documents, runs the code with IncarnaMind's own Python or bash, and reads back what it left.
-   * Absent: no Answer is offered `run_code`.
-   */
-  codeRuntime?: CodeHost;
-  /**
    * Facts laid over every source's for a model, `provider` as the catalog names it: a test's, to
-   * turn a Tool on or off for a model whatever the catalog says (`codeTool: false`). The app passes
+   * turn a Tool on or off for a model whatever the catalog says. The app passes
    * none.
    */
   modelFacts?(provider: string, modelId: string): ModelFactsLayer | undefined;

@@ -229,28 +229,9 @@ export function folderTarget(
   };
 }
 
-/** A Folder being dragged: onto another to nest it, or onto the tree's top level to take it out. */
+/** A Folder being dragged onto another to nest it. */
 export function folderDrag(folder: { id: string; name: string }, from: SelectSurface): ObjectDrag {
   return { refs: [{ kind: "folder", id: folder.id }], name: folder.name, from };
-}
-
-/** The tree's top level: a Folder dropped there comes out of the Folder it is in. */
-export function folderTopTarget(): DropTarget<FolderPlace> {
-  return {
-    accepts(dragged) {
-      if (dragged.kind !== "objects") return null;
-      const folders = foldersDragged(dragged.refs);
-      if (!onlyFolders(dragged.refs, folders)) return null;
-      const parentOf = new Map(groupsNow().map((group) => [group.id, group.parentId] as const));
-      if (!folders.some((folder) => (parentOf.get(folder) ?? null) !== null)) return null;
-      return { kind: "move", place: "into", said: (t) => t("drop.topLevel") };
-    },
-    drop(dropped) {
-      const folders = dropped.kind === "objects" ? foldersDragged(dropped.refs) : [];
-      if (folders.length > 0) void useAppStore.getState().moveFolders(folders, null);
-      return null;
-    },
-  };
 }
 
 /** Move to…: the same as a drop on the Folder (null: out of every Folder). */
