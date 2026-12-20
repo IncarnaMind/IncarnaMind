@@ -14,26 +14,6 @@ export const noteStartResult = <K extends "started" | "sent">(
   outside?: NoteScopeOutside | null,
 ) => ({ kind, pairing, conversationId, turnId, model, ...(outside && { scopeOutside: outside }) });
 
-/** Live Tag ids among `wantedTags` that appear on at least one Document in `readable` (#4275). */
-export function readableTagIds(
-  db: Database,
-  wantedTags: readonly string[] | undefined,
-  shareTagNames: boolean,
-  readable: ReadonlySet<string>,
-): string[] {
-  if (!wantedTags?.length || !shareTagNames || readable.size === 0) return [];
-  const rows = db.all<{ tag_id: string }>(
-    `SELECT DISTINCT dt.tag_id FROM document_tags dt
-     JOIN tags t ON t.id = dt.tag_id AND t.deleted_at IS NULL
-     WHERE dt.deleted_at IS NULL
-       AND dt.tag_id IN (SELECT value FROM json_each(?))
-       AND dt.document_id IN (SELECT value FROM json_each(?))`,
-    [JSON.stringify(wantedTags), JSON.stringify([...readable])],
-  );
-  const allowed = new Set(rows.map((row) => row.tag_id));
-  return wantedTags.filter((id) => allowed.has(id));
-}
-
 /** Live Document ids carrying any of `tagIds`. */
 export function liveDocumentsWithTags(db: Database, tagIds: readonly string[]): string[] {
   if (tagIds.length === 0) return [];
@@ -74,11 +54,7 @@ export function noteDefaultSearchDocuments(
 
 export interface ResolveNoteScopeOutsideDeps {
   chosen: SearchScope | null;
-  reads(scope: {
-    folderIds: readonly string[];
-    documentIds: readonly string[];
-    tagIds?: readonly string[];
-  }): {
+  reads(scope: { folderIds: readonly string[]; documentIds: readonly string[] }): {
     folderIds: string[];
     documentIds: string[];
   };

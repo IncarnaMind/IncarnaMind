@@ -39,17 +39,11 @@ export function defaultNoteSearchScope(
 
 export interface ResolveNoteSearchScopeDeps {
   chosen: SearchScope | null;
-  reads(scope: {
-    folderIds: readonly string[];
-    documentIds: readonly string[];
-    tagIds?: readonly string[];
-  }): {
+  reads(scope: { folderIds: readonly string[]; documentIds: readonly string[] }): {
     folderIds: string[];
     documentIds: string[];
-    tagIds?: string[];
   };
   folders(): readonly { id: string; name: string }[];
-  tags(): readonly { id: string; name: string }[];
   documents(ids: readonly string[]): readonly { id: string; name: string }[];
   tagDocuments?(tagIds: readonly string[]): readonly string[];
   folderParts(folderId: string): AgentNoteFolderParts | null;
@@ -57,7 +51,7 @@ export interface ResolveNoteSearchScopeDeps {
 }
 
 /**
- * Resolves a Note's chosen Search scope into the named Folders, Documents, Tags, and (for a
+ * Resolves a Note's chosen Search scope into the named Folders, Documents, and (for a
  * single Folder) folder parts that `promptOf` includes in each request (#4275).
  */
 export function resolveNoteSearchScope(
@@ -68,17 +62,11 @@ export function resolveNoteSearchScope(
   const allowed = deps.reads({
     folderIds: chosen.folderIds,
     documentIds: chosen.documentIds,
-    tagIds: chosen.tagIds,
   });
   const folderById = new Map(deps.folders().map((each) => [each.id, each.name]));
-  const tagById = new Map(deps.tags().map((each) => [each.id, each.name]));
   const docById = new Map(deps.documents(allowed.documentIds).map((each) => [each.id, each.name]));
   const folders = allowed.folderIds.flatMap((id) => {
     const name = folderById.get(id);
-    return name !== undefined ? [{ id, name }] : [];
-  });
-  const tags = (allowed.tagIds ?? []).flatMap((id) => {
-    const name = tagById.get(id);
     return name !== undefined ? [{ id, name }] : [];
   });
   const documents = allowed.documentIds.flatMap((id) => {
@@ -86,7 +74,7 @@ export function resolveNoteSearchScope(
     return name !== undefined ? [{ id, name }] : [];
   });
   // Preserve an empty chosen scope object so callers don't fall back to the Note's Folder when every chosen item became unreachable (#4275).
-  if (folders.length === 0 && tags.length === 0 && documents.length === 0) {
+  if (folders.length === 0 && documents.length === 0) {
     let narrowed = false;
     if (deps.hasTranscript?.()) {
       const tagDocs = chosen.tagIds.length > 0 ? (deps.tagDocuments?.(chosen.tagIds) ?? []) : [];
@@ -104,7 +92,6 @@ export function resolveNoteSearchScope(
   return {
     folders,
     documents,
-    ...(tags.length > 0 && { tags }),
     ...(folderParts && { folderParts }),
   };
 }
@@ -153,14 +140,10 @@ export function createNoteScopeCallbacks(deps: {
   agents: {
     reads(
       pairingId: string,
-      scope: {
-        folderIds: readonly string[];
-        documentIds: readonly string[];
-        tagIds?: readonly string[];
-      },
+      scope: { folderIds: readonly string[]; documentIds: readonly string[] },
       mindId: string,
       opts?: { hosted?: boolean },
-    ): { folderIds: string[]; documentIds: string[]; tagIds?: string[] };
+    ): { folderIds: string[]; documentIds: string[] };
     settings(): { pairings: readonly { id: string; folderIds: readonly string[] }[] };
     folderParts(
       pairingId: string,
@@ -174,16 +157,11 @@ export function createNoteScopeCallbacks(deps: {
     wallOf(folderId: string): string | null;
     folderOfDocument(documentId: string): string | null;
   };
-  tags(): readonly { id: string; name: string }[];
   documents(ids: readonly string[]): readonly Document[];
 }) {
   const reads = (
     pid: string,
-    scope: {
-      folderIds: readonly string[];
-      documentIds: readonly string[];
-      tagIds?: readonly string[];
-    },
+    scope: { folderIds: readonly string[]; documentIds: readonly string[] },
     mid: string,
   ) => deps.agents.reads(pid, scope, mid, { hosted: true });
   return {
@@ -204,7 +182,6 @@ export function createNoteScopeCallbacks(deps: {
         chosen: deps.readMindScope(mindId),
         reads: (scope) => reads(pairingId, scope, mindId),
         folders: () => deps.library.folders(),
-        tags: deps.tags,
         documents: deps.documents,
         tagDocuments: (tagIds) => liveDocumentsWithTags(deps.db, tagIds),
         folderParts: (folderId) =>

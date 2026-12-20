@@ -197,7 +197,6 @@ function filesScopeLines(scope: AgentNoteSearchScope | null, dir: string): strin
   if (scope === null) return [];
   const items = [
     ...scope.folders.map((each) => `Folder “${each.name}”`),
-    ...(scope.tags ?? []).map((each) => `Tag “${each.name}”`),
     ...scope.documents.map((each) => `“${each.name}”`),
   ];
   if (items.length === 0) {
