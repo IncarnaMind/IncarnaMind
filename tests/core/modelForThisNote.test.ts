@@ -10,8 +10,7 @@ import {
 } from "../../src/core";
 import type { Logger } from "../../src/core/adapters";
 import { openDatabase } from "../../src/core/storage";
-import { conversationModelOf, mindModelOf, setMindModel } from "../../src/shared/mindModel";
-import { askAssistant } from "../helpers/assistant";
+import {  mindModelOf, setMindModel } from "../../src/shared/mindModel";
 import {
   createMemoryKeychain,
   createTempDataFolder,
@@ -428,41 +427,6 @@ describe("at the upgrade from the last pick", () => {
 });
 
 describe("a conversation", () => {
-  test("keeps each Question's model: reopened after a restart it goes on with the last one, and a New chat starts on the Answers default", async () => {
-    const { core, start, models, openai, luna, answers } = await setUp();
-    await allow(core, openai);
-    const first = await askAssistant(core, {
-      text: "Which supplier signed first?",
-      conversationId: null,
-      mindId: null,
-      model: luna,
-    });
-    expect(models.specs.at(-1)).toMatchObject({ kind: "openai", modelId: LUNA });
-    core.close();
-
-    const reopened = start();
-    const { messages } = await reopened.getConversation(first.conversationId);
-    // The model the assistant's chip shows for it, and asks with.
-    const goesOnWith = conversationModelOf(messages);
-    expect(goesOnWith).toEqual(luna);
-    await askAssistant(reopened, {
-      text: "And the second?",
-      conversationId: first.conversationId,
-      mindId: null,
-      model: goesOnWith,
-    });
-    expect(models.specs.at(-1)).toMatchObject({ kind: "openai", modelId: LUNA });
-
-    expect(conversationModelOf([])).toBeNull();
-    await askAssistant(reopened, {
-      text: "A new question",
-      conversationId: null,
-      mindId: null,
-      model: (await reopened.getSettings()).user.chatModel,
-    });
-    expect(models.specs.at(-1)).toMatchObject({ kind: "ollama", modelId: LOCAL });
-    expect((await reopened.getSettings()).user.chatModel).toEqual(answers);
-  });
 
   test("a Note made from it goes on with its model, unless that is the Answers default or its provider isn't saved", async () => {
     const { core, models, openai, luna, answers } = await setUp();

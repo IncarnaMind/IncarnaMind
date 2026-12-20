@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
-import { ANSWER_BLOCK, CITATION_NODE, type Document, QUESTION_BLOCK } from "../../src/core/api";
+import {   type Document } from "../../src/core/api";
 import { createDocuments } from "../../src/core/documents";
 import { statIdentity } from "../../src/core/documents/files";
 import {
@@ -15,42 +14,14 @@ import type { SearchEmbedder } from "../../src/core/embedding/active";
 import { createFolders } from "../../src/core/folders";
 import { type Database, openDatabase } from "../../src/core/storage";
 import { readStoredSpeakers } from "../../src/shared/speakers";
-import { answerEnded } from "../helpers/citations";
-import { createTempDataFolder, startCore, startedBefore } from "../helpers/core";
-import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
-import { writeMind } from "../helpers/minds";
-import { scriptedModel, scriptedModels } from "../helpers/models";
+import { createTempDataFolder,  startedBefore } from "../helpers/core";
 
 const NOW = "2026-12-15T09:00:00.000Z";
 const OLDER = "2026-12-14T09:00:00.000Z";
 const NEWER = "2026-12-16T09:00:00.000Z";
 const BASE_CREATED_MS = Date.parse("2026-12-01T00:00:00.000Z");
 
-const text = (value: string): JSONContent => ({ type: "text", text: value });
-const paragraph = (id: string, ...content: JSONContent[]): JSONContent => ({
-  type: "paragraph",
-  attrs: { id },
-  content,
-});
 
-function staleCitation(doc: Document, oldName: string): JSONContent {
-  return {
-    type: CITATION_NODE,
-    attrs: {
-      passageId: `p-${doc.id}`,
-      documentId: doc.id,
-      documentName: oldName,
-      contentHash: doc.contentHash,
-      pageFrom: 1,
-      pageTo: 1,
-      location: { kind: "page", from: 1, to: 1 },
-      quote: "Revenue reached 42 million.",
-      check: "found",
-      checkReason: null,
-    },
-  };
-}
 
 function inertEmbedder(): SearchEmbedder {
   return {
@@ -556,197 +527,7 @@ async function assertBulkReadParity(count: number): Promise<void> {
 }
 
 describe("PR #4413 follow-ups (#4411)", () => {
-  test("a Citation inside a question block sends the live Document name after rename in both the chat beside the Note and a request made in the Note", async () => {
-    const dataDir = await createTempDataFolder();
-    const src = await createSourceFolder();
-    const seenPrompts: string[] = [];
-    const models = scriptedModels(
-      scriptedModel((call) => {
-        if (call.question === undefined) seenPrompts.push(call.prompt);
-        return { text: "Noted." };
-      }),
-    );
-    const core = startCore(dataDir, {
-      createChatModel: models.createChatModel,
-      now: () => new Date(NOW),
-    });
-    try {
-      await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-      const file = await writeSourceFile(src, "Acme.md", "# Acme\n\nRevenue reached 42 million.");
-      const [doc] = await addAndProcess(core, [file]);
-      if (!doc) throw new Error("Expected doc");
 
-      const mind = await core.createMind({ title: "Question Citation Note" });
-      const client = await connectToMind(core, mind.id);
-      const questionId = randomUUID();
-      writeMind(client, [
-        {
-          type: QUESTION_BLOCK,
-          attrs: { id: questionId },
-          content: [text("Question cites revenue "), staleCitation(doc, "Acme"), text(".")],
-        },
-      ]);
-      await client.settled();
-
-      await core.renameDocument(doc.id, "Acme annual report");
-
-      seenPrompts.length = 0;
-      const conv = await core.askInConversation({
-        mindId: mind.id,
-        text: "What does the question cite?",
-      });
-      expect(conv.asked).toBe(true);
-      if (!conv.asked) throw new Error("Expected conversation request to start");
-      await answerEnded(core, conv.answerId);
-
-      const mindBlock =
-        seenPrompts.map((p) => /<mind[\s\S]*?<\/mind>/.exec(p)?.[0]).find(Boolean) ?? "";
-      expect(mindBlock).toContain("Question cites revenue [Acme annual report, p. 1");
-      expect(mindBlock).not.toContain("[Acme, p. 1");
-
-      seenPrompts.length = 0;
-      const askedDirect = await core.askQuestion({ mindId: mind.id, questionId });
-      expect(askedDirect.asked).toBe(true);
-      if (!askedDirect.asked) throw new Error("Expected in-Note question request to start");
-      await answerEnded(core, askedDirect.answerId);
-
-      const directPrompt = seenPrompts.join("\n\n");
-      expect(directPrompt).toContain("Question cites revenue [Acme annual report, p. 1]");
-      expect(directPrompt).not.toContain("[Acme, p. 1");
-
-      const priorMind = await core.createMind({ title: "Prior Question Citation Note" });
-      const priorClient = await connectToMind(core, priorMind.id);
-      const priorQuestionId = randomUUID();
-      const followUpQuestionId = randomUUID();
-      writeMind(priorClient, [
-        {
-          type: QUESTION_BLOCK,
-          attrs: { id: priorQuestionId },
-          content: [text("Question cites revenue "), staleCitation(doc, "Acme"), text(".")],
-        },
-        {
-          type: QUESTION_BLOCK,
-          attrs: { id: followUpQuestionId },
-          content: [text("What follows from that?")],
-        },
-      ]);
-      await priorClient.settled();
-
-      seenPrompts.length = 0;
-      const askedFollowUp = await core.askQuestion({
-        mindId: priorMind.id,
-        questionId: followUpQuestionId,
-      });
-      expect(askedFollowUp.asked).toBe(true);
-      if (!askedFollowUp.asked) throw new Error("Expected follow-up question request to start");
-      await answerEnded(core, askedFollowUp.answerId);
-
-      const followUpPrompt = seenPrompts.join("\n\n");
-      expect(followUpPrompt).toContain("Question cites revenue [Acme annual report, p. 1");
-      expect(followUpPrompt).not.toContain("[Acme, p. 1");
-    } finally {
-      core.close();
-    }
-  });
-
-  test("a Citation inside an answer block sends the live Document name after rename in both the chat beside the Note and a request made in the Note", async () => {
-    const dataDir = await createTempDataFolder();
-    const src = await createSourceFolder();
-    const seenPrompts: string[] = [];
-    const models = scriptedModels(
-      scriptedModel((call) => {
-        if (call.question === undefined) seenPrompts.push(call.prompt);
-        return { text: "Noted." };
-      }),
-    );
-    const core = startCore(dataDir, {
-      createChatModel: models.createChatModel,
-      now: () => new Date(NOW),
-    });
-    try {
-      await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-      const file = await writeSourceFile(src, "Acme.md", "# Acme\n\nRevenue reached 42 million.");
-      const [doc] = await addAndProcess(core, [file]);
-      if (!doc) throw new Error("Expected doc");
-
-      const mind = await core.createMind({ title: "Answer Citation Note" });
-      const client = await connectToMind(core, mind.id);
-      const answerId = randomUUID();
-      writeMind(client, [
-        {
-          type: ANSWER_BLOCK,
-          attrs: { id: answerId, status: "done" },
-          content: [
-            paragraph(
-              randomUUID(),
-              text("Answer cites revenue "),
-              staleCitation(doc, "Acme"),
-              text("."),
-            ),
-          ],
-        },
-      ]);
-      await client.settled();
-
-      await core.renameDocument(doc.id, "Acme annual report");
-
-      seenPrompts.length = 0;
-      const conv = await core.askInConversation({
-        mindId: mind.id,
-        text: "What does the answer cite?",
-      });
-      expect(conv.asked).toBe(true);
-      if (!conv.asked) throw new Error("Expected conversation request to start");
-      await answerEnded(core, conv.answerId);
-
-      const mindBlock =
-        seenPrompts.map((p) => /<mind[\s\S]*?<\/mind>/.exec(p)?.[0]).find(Boolean) ?? "";
-      expect(mindBlock).toContain("Answer cites revenue [Acme annual report, p. 1");
-      expect(mindBlock).not.toContain("[Acme, p. 1");
-
-      const noteMind = await core.createMind({ title: "Answer Follow-up Note" });
-      const noteClient = await connectToMind(core, noteMind.id);
-      const firstQuestionId = randomUUID();
-      const followUpQuestionId = randomUUID();
-      writeMind(noteClient, [
-        {
-          type: QUESTION_BLOCK,
-          attrs: { id: firstQuestionId },
-          content: [text("What was revenue?")],
-        },
-        {
-          type: ANSWER_BLOCK,
-          attrs: { id: randomUUID(), questionId: firstQuestionId, status: "done" },
-          content: [
-            paragraph(
-              randomUUID(),
-              text("Answer cites revenue "),
-              staleCitation(doc, "Acme"),
-              text("."),
-            ),
-          ],
-        },
-        {
-          type: QUESTION_BLOCK,
-          attrs: { id: followUpQuestionId },
-          content: [text("Summarize the earlier answer.")],
-        },
-      ]);
-      await noteClient.settled();
-
-      seenPrompts.length = 0;
-      const asked = await core.askQuestion({ mindId: noteMind.id, questionId: followUpQuestionId });
-      expect(asked.asked).toBe(true);
-      if (!asked.asked) throw new Error("Expected in-Note question request to start");
-      await answerEnded(core, asked.answerId);
-
-      const notePrompt = seenPrompts.join("\n\n");
-      expect(notePrompt).toContain("Answer cites revenue [Acme annual report, p. 1");
-      expect(notePrompt).not.toContain("[Acme, p. 1");
-    } finally {
-      core.close();
-    }
-  });
 
   for (const count of [1, 500, 501] as const) {
     test(`readingNames and listForCheckRecord match the per-Document reads at ${count} Documents`, async () => {

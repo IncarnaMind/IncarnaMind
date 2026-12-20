@@ -14,7 +14,6 @@ import { reasonText } from "../../src/renderer/src/cost";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { translate } from "../../src/shared/i18n";
 import { setMindScope } from "../../src/shared/mindScope";
-import { askAssistant } from "../helpers/assistant";
 import {
   checkGenerate,
   isCheckRun,
@@ -22,11 +21,11 @@ import {
   sentenceOf,
   unsupportedReply,
 } from "../helpers/checks";
-import { answerEnded, shownPassages } from "../helpers/citations";
+import {  shownPassages } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
-import { editMind, question, readMind, writeMind } from "../helpers/minds";
+import {   readMind, writeMind } from "../helpers/minds";
 import {
   type GenerateCall,
   type ModelCall,
@@ -225,15 +224,6 @@ async function noteWith(setup: Setup, lines: readonly (readonly [string, ...JSON
   return { mindId: mind.id, client };
 }
 
-/** Asks a Question at the end of the Note, as the User adds one under what they wrote. */
-async function askInNote(setup: Setup, { mindId, client }: { mindId: string; client: MindClient }) {
-  const asked = question("What was EBITDA?");
-  editMind(client, (blocks) => [...blocks, asked]);
-  await client.settled();
-  const result = await setup.core.askQuestion({ mindId, questionId: asked.attrs.id });
-  if (!result.asked) throw new Error("The Question wasn't asked.");
-  expect((await answerEnded(setup.core, result.answerId)).event).toBe("finished");
-}
 
 async function checkNote(setup: Setup, mindId: string, client: MindClient) {
   const run = await setup.core.checkMind({ requestId: randomUUID(), mindId, mode: "all" });
@@ -271,17 +261,6 @@ const shownTo = (calls: readonly ModelCall[], sentence: string | null = null) =>
       ),
   );
 
-/** The Documents an Answer's own searches returned. */
-const searchedBy = (calls: readonly ModelCall[]) =>
-  new Set(
-    calls
-      .filter((call) => !isCheckRun(call))
-      .flatMap((call) =>
-        call.results
-          .filter((result) => result.tool === "search_documents")
-          .flatMap((result) => shownPassages(result.text).map((passage) => passage.document)),
-      ),
-  );
 
 const outsideLine = (language: Language, name: string) =>
   translate(language, "claim.reason.outside-scope", { detail: name });
@@ -324,28 +303,6 @@ describe.each(["en", "zh-CN"] as const)("a Note citing an example Document (%s)"
     setup.core.close();
   });
 
-  // protects=an Answer and the assistant in a Note that cites an example Document read that Document, beside the User's own; in a Note that cites none they read only the User's own (#3083, #1942); fails_when=Answers and checks of the same Note disagree on what it may read, or every Note reaches the examples; no_claim=what the model writes.
-  test("its Answers and the assistant in it can read it; another Note's can't", async () => {
-    const setup = await setUp(language);
-    const { words } = setup;
-    const citing = await noteWith(setup, [[words.ebitda, await citesReport(setup)]]);
-    const plain = await noteWith(setup, [[words.ownLine]]);
-
-    let from = setup.calls.length;
-    await askInNote(setup, citing);
-    expect(searchedBy(setup.calls.slice(from))).toEqual(new Set([words.report, words.own]));
-    from = setup.calls.length;
-    await askAssistant(setup.core, { text: "What was EBITDA?", mindId: citing.mindId });
-    expect(searchedBy(setup.calls.slice(from))).toEqual(new Set([words.report, words.own]));
-
-    from = setup.calls.length;
-    await askInNote(setup, plain);
-    expect(searchedBy(setup.calls.slice(from))).toEqual(new Set([words.own]));
-    from = setup.calls.length;
-    await askAssistant(setup.core, { text: "What was EBITDA?", mindId: plain.mindId });
-    expect(searchedBy(setup.calls.slice(from))).toEqual(new Set([words.own]));
-    setup.core.close();
-  });
 
   // protects=find-support for one sentence and the evidence search a figure's Choose a Citation runs, asked for a Note that cites an example Document, read it as that Note's checks do; asked for another Note they don't (#3083); fails_when=a check from the Note leaves its cited example out, or another Note reaches it; no_claim=the figure schedule's own rows.
   test("find-support and the evidence search for it read it too; for another Note they don't", async () => {

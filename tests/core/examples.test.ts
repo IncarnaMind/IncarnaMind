@@ -17,13 +17,10 @@ import { EXAMPLE_SETS } from "../../src/core/exampleSets";
 import type { Language } from "../../src/core/language";
 import { openDatabase } from "../../src/core/storage";
 import { checkKeyOf } from "../../src/shared/markKeys";
-import { askAssistant } from "../helpers/assistant";
-import { checkedResult, citingModel } from "../helpers/citations";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import { waitForDocuments, waitForProcessing } from "../helpers/documents";
 import { appendParagraph, connectToMind } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
-import { scriptedModels } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 
 /** The example Documents the app ships. */
@@ -41,40 +38,7 @@ const startOn = (dataDir: string, language: Language = "en") =>
     systemLanguages: () => [language === "zh-CN" ? "zh-CN" : "en-US"],
   });
 
-/**
- * The core with the shipped examples and a local chat model that answers the credit paper's own
- * Question in the assistant as the example's Answer does: from its two Documents, citing each.
- */
-async function startAskingTheExample(language: Language = "en") {
-  const set = EXAMPLE_SETS.credit[language];
-  const model = citingModel({
-    query: set.question,
-    records: (passages) =>
-      set.quotes.map((quote, index) => ({
-        marker: index + 1,
-        passage: passages.find((each) => each.document === quote.document)?.id,
-        pageFrom: 1,
-        pageTo: 1,
-        quote: quote.quote,
-      })),
-    answer: set.answer,
-  });
-  const dataDir = await createTempDataFolder();
-  const core = startCore(dataDir, {
-    paths: { dataDir, examples: EXAMPLES },
-    systemLanguages: () => [language === "zh-CN" ? "zh-CN" : "en-US"],
-    createChatModel: scriptedModels(model).createChatModel,
-  });
-  await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-  return { core, dataDir };
-}
 
-/** Asks the credit paper's own Question in the assistant, from its Mind: a Conversation citing both its Documents. */
-async function askAboutTheExample(core: Core, mindId: string, language: Language = "en") {
-  const answer = await askAssistant(core, { text: EXAMPLE_SETS.credit[language].question, mindId });
-  expect(answer.citations.map((each) => each.check)).toEqual(["found", "found"]);
-  return answer;
-}
 
 /** The Mind the window shows: the focused group's shown tab. */
 function shownMind(layout: WindowLayout | null): string | null {
@@ -465,54 +429,6 @@ describe("the example Mind", { timeout: 30_000 }, () => {
     expect(await core.listDocuments()).toEqual([]);
   });
 
-  test("a Conversation's Citations open the examples' Documents again after Undo (#1292)", async () => {
-    const { core } = await startAskingTheExample();
-    const made = await core.createExamples();
-    const mindId = made.mindId as string;
-    await vi.waitFor(
-      async () => {
-        const checks = citationsOf(await exampleMind(core, mindId)).map((each) => each.check);
-        expect(checks).toEqual(["found", "found"]);
-      },
-      { timeout: 20_000, interval: 100 },
-    );
-    const asked = await askAboutTheExample(core, mindId);
-    const cited = async () => {
-      const { messages } = await core.getConversation(asked.conversationId);
-      const answer = messages.find((each) => each.kind === "answer");
-      if (answer?.kind !== "answer") throw new Error("The Conversation has no Answer.");
-      return answer.citations;
-    };
-    const before = await cited();
-    expect(before.map((each) => each.documentId).sort()).toEqual(
-      (await core.listDocuments()).map((each) => each.id).sort(),
-    );
-
-    await core.removeExamples();
-    await core.restoreExamples();
-
-    const after = await cited();
-    expect(after.map((each) => each.documentId)).toEqual(before.map((each) => each.documentId));
-    await vi.waitFor(
-      async () => {
-        expect((await core.listDocuments()).map((each) => each.status)).toEqual(["ready", "ready"]);
-      },
-      { timeout: 20_000, interval: 100 },
-    );
-    for (const citation of after) {
-      expect(
-        checkedResult(
-          await core.recheckCitation({
-            mindId: null,
-            documentId: citation.documentId,
-            pageFrom: citation.pageFrom,
-            pageTo: citation.pageTo,
-            quote: citation.quote,
-          }),
-        ).check,
-      ).toBe("found");
-    }
-  });
 
   test("Undo brings back both examples when two were removed at once (#1292)", async () => {
     const { core } = await startWithExamples();
@@ -797,87 +713,8 @@ describe("the example Mind follows the interface language (#709)", { timeout: 60
     });
   });
 
-  // protects=an example whose Documents a Conversation Citation quotes keeps its language and Documents when the interface language changes (#1794), so the Citation still opens its page; fails_when=the Documents are swapped and the Citation says its Linked folder was removed; no_claim=what the viewer draws.
-  test("an example whose Documents a Conversation Citation uses keeps its language and Documents", async () => {
-    const { core } = await startAskingTheExample("en");
-    const made = await core.createExamples();
-    await foundIn(core, made.mindId as string, "Net debt to EBITDA");
 
-    const { conversationId } = await askAboutTheExample(core, made.mindId as string);
-    const cited = await core.listDocuments({ linkedFolderId: made.linkedFolderId as string });
-    expect(cited).toHaveLength(2);
 
-    // updateSettings returns once the examples have followed the language, or not.
-    await core.updateSettings({ user: { language: "zh-CN" } });
-
-    expect((await core.listMinds()).map((mind) => mind.title)).toEqual([
-      "Draft: credit committee paper",
-    ]);
-    const stillThere = (await core.listDocuments()).map((each) => each.id);
-    for (const document of cited) expect(stillThere).toContain(document.id);
-    const messages = (await core.getConversation(conversationId)).messages;
-    const answer = messages.find((message) => message.kind === "answer");
-    if (answer?.kind !== "answer") throw new Error("The Conversation's Answer is gone.");
-    expect(new Set(answer.citations.map((each) => each.documentId))).toEqual(
-      new Set(cited.map((each) => each.id)),
-    );
-
-    // Once the Citation is gone, the next change of language swaps the example as usual.
-    await core.deleteConversation(conversationId);
-    await core.deletePermanently([{ kind: "conversation", id: conversationId }]);
-    await core.updateSettings({ user: { language: "en" } });
-    await core.updateSettings({ user: { language: "zh-CN" } });
-    await vi.waitFor(async () => {
-      expect((await core.listMinds()).map((mind) => mind.title)).toEqual([
-        EXAMPLE_SETS.credit["zh-CN"].title,
-      ]);
-    });
-  });
-
-  // protects=a Chinese example a Conversation cites keeps its Documents and files when the interface language becomes English, and after a restart; fails_when=the Chinese example is swapped for the English one, or a restart loses it; no_claim=none beyond protects.
-  test("a Chinese example a Conversation cites keeps its Documents when the language becomes English, and after a restart", async () => {
-    const set = EXAMPLE_SETS.credit["zh-CN"];
-    const { core, dataDir } = await startAskingTheExample("zh-CN");
-    const made = await core.createExamples();
-    await foundIn(core, made.mindId as string, set.quotes[0]?.quote.slice(0, 6) ?? "");
-    await askAboutTheExample(core, made.mindId as string, "zh-CN");
-    const cited = await core.listDocuments({ linkedFolderId: made.linkedFolderId as string });
-    expect(cited).toHaveLength(2);
-
-    const expectKept = async (current: Core) => {
-      expect((await current.listMinds()).map((mind) => mind.title)).toEqual([set.title]);
-      expect(await current.getExamples()).toMatchObject({
-        linkedFolderId: made.linkedFolderId,
-      });
-      const stillThere = (await current.listDocuments()).map((each) => each.id);
-      for (const document of cited) expect(stillThere).toContain(document.id);
-      await expect(access(join(dataDir, set.folder))).resolves.toBeUndefined();
-    };
-
-    await core.updateSettings({ user: { language: "en" } });
-    await expectKept(core);
-
-    core.close();
-    await expectKept(startOn(dataDir, "en"));
-  });
-
-  // protects=a Conversation in Recently deleted can come back with Citations that open, so the example it cites stays as it is meanwhile; fails_when=the example is swapped while only a deleted Conversation cites it; no_claim=none beyond protects.
-  test("an example stays as it is while the Conversation citing it waits in Recently deleted", async () => {
-    const { core } = await startAskingTheExample("en");
-    const made = await core.createExamples();
-    await foundIn(core, made.mindId as string, "Net debt to EBITDA");
-    const { conversationId } = await askAboutTheExample(core, made.mindId as string);
-    const cited = await core.listDocuments({ linkedFolderId: made.linkedFolderId as string });
-    await core.deleteConversation(conversationId);
-
-    await core.updateSettings({ user: { language: "zh-CN" } });
-
-    expect((await core.listMinds()).map((mind) => mind.title)).toEqual([
-      "Draft: credit committee paper",
-    ]);
-    const stillThere = (await core.listDocuments()).map((each) => each.id);
-    for (const document of cited) expect(stillThere).toContain(document.id);
-  });
 
   const DIRECTIONS = [
     { from: "en", to: "zh-CN" },

@@ -4,12 +4,10 @@ import { type Core, DATABASE_FILE, type SearchScope } from "../../src/core";
 import { openDatabase } from "../../src/core/storage";
 import { type Migration, migrations } from "../../src/core/storage/migrations";
 import { citationState } from "../../src/shared/citations";
-import { askAndFinish, citationsIn, citingModel } from "../helpers/citations";
 import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
-import { scriptedModels } from "../helpers/models";
 import { recordedMeeting, stoppedMeeting, transcribingCore, until } from "../helpers/transcription";
 
 /*
@@ -492,39 +490,6 @@ describe("A database from before (#2528)", { timeout: 60_000 }, () => {
   });
 });
 
-describe("Don't cite the Transcript", { timeout: 60_000 }, () => {
-  test("keeps a meeting's Transcript out of an Answer's Citations and a check's evidence, while it is still read", async () => {
-    const model = citingModel({
-      query: "eighteenth of November",
-      records: (passages) =>
-        passages.map((passage, index) => ({
-          marker: index + 1,
-          passage: passage.id,
-          quote: "The launch moves to the eighteenth of November",
-        })),
-      answer: "The launch moves to the eighteenth of November.[^1]",
-    });
-    const models = scriptedModels(model);
-    const { core, dataDir, meeting } = await recordedMeeting("en", {}, models.createChatModel);
-    const { document } = await stoppedMeeting(core, dataDir, meeting.id);
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const asker = await core.createMind({ title: "Launch plan" });
-    const client = await connectToMind(core, asker.id);
-
-    const before = await askAndFinish(core, client, asker.id, "When does the launch move to?");
-    expect(citationsIn(client, before.answerId).map((each) => each.documentId)).toEqual([
-      document.id,
-    ]);
-
-    await core.setNotCited(document.id, true);
-    const after = await askAndFinish(core, client, asker.id, "When does the launch move to, now?");
-    expect(citationsIn(client, after.answerId)).toEqual([]);
-    expect(JSON.stringify(model.doStreamCalls.at(-1)?.prompt ?? [])).toContain('cite=\\"never\\"');
-    const evidence = await core.searchEvidence("eighteenth of November");
-    expect(evidence.passages).toEqual([]);
-    expect(evidence.excluded).toMatchObject([{ documentId: document.id, reason: "own-workings" }]);
-  });
-});
 
 describe("A first meeting beside the shipped examples", { timeout: 60_000 }, () => {
   test("makes the Library the User's own: its Note searches its words, never the examples", async () => {

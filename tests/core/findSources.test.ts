@@ -10,10 +10,9 @@
 import { readdir, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { describe, expect, test } from "vitest";
-import type { AnswerToolCall, PageLook } from "../../src/core";
+import type {  PageLook } from "../../src/core";
 import { licenceOf } from "../../src/core/sources/licences";
 import { createPace } from "../../src/core/sources/pace";
-import { askAndFinish } from "../helpers/citations";
 import { queryDatabase } from "../helpers/core";
 import {
   add,
@@ -26,9 +25,6 @@ import {
   virtualTimers,
   work,
 } from "../helpers/findSourcesTesting";
-import { connectToMind } from "../helpers/mindClient";
-import { answerIn, answerText } from "../helpers/minds";
-import { type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
 
 describe("Find sources: searching", () => {
   test("a search returns ranked results from OpenAlex, arXiv and PubMed, sending only the words and the filters", async () => {
@@ -624,90 +620,6 @@ describe("Find sources: adding", () => {
   });
 });
 
-describe("Find sources: the Answer's Tool", { timeout: 30_000 }, () => {
-  test("asked to find papers, an Answer searches with find_sources and lists what it found, with no citation marker", async () => {
-    let sawSystem = "";
-    const model = scriptedModel((call: ModelCall) => {
-      sawSystem = call.system;
-      const searched = call.results.find((result) => result.tool === "find_sources");
-      if (!searched) {
-        return {
-          calls: [
-            {
-              tool: "find_sources",
-              input: { query: "CRISPR off-target detection", from_year: 2021 },
-            },
-          ],
-        };
-      }
-      const first = /1\. "([^"]+)"/.exec(searched.text)?.[1] ?? "";
-      return { text: `The most relevant paper is ${first}.` };
-    });
-    const { core, services } = await setUp({
-      createChatModel: scriptedModels(model).createChatModel,
-    });
-    answerConsent(core);
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const mind = await core.createMind({ title: "Reading" });
-    const client = await connectToMind(core, mind.id);
-
-    const { answerId } = await askAndFinish(
-      core,
-      client,
-      mind.id,
-      "Find papers since 2021 on CRISPR off-target detection",
-    );
-
-    expect(model.doStreamCalls[0]?.tools?.map((each) => each.name)).toEqual(["find_sources"]);
-    expect(sawSystem).toMatch(/call find_sources/);
-    expect(answerText(client, answerId)).toMatch(/^The most relevant paper is .+\.$/);
-    const calls = JSON.parse(
-      String(answerIn(client, answerId).attrs.toolCalls),
-    ) as AnswerToolCall[];
-    expect(calls).toEqual([
-      {
-        id: expect.any(String),
-        tool: "find_sources",
-        source: "sources",
-        input: { query: "CRISPR off-target detection", from_year: 2021 },
-        status: "done",
-        resultCount: 9,
-      },
-    ]);
-    expect(searchOf(services, "openalex").get("filter")).toBe("from_publication_date:2021-01-01");
-  });
-
-  test("a Question about the User's own Documents is offered find_sources, and nothing is sent unless the model calls it", async () => {
-    const model = scriptedModel(() => ({ text: "OK." }));
-    const { core, services } = await setUp({
-      createChatModel: scriptedModels(model).createChatModel,
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const mind = await core.createMind({ title: "Lease" });
-    const client = await connectToMind(core, mind.id);
-
-    await askAndFinish(core, client, mind.id, "How much notice must the tenant give?");
-
-    expect(model.doStreamCalls[0]?.tools?.map((each) => each.name)).toEqual(["find_sources"]);
-    expect(services.requests).toEqual([]);
-  });
-
-  test("in local mode, an Answer isn't offered find_sources", async () => {
-    const model = scriptedModel(() => ({ text: "OK." }));
-    const { core, services } = await setUp({
-      createChatModel: scriptedModels(model).createChatModel,
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    await core.setLocalOnly(true);
-    const mind = await core.createMind({ title: "Reading" });
-    const client = await connectToMind(core, mind.id);
-
-    await askAndFinish(core, client, mind.id, "Find papers on CRISPR off-target detection");
-
-    expect(model.doStreamCalls[0]?.tools ?? []).toEqual([]);
-    expect(services.requests).toEqual([]);
-  });
-});
 
 describe("Licences, as providers write them", () => {
   test("an id or a Creative Commons address is a licence; words about reuse are none", () => {

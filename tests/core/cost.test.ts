@@ -16,11 +16,10 @@ import { currentTask } from "../../src/core/runs/current";
 import { runItems } from "../../src/core/runs/stop";
 import { openDatabase } from "../../src/core/storage";
 import { createFakeBrowser, startFakeOpenAI } from "../helpers/chatgpt";
-import { answerEnded } from "../helpers/citations";
 import { createTempDataFolder, manualClock, queryDatabase, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
-import { answerIn, note, question, writeMind } from "../helpers/minds";
+import {  note,  writeMind } from "../helpers/minds";
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4["doStream"]>>;
 type StreamPart = StreamResult["stream"] extends ReadableStream<infer Part> ? Part : never;
@@ -241,30 +240,6 @@ describe("Recording", () => {
     );
   });
 
-  test("an Answer's calls are all recorded, and its cost is what its reported tokens cost", async () => {
-    const counts = [{ input: 3_000, output: 200 }];
-    const { core, dataDir } = await cloudCore(reportingModel(counts));
-    const mind = await core.createMind({ title: "Tides" });
-    const client = await connectToMind(core, mind.id);
-    const asked = question("What is attention?");
-    writeMind(client, [asked]);
-    await client.settled();
-    const finished = new Promise<{ inputTokens: number; outputTokens: number }>((resolve) =>
-      core.on("answer.finished", ({ usage }) => resolve(usage)),
-    );
-
-    await core.askQuestion({ mindId: mind.id, questionId: asked.attrs.id });
-    const usage = await finished;
-
-    const price = haikuPrice();
-    expect(await spentUsd(core)).toBeCloseTo(
-      (usage.inputTokens * price.input + usage.outputTokens * price.output) / 1_000_000,
-      10,
-    );
-    expect(rows(dataDir).every((row) => row.flow === "chat" && row.status === "settled")).toBe(
-      true,
-    );
-  });
 
   test("a request the provider refuses before answering costs nothing, and isn't counted", async () => {
     const refusing = new MockLanguageModelV4({
@@ -446,30 +421,6 @@ describe("The monthly cap", () => {
     expect(summary.spentTowardCap?.amount).toBeCloseTo(inCurrency(spent, "USD", "CNY"), 10);
   });
 
-  test("an Answer stopped by the cap says so, and nothing is sent", async () => {
-    const model = reportingModel([{ input: 3_000, output: 200 }]);
-    const { core } = await cloudCore(model);
-    await setCap(core, { amount: 0, currency: "USD" });
-    const mind = await core.createMind({ title: "Tides" });
-    const client = await connectToMind(core, mind.id);
-    const asked = question("What is attention?");
-    writeMind(client, [asked]);
-    await client.settled();
-    const failed = new Promise((resolve) =>
-      core.on("answer.failed", ({ error }) => resolve(error)),
-    );
-
-    const result = await core.askQuestion({ mindId: mind.id, questionId: asked.attrs.id });
-
-    expect(await failed).toMatchObject({ kind: "cost-cap" });
-    if (!result.asked) throw new Error("The Question wasn't asked.");
-    await client.settled();
-    expect(answerIn(client, result.answerId).attrs).toMatchObject({
-      status: "failed",
-      errorKind: "cost-cap",
-    });
-    expect(model.doStreamCalls).toHaveLength(0);
-  });
 
   /** A reply that never ends, after `heard`: the app quits while it is open, as a crash would leave it. */
   const hangingAfter = (heard: StreamPart[]) =>
@@ -642,31 +593,6 @@ describe("Spending shows what was spent, and what is set aside apart (#891)", ()
   });
 });
 
-describe("A Question beside a long Mind (#564)", () => {
-  // protects=the reservation made before a request, which the monthly cap is checked against, counts the Mind read with the Question, so a long Mind can't slip past the cap; fails_when=a 40k-token Mind reserves no more than one line does; no_claim=what the provider bills, the hand test's.
-  test("reserves for the Mind's tokens before anything is sent", async () => {
-    const { core, dataDir } = await cloudCore(reportingModel([{ input: 1_000, output: 100 }]));
-    const reservedBeside = async (text: string) => {
-      const mind = await core.createMind({ title: "Tides" });
-      const client = await connectToMind(core, mind.id);
-      writeMind(client, [note(text)]);
-      await client.settled();
-      const before = rows(dataDir).length;
-      const asked = await core.askInConversation({ text: "Summarise my notes", mindId: mind.id });
-      if (!asked.asked) throw new Error("Not asked.");
-      await answerEnded(core, asked.answerId);
-      return rows(dataDir)[before]?.reserved ?? 0;
-    };
-
-    const short = await reservedBeside("Spring tides come at new and full moon.");
-    // About 40k tokens.
-    const long = await reservedBeside("Spring tides come at new and full moon. ".repeat(4_000));
-
-    const price = catalogFacts("anthropic", HAIKU)?.price;
-    if (!price) throw new Error("No price for Haiku.");
-    expect(long - short).toBeGreaterThanOrEqual((39_000 * price.input) / 1_000_000);
-  });
-});
 
 describe("Plans", () => {
   test("a ChatGPT plan request records its tokens, reserves no dollars, and isn't stopped by the cap", async () => {

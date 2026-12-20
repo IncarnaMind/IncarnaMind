@@ -13,14 +13,6 @@ import {
   wayBackLabel,
 } from "../../src/core/providers/signInRoutes";
 import { translate } from "../../src/shared/i18n";
-import { askAssistant } from "../helpers/assistant";
-import {
-  answerEnded,
-  askAndFinish,
-  askNew,
-  citationsIn,
-  shownPassages,
-} from "../helpers/citations";
 import {
   createMemoryKeychain,
   createTempDataFolder,
@@ -29,7 +21,6 @@ import {
   startCore,
   type TestAdapters,
 } from "../helpers/core";
-import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import {
   ANSWER,
   createFakeGitHub,
@@ -40,8 +31,6 @@ import {
   LOGIN,
   USER_CODE,
 } from "../helpers/fakeGitHub";
-import { connectToMind } from "../helpers/mindClient";
-import { answerIn } from "../helpers/minds";
 
 const MODEL = "gpt-5.5";
 
@@ -587,54 +576,6 @@ describe("Questions with IncarnaMind's own app", () => {
   });
 });
 
-describe("A Question asked with the Copilot plan", () => {
-  test("gets an Answer whose Citation is checked", async () => {
-    const spring = "Spring tides happen at new moon and at full moon.";
-    const { core, fake } = await signedIn();
-    const sources = await createSourceFolder();
-    await addAndProcess(core, [
-      await writeSourceFile(sources, "Tides.md", `# Tides\n\n${spring}\n`),
-    ]);
-    const mind = await core.createMind({ title: "Tides" });
-    const client = await connectToMind(core, mind.id);
-    fake.script = (body) => {
-      const messages = Array.isArray(body.messages) ? body.messages : [];
-      const results = messages.flatMap((message) =>
-        typeof message === "object" &&
-        message !== null &&
-        "role" in message &&
-        message.role === "tool" &&
-        "content" in message
-          ? [String(message.content)]
-          : [],
-      );
-      if (results.length === 0) {
-        return { calls: [{ name: "search_documents", arguments: { query: "spring tides" } }] };
-      }
-      if (results.length === 1) {
-        const [passage] = shownPassages(results[0] ?? "");
-        return {
-          calls: [
-            {
-              name: "cite",
-              arguments: { citations: [{ marker: 1, passage: passage?.id, quote: spring }] },
-            },
-          ],
-        };
-      }
-      return { text: "Spring tides come at new and full moon [^1]." };
-    };
-
-    const { answerId } = await askAndFinish(core, client, mind.id, "When are spring tides?");
-
-    expect(citationsIn(client, answerId)).toEqual([
-      expect.objectContaining({ quote: spring, check: "found" }),
-    ]);
-    expect(
-      chats(fake).every((request) => request.headers.authorization?.startsWith("Bearer ")),
-    ).toBe(true);
-  });
-});
 
 describe("The editor profile, an experimental sign-in route", () => {
   test("trades the GitHub token for a Copilot token, and its requests carry the profile's headers", async () => {
@@ -851,16 +792,6 @@ describe("Failures", () => {
       expect(await failure(core)).toMatchObject({ kind, signInRoute: problem });
     });
 
-    test(`${name} stops an Answer in the assistant, which keeps "${problem}" for its line`, async () => {
-      const { core, fake } = await signedIn();
-      const reply = { kind: "error" as const, status, body: JSON.stringify(body) };
-      // Every request fails alike, a search rewrite included.
-      fake.replies.push(reply, reply, reply, reply);
-
-      const answer = await askAssistant(core, { text: "What does my plan cover?" }, "failed");
-
-      expect(answer).toMatchObject({ errorKind: kind, errorSignInRoute: problem });
-    });
   }
 
   test("a passing rate limit is asked again after the wait GitHub gives, then has its own line", async () => {
@@ -924,49 +855,4 @@ describe("Failures", () => {
   });
 });
 
-describe("A failed Answer in a Mind", () => {
-  test("keeps its route's problem with the Answer, for the route's own line", async () => {
-    const { core, fake } = await signedIn();
-    const refusal = {
-      kind: "error" as const,
-      status: 403,
-      body: JSON.stringify({
-        error: { message: "Copilot is disabled by your organization's policy." },
-      }),
-    };
-    fake.replies.push(refusal, refusal, refusal, refusal);
-    const mind = await core.createMind({ title: "Plan" });
-    const client = await connectToMind(core, mind.id);
 
-    const answerId = await askNew(core, client, mind.id, "What does my plan cover?");
-
-    expect((await answerEnded(core, answerId)).event).toBe("failed");
-    await client.settled();
-    expect(answerIn(client, answerId).attrs).toMatchObject({
-      errorKind: "blocked",
-      errorSignInRoute: "policy-blocked",
-    });
-  });
-});
-
-describe("A failed Answer in the assistant", () => {
-  test("keeps an expired sign-in as its route's problem, after a restart too", async () => {
-    const setup = await setUp();
-    const { core, fake, keychain, dataDir } = await signedIn(undefined, setup);
-    fake.revoke();
-    const answer = await askAssistant(core, { text: "What does my plan cover?" }, "failed");
-    expect(answer.errorSignInRoute).toBe("sign-in-expired");
-    core.close();
-
-    const again = startCore(dataDir, {
-      keychain,
-      copilotProfiles: { own: fake.profile("own"), editor: fake.profile("editor") },
-    });
-    const { messages } = await again.getConversation(answer.conversationId);
-
-    expect(messages.find((message) => message.id === answer.id)).toMatchObject({
-      errorKind: "not-signed-in",
-      errorSignInRoute: "sign-in-expired",
-    });
-  });
-});

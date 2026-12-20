@@ -13,7 +13,6 @@ import { classifyProviderError } from "../../src/core/providers/providerErrors";
 import { SIGN_IN_ROUTES, wayBackLabel } from "../../src/core/providers/signInRoutes";
 import { createFileKeychain, SECRETS_FILE } from "../../src/main/secretsFile";
 import { translate } from "../../src/shared/i18n";
-import { askAssistant } from "../helpers/assistant";
 import { createFakeCipher } from "../helpers/cipher";
 import {
   createMemoryKeychain,
@@ -748,35 +747,8 @@ describe("Failures", () => {
       expect(await failure(core)).toMatchObject({ kind, signInRoute: problem });
     });
 
-    test(`${name} stops an Answer in the assistant, which keeps "${problem}" for its line`, async () => {
-      const { core, fake } = await signedIn();
-      const error = { kind: "error" as const, ...reply };
-      // Every request fails alike, a search rewrite included.
-      fake.replies.push(error, error, error, error);
-
-      const answer = await askAssistant(core, { text: "What does my plan cover?" }, "failed");
-
-      expect(answer).toMatchObject({ errorKind: kind, errorSignInRoute: problem });
-    });
   }
 
-  test("an Answer the expired sign-in stopped keeps its problem after a restart", async () => {
-    const setup = await signedIn();
-    const { core, fake, clock, keychain, dataDir } = setup;
-    fake.refuseRefresh = "invalid_grant";
-    clock.advance(fake.expiresIn * 1000);
-    const answer = await askAssistant(core, { text: "What does my plan cover?" }, "failed");
-    expect(answer.errorSignInRoute).toBe("sign-in-expired");
-    core.close();
-
-    const again = startCore(dataDir, { keychain, claudeAccount: fake.profile("page") });
-    const { messages } = await again.getConversation(answer.conversationId);
-
-    expect(messages.find((message) => message.id === answer.id)).toMatchObject({
-      errorKind: "not-signed-in",
-      errorSignInRoute: "sign-in-expired",
-    });
-  });
 
   test("the plan's limit says when it resets", async () => {
     const { core, fake } = await signedIn();

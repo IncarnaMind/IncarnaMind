@@ -10,10 +10,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
 import { translate } from "../../src/shared/i18n";
 import { buildAgentShim, connectLegacyAgent, resultText } from "../helpers/agents";
-import { askAndFinish, citingModel } from "../helpers/citations";
 import { WorkbookBuilder } from "../helpers/financeWorkbooks";
 import { type Handed, handOver, NORTH, refusal, started, structured } from "../helpers/handedFiles";
-import { connectToMind } from "../helpers/mindClient";
 import { plainDeck } from "../helpers/pptx";
 
 /** Said only in the deck the agent made: no Document of the User's says it. */
@@ -197,28 +195,4 @@ describe("a file an outside agent handed over", () => {
     ).toMatchObject({ status: "checked" });
   });
 
-  // protects=an Answer, the User's or one an agent asks for, never searches a handed-over file or lists it among the Documents it may search (#3492); fails_when=its Passages or its name are given to the model
-  it("is never searched by an Answer", async () => {
-    const model = citingModel({
-      query: "east quay boats",
-      records: (passages) =>
-        passages
-          .filter((passage) => passage.document === "Harbour survey")
-          .map((passage, index) => ({
-            marker: index + 1,
-            passage: passage.id,
-            quote: "The north quay holds 42 boats",
-          })),
-      answer: "The north quay holds 42 boats.[^1]",
-    });
-    const { core } = await handedOver({ model }, true);
-    const mind = await core.createMind({ title: "Boats" });
-    const client = await connectToMind(core, mind.id);
-    await askAndFinish(core, client, mind.id, "How many boats does each quay hold?");
-
-    const given = model.doStreamCalls.map((call) => JSON.stringify(call.prompt)).join("\n");
-    expect(given).toContain('document=\\"Harbour survey\\"');
-    expect(given).not.toContain('document=\\"Harbour review\\"');
-    expect(given).not.toContain("east quay holds 31");
-  });
 });

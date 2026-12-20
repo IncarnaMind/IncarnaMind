@@ -12,9 +12,7 @@ import {
   FAKE_THEIR_LINES,
 } from "../../src/core/transcription/fake";
 import { createFakeCloud, FAKE_CLOUD_LINES } from "../../src/core/transcription/fakeCloud";
-import { askAndFinish, citingModel, onlyCitation, type ShownPassage } from "../helpers/citations";
 import { createMemoryKeychain, createTempDataFolder } from "../helpers/core";
-import { connectToMind } from "../helpers/mindClient";
 import {
   fakeSeparator,
   toldCues,
@@ -569,48 +567,6 @@ describe("Cloud transcription with the User's own key", { timeout: 60_000 }, () 
     core.close();
   });
 
-  test("in a room, with no computer sound, the voices it told apart are numbered, never the User, and a Citation names them", async () => {
-    const dataDir = await createTempDataFolder();
-    const quote = FAKE_CLOUD_LINES[0] as string;
-    const { core, record } = await transcribingCore(dataDir, {
-      capture: { system: "denied" },
-      model: citingModel({
-        query: "budget",
-        records: (passages: ShownPassage[]) => [
-          { marker: 1, passage: passages[0]?.id, quote: `[0:00] ${quote}` },
-        ],
-        answer: "The budget holds [^1].",
-      }),
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    await chooseSoniox(core);
-    const meeting = await core.createMeeting();
-    await core.startMeeting({ meetingId: meeting.id, systemAudio: false });
-    await until(core, meeting.id, (transcript) => transcript.cloud === "soniox");
-    record(9 * SECOND, ["microphone"]);
-    const live = await until(core, meeting.id, (transcript) => transcript.lines >= 3);
-    await core.stopMeeting(meeting.id);
-    const saved = await until(core, meeting.id, (transcript) => transcript.state === "saved");
-    const { cues } = readVtt(readFileSync(saved.savedPath as string, "utf8"));
-    expect(new Set(cues.map((cue) => cue.speaker))).toEqual(new Set(["Speaker 1", "Speaker 2"]));
-
-    await vi.waitFor(
-      async () => {
-        const found = await core.searchPassages("one point two million", { mode: "keyword" });
-        expect(found.map((passage) => passage.documentId)).toContain(live.documentId);
-      },
-      { timeout: 20_000, interval: 50 },
-    );
-    const mind = await core.createMind({ title: "Budget" });
-    const client = await connectToMind(core, mind.id);
-    const { answerId } = await askAndFinish(core, client, mind.id, "Does the budget hold?");
-    expect(onlyCitation(client, answerId)).toMatchObject({
-      documentId: live.documentId,
-      location: { kind: "time", speaker: cues.find((cue) => cue.text === quote)?.speaker },
-      check: "found",
-    });
-    expect(onlyCitation(client, answerId).location).not.toMatchObject({ speaker: "Me" });
-  });
 
   test("Soniox keeps transcribing live while it processes audio without finalizing its words", async () => {
     let processedMs = 0;

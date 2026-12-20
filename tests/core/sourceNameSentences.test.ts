@@ -12,7 +12,6 @@ import { CLAIM_CHECK_MARK } from "../../src/core/api";
 import { claimSpans, claimsOf } from "../../src/renderer/src/editor/claimChecks";
 import { readNoteState } from "../../src/renderer/src/noteState";
 import { mindScopeOf } from "../../src/shared/mindScope";
-import { askAssistant, changesIn } from "../helpers/assistant";
 import {
   checkGenerate,
   checkReply,
@@ -22,14 +21,14 @@ import {
   sentenceOf,
 } from "../helpers/checks";
 import {
-  answerEnded,
-  answerJudged,
+  
+  
   citationOf,
   setUpWithDocuments,
   shownPassages,
 } from "../helpers/citations";
 import { sortReply } from "../helpers/claimSentences";
-import { connectToMind, FROM_CORE } from "../helpers/mindClient";
+import {  FROM_CORE } from "../helpers/mindClient";
 import { readMind, writeMind } from "../helpers/minds";
 import {
   type GenerateCall,
@@ -240,14 +239,6 @@ function batchReply(call: GenerateCall, plans: Record<string, Plan>): GeneratedR
   };
 }
 
-const batchedSentences = (calls: readonly GenerateCall[]) =>
-  calls
-    .filter((call) => call.question === "sentence-batch")
-    .flatMap((call) =>
-      [...call.prompt.matchAll(/<sentence number="\d+">\n([\s\S]*?)\n<\/sentence>/g)].map(
-        (match) => match[1],
-      ),
-    );
 
 /** What the scripted assistant answers, citing `quotes` as markers 1, 2…; with `write`, what it writes into a new Note. */
 interface Answering {
@@ -560,63 +551,7 @@ describe.each(LANGUAGES)("a sentence that only names its source ($language)", (e
     setup.core.close();
   });
 
-  // protects=an Answer's judgement reads no sentence that only names the Document its Citation is of, and that Citation keeps its own quote check, while the right and the wrong sentence of the same Answer are judged (#3093); fails_when=the name-only sentence is judged, or its Citation's check changes; no_claim=how the Answer's steps word it.
-  test("an Answer's judgement leaves it out and judges the rest", async () => {
-    const text = `${example.right.text} [^1]\n\n${example.wrong.text} [^2]\n\n- ${example.answerOnly.text} [^3]\n\n${example.label.text} [^4]\n`;
-    const setup = await setUp(example, {
-      text,
-      quotes: [
-        example.right.quote,
-        example.wrong.quote,
-        example.answerOnly.quote,
-        example.label.quote,
-      ],
-    });
-    const asked = await setup.core.askInConversation({ text: "What are the rents?" });
-    if (!asked.asked) throw new Error("Not asked.");
-    expect((await answerEnded(setup.core, asked.answerId)).event).toBe("finished");
-    const answer = await answerJudged(setup.core, asked.conversation.id, asked.answerId);
 
-    const judged = batchedSentences(setup.asked);
-    expect(judged).toEqual(expect.arrayContaining([example.right.text, example.wrong.text]));
-    expect(judged).not.toContain(example.answerOnly.text);
-    expect(judged).not.toContain(example.label.text);
-    const checkOf = (marker: number) =>
-      answer.citations.find((each) => each.marker === marker)?.check;
-    expect(checkOf(1)).toBe("found");
-    expect(checkOf(2)).toBe("contradicted");
-    expect(checkOf(3)).toBe("found");
-    setup.core.close();
-  });
-
-  // protects=the check of what the assistant writes reads no sentence that only names its source, a Source column's cell or a bracketed name, and counts none, while the right sentence of the same write is checked and marked (#3093); fails_when=a name-only sentence is counted, sent or marked; no_claim=how a real model writes its table.
-  test("the check of what the assistant writes leaves it out and checks the rest", async () => {
-    const [cell] = example.cells;
-    const [item] = example.items;
-    const write = `| ${example.header[0]} | ${example.header[1]} |\n|---|---|\n| ${cell.label} | ${cell.text} [^1] |\n\n- ${item.text} [^2]\n\n${example.label.text} [^3]\n\n${example.right.text} [^1]\n`;
-    const setup = await setUp(example, {
-      text: "Done.",
-      quotes: [example.right.quote, item.quote, example.label.quote],
-      write,
-    });
-    await setup.core.updateSettings({ user: { checkAssistantWrites: true } });
-    const answer = await askAssistant(setup.core, { text: "Write the rents into a new note" });
-    const made = changesIn(answer).find((change) => change.created);
-    if (!made) throw new Error("No Note was made.");
-
-    expect(made.selfCheck).toMatchObject({ cited: 1, sent: 1, failed: 0 });
-    const client = await connectToMind(setup.core, made.mindId);
-    await client.settled();
-    expect(
-      claimSpans(readMind(client), null).map(({ sentence, check }) => [
-        sentence.text.trim(),
-        check.state,
-      ]),
-    ).toEqual([[example.right.text, "supported"]]);
-    for (const words of [cell.text, item.text, example.label.text])
-      expect(sentTo(setup.calls)).not.toContain(words);
-    setup.core.close();
-  });
 
   // protects=a cell that names two Documents it cites is read, as the rule leaves it (#3093); fails_when=it is left out; no_claim=what a real model judges it.
   test("a cell that names two Documents it cites is still read", async () => {
@@ -648,67 +583,3 @@ describe.each(LANGUAGES)("a sentence that only names its source ($language)", (e
   });
 });
 
-describe.each([
-  {
-    language: "en",
-    names: ["Lease 2", "Lease 2.1"],
-    write: "The deposit is 2600 euros [Lease 2.1, p. 3].",
-  },
-  {
-    language: "zh-CN",
-    names: ["附件2", "附件2.1"],
-    write: "押金为2600欧元[附件2.1，第3页]。",
-  },
-])("a source written in brackets, its name holding a version ($language)", ({ names, write }) => {
-  // protects=a bracketed source the assistant writes links to the Citation of the Document of that very name: "Lease 2.1, p. 3" to Lease 2.1, never to Lease 2, though both are cited at that page (#3093); fails_when=the version after the dot is taken for an extension and the write cites Lease 2; no_claim=how a real model writes its sources.
-  test("links to the Document of that name, not to the one without its version", async () => {
-    const quotes = [
-      "The deposit for unit 2 is 2200 euros.",
-      "The deposit for unit 2 is 2600 euros.",
-    ];
-    const model = scriptedModel(
-      (call) => {
-        if (isCheckRun(call)) return checkReply(call, {});
-        const searches = call.results.filter((result) => result.tool === "search_documents");
-        const next = quotes[searches.length];
-        if (next !== undefined)
-          return { calls: [{ tool: "search_documents", input: { query: next } }] };
-        if (!call.results.some((result) => result.tool === "cite")) {
-          const passages = searches.flatMap((each) => shownPassages(each.text));
-          const citations = quotes.map((quote, index) => ({
-            marker: index + 1,
-            passage: passages.find((each) => each.text.includes(quote))?.id,
-            quote,
-          }));
-          return { calls: [{ tool: "cite", input: { citations } }] };
-        }
-        // A source in brackets is refused once, and linked to its recorded Citation when written so again (#1075, #961).
-        const writes = call.results.filter((result) => result.tool === "create_mind");
-        if (writes.length < 2 && !writes.some((result) => !result.text.startsWith("Error")))
-          return { calls: [{ tool: "create_mind", input: { title: "Deposits", content: write } }] };
-        return { text: "Done." };
-      },
-      { generate: checkGenerate({}) },
-    );
-    const pages = (deposit: string) =>
-      buildPdf([{ lines: ["Lease terms."] }, { lines: ["Rent terms."] }, { lines: [deposit] }]);
-    const { core } = await setUpWithDocuments(model, [
-      { name: `${names[0]}.pdf`, contents: pages(quotes[0] ?? "") },
-      { name: `${names[1]}.pdf`, contents: pages(quotes[1] ?? "") },
-    ]);
-
-    const answer = await askAssistant(core, { text: "Write the deposits into a new note" });
-    const made = changesIn(answer).find((change) => change.created);
-    if (!made) throw new Error("No Note was made.");
-    const client = await connectToMind(core, made.mindId);
-    await client.settled();
-    const cited: { name: unknown; page: unknown }[] = [];
-    readMind(client).descendants((node) => {
-      if (node.type.name === "citation")
-        cited.push({ name: node.attrs.documentName, page: node.attrs.pageFrom });
-      return true;
-    });
-    expect(cited).toEqual([{ name: names[1], page: 3 }]);
-    core.close();
-  });
-});

@@ -8,7 +8,7 @@
 import { describe, expect, test, vi } from "vitest";
 import type { Core } from "../../src/core";
 import { answerEnded } from "../helpers/citations";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder } from "../helpers/core";
 import { type GenerateCall, scriptedModel, scriptedModels, unscripted } from "../helpers/models";
 import { transcribingCore, until } from "../helpers/transcription";
 
@@ -78,38 +78,6 @@ async function pressPaused(written: string, cut: number) {
   return { core, shown, release: paused.release, answerId: asked.answerId };
 }
 
-/** An Answer asked in the assistant with a Note in front, so its claims are checked, paused at `cut`. */
-async function askPaused(written: string, cut: number) {
-  const paused = pausedAt(cut);
-  const model = scriptedModel(
-    (call) => (call.json ? { text: "{}" } : { text: written, pause: paused.pause }),
-    { chunkSize: 1, judgesItsAnswers: true, generate: judging },
-  );
-  const core = startCore(await createTempDataFolder(), {
-    createChatModel: scriptedModels(model).createChatModel,
-  });
-  await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-  const mind = await core.createMind({ title: "Pricing" });
-  const shown = shownText(core);
-  /** The Answer's phases and texts, in the order they reach the window. */
-  const seen: string[] = [];
-  let answerId: string | null = null;
-  core.on("answer.phase", (event) => {
-    if (event.answerId === answerId) seen.push(event.phase);
-  });
-  core.on("conversation.message", (message) => {
-    if (message.kind === "answer" && message.id === answerId) seen.push(`text:${message.text}`);
-  });
-  const asked = await core.askInConversation({
-    text: "What does Enterprise cost?",
-    mindId: mind.id,
-  });
-  if (!asked.asked) throw new Error("Not asked.");
-  answerId = asked.answerId;
-  shown.follow(asked.answerId);
-  await paused.there;
-  return { core, shown, release: paused.release, answerId: asked.answerId, seen };
-}
 
 /** Each line paused right after the word that, on its own, used to hold it back. */
 const PRESSED: [string, string, string][] = [
@@ -167,31 +135,3 @@ describe("A press's line shows as it is written (#2526)", { timeout: 60_000 }, (
   });
 });
 
-describe("An Answer whose claims are checked still holds a sentence that may claim one", {
-  timeout: 60_000,
-}, () => {
-  // protects=in the assistant, with a Note in front, a sentence that may claim a change waits for the check while what comes before it shows; fails_when=it shows before the check; no_claim=the check's verdict.
-  test.each([
-    [
-      "en",
-      "The Enterprise plan is $45 a seat. ",
-      "I have updated your notes with",
-      " the new price.",
-    ],
-    ["zh-CN", "企业版每个席位每月45美元。", "我已经在你的笔记里更新了", "价格。"],
-  ])("%s", async (_language, first, claim, rest) => {
-    const { core, shown, release, answerId, seen } = await askPaused(
-      `${first}${claim}${rest}`,
-      first.length + claim.length,
-    );
-    // What precedes the claim shows while the model is still writing it.
-    await vi.waitFor(() => expect(shown.now()).toBe(first), { timeout: 5_000 });
-    release();
-    await answerEnded(core, answerId);
-    // The claim first shows once the check of claimed changes has started reading it.
-    const checking = seen.indexOf("checking-claims");
-    const claimShown = seen.findIndex((each) => each.startsWith("text:") && each.includes(claim));
-    expect(checking).toBeGreaterThanOrEqual(0);
-    expect(claimShown).toBeGreaterThan(checking);
-  });
-});

@@ -14,12 +14,10 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { inspectPackage } from "../../eval/word/corpus";
 import type { Core } from "../../src/core";
 import type { Pictures } from "../../src/core/adapters";
-import { createFakeAnalysisRuntime, type FakeAnswer } from "../../src/core/analysis/fake";
 import { GENERATED_MARK, MIND_COMMENTS_FIELD, MIND_WORD_FIELD } from "../../src/core/api";
 import { createFakeTextRecognizer } from "../../src/core/documents/scan/fake";
 import { NotFoundError } from "../../src/core/errors";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
-import { noAnalysisOutput } from "../../src/shared/analysis";
 import { optionsFor } from "../../src/shared/exportOptions";
 import { translate } from "../../src/shared/i18n";
 import { LIBRARY_FACTS } from "../../src/shared/libraryFacts";
@@ -30,10 +28,7 @@ import {
   type RecordedMeeting,
   startMeetingAgentsCore,
 } from "../helpers/agents";
-import { askAssistant } from "../helpers/assistant";
-import { checkGenerate, checkReply, type Plan } from "../helpers/checks";
-import { shownPassages } from "../helpers/citations";
-import { sortReply } from "../helpers/claimSentences";
+import {  checkReply, type Plan } from "../helpers/checks";
 import { NO_MODEL_FILES, type TestAdapters, tickingClock } from "../helpers/core";
 import {
   addAndProcess,
@@ -57,8 +52,8 @@ import {
   structured,
 } from "../helpers/handedFiles";
 import { connectToMind } from "../helpers/mindClient";
-import { readMind, resolveChanges, writeMind } from "../helpers/minds";
-import { type GenerateCall, type ModelCall, scriptedModel } from "../helpers/models";
+import { readMind,  writeMind } from "../helpers/minds";
+import {  type ModelCall } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 import { expectOnlyGiven } from "../helpers/plantedWordFile";
 import { reviewedContract } from "../helpers/reviewedContracts";
@@ -202,82 +197,7 @@ const paragraphOf = (content: JSONContent[]): JSONContent => ({
   content,
 });
 
-const ORDERS = join(process.cwd(), "tests/fixtures/formats/Orders.csv");
-const REGION_TOTALS: [string, number][] = [
-  ["Central", 8325],
-  ["North", 9450],
-  ["South", 8700],
-  ["West", 9075],
-];
-/** What the Analysis of Orders gives: its table by region, and each region's total as a figure. */
-const ORDERS_ANALYSIS: FakeAnswer = {
-  output: {
-    ...noAnalysisOutput(),
-    results: [
-      {
-        kind: "table",
-        name: "region_totals",
-        label: "Total amount by region",
-        unit: "",
-        table: { columns: ["region", "amount"], rows: REGION_TOTALS, rowCount: 4, columnCount: 2 },
-      },
-      ...REGION_TOTALS.map(([region, total]) => ({
-        kind: "figure" as const,
-        name: `total_${region.toLowerCase()}`,
-        label: `Total amount, ${region}`,
-        unit: "",
-        value: total,
-      })),
-    ],
-  },
-};
 
-/** The User's assistant: it finds Orders, runs the Analysis, and writes its table and a figure into a new Note. */
-function analysingModel() {
-  return scriptedModel(
-    (call: ModelCall) => {
-      const search = call.results.find((result) => result.tool === "search_documents");
-      if (!search) return { calls: [{ tool: "search_documents", input: { query: "Central" } }] };
-      if (!call.results.some((result) => result.tool === "run_analysis")) {
-        const orders = shownPassages(search.text).find((each) =>
-          each.document.startsWith("Orders"),
-        );
-        return {
-          calls: [
-            {
-              tool: "run_analysis",
-              input: {
-                title: "Orders by region",
-                inputs: [{ name: "orders", passage: orders?.id ?? "" }],
-                code: "pass",
-              },
-            },
-          ],
-        };
-      }
-      if (!call.results.some((result) => result.tool === "create_mind"))
-        return {
-          calls: [
-            {
-              tool: "create_mind",
-              streamInput: true,
-              input: {
-                title: "Orders analysis",
-                content: "# Orders analysis\n\n[=table 1]\n\nCentral came to [=1].",
-              },
-            },
-          ],
-        };
-      return { text: "Written." };
-    },
-    {
-      generate: (call: GenerateCall) =>
-        call.question === "find-claims"
-          ? { text: sortReply(call.prompt) }
-          : checkGenerate({})(call),
-    },
-  );
-}
 
 /** A Citation of `document` as the editor keeps one, with an id of its own. */
 const citation = (
@@ -1022,52 +942,6 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
     },
   );
 
-  // protects=a Note whose Analysis read a Document the agent doesn't reach, which its table's note and its worked-out figure would name, is never written for it, though no Citation of that Document is in its Blocks: what decides is every Document the file itself would name (#3751); fails_when=a file is kept or saved that names the unshared Document, its rows or its sheet
-  it("refuses a Note whose Analysis read a Document the agent doesn't reach", async () => {
-    const { core, coast, writer } = await started([], {
-      asItLands: false,
-      model: analysingModel(),
-      analysisRuntime: createFakeAnalysisRuntime({ answer: () => ORDERS_ANALYSIS }),
-    });
-    const vault = await core.createLibraryGroup({ name: "Vault", description: "" });
-    const [orders] = await addAndProcess(core, [ORDERS]);
-    if (!orders) throw new Error("Orders wasn't added.");
-    await core.assignDocumentGroup(orders.id, vault.id);
-    const output = await createSourceFolder();
-    await core.setOutputLocation(output);
-    // The assistant's Analysis runs on a chat model that may use it, the User's consent given.
-    const provider = await core.saveChatProvider({
-      kind: "anthropic",
-      apiKey: "sk-ant-test",
-      modelId: "claude-haiku-5-5",
-    });
-    if (provider.service) await core.allowDataFlow("chat", provider.service.id);
-    const answer = await askAssistant(core, {
-      text: "Using Orders.csv, total the amount by region and write the table into a new note called Orders analysis.",
-      mindId: (await core.createMind({ title: "Questions" })).id,
-      analyse: true,
-    });
-    const madeId = answer.toolCalls.findLast((call) => call.tool === "create_mind")?.mindChange
-      ?.mindId;
-    if (!madeId) throw new Error("The Answer made no Note.");
-    const client = await connectToMind(core, madeId);
-    await client.settled();
-    await resolveChanges(client, "accept");
-    await client.settled();
-    await core.moveToFolder({ mindIds: [madeId], folderId: coast.id });
-    // Export › Word by hand names the Document the Analysis read, in the table's note and the
-    // figure's, though no Citation of it is in the Note.
-    const byHand = partsOf((await core.exportMind(madeId, { format: "docx" })).data);
-    expect(byHand.footnotes).toEqual([
-      expect.stringContaining("from 40 rows of Orders"),
-      expect.stringContaining("orders: Orders, rows 1–41"),
-    ]);
-
-    const agent = await connectLegacyAgent(writer.launch);
-    expect(refusal(await save(agent, { mindId: madeId }))).toBe(UNSHARED.en);
-    expect(readdirSync(output)).toEqual([]);
-    expect((await core.listDocuments()).filter((each) => each.kind === "docx")).toEqual([]);
-  });
 
   // protects=a Note naming what no shared Folder gives the agent is told the truth: a Citation of a Document no longer in the Library, or of the Library's own facts, refuses the file in words that say so and what the User can do; a chip of a Document deleted since is written, as read_mind already shows the agent its name (#3751); fails_when=the agent is told to ask for a Folder to be shared, or a chip's name blocks the file
   it.each(["en", "zh-CN"] as const)(

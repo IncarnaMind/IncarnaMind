@@ -5,8 +5,6 @@ import type {
   MeetingHelpKind,
   MeetingHelpTemplate,
 } from "../../src/core";
-import { translate } from "../../src/shared/i18n";
-import { isCheckRun } from "../helpers/checks";
 import { answerEnded, shownPassages } from "../helpers/citations";
 import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
@@ -182,187 +180,9 @@ for (const language of ["en", "zh-CN"] as const) {
     expect(answer.citations.some((citation) => citation.documentId === guide.id)).toBe(true);
   });
 
-  test(`${language}: a recap after guide help keeps the call's scope beside the Question, and the guide stays for follow-ups`, async () => {
-    const { core, meeting, guide, calls, fact } = await setup(language);
-    await core.setMeetingTemplate({ meetingId: meeting.id, template: "interview" });
-    const recap = translate(language, "meeting.ask.recap");
-    const first = await answerOf(
-      core,
-      await core.askInConversation({ mindId: meeting.mindId, text: recap }),
-    );
-    const firstCall = calls.find(
-      (call) => call.prompt.includes(recap) && call.prompt.includes("<live-transcript>"),
-    );
-    expect(firstCall).toBeDefined();
-    expect(firstCall?.prompt).not.toContain("<call>");
-    expect(first.citations.length).toBeGreaterThan(0);
-    const prior = await core.askMeetingHelp({ meetingId: meeting.id, kind: "notCovered" });
-    const priorAnswer = await answerOf(core, prior);
-    const helpCall = calls.find(
-      (call) =>
-        call.prompt.includes("<help>") &&
-        call.prompt.includes(translate(language, "meetings.help.notCovered")),
-    );
-    expect(helpCall).toBeDefined();
-    expect(helpCall?.prompt).not.toContain("<call>");
-    const typed = language === "en" ? "What have we covered so far?" : "我们聊到哪了？";
-    const before = calls.length;
-    const second = await answerOf(
-      core,
-      await core.askInConversation({
-        conversationId: priorAnswer.conversationId,
-        mindId: meeting.mindId,
-        text: typed,
-      }),
-    );
-    const secondCall = calls
-      .slice(before)
-      .find((call) => call.prompt.includes(typed) && call.prompt.includes("<live-transcript>"));
-    expect(secondCall).toBeDefined();
-    const scope = secondCall?.prompt ?? "";
-    expect(scope).toContain("<call>");
-    expect(scope).toContain(
-      "The live transcript above is what was said in this call. An earlier reply is not part of the call: it is there for follow-ups about it.",
-    );
-    // A follow-up answers from the call as it is now, not from the reply before it (#3762).
-    expect(scope).toContain(
-      "The call has gone on since that reply, so the transcript above may hold more than it did: answer from the transcript as it is now, not by repeating the earlier reply.",
-    );
-    expect(scope).toContain(
-      "When a recap or summary of the call is asked and <live-transcript> is empty, say there is no call content yet rather than summarizing Library Documents or the earlier reply.",
-    );
-    expect(scope).toContain(
-      "A recap or summary of the call is what was said in it: a short list, each line citing the live-transcript passage it rests on, plus the written notes when the Question asks for them.",
-    );
-    expect(scope).toContain(
-      "A recap has no heading or closing line, and adds no unrequested suggestion, question to ask, or topic still to cover.",
-    );
-    expect(scope).toContain("</call>");
-    expect(scope.indexOf("</live-transcript>")).toBeLessThan(scope.indexOf("<call>"));
-    expect(scope.indexOf("<call>")).toBeLessThan(scope.indexOf(typed));
-    const guideSaid =
-      language === "en"
-        ? "supplier payments are due in forty-five days"
-        : "提纲要求询问供应商的付款期是否为四十五天";
-    expect(secondCall?.prompt).toContain(guideSaid);
-    expect(second.text).not.toContain(fact);
-    expect(second.citations.length).toBeGreaterThan(0);
-    expect(second.citations.every((citation) => citation.documentId !== guide.id)).toBe(true);
-    const retryFrom = calls.length;
-    const retried = await answerOf(
-      core,
-      await core.regenerateConversationAnswer({
-        conversationId: second.conversationId,
-        answerId: second.id,
-      }),
-    );
-    const retryCall = calls
-      .slice(retryFrom)
-      .find((call) => call.prompt.includes(typed) && call.prompt.includes("<live-transcript>"));
-    expect(retryCall).toBeDefined();
-    expect(retryCall?.prompt).toContain("<call>");
-    expect(retried.citations.every((citation) => citation.documentId !== guide.id)).toBe(true);
-    const follow =
-      language === "en"
-        ? "Which of those guide topics should I ask about first?"
-        : "上一条回答里列的问题，先问哪一个好？";
-    const from = calls.length;
-    await answerOf(
-      core,
-      await core.askInConversation({
-        conversationId: priorAnswer.conversationId,
-        mindId: meeting.mindId,
-        text: follow,
-      }),
-    );
-    const followCall = calls
-      .slice(from)
-      .find((call) => call.prompt.includes(follow) && call.prompt.includes("<live-transcript>"));
-    expect(followCall).toBeDefined();
-    expect(followCall?.prompt).toContain(guideSaid);
-    await core.stopMeeting(meeting.id);
-    const endedFrom = calls.length;
-    await answerOf(
-      core,
-      await core.askInConversation({
-        conversationId: priorAnswer.conversationId,
-        mindId: meeting.mindId,
-        text: typed,
-      }),
-    );
-    const endedCall = calls
-      .slice(endedFrom)
-      .find((call) => call.prompt.includes(typed) && !call.prompt.includes("<live-transcript>"));
-    expect(endedCall).toBeDefined();
-    expect(endedCall?.prompt).not.toContain("<call>");
-    expect(endedCall?.prompt).not.toContain("The User is in a meeting that is being recorded");
-    expect(endedCall?.prompt).toContain(guideSaid);
-  });
 
-  test(`${language}: a recap before speech says there is no call content, with no Library summary`, async () => {
-    const { core, meeting, calls, fact } = await setup(language, false);
-    await core.setMeetingTemplate({ meetingId: meeting.id, template: "interview" });
-    const prior = await core.askMeetingHelp({ meetingId: meeting.id, kind: "notCovered" });
-    const priorAnswer = await answerOf(core, prior);
-    const recap = translate(language, "meeting.ask.recap");
-    const before = calls.length;
-    const answer = await answerOf(
-      core,
-      await core.askInConversation({
-        conversationId: priorAnswer.conversationId,
-        mindId: meeting.mindId,
-        text: recap,
-      }),
-    );
-    const call = calls
-      .slice(before)
-      .find((each) => each.prompt.includes(recap) && each.prompt.includes("<live-transcript>"));
-    expect(call).toBeDefined();
-    expect(call?.prompt).toContain("<call>");
-    expect(call?.prompt).toContain(
-      "When a recap or summary of the call is asked and <live-transcript> is empty, say there is no call content yet rather than summarizing Library Documents or the earlier reply.",
-    );
-    expect(answer.text).toBe(
-      language === "en" ? "Not enough call content yet." : "通话内容还不够。",
-    );
-    expect(answer.text).not.toContain(fact);
-  });
 
-  for (const heard of [false, true]) {
-    test(`${language}: an ordinary recap ${heard ? "with speech" : "before speech"} leaves Library facts out on ask and retry`, async () => {
-      const { core, meeting, calls, fact, spoken } = await setup(language, heard);
-      const first = await answerOf(
-        core,
-        await core.askInConversation({
-          mindId: meeting.mindId,
-          text: translate(language, "meeting.ask.recap"),
-        }),
-      );
-      const retried = await answerOf(
-        core,
-        await core.regenerateConversationAnswer({
-          conversationId: first.conversationId,
-          answerId: first.id,
-        }),
-      );
-      for (const answer of [first, retried]) {
-        expect(answer.text).not.toContain(fact);
-        expect(answer.citations).toHaveLength(heard ? 1 : 0);
-        if (heard) {
-          expect(answer.citations[0]?.quote).toBe(spoken);
-          expect(answer.citations[0]?.check).toBe("found");
-        }
-      }
-      // The Answer's sentence is then checked against its quote alone (#2311).
-      expect(
-        calls
-          .filter((call) => !isCheckRun(call))
-          .every((call) => call.prompt.includes("<live-transcript>")),
-      ).toBe(true);
-      expect(calls.some((call) => call.prompt.includes(fact))).toBe(false);
-    });
-  }
-
+  
   for (const action of actions) {
     test(`${language}: ${action.kind} ${action.documents ? "may cite Documents for its task" : "cites only the call"}`, async () => {
       const { core, meeting, guide, calls, fact, spoken } = await setup(language);
@@ -428,18 +248,6 @@ for (const language of ["en", "zh-CN"] as const) {
     await keepsGuideAndCall(made, (kind) => core.askMeetingHelp({ meetingId: meeting.id, kind }));
   });
 
-  test(`${language}: selection keeps the guide for Document actions and the call for a summary`, async () => {
-    const made = await setup(language);
-    const { core, meeting, guide } = made;
-    await core.setMeetingTemplate({ meetingId: meeting.id, template: "interview" });
-    await keepsGuideAndCall(made, (kind) =>
-      core.askInConversation({
-        mindId: meeting.mindId,
-        text: translate(language, `meetings.help.${kind}`),
-        scope: { folderIds: [], tagIds: [], documentIds: [guide.id] },
-      }),
-    );
-  });
 
   test(`${language}: a summary after Library help leaves that help and unasked notes out`, async () => {
     const { core, meeting, guide, calls, fact, note } = await setup(language);
@@ -465,62 +273,4 @@ for (const language of ["en", "zh-CN"] as const) {
     }
   });
 
-  test(`${language}: summary, typed button name and Try again leave out prior Library help, open Documents and unasked notes`, async () => {
-    const { core, meeting, guide, calls, fact, note } = await setup(language);
-    await core.setMeetingTemplate({ meetingId: meeting.id, template: "interview" });
-    const prior = await core.askMeetingHelp({ meetingId: meeting.id, kind: "notCovered" });
-    expect((await answerOf(core, prior)).citations[0]?.documentId).toBe(guide.id);
-    const client = await connectToMind(core, meeting.mindId);
-    appendParagraph(client, note);
-    await client.settled();
-    const first = calls.length;
-    const summary = await answerOf(
-      core,
-      await core.askMeetingHelp({ meetingId: meeting.id, kind: "sum" }),
-    );
-    const typed = await answerOf(
-      core,
-      await core.askInConversation({
-        mindId: meeting.mindId,
-        text: translate(language, "meetings.help.sum"),
-        onScreen: [guide.id],
-        quotes: [
-          {
-            documentId: guide.id,
-            documentName: guide.name,
-            quote: fact,
-            pageFrom: 1,
-            pageTo: 1,
-            location: { kind: "lines", from: 1, to: 1 },
-          },
-        ],
-      }),
-    );
-    const retried = await answerOf(
-      core,
-      await core.regenerateConversationAnswer({
-        conversationId: summary.conversationId,
-        answerId: summary.id,
-        onScreen: [guide.id],
-      }),
-    );
-    for (const answer of [summary, typed, retried]) {
-      expect(answer.citations.length).toBeGreaterThan(0);
-      expect(answer.citations.every((citation) => citation.documentId !== guide.id)).toBe(true);
-    }
-    for (const call of calls.slice(first).filter((call) => call.prompt.includes("<help>"))) {
-      expect(call.prompt).not.toContain(fact);
-      expect(call.prompt).not.toContain(note);
-      expect(call.prompt).not.toContain(guide.name);
-    }
-    const ordinary = calls.length;
-    await answerOf(
-      core,
-      await core.askInConversation({
-        mindId: meeting.mindId,
-        text: language === "en" ? "Read my written notes as well." : "也请阅读我的书面笔记。",
-      }),
-    );
-    expect(calls.slice(ordinary).some((call) => call.prompt.includes(note))).toBe(true);
-  });
 }

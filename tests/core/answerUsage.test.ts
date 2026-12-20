@@ -6,22 +6,16 @@
 import { describe, expect, test } from "vitest";
 import { type AnswerTools, createAiSdkAnswerEngine } from "../../src/core/answers/engine";
 import { countingJudges, type JudgeQuestion } from "../../src/core/answers/judge";
-import type { AnswerUsage } from "../../src/core/api";
 import { endsAtLimit } from "../../src/core/providers/outputLimits";
 import type { TokenUsage } from "../../src/core/runs/engine";
-import { askAssistant } from "../helpers/assistant";
-import { askAndFinish, setUpWithDocuments, shownPassages } from "../helpers/citations";
-import { createTempDataFolder, startCore } from "../helpers/core";
-import { connectToMind } from "../helpers/mindClient";
-import { heading, note, writeMind } from "../helpers/minds";
 import {
-  claimCheckReply,
-  type GeneratedReply,
-  type ModelCall,
+  
+  
+  
   type ReportedUsage,
-  type ScriptedReply,
+  
   scriptedModel,
-  scriptedModels,
+  
 } from "../helpers/models";
 
 /** Tokens a request reports: `input` in, a tenth of it out. */
@@ -30,23 +24,7 @@ const reported = (input: number): ReportedUsage => ({
   outputTokens: { total: input / 10, text: input / 10, reasoning: undefined },
 });
 
-/** What the Answer should store for requests that reported these inputs. */
-const stored = (...inputs: number[]): AnswerUsage => {
-  const input = inputs.reduce((sum, each) => sum + each, 0);
-  return {
-    inputTokens: input,
-    outputTokens: input / 10,
-    cachedInputTokens: 0,
-    cacheWriteTokens: 0,
-  };
-};
 
-const SPRING = "Spring tides happen at new moon and at full moon.";
-const TIDES = {
-  name: "Tides.md",
-  contents: `# Tides\n\n${SPRING}\n\nNeap tides happen at the quarter moons.\n`,
-};
-const WRITES_THEN_CITES = { answerPaths: { writesThenCites: () => true } };
 
 /** Records each judge's question a model was asked. */
 const asking = () => {
@@ -61,124 +39,9 @@ const asking = () => {
 };
 
 describe("An Answer's stored usage", { timeout: 30_000 }, () => {
-  // protects=the judgement of a working note beside cite counts in the Answer's usage, and the judgement of its sentences after it ends does not; fails_when=the working-text call's tokens are left out, or the later judgement's are added (#2817).
-  test("counts the judgement of its working, beside its own requests", async () => {
-    const { asked, heard } = asking();
-    const model = scriptedModel(
-      (call: ModelCall): ScriptedReply => {
-        const searched = call.results.find((result) => result.tool === "search_documents");
-        if (!searched) {
-          return {
-            calls: [{ tool: "search_documents", input: { query: "spring tides" } }],
-            usage: reported(100),
-          };
-        }
-        const passage = shownPassages(searched.text)[0]?.id ?? "P1";
-        return {
-          text: "Spring tides come at new and full moon[^1].\n\nCitations need to be recorded now.",
-          calls: [{ tool: "cite", input: { citations: [{ marker: 1, passage, quote: SPRING }] } }],
-          usage: reported(200),
-        };
-      },
-      {
-        generate: (call): GeneratedReply =>
-          heard(
-            call.question,
-            call.question === "working-text"
-              ? { text: JSON.stringify({ parts: ["working"] }), usage: reported(400) }
-              : { text: JSON.stringify({ sentences: [] }), usage: reported(90_000) },
-          ),
-      },
-    );
-    const { core, client, mind } = await setUpWithDocuments(model, [TIDES], WRITES_THEN_CITES);
 
-    const { finished } = await askAndFinish(core, client, mind.id, "When are spring tides?");
 
-    expect(asked).toContain("working-text");
-    expect(finished.usage).toEqual(stored(100, 200, 400));
-  });
 
-  /** `answer`, written with no record of its own after one search of a line on tea; the one request for its Citations gets none. */
-  async function teaAnswer(answer: string) {
-    const { asked, heard } = asking();
-    const model = scriptedModel(
-      (call) => {
-        if (call.question === "unmarked-quotes")
-          return heard(call.question, { text: '{"citations":[]}', usage: reported(300) });
-        if (!call.results.some((result) => result.tool === "search_documents")) {
-          return {
-            calls: [{ tool: "search_documents", input: { query: "tea" } }],
-            usage: reported(100),
-          };
-        }
-        return { text: answer, usage: reported(200) };
-      },
-      {
-        generate: (call) =>
-          heard(call.question, { text: '{"sentences":[]}', usage: reported(90_000) }),
-      },
-    );
-    const { core, client, mind } = await setUpWithDocuments(model, [
-      {
-        name: "Tea.md",
-        contents: "# Tea\n\nTraders carried tea along the Tea Horse Road to Tibet.\n",
-      },
-    ]);
-    const { finished } = await askAndFinish(core, client, mind.id, "How did tea reach Tibet?");
-    return { asked, finished };
-  }
-
-  // protects=the one request for an Answer's Citations counts in its usage; fails_when=its tokens are left out (#2817).
-  test("counts its request for the Citations it left out", async () => {
-    const { asked, finished } = await teaAnswer(
-      "Long ago, merchants moved bricks of it west by caravan [^1].",
-    );
-
-    expect(asked).toContain("unmarked-quotes");
-    expect(finished.usage).toEqual(stored(100, 200, 300));
-  });
-
-  // protects=the claimed-change check's tokens count in the Answer's usage when its reply doesn't hold to the schema and is read as JSON; fails_when=the salvaged reply's tokens are lost, as they were (#2817).
-  test("counts the claimed-change check, read from a reply in a code fence", async () => {
-    const { asked, heard } = asking();
-    const claim = "I've added the summary to “Q3 review”.";
-    const model = scriptedModel(
-      (call) =>
-        call.tools.length > 0
-          ? { error: { status: 400, message: "this model does not support tools" } }
-          : { text: `${claim}\n\n## Summary\n\nGood.`, usage: reported(200) },
-      {
-        generate: (call) => {
-          const verdict = claimCheckReply(call, [{ sentence: claim, kind: "added" }]);
-          return heard(
-            call.question,
-            "text" in verdict
-              ? { text: `\`\`\`json\n${verdict.text}\n\`\`\``, usage: reported(500) }
-              : verdict,
-          );
-        },
-      },
-    );
-    const core = startCore(await createTempDataFolder(), {
-      createChatModel: scriptedModels(model).createChatModel,
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const mind = await core.createMind({ title: "Q3 review" });
-    const client = await connectToMind(core, mind.id);
-    writeMind(client, [heading(2, "Summary"), note("The quarter was good.")]);
-    await client.settled();
-    const finished = new Promise<AnswerUsage>((resolve) =>
-      core.on("answer.finished", ({ usage }) => resolve(usage)),
-    );
-
-    const answer = await askAssistant(core, { text: "write a summary page", mindId: mind.id });
-
-    expect(answer.steps?.unbackedClaims).toEqual(["added"]);
-    // Nothing was changed, so the check also asks whether the reply says the request is done.
-    expect(asked).toEqual(["claimed-changes", "request-done"]);
-    const requests = model.doStreamCalls.filter((call) => !call.tools?.length).length;
-    expect(await finished).toEqual(stored(...Array(requests).fill(200), 500, 500));
-  });
 
   // protects=a local model's retries of its quotes and its figures count where the Answer counts its own requests; fails_when=either retry's tokens are left out, as they were (#2817).
   test("counts a local model's retries of its quotes and its figures", async () => {

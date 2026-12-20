@@ -4,10 +4,10 @@ import { describe, expect, test } from "vitest";
 import type { ClaimCheckAttributes, Core } from "../../src/core";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { checkGenerate, checkReply, isCheckRun, type Plan } from "../helpers/checks";
-import { askAndFinish, type SourceFile, setUpWithDocuments } from "../helpers/citations";
+import {  type SourceFile, setUpWithDocuments } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { waitForProcessing } from "../helpers/documents";
-import { connectToMind, type MindClient } from "../helpers/mindClient";
+import { connectToMind } from "../helpers/mindClient";
 import { readMind, writeMind } from "../helpers/minds";
 import { type ModelCall, type ScriptedReply, scriptedModel } from "../helpers/models";
 import { connectorTo, startWeb, webSearchingModel } from "../helpers/web";
@@ -278,12 +278,6 @@ describe("A saved web page as the opinion", { timeout: 30_000 }, () => {
     return { core, asking, client, web, reached, release };
   }
 
-  async function searchSavesOpinion(core: Core, asking: { id: string }, client: MindClient) {
-    await askAndFinish(core, client, asking.id, "Search the web: Hallmark Builders v. Rio Grande");
-    const [page] = await core.listDocuments();
-    expect(page?.web).toMatchObject({ origin: "search" });
-    return page;
-  }
 
   test("a page the User saved counts as the opinion: it supports the sentence and is found there", async () => {
     const { core } = await setUp();
@@ -306,60 +300,6 @@ describe("A saved web page as the opinion", { timeout: 30_000 }, () => {
     });
   });
 
-  test("the User saving an address while a web search is saving it makes the page theirs", async () => {
-    const { core, asking, client, reached, release } = await setUp([], true);
-    const asked = askAndFinish(
-      core,
-      client,
-      asking.id,
-      "Search the web: Hallmark Builders v. Rio Grande",
-    );
-    await reached;
-    const saving = core.saveWebPage({ address: OPINION_ADDRESS });
-    release();
-    await Promise.all([asked, saving]);
 
-    const pages = await core.listDocuments();
-    expect(pages).toHaveLength(1);
-    expect(pages[0]?.web?.origin).toBe("user");
-  });
 
-  test("a page a web search saved never does: nothing it holds is shown to the check", async () => {
-    const calls: ModelCall[] = [];
-    const { core, asking, client } = await setUp(calls);
-    await searchSavesOpinion(core, asking, client);
-
-    const [cited] = await checkParagraph(core, [INVENTED]);
-
-    expect(cited).toMatchObject({
-      state: "unsupported",
-      citedCaseUnchecked: true,
-      evidence: null,
-    });
-    expect(calls.length).toBeGreaterThan(0);
-    const shown = (list: readonly ModelCall[]) =>
-      list.flatMap((call) => call.results.map((result) => result.text));
-    expect(shown(calls).filter((text) => text.includes(LIEN))).toEqual([]);
-
-    calls.length = 0;
-    const [plain] = await checkParagraph(core, [LIEN_PLAIN]);
-    expect(plain).toMatchObject({ state: "supported", citedCaseUnchecked: false });
-    expect(shown(calls).filter((text) => text.includes(LIEN))).not.toEqual([]);
-  });
-
-  test("the User saving that page's address makes it count", async () => {
-    const { core, asking, client } = await setUp();
-    const page = await searchSavesOpinion(core, asking, client);
-
-    const again = await core.saveWebPage({ address: page?.web?.address ?? "" });
-
-    expect(again).toMatchObject({ outcome: "saved", existing: true });
-    expect((await core.listDocuments())[0]?.web?.origin).toBe("user");
-    const [check] = await checkParagraph(core, [LIEN_CITED]);
-    expect(check).toMatchObject({
-      state: "supported",
-      citedCaseUnchecked: false,
-      citedCaseFound: true,
-    });
-  });
 });

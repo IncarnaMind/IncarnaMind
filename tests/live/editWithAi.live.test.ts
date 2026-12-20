@@ -44,17 +44,16 @@ import {
 import { catalogProvider } from "../../src/core/providers/catalog/providers";
 import { createAiSdkChatModel } from "../../src/core/providers/models";
 import { isCloudModelName } from "../../src/core/providers/ollamaCloud";
-import { countingMarkOf } from "../../src/shared/markKeys";
 import {
-  outOfDateProposals,
+  
   pendingProposals,
   proposalRequestOf,
   resolveProposals,
 } from "../../src/shared/proposals";
-import { createTempDataFolder, nextEvent, startCore } from "../helpers/core";
+import { createTempDataFolder,  startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
-import { answerText, question, readMind, writeMind } from "../helpers/minds";
+import {   readMind, writeMind } from "../helpers/minds";
 
 const TIDES = {
   name: "Tides.md",
@@ -336,111 +335,6 @@ async function liveCore(live: Live) {
   return { core, client, mind, tides: tides as Document };
 }
 
-describe.each(LIVE)("Changes out of date, live: $name", (live) => {
-  test.skipIf(live.apiKey === undefined)(
-    `${live.name}: a change whose words the User edits is made again from them, and an edited Answer regenerated comes back as changes`,
-    { timeout: 600_000 },
-    async () => {
-      const { core, client, mind, tides } = await liveCore(live);
-      const report: string[] = [`## ${live.name} · ${live.model} (#94)`];
-      const blockId = "english";
-      writeMind(client, [
-        {
-          type: "paragraph",
-          attrs: { id: blockId },
-          content: [
-            {
-              type: "text",
-              text: "the spring tides they happens at a new moon and also when the moon is full ",
-            },
-            citationOf(tides, "Spring tides happen at new moon and at full moon"),
-            { type: "text", text: ", because sun and moon is pulling together." },
-          ],
-        },
-      ]);
-      await client.settled();
-      const { result } = await edit(core, client, mind.id, blockId, "improve");
-      report.push(`- improve: ${result.kind}\n  ${shown(client, blockId)}`);
-      expect(result.kind).toBe("proposed");
-
-      // The User writes among the words the first change that removes any would remove.
-      const paragraph = client.blocks.get(0) as Y.XmlElement;
-      const words = paragraph.toArray().find((child) => "toDelta" in child) as Y.XmlText;
-      let at = 0;
-      let typed = false;
-      for (const run of words.toDelta() as {
-        insert: unknown;
-        attributes?: Record<string, unknown>;
-      }[]) {
-        const length = typeof run.insert === "string" ? run.insert.length : 1;
-        if (!typed && countingMarkOf(PROPOSAL_DELETE_MARK, run.attributes) !== null && length > 1) {
-          words.insert(at + 1, "X");
-          typed = true;
-        }
-        at += length;
-      }
-      expect(typed).toBe(true);
-      await client.settled();
-      const [stale] = [...outOfDateProposals(client.blocks)];
-      expect(stale).toBeDefined();
-
-      // Regenerate makes it again from the words as they are now.
-      const started = Date.now();
-      const again = await core.regenerateProposal({
-        requestId: crypto.randomUUID(),
-        mindId: mind.id,
-        proposalId: stale ?? "",
-      });
-      await client.settled();
-      report.push(
-        `- regenerate: ${again.kind}, ${((Date.now() - started) / 1000).toFixed(1)} s\n  ${shown(client, blockId)}`,
-      );
-      expect(["proposed", "unchanged"]).toContain(again.kind);
-      expect(outOfDateProposals(client.blocks).size).toBe(0);
-      client.doc.transact(() => {
-        resolveProposals(client.blocks as Y.XmlFragment, () => true, "accept");
-      }, "editor");
-      await client.settled();
-      report.push(`  accepted: ${shown(client, blockId)}`);
-      expect(citationsOf(client, blockId).map((citation) => citation.check)).toContain("found");
-
-      // An Answer the User edited, regenerated: changes over their version, which stays until accepted.
-      const asked = question("When do spring tides happen?");
-      writeMind(client, [asked]);
-      await client.settled();
-      const answered = nextEvent(core, "answer.finished");
-      const first = await core.askQuestion({ mindId: mind.id, questionId: asked.attrs.id });
-      if (!first.asked) throw new Error(`Not asked: ${JSON.stringify(first)}`);
-      const answerId = first.answerId;
-      await answered;
-      const answer = client.blocks.get(1) as Y.XmlElement;
-      const own = new Y.XmlElement("paragraph");
-      own.insert(0, [new Y.XmlText("My own note on this Answer.")]);
-      answer.push([own]);
-      await client.settled();
-      const regenerated = nextEvent(core, "answer.finished");
-      await core.regenerateAnswer({ mindId: mind.id, answerId });
-      await regenerated;
-      await client.settled();
-      const waiting = pendingProposals(client.blocks).length;
-      report.push(`- Answer regenerated over the User's edit: ${waiting} changes`);
-      expect(waiting).toBeGreaterThan(0);
-      const exported = new TextDecoder().decode(
-        (await core.exportMind(mind.id, { format: "markdown" })).data,
-      );
-      expect(exported).toContain("My own note on this Answer.");
-      client.doc.transact(() => {
-        resolveProposals(client.blocks as Y.XmlFragment, () => true, "accept");
-      }, "editor");
-      await client.settled();
-      report.push(`  accepted: ${answerText(client, answerId).slice(0, 300)}`);
-      expect(answerText(client, answerId)).not.toContain("My own note on this Answer.");
-      if (process.env.INCARNAMIND_LIVE_REPORT) {
-        await appendFile(process.env.INCARNAMIND_LIVE_REPORT, `${report.join("\n")}\n\n`);
-      }
-    },
-  );
-});
 
 describe.each(LIVE)("Edit with AI as it writes, live: $name", (live) => {
   test.skipIf(live.apiKey === undefined)(

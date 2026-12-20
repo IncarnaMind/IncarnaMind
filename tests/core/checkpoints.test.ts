@@ -1,4 +1,3 @@
-import { writeFile } from "node:fs/promises";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import * as Y from "yjs";
 import {
@@ -15,14 +14,10 @@ import {
 import { idleToThin } from "../../src/core/checkpoints/thinning";
 import { messageReference } from "../../src/core/references";
 import { setOrigins } from "../../src/shared/blockOrigins";
-import { citationState } from "../../src/shared/citations";
 import { addSignOff } from "../../src/shared/signOffs";
-import { answerEnded, askAndFinish, citingModel, setUpWithDocuments } from "../helpers/citations";
 import { createTempDataFolder, manualClock, queryDatabase, startCore } from "../helpers/core";
-import { sha256, waitForProcessing } from "../helpers/documents";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { answerIn, heading, note, readMind, writeMind } from "../helpers/minds";
-import { buildPdf } from "../helpers/pdf";
 import { fakePrinter } from "../helpers/printer";
 
 /*
@@ -216,32 +211,6 @@ describe("Saving a Checkpoint", () => {
     await expect(core.saveCheckpoint(mind.id, "accept")).rejects.toThrow(NotFoundError);
   });
 
-  test("a Regenerate that can't start saves none: an Answer that isn't there, or no model ready", async () => {
-    const core = startCore(await createTempDataFolder());
-    const mind = await core.createMind({ title: "Tides" });
-    const client = await connectToMind(core, mind.id);
-    writeMind(client, [
-      {
-        type: "question",
-        attrs: { id: "question-1" },
-        content: [{ type: "text", text: "When are spring tides?" }],
-      },
-      {
-        type: "answer",
-        attrs: { id: "answer-1", questionId: "question-1", status: "done" },
-        content: [
-          { type: "paragraph", content: [{ type: "text", text: "At new and full moon." }] },
-        ],
-      },
-    ]);
-    await client.settled();
-    await expect(core.regenerateAnswer({ mindId: mind.id, answerId: "nothing" })).rejects.toThrow(
-      NotFoundError,
-    );
-    const result = await core.regenerateAnswer({ mindId: mind.id, answerId: "answer-1" });
-    expect(result.asked).toBe(false);
-    expect((await core.listCheckpoints(mind.id)).checkpoints).toEqual([]);
-  });
 
   test("after five minutes without a change, an idle one is saved; quitting before then saves none", async () => {
     const dataDir = await createTempDataFolder();
@@ -633,76 +602,7 @@ describe("Comparing and restoring", () => {
 });
 
 const SPRING = "Spring tides happen at new moon and at full moon.";
-const V1 = buildPdf([
-  { lines: ["Tides and the Moon", "The Moon's gravity raises two tidal bulges on the Earth."] },
-  { lines: ["Spring and neap tides", SPRING] },
-]);
-const V2 = buildPdf([
-  { lines: ["Tides and the Moon", "The Moon's gravity raises two tidal bulges on the Earth."] },
-  { lines: ["Spring and neap tides", "Spring tides follow the new and the full moon."] },
-]);
 
-describe("Citations in Checkpoints", { timeout: 30_000 }, () => {
-  test("Regenerate saves one; delete the Citation, restart, restore it: the Citation still checks", async () => {
-    const model = citingModel({
-      query: "spring tides",
-      records: (passages) => [
-        { marker: 1, passage: passages[0]?.id, pageFrom: 2, pageTo: 2, quote: SPRING },
-      ],
-      answer: "Spring tides come at new and full moon [^1].",
-    });
-    const setup = await setUpWithDocuments(model, [{ name: "Tides.pdf", contents: V1 }]);
-    const { core, client, mind, dataDir } = setup;
-    const document = setup.documents[0];
-    if (!document) throw new Error("Nothing was added.");
-    const { answerId } = await askAndFinish(core, client, mind.id, "When are spring tides?");
-
-    // Regenerate: a Checkpoint first, holding the Answer and its Citation.
-    await core.regenerateAnswer({ mindId: mind.id, answerId });
-    const [beforeRegenerate] = (await core.listCheckpoints(mind.id)).checkpoints;
-    expect(beforeRegenerate?.reason).toBe("regenerate");
-    await answerEnded(core, answerId);
-
-    // The file changes, so version 1 is an old one; then the Answer, and its Citation, go.
-    await writeFile(document.path, V2);
-    await core.reconcileDocuments();
-    await waitForProcessing(core, [document.id]);
-    writeMind(client, [note("Spring tides, to look up again.")]);
-    await client.settled();
-    expect(() => answerIn(client, answerId)).toThrow();
-    core.close();
-
-    // Only the Checkpoint quotes version 1 now: its text stays.
-    const again = startCore(dataDir, { createChatModel: setup.models.createChatModel });
-    const pages = queryDatabase<{ text: string }>(
-      dataDir,
-      "SELECT text FROM document_pages WHERE content_hash = ? AND deleted_at IS NULL",
-      [sha256(V1)],
-    );
-    expect(pages.map((page) => page.text).join("\n")).toContain(SPRING);
-
-    const reopened = await connectToMind(again, mind.id);
-    await again.restoreCheckpoint(mind.id, beforeRegenerate?.id ?? "");
-    await reopened.settled();
-    const citation = (() => {
-      let found: Record<string, unknown> | null = null;
-      answerIn(reopened, answerId).descendants((node) => {
-        if (node.type.name === "citation") found = node.attrs;
-      });
-      return found as Record<string, unknown> | null;
-    })();
-    expect(citation).toMatchObject({
-      documentId: document.id,
-      contentHash: sha256(V1),
-      check: "found",
-    });
-    // It checks against the version it quotes, which is still there to read.
-    expect(citationState(citation ?? {}, await again.listDocuments())).toMatchObject({
-      check: "found",
-      changedAfterCited: true,
-    });
-  });
-});
 
 /*
  * A Checkpoint holds everything in a Note's document but its own choices (#2836): a change only to

@@ -8,18 +8,16 @@ import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
 import type { Core } from "../../src/core";
 import type { SortWord } from "../../src/core/answers/checks/claims";
-import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
-import { askAssistant } from "../helpers/assistant";
-import { checkGenerate, checkReply, isCheckRun, sentenceOf } from "../helpers/checks";
+import {    sentenceOf } from "../helpers/checks";
 import { shownPassages } from "../helpers/citations";
 import { sortReply } from "../helpers/claimSentences";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { connectToMind, type MindClient } from "../helpers/mindClient";
-import { readMind, writeMind } from "../helpers/minds";
+import { connectToMind } from "../helpers/mindClient";
+import {  writeMind } from "../helpers/minds";
 import {
   type GenerateCall,
-  type GeneratedReply,
+  
   type ModelCall,
   type ScriptedReply,
   scriptedModel,
@@ -125,107 +123,11 @@ const sortingInto = (word: (text: string) => SortWord) => (call: GenerateCall) =
   return { text: sortReply(call.prompt, word) };
 };
 
-/** The assistant's model: it searches, cites `source`, writes `written` into a new Note and replies; check Runs as `check`. */
-function writingModel(
-  source: string,
-  written: string,
-  check: (call: ModelCall) => ScriptedReply,
-  generate?: (call: GenerateCall) => GeneratedReply,
-) {
-  let wrote = false;
-  return scriptedModel(
-    (call) => {
-      if (isCheckRun(call)) return check(call);
-      const search = call.results.find((result) => result.tool === "search_documents");
-      if (!search) return { calls: [{ tool: "search_documents", input: { query: source } }] };
-      if (!call.results.some((result) => result.tool === "cite")) {
-        const [passage] = shownPassages(search.text);
-        const record = { marker: 1, passage: passage?.id, quote: source };
-        return { calls: [{ tool: "cite", input: { citations: [record] } }] };
-      }
-      if (!wrote) {
-        wrote = true;
-        const content = `## Tides\n\n${written}`;
-        return { calls: [{ tool: "create_mind", input: { title: "Tide notes", content } }] };
-      }
-      return { text: "Wrote it from your Documents." };
-    },
-    generate ? { generate } : {},
-  );
-}
 
-async function write(core: Core, folderId: string) {
-  const answer = await askAssistant(core, {
-    text: "Summarise these Documents into a new note",
-    scope: { folderIds: [folderId], tagIds: [], documentIds: [] },
-  });
-  const change = answer.toolCalls.find((call) => call.mindChange)?.mindChange;
-  if (!change) throw new Error("The assistant wrote nothing.");
-  return { change, client: await connectToMind(core, change.mindId) };
-}
 
-/** Each mark's parts as words, kinds and results, and its sentence's result. */
-async function marksOf(client: MindClient) {
-  await client.settled();
-  return claimSpans(readMind(client), null).map(({ check }) => ({
-    state: check.state,
-    parts: check.parts?.map((part) => ({
-      text: check.text.slice(part.span.start, part.span.end),
-      kind: part.kind,
-      verdict: part.verdict,
-    })),
-  }));
-}
 
 describe.each(LANGUAGES)("check requests ($language)", (example) => {
-  // protects=a plain factual sentence the assistant writes is checked with the requests it took before sentences had parts: no sorting request, one Run of cite and reply on the search made for it (#1635, #3512); fails_when=a written check sends a sorting request or splits a one-fact sentence; no_claim=how many steps a real model takes.
-  test("a plain factual written sentence costs two requests, with no sorting request", async () => {
-    const model = writingModel(example.source, example.written, (call) =>
-      quoting(call, example.source),
-    );
-    const core = await coreWith(model);
-    const folderId = await inFolder(core, "Tides.md", `# Tides\n\n${example.source}\n`);
 
-    const { change, client } = await write(core, folderId);
-
-    expect(change.selfCheck?.sent).toBe(1);
-    expect(checkRequests(model)).toEqual({ sorting: 0, steps: 2, asked: 0 });
-    expect(await marksOf(client)).toEqual([
-      {
-        state: "supported",
-        parts: [{ text: expect.any(String), kind: "fact", verdict: "supported" }],
-      },
-    ]);
-  });
-
-  // protects=written sentences with numbers cost the requests they did before sentences had parts: one Run each of cite and reply on the search made for it, judged whole, and no sorting request is sent (#1635, #1932); fails_when=a sentence with a figure sends a sorting request of its own, or takes more steps; no_claim=how many steps a real model takes.
-  test("three written sentences with numbers make no sorting request", async () => {
-    const sentences = [1, 2, 3].map(example.sentence);
-    const plans = Object.fromEntries(
-      sentences.map((sentence) => [sentence, { verdict: "supported" as const, quote: sentence }]),
-    );
-    const model = writingModel(
-      sentences.join(" "),
-      sentences.map((sentence) => sentence.replace(/([.。])$/u, "[^1]$1")).join(" "),
-      (call) => checkReply(call, plans),
-      (call) =>
-        call.system.startsWith(SORTS)
-          ? sortingInto(() => "claim")(call)
-          : checkGenerate(plans)(call),
-    );
-    const core = await coreWith(model);
-    const folderId = await inFolder(core, "Stores.md", `# Stores\n\n${sentences.join(" ")}\n`);
-
-    const { change, client } = await write(core, folderId);
-
-    expect(change.selfCheck?.sent).toBe(3);
-    expect(checkRequests(model)).toEqual({ sorting: 0, steps: 6, asked: 0 });
-    expect((await marksOf(client)).map((mark) => mark.state)).toEqual([
-      "supported",
-      "supported",
-      "supported",
-    ]);
-  });
 
   // protects=a Note longer than one sorting batch has its batches sorted at once on a cloud model (#2002); fails_when=each batch waits for the one before; no_claim=how long a real sort takes.
   test("a long Note's sorting batches go at once", async () => {

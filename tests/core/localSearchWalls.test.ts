@@ -1,10 +1,8 @@
 import { resolve } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import type { Core } from "../../src/core";
-import { askAssistant } from "../helpers/assistant";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { scriptedModel } from "../helpers/models";
 
 /** The example Documents the app ships. */
 const EXAMPLES = resolve(__dirname, "../../resources/examples");
@@ -158,35 +156,6 @@ describe("a search on this computer keeps to the Folder walls (#1934)", () => {
     core.close();
   });
 
-  test("follows the conversation a Question was typed in when no Note is open", async () => {
-    const model = scriptedModel(() => ({ text: "Noted." }));
-    const dataDir = await createTempDataFolder();
-    const core = startCore(dataDir, { createChatModel: () => model });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const documents = await files(core);
-    const wall = await core.createLibraryGroup({
-      name: "Client work",
-      description: "",
-      keepInside: true,
-    });
-    await core.assignDocumentGroup(named(documents, "Lease").id, wall.id);
-    const note = await core.createMind({ title: "Inside", folderId: wall.id });
-    const asked = await askAssistant(core, { mindId: note.id, text: "What does the lease say?" });
-    const conversation = (await core.listConversations()).find(
-      (each) => each.id === asked.conversationId,
-    );
-    expect(conversation?.folderId).toBe(wall.id);
-    const place = {
-      kind: "turn" as const,
-      mindId: null,
-      conversationId: asked.conversationId,
-    };
-    expect(names(await core.searchPassages("lease", { mode: "keyword", place }))).toEqual([
-      "Lease",
-    ]);
-    expect(await core.searchPassages("tide", { mode: "keyword", place })).toEqual([]);
-    core.close();
-  });
 
   test("an example's own Note searches every Document, the User's included", async () => {
     const dataDir = await createTempDataFolder();

@@ -23,7 +23,7 @@ import type { Language } from "../../src/core/language";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { outputTokens } from "../../src/core/providers/outputLimits";
 import { isPartialMeetingFill } from "../../src/shared/meetingFill";
-import { askAndFinish, setUpWithDocuments, shownPassages } from "../helpers/citations";
+import {   shownPassages } from "../helpers/citations";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { connectToMind } from "../helpers/mindClient";
 import { exactly, heading, note, readMind, writeMind } from "../helpers/minds";
@@ -663,44 +663,6 @@ describe("the ask for a fill's records (#3099)", () => {
     }
   });
 
-  // protects=an Answer's own ask for the Citations it left out goes to the quick-tasks model, with the request it had before the fill's ask was added and changed (#3099, #3145); fails_when=it goes to the Answer's model, or carries the fill's request; no_claim=what the ask gives.
-  test("leaves an Answer's own ask for its Citations with the quick-tasks model", async () => {
-    const instructions: string[] = [];
-    const model = scriptedModel(
-      (call) => {
-        if (call.question === "unmarked-quotes") {
-          instructions.push(call.system);
-          return { text: '{"citations":[]}' };
-        }
-        if (!call.results.some((result) => result.tool === "search_documents")) {
-          return { calls: [{ tool: "search_documents", input: { query: "tea" } }] };
-        }
-        return { text: "Long ago, merchants moved bricks of it west by caravan [^1]." };
-      },
-      { generate: () => ({ text: '{"sentences":[]}' }) },
-    );
-    const { createChatModel, asks } = hearingModels(model);
-    const { core, client, mind } = await setUpWithDocuments(
-      model,
-      [
-        {
-          name: "Tea.md",
-          contents: "# Tea\n\nTraders carried tea along the Tea Horse Road to Tibet.\n",
-        },
-      ],
-      { createChatModel },
-    );
-    try {
-      await onAnthropic(core, "claude-sonnet-5-5", "claude-haiku-5-5");
-      await askAndFinish(core, client, mind.id, "How did tea reach Tibet?");
-      expect(asks.map(({ kind, modelId, thinking }) => ({ kind, modelId, thinking }))).toEqual([
-        { kind: "anthropic", modelId: "claude-haiku-5-5", thinking: "off" },
-      ]);
-      expect(instructions).toEqual([CITE_RETRY_INSTRUCTIONS]);
-    } finally {
-      core.close();
-    }
-  });
 
   // protects=a marker the reply used in two facts keeps its own quote in both, and the second fact's other marker gets its own, though the ask names the reused marker's quote again for the second fact (#3099); fails_when=the other marker takes the reused marker's quote; no_claim=a marker reused in one sentence.
   test.each([

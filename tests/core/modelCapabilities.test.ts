@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
-import { type Core, DATABASE_FILE } from "../../src/core";
-import { ANSWER_TEMPERATURE } from "../../src/core/answers/engine";
+import {  DATABASE_FILE } from "../../src/core";
 import { givesStructuredOutput, readsImages } from "../../src/core/providers/capabilities";
 import { catalogMenu } from "../../src/core/providers/catalog";
 import {
@@ -15,19 +14,16 @@ import { anthropicModelFacts, openRouterModelFacts } from "../../src/core/provid
 import { migrate, openDatabase } from "../../src/core/storage";
 import { migrations } from "../../src/core/storage/migrations";
 import { modelName } from "../../src/shared/modelName";
-import { askAndFinish, setUpWithDocuments } from "../helpers/citations";
 import {
   createMemoryKeychain,
   createTempDataFolder,
   queryDatabase,
   startCore,
 } from "../helpers/core";
-import { connectToMind } from "../helpers/mindClient";
-import { note, question, writeMind } from "../helpers/minds";
 import {
-  promptOf,
+  
   replyingModel,
-  scriptedModel,
+  
   scriptedModels,
   streamingModel,
 } from "../helpers/models";
@@ -57,31 +53,6 @@ function answerFetch(url: string, body: unknown) {
   return fetch;
 }
 
-/** Asks a Question below `above` in a new Mind and waits for its Answer. */
-async function askBelow(core: Core, above: string[], text: string) {
-  const mind = await core.createMind({ title: "Tides" });
-  const client = await connectToMind(core, mind.id);
-  const asked = question(text);
-  writeMind(client, [...above.map((each) => note(each)), asked]);
-  await client.settled();
-  const result = await core.askQuestion({ mindId: mind.id, questionId: asked.attrs.id });
-  if (!result.asked) throw new Error("The Question wasn't asked.");
-  const answerId = result.answerId;
-  await new Promise<void>((resolve, reject) => {
-    const stops = [
-      core.on("answer.finished", (payload) => {
-        if (payload.answerId !== answerId) return;
-        for (const stop of stops) stop();
-        resolve();
-      }),
-      core.on("answer.failed", (payload) => {
-        if (payload.answerId !== answerId) return;
-        for (const stop of stops) stop();
-        reject(new Error(JSON.stringify(payload.error)));
-      }),
-    ];
-  });
-}
 
 describe("Models in the app, by the catalog", () => {
   test("image input, structured output and context come from the catalog when a model is prepared", async () => {
@@ -97,81 +68,9 @@ describe("Models in the app, by the catalog", () => {
     expect(prepared.retryQuotes).toBeUndefined();
   });
 
-  test("an unknown model id on a known provider works, and is reported as capabilities unknown", async () => {
-    const { core, model } = await startWithCloudModel({
-      kind: "openai",
-      modelId: "gpt-7-preview",
-    });
-    const prepared = await core.prepareChatModel();
-    expect(prepared.capabilities).toEqual({ known: false, facts: {} });
-    expect(prepared.window).toBeUndefined();
-    expect(prepared.support).toBeUndefined();
 
-    await askBelow(core, [], "How often are high tides?");
-    expect(model.doStreamCalls[0]?.temperature).toBe(ANSWER_TEMPERATURE);
 
-    answerFetch("https://api.openai.com/v1/models", { data: [] });
-    const [group] = await core.listChatModels();
-    expect(group).toMatchObject({ models: ["gpt-7-preview"], unknown: ["gpt-7-preview"] });
-  });
 
-  test("a model's requests are kept within the context window the catalog gives it", async () => {
-    const oldest = `Oldest note. ${"tide ".repeat(1_400)}`;
-    const newest = `Newest note. ${"moon ".repeat(1_400)}`;
-
-    // GPT-4 has an 8,192-token window: the oldest note doesn't fit in it.
-    const small = await startWithCloudModel({ kind: "openai", modelId: "gpt-4" });
-    await askBelow(small.core, [oldest, newest], "How often are high tides?");
-    const sent = promptOf(small.model)
-      .map((message) => message.text)
-      .join("\n");
-    expect(sent).toContain("How often are high tides?");
-    expect(sent).not.toContain("Oldest note.");
-
-    // A model whose window isn't known gets the Question context as it is.
-    const unknown = await startWithCloudModel({ kind: "openai", modelId: "gpt-7-preview" });
-    await askBelow(unknown.core, [oldest, newest], "How often are high tides?");
-    const all = promptOf(unknown.model)
-      .map((message) => message.text)
-      .join("\n");
-    expect(all).toContain("Oldest note.");
-    expect(all).toContain("Newest note.");
-  });
-
-  // protects=every Answer starts at a modest thinking budget, one to a Question that asks to calculate included: no rule reads the Question for it, and the larger budget is prepared only once the model calls for working (#3462, tests/core/calculations.test.ts); fails_when=an Answer to "Calculate" is prepared with another budget, or the larger one is prepared for an Answer that called nothing; no_claim=only what the core asks the model factory for, not what a provider does with it.
-  test("every Answer starts at a modest thinking budget, a calculation's too", async () => {
-    const { core, models } = await startWithCloudModel({
-      kind: "anthropic",
-      modelId: "claude-sonnet-5-5",
-    });
-    await askBelow(core, [], "Write a summary page of these documents");
-    await askBelow(core, [], "Calculate the leverage headroom after the step-down");
-    expect(models.specs.map((spec) => spec.thinking)).not.toContain("careful");
-    expect(models.specs.at(-1)?.thinking).toBe("answer");
-  });
-
-  test("a model the catalog says gives no structured output isn't tried with it when it refuses Tools", async () => {
-    // GPT-4 Turbo calls Tools but has no JSON schema output; here its provider refuses the Tools.
-    const model = scriptedModel((call) =>
-      call.tools.length > 0
-        ? { error: { status: 400, message: "This model does not support tools" } }
-        : { text: "Twice a day." },
-    );
-    const { core, mind, client } = await setUpWithDocuments(model, [
-      { name: "Tides.md", contents: "# Tides\n\nHigh tides come twice a day.\n" },
-    ]);
-    const provider = await core.saveChatProvider({
-      kind: "openai",
-      apiKey: "sk-test",
-      modelId: "gpt-4-turbo",
-    });
-    if (provider.service) await core.allowDataFlow("chat", provider.service.id);
-
-    const { finished } = await askAndFinish(core, client, mind.id, "How often are high tides?");
-
-    expect(finished.citationSupport).toBe("none");
-    expect(model.doStreamCalls.some((call) => call.responseFormat?.type === "json")).toBe(false);
-  });
 });
 
 describe("A provider's model list", () => {

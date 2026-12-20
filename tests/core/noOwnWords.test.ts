@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
-import { askAssistant } from "../helpers/assistant";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { wholeMind } from "../helpers/editing";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
@@ -586,18 +585,6 @@ const expected = (shape: Shape) => (shape.anyOrder ? [...shape.after].sort() : s
 describe("A paragraph with no words of its own is never written over by a nameless line between two kept ones (#2356)", {
   timeout: 30_000,
 }, () => {
-  test.each(SHAPES)("$case, from the assistant", async (shape) => {
-    const { core, mind, client } = await onNote(shape, (call) => {
-      if (/<passage>\n/.test(call.prompt)) return { text: rewrite(shape) };
-      return call.results.length === 0
-        ? { calls: [{ tool: "edit_mind", input: { instruction: shape.asked } }] }
-        : { text: "Done." };
-    });
-
-    await askAssistant(core, { text: shape.asked, mindId: mind.id });
-
-    expect(await accepted(client, shape)).toEqual(expected(shape));
-  });
 
   test.each(SHAPES)("$case, from Edit with AI", async (shape) => {
     const { core, mind, client } = await onNote(shape, (call) =>

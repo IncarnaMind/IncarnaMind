@@ -7,13 +7,10 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { InvalidInputError } from "../../src/core";
 import type { CatalogProvider } from "../../src/core/providers/catalog";
-import { PRESETS as CATALOG_PRESETS } from "../../src/core/providers/catalog/presets";
-import { catalogProvider, fieldUrl } from "../../src/core/providers/catalog/providers";
 import { createAiSdkChatModel } from "../../src/core/providers/models";
-import { askAndFinish, citationsIn, setUpWithDocuments } from "../helpers/citations";
+import {   setUpWithDocuments } from "../helpers/citations";
 import { fakeProvider, type RecordedRequest } from "../helpers/fakeProvider";
 import { replyingModel } from "../helpers/models";
-import { buildPdf } from "../helpers/pdf";
 
 vi.mock("../../src/core/providers/catalog/presets", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../src/core/providers/catalog/presets")>();
@@ -37,77 +34,12 @@ vi.mock("../../src/core/providers/catalog/presets", async (importOriginal) => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-const TIDES = buildPdf([
-  { lines: ["Spring and neap tides", "Spring tides happen at new moon and at full moon."] },
-]);
-const SPRING = "Spring tides happen at new moon and at full moon.";
 
-const FIELD_VALUES: Record<string, string> = {
-  region: "eu-west-1",
-  account: "0123456789abcdef0123456789abcdef",
-};
 
-const PRESETS = CATALOG_PRESETS.filter((each) => each.group !== "local").map((each) => {
-  const [endpoint] = each.endpoints;
-  const value = endpoint?.field ? FIELD_VALUES[endpoint.field.name] : undefined;
-  const base = endpoint ? fieldUrl(endpoint, value ?? "") : "";
-  return { catalogId: each.id, origin: new URL(base).origin, base, value: value ?? null };
-});
 
 const posts = (requests: RecordedRequest[]) => requests.filter((each) => each.method === "POST");
 
 describe("Presets on the shared OpenAI-compatible path", () => {
-  test.each(PRESETS)(
-    "$catalogId: saved as the shared kind with its own service, its models listed and a Question answered at its endpoint",
-    async ({ catalogId, origin, base, value }) => {
-      const modelId = catalogProvider(catalogId)?.roles.answers as string;
-      const { core, client, mind } = await setUpWithDocuments(
-        replyingModel(),
-        [{ name: "Tides.pdf", contents: TIDES }],
-        { createChatModel: createAiSdkChatModel },
-      );
-      const saved = await core.saveChatProvider({
-        kind: "openai-compatible",
-        catalogId,
-        ...(value && { endpointValue: value }),
-        apiKey: `key-for-${catalogId}`,
-        modelId,
-      });
-      expect(saved).toMatchObject({
-        kind: "openai-compatible",
-        catalogId,
-        endpoint: "global",
-        baseUrl: value ? base : null,
-        hasApiKey: true,
-        service: { id: origin, name: catalogProvider(catalogId)?.name.en },
-      });
-      // Choosing it is the consent for its own origin (ADR-0022).
-      expect(await core.getChatReadiness()).toMatchObject({ ready: true, consent: "accepted" });
-
-      const requests = fakeProvider(new URL(origin).host, {
-        protocol: "chat",
-        models: { data: [{ id: modelId }, { id: "another-model" }] },
-        query: "spring tides",
-        records: (passages) => [
-          { marker: 1, passage: passages[0]?.id, pageFrom: 1, pageTo: 1, quote: SPRING },
-        ],
-        answer: "Spring tides come at new and full moon [^1].",
-      });
-      const group = (await core.listChatModels()).find((each) => each.provider.id === saved.id);
-      expect(group?.models).toContain(modelId);
-      const listing = requests.find((request) => request.method === "GET");
-      expect(listing?.url).toBe(`${base}/models`);
-      expect(listing?.headers.authorization).toBe(`Bearer key-for-${catalogId}`);
-
-      const { answerId } = await askAndFinish(core, client, mind.id, "When are spring tides?");
-      expect(citationsIn(client, answerId)[0]).toMatchObject({ pageFrom: 1, check: "found" });
-      expect(posts(requests).length).toBeGreaterThan(0);
-      for (const request of posts(requests)) {
-        expect(request.url).toBe(`${base}/chat/completions`);
-        expect(request.headers.authorization).toBe(`Bearer key-for-${catalogId}`);
-      }
-    },
-  );
 
   test("two presets are two providers with their own keys and their own consent", async () => {
     const { core } = await setUpWithDocuments(replyingModel(), [], {

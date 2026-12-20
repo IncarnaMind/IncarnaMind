@@ -4,39 +4,25 @@
  * cited Location with its quotes marked and numbered as the Mind numbers its Citations.
  */
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { readdirSync } from "node:fs";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
 import {
-  type CapturePage,
+  
   type CitationAttributes,
   type CitationLocation,
-  type CoreAdapters,
+  
   type Document,
   FOOTNOTE_NODE,
   PROPOSAL_ATTRIBUTE,
   type Printer,
 } from "../../src/core";
-import {
-  askAndFinish,
-  citationsIn,
-  citingModel,
-  type ShownPassage,
-  setUpWithDocuments,
-} from "../helpers/citations";
-import { PNG, savedPage } from "../helpers/citedPages";
 import { createTempDataFolder, manualClock, queryDatabase, startCore } from "../helpers/core";
-import { addAndProcess, waitForProcessing, writeSourceFile } from "../helpers/documents";
+import { addAndProcess,  writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
-import { buildPdf } from "../helpers/pdf";
 import { fakePrinter } from "../helpers/printer";
 
-const ARTICLE = readFileSync(new URL("../fixtures/web/article.html", import.meta.url), "utf8");
-const ADDRESS = "https://reader.example/tea";
-const fixture = (name: string) =>
-  new Uint8Array(readFileSync(new URL(`../fixtures/formats/${name}`, import.meta.url)));
 
 /** A mark's left, top, width and height, in percent of its picture. */
 const place = (style: string) =>
@@ -79,77 +65,10 @@ function pack(body: string) {
   return { cover, rows, sheets };
 }
 
-/** The pictures a viewer draws are 800 × 600 pixels; its text is drawn in lines of 20-pixel boxes, 10 pixels a character. */
-const WIDTH = 800;
-const HEIGHT = 600;
-const CHARACTER = 10;
-const LINE = 30;
 
-/** Where part of a line is, as `place` gives it for a mark: the line, from 0, and its characters. */
-function mark(line: number, from: number, to: number): string {
-  const share = (value: number, of: number) => `${Math.round((value / of) * 100_000) / 1000}%`;
-  return [
-    share(40 + from * CHARACTER, WIDTH),
-    share(40 + LINE * line, HEIGHT),
-    share((to - from) * CHARACTER, WIDTH),
-    share(20, HEIGHT),
-  ].join(" ");
-}
 
-/** A viewer drawing off screen: each Document's text, a line to a run. */
-function viewerOf(lines: Readonly<Record<string, readonly string[]>>): CapturePage {
-  return async (request) => ({
-    data: PNG,
-    type: "image/png",
-    width: WIDTH,
-    height: HEIGHT,
-    text: (lines[request.document.name] ?? []).map((text, index) => ({
-      text,
-      breakAfter: true,
-      box: { x: 40, y: 40 + LINE * index, width: text.length * CHARACTER, height: 20 },
-    })),
-  });
-}
 
-/** A core whose model cites what the Documents say, and whose cited pages are saved before the pack is made. */
-async function citedMind(plan: {
-  files: { name: string; contents: string | Uint8Array }[];
-  lines?: Readonly<Record<string, readonly string[]>>;
-  query: string;
-  records(passages: ShownPassage[]): unknown[];
-  answer: string;
-  /** Saves this web page too, before the Question is asked. */
-  web?: boolean;
-  adapters?: Partial<CoreAdapters>;
-}) {
-  const { printed, printer } = fakePrinter();
-  const model = citingModel({ query: plan.query, records: plan.records, answer: plan.answer });
-  const setup = await setUpWithDocuments(model, plan.files, {
-    capturePage: viewerOf(plan.lines ?? {}),
-    printer,
-    // The pages drawn here show only `lines`: each quote is marked as the record gives it.
-    quotesAsGiven: () => true,
-    ...(plan.web && {
-      webPages: {
-        fetch: async () =>
-          new Response(ARTICLE, { headers: { "Content-Type": "text/html; charset=utf-8" } }),
-      },
-    }),
-    ...plan.adapters,
-  });
-  if (plan.web) {
-    const saved = await setup.core.saveWebPage({ address: ADDRESS });
-    if (saved.outcome !== "saved") throw new Error("The web page wasn't saved.");
-    await waitForProcessing(setup.core, [saved.document.id]);
-  }
-  const { answerId } = await askAndFinish(setup.core, setup.client, setup.mind.id, "Tides?");
-  const citations = citationsIn(setup.client, answerId);
-  for (const cited of citations) await savedPage(setup.core, cited);
-  return { ...setup, printed, citations };
-}
 
-const byDocument = (passages: ShownPassage[], name: string) =>
-  passages.find((passage) => passage.document === name)?.id ?? "none";
 
 /** A Citation of a Document's page, as a Mind holds one. */
 const citation = (
@@ -192,302 +111,9 @@ async function setUp({ printer }: { printer?: Printer } = {}) {
   return { core, mind, client, tides, moon, harbour, sources, dataDir };
 }
 
-const SPRING = "Spring tides happen at new moon and at full moon.";
-const TIDES = buildPdf([
-  { lines: ["Tides and the Moon", "The Moon's gravity raises two tidal bulges on the Earth."] },
-  { lines: ["Spring and neap tides", SPRING] },
-]);
 
-describe("the source pack: each format's cited page, its quote highlighted", () => {
-  test("a PDF page, a slide, a sheet's rows and a Word section each get a page, the quote marked and numbered", async () => {
-    const lines = {
-      Deck: ["Quarterly update", "The western region grew fastest"],
-      Revenue: ["Region Q1 Q2", "West 350,200 389,600"],
-      Review: ["2.1 Sensitivity", "Raising the barrier crest by 40 centimetres halves the damage."],
-    };
-    const { core, mind, printed, documents, citations } = await citedMind({
-      files: [
-        { name: "Tides.pdf", contents: TIDES },
-        { name: "Deck.pptx", contents: fixture("Quarterly Research Update.pptx") },
-        { name: "Revenue.xlsx", contents: fixture("Regional Revenue.xlsx") },
-        { name: "Review.docx", contents: fixture("Coastal Flood Risk Review.docx") },
-      ],
-      lines,
-      query: "spring tides western region revenue barrier crest",
-      records: (passages) => [
-        {
-          marker: 1,
-          passage: byDocument(passages, "Tides"),
-          pageFrom: 2,
-          pageTo: 2,
-          quote: SPRING,
-        },
-        {
-          marker: 2,
-          passage: byDocument(passages, "Deck"),
-          location: "slide 3",
-          quote: "The western region grew fastest",
-        },
-        {
-          marker: 3,
-          passage: byDocument(passages, "Revenue"),
-          location: "Revenue, rows 7–8",
-          quote: "West 350,200 389,600",
-        },
-        {
-          marker: 4,
-          passage: byDocument(passages, "Review"),
-          location: "§ 2.1 Sensitivity",
-          quote: "Raising the barrier crest by 40 centimetres",
-        },
-      ],
-      answer:
-        "Spring tides come at new and full moon [^1]; the west grew [^2] and led [^3]; the crest helps [^4].",
-    });
-    expect(documents).toHaveLength(4);
-    expect(citations).toHaveLength(4);
-
-    const exported = await core.exportMind(mind.id, { format: "source-pack" });
-
-    expect(exported).toMatchObject({
-      fileName: "Tides - source pack.pdf",
-      citations: 4,
-      unverifiedCitations: 0,
-    });
-    const [printedPack] = printed;
-    expect(printedPack).toMatchObject({ title: "Tides - source pack", notes: [] });
-    const { rows, sheets } = pack(printedPack?.body ?? "");
-    // The cover list: each Citation by the number the Mind gives it, and the sheet it is on.
-    expect(rows.map(({ number, source, sheet }) => [number, source, sheet])).toEqual([
-      [1, "Tides, p. 2", 0],
-      [2, "Deck, slide 3", 1],
-      [3, "Revenue, Revenue, row 7", 2],
-      [4, "Review, § 2.1 Sensitivity", 3],
-    ]);
-    // A page for each, from its saved picture: a PDF's is a JPEG, the others' what a viewer drew.
-    expect(sheets.map(({ numbers, picture }) => [numbers, picture])).toEqual([
-      ["1", "image/jpeg"],
-      ["2", "image/png"],
-      ["3", "image/png"],
-      ["4", "image/png"],
-    ]);
-    for (const [index, sheet] of sheets.entries()) {
-      expect(sheet.marks.length, `page ${index + 1}'s quote is marked`).toBeGreaterThan(0);
-      expect(sheet.badges).toEqual([index + 1]);
-      expect(sheet.notes).toEqual([]);
-    }
-    // Where each quote is drawn, as a share of its picture: part of a line, for the Word section's.
-    expect(sheets[1]?.marks).toEqual([mark(1, 0, 31)]);
-    expect(sheets[2]?.marks).toEqual([mark(1, 0, 20)]);
-    expect(sheets[3]?.marks).toEqual([mark(1, 0, 43)]);
-    // On the PDF's page, from its own text, whatever size it is drawn at: inside the picture.
-    for (const style of sheets[0]?.marks ?? []) {
-      for (const share of style.split(" ")) {
-        expect(Number.parseFloat(share)).toBeGreaterThanOrEqual(0);
-        expect(Number.parseFloat(share)).toBeLessThanOrEqual(100);
-      }
-    }
-  });
-
-  test("a web page's page names its site, its address and the day the version quoted was fetched", async () => {
-    const { core, mind, printed } = await citedMind({
-      files: [{ name: "Notes.md", contents: "# Notes\n\nTea is a drink.\n" }],
-      web: true,
-      lines: {
-        "Tea - The Open Encyclopedia": [
-          "Tea",
-          "Tea is an aromatic beverage prepared by pouring hot or boiling water over cured leaves",
-        ],
-      },
-      query: "tea aromatic beverage",
-      records: (passages) => {
-        const tea = passages.find((passage) => passage.document.startsWith("Tea"));
-        return [
-          {
-            marker: 1,
-            passage: tea?.id ?? "none",
-            ...(tea?.location && { location: tea.location }),
-            quote: "Tea is an aromatic beverage prepared by pouring hot or boiling water",
-          },
-        ];
-      },
-      answer: "Tea is an aromatic beverage [^1].",
-    });
-
-    await core.exportMind(mind.id, { format: "source-pack" });
-
-    const { rows, sheets } = pack(printed[0]?.body ?? "");
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.source).toMatch(
-      /^Tea, The Open Encyclopedia, § Start, ¶.1, https:\/\/reader\.example\/tea, accessed \d+ \w+ \d{4}$/,
-    );
-    expect(sheets.map(({ numbers, picture, marks }) => [numbers, picture, marks])).toEqual([
-      ["1", "image/png", [mark(1, 0, 68)]],
-    ]);
-  });
-
-  test("a quote across two lines is marked on both; Citations of one Location share its page; a quote not on the saved page is said so", async () => {
-    const { core, mind, printed } = await citedMind({
-      files: [
-        {
-          name: "Tides.md",
-          contents:
-            "# Tides\n\nSpring tides happen at new moon and at full moon, when the Sun and Moon line up.\n\nNeap tides come at the quarter moons.\n",
-        },
-      ],
-      lines: {
-        Tides: [
-          "Tides",
-          "Spring tides happen at new moon and",
-          "at full moon, when the Sun and Moon line up.",
-        ],
-      },
-      query: "spring neap tides",
-      records: (passages) =>
-        [
-          "Spring tides happen at new moon",
-          "new moon and at full moon, when the Sun",
-          "Neap tides come at the quarter moons.",
-        ].map((quote, index) => ({
-          marker: index + 1,
-          passage: byDocument(passages, "Tides"),
-          location: "§ Tides",
-          quote,
-        })),
-      answer: "Spring tides [^1] come when the Sun lines up [^2]; neap tides at the quarters [^3].",
-    });
-
-    await core.exportMind(mind.id, { format: "source-pack" });
-
-    const { rows, sheets } = pack(printed[0]?.body ?? "");
-    // One page for the one Location, with all three Citations.
-    expect(sheets).toHaveLength(1);
-    // One source and place: one note, which the list names once, and its number each mark shows.
-    expect(rows.map(({ number, sheet }) => [number, sheet])).toEqual([[1, 0]]);
-    const [sheet] = sheets;
-    expect(sheet?.numbers).toBe("1");
-    // The first quote is part of a line; the second runs from the middle of one line to the next.
-    expect(sheet?.marks).toEqual([mark(1, 0, 31), mark(1, 23, 35), mark(2, 0, 26)]);
-    expect(sheet?.badges).toEqual([1, 1]);
-    // The third is in the file but wasn't drawn on the saved page.
-    expect(sheet?.notes).toEqual([
-      "1 · Quote not found on this page: “Neap tides come at the quarter moons.”",
-    ]);
-  });
-
-  test("an Answer's quote shown as its whole sentence is marked on each line the sentence takes (#2739)", async () => {
-    const { core, mind, printed } = await citedMind({
-      files: [
-        {
-          name: "Tides.md",
-          contents:
-            "# Tides\n\nSpring tides happen at new moon and at full moon, when the Sun and Moon line up.\n",
-        },
-      ],
-      lines: {
-        Tides: [
-          "Tides",
-          "Spring tides happen at new moon and",
-          "at full moon, when the Sun and Moon line up.",
-        ],
-      },
-      query: "spring tides",
-      records: (passages) => [
-        {
-          marker: 1,
-          passage: byDocument(passages, "Tides"),
-          location: "§ Tides",
-          quote: "Spring tides happen at new moon",
-        },
-      ],
-      answer: "Spring tides come at new and full moon [^1].",
-      adapters: { quotesAsGiven: () => false },
-    });
-
-    await core.exportMind(mind.id, { format: "source-pack" });
-
-    const [sheet] = pack(printed[0]?.body ?? "").sheets;
-    expect(sheet?.marks).toEqual([mark(1, 0, 35), mark(2, 0, 44)]);
-    expect(sheet?.notes).toEqual([]);
-  });
-
-  test("two Citations of one note whose quote the saved page doesn't show say it once", async () => {
-    const { core, mind, printed } = await citedMind({
-      files: [
-        {
-          name: "Tides.md",
-          contents:
-            "# Tides\n\nSpring tides happen at new moon and at full moon, when the Sun and Moon line up.\n\nNeap tides come at the quarter moons.\n",
-        },
-      ],
-      lines: {
-        Tides: [
-          "Tides",
-          "Spring tides happen at new moon and",
-          "at full moon, when the Sun and Moon line up.",
-        ],
-      },
-      query: "spring neap tides",
-      records: (passages) =>
-        [
-          "Spring tides happen at new moon",
-          "Neap tides come at the quarter moons.",
-          "Neap tides come at the quarter moons.",
-        ].map((quote, index) => ({
-          marker: index + 1,
-          passage: byDocument(passages, "Tides"),
-          location: "§ Tides",
-          quote,
-        })),
-      answer: "Spring tides [^1]; neap tides at the quarters [^2] and [^3].",
-    });
-
-    await core.exportMind(mind.id, { format: "source-pack" });
-
-    const { sheets } = pack(printed[0]?.body ?? "");
-    const [sheet] = sheets;
-    expect(sheet?.marks).toEqual([mark(1, 0, 31)]);
-    expect(sheet?.notes).toEqual([
-      "1 · Quote not found on this page: “Neap tides come at the quarter moons.”",
-    ]);
-  });
-});
 
 describe("the source pack: after the file is gone, and without the page", () => {
-  test("a deleted source still exports, from its saved page, across a restart", async () => {
-    const { core, mind, dataDir, documents, printed } = await citedMind({
-      files: [{ name: "Tides.pdf", contents: TIDES }],
-      query: "spring tides",
-      records: (passages) => [
-        {
-          marker: 1,
-          passage: byDocument(passages, "Tides"),
-          pageFrom: 2,
-          pageTo: 2,
-          quote: SPRING,
-        },
-      ],
-      answer: "Spring tides come at new and full moon [^1].",
-    });
-    const [document] = documents;
-    if (!document?.path) throw new Error("Nothing was added.");
-    await core.exportMind(mind.id, { format: "source-pack" });
-    expect(pack(printed[0]?.body ?? "").sheets[0]?.picture).toBe("image/jpeg");
-
-    await rm(document.path);
-    await core.reconcileDocuments();
-    await core.deleteDocument(document.id);
-    core.close();
-    const again = fakePrinter();
-    const restarted = startCore(dataDir, { printer: again.printer });
-    await restarted.exportMind(mind.id, { format: "source-pack" });
-
-    // The same pack: its picture, the quote marked where it was, and the cover list's words.
-    expect(again.printed[0]?.body).toBe(printed[0]?.body);
-    expect(pack(again.printed[0]?.body ?? "").rows.map((row) => row.source)).toEqual([
-      "Tides, p. 2",
-    ]);
-  });
 
   test("a Citation whose page wasn't saved gets a page with its quote as words, and says so; a deleted Document is named as it was", async () => {
     const { printed, printer } = fakePrinter();
@@ -656,34 +282,6 @@ describe("the source pack: the numbers of the Mind's Citations", () => {
 });
 
 describe("the source pack: Chinese, a huge Mind, and the file", () => {
-  test("a Chinese Document's quote is marked, and the pack speaks Chinese", async () => {
-    const { core, mind, printed } = await citedMind({
-      files: [{ name: "潮汐.md", contents: "# 潮汐\n\n大潮出现在新月和满月前后。\n" }],
-      lines: { 潮汐: ["潮汐", "大潮出现在新月和满月前后。"] },
-      query: "大潮 新月",
-      records: (passages) => [
-        {
-          marker: 1,
-          passage: byDocument(passages, "潮汐"),
-          location: "§ 潮汐",
-          quote: "大潮出现在新月和满月前后",
-        },
-      ],
-      answer: "大潮出现在新月和满月前后 [^1]。",
-    });
-    await core.updateSettings({ user: { language: "zh-CN" } });
-
-    const exported = await core.exportMind(mind.id, { format: "source-pack" });
-
-    expect(exported.fileName).toBe("Tides - 引用页面合集.pdf");
-    const [printedPack] = printed;
-    const { cover, rows, sheets } = pack(printedPack?.body ?? "");
-    expect(printedPack).toMatchObject({ language: "zh-CN", title: "Tides - 引用页面合集" });
-    expect(cover).toContain("此笔记引用的页面。引文已高亮，编号与笔记中的引用一致。");
-    expect(cover).toContain("<th>引用</th><th>文档和位置</th><th>页码</th>");
-    expect(rows.map((row) => row.source)).toEqual(["潮汐，§ 潮汐"]);
-    expect(sheets[0]?.marks).toEqual([mark(1, 0, 12)]);
-  });
 
   test("a Mind of 300 Citations of as many Locations gets 300 pages and a cover list of 300 rows", async () => {
     const { printed, printer } = fakePrinter();

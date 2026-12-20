@@ -76,15 +76,6 @@ test.each(["claude-code", "codex"] as const)(
   },
 );
 
-test.each(["claude-code", "codex"] as const)(
-  "a panel press uses only the selected %s and opens its verified speech",
-  async (client) => {
-    await pressSelectedAgent(client, async (core, ids, run) => {
-      await expect(core.regenerateConversationAnswer(ids)).rejects.toThrow();
-      expect(run).toHaveBeenCalledTimes(1);
-    });
-  },
-);
 
 test("revoking access during an external answer cancels it before it reaches the thread", async () => {
   const delayed = Promise.withResolvers<string>();

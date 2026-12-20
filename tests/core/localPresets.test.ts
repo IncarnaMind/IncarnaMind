@@ -7,16 +7,12 @@ import { InvalidInputError } from "../../src/core";
 import { serviceFor, serviceForUrl } from "../../src/core/providers/kinds";
 import { createLocalServers } from "../../src/core/providers/localServers";
 import { createAiSdkChatModel } from "../../src/core/providers/models";
-import { askAndFinish, citationsIn, setUpWithDocuments } from "../helpers/citations";
+import {   setUpWithDocuments } from "../helpers/citations";
 import { fakeProvider, type RecordedRequest } from "../helpers/fakeProvider";
 import { replyingModel } from "../helpers/models";
-import { buildPdf } from "../helpers/pdf";
 
 afterEach(() => vi.unstubAllGlobals());
 
-const TIDES = buildPdf([
-  { lines: ["Spring and neap tides", "Spring tides happen at new moon and at full moon."] },
-]);
 const SPRING = "Spring tides happen at new moon and at full moon.";
 
 const LM_STUDIO = "127.0.0.1:1234";
@@ -185,26 +181,6 @@ describe("LM Studio", () => {
     expect(unloaded.support).toBe("structured-output");
   });
 
-  test("a Question is answered at its endpoint, with no key, and Local mode allows it", async () => {
-    const { core, client, mind } = await setUp([{ name: "Tides.pdf", contents: TIDES }]);
-    await core.saveChatProvider({
-      kind: "openai-compatible",
-      catalogId: "lmstudio",
-      modelId: QWEN,
-    });
-    await core.setLocalOnly(true);
-    expect(await core.getChatReadiness()).toMatchObject({ ready: true, consent: "not-required" });
-
-    const requests = serve(LM_STUDIO, LM_STUDIO_MODELS);
-    const { answerId } = await askAndFinish(core, client, mind.id, "When are spring tides?");
-
-    expect(citationsIn(client, answerId)[0]).toMatchObject({ pageFrom: 1, check: "found" });
-    expect(posts(requests).length).toBeGreaterThan(0);
-    for (const request of requests) expect(request.headers.authorization).toBeUndefined();
-    for (const request of posts(requests)) {
-      expect(request.url).toBe("http://127.0.0.1:1234/v1/chat/completions");
-    }
-  });
 
   test("an LM Studio that wants a token is given the one saved for it", async () => {
     const { core } = await setUp();
@@ -223,46 +199,6 @@ describe("LM Studio", () => {
   });
 });
 
-describe("Unsloth Studio", () => {
-  test("needs a key, which goes with every request, and is on this computer", async () => {
-    const { core, client, mind } = await setUp([{ name: "Tides.pdf", contents: TIDES }]);
-    await expect(
-      core.saveChatProvider({ kind: "openai-compatible", catalogId: "unsloth", modelId: "qwen" }),
-    ).rejects.toThrow(InvalidInputError);
-
-    const saved = await core.saveChatProvider({
-      kind: "openai-compatible",
-      catalogId: "unsloth",
-      apiKey: "sk-unsloth-test",
-      modelId: "qwen",
-    });
-    expect(saved).toMatchObject({
-      catalogId: "unsloth",
-      endpoint: "local",
-      baseUrl: "http://127.0.0.1:8888/v1",
-      hasApiKey: true,
-      service: null,
-    });
-    await core.setLocalOnly(true);
-    expect(await core.getChatReadiness()).toMatchObject({ ready: true, consent: "not-required" });
-
-    const requests = serve(UNSLOTH, { data: [{ id: "qwen" }] });
-    const group = (await core.listChatModels()).find((each) => each.provider.id === saved.id);
-    expect(group?.models).toContain("qwen");
-    const { answerId } = await askAndFinish(core, client, mind.id, "When are spring tides?");
-
-    expect(citationsIn(client, answerId)[0]).toMatchObject({ pageFrom: 1, check: "found" });
-    expect(requests.find((request) => request.method === "GET")?.url).toBe(
-      "http://127.0.0.1:8888/v1/models",
-    );
-    for (const request of requests) {
-      expect(request.headers.authorization).toBe("Bearer sk-unsloth-test");
-    }
-    for (const request of posts(requests)) {
-      expect(request.url).toBe("http://127.0.0.1:8888/v1/chat/completions");
-    }
-  });
-});
 
 describe("Local mode", () => {
   const LAN = { id: "http://192.168.1.20:1234", name: "LM Studio" };

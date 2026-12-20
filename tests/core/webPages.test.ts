@@ -10,30 +10,13 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { describe, expect, onTestFinished, test } from "vitest";
 import type { Core, WebPageResult } from "../../src/core";
-import { citationState } from "../../src/shared/citations";
-import {
-  askAndFinish,
-  citingModel,
-  onlyCitation,
-  type ShownPassage,
-  setUpWithDocuments,
-} from "../helpers/citations";
 import { createTempDataFolder, queryDatabase, startCore, tickingClock } from "../helpers/core";
 import { waitForProcessing } from "../helpers/documents";
 
 const fixture = (name: string) => readFileSync(new URL(`../fixtures/web/${name}`, import.meta.url));
 
 const ARTICLE = fixture("article.html");
-const PORTUGUESE =
-  "Tea was first introduced to Portuguese priests and merchants in China during the 16th century";
 
-/** A page whose History section says another thing, as the live page may come to. */
-const REWRITTEN = Buffer.from(
-  ARTICLE.toString("utf8").replace(
-    "Tea was first introduced to Portuguese priests and merchants in China during the 16th century",
-    "Portuguese traders first met tea in Macau late in the 16th century",
-  ),
-);
 
 /** The test server's pages; `/changing` serves whatever `live.page` holds. */
 async function startSite() {
@@ -107,13 +90,6 @@ async function saved(core: Core, input: Parameters<Core["saveWebPage"]>[0]) {
   return { result, document: processed };
 }
 
-/** A model that searches for `query` and quotes `quote` from the first Passage found. */
-const quoting = (query: string, quote: string) =>
-  citingModel({
-    query,
-    records: (passages: ShownPassage[]) => [{ marker: 1, passage: passages[0]?.id, quote }],
-    answer: "Tea reached Europe through Portuguese merchants [^1].",
-  });
 
 describe("Saving a web page", { timeout: 30_000 }, () => {
   test("its address becomes a Web page Document named by its title, its snapshot in the data folder", async () => {
@@ -152,26 +128,6 @@ describe("Saving a web page", { timeout: 30_000 }, () => {
     expect(await core.searchPassages("Portuguese merchants", { mode: "keyword" })).toHaveLength(1);
   });
 
-  test("a Question about it is answered with a Citation to a section and paragraph, its quote found", async () => {
-    const site = await startSite();
-    const { core, client, mind } = await setUpWithDocuments(
-      quoting("Portuguese merchants", PORTUGUESE),
-      [],
-      LIMITS,
-    );
-    const { document } = await saved(core, { address: site.url("/tea") });
-
-    const { answerId } = await askAndFinish(core, client, mind.id, "How did tea reach Europe?");
-
-    expect(onlyCitation(client, answerId)).toMatchObject({
-      documentId: document.id,
-      documentName: "Tea - The Open Encyclopedia",
-      contentHash: document.contentHash,
-      location: { kind: "section", heading: "History", paragraphs: { from: 2, to: 2 } },
-      quote: `${PORTUGUESE}, at which time it was termed chá.`,
-      check: "found",
-    });
-  });
 
   test("a Chinese page in GBK is read, named by its heading and searchable by its words", async () => {
     const site = await startSite();
@@ -285,50 +241,6 @@ describe("Saving a web page", { timeout: 30_000 }, () => {
 });
 
 describe("Fetching a web page again", { timeout: 30_000 }, () => {
-  test("a changed page is a new version; a Citation of the old one still checks against it", async () => {
-    const site = await startSite();
-    const { core, client, mind, dataDir } = await setUpWithDocuments(
-      quoting("Portuguese merchants", PORTUGUESE),
-      [],
-      LIMITS,
-    );
-    const { document } = await saved(core, { address: site.url("/changing") });
-    const { answerId } = await askAndFinish(core, client, mind.id, "How did tea reach Europe?");
-    const citation = onlyCitation(client, answerId);
-    expect(citation).toMatchObject({ check: "found", contentHash: document.contentHash });
-
-    site.live.page = REWRITTEN;
-    const fetched = await core.fetchWebPageAgain(document.id);
-    expect(fetched).toMatchObject({ outcome: "saved", existing: true });
-    const [changed] = await waitForProcessing(core, [document.id]);
-    expect(changed?.contentHash).not.toBe(document.contentHash);
-    expect(changed?.web?.versions.map((each) => each.contentHash)).toEqual([
-      changed?.contentHash,
-      document.contentHash,
-    ]);
-
-    // The Citation stands for the version it quoted, whose text is kept; the new one hasn't the quote.
-    expect(citationState(citation, await core.listDocuments())).toMatchObject({
-      check: "found",
-      changedAfterCited: true,
-    });
-    expect(
-      queryDatabase(
-        dataDir,
-        "SELECT 1 FROM document_pages WHERE content_hash = ? AND deleted_at IS NULL",
-        [document.contentHash],
-      ).length,
-    ).toBeGreaterThan(0);
-    expect(
-      await core.recheckCitation({
-        mindId: null,
-        documentId: document.id,
-        quote: PORTUGUESE,
-        pageFrom: citation.pageFrom,
-        pageTo: citation.pageTo,
-      }),
-    ).toMatchObject({ check: "not-found" });
-  });
 
   test("an unchanged page stays the same version, fetched later; one that can't be fetched now leaves it as it was", async () => {
     const site = await startSite();

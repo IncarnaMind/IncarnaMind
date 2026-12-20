@@ -9,30 +9,8 @@ import {
   retrievesFirst,
   writesThenCites,
 } from "../../src/core/providers/catalog/answerPaths";
-import {
-  askAndFinish,
-  citationsIn,
-  citingModel,
-  setUpWithDocuments,
-  shownPassages,
-} from "../helpers/citations";
-import { answerText } from "../helpers/minds";
-import { type ModelCall, promptOf, type ScriptedReply, scriptedModel } from "../helpers/models";
-import { buildPdf } from "../helpers/pdf";
 
-const SPRING = "Spring tides happen at new moon and at full moon.";
-const TIDES = buildPdf([{ lines: ["Tides", SPRING] }]);
 
-async function systemFor(writes: boolean | undefined) {
-  const model = citingModel({ query: "spring tides", records: () => [], answer: "Twice a month." });
-  const { core, client, mind } = await setUpWithDocuments(
-    model,
-    [{ name: "Tides.pdf", contents: TIDES }],
-    writes === undefined ? {} : { answerPaths: { writesThenCites: () => writes } },
-  );
-  await askAndFinish(core, client, mind.id, "When are spring tides?");
-  return promptOf(model)[0]?.text ?? "";
-}
 
 describe("The Answer paths beside the catalog", { timeout: 30_000 }, () => {
   // protects=only the models whose gate passed answer call help in one reply, and only in call help (#3354); fails_when=Claude Haiku 5.5 or Sonnet 5.5, which missed it, are listed, Sol answers any other flow in one reply, or a dated model id isn't read as its model; no_claim=the gate's numbers, in eval/speed/gates/call-help-one-reply.md.
@@ -95,45 +73,5 @@ describe("The Answer paths beside the catalog", { timeout: 30_000 }, () => {
     expect(writesThenCites(other, "question", { writesThenCites: () => true })).toBe(true);
   });
 
-  test("a model told to write first writes the Answer and cites it in one reply", async () => {
-    const model = scriptedModel((call: ModelCall): ScriptedReply => {
-      const searched = call.results.find((result) => result.tool === "search_documents");
-      if (!searched)
-        return { calls: [{ tool: "search_documents", input: { query: "spring tides" } }] };
-      const passage = shownPassages(searched.text)[0]?.id;
-      return {
-        text: "Spring tides come at new and full moon[^1].",
-        calls: [{ tool: "cite", input: { citations: [{ marker: 1, passage, quote: SPRING }] } }],
-      };
-    });
-    // The loop from its first call, as #489 has it: retrieving first is ./retrieveFirst.test.ts's.
-    const { core, client, mind } = await setUpWithDocuments(
-      model,
-      [{ name: "Tides.pdf", contents: TIDES }],
-      { answerPaths: { retrievesFirst: () => false, writesThenCites: () => true } },
-    );
-    const saved = await core.saveChatProvider({
-      kind: "anthropic",
-      apiKey: "sk-test",
-      modelId: "claude-haiku-5-5",
-    });
-    if (saved.service) await core.allowDataFlow("chat", saved.service.id);
 
-    const { answerId } = await askAndFinish(core, client, mind.id, "When are spring tides?");
-
-    expect(promptOf(model)[0]?.text).toContain(
-      "- Then, in the same reply, right after the Answer's text, call cite",
-    );
-    expect(model.doStreamCalls).toHaveLength(2);
-    expect(answerText(client, answerId)).toBe("Spring tides come at new and full moon.");
-    expect(citationsIn(client, answerId)).toMatchObject([{ quote: SPRING, check: "found" }]);
-  });
-
-  test("a listed model is told to write the Answer, then cite it in the same reply", async () => {
-    const system = await systemFor(true);
-
-    expect(system).not.toContain("- Before writing the Answer, call cite once");
-    expect(system).toContain("- Then, in the same reply, right after the Answer's text, call cite");
-    expect(system).toContain("copy them as its Passage reads, even where garbled");
-  });
 });

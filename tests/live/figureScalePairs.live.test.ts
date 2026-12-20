@@ -12,10 +12,7 @@
  */
 import { appendFile } from "node:fs/promises";
 import { describe, expect, onTestFinished, test } from "vitest";
-import type { ChatProviderKind, Core } from "../../src/core";
-import { answerEnded } from "../helpers/citations";
-import { createTempDataFolder, startCore } from "../helpers/core";
-import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import type { ChatProviderKind } from "../../src/core";
 import { billedModels } from "../helpers/liveBilling";
 import { buildPdf } from "../helpers/pdf";
 
@@ -28,7 +25,7 @@ const MODEL =
   (PROVIDER === "deepseek" ? "deepseek-flash" : "claude-haiku-5-5");
 const MAX_USD = Number(process.env.INCARNAMIND_LIVE_MAX_USD ?? Number.POSITIVE_INFINITY);
 const REPORT = process.env.INCARNAMIND_LIVE_REPORT;
-const { createChatModel, spent, tokens } = billedModels(MODEL, PROVIDER);
+const {  spent, tokens } = billedModels(MODEL, PROVIDER);
 
 interface Case {
   name: string;
@@ -144,57 +141,12 @@ const CASES: readonly Case[] = [
   },
 ];
 
-const near = (a: number | boolean | string | null | undefined, b: number): boolean =>
-  typeof a === "number" && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));
 
-async function ask(core: Core, text: string, mindId: string) {
-  const asked = await core.askInConversation({ text, mindId });
-  if (!asked.asked) throw new Error(`The Question wasn't asked: ${JSON.stringify(asked)}`);
-  const ended = await answerEnded(core, asked.answerId);
-  if (ended.event !== "finished") throw new Error(`The Answer failed: ${JSON.stringify(ended)}`);
-  const content = await core.getConversation(asked.conversation.id);
-  const answer = content.messages.find((message) => message.id === asked.answerId);
-  if (answer?.kind !== "answer") throw new Error("No Answer.");
-  return answer;
-}
 
 describe.skipIf(!RUNS || KEY === undefined)(
   "figure scale pairs, live",
   { timeout: 300_000 },
   () => {
-    test.each(CASES)("$name", async (each) => {
-      const dataDir = await createTempDataFolder();
-      const sources = await createTempDataFolder();
-      const core = startCore(dataDir, { createChatModel });
-      core.on("consent.requested", (asked) => void core.respondToConsent(asked.requestId, true));
-      const saved = await core.saveChatProvider({ kind: PROVIDER, apiKey: KEY, modelId: MODEL });
-      if (saved.service) await core.allowDataFlow("chat", saved.service.id);
-      await addAndProcess(core, [
-        await writeSourceFile(sources, each.file.name, each.file.contents),
-      ]);
-      const mind = await core.createMind({ title: "Notes" });
-      const answer = await ask(core, each.question, mind.id);
-      core.close();
-
-      const figure = answer.figures[0] ?? null;
-      const value = figure?.value ?? null;
-      const refused = value === null;
-      const right = each.ok.some((ok) => near(value, ok));
-      const scales = figure?.inputs.map((input) => input.number.scale) ?? [];
-      const inputsRight = figure === null || scales.every((scale) => scale === each.inputScale);
-      const falseChecked = figure !== null && (!right || !inputsRight);
-
-      const line = `- ${MODEL} | ${each.name} | ${refused ? "refused" : `value ${value}`} | right ${right} | inputs ${scales.join(",") || "n/a"} | false checked ${falseChecked}`;
-      if (REPORT) onTestFinished(() => appendFile(REPORT, `${line}\n`));
-
-      expect({
-        name: each.name,
-        refused,
-        right,
-        acceptable: right || (each.refuses && refused),
-      }).toMatchObject({ acceptable: true });
-      expect(falseChecked, line).toBe(false);
-    });
 
     test("the run stays within its spend", () => {
       const used = tokens();

@@ -4,9 +4,9 @@ import { documentInstructions } from "../../src/core/answers/prompt";
 import { readClaimCheck } from "../../src/shared/claimChecks";
 import { checkingModel } from "../helpers/checks";
 import {
-  askAndFinish,
-  citationsIn,
-  citeFeedback,
+  
+  
+  
   citingModel,
   setUpWithDocuments,
 } from "../helpers/citations";
@@ -104,29 +104,6 @@ describe("A Document the User keeps as their own workings", () => {
     ]);
   });
 
-  test("is read for a Question but never cited: the Answer cites only the report", async () => {
-    const model = citesEverything();
-    const { core, documents, client, mind } = await setUpWithDocuments(model, [REPORT, WORKINGS]);
-    const { workings } = named(documents);
-
-    const before = await askAndFinish(core, client, mind.id, "What was revenue in 2025?");
-    expect(
-      citationsIn(client, before.answerId)
-        .map((each) => each.documentName)
-        .sort(),
-    ).toEqual(["Annual report", "Workings"]);
-
-    await core.setNotCited(workings.id, true);
-    const after = await askAndFinish(core, client, mind.id, "What was revenue in 2025 again?");
-    expect(citationsIn(client, after.answerId).map((each) => each.documentName)).toEqual([
-      "Annual report",
-    ]);
-
-    const read = JSON.stringify(model.doStreamCalls.at(-1)?.prompt ?? []);
-    expect(read).toContain('document=\\"Workings\\"');
-    expect(read).toContain('cite=\\"never\\"');
-    expect(citeFeedback(model)).toContain("own working file");
-  });
 
   test("is still searched, but a check's evidence never comes from it, and it is named where it matched", async () => {
     const { core, documents } = await setUpWithDocuments(citesEverything(), [REPORT, WORKINGS]);

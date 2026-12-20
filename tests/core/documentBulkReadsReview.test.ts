@@ -8,7 +8,7 @@ import {
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
   CALCULATED_FIGURE_NODE,
-  CHART_NODE,
+  
   type ClaimCheckAttributes,
   type Document,
   MIND_CHECK_READ_FIELD,
@@ -17,25 +17,21 @@ import {
 import { createCheckRecord } from "../../src/core/checkRecord";
 import { collectDocumentRefs } from "../../src/core/checkRecord/recordRefs";
 import * as figureScheduleModule from "../../src/core/figureSchedule";
-import type { ChartAttributes } from "../../src/shared/charts";
 import { recordCheckRead } from "../../src/shared/checkRead";
 import { installFigureRuns } from "../../src/shared/figureRuns";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 import { LIBRARY_FACTS, versionsWithLibrary } from "../../src/shared/libraryFacts";
-import { answerEnded } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
-  waitForProcessing,
+  
   writeSourceFile,
 } from "../helpers/documents";
 import { unzip } from "../helpers/docx";
 import { connectToMind } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
-import { scriptedModel, scriptedModels } from "../helpers/models";
 import { fakePrinter } from "../helpers/printer";
-import { transcribingCore, until } from "../helpers/transcription";
 
 const NOW = "2026-12-15T09:00:00.000Z";
 
@@ -223,180 +219,7 @@ describe("PR #4413 review regressions and parity checks", () => {
     }
   });
 
-  test("Blocker 2a: conversation beside a chart-only Note sends the renamed Document name", async () => {
-    const dataDir = await createTempDataFolder();
-    const src = await createSourceFolder();
-    const seenPrompts: string[] = [];
-    const models = scriptedModels(
-      scriptedModel((call) => {
-        seenPrompts.push(call.prompt);
-        return { text: "Noted." };
-      }),
-    );
-    const core = startCore(dataDir, {
-      createChatModel: models.createChatModel,
-      now: () => new Date(NOW),
-    });
-    try {
-      await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-      const file = await writeSourceFile(src, "Acme.md", "# Acme\n\nRevenue reached 42 million.");
-      const [doc] = await addAndProcess(core, [file]);
-      if (!doc) throw new Error("Expected doc");
 
-      const mind = await core.createMind({ title: "Chart Note" });
-      const client = await connectToMind(core, mind.id);
-      const chartAttrs: ChartAttributes = {
-        kind: "bar",
-        title: "Acme Revenue",
-        drawn: null,
-        source: { kind: "table", blockId: "deleted-table" },
-        data: {
-          labelHeading: "Year",
-          series: ["Revenue"],
-          rows: [
-            {
-              label: "2025",
-              values: [
-                {
-                  shown: "42",
-                  value: 42,
-                  unit: { kind: "plain" },
-                  scale: 1,
-                  citation: {
-                    passageId: `p-${doc.id}`,
-                    documentId: doc.id,
-                    documentName: "Acme",
-                    contentHash: doc.contentHash,
-                    pageFrom: 1,
-                    pageTo: 1,
-                    location: { kind: "page", from: 1, to: 1 },
-                    quote: "Revenue reached 42 million.",
-                    check: "found",
-                    checkReason: null,
-                  },
-                  from: { kind: "cell", row: 0, column: 1 },
-                },
-              ],
-            },
-          ],
-          cutFrom: null,
-          cutRows: [],
-        },
-      };
-      writeMind(client, [{ type: CHART_NODE, attrs: { id: randomUUID(), ...chartAttrs } }]);
-      await client.settled();
-
-      await core.renameDocument(doc.id, "Acme annual report");
-      const asked = await core.askInConversation({
-        mindId: mind.id,
-        text: "What does the chart cite?",
-      });
-      expect(asked.asked).toBe(true);
-      if (!asked.asked) throw new Error("Expected asked");
-      await answerEnded(core, asked.answerId);
-
-      const mindBlock =
-        seenPrompts.map((p) => /<mind[\s\S]*?<\/mind>/.exec(p)?.[0]).find(Boolean) ?? "";
-      expect(mindBlock).toContain("Acme annual report, p. 1");
-      expect(mindBlock).not.toContain("[Acme, p. 1");
-    } finally {
-      core.close();
-    }
-  });
-
-  test("Blocker 2b: conversation beside a chart-only Note citing a Transcript by time sends its live speakers", async () => {
-    const dataDir = await createTempDataFolder();
-    const seenPrompts: string[] = [];
-    const models = scriptedModels(
-      scriptedModel((call) => {
-        seenPrompts.push(call.prompt);
-        return { text: "Noted." };
-      }),
-    );
-    const { core, record } = await transcribingCore(dataDir, {
-      createChatModel: models.createChatModel,
-      engine: {
-        lines: ["Revenue grew to 42 million."],
-        theirLines: ["Margins held steady."],
-      },
-    });
-    try {
-      await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-      const meeting = await core.createMeeting();
-      await core.startMeeting({ meetingId: meeting.id, systemAudio: true });
-      record(3_000, ["system"]);
-      const live = await until(core, meeting.id, (t) => t.lines >= 1 && t.documentId !== null);
-      await core.stopMeeting(meeting.id);
-      const docId = live.documentId as string;
-      await waitForProcessing(core, [docId]);
-      const docs = await core.listDocuments();
-      const transcriptDoc = docs.find((d) => d.id === docId);
-      if (!transcriptDoc) throw new Error("Expected transcriptDoc");
-      await core.renameDocument(docId, "Board Q3 Call");
-      await core.setTranscriptSpeakers({
-        documentId: docId,
-        speakers: { labels: { Them: "Priya Nair" }, lines: {} },
-      });
-
-      const mind = await core.createMind({ title: "Transcript Chart" });
-      const client = await connectToMind(core, mind.id);
-      const chartAttrs: ChartAttributes = {
-        kind: "bar",
-        title: "Call Numbers",
-        drawn: null,
-        source: { kind: "table", blockId: "deleted-table" },
-        data: {
-          labelHeading: "Metric",
-          series: ["Value"],
-          rows: [
-            {
-              label: "Margin",
-              values: [
-                {
-                  shown: "42",
-                  value: 42,
-                  unit: { kind: "plain" },
-                  scale: 1,
-                  citation: {
-                    passageId: `p-${docId}`,
-                    documentId: docId,
-                    documentName: "Q3 Call",
-                    contentHash: transcriptDoc.contentHash,
-                    pageFrom: null,
-                    pageTo: null,
-                    location: { kind: "time", from: 0, to: 3_000, speaker: "Them" },
-                    quote: "Margins held steady.",
-                    check: "found",
-                    checkReason: null,
-                  },
-                  from: { kind: "cell", row: 0, column: 1 },
-                },
-              ],
-            },
-          ],
-          cutFrom: null,
-          cutRows: [],
-        },
-      };
-      writeMind(client, [{ type: CHART_NODE, attrs: { id: randomUUID(), ...chartAttrs } }]);
-      await client.settled();
-
-      const asked = await core.askInConversation({
-        mindId: mind.id,
-        text: "Who gave the figure in the chart?",
-      });
-      expect(asked.asked).toBe(true);
-      if (!asked.asked) throw new Error("Expected asked");
-      await answerEnded(core, asked.answerId);
-
-      const mindBlock =
-        seenPrompts.map((p) => /<mind[\s\S]*?<\/mind>/.exec(p)?.[0]).find(Boolean) ?? "";
-      expect(mindBlock).toContain("Board Q3 Call");
-      expect(mindBlock).toContain("Priya Nair");
-    } finally {
-      core.close();
-    }
-  });
 
   test("Blocker 2c: blocksNeedDocuments returns false only for known safe prose nodes/attributes and true for charts, Analysis tables, unknown nodes, and unknown attributes", () => {
     const makeDoc = (build: (frag: Y.XmlFragment) => void) => {

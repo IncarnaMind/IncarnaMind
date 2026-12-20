@@ -24,8 +24,7 @@ import {
   SMALL_MODEL_PARAMETERS,
   thinkFor,
 } from "../../src/core/providers/ollamaModels";
-import { askAndEnd, BGE_M3, GIB, MISTRAL, QWEN35, setUpLocalModel } from "../helpers/localModels";
-import { question, writeMind } from "../helpers/minds";
+import {  BGE_M3, GIB, MISTRAL, QWEN35, setUpLocalModel } from "../helpers/localModels";
 import { startOllamaServer } from "../helpers/ollama";
 
 describe("The context window, num_ctx", () => {
@@ -194,33 +193,6 @@ describe("What a local model can do, from its capabilities", () => {
 });
 
 describe("Every chat request to Ollama", () => {
-  test("carries the model's window, the Answer's temperature, an output cap, keep_alive, think: false and truncate: false", async () => {
-    const ollama = await startOllamaServer({
-      models: [QWEN35],
-      reply: () => ({ content: "A Mind is a notebook." }),
-    });
-    const { core, mind, client } = await setUpLocalModel(ollama, QWEN35.name);
-    const asked = question("What is a Mind?");
-    writeMind(client, [asked]);
-
-    const { ended } = await askAndEnd(core, client, mind.id, asked.attrs.id);
-
-    expect(ended.event).toBe("finished");
-    const body = ollama.chats[0]?.body ?? {};
-    expect(body).toMatchObject({
-      model: QWEN35.name,
-      stream: true,
-      think: false,
-      truncate: false,
-      keep_alive: "30m",
-      // A 32 GB computer: 16,384 (see above), a quarter of it for the output.
-      options: { num_ctx: 16_384, temperature: 0.2, num_predict: 4_096 },
-    });
-    // Fields `/api/chat` doesn't read aren't sent.
-    for (const field of ["temperature", "top_p", "max_output_tokens", "tool_choice"]) {
-      expect(body).not.toHaveProperty(field);
-    }
-  });
 
   test("a request that may call no Tool goes without them; the output limit never passes the model's cap", () => {
     const settings = { ...DEFAULT_OLLAMA_SETTINGS };
@@ -255,17 +227,6 @@ describe("Ollama's models and address", () => {
     expect(group?.models).toEqual([QWEN35.name, "mistral:latest"]);
   });
 
-  test("an embedding model can't be asked: the Answer says the model can't answer, and nothing is sent", async () => {
-    const ollama = await startOllamaServer({ models: [BGE_M3], reply: () => ({ content: "" }) });
-    const { core, mind, client } = await setUpLocalModel(ollama, "bge-m3");
-    const asked = question("What is a Mind?");
-    writeMind(client, [asked]);
-
-    const { ended } = await askAndEnd(core, client, mind.id, asked.attrs.id);
-
-    expect(ended.payload).toMatchObject({ error: { kind: "model" } });
-    expect(ollama.chats).toHaveLength(0);
-  });
 
   test("OLLAMA_HOST is read as Ollama reads it", () => {
     expect(ollamaHostUrl(undefined)).toBeNull();

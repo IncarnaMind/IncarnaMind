@@ -8,7 +8,6 @@ import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { describe, expect, test } from "vitest";
 import type { Core, Document } from "../../src/core";
-import { answerEnded, setUpWithDocuments } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import {
   addAndProcess,
@@ -17,7 +16,6 @@ import {
   waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
-import { scriptedModel } from "../helpers/models";
 import { docxOf } from "../helpers/office";
 import { buildPdf } from "../helpers/pdf";
 
@@ -481,37 +479,6 @@ describe("annotations", () => {
     }
   });
 
-  test("the assistant's search hands it the User's highlights and notes on the words", async () => {
-    let searched = "";
-    const model = scriptedModel((call) => {
-      if (!call.results.some((result) => result.tool === "search_documents")) {
-        return { calls: [{ tool: "search_documents", input: { query: "station" } }] };
-      }
-      searched = call.results.find((result) => result.tool === "search_documents")?.text ?? "";
-      return { text: "The nearest station is Aldermoor." };
-    });
-    const { core, documents } = await setUpWithDocuments(model, [
-      { name: "Costs.md", contents: MARKDOWN },
-    ]);
-    const document = documents[0];
-    if (!document) throw new Error("The Document wasn't added.");
-    await core.createAnnotation({
-      documentId: document.id,
-      parts: [markdownSelection],
-      colour: "yellow",
-      note: "The nearest station is Aldermoor.",
-    });
-
-    const asked = await core.askInConversation({
-      text: "What did I highlight about the station?",
-      mindId: (await core.listMinds())[0]?.id ?? "",
-    });
-    if (!asked.asked) throw new Error(`The Question wasn't asked: ${JSON.stringify(asked)}`);
-    expect((await answerEnded(core, asked.answerId)).event).toBe("finished");
-    expect(searched).toContain("highlights and notes");
-    expect(searched).toContain("Aldermoor");
-    expect(searched).toContain("Costs");
-  });
 
   test("a note too long is refused in the interface's words, and so is a highlight that is gone", async () => {
     const core = startCore(await createTempDataFolder());

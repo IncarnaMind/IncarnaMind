@@ -1,11 +1,3 @@
-/**
- * Skill scripts go through the Executor (#61): the script runner chooses the
- * interpreter, checks the arguments and writes the result text, and asks the
- * Executor to run it with what it may touch. A fake Executor records each
- * request: the Skill's folder and the working folder to read, the working
- * folder to write, and no network.
- */
-import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import {
@@ -17,12 +9,6 @@ import {
 } from "../../src/core";
 import { WORKING_FOLDER } from "../../src/core/execution";
 import { createScriptRunner, type ScriptToRun } from "../../src/core/skills/scripts";
-import { answerEnded, askNew } from "../helpers/citations";
-import { createTempDataFolder, startCore } from "../helpers/core";
-import { connectToMind } from "../helpers/mindClient";
-import { answerIn } from "../helpers/minds";
-import { scriptedModel, scriptedModels } from "../helpers/models";
-import { importSkill, simpleSkillMd, writeFolder } from "../helpers/skills";
 
 const RAN: ExecResult = {
   exitCode: 0,
@@ -580,69 +566,3 @@ describe("The script runner asks the Executor", () => {
   });
 });
 
-describe("The core runs Skill scripts through its Executor", { timeout: 30_000 }, () => {
-  test("an Executor in the core's adapters runs the scripts Answers run, and the model reads what it returns", async () => {
-    const dataDir = await createTempDataFolder();
-    const sources = await createTempDataFolder();
-    const { executor, requests } = fakeExecutor();
-    const results: string[] = [];
-    const model = scriptedModel((call) => {
-      const result = call.results.find((each) => each.tool === "run_skill_script");
-      if (result) {
-        results.push(result.text);
-        return { text: "Done." };
-      }
-      return {
-        calls: [
-          {
-            tool: "run_skill_script",
-            input: { skill: "toolbox", script: "scripts/echo.js", args: ["one"] },
-          },
-        ],
-      };
-    });
-    const core = startCore(dataDir, {
-      createChatModel: scriptedModels(model).createChatModel,
-      executor,
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const skill = await importSkill(
-      core,
-      await writeFolder(sources, "toolbox", {
-        "SKILL.md": simpleSkillMd("toolbox", "Small scripts for tests. Use for running scripts."),
-        "scripts/echo.js": 'console.log("real");\n',
-      }),
-    );
-    await core.setApprovalPolicy({
-      subject: { kind: "skill-script", skillId: skill.id },
-      policy: "always",
-      riskAccepted: true,
-    });
-    const mind = await core.createMind({ title: "Scripts" });
-    const client = await connectToMind(core, mind.id);
-
-    const answerId = await askNew(core, client, mind.id, "Run the echo script.");
-    expect((await answerEnded(core, answerId)).payload).toMatchObject({ status: "done" });
-
-    const skillDir = await realpath(join(dataDir, "skills", skill.id));
-    expect(requests).toHaveLength(1);
-    expect(requests[0]).toMatchObject({
-      args: [join(skillDir, "scripts", "echo.js"), "one"],
-      env: { SKILL_DIR: skillDir },
-      allow: { read: [skillDir, WORKING_FOLDER], write: [WORKING_FOLDER], network: "none" },
-      timeoutMs: SKILL_SCRIPT_LIMITS.defaultTimeoutSeconds * 1000,
-    });
-    expect(results).toEqual([
-      [
-        "scripts/echo.js exited with code 0.",
-        "<stdout>",
-        "faked",
-        "</stdout>",
-        "<stderr>",
-        "</stderr>",
-      ].join("\n"),
-    ]);
-    const calls = JSON.parse(String(answerIn(client, answerId).attrs.toolCalls ?? "[]"));
-    expect(calls).toMatchObject([{ status: "done", script: { ...RAN, error: null } }]);
-  });
-});

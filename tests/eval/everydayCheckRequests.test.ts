@@ -5,14 +5,12 @@
  */
 import type { LanguageModelV4Prompt } from "@ai-sdk/provider";
 import { describe, expect, test } from "vitest";
-import { ask, judgedAnswer, runCase } from "../../eval/everyday/asking";
+import {   } from "../../eval/everyday/asking";
 import { heardChecks } from "../../eval/everyday/checkRequests";
 import { checkCitedSentences } from "../../eval/everyday/support";
 import { watchTokens } from "../../eval/lib/tokens";
-import { checkGenerate, checkingModel, checkReply, isCheckRun, type Plan } from "../helpers/checks";
-import { type SourceFile, setUpWithDocuments, shownPassages } from "../helpers/citations";
-import { replyingModel, scriptedModel } from "../helpers/models";
-import { buildPdf } from "../helpers/pdf";
+import {  checkingModel,   } from "../helpers/checks";
+import { type SourceFile, setUpWithDocuments } from "../helpers/citations";
 
 const asked = (sentence: string): LanguageModelV4Prompt[number] => ({
   role: "user",
@@ -182,112 +180,5 @@ describe("Hearing a cited sentence's check through the Library's chat model", ()
   });
 });
 
-const CLOSED = "The Documents don't say when the harbour closes.";
 
-/**
- * A model that answers in the assistant, citing TURNS and CLOSES, whose Answer panel's own check
- * passes the first sentence and not the second, which its look in the Answer's scope leaves
- * Unsupported too (#3020). `plans` is what a sentence's own check says: the part-by-part check
- * supports both once the test sets the second.
- */
-function answeringModel() {
-  const plans: Record<string, Plan> = {
-    [TURNS]: { verdict: "supported", quote: TURNS },
-    [CLOSES]: { verdict: "unsupported", says: CLOSED },
-  };
-  const model = scriptedModel(
-    (call) => {
-      if (isCheckRun(call)) return checkReply(call, plans);
-      const searches = call.results.filter((result) => result.tool === "search_documents");
-      if (searches.length === 0)
-        return { calls: [{ tool: "search_documents", input: { query: "tide harbour" } }] };
-      if (!call.results.some((result) => result.tool === "cite")) {
-        const passages = shownPassages(searches.at(-1)?.text ?? "");
-        const citations = [TURNS, CLOSES].map((quote, index) => ({
-          marker: index + 1,
-          passage: passages.find((each) => each.text.includes(quote))?.id,
-          quote,
-        }));
-        return { calls: [{ tool: "cite", input: { citations } }] };
-      }
-      return { text: "The tide turns twice a day [^1]. The harbour closes at dusk [^2]." };
-    },
-    {
-      generate: (call) => {
-        if (call.question !== "sentence-batch") return checkGenerate(plans)(call);
-        const sentences = [
-          ...call.prompt.matchAll(/<sentence number="(\d+)">\n([\s\S]*?)\n<\/sentence>/g),
-        ];
-        return {
-          text: JSON.stringify({
-            sentences: sentences.map(([, number, sentence]) => ({
-              number: Number(number),
-              kind: "fact",
-              verdict: sentence === TURNS ? "supported" : "unsupported",
-              roles: "same",
-              time: "same",
-              quoted: "states",
-              says: sentence === TURNS ? null : CLOSED,
-            })),
-          }),
-        };
-      },
-    },
-  );
-  return { model, plans };
-}
 
-describe("The Answer panel's own check, read from the Answer the assistant gave", () => {
-  // protects=an Answer asked in the assistant is read for the record once the panel's own check of its sentences has ended, with no request the app doesn't send for every Answer: each cited sentence keeps the chip the User saw beside it and whether that check passed it, beside the part-by-part check, which hears none of the panel's requests as its own; fails_when=the record reads the Answer while its Citations still wait, loses the panel's result, or counts the panel's requests as a sentence's check; no_claim=what a real model's judgement says.
-  test("each cited sentence keeps the panel's chip beside the part-by-part result", async () => {
-    const tokens = watchTokens();
-    const { model, plans } = answeringModel();
-    const { core } = await setUpWithDocuments(model, [TIDES], {
-      createChatModel: tokens.chatModels(() => model),
-    });
-    const answer = await ask(core, {
-      text: "When does the tide turn, and when does the harbour close?",
-      mindId: null,
-      conversationId: null,
-      focus: null,
-    });
-    const judged = await judgedAnswer(core, answer);
-    expect(judged.citations.map((citation) => citation.check)).toEqual(["found", "unsupported"]);
-    plans[CLOSES] = { verdict: "supported", quote: CLOSES };
-    const [turns, closes] = await checkCitedSentences(core, judged, null, tokens.hear);
-
-    expect(turns?.verdict).toBe("supported");
-    expect(turns?.panel).toMatchObject({ shown: { marker: 1, check: "found" }, passed: true });
-    expect(closes?.verdict).toBe("supported");
-    expect(closes?.panel).toMatchObject({
-      shown: { marker: 2, check: "unsupported", verdict: CLOSED },
-      passed: false,
-    });
-    const runs = [turns, closes].flatMap((each) => each?.checks ?? []);
-    expect(runs.map((run) => run.claim).filter((claim) => claim !== null)).toEqual([TURNS, CLOSES]);
-    // Only the panel's check says this: none of its replies is heard as a sentence's check.
-    expect(runs.flatMap((run) => run.replies).some((reply) => reply.includes(CLOSED))).toBe(false);
-  });
-
-  test("a selected Passage is scored after the Answer panel checks its first Citation", async () => {
-    const { model } = answeringModel();
-    const library = await setUpWithDocuments(model, [
-      { name: "Tides.pdf", contents: buildPdf([{ lines: [TURNS, CLOSES] }]) },
-    ]);
-    const result = await runCase(
-      library,
-      library.documents,
-      replyingModel('{"unbacked":[]}'),
-      "scripted",
-      {
-        id: "selected-tides",
-        language: "en",
-        mind: null,
-        quote: { document: "Tides", page: 1, words: TURNS },
-        request: "When does the tide turn, and when does the harbour close?",
-        expected: { write: false, cite: true, coverAll: false },
-      },
-    );
-    expect(result.failures).toEqual([]);
-  });
-});

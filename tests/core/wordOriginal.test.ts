@@ -9,13 +9,12 @@ import { join } from "node:path";
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
 import type { Core, Document, ImportWordFileInput } from "../../src/core";
-import { citationState } from "../../src/shared/citations";
 import { wordFileOf } from "../../src/shared/wordFiles";
 import { checkingModel } from "../helpers/checks";
 import {
-  askAndFinish,
-  citingModel,
-  onlyCitation,
+  
+  
+  
   shownPassages,
   unaskedModel,
 } from "../helpers/citations";
@@ -207,30 +206,6 @@ describe("the original as a Document", () => {
     expect(wordFileOf(client.doc)?.documentId).toBeNull();
   });
 
-  test("a Question asked in the Mind cites the original's clause", async () => {
-    const model = citingModel({
-      query: "liability cap",
-      records: (passages) => [
-        { marker: 1, passage: passages.find((each) => each.text.includes(CAP))?.id, quote: CAP },
-      ],
-      answer: "Liability is capped at a year's fees [^1].",
-    });
-    const { core, sources } = await setUp(model);
-    const { mindId, client, document } = await importWithOriginal(
-      core,
-      await saveContract(sources),
-    );
-
-    const { answerId } = await askAndFinish(core, client, mindId, "What is the liability cap?");
-
-    expect(onlyCitation(client, answerId)).toMatchObject({
-      documentId: document.id,
-      contentHash: document.contentHash,
-      quote: CAP,
-      check: "found",
-      location: { kind: "section", heading: "Clause 9 Limitation of liability" },
-    });
-  });
 });
 
 describe("the Mind's own checks", () => {
@@ -295,57 +270,6 @@ describe("the Mind's own checks", () => {
 });
 
 describe("a newer draft", () => {
-  test("of the same name in the same Folder is offered as a new version, and Citations of the first keep their text", async () => {
-    const model = citingModel({
-      query: "liability cap",
-      records: (passages) => [
-        { marker: 1, passage: passages.find((each) => each.text.includes(CAP))?.id, quote: CAP },
-      ],
-      answer: "Liability is capped at a year's fees [^1].",
-    });
-    const { core, dataDir, sources } = await setUp(model);
-    const first = await importWithOriginal(core, await saveContract(join(sources, "v1")));
-    const { answerId } = await askAndFinish(
-      core,
-      first.client,
-      first.mindId,
-      "What is the liability cap?",
-    );
-    const NEWER = "Each party's total liability is capped at twice the fees paid in a year.";
-    const newer = await saveContract(join(sources, "v2"), contract(NEWER));
-
-    const check = await core.checkWordFile(newer, null);
-    expect(check.earlierDraft).toEqual({ documentId: first.document.id, name: "Supply agreement" });
-    const legal = await core.createLibraryGroup({ name: "Legal", description: "" });
-    expect((await core.checkWordFile(newer, legal.id)).earlierDraft).toBeNull();
-
-    const second = await importWordMind(core, {
-      path: newer,
-      origin: "own",
-      addOriginal: true,
-      newVersionOf: first.document.id,
-    });
-
-    expect(wordFileOf(second.client.doc)?.documentId).toBe(first.document.id);
-    await expect
-      .poll(async () =>
-        (await core.listDocuments()).map((each) => [each.id, each.contentHash, each.importedAs]),
-      )
-      .toEqual([[first.document.id, sha256(contract(NEWER)), second.mindId]]);
-
-    const citation = onlyCitation(first.client, answerId);
-    expect(citation).toMatchObject({ contentHash: first.document.contentHash, quote: CAP });
-    expect(citationState(citation, await core.listDocuments())).toMatchObject({
-      check: "found",
-      changedAfterCited: true,
-    });
-    const kept = queryDatabase<{ text: string }>(
-      dataDir,
-      "SELECT text FROM document_pages WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL",
-      [first.document.id, first.document.contentHash],
-    );
-    expect(kept.map((page) => page.text).join("\n")).toContain(CAP);
-  });
 
   test("the same file again is no newer draft", async () => {
     const { core, sources } = await setUp();

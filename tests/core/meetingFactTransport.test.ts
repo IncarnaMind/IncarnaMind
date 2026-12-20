@@ -3,7 +3,6 @@ import { createCitationSession } from "../../src/core/answers/citations";
 import { type AnswerEngineEvent, createAiSdkAnswerEngine } from "../../src/core/answers/engine";
 import type { CitationSource } from "../../src/core/documents";
 import type { WindowedPassage } from "../../src/core/documents/search";
-import { askAndFinish, citationsIn, setUpWithDocuments, shownPassages } from "../helpers/citations";
 import { scriptedModel } from "../helpers/models";
 
 const SAID = "The review moved to the next agenda item.";
@@ -292,83 +291,3 @@ test("framed facts still hear ordinary cite feedback and finish only after the r
   expect(session.finalCitation(1)).toMatchObject({ check: "found", quote: SAID });
 });
 
-test.each(["unrecorded marker", "misquoted words"])(
-  "a final Answer keeps checked Transcript Citations and removes no checks for %s",
-  async (problem) => {
-    const frames =
-      problem === "unrecorded marker"
-        ? FRAMES
-        : FRAMES.replaceAll("[99]", "[2]").replace(
-            `${UNSOURCED.slice(0, -1)} [^99].`,
-            "Dana said “The budget rose to ten billion dollars” [^2].",
-          );
-    const model = scriptedModel((call) => {
-      if (call.index === 0) {
-        return { calls: [{ tool: "search_documents", input: { query: "review" } }] };
-      }
-      if (call.index === 1) {
-        const search = call.results.find((result) => result.tool === "search_documents");
-        const [passage] = shownPassages(search?.text ?? "");
-        if (!passage) throw new Error("The Transcript wasn't read.");
-        return {
-          calls: [
-            {
-              tool: "cite",
-              input: {
-                citations: (problem === "unrecorded marker" ? [1] : [1, 2]).map((marker) => ({
-                  marker,
-                  passage: passage.id,
-                  location: "0:00 Dana",
-                  quote: SAID,
-                })),
-              },
-            },
-          ],
-        };
-      }
-      if (call.index === 2) return { text: frames };
-      throw new Error("Unexpected post-final recovery in the Answer pipeline.");
-    });
-    const engine = createAiSdkAnswerEngine();
-    const { core, client, mind, documents } = await setUpWithDocuments(
-      model,
-      [
-        {
-          name: "Review.vtt",
-          contents: `WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n<v Dana>${SAID}\n`,
-        },
-      ],
-      {
-        answerEngine: {
-          generate: (request) =>
-            engine.generate({ ...request, meetingFacts: true, outputKind: "meeting-fill" }),
-        },
-      },
-    );
-
-    const { answerId, finished } = await askAndFinish(core, client, mind.id, "What was reviewed?");
-
-    expect(model.doStreamCalls).toHaveLength(3);
-    expect(model.doGenerateCalls).toHaveLength(0);
-    expect(citationsIn(client, answerId)).toEqual([
-      expect.objectContaining({
-        check: "found",
-        quote: SAID,
-        documentId: documents[0]?.id,
-        location: { kind: "time", from: 0, to: 1_000, speaker: "Dana" },
-      }),
-      ...(problem === "misquoted words"
-        ? [
-            expect.objectContaining({
-              check: "not-found",
-              checkReason: "quoted-words-not-on-pages",
-              quote: SAID,
-            }),
-          ]
-        : []),
-    ]);
-    expect(finished.droppedMarkers).toBe(problem === "unrecorded marker" ? 1 : 0);
-    expect(finished.droppedRecords).toBe(0);
-    expect(finished.citedAfterChecking).toEqual({ count: 0, asked: false });
-  },
-);

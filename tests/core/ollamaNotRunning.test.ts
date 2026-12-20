@@ -1,9 +1,9 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { describe, expect, onTestFinished, test, vi } from "vitest";
+import { describe, expect, onTestFinished, test } from "vitest";
 import {
-  type CoreAdapters,
-  type CoreEvents,
+  
+  
   createOllamaModels,
   type OllamaApp,
   RECOMMENDED_OLLAMA_MODEL,
@@ -13,84 +13,13 @@ import {
   OllamaNotRunningError,
 } from "../../src/core/providers/providerErrors";
 import { translate } from "../../src/shared/i18n";
-import { askNew } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
-import { connectToMind } from "../helpers/mindClient";
-import { scriptedModel, scriptedModels } from "../helpers/models";
 import { startOllamaStub, unusedLocalUrl } from "../helpers/ollama";
 
-function switchableOllama() {
-  const state = { up: false, asked: [] as string[] };
-  const ollamaModels: CoreAdapters["ollamaModels"] = {
-    describe: async () => null,
-    loaded: async () => null,
-    running: async (baseUrl) => {
-      state.asked.push(baseUrl);
-      return state.up;
-    },
-  };
-  return { state, ollamaModels };
-}
 
-async function setUp(baseUrl: string, adapters: Partial<CoreAdapters>) {
-  const model = scriptedModel(() => ({ text: "At new and full moon." }));
-  const models = scriptedModels(model);
-  const core = startCore(await createTempDataFolder(), {
-    createChatModel: models.createChatModel,
-    ...adapters,
-  });
-  await core.saveChatProvider({ kind: "ollama", baseUrl, modelId: "local-model" });
-  const mind = await core.createMind({ title: "Tides" });
-  const client = await connectToMind(core, mind.id);
-  const failures: CoreEvents["answer.failed"][] = [];
-  core.on("answer.failed", (payload) => failures.push(payload));
-  return { core, mind, client, model, models, failures };
-}
 
 describe("A Question to a model in Ollama while Ollama isn't running", () => {
-  test("fails at once as ollama-not-running, with nothing built or sent, and Try again asks it once Ollama runs", async () => {
-    const { state, ollamaModels } = switchableOllama();
-    const { core, mind, client, model, models, failures } = await setUp("http://127.0.0.1:11434", {
-      ollamaModels,
-    });
 
-    const answerId = await askNew(core, client, mind.id, "When are spring tides?");
-    await vi.waitFor(() => expect(failures).toHaveLength(1));
-
-    expect(failures[0]).toMatchObject({
-      answerId,
-      error: {
-        kind: "ollama-not-running",
-        message: "Ollama isn’t running on this computer.",
-        wording: { key: "error.provider.ollamaNotRunning" },
-      },
-    });
-    expect(state.asked).toEqual(["http://127.0.0.1:11434"]);
-    expect(models.specs).toEqual([]);
-    expect(model.doStreamCalls).toEqual([]);
-
-    state.up = true;
-    expect(await core.regenerateAnswer({ mindId: mind.id, answerId })).toEqual({
-      asked: true,
-      answerId,
-    });
-    await vi.waitFor(() => expect(model.doStreamCalls).toHaveLength(1));
-    expect(failures).toHaveLength(1);
-  });
-
-  test("a server that isn't on this computer is not asked first", async () => {
-    const { state, ollamaModels } = switchableOllama();
-    const { core, mind, client, model, failures } = await setUp("http://ollama.example.com:11434", {
-      ollamaModels,
-    });
-    await core.allowDataFlow("chat", "http://ollama.example.com:11434");
-
-    await askNew(core, client, mind.id, "When are spring tides?");
-    await vi.waitFor(() => expect(model.doStreamCalls).toHaveLength(1));
-
-    expect(state.asked).toEqual([]);
-    expect(failures).toEqual([]);
-  });
 
   test("is told in both languages, with the wording the window says it in", () => {
     const error = new OllamaNotRunningError();

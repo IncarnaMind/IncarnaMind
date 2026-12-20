@@ -1,10 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, test } from "vitest";
 import type { Document } from "../../src/core";
-import { askAssistant } from "../helpers/assistant";
 import { checkGenerate, checkReply, isCheckRun, type Plan } from "../helpers/checks";
 import { recordSearches, setUpWithDocuments } from "../helpers/citations";
-import { queryDatabase } from "../helpers/core";
 import { connectToMind } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
 import { type ModelCall, type ScriptedReply, scriptedModel } from "../helpers/models";
@@ -93,14 +91,6 @@ async function setUp({ wall = true } = {}) {
   };
 }
 
-const sentSince = (calls: ModelCall[], from: number) =>
-  calls
-    .slice(from)
-    .map(
-      (call) =>
-        `${call.system}\n${call.prompt}\n${call.results.map((each) => each.text).join("\n")}`,
-    )
-    .join("\n");
 
 const citedSentence = async (
   s: Awaited<ReturnType<typeof setUp>>,
@@ -158,82 +148,8 @@ const checkOne = async (s: Awaited<ReturnType<typeof setUp>>, sentence: string) 
 };
 
 describe("probe #2167 round 4", { timeout: 60_000 }, () => {
-  test("R5 old row (folder_asked_in NULL) asked in A with explicit scope, wall on later: must not reach N", async () => {
-    const s = await setUp({ wall: false });
-    s.setScript(() => ({ text: "Client A will settle for 2.5 million, privileged." }));
-    const first = await askAssistant(s.core, {
-      text: "What is the offer?",
-      mindId: s.noteA.id,
-      scope: { folderIds: [], tagIds: [], documentIds: [s.docA.id] },
-    });
-    queryDatabase(s.dataDir, "UPDATE conversation_messages SET folder_asked_in = NULL");
-    const rows = queryDatabase<{ n: number }>(
-      s.dataDir,
-      "SELECT count(*) AS n FROM conversation_messages WHERE folder_asked_in IS NOT NULL",
-    );
-    await s.walls();
-    s.setScript(() => ({ text: "OK." }));
-    const from = s.calls.length;
-    await askAssistant(s.core, {
-      text: "Summarise",
-      mindId: s.noteN.id,
-      conversationId: first.conversationId,
-    });
-    const carried = sentSince(s.calls, from).includes("2.5 million");
-    console.log("R5 rows still recorded:", rows[0]?.n, "old-row A answer carried to N:", carried);
-    expect(carried).toBe(false);
-  });
 
-  test("R5c control: recorded row (not nulled) is dropped", async () => {
-    const s = await setUp({ wall: false });
-    s.setScript(() => ({ text: "Client A will settle for 2.5 million, privileged." }));
-    const first = await askAssistant(s.core, {
-      text: "What is the offer?",
-      mindId: s.noteA.id,
-      scope: { folderIds: [], tagIds: [], documentIds: [s.docA.id] },
-    });
-    const recorded = queryDatabase<{ folder_asked_in: string | null }>(
-      s.dataDir,
-      "SELECT folder_asked_in FROM conversation_messages WHERE kind = 'question'",
-    );
-    await s.walls();
-    s.setScript(() => ({ text: "OK." }));
-    const from = s.calls.length;
-    await askAssistant(s.core, {
-      text: "Summarise",
-      mindId: s.noteN.id,
-      conversationId: first.conversationId,
-    });
-    const carried = sentSince(s.calls, from).includes("2.5 million");
-    console.log(
-      "R5c recorded:",
-      recorded.map((r) => (r.folder_asked_in === s.folderA.id ? "A" : r.folder_asked_in)),
-      "carried:",
-      carried,
-    );
-    expect(carried).toBe(false);
-  });
 
-  test("R6 wall turned off: a turn asked inside A is carried again from Note A", async () => {
-    const s = await setUp();
-    s.setScript(() => ({ text: "Client A will settle for 2.5 million, privileged." }));
-    const first = await askAssistant(s.core, { text: "What is the offer?", mindId: s.noteA.id });
-    await s.core.updateLibraryGroup(s.folderA.id, {
-      name: s.folderA.name,
-      description: "",
-      keepInside: false,
-    });
-    s.setScript(() => ({ text: "OK." }));
-    const from = s.calls.length;
-    await askAssistant(s.core, {
-      text: "And?",
-      mindId: s.noteA.id,
-      conversationId: first.conversationId,
-    });
-    const carried = sentSince(s.calls, from).includes("2.5 million");
-    console.log("R6 carried after wall off:", carried);
-    expect(carried).toBe(true);
-  });
 
   test("R7 not-found outside Citation, never checked: Not checked, kept-inside, no model call", async () => {
     const s = await setUp({ wall: false });

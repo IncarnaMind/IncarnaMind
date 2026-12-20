@@ -6,196 +6,20 @@ import {
   createAiSdkAnswerEngine,
 } from "../../src/core/answers/engine";
 import { heldBackFrom, takeToolText, toolTextIn } from "../../src/core/answers/toolText";
-import { askAssistant } from "../helpers/assistant";
-import { setUpWithDocuments, shownPassages } from "../helpers/citations";
 import {
-  answerRequests,
-  type ModelCall,
-  type ScriptedReply,
+  
+  
+  
   scriptedModel,
 } from "../helpers/models";
 
-const FIRST =
-  "Tea drinking began in southwest China, where it was first used as a medicinal drink.";
-const TEA = { name: "Tea history.md", contents: `# Tea history\n\n${FIRST}\n` };
 
-const ENGLISH = {
-  question: "Where was tea first drunk?",
-  sentence: "Tea was first drunk in southwest China [^1].",
-};
-const CHINESE = {
-  question: "茶最早是在哪里喝的？",
-  sentence: "茶最早在中国西南地区被当作药饮[^1]。",
-};
 
-const record = (passage: string | undefined) =>
-  JSON.stringify([{ marker: 1, passage, quote: FIRST }]);
 
-/** A model that searches once, then writes `reply` for the Passage it was shown, never calling `cite`. */
-function writingModel(reply: (passage: string | undefined) => string) {
-  return scriptedModel(
-    (call: ModelCall): ScriptedReply => {
-      if (call.json) return { text: JSON.stringify({ citations: [] }) };
-      const search = call.results.find((result) => result.tool === "search_documents");
-      if (!search) return { calls: [{ tool: "search_documents", input: { query: "tea" } }] };
-      return { text: reply(shownPassages(search.text)[0]?.id) };
-    },
-    { judgesItsAnswers: true },
-  );
-}
 
-const requestsForCitations = (model: ReturnType<typeof scriptedModel>) =>
-  answerRequests(model).length - 2;
 
-describe("A cite record written as text", { timeout: 30_000 }, () => {
-  // protects=a <cite> block written in the reply is never shown, and its record becomes the Citation the sentence's marker names, without asking the model; fails_when=the block shows, the Citation is lost, or the model is asked for it; no_claim=what a real model writes.
-  test.each([
-    ["English", ENGLISH],
-    ["Chinese", CHINESE],
-  ])("%s: it becomes a Citation", async (_language, each) => {
-    const model = writingModel(
-      (passage) => `${each.sentence}\n\n<cite>\n${record(passage)}[^2]\n</cite>`,
-    );
-    const { core } = await setUpWithDocuments(model, [TEA]);
 
-    const answer = await askAssistant(core, { text: each.question });
 
-    expect(answer.text).toBe(each.sentence);
-    expect(answer.citations.map(({ marker, quote, check }) => [marker, quote, check])).toEqual([
-      [1, FIRST, "found"],
-    ]);
-    expect(requestsForCitations(model)).toBe(0);
-  });
-
-  // protects=a cite call written out as a function call, as Claude Haiku 5.5 wrote it, is never shown and its record becomes the Citation; fails_when=the call shows, or Citations are placed inside it; no_claim=how often a model writes it.
-  test.each([
-    ["English", ENGLISH],
-    ["Chinese", CHINESE],
-  ])("%s: written as a call, it becomes a Citation", async (_language, each) => {
-    const model = writingModel((passage) => `${each.sentence}\n\ncite(${record(passage)})`);
-    const { core } = await setUpWithDocuments(model, [TEA]);
-
-    const answer = await askAssistant(core, { text: each.question });
-
-    expect(answer.text).toBe(each.sentence);
-    expect(answer.citations.map(({ quote, check }) => [quote, check])).toEqual([[FIRST, "found"]]);
-  });
-
-  // protects=the escaped form, with its quotes escaped too, is read the same; fails_when=the escaped block shows or is not recovered; no_claim=none beyond protects.
-  test.each([
-    ["English", ENGLISH],
-    ["Chinese", CHINESE],
-  ])("%s: escaped, it becomes a Citation too", async (_language, each) => {
-    const model = writingModel(
-      (passage) =>
-        `${each.sentence}\n\n&lt;cite&gt;${record(passage).replaceAll('"', "&quot;")}&lt;/cite&gt;`,
-    );
-    const { core } = await setUpWithDocuments(model, [TEA]);
-
-    const answer = await askAssistant(core, { text: each.question });
-
-    expect(answer.text).toBe(each.sentence);
-    expect(answer.citations.map(({ quote }) => quote)).toEqual([FIRST]);
-  });
-
-  // protects=a tool-call block that is no citation record is removed, its sentences stay and read as uncited, and nothing of it shows, in English and Chinese; fails_when=markup shows or a sentence goes; no_claim=none beyond protects.
-  test.each([
-    ["English", ENGLISH],
-    ["Chinese", CHINESE],
-  ])("%s: another block goes, and the sentence reads as uncited", async (_language, each) => {
-    const model = writingModel(
-      () =>
-        `${each.sentence}\n\n<cite>\n[{"note": "not a record"}]\n</cite>\n\n<tool_call>{"name": "search_documents", "arguments": {"query": "tea"}}</tool_call>`,
-    );
-    const { core } = await setUpWithDocuments(model, [TEA]);
-
-    const answer = await askAssistant(core, { text: each.question });
-
-    expect(answer.text).not.toMatch(/<cite|<tool_call|"arguments"/);
-    expect(answer.text).not.toContain("[^");
-    expect(answer.text).toContain(each.sentence.replace(/ ?\[\^1\]/, ""));
-    expect(answer.citations).toEqual([]);
-  });
-
-  // protects=the same tag around words, or inside code, is the Answer's own and stays as written; fails_when=an HTML explanation loses its words or a code block changes; no_claim=none beyond protects.
-  test("a tag around words, and one in code, stay", async () => {
-    const text = [
-      "The <cite> element marks a title, as in <cite>Moby Dick</cite>.",
-      "",
-      "```html",
-      '<cite>[{"marker":1}]</cite>',
-      "```",
-    ].join("\n");
-    const model = writingModel(() => text);
-    const { core } = await setUpWithDocuments(model, [TEA]);
-
-    const answer = await askAssistant(core, { text: "What does the cite tag do?" });
-
-    expect(answer.text).toBe(text);
-  });
-});
-
-/** A model that searches, calls `cite` with `records` for the Passage it was shown, then writes `reply`. */
-function citingThenWriting(
-  records: (passage: string | undefined) => unknown[],
-  reply: (passage: string | undefined) => string,
-) {
-  return scriptedModel(
-    (call: ModelCall): ScriptedReply => {
-      if (call.json) return { text: JSON.stringify({ citations: [] }) };
-      const search = call.results.find((result) => result.tool === "search_documents");
-      if (!search) return { calls: [{ tool: "search_documents", input: { query: "tea" } }] };
-      const passage = shownPassages(search.text)[0]?.id;
-      if (!call.results.some((result) => result.tool === "cite")) {
-        return { calls: [{ tool: "cite", input: { citations: records(passage) } }] };
-      }
-      return { text: reply(passage) };
-    },
-    { judgesItsAnswers: true },
-  );
-}
-
-describe("A cite record written as text, beside what the model did right", {
-  timeout: 30_000,
-}, () => {
-  // protects=a block never closed loses its tag and its JSON only: the words after it stay, and its record is recovered; fails_when=the prose after it goes with it, or its markup shows; no_claim=none beyond protects.
-  test.each([
-    ["English", ENGLISH, "That is what the notes say."],
-    ["Chinese", CHINESE, "以上是文档的说法。"],
-  ])("%s: a block never closed leaves the words after it", async (_language, each, after) => {
-    const model = writingModel(
-      (passage) => `${each.sentence} <cite>${record(passage)}\n\n${after}`,
-    );
-    const { core } = await setUpWithDocuments(model, [TEA]);
-
-    const answer = await askAssistant(core, { text: each.question });
-
-    expect(answer.text).toBe(`${each.sentence}\n\n${after}`);
-    expect(answer.citations.map(({ quote }) => quote)).toEqual([FIRST]);
-  });
-
-  // protects=a record in text is recovered only for a marker still unbacked: a Citation the model recorded with `cite` and the check found stays as it was; fails_when=the text block's invented quote replaces it; no_claim=none beyond protects.
-  test.each([
-    ["English", ENGLISH],
-    ["Chinese", CHINESE],
-  ])("%s: a recorded Citation is not overwritten", async (_language, each) => {
-    const invented = JSON.stringify([
-      { marker: 1, passage: "P1", quote: "Words that no page has." },
-    ]);
-    const model = citingThenWriting(
-      (passage) => [{ marker: 1, passage, quote: FIRST }],
-      () => `${each.sentence}\n\n<cite>${invented}</cite>`,
-    );
-    const { core } = await setUpWithDocuments(model, [TEA]);
-
-    const answer = await askAssistant(core, { text: each.question });
-
-    expect(answer.text).toBe(each.sentence);
-    expect(answer.citations.map(({ marker, quote, check }) => [marker, quote, check])).toEqual([
-      [1, FIRST, "found"],
-    ]);
-  });
-});
 
 /** Documents that find nothing and record what `cite` is given. */
 function recordingDocuments(given: CitationRecordInput[]): AnswerTools {

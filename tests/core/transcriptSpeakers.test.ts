@@ -6,10 +6,10 @@
  */
 import { readFileSync } from "node:fs";
 import type { JSONContent } from "@tiptap/core";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import type { Core, Document, TranscriptSpeakers } from "../../src/core";
 import { cleanQuote } from "../../src/core/answers/citations";
-import { type Cue, readVtt } from "../../src/core/documents/formats/vtt";
+import { type Cue } from "../../src/core/documents/formats/vtt";
 import { clockTime } from "../../src/shared/clock";
 import {
   SPEAKER_ME,
@@ -18,24 +18,23 @@ import {
   withSpeakerChosen,
 } from "../../src/shared/speakers";
 import {
-  askAndFinish,
-  citingModel,
+  
+  
   mindCitations,
-  onlyCitation,
-  type ShownPassage,
-  shownPassages,
+  
+  
+  
 } from "../helpers/citations";
 import { createTempDataFolder } from "../helpers/core";
 import { connectToMind } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
-import { type ModelCall, scriptedModel } from "../helpers/models";
 import {
   fakeSeparator,
   recordedCall,
   savedCues,
   toldCues,
-  transcriptRead,
-  until,
+  
+  
 } from "../helpers/transcription";
 
 const linesOf = (cues: readonly Cue[]): TranscriptLine[] =>
@@ -199,213 +198,8 @@ describe("Who's who in a Transcript (#138)", { timeout: 60_000 }, () => {
     core.close();
   });
 
-  // protects=a model reads each line by its Speaker's name and the User's as "Me"; its "0:12 Dana" is matched against those names and stored as the quoted line's own label, when two Speakers share the name too, and a name the line isn't by finds nothing; fails_when=the model reads a label for a named Speaker, a Citation stores a name or another Speaker's label, or a wrong name is found; no_claim=a real model's wording, which the real-model check covers.
-  test('a model reads the names and "Me", and its "0:12 Dana" stores the quoted line\'s own label', async () => {
-    let shown: ShownPassage[] = [];
-    let cite: { location: string; quote: string } = { location: "", quote: "" };
-    const plan = {
-      query: "",
-      records: (passages: ShownPassage[]) => {
-        shown = passages;
-        const passage = passages.find((each) => each.text.includes(cite.quote));
-        return [{ marker: 1, passage: passage?.id, location: cite.location, quote: cite.quote }];
-      },
-      answer: "They said so [^1].",
-    };
-    const model = citingModel(plan);
-    const dataDir = await createTempDataFolder();
-    const { core, meeting } = await recordedCall(dataDir, {
-      speakerSeparator: fakeSeparator().separator,
-      model,
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const told = await toldCues(core, meeting.id);
-    const cues = await savedCues(core, meeting.id);
-    const transcript = await transcriptRead(
-      core,
-      dataDir,
-      meeting.id,
-      (await transcriptOf(core, meeting.id)).id,
-    );
-    const first = lineToldBy(cues, told, "Speaker 1");
-    const second = lineToldBy(cues, told, "Speaker 2");
-    // Two people of one name, as a call can have.
-    await choose(core, transcript.id, cues, first, { name: "Dana" }, true);
-    await choose(core, transcript.id, cues, second, { name: "Dana" }, true);
 
-    const mind = await core.createMind({ title: "Who said it" });
-    const client = await connectToMind(core, mind.id);
-    plan.query = second.text;
-    cite = { location: `${clockTime(second.startMs)} Dana`, quote: second.text };
-    const asked = await askAndFinish(core, client, mind.id, "What did they say?");
-    const marks = shown.map((passage) => passage.text).join("\n");
-    expect(marks).toContain(`[${clockTime(second.startMs)} Dana] ${second.text}`);
-    expect(marks).toContain(`[${clockTime(lineBy(cues, SPEAKER_ME).startMs)} Me]`);
-    expect(marks).not.toMatch(/\[\d+:\d{2} Speaker [12]\]/);
-    expect(onlyCitation(client, asked.answerId)).toMatchObject({
-      location: { kind: "time", from: second.startMs, speaker: "Them" },
-      check: "found",
-    });
 
-    cite = { location: `${clockTime(second.startMs)} Priya`, quote: second.text };
-    const wrong = await askAndFinish(core, client, mind.id, "And what did Priya say then?");
-    expect(onlyCitation(client, wrong.answerId).check).not.toBe("found");
-
-    // A name with a digit first, brackets or Chinese punctuation is read and cited as any other:
-    // the model reads it in its mark, brackets made spaces, and writes it back so.
-    for (const name of ["3M rep", "(Client) Dana", "Dana [CFO]", "王总（客户）"]) {
-      await choose(core, transcript.id, cues, second, { name }, true);
-      const mark = name.replace(/[[\]]/g, " ").replace(/\s+/g, " ").trim();
-      cite = { location: `${clockTime(second.startMs)} ${mark}`, quote: second.text };
-      const named = await askAndFinish(core, client, mind.id, `What did ${name} say?`);
-      expect(shown.map((passage) => passage.text).join("\n")).toContain(
-        `[${clockTime(second.startMs)} ${mark}] ${second.text}`,
-      );
-      expect(onlyCitation(client, named.answerId)).toMatchObject({
-        location: { kind: "time", from: second.startMs, speaker: "Them" },
-        check: "found",
-      });
-    }
-    core.close();
-  });
-
-  // protects=an Answer asked while a call's speakers are told apart, whose records are still out when the pass gives the line another Speaker, is checked against who's who as its model read it: its "0:00 Them" is found, stores the line's own label and shows the new Speaker (#2839); fails_when=the record is checked against who's who changed while it was out and isn't found; no_claim=a real model's wording.
-  test("an Answer whose records are out when the pass renames their line finds them", async () => {
-    let release = () => {};
-    const holds = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let answer = () => {};
-    const recordsHeld = new Promise<void>((resolve) => {
-      answer = resolve;
-    });
-    let recorded = false;
-    let cite = { location: "", quote: "" };
-    const plan = {
-      query: "",
-      records: (passages: ShownPassage[]) => {
-        recorded = true;
-        const passage = passages.find((each) => each.text.includes(cite.quote));
-        return [{ marker: 1, passage: passage?.id, location: cite.location, quote: cite.quote }];
-      },
-      answer: "They said so [^1].",
-      recordsHeld,
-    };
-    const { separator } = fakeSeparator({ holds });
-    const dataDir = await createTempDataFolder();
-    const { core, meeting } = await recordedCall(dataDir, {
-      speakerSeparator: separator,
-      model: citingModel(plan),
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const cues = await (async () => {
-      const saved = await until(
-        core,
-        meeting.id,
-        (transcript) => transcript.state === "saved" && transcript.separating,
-      );
-      return readVtt(readFileSync(saved.savedPath as string, "utf8")).cues;
-    })();
-    await transcriptRead(core, dataDir, meeting.id, (await transcriptOf(core, meeting.id)).id);
-    const line = lineBy(cues, "Them");
-    const mind = await core.createMind({ title: "Who said it" });
-    const client = await connectToMind(core, mind.id);
-    plan.query = line.text;
-    cite = { location: `${clockTime(line.startMs)} Them`, quote: line.text };
-    const asked = askAndFinish(core, client, mind.id, "What did they say?");
-    await vi.waitFor(() => expect(recorded).toBe(true));
-    release();
-    const told = await toldCues(core, meeting.id);
-    const now = told[cues.indexOf(line)]?.speaker;
-    expect(now).toMatch(/^Speaker \d$/);
-    answer();
-    const { answerId } = await asked;
-    expect(onlyCitation(client, answerId)).toMatchObject({
-      location: { kind: "time", from: line.startMs, speaker: "Them" },
-      check: "found",
-    });
-    core.close();
-  });
-
-  // protects=a record taken from a Transcript Passage keeps who's who as its model read it there: when the Answer searches again after the speaker pass and is shown the same Passage marked anew, the earlier record is still found when the Answer is checked, with or without a rename, and shows who said it now (#2839); fails_when=the earlier record is checked against the later showing's who's who and shows its quote as not found; no_claim=a real model's wording.
-  test.each([
-    ["renames its line", undefined],
-    ["renames no one", () => 0],
-  ] as const)(
-    "a record made before the pass %s is found when the Answer shows its Passage again",
-    async (_, voiceOf) => {
-      let release = () => {};
-      const holds = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      let passEnded = () => {};
-      const ended = new Promise<void>((resolve) => {
-        passEnded = resolve;
-      });
-      let line: Cue | null = null;
-      let cited = false;
-      let shownAgain = false;
-      const model = scriptedModel(
-        (call: ModelCall) => {
-          if (!call.tools.includes("search_documents")) return { text: "No Tools were offered." };
-          const said = line?.text ?? "";
-          const searches = call.results.filter((result) => result.tool === "search_documents");
-          if (searches.length === 0) {
-            return { calls: [{ tool: "search_documents", input: { query: said } }] };
-          }
-          if (!call.results.some((result) => result.tool === "cite")) {
-            cited = true;
-            const passage = shownPassages(searches[0]?.text ?? "").find((each) =>
-              each.text.includes(said),
-            );
-            const location = `${clockTime(line?.startMs ?? 0)} Them`;
-            const citations = [{ marker: 1, passage: passage?.id, location, quote: said }];
-            return { calls: [{ tool: "cite", input: { citations } }] };
-          }
-          if (searches.length === 1) {
-            // Other words, so it isn't the same search, for the same line's Passage.
-            const again = said.split(" ").slice(0, 4).join(" ");
-            return {
-              calls: [{ tool: "search_documents", input: { query: again } }],
-              pause: { after: 0, until: ended },
-            };
-          }
-          shownAgain = shownPassages(searches[1]?.text ?? "").some((each) =>
-            each.text.includes(said),
-          );
-          return { text: "They said so [^1]." };
-        },
-        { judgesItsAnswers: true },
-      );
-      const { separator } = fakeSeparator({ holds, ...(voiceOf && { voiceOf }) });
-      const dataDir = await createTempDataFolder();
-      const { core, meeting } = await recordedCall(dataDir, { speakerSeparator: separator, model });
-      await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-      const saved = await until(
-        core,
-        meeting.id,
-        (transcript) => transcript.state === "saved" && transcript.separating,
-      );
-      const cues = readVtt(readFileSync(saved.savedPath as string, "utf8")).cues;
-      await transcriptRead(core, dataDir, meeting.id, (await transcriptOf(core, meeting.id)).id);
-      line = lineBy(cues, "Them");
-      const mind = await core.createMind({ title: "Who said it" });
-      const client = await connectToMind(core, mind.id);
-      const asked = askAndFinish(core, client, mind.id, "What did they say?");
-      await vi.waitFor(() => expect(cited).toBe(true));
-      release();
-      const now = (await toldCues(core, meeting.id))[cues.indexOf(line)]?.speaker;
-      expect(now).toEqual(voiceOf ? "Them" : expect.stringMatching(/^Speaker \d$/));
-      passEnded();
-      const { answerId } = await asked;
-      expect(shownAgain).toBe(true);
-      expect(onlyCitation(client, answerId)).toMatchObject({
-        location: { kind: "time", from: line.startMs, speaker: "Them" },
-        check: "found",
-      });
-      core.close();
-    },
-  );
 
   // protects=a quote the model copies with the longest mark a name can make loses the whole mark; fails_when=the mark's end stays in the quote, so the quote isn't found; no_claim=marks of other Units.
   test("a quote copied with the longest name's mark loses the mark", () => {

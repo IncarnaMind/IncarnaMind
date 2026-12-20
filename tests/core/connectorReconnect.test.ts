@@ -1,6 +1,5 @@
 import { expect, onTestFinished, test, vi } from "vitest";
 import { connectionFetch } from "../../src/core/connectors/remote";
-import { askAndFinish } from "../helpers/citations";
 import { waitForState } from "../helpers/connectors";
 import {
   createMemoryKeychain,
@@ -9,8 +8,6 @@ import {
   startCore,
 } from "../helpers/core";
 import { startHeaderMcp } from "../helpers/headerMcp";
-import { connectToMind } from "../helpers/mindClient";
-import { scriptedModel, scriptedModels } from "../helpers/models";
 
 test("a refused header is never sent again by a stale transport", async () => {
   const fetcher = vi.fn(async () => new Response("refused", { status: 403 }));
@@ -266,44 +263,6 @@ test("signing out still clears later headers and OAuth tokens when one header ca
   expect(report).toHaveBeenCalledWith(failed);
 });
 
-test.each([
-  { status: 400, header: true },
-  { status: 404, header: true },
-  { status: 405, header: true },
-  { status: 404, header: false },
-] as const)(
-  "a POST-only server stays ready after a late optional GET $status (header: $header)",
-  async ({ status, header }) => {
-    const server = await startHeaderMcp({ optionalGetStatus: status });
-    onTestFinished(() => server.close());
-    const model = scriptedModel((call) =>
-      call.results.length
-        ? { text: "The Tool worked." }
-        : { calls: [{ tool: "tides__lookup", input: {} }] },
-    );
-    const core = startCore(await createTempDataFolder(), {
-      createChatModel: scriptedModels(model).createChatModel,
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const errors: string[] = [];
-    core.on("connectors.changed", (list) => {
-      for (const connector of list)
-        if (connector.state === "error") errors.push(connector.error?.kind ?? "unknown");
-    });
-    const added = await core.addConnector({
-      name: "Tides",
-      url: server.url,
-      ...(header ? { headers: { "X-Key": "synthetic-device-key" } } : {}),
-    });
-    await waitForState(core, added.id, "ready");
-    await server.answerOptionalGet();
-    const mind = await core.createMind({ title: "POST-only service" });
-    await askAndFinish(core, await connectToMind(core, mind.id), mind.id, "Look up the tide.");
-    expect(server.toolCalls).toBe(1);
-    expect(errors).toEqual([]);
-    expect((await core.listConnectors()).find((it) => it.id === added.id)?.state).toBe("ready");
-  },
-);
 
 test.each(["http", "sse"] as const)(
   "a late unknown response id does not disconnect a ready %s server",

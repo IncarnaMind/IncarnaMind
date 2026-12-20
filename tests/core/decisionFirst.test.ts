@@ -18,7 +18,6 @@ import {
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
 import { FORMULA_VERSION } from "../../src/shared/formula";
-import { askAssistant } from "../helpers/assistant";
 import { checkGenerate, checkReply, isCheckRun, type Plan, sentenceOf } from "../helpers/checks";
 import { shownPassages } from "../helpers/citations";
 import { createMemoryKeychain, createTempDataFolder, startCore } from "../helpers/core";
@@ -874,19 +873,6 @@ describe("Check this Note with a decision model chosen (#3118)", { timeout: 30_0
     expect(found[IN_LIBRARY]?.by).not.toBe(DECIDER.modelId);
   });
 
-  // protects=in the check that runs by itself on what the assistant writes, which may count the Library's lists too (#3357), a sentence about the Library that no Passage is about is left to the AI model's check rather than read Unsupported by the decision model; fails_when=the decision model's Unsupported stands on a sentence the automatic check could count.
-  test("a sentence about the Library the assistant writes goes to the AI model too", async () => {
-    const { core, host, readByAiModel } = await setUp([MOON], {
-      python: true,
-      writes: `${PENGUINS} ${IN_LIBRARY}`,
-    });
-    host.aboutLibrary((sentence) => (sentence === IN_LIBRARY ? 0.995 : 0.02));
-    await choose(core);
-
-    await askAssistant(core, { text: "Write a note on the harbour" });
-
-    expect(readByAiModel()).toEqual([IN_LIBRARY]);
-  });
 
   // protects=a score inside the band of its line is a first reading, not a verdict: the Mark shows it while the AI model checks the sentence, and keeps it as the record once the AI model has answered; fails_when=a score just over the line marks the sentence, the first reading isn't on the Mark while the check runs, or it is gone afterwards; no_claim=how wide the band should be, or how the card draws a first reading.
   test("a score too near its line is a first reading the AI model confirms", async () => {

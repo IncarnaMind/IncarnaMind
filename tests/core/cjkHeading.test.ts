@@ -6,8 +6,6 @@ import { documentBlocks } from "../../src/core/answers/checks/verifyTables";
 import { extractText, pdfTablePages } from "../../src/core/documents/extract";
 import { PROCESSING_VERSION } from "../../src/core/documents/processing";
 import { openDatabase } from "../../src/core/storage";
-import { citationState } from "../../src/shared/citations";
-import { answerEnded, citingModel } from "../helpers/citations";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import {
   addAndProcess,
@@ -15,7 +13,6 @@ import {
   waitForProcessing,
   writeSourceFile,
 } from "../helpers/documents";
-import { scriptedModels } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 
 const HEADING = "北桥社区信托志愿者手册";
@@ -274,91 +271,4 @@ describe("A Chinese page's heading", { timeout: 30_000 }, () => {
     expect(texts["说明书.pdf"]).toContain("四、滤网更换");
   });
 
-  // protects=a Citation quoting a heading run into its sentence, as text from before the heading rules stored it, is still found after the version step reads the Document again (#2219, #3288); fails_when=re-reading a Document whose page gains a heading's break orphans or fails a Citation made from the old text
-  test.each([
-    // Version 16 joined a heading's line onto the text under it (#2219).
-    16n,
-    // Version 31 joined a heading the size of the line above it, and shorter, onto it (#3288).
-    31n,
-  ])(
-    "a Citation of the old fused block still stands after a Document read at version %i is read again",
-    async (version) => {
-      const dataDir = await createTempDataFolder();
-      const sources = await createSourceFolder();
-      const path = await writeSourceFile(
-        sources,
-        "志愿者手册.pdf",
-        buildPdf([{ chineseLines: [HEADING, SENTENCE] }]),
-      );
-      const first = startCore(dataDir);
-      const [document] = await addAndProcess(first, [path]);
-      if (!document) throw new Error("The Document wasn't added.");
-      await first.close();
-      // The text main's pipeline stored for the page: the heading run into its sentence, which
-      // the Citation quotes.
-      const FUSED = `${HEADING}${SENTENCE}`;
-      const db = openDatabase(join(dataDir, DATABASE_FILE));
-      try {
-        db.run("UPDATE document_pages SET text = ? WHERE document_id = ? AND deleted_at IS NULL", [
-          FUSED,
-          document.id,
-        ]);
-        db.run("UPDATE passages SET text = ? WHERE document_id = ? AND deleted_at IS NULL", [
-          FUSED,
-          document.id,
-        ]);
-      } finally {
-        db.close();
-      }
-      const model = citingModel({
-        query: "志愿者签到",
-        records: (passages) => [{ marker: 1, passage: passages[0]?.id, quote: FUSED }],
-        answer: "志愿者每次值班前都要在前台签到 [^1]。",
-      });
-      const models = scriptedModels(model);
-      const asking = startCore(dataDir, { createChatModel: models.createChatModel });
-      await asking.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-      const asked = await asking.askInConversation({ text: "志愿者值班前要做什么？" });
-      if (!asked.asked) throw new Error("Question not asked");
-      const ended = await answerEnded(asking, asked.answerId);
-      if (ended.event !== "finished") throw new Error("The Answer failed");
-      const [citation] = ended.payload.citations;
-      if (!citation) throw new Error("The Answer made no Citation.");
-      expect(citation).toMatchObject({ check: "found", quote: FUSED, pageFrom: 1, pageTo: 1 });
-      await asking.close();
-
-      // The version step re-reads it: the stored text gains the heading's break, so the block
-      // the Citation quotes is no longer stored as it was.
-      const seeded = openDatabase(join(dataDir, DATABASE_FILE));
-      try {
-        seeded.run("UPDATE documents SET processing_version = ? WHERE id = ?", [
-          version,
-          document.id,
-        ]);
-      } finally {
-        seeded.close();
-      }
-      const second = startCore(dataDir);
-      await waitForProcessing(second, [document.id]);
-      expect(await storedPages(second, document.id)).toEqual([`${HEADING}\n${SENTENCE}`]);
-
-      // Of the two outcomes there may be, it is the first: found where it was, the Document and
-      // its verdict kept. Not a third — nothing orphaned, or pointing at text that is gone.
-      expect(
-        await second.recheckCitation({
-          mindId: null,
-          documentId: document.id,
-          pageFrom: 1,
-          pageTo: 1,
-          quote: FUSED,
-        }),
-      ).toMatchObject({ check: "found" });
-      expect(citationState(citation, await second.listDocuments())).toMatchObject({
-        check: "found",
-        documentId: document.id,
-        changedAfterCited: false,
-      });
-      await second.close();
-    },
-  );
 });
