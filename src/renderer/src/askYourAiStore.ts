@@ -1,5 +1,10 @@
 import { create } from "zustand";
-import { type AgentPairing, ALL_SHARED_ID, type LibraryGroup } from "../../core/api";
+import {
+  type AgentPairing,
+  ALL_SHARED_ID,
+  type LibraryGroup,
+  NOT_IN_A_FOLDER_ID,
+} from "../../core/api";
 import { foldersReached } from "./agentFolders";
 
 export { decideNoneNotice, type NoneNoticeDecision } from "./askNoneNotice";
@@ -122,6 +127,54 @@ export const putNoteAgents = (key: string, agents: readonly AgentPairing[]) =>
       : { noteByMind, connectedByMind, noteAgentsKnown: true };
   });
 
+export const putAgentsPair = (
+  key: string,
+  agents: readonly AgentPairing[],
+  noteAgents?: readonly AgentPairing[],
+) =>
+  useAskable.setState((held) => {
+    const kept = sameAsHeld(held.byMind[key] ?? NO_AGENTS, agents);
+    const byMind = kept === held.byMind[key] ? held.byMind : { ...held.byMind, [key]: kept };
+    const hasNote = Array.isArray(noteAgents);
+    const keptNote = hasNote
+      ? sameAsHeld(held.noteByMind[key] ?? NO_AGENTS, noteAgents)
+      : undefined;
+    const nextKnown = held.noteAgentsKnown || hasNote;
+    const noteByMind =
+      keptNote === undefined || keptNote === held.noteByMind[key]
+        ? held.noteByMind
+        : { ...held.noteByMind, [key]: keptNote };
+    const connectedByMind = mergeForKey(
+      held.connectedByMind,
+      key,
+      kept,
+      keptNote ?? held.noteByMind[key],
+    );
+    if (
+      byMind === held.byMind &&
+      noteByMind === held.noteByMind &&
+      connectedByMind === held.connectedByMind &&
+      nextKnown === held.noteAgentsKnown
+    ) {
+      return held;
+    }
+    return {
+      byMind,
+      noteByMind,
+      connectedByMind,
+      noteAgentsKnown: nextKnown,
+      ...(!nextKnown && {
+        fallbackNoteByMind: {
+          ...held.fallbackNoteByMind,
+          [key]: sameAsHeld(
+            held.fallbackNoteByMind[key] ?? NO_AGENTS,
+            filterByRunsHere(kept, held.runsHere),
+          ),
+        },
+      }),
+    };
+  });
+
 export const putRunsHere = (runsHere: readonly string[]) =>
   useAskable.setState((held) => {
     const kept = sameAsHeld(held.runsHere, runsHere);
@@ -183,6 +236,98 @@ export const nextReadSeq = (key: string): number => {
 };
 
 export const isLatestRead = (key: string, seq: number): boolean => readSeqByKey.get(key) === seq;
+
+/** Waits at most `ms` for optional preload work so slow PATH scans never stall opening a Note. */
+export function settleWithin(work: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    void work.then(done, done);
+  });
+}
+
+/** Predicts a Note's hosted agents from already-verified `noteByMind[""]` while `listNoteAgents` runs. */
+export function provisionalNoteAgents(
+  key: string,
+  folderId: string | null | undefined,
+  groups: readonly Pick<LibraryGroup, "id" | "parentId" | "keepInside">[] | undefined,
+): readonly AgentPairing[] | undefined {
+  const { noteAgentsKnown, noteByMind } = useAskable.getState();
+  const all = noteAgentsKnown && noteByMind[key] === undefined ? noteByMind[""] : undefined;
+  if (all === undefined) return undefined;
+  if (all.length === 0) return NO_AGENTS;
+  if (folderId === undefined || (folderId !== null && groups === undefined)) return undefined;
+  const matched = all.filter((each) =>
+    folderId === null
+      ? each.folderIds.includes(ALL_SHARED_ID) || each.folderIds.includes(NOT_IN_A_FOLDER_ID)
+      : folderReachable(groups ?? [], each.folderIds, folderId),
+  );
+  return matched.length === 0 ? NO_AGENTS : matched;
+}
+
+/** Seeds a key's agents before a tab opens, optionally returning after `maxWaitMs` while finishing in the background. */
+export function runPreloadAgents({
+  key,
+  readAgents,
+  readNoteAgents,
+  readRunsHere,
+  reportError,
+  folderId,
+  groups,
+  maxWaitMs,
+}: {
+  key: string;
+  readAgents: () => Promise<readonly AgentPairing[]>;
+  readNoteAgents: () => Promise<readonly AgentPairing[] | undefined>;
+  readRunsHere: () => Promise<readonly string[]>;
+  reportError: (error: unknown) => void;
+  folderId?: string | null;
+  groups?: readonly Pick<LibraryGroup, "id" | "parentId" | "keepInside">[];
+  maxWaitMs?: number;
+}): Promise<void> {
+  const seq = nextReadSeq(key);
+  const work = (async () => {
+    try {
+      let noteDone = false;
+      const agentsPromise = readAgents();
+      const notePromise = readNoteAgents().then((value) => {
+        noteDone = true;
+        return value;
+      });
+      void notePromise.catch(() => undefined);
+      const agents = await agentsPromise;
+      if (!isLatestRead(key, seq) || !Array.isArray(agents)) return;
+      if (!noteDone) {
+        const seeded = provisionalNoteAgents(key, folderId, groups);
+        if (seeded !== undefined) putAgentsPair(key, agents, seeded);
+        else if (useAskable.getState().noteAgentsKnown || agents.length === 0)
+          putAgents(key, agents);
+      }
+      const noteAgents = await notePromise;
+      if (!isLatestRead(key, seq)) return;
+      const anyFound = agents.length > 0 || (noteAgents?.length ?? 0) > 0;
+      if (!anyFound || useAskable.getState().runsHereRead || Array.isArray(noteAgents)) {
+        putAgentsPair(key, agents, Array.isArray(noteAgents) ? noteAgents : undefined);
+        if (anyFound && !useAskable.getState().runsHereRead) {
+          void readRunsHere().then((runsHere) => {
+            if (Array.isArray(runsHere)) putRunsHere(runsHere);
+          }, reportError);
+        }
+        return;
+      }
+      const runsHere = await readRunsHere();
+      if (isLatestRead(key, seq) && Array.isArray(runsHere)) {
+        putAgentsAndRunsHere(key, agents, runsHere, noteAgents);
+      }
+    } catch (error) {
+      reportError(error);
+    }
+  })();
+  return maxWaitMs === undefined ? work : settleWithin(work, maxWaitMs);
+}
 
 /** Whether an agent given `chosen` can read `folderId` (using `foldersReached` when groups are loaded). */
 export const folderReachable = (

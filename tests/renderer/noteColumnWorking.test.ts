@@ -47,6 +47,8 @@ vi.mock("../../src/renderer/src/core", () => {
 
 vi.mock("../../src/renderer/src/store", () => {
   const state = {
+    status: { kind: "ready" as const },
+    documents: [],
     minds: [{ id: "m1", title: "Harbour notes", autoTitle: "" }],
     reportError: () => undefined,
     openMind: () => undefined,
@@ -250,5 +252,89 @@ describe("NoteConversationBody working fallback without trail", () => {
       request: "Write the notes from the call",
       purpose,
     });
+  });
+
+  // protects=scrolling up in a conversation (including scrollIntoView) is never snapped back to the bottom if turns refresh or ResizeObserver fires before the async scroll event (#1741); fails_when=NoteConversationBody overwrites scrollTop back to bottom before scrolled() runs
+  test("keeps an upward scroll made before the async scroll event fires when turns refresh or ResizeObserver runs (#1741)", async () => {
+    const callbacks: (() => void)[] = [];
+    const OrigResizeObserver = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(cb: () => void) {
+        callbacks.push(cb);
+      }
+      observe() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    try {
+      const turn1: NoteTurn = {
+        ...workingTurn,
+        id: "t1",
+        mindId: "m1",
+        mindTitle: "Harbour notes",
+        request: "Check this note against my Documents.",
+        reply: "",
+        changedCount: 0,
+        outcome: "landed",
+        problem: null,
+      };
+      const turn2: NoteTurn = {
+        ...workingTurn,
+        id: "t2",
+        mindId: "m2",
+        mindTitle: "Tide notes",
+        request: "Is there a hydrogen fuel berth?",
+        reply: "",
+        changedCount: 0,
+        outcome: "landed",
+        problem: null,
+      };
+      const renderTurns = async (turns: NoteTurn[]) => {
+        await act(async () => {
+          root?.render(
+            createElement(NoteConversationBody, {
+              mindId: "m2",
+              pairingId: "p1",
+              conversationId: "c1",
+              editor: {},
+              agent: "Antigravity",
+              turns,
+              className: "note-ask-panel-body",
+            }),
+          );
+        });
+      };
+
+      await renderTurns([turn1, turn2]);
+      const body = container.querySelector(
+        '[data-testid="note-conversation-body"]',
+      ) as HTMLElement | null;
+      if (!body) throw new Error("Missing note-conversation-body");
+      let top = 0;
+      Object.defineProperty(body, "scrollHeight", { configurable: true, get: () => 500 });
+      Object.defineProperty(body, "clientHeight", { configurable: true, get: () => 200 });
+      Object.defineProperty(body, "scrollTop", {
+        configurable: true,
+        get: () => top,
+        set: (value: number) => {
+          top = value;
+        },
+      });
+      // Simulate initial bottom scroll as on panel open.
+      await renderTurns([{ ...turn1 }, { ...turn2 }]);
+      expect(body.scrollTop).toBe(300);
+
+      // Simulate scrollIntoView scrolling up to turn 1 BEFORE the browser's async scroll event fires.
+      body.scrollTop = 0;
+
+      // 1. Background noteConversation refresh returns a fresh array reference with the same turns.
+      await renderTurns([{ ...turn1 }, { ...turn2 }]);
+      expect(body.scrollTop).toBe(0);
+
+      // 2. ResizeObserver fires before the async scroll event.
+      for (const cb of callbacks) cb();
+      expect(body.scrollTop).toBe(0);
+    } finally {
+      globalThis.ResizeObserver = OrigResizeObserver;
+    }
   });
 });

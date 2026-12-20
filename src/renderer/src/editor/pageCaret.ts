@@ -91,13 +91,16 @@ export const PageCaret = Extension.create({
           handleDOMEvents: {
             focus() {
               // ProseMirror puts its own selection back 20 ms after the focus where the page's
-              // differs, and a busy Chromium reports a key's move only after that check: Shift+
-              // ArrowLeft pressed as the focus came back was undone (#1741). This timer is due just
-              // after ProseMirror's, so keys read the page until that check has run.
+              // differs, and a busy Chromium reports a key's or click's move only after that check:
+              // Shift+ArrowLeft or clicking into a Find match right after focus returns was undone (#1741).
               focusCheckDue = true;
               setTimeout(() => {
                 focusCheckDue = false;
               }, PROSEMIRROR_FOCUS_CHECK_MS + 1);
+              return false;
+            },
+            mouseup(view) {
+              if (focusCheckDue) readPageAfterKey(view);
               return false;
             },
           },
