@@ -293,3 +293,200 @@ test("re-reading a Document with historical Pages preserves V1 Pages when V3 is 
     await core.close();
   }
 }, 60_000);
+
+test("staged Document stays hidden from hasLegacyOwn, searchPage, readDocumentText, and auxiliary search helpers", async () => {
+  const { hasLegacyOwn, ownWordCounts, rankedPageSql } = await import(
+    "../../src/core/documents/searchSql"
+  );
+  const { othersHoldTerms, phraseDocuments, unmatchedTerms } = await import(
+    "../../src/core/documents/search"
+  );
+  const dir = await createTempDataFolder();
+  const folder = await createSourceFolder();
+  const filePath = await writeSourceFile(
+    folder,
+    "Staged readers.txt",
+    "Unique staged phrase albatross-staging-55123 in berth manifesto.",
+  );
+
+  const core = startCore(dir);
+  try {
+    const [doc] = await addAndProcess(core, [filePath]);
+    expect(doc).toBeDefined();
+    if (!doc) return;
+
+    const db = openDatabase(join(dir, "incarnamind.db"));
+    try {
+      db.run(
+        "UPDATE documents SET status = 'extracting', processing_version = 0, keywords_version = 0 WHERE id = ?",
+        [doc.id],
+      );
+      expect(hasLegacyOwn(db)).toBe(false);
+      expect(
+        rankedPageSql(db, '"albatross-staging-55123"', 1, false, undefined, {
+          byDocument: true,
+          offset: 0,
+          count: 10,
+        }).hits,
+      ).toHaveLength(0);
+      expect(
+        rankedPageSql(db, '"albatross-staging-55123"', 1, true, undefined, {
+          byDocument: false,
+          offset: 0,
+          count: 10,
+        }).hits,
+      ).toHaveLength(0);
+      expect(phraseDocuments(db, [["albatross", "staging"]], undefined)?.size ?? 0).toBe(0);
+      expect(unmatchedTerms(db, "albatross-staging-55123", undefined)).toContain("albatross");
+      expect(othersHoldTerms(db, "albatross-staging-55123", "other-doc", undefined, [])).toBe(
+        false,
+      );
+      expect(ownWordCounts(db, ['"albatross-staging-55123"', JSON.stringify([doc.id])])).toEqual(
+        [],
+      );
+    } finally {
+      db.close();
+    }
+
+    const readText = await core.readDocumentText(doc.id);
+    expect(readText.pages).toHaveLength(0);
+  } finally {
+    await core.close();
+  }
+});
+
+test("deleting then restoring a large Document mid-staging never resurrects partial Passages", async () => {
+  const { unlink } = await import("node:fs/promises");
+  const dir = await createTempDataFolder();
+  const core = startCore(dir);
+  const folder = await createSourceFolder();
+  const filePath = await writeSourceFile(
+    folder,
+    "Delete restore mid staging.txt",
+    buildLargeHarbourText(14_000),
+  );
+
+  let docId = "";
+  let deletedMidStage = false;
+  const origRun = StatementSync.prototype.run;
+  const runSpy = vi.spyOn(StatementSync.prototype, "run").mockImplementation(function (
+    this: StatementSync,
+    ...args: Parameters<typeof origRun>
+  ) {
+    const out = origRun.apply(this, args);
+    if (!deletedMidStage && docId && /INSERT INTO passages\b/i.test(this.sourceSQL)) {
+      deletedMidStage = true;
+      setTimeout(() => {
+        void core.deleteDocuments([docId]);
+      }, 0);
+    }
+    return out;
+  });
+
+  try {
+    const added = await core.addDocuments([filePath]);
+    docId = added.documents[0]?.id ?? "";
+    expect(docId).not.toBe("");
+    await vi.waitFor(
+      async () => {
+        expect(deletedMidStage).toBe(true);
+        const listed = await core.listDocuments();
+        expect(listed.some((each) => each.id === docId)).toBe(false);
+      },
+      { timeout: 15_000 },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await unlink(filePath);
+    await core.restore([{ kind: "document", id: docId }]);
+
+    const db = openDatabase(join(dir, "incarnamind.db"));
+    try {
+      const livePassages = db.get<{ n: number }>(
+        "SELECT count(*) AS n FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+        [docId],
+      );
+      expect(Number(livePassages?.n ?? 0)).toBe(0);
+    } finally {
+      db.close();
+    }
+    const hits = await core.searchPassages("Aurora-1");
+    expect(hits.filter((hit) => hit.documentId === docId)).toHaveLength(0);
+  } finally {
+    runSpy.mockRestore();
+    await core.close();
+  }
+}, 30_000);
+
+test("batch progress does not count a mid-staging Document as read and interleaved seq ranges do not cross-match in searchPageFacts", async () => {
+  const { searchPageFacts } = await import("../../src/core/documents/allTermsCheck");
+  const { createBatches } = await import("../../src/core/library/batches");
+  const dir = await createTempDataFolder();
+  const folder = await createSourceFolder();
+  const pathA = await writeSourceFile(folder, "LargeA.txt", "Token AlphaShipOne in document A.");
+  const pathB = await writeSourceFile(folder, "SmallB.txt", "Token InterleavedZebra9911 in doc B.");
+
+  const core = startCore(dir);
+  try {
+    const [docA, docB] = await addAndProcess(core, [pathA, pathB]);
+    expect(docA).toBeDefined();
+    expect(docB).toBeDefined();
+    if (!docA || !docB) return;
+
+    const db = openDatabase(join(dir, "incarnamind.db"));
+    try {
+      // Simulate interleaved seqs: docA has seq 1 and seq 10, docB has seq 5 strictly between them.
+      const rowA = db.get<{
+        id: string;
+        content_hash: string;
+        text: string;
+        created_at: string;
+        updated_at: string;
+      }>(
+        "SELECT id, content_hash, text, created_at, updated_at FROM passages WHERE document_id = ?",
+        [docA.id],
+      );
+      expect(rowA).toBeDefined();
+      if (!rowA) return;
+      db.run(
+        `INSERT INTO passages (seq, id, document_id, content_hash, position, page_from, page_to, window_from, window_to, text, created_at, updated_at)
+         VALUES (100, 'p-interleaved-end', ?, ?, 1, 1, 1, 1, 1, 'AlphaShipTwo tail passage', ?, ?)`,
+        [docA.id, rowA.content_hash, rowA.created_at, rowA.updated_at],
+      );
+      db.run(
+        "INSERT INTO passages_own_fts (rowid, text) VALUES (100, 'alphashiptwo tail passage')",
+      );
+
+      // Terms from docA ("AlphaShipOne") and docB ("InterleavedZebra9911") are in disjoint Documents
+      // even though docB's seq sits inside [docA.minSeq, docA.maxSeq].
+      const facts = searchPageFacts(
+        db,
+        "AlphaShipOne InterleavedZebra9911",
+        undefined,
+        { documents: 2 },
+        [{ documentId: docA.id }, { documentId: docB.id }],
+      );
+      expect(facts.allTermsCount).toBe(0);
+
+      // Batch progress must NOT count docA as read while processing_version = 0.
+      db.run("UPDATE documents SET status = 'extracting', processing_version = 0 WHERE id = ?", [
+        docA.id,
+      ]);
+      const emitted: { read: number }[] = [];
+      const batches = createBatches({
+        db,
+        emit: (b) => emitted.push({ read: b.read }),
+        file: () => undefined,
+      });
+      const bId = batches.begin(null);
+      batches.added(bId, docA.id);
+      batches.done(bId);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      expect(emitted.every((e) => e.read === 0)).toBe(true);
+      batches.close();
+    } finally {
+      db.close();
+    }
+  } finally {
+    await core.close();
+  }
+});

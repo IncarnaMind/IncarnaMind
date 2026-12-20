@@ -92,6 +92,8 @@ import {
   failStaged,
   hasLivePages,
   isLargeReadyResult,
+  purgeStagedBeforeRemove,
+  readStoredPages,
 } from "./chunkedRecord";
 import { isPlaceholderDate } from "./creationDate";
 import { withNewDamage } from "./damagedVersion";
@@ -725,8 +727,8 @@ export function createDocuments(options: DocumentsOptions) {
     return new Set(
       db
         .all<{ document_id: string }>(
-          `SELECT DISTINCT document_id FROM passages
-           WHERE document_id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`,
+          `SELECT DISTINCT p.document_id FROM passages p JOIN documents d ON d.id = p.document_id
+           WHERE p.document_id IN (SELECT value FROM json_each(?)) AND p.deleted_at IS NULL AND d.processing_version != 0`,
           [JSON.stringify(ids)],
         )
         .map((row) => row.document_id),
@@ -2114,7 +2116,7 @@ export function createDocuments(options: DocumentsOptions) {
          FROM document_pages dp
          JOIN documents d ON d.id = dp.document_id
          WHERE dp.document_id = ? AND dp.content_hash = ? AND dp.deleted_at IS NULL
-           AND d.deleted_at IS NULL ${range}
+           AND d.deleted_at IS NULL AND d.processing_version != 0 ${range}
          ORDER BY dp.page`,
         [documentId, contentHash, ...params],
       )
@@ -2157,13 +2159,13 @@ export function createDocuments(options: DocumentsOptions) {
       `SELECT DISTINCT p.document_id AS id FROM passages_fts
        JOIN passages p ON p.seq = passages_fts.rowid
        JOIN documents d ON d.id = p.document_id
-       WHERE passages_fts MATCH ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL`,
+       WHERE passages_fts MATCH ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0`,
       [phrases.join(" OR ")],
     );
     const inLabels = db.all<{ id: string }>(
       `SELECT DISTINCT dp.document_id AS id FROM document_pages dp
        JOIN documents d ON d.id = dp.document_id
-       WHERE dp.content_hash = d.content_hash AND dp.deleted_at IS NULL AND d.deleted_at IS NULL
+       WHERE dp.content_hash = d.content_hash AND dp.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0
          AND dp.label LIKE ?`,
       [`%${identifier}%`],
     );
@@ -2209,6 +2211,7 @@ export function createDocuments(options: DocumentsOptions) {
     if (ids.length === 0) return;
     const list = JSON.stringify(ids);
     db.transaction(() => {
+      purgeStagedBeforeRemove(db, list);
       db.run(
         `UPDATE documents SET deleted_at = ?, updated_at = ?
          WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL`,
@@ -3288,11 +3291,7 @@ export function createDocuments(options: DocumentsOptions) {
     readText(idInput: unknown): DocumentText {
       const row = find(parseId(idInput));
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
-      const pages = db.all<UnitRow>(
-        `SELECT page, text, kind, label, anchors FROM document_pages
-         WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`,
-        [row.id, row.content_hash],
-      );
+      const pages = readStoredPages<UnitRow>(db, row);
       return {
         documentId: row.id,
         contentHash: row.content_hash,
@@ -3313,13 +3312,7 @@ export function createDocuments(options: DocumentsOptions) {
     readUnits(idInput: unknown): { contentHash: string; units: UnitText[] } {
       const row = find(parseId(idInput));
       if (!row) throw new NotFoundError({ key: "error.document.notFound" });
-      const units = db
-        .all<UnitRow>(
-          `SELECT page, text, kind, label, anchors FROM document_pages
-           WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`,
-          [row.id, row.content_hash],
-        )
-        .map(toUnitText);
+      const units = readStoredPages<UnitRow>(db, row).map(toUnitText);
       return { contentHash: row.content_hash, units };
     },
 
@@ -3742,7 +3735,7 @@ export function createDocuments(options: DocumentsOptions) {
            OR (
              d.kind <> 'image'
              AND d.failure_reason IN ('pages-unread', 'forms-unread')
-             AND EXISTS (
+             AND d.processing_version != 0 AND EXISTS (
                SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL
              )
            )

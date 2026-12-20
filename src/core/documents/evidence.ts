@@ -476,7 +476,7 @@ export function createEvidence(deps: EvidenceDependencies) {
         `SELECT p.id AS passage_id, p.document_id, d.name AS document_name, p.page_from,
            p.page_to, p.position, p.text
          FROM passages p JOIN documents d ON d.id = p.document_id
-         WHERE d.deleted_at IS NULL AND p.deleted_at IS NULL AND ${inList("d.id")}
+         WHERE d.deleted_at IS NULL AND d.processing_version != 0 AND p.deleted_at IS NULL AND ${inList("d.id")}
            AND d.content_hash = (SELECT content_hash FROM documents WHERE id = ?)
            AND p.content_hash = d.content_hash AND ${inList("p.position")}
          ORDER BY d.created_at, d.rowid, p.position`,

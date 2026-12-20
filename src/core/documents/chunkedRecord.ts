@@ -25,6 +25,19 @@ export const hasLivePages = (db: Database, documentId: string): boolean =>
     documentId,
   ]) !== undefined;
 
+/** Reads stored `document_pages` rows for a Document, returning none while it is mid-staging. */
+export function readStoredPages<T>(
+  db: Database,
+  row: { id: string; content_hash: string; processing_version: number },
+): T[] {
+  if (row.processing_version === 0) return [];
+  return db.all<T>(
+    `SELECT page, text, kind, label, anchors FROM document_pages
+     WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL ORDER BY page`,
+    [row.id, row.content_hash],
+  );
+}
+
 /**
  * Soft-deletes any partial Passages and Pages left by an aborted or interrupted initial staging of
  * `documentId`. Soft-deleting `passages` fires `passages_fts_soft_delete` and
@@ -90,6 +103,28 @@ export function failStaged(
   });
 }
 
+/** Hard-deletes unpublished staged Passages/Pages of `processing_version = 0` Documents before soft-delete so `restore` can never resurrect partial rows (#231). */
+export function purgeStagedBeforeRemove(db: Database, idListJson: string): void {
+  const staged = db.all<{ id: string }>(
+    `SELECT id FROM documents
+     WHERE id IN (SELECT value FROM json_each(?)) AND deleted_at IS NULL AND processing_version = 0`,
+    [idListJson],
+  );
+  if (staged.length === 0) return;
+  const stagedJson = JSON.stringify(staged.map((row) => row.id));
+  db.run("DELETE FROM passages WHERE document_id IN (SELECT value FROM json_each(?))", [
+    stagedJson,
+  ]);
+  db.run("DELETE FROM document_pages WHERE document_id IN (SELECT value FROM json_each(?))", [
+    stagedJson,
+  ]);
+  db.run(
+    `UPDATE documents SET status = 'queued', processing_version = 1
+     WHERE id IN (SELECT value FROM json_each(?)) AND processing_version = 0`,
+    [stagedJson],
+  );
+}
+
 /** Cleans up any Documents still mid-staging on graceful close before resetting them to queued. */
 export function cleanupStagedOnClose(db: Database, now: () => string): void {
   const rows = db.all<{ id: string }>(
@@ -118,13 +153,15 @@ export function createChunkedRecorder(deps: {
   const active = new Map<string, symbol>();
 
   const cleanupInChunks = async (documentId: string, contentHash: string): Promise<void> => {
+    let cleaned = false;
     while (!deps.isClosed() && !active.has(documentId)) {
       const removed = deps.db.transaction(() => {
         const cleanable = deps.db.get(
-          "SELECT 1 FROM documents WHERE id = ? AND (deleted_at IS NOT NULL OR processing_version = 0)",
+          "SELECT 1 FROM documents WHERE id = ? AND deleted_at IS NULL AND processing_version = 0",
           [documentId],
         );
         if (!cleanable) return 0;
+        cleaned = true;
         const at = deps.now();
         const batch = deps.db.all<{ seq: number }>(
           "SELECT seq FROM passages WHERE document_id = ? AND deleted_at IS NULL LIMIT ?",
@@ -152,7 +189,7 @@ export function createChunkedRecorder(deps: {
           return pages.length;
         }
         deps.db.run(
-          "UPDATE documents SET processing_version = 1 WHERE id = ? AND processing_version = 0",
+          "UPDATE documents SET processing_version = 1 WHERE id = ? AND deleted_at IS NULL AND processing_version = 0",
           [documentId],
         );
         return 0;
@@ -160,7 +197,9 @@ export function createChunkedRecorder(deps: {
       if (removed === 0) break;
       await yieldMacrotask();
     }
-    if (!deps.isClosed() && !active.has(documentId)) deps.onDiscard(documentId, contentHash);
+    if (cleaned && !deps.isClosed() && !active.has(documentId)) {
+      deps.onDiscard(documentId, contentHash);
+    }
   };
 
   return {

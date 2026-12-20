@@ -39,9 +39,9 @@ export function createDocumentVersions(deps: DocumentVersionsDeps) {
     const rows = db.all<WebPageRow>(
       `SELECT w.content_hash, w.fetched_at,
               EXISTS (
-                SELECT 1 FROM document_pages dp
+                SELECT 1 FROM document_pages dp JOIN documents d ON d.id = dp.document_id
                 WHERE dp.document_id = w.document_id AND dp.content_hash = w.content_hash
-                  AND dp.deleted_at IS NULL
+                  AND dp.deleted_at IS NULL AND d.processing_version != 0
               ) AS has_text
        FROM web_pages w
        WHERE w.document_id = ? AND w.deleted_at IS NULL
@@ -93,10 +93,10 @@ export function createDocumentVersions(deps: DocumentVersionsDeps) {
 
   const listExternalDocument = (doc: Document): ItemVersionList => {
     const rows = db.all<StoredDocVersionRow>(
-      `SELECT content_hash, MIN(COALESCE(version_at, created_at)) AS version_at
-       FROM document_pages
-       WHERE document_id = ? AND deleted_at IS NULL AND content_hash IS NOT NULL
-       GROUP BY content_hash
+      `SELECT dp.content_hash, MIN(COALESCE(dp.version_at, dp.created_at)) AS version_at
+       FROM document_pages dp JOIN documents d ON d.id = dp.document_id
+       WHERE dp.document_id = ? AND dp.deleted_at IS NULL AND dp.content_hash IS NOT NULL AND d.processing_version != 0
+       GROUP BY dp.content_hash
        ORDER BY version_at DESC`,
       [doc.id],
     );

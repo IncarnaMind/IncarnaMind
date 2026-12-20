@@ -336,7 +336,7 @@ export function phraseDocuments(
       `SELECT DISTINCT p.document_id AS id
        FROM passages_fts JOIN passages p ON p.seq = passages_fts.rowid
        JOIN documents d ON d.id = p.document_id
-       WHERE passages_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL ${scope}`,
+       WHERE passages_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0 ${scope}`,
       documentIds ? [query, JSON.stringify(documentIds)] : [query],
     )) {
       found.add(row.id);
@@ -357,7 +357,7 @@ export function phraseDocuments(
     );
     for (const row of db.all<{ id: string }>(
       `SELECT DISTINCT p.document_id AS id FROM passages p JOIN documents d ON d.id = p.document_id
-       WHERE p.deleted_at IS NULL AND d.deleted_at IS NULL
+       WHERE p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0
        ${documentIds ? "AND p.document_id IN (SELECT value FROM json_each(?))" : ""}
        AND (${holds.map((each) => `(${each})`).join(" OR ")})`,
       params,
@@ -386,7 +386,7 @@ export function unmatchedTerms(
       db.get(
         `SELECT 1 FROM passages_fts JOIN passages p ON p.seq = passages_fts.rowid
          JOIN documents d ON d.id = p.document_id
-         WHERE passages_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL ${scope}
+         WHERE passages_fts MATCH ?1 AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0 ${scope}
          LIMIT 1`,
         params,
       ) ??
@@ -421,7 +421,7 @@ export function othersHoldTerms(
       `SELECT p.seq FROM passages_fts
        JOIN passages p ON p.seq = passages_fts.rowid
        JOIN documents d ON d.id = p.document_id
-       WHERE passages_fts MATCH ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL
+       WHERE passages_fts MATCH ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0
          AND d.id <> ? AND d.content_hash IS NOT (SELECT content_hash FROM documents WHERE id = ?)
          AND d.id NOT IN (SELECT value FROM json_each(?))
          ${scopeClause(documentIds)}`,
@@ -600,7 +600,7 @@ export function passagesBySeq(db: Database, seqs: readonly number[]): PassageSea
        p.page_from, p.page_to, p.position, p.text
      FROM passages p JOIN documents d ON d.id = p.document_id
      WHERE p.seq IN (SELECT value FROM json_each(?))
-       AND p.deleted_at IS NULL AND d.deleted_at IS NULL`,
+       AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0`,
     [JSON.stringify(seqs)],
   );
   const bySeq = new Map(rows.map((row) => [row.seq, row]));
@@ -683,7 +683,7 @@ export function windowedPassagesBySeq(db: Database, seqs: readonly number[]): Wi
     `SELECT ${WINDOWED_COLUMNS}
      FROM passages p JOIN documents d ON d.id = p.document_id
      WHERE p.seq IN (SELECT value FROM json_each(?))
-       AND p.deleted_at IS NULL AND d.deleted_at IS NULL`,
+       AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0`,
     [JSON.stringify(seqs)],
   );
   const bySeq = new Map(rows.map((row) => [row.seq, row]));
@@ -698,7 +698,7 @@ export function livePassage(db: Database, passageId: string): WindowedPassage | 
   const row = db.get<WindowedRow>(
     `SELECT ${WINDOWED_COLUMNS}
      FROM passages p JOIN documents d ON d.id = p.document_id
-     WHERE p.id = ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL`,
+     WHERE p.id = ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0`,
     [passageId],
   );
   return row ? toWindowed(row) : null;
@@ -715,7 +715,7 @@ export function passagesBetween(
     .all<WindowedRow>(
       `SELECT ${WINDOWED_COLUMNS}
        FROM passages p JOIN documents d ON d.id = p.document_id
-       WHERE p.document_id = ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL
+       WHERE p.document_id = ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0
          AND p.position BETWEEN ? AND ?
        ORDER BY p.position`,
       [documentId, BigInt(from), BigInt(to)],
@@ -742,7 +742,7 @@ export function passagesCovering(
     .all<WindowedRow>(
       `SELECT ${WINDOWED_COLUMNS}
        FROM passages p JOIN documents d ON d.id = p.document_id
-       WHERE p.document_id = ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL
+       WHERE p.document_id = ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0
          AND p.content_hash = d.content_hash ${range}
        ORDER BY p.position`,
       [documentId, ...params],
@@ -767,7 +767,7 @@ export function passagesInWindow(
     .all<WindowedRow>(
       `SELECT ${WINDOWED_COLUMNS}
        FROM passages p JOIN documents d ON d.id = p.document_id
-       WHERE p.document_id = ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL
+       WHERE p.document_id = ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0
          AND p.window_from <= ? AND p.window_to >= ?
        ORDER BY p.position`,
       [documentId, BigInt(window), BigInt(window)],

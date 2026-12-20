@@ -42,7 +42,8 @@ export function createBatches(options: {
   const progress = (batch: Batch) => {
     const rows = db.all<Row>(
       `SELECT d.id, d.status,
-         EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL) AS has_text
+         (d.processing_version != 0
+           AND EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL)) AS has_text
        FROM json_each(?) j
        JOIN documents d ON d.id = j.value AND d.deleted_at IS NULL
        ORDER BY j.key`,
