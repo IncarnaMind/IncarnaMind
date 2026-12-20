@@ -25,13 +25,10 @@ export const isLibraryList = (name: string): name is LibraryListName =>
 
 export interface LibrarySeen {
   source: LibrarySource;
-  documents: readonly (Pick<Document, "id" | "name" | "kind"> & {
-    tags: readonly { tagId: string }[];
-  })[];
+  documents: readonly Pick<Document, "id" | "name" | "kind">[];
   folders: readonly Pick<LibraryGroup, "id" | "name" | "parentId">[];
   /** The Folder each filed Document is in, by the Document's id. */
   folderOf: ReadonlyMap<string, string>;
-  tagNames: ReadonlyMap<string, string>;
   notes: readonly { name: string; folderId: string | null }[];
 }
 
@@ -85,16 +82,12 @@ export function libraryLists(seen: LibrarySeen): LibraryLists {
   return {
     source: seen.source,
     documents: {
-      columns: ["name", "kind", "folder", "folder_path", "tags"],
+      columns: ["name", "kind", "folder", "folder_path"],
       rows: seen.documents.map((document) => [
         document.name,
         document.kind,
         named(seen.folderOf.get(document.id)),
         pathOf(seen.folderOf.get(document.id)),
-        document.tags
-          .flatMap((tag) => seen.tagNames.get(tag.tagId) ?? [])
-          .sort()
-          .join(", "),
       ]),
     },
     folders: {

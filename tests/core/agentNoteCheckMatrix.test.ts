@@ -351,7 +351,6 @@ function directAccess({
         documents: [],
         folders: [],
         folderOf: new Map(),
-        tagNames: new Map(),
         notes: [],
       }),
     libraryVersion: () => "",

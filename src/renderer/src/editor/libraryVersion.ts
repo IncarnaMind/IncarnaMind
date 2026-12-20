@@ -28,10 +28,9 @@ export function useLibraryListsVersion(editor: Editor, mindId: string): string |
   }, [editor]);
   const documents = useAppStore((state) => state.documents);
   const minds = useAppStore((state) => state.minds);
-  const tags = useAppStore((state) => state.tags);
   const library = useAppStore((state) => state.library);
   const [read, setRead] = useState<{ mindId: string; version: string } | null>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the lists are made of the Documents, notes, Tags and Folders.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the lists are made of the Documents, notes and Folders.
   useEffect(() => {
     if (!counted) return;
     let active = true;
@@ -46,6 +45,6 @@ export function useLibraryListsVersion(editor: Editor, mindId: string): string |
     return () => {
       active = false;
     };
-  }, [counted, mindId, documents, minds, tags, library]);
+  }, [counted, mindId, documents, minds, library]);
   return counted && read?.mindId === mindId ? read.version : null;
 }

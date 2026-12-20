@@ -34,7 +34,6 @@ export interface ConversationReachOptions {
   resolveScopeDocs?: (scope: SearchScope, mindId: string) => readonly string[] | null;
   folderHoldsDocument?: (folderId: string) => boolean;
   documentWallOf?: (documentId: string) => { wallId: string; byUser: boolean } | null;
-  tagName?: (id: string) => string | null;
 }
 
 /**
@@ -106,12 +105,7 @@ export function computeConversationReach(
             wallOfFolder: (id) => deps.wallOf(id),
             documentWallOf: input.documentWallOf,
           });
-    const scopeNotice = describeConversationScope(
-      effectiveScope,
-      walledFolderId,
-      deps,
-      input.tagName,
-    );
+    const scopeNotice = describeConversationScope(effectiveScope, walledFolderId, deps);
     const scoped = hasSearchScope(effectiveScope);
     const ownNoteReachable =
       currentMind !== null && filedReach(deps, admitted, currentMind, reached);

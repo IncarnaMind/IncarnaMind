@@ -800,10 +800,9 @@ describe("Newer-version Note Check follow-ups (#4392)", { timeout: 60_000 }, () 
         libraryLists: ({ source, documentIds, folderIds, mindIds }) =>
           libraryLists({
             source,
-            documents: documentIds.map((id) => ({ id, name: id, kind: "markdown", tags: [] })),
+            documents: documentIds.map((id) => ({ id, name: id, kind: "markdown" })),
             folders: folderIds.map((id) => ({ id, name: id, parentId: null })),
             folderOf: new Map(),
-            tagNames: new Map(),
             notes: mindIds.map((id) => ({ name: id, folderId: null })),
           }),
         checkTask: (_mindId, _reach, _every, _lib, draw) => {

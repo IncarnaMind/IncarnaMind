@@ -197,13 +197,17 @@ function filesScopeLines(scope: AgentNoteSearchScope | null, dir: string): strin
   if (scope === null) return [];
   const items = [
     ...scope.folders.map((each) => `Folder “${each.name}”`),
-    ...(scope.tags ?? []).map((each) => `Tag “${each.name}”`),
     ...scope.documents.map((each) => `“${each.name}”`),
   ];
   if (items.length === 0) {
     return scope.narrowed
       ? ["Part of this note's Search scope isn't available here; tell the User."]
       : [];
+  }
+  if (scope.includesMore) {
+    return [
+      `This note's Search scope includes: ${items.join("; ")}, plus other Documents in this note's scope. \`${dir}/\` holds every file in this note's Search scope (listed in \`${conversationIndexRel(dir)}\`).`,
+    ];
   }
   return [
     `This note's Search scope is narrowed to: ${items.join("; ")}. \`${dir}/\` holds only those files (listed in \`${conversationIndexRel(dir)}\`).`,

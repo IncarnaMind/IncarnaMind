@@ -589,4 +589,79 @@ describe("createResilientOsWatch retry backoff (#4407)", () => {
       warn.mockRestore();
     }
   });
+
+  // protects=when the retry probe sees the first root refusal before a sweep does, the Library is still asked to look once (and not repeated by the later sweep); fails_when=onProbeUnreadable sets rootUnreadable without notifying onChange so the Library never hears of the refusal
+  test("notifies onChange once on the first root refusal whether the retry probe or a sweep sees it first", async () => {
+    // 1. Retry probe sees the refusal first, before any sweep sees it.
+    {
+      const root = await makeTempDir("probe-sees-first");
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      vi.setSystemTime(0);
+
+      const changes: string[][] = [];
+      const watchFactory = fsWatchFolder(30, 60_000);
+      const watcher = watchFactory(
+        root,
+        { onChange: (paths) => changes.push(paths), onError: () => undefined },
+        {},
+      );
+      try {
+        await flushWork();
+        // Let the initial baseline sweep complete while the root is still readable.
+        watcher.checkNow?.();
+        await flushWork();
+        expect(changes).toEqual([]);
+
+        // Root turns unreadable and the OS watch faults, scheduling the retry probe at +300 ms
+        // (well ahead of the next idle sweep).
+        fsBehavior.readdirError = (dir) => (dir === root ? errnoError("EACCES") : null);
+        watchBehavior.calls.at(-1)?.onError(errnoError("EACCES"));
+        await flushWork();
+
+        await vi.advanceTimersByTimeAsync(300);
+        await flushWork();
+        expect(changes).toEqual([[root]]);
+
+        // A later sweep seeing the same refusal must not notify a second time.
+        watcher.checkNow?.();
+        await flushWork();
+        expect(changes).toEqual([[root]]);
+      } finally {
+        watcher.close();
+        vi.useRealTimers();
+        fsBehavior.readdirError = () => null;
+        watchBehavior.calls = [];
+        watchBehavior.active.clear();
+      }
+    }
+
+    // 2. Sweep sees the refusal first: still exactly one notice.
+    {
+      const root = await makeTempDir("sweep-sees-first");
+      const changes: string[][] = [];
+      const watchFactory = fsWatchFolder(30, 60_000);
+      const watcher = watchFactory(
+        root,
+        { onChange: (paths) => changes.push(paths), onError: () => undefined },
+        {},
+      );
+      try {
+        await flushWork();
+        watcher.checkNow?.();
+        await flushWork();
+        expect(changes).toEqual([]);
+
+        fsBehavior.readdirError = (dir) => (dir === root ? errnoError("EACCES") : null);
+        watcher.checkNow?.();
+        await vi.waitFor(() => {
+          expect(changes).toEqual([[root]]);
+        });
+        watcher.checkNow?.();
+        await flushWork();
+        expect(changes).toEqual([[root]]);
+      } finally {
+        watcher.close();
+      }
+    }
+  });
 });

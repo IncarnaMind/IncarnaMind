@@ -3177,7 +3177,6 @@ export function createCore(adapters: CoreAdapters): Core {
     const scopedSet = scoped === null ? null : new Set(scoped);
     const seen =
       scopedSet === null ? listedRows : listedRows.filter((row) => scopedSet.has(row.id));
-    const docTags = tags.linksByDocument();
     const walls = library.folders().filter((folder) => folder.keepInside).length;
     return libraryLists({
       source:
@@ -3190,7 +3189,7 @@ export function createCore(adapters: CoreAdapters): Core {
           : walls > 0
             ? { kind: "left-out", folders: walls }
             : { kind: "library" },
-      documents: seen.map((row) => ({ ...row, tags: docTags.get(row.id) ?? [] })),
+      documents: seen,
       folders: library.folders().filter((folder) => sees(folder.id)),
       folderOf: new Map(
         library
@@ -3199,7 +3198,6 @@ export function createCore(adapters: CoreAdapters): Core {
             groupId === null ? [] : [[documentId, groupId] as const],
           ),
       ),
-      tagNames: new Map(tags.list().map((tag) => [tag.id, tag.name])),
       notes: minds
         .list()
         .filter((mind) => mind.id !== mindId && sees(mind.folderId))
@@ -3264,11 +3262,9 @@ export function createCore(adapters: CoreAdapters): Core {
     );
     // A meeting is counted once, as its Note (#2528, #3384).
     const grantedIds = new Set(documentIds);
-    const docTags = tags.linksByDocument();
     const listed = documents
       .rows()
-      .filter((document) => grantedIds.has(document.id) && document.meetingMindId === null)
-      .map((document) => ({ ...document, tags: docTags.get(document.id) ?? [] }));
+      .filter((document) => grantedIds.has(document.id) && document.meetingMindId === null);
     return libraryLists({
       source,
       documents: listed,
@@ -3279,7 +3275,6 @@ export function createCore(adapters: CoreAdapters): Core {
           return folder ? [[documentId, folder] as const] : [];
         }),
       ),
-      tagNames: new Map(tags.list().map((tag) => [tag.id, tag.name])),
       notes: minds
         .list()
         .filter((mind) => mindIds.includes(mind.id))
@@ -7424,7 +7419,6 @@ export function createCore(adapters: CoreAdapters): Core {
       readMindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
       agents,
       library,
-      tags: () => tags.list(),
       documents: (ids) => documents.getMany(ids),
     }),
     noteFolderParts: (pairingId, mindId, startedVersion, deliveryVerified) =>

@@ -75,6 +75,7 @@ import { type ScannedPage, scannedTextLayer, useScannedPages } from "./scannedTe
 import { pdfSelection, useSelectionReader } from "./selectedText";
 import { UnreadPagesLine } from "./UnreadPagesLine";
 import { VersionBytesContext } from "./useDocumentFile";
+import { stepMatch, useFindSteps } from "./useFindBar";
 import { HeaderDivider, ViewerHeader } from "./ViewerHeader";
 import { FileGone, OpeningDocument, ViewerMessage } from "./ViewerMessage";
 import { createWheelZoom, MAX_ZOOM, MIN_ZOOM, stepZoom } from "./zoom";
@@ -536,9 +537,15 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
   findOpenRef.current = findOpen;
   const [findFocusRequest, setFindFocusRequest] = useState(0);
   const [findQuery, setFindQuery] = useState("");
-  const [findMatches, setFindMatches] = useState<readonly PdfFindMatch[]>([]);
-  const [findCurrent, setFindCurrent] = useState(-1);
-  const [findSearching, setFindSearching] = useState(false);
+  const [findResult, setFindResult] = useState<{
+    query: string;
+    matches: readonly PdfFindMatch[];
+    current: number;
+  }>({ query: "", matches: [], current: -1 });
+  const findSteps = useFindSteps();
+  const findMatches = findResult.matches;
+  const findCurrent = findResult.current;
+  const findSearching = findOpen && findQuery.trim() !== "" && findResult.query !== findQuery;
   const currentPageRef = useRef(currentPage);
   currentPageRef.current = currentPage;
   const pendingFindScroll = useRef<number | null>(null);
@@ -1017,25 +1024,32 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
   const findCommand = useMemo(() => ({ open: openFind }), [openFind]);
   useViewerHandle("find", findCommand);
 
+  const onFindQueryChange = useCallback(
+    (next: string) => {
+      findSteps.expect(next);
+      setFindQuery(next);
+    },
+    [findSteps],
+  );
+
   const closeFind = useCallback(() => {
+    findSteps.reset();
     setFindOpen(false);
     pendingFindScroll.current = null;
     requestAnimationFrame(() => {
       scroller.current?.focus({ preventScroll: true });
     });
-  }, []);
+  }, [findSteps]);
 
   // Searches every page's text (lazily cached per PDF) while Find in Document is open.
   useEffect(() => {
     if (!findOpen || findQuery.trim() === "") {
-      setFindMatches([]);
-      setFindCurrent(-1);
-      setFindSearching(false);
+      findSteps.reset();
+      setFindResult({ query: "", matches: [], current: -1 });
       pendingFindScroll.current = null;
       return;
     }
     let cancelled = false;
-    setFindSearching(true);
     void (async () => {
       try {
         const signatures = await pdf.getSignatures();
@@ -1049,10 +1063,9 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
         }
         if (cancelled) return;
         const start = firstMatchFromPage(found, currentPageRef.current);
-        setFindMatches(found);
-        setFindCurrent(start);
-        setFindSearching(false);
-        const initial = start >= 0 ? found[start] : undefined;
+        const placed = stepMatch(start, findSteps.settle(findQuery), found.length);
+        setFindResult({ query: findQuery, matches: found, current: placed });
+        const initial = placed >= 0 ? found[placed] : undefined;
         if (initial) {
           pendingFindScroll.current = initial.index;
           if (initial.page !== currentPageRef.current) jumpToPage(initial.page);
@@ -1060,14 +1073,15 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
       } catch (error: unknown) {
         if (!cancelled) {
           console.error(error);
-          setFindSearching(false);
+          findSteps.settle(findQuery);
+          setFindResult({ query: findQuery, matches: [], current: -1 });
         }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [findOpen, findQuery, pdf, pageCount, scanned, jumpToPage]);
+  }, [findOpen, findQuery, pdf, pageCount, scanned, jumpToPage, findSteps]);
 
   const scrollMatchIfNeeded = useCallback((element: HTMLElement) => {
     const container = scroller.current;
@@ -1087,9 +1101,14 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
 
   const stepFind = useCallback(
     (delta: 1 | -1) => {
+      if (findSteps.holdIfBehind(delta)) return;
       if (findMatches.length === 0) return;
-      const next = (findCurrent + delta + findMatches.length) % findMatches.length;
-      setFindCurrent(next);
+      const next = stepMatch(findCurrent, delta, findMatches.length);
+      setFindResult((now) =>
+        now.matches.length === 0
+          ? now
+          : { ...now, current: stepMatch(now.current, delta, now.matches.length) },
+      );
       const targetMatch = findMatches[next];
       if (!targetMatch) return;
       pendingFindScroll.current = targetMatch.index;
@@ -1105,7 +1124,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
         }
       }
     },
-    [findMatches, findCurrent, jumpToPage, scrollMatchIfNeeded],
+    [findSteps, findMatches, findCurrent, jumpToPage, scrollMatchIfNeeded],
   );
 
   const onFindMatchShown = useCallback(
@@ -1196,7 +1215,7 @@ function PdfPages({ document, pdfjs, pdf, firstPage, target, banner }: PdfPagesP
             current={findCurrent}
             searching={findSearching}
             focusRequest={findFocusRequest}
-            onQueryChange={setFindQuery}
+            onQueryChange={onFindQueryChange}
             onStep={stepFind}
             onClose={closeFind}
           />

@@ -20,7 +20,6 @@ import {
   type ConversationFileSourceDoc,
   readConversationSourceDocs,
   readFolderByDocument,
-  readTagName,
 } from "./conversationFilesGather";
 import { laidOutConversations } from "./conversationFilesLaidOut";
 import type { LiveMeetingTranscript } from "./conversationFilesMeeting";
@@ -165,7 +164,6 @@ export function createCoreConversationFilesHooks(deps: {
               );
               return deps.documents.list().some((doc) => ids.has(doc.id) && holdsText(doc));
             },
-            tagName: (id) => readTagName(deps.db, id),
           });
         },
         folders: () => deps.library.folders(),

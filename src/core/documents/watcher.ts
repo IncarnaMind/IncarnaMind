@@ -119,6 +119,14 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
       for (const dir of dirs) options.onUnreadable?.(dir.code);
     };
 
+    const noteRootUnreadable = (code: string) => {
+      const newly = !rootUnreadable;
+      rootUnreadable = true;
+      options.onUnreadable?.(code);
+      // The library looks once, to say the folder can't be read; its Documents are kept.
+      if (newly) listener.onChange([root]);
+    };
+
     const osWatch = createResilientOsWatch({
       root,
       recursive,
@@ -137,8 +145,7 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
         if (hadSnapshot) listener.onChange([root]);
       },
       onProbeUnreadable(code) {
-        rootUnreadable = true;
-        options.onUnreadable?.(code);
+        noteRootUnreadable(code);
       },
     });
 
@@ -166,12 +173,8 @@ export function fsWatchFolder(settleMs: number, lookMs = START_LOOK_MS): WatchFo
       if (mode === "full") baselineAttempted = true;
       if (scanned.kind === "unreadable") {
         // Keep the prior snapshot intact: a failed listing never implies files were deleted.
-        const newly = !rootUnreadable;
-        rootUnreadable = true;
         osWatch.clearRetry();
-        options.onUnreadable?.(scanned.code);
-        // The library looks once, to say the folder can't be read; its Documents are kept.
-        if (newly) listener.onChange([root]);
+        noteRootUnreadable(scanned.code);
         return { changed: false };
       }
       if (scanned.kind === "unchanged") {

@@ -1706,7 +1706,6 @@ const EXPLAIN_IN_LINES: Readonly<Record<"note" | "reply", Readonly<Record<Langua
 
 /** A pairing allowed to call now. */
 export interface AdmittedPairing {
-  shareTagNames?: boolean;
   id: string;
   name: string;
   folderIds: string[];

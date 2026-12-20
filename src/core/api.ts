@@ -6163,8 +6163,8 @@ export interface LinkedFolder {
   status: LinkedFolderStatus;
   /** While it is "unavailable" because IncarnaMind isn't allowed to read it: why. */
   noAccess?: LinkedFolderNoAccess;
-  /** Folders inside it IncarnaMind isn't allowed to read: the first's path in it, and how many. */
-  unreadableFolders?: { first: string; count: number };
+  /** Folders inside it that couldn't be listed: the first's path in it, how many, and their error codes. */
+  unreadableFolders?: { first: string; count: number; codes: string[] };
   layout: LinkedFolderLayout;
   progress: {
     /** Supported files in it that are or will be Documents (missing ones and online-only files not counted). */
@@ -12576,8 +12576,6 @@ export const ALL_SHARED_ID = "all";
  * per agent, on this device only: the agent runs on this computer.
  */
 export interface AgentPairing {
-  /** An earlier connection allowed only aggregate Tag results. */
-  tagNamesNotShared?: true;
   id: string;
   /** What the User calls it, e.g. "Claude Code". Unique among pairings, ignoring case. */
   name: string;
@@ -12625,7 +12623,6 @@ export interface ConnectAgentInput {
 }
 
 export interface UpdateAgentInput {
-  shareTagNames?: true;
   name?: string;
   folderIds?: string[];
   propose?: boolean;

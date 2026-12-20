@@ -178,7 +178,7 @@ export const FIND_OWN_CLAIMS_INSTRUCTIONS = [
   'A table cell\'s record also names its "row" label and its "column" heading, which say what the cell\'s words are about: a cell that gives a number or an amount for them is a claim.',
   NUMBERS,
   CLAIM,
-  "A sentence about the User's Library itself, such as how many Documents it holds, in all or in a Folder, their names and kinds, which share a name, or its Folders, Tags and notes, is a claim.",
+  "A sentence about the User's Library itself, such as how many Documents it holds, in all or in a Folder, their names and kinds, which share a name, or its Folders and notes, is a claim.",
   // Sorted as words about the note, a note's unit line was never checked against the Document's (#2864).
   'Which unit or scale figures are in ("All amounts are in SEK thousands", "下列金额以千日元计") is a claim, which a Document\'s own unit line states.',
   '"note": only when the sentence speaks of this draft itself ("this note", "this summary", "this section", "below") — how this draft is laid out, what this draft covers or leaves out, where its content was taken from, or what a word means in it — and states nothing about the subject. A sentence that says what a named report, filing, study, table or other document covers, contains or states ("The annual report covers the northern division…", "《年度报告》涵盖北部业务…") is about that document, never "note": it is a "claim".',
