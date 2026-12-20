@@ -41,7 +41,7 @@ export function createCitedIn(
   changed: (notes: NoteCitations[]) => void,
 ) {
   const byNote = new Map<string, CitedDocument[]>();
-  const seen = new Set<string>();
+  let seen: Set<string> | null = new Set();
   let unread: string[] | null = null;
   let walking: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
@@ -65,7 +65,7 @@ export function createCitedIn(
   };
 
   const readOne = (mindId: string): NoteCitations | null => {
-    seen.add(mindId);
+    seen?.add(mindId);
     const row = db.get<{ deleted: number }>(
       "SELECT deleted_at IS NOT NULL AS deleted FROM minds WHERE id = ? AND purged_at IS NULL",
       [mindId],
@@ -91,7 +91,7 @@ export function createCitedIn(
     const until = performance.now() + SLICE_MS;
     do {
       const next = unread.shift();
-      if (next === undefined || seen.has(next)) continue;
+      if (next === undefined || seen?.has(next)) continue;
       const note = readOne(next);
       if (note) read.push(note);
     } while (unread.length > 0 && performance.now() < until);
@@ -99,6 +99,8 @@ export function createCitedIn(
     if (unread.length > 0) {
       walking = setTimeout(walk, 0);
       walking.unref?.();
+    } else {
+      seen = null;
     }
   };
 
@@ -121,7 +123,7 @@ export function createCitedIn(
       if (closed) return;
       const gone: NoteCitations[] = [];
       for (const mindId of mindIds) {
-        seen.add(mindId);
+        seen?.add(mindId);
         if (byNote.delete(mindId)) gone.push({ mindId, cited: [] });
       }
       if (gone.length > 0) changed(gone);
@@ -134,6 +136,7 @@ export function createCitedIn(
 
     close(): void {
       clearTimeout(walking);
+      seen = null;
       closed = true;
     },
   };
