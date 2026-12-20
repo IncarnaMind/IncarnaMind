@@ -44,6 +44,7 @@ import { useAppStore, type ViewerTarget } from "../store";
 import { CitedAreaContext, useCitedArea } from "./citedArea";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { DamagedSheetsNotice } from "./DamagedSheetsNotice";
+import { sha256Hex } from "./documentBytes";
 import { FileStates } from "./FileStates";
 import { CitationMark, MARK_HEIGHT, quoteMarkOf, quoteTone, useMarkMeasure } from "./quoteMark";
 import {
@@ -101,15 +102,20 @@ const INDENT = 9;
 interface Loaded {
   workbook: Workbook;
   units: TextUnit[];
+  /** SHA-256 of the bytes read into `workbook` (for xlsx); binds worked values to what is drawn (#3963). */
+  bytesHash?: string;
 }
 
 const readXlsx = async (bytes: Uint8Array, readHiddenSheets: boolean): Promise<Loaded> => {
-  const workbook = await readWorkbook(
-    bytes,
-    undefined,
-    { shortDate: shortDatePattern(navigator.language) },
-    readHiddenSheets,
-  );
+  const [workbook, bytesHash] = await Promise.all([
+    readWorkbook(
+      bytes,
+      undefined,
+      { shortDate: shortDatePattern(navigator.language) },
+      readHiddenSheets,
+    ),
+    sha256Hex(bytes),
+  ]);
   if (workbook.unreadable.length > 0) {
     console.warn("viewer.xlsx.partsNotRead", workbook.unreadable.join(", "));
   }
@@ -122,7 +128,7 @@ const readXlsx = async (bytes: Uint8Array, readHiddenSheets: boolean): Promise<L
       .map((style) => canvasFont(fullFont(style, workbook.layout ?? null), 11)),
   );
   await Promise.allSettled([...fonts].map((font) => globalThis.document.fonts.load(font)));
-  return { workbook, units: gridUnits(workbook.sheets, true) };
+  return { workbook, units: gridUnits(workbook.sheets, true), bytesHash };
 };
 
 const readCsv = (bytes: Uint8Array, textEncoding: string | null, documentId: string): Loaded =>
@@ -211,9 +217,9 @@ function Sheets({
 }) {
   const t = useT();
   const name = document.name;
-  const { workbook, units } = loaded;
+  const { workbook, units, bytesHash } = loaded;
   const sheets = workbook.sheets;
-  const worked = useWorkedValues(document);
+  const worked = useWorkedValues(document, bytesHash);
   const locationSheet =
     target.citation?.location?.kind === "rows" ? target.citation.location.sheet : null;
   const locationFrom =

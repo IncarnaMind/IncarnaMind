@@ -39,6 +39,7 @@ import {
 } from "./captureRect";
 import { useCitedArea } from "./citedArea";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
+import { sha256Hex } from "./documentBytes";
 import { FileStates } from "./FileStates";
 import { HighlightedText } from "./highlightedText";
 import {
@@ -106,12 +107,6 @@ function useDeckRefusal(document: Document): DeckRefusal | null {
     };
   }, [document.id, document.contentHash, document.kind, document.web, document.fileStatus]);
   return refusal?.version === document.contentHash ? refusal.why : null;
-}
-
-/** The SHA-256 of `bytes` in hex, as the core's `hashBytes` gives it. */
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 const read = async (bytes: Uint8Array): Promise<Loaded> => {

@@ -20,13 +20,17 @@ export interface SheetWorked {
 
 /**
  * The values the core worked out when it read this version of a workbook, by sheet; null while
- * that version is still being read, and none when the version read isn't the one shown, as an
- * earlier version opened from its history isn't.
+ * that version is still being read, and none when the version read isn't the bytes shown (an
+ * earlier version opened from History, or a file edited on disk before reprocessing completes).
  */
-export function useWorkedValues(document: Document): ReadonlyMap<string, SheetWorked> | null {
+export function useWorkedValues(
+  document: Document,
+  bytesHash?: string,
+): ReadonlyMap<string, SheetWorked> | null {
   const [worked, setWorked] = useState<ReadonlyMap<string, SheetWorked> | null>(null);
   const { id, kind, status, readHiddenSheets } = document;
-  const contentHash = useVersionContentHash() ?? document.contentHash;
+  const versionHash = useVersionContentHash();
+  const contentHash = bytesHash ?? versionHash ?? document.contentHash;
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-read worked values when hidden-sheet reading toggles
   useEffect(() => {
     setWorked(kind === "xlsx" ? null : NONE);
@@ -35,7 +39,10 @@ export function useWorkedValues(document: Document): ReadonlyMap<string, SheetWo
     core
       .readDocumentText(id)
       .then((text) => {
-        if (current) setWorked(text.contentHash === contentHash ? bySheet(text.pages) : NONE);
+        const matches =
+          text.contentHash === contentHash &&
+          (versionHash === null || text.contentHash === versionHash);
+        if (current) setWorked(matches ? bySheet(text.pages) : NONE);
       })
       .catch((error: unknown) => {
         console.error("viewer.sheet.workedValues", error);
@@ -44,7 +51,7 @@ export function useWorkedValues(document: Document): ReadonlyMap<string, SheetWo
     return () => {
       current = false;
     };
-  }, [id, kind, contentHash, status, readHiddenSheets]);
+  }, [id, kind, contentHash, versionHash, status, readHiddenSheets]);
   return worked;
 }
 

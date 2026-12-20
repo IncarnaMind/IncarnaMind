@@ -9,7 +9,7 @@ import { expect, test } from "vitest";
 import { shownSheetRows } from "../../src/core/analysis/ranges";
 import { cellIndex } from "../../src/core/documents/formats/sheetLayout";
 import { extractXlsx, readWorkbook } from "../../src/core/documents/formats/xlsx";
-import { unreadPartsOf } from "../../src/core/documents/formats/xlsxRows";
+import { unreadPartsOf, watchedChunks } from "../../src/core/documents/formats/xlsxRows";
 import { xlsxPackage } from "../helpers/office";
 import { withoutResults, withParts } from "../helpers/workbookParts";
 
@@ -113,4 +113,42 @@ test("an unsaved t='s' formula or blank t='s' cell with shared strings is not da
   expect(read.units[0]?.label?.worked?.C1).toBe("Yes");
   const laid = await readWorkbook(bytes, undefined, {});
   expect(laid.sheets[0]?.layout?.noValue.has(cellIndex(1, 2))).toBe(true);
+});
+
+async function drainWatched(chunks: readonly string[], root = "worksheet"): Promise<boolean> {
+  const watched = watchedChunks(
+    (async function* () {
+      for (const chunk of chunks) yield chunk;
+    })(),
+    root,
+  );
+  for await (const _ of watched.chunks) {
+    // consume
+  }
+  return watched.whole();
+}
+
+test("watchedChunks trims a large whitespace run before XML in linear time", async () => {
+  const started = performance.now();
+  const whole = await drainWatched([`${" ".repeat(100_000)}<worksheet></worksheet>`]);
+  const crossChunk = await drainWatched(
+    ['<sst count="0"/>', " ".repeat(50_000), " ".repeat(50_000)],
+    "sst",
+  );
+  const elapsed = performance.now() - started;
+  expect(whole).toBe(true);
+  expect(crossChunk).toBe(true);
+  expect(elapsed).toBeLessThan(1_000);
+});
+
+test("watchedChunks handles repeated trailing comments and an unfinished comment in linear time", async () => {
+  const started = performance.now();
+  const unfinishedSmall = await drainWatched([`</worksheet>${"<!--x-->".repeat(26)}<!--`]);
+  const unfinishedLarge = await drainWatched([`</worksheet>${"<!--x-->".repeat(12_500)}<!--`]);
+  const validComments = await drainWatched([`</worksheet>${"<!--x-->".repeat(10)}   `]);
+  const elapsed = performance.now() - started;
+  expect(unfinishedSmall).toBe(false);
+  expect(unfinishedLarge).toBe(false);
+  expect(validComments).toBe(true);
+  expect(elapsed).toBeLessThan(1_000);
 });

@@ -21,8 +21,12 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-/** The cells worked out for each sheet, as the sheet view is given them with `version` shown. */
-async function workedShown(version: string | null): Promise<Record<string, string[]>> {
+/** The cells worked out for each sheet, as the sheet view is given them with `version` and `shownHash`. */
+async function workedShown(
+  version: string | null,
+  shownHash?: string,
+  indexedHash = "now",
+): Promise<Record<string, string[]>> {
   const document = new DOMParser().parseFromString("<html><body></body></html>", "text/html");
   const window = document.defaultView;
   for (const [name, value] of Object.entries({
@@ -34,7 +38,7 @@ async function workedShown(version: string | null): Promise<Record<string, strin
   }))
     vi.stubGlobal(name, value);
   readDocumentText.mockResolvedValue({
-    contentHash: "now",
+    contentHash: indexedHash,
     pages: [
       { page: 1, kind: "rows", text: "Total", label: { sheet: "Totals", worked: { B2: "5" } } },
     ],
@@ -44,13 +48,17 @@ async function workedShown(version: string | null): Promise<Record<string, strin
   const filePath = "../../src/renderer/src/viewer/useDocumentFile.ts";
   const {
     useWorkedValues,
-  }: { useWorkedValues(doc: Document): Map<string, { cells: Map<number, string> }> | null } =
-    await import(hookPath);
+  }: {
+    useWorkedValues(
+      doc: Document,
+      bytesHash?: string,
+    ): Map<string, { cells: Map<number, string> }> | null;
+  } = await import(hookPath);
   const { VersionBytesContext }: { VersionBytesContext: Context<unknown> } = await import(filePath);
-  const doc = { id: "doc", kind: "xlsx", contentHash: "now", status: "ready" } as Document;
+  const doc = { id: "doc", kind: "xlsx", contentHash: indexedHash, status: "ready" } as Document;
   let seen: Record<string, string[]> | null = null;
   const Probe: FunctionComponent = () => {
-    const worked = useWorkedValues(doc);
+    const worked = useWorkedValues(doc, shownHash);
     if (worked)
       seen = Object.fromEntries(
         [...worked].map(([sheet, each]) => [sheet, [...each.cells.values()]]),
@@ -90,4 +98,15 @@ test("the version shown now gets the values its reading worked out", async () =>
 
 test("an earlier version opened from its history gets none", async () => {
   expect(await workedShown("earlier")).toEqual({});
+});
+
+test("same Document row with changed live bytes gets no worked values, unchanged bytes keeps them", async () => {
+  const bytesPath = "../../src/renderer/src/viewer/documentBytes.ts";
+  const { sha256Hex }: { sha256Hex(bytes: Uint8Array): Promise<string> } = await import(bytesPath);
+  const indexedBytes = new TextEncoder().encode("indexed-v1");
+  const changedBytes = new TextEncoder().encode("edited-on-disk-v2");
+  const indexedHash = await sha256Hex(indexedBytes);
+  const changedHash = await sha256Hex(changedBytes);
+  expect(await workedShown(null, indexedHash, indexedHash)).toEqual({ Totals: ["5"] });
+  expect(await workedShown(null, changedHash, indexedHash)).toEqual({});
 });

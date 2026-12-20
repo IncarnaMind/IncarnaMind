@@ -76,6 +76,37 @@ export async function tableFilters(pkg: OfficePackage, part: string): Promise<Xm
   return filters;
 }
 
+const isSpace = (code: number) =>
+  code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d || code === 0x0c;
+
+/** Last 512 characters of `tail + chunk`, collapsing trailing whitespace to one space in linear time. */
+function appendTail(tail: string, chunk: string): string {
+  let end = chunk.length;
+  while (end > 0 && isSpace(chunk.charCodeAt(end - 1))) end--;
+  if (end === 0) return tail === "" || tail.endsWith(" ") ? tail : `${tail} `.slice(-512);
+  const hadSpace = end < chunk.length;
+  const kept = chunk.slice(Math.max(0, end - 512), end);
+  const combined = kept.length >= 512 ? kept : tail + kept;
+  const trimmed = hadSpace ? `${combined} ` : combined;
+  return trimmed.slice(-512);
+}
+
+/** Strips trailing whitespace and complete XML comments from `text` in linear time. */
+function stripTrailingComments(text: string): string {
+  let end = text.length;
+  while (end > 0) {
+    while (end > 0 && isSpace(text.charCodeAt(end - 1))) end--;
+    if (end >= 3 && text.startsWith("-->", end - 3)) {
+      const open = text.lastIndexOf("<!--", end - 3);
+      if (open < 0) break;
+      end = open;
+      continue;
+    }
+    break;
+  }
+  return text.slice(0, end);
+}
+
 /**
  * A part's text chunks, passed through, with whether the part ended with its `root` element closed:
  * a part cut short, as a damaged file's is, ends inside its rows or strings and loses the rest.
@@ -93,12 +124,12 @@ export function watchedChunks(
   return {
     chunks: (async function* () {
       for await (const chunk of chunks) {
-        tail = (tail + chunk).replace(/\s+$/, " ").slice(-512);
+        tail = appendTail(tail, chunk);
         yield chunk;
       }
     })(),
     whole: () => {
-      const ended = tail.replace(/(?:\s|<!--[\s\S]*?-->)+$/g, "");
+      const ended = stripTrailingComments(tail);
       return close.test(ended) || empty.test(ended);
     },
   };
