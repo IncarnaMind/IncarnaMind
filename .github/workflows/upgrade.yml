@@ -116,6 +116,8 @@ jobs:
         if: always()
         shell: bash
         run: |
+          mkdir -p now/test-results/upgrade-json
+          cp "$UPGRADE_ROOT"/*.json now/test-results/upgrade-json/ 2>/dev/null || true
           {
             echo '```json'
             cat "$UPGRADE_ROOT/upgrade-report.json" 2>/dev/null || echo '{}'
@@ -129,6 +131,5 @@ jobs:
           path: |
             before/test-results/
             now/test-results/
-            ${{ env.UPGRADE_ROOT }}/*.json
           retention-days: 7
           if-no-files-found: ignore

@@ -4,7 +4,7 @@
  * UPGRADE_ROOT with what it held, for the newer version to open.
  */
 
-import { cp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import type { Citation, Document } from "../../src/core/api";
@@ -39,6 +39,7 @@ import {
 } from "./layout";
 import { SETTINGS_CHANGED, takeManifest } from "./manifest";
 import { CHECK_STATES, noteUpdate, type PlannedBlock, type Run } from "./notes";
+import { copyTree } from "./restore";
 
 const WORK = join(UPGRADE_ROOT, "work");
 
@@ -373,7 +374,7 @@ async function fillProfile(profile: ProfileName): Promise<void> {
   }
   await writeFile(manifestPath(`clean-${profile}`), JSON.stringify(manifest, null, 1));
   await app.close();
-  await cp(join(WORK, profile), join(SNAPSHOTS, `clean-${profile}`), { recursive: true });
+  await copyTree(join(WORK, profile), join(SNAPSHOTS, `clean-${profile}`));
 }
 
 test.describe.configure({ mode: "serial" });
@@ -393,7 +394,7 @@ test("killed while reading Documents", async () => {
   test.setTimeout(30 * 60_000);
   const base = join(WORK, "killed");
   await rm(base, { recursive: true, force: true });
-  await cp(join(SNAPSHOTS, "clean-en"), join(base, "en"), { recursive: true });
+  await copyTree(join(SNAPSHOTS, "clean-en"), join(base, "en"));
   const dirs = profileDirs(base, "en");
   const more = join(base, "more");
   const files = await writeCorpus(more, { first: 9000, count: 40 });
@@ -428,5 +429,5 @@ test("killed while reading Documents", async () => {
     manifestPath("killed-en"),
     JSON.stringify({ added: files.map((file) => file.path), unreadAtKill: left }, null, 1),
   );
-  await cp(base, join(SNAPSHOTS, "killed-en"), { recursive: true });
+  await copyTree(base, join(SNAPSHOTS, "killed-en"));
 });

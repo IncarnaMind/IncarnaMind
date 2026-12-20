@@ -6,7 +6,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { cp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
@@ -25,7 +25,7 @@ import {
   viaCore,
 } from "./layout";
 import { countsOf, type Manifest, takeManifest } from "./manifest";
-import { restore as restoreTo } from "./restore";
+import { copyTree, restore as restoreTo } from "./restore";
 
 const WORK = join(UPGRADE_ROOT, "work");
 const REPORT = join(UPGRADE_ROOT, "upgrade-report.json");
@@ -82,6 +82,10 @@ function differences(before: Manifest, after: Manifest): string[] {
       out.push(`Document ${document.name}: tags changed`);
     if (now && now.status !== document.status)
       out.push(`Document ${document.name}: status ${document.status} → ${now.status}`);
+    if (now && now.failureReason !== document.failureReason)
+      out.push(
+        `Document ${document.name}: failureReason ${document.failureReason} → ${now.failureReason}`,
+      );
   }
   const afterNotes = byId(after.notes);
   for (const note of before.notes) {
@@ -348,7 +352,7 @@ for (const profile of Object.keys(PROFILES) as ProfileName[]) {
   test(`after a clean quit, ${profile}`, async () => {
     test.setTimeout(60 * 60_000);
     const { changed, missing, base, agents } = await cleanUpgrade(profile, `clean-${profile}`);
-    await cp(base, join(SNAPSHOTS, `migrated-${profile}`), { recursive: true });
+    await copyTree(base, join(SNAPSHOTS, `migrated-${profile}`));
     expect(changed).toEqual([]);
     expect(missing).toEqual([]);
     if (agents) {
@@ -388,9 +392,18 @@ test("after the earlier version was killed while reading", async () => {
   const added = now.documents.filter((d) => !manifest.documents.some((m) => m.id === d.id));
   const addedByKind: Record<string, number> = {};
   for (const doc of added) addedByKind[doc.kind] = (addedByKind[doc.kind] ?? 0) + 1;
+  // A Document actively extracting at SIGKILL is intentionally marked `app-stopped` on the next
+  // start so a poison file cannot crash-loop the app (`src/core/documents/index.ts`).
+  const appStopped = added
+    .filter((d) => d.status === "failed" && d.failureReason === "app-stopped")
+    .map((d) => d.name);
   const addedNotReady = added
-    .filter((d) => d.status !== (d.kind === "image" ? "no-text" : "ready"))
-    .map((d) => `${d.name}: ${d.status}`);
+    .filter(
+      (d) =>
+        d.status !== (d.kind === "image" ? "no-text" : "ready") &&
+        !(d.status === "failed" && d.failureReason === "app-stopped"),
+    )
+    .map((d) => `${d.name}: ${d.status}${d.failureReason ? ` (${d.failureReason})` : ""}`);
   const changed = differences(manifest, now);
   await report("killed-en", {
     usableMs: opened.usableMs,
@@ -399,6 +412,7 @@ test("after the earlier version was killed while reading", async () => {
     given: killed.added.length,
     addedNow: added.length,
     addedByKind,
+    appStopped,
     addedNotReady,
     countsBefore: countsOf(manifest),
     countsAfter: countsOf(now),
@@ -407,6 +421,7 @@ test("after the earlier version was killed while reading", async () => {
   });
   expect(added.length).toBe(killed.added.length);
   expect(addedNotReady).toEqual([]);
+  expect(appStopped.length).toBeLessThanOrEqual(4);
   expect(changed).toEqual([]);
   expect(missing).toEqual([]);
 });

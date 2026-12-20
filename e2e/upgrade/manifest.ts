@@ -11,6 +11,7 @@ export interface Manifest {
     kind: string;
     contentHash: string;
     status: string;
+    failureReason: string | null;
     fileStatus: string;
     linked: boolean;
     folderId: string | null;
@@ -161,6 +162,7 @@ export async function takeManifest(window: Page): Promise<Manifest> {
         kind: document.kind,
         contentHash: document.contentHash,
         status: document.status,
+        failureReason: document.failure?.reason ?? null,
         fileStatus: document.fileStatus,
         linked: document.linkedFolderId !== null,
         folderId: document.folderId,
