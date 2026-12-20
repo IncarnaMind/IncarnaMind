@@ -19,6 +19,7 @@ export const R_NAMESPACE = "http://schemas.openxmlformats.org/officeDocument/200
 /** Word 2010's namespace (`w14:`), which names a comment's paragraph, and 2012's (`w15:`) for its thread. */
 export const W14_NAMESPACE = "http://schemas.microsoft.com/office/word/2010/wordml";
 export const W15_NAMESPACE = "http://schemas.microsoft.com/office/word/2012/wordml";
+export const MC_NAMESPACE = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 
 export const XML_DECLARATION = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 
@@ -176,9 +177,16 @@ export function footnotesPart(footnotes: readonly string[]): string {
 // ---------------------------------------------------------------------------
 // Tracked changes
 
-/** A change's date, to the second, as Word writes it; nothing if it has none. */
-export const dateAttribute = (date: string | null): string =>
-  date ? ` w:date="${escapeXml(date.slice(0, 19))}Z"` : "";
+/** A change's date, to the second in UTC, as Word writes it; nothing if it has none. */
+export const dateAttribute = (date: string | null): string => {
+  if (!date) return "";
+  const zone = /(?:Z|[+-]\d{2}:?\d{2})$/iu.test(date.trim());
+  const parsed = Date.parse(zone ? date : `${date}Z`);
+  const utc = Number.isNaN(parsed)
+    ? `${date.slice(0, 19)}Z`
+    : `${new Date(parsed).toISOString().slice(0, 19)}Z`;
+  return ` w:date="${escapeXml(utc)}"`;
+};
 
 /**
  * Runs inserted as a tracked change, by `author` at `date`: Word shows them
@@ -275,7 +283,10 @@ export function commentsPart(
   comments: readonly string[],
   w14 = comments.some((each) => each.includes("w14:paraId")),
 ): string {
-  return `${XML_DECLARATION}<w:comments xmlns:w="${W_NAMESPACE}" xmlns:r="${R_NAMESPACE}"${w14 ? ` xmlns:w14="${W14_NAMESPACE}"` : ""}>${comments.join("")}</w:comments>`;
+  const ext = w14
+    ? ` xmlns:w14="${W14_NAMESPACE}" xmlns:mc="${MC_NAMESPACE}" mc:Ignorable="w14"`
+    : "";
+  return `${XML_DECLARATION}<w:comments xmlns:w="${W_NAMESPACE}" xmlns:r="${R_NAMESPACE}"${ext}>${comments.join("")}</w:comments>`;
 }
 
 /** What `commentsExtended.xml` says of one comment (#328): its paragraph, its parent's, and whether it's done. */
@@ -289,9 +300,9 @@ export interface ExtendedComment {
 export function commentsExtendedPart(entries: readonly ExtendedComment[]): string {
   const each = entries.map(
     ({ paraId, parentParaId, done }) =>
-      `<w15:commentEx w15:paraId="${escapeXml(paraId)}"${parentParaId ? ` w15:paraIdParent="${escapeXml(parentParaId)}"` : ""}${done ? ' w15:done="1"' : ""}/>`,
+      `<w15:commentEx w15:paraId="${escapeXml(paraId)}"${parentParaId ? ` w15:paraIdParent="${escapeXml(parentParaId)}"` : ""} w15:done="${done ? "1" : "0"}"/>`,
   );
-  return `${XML_DECLARATION}<w15:commentsEx xmlns:w15="${W15_NAMESPACE}">${each.join("")}</w15:commentsEx>`;
+  return `${XML_DECLARATION}<w15:commentsEx xmlns:w15="${W15_NAMESPACE}" xmlns:mc="${MC_NAMESPACE}" mc:Ignorable="w15">${each.join("")}</w15:commentsEx>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -325,10 +336,17 @@ export class WordIds {
     drawing: new Set(),
   };
   private readonly next = { ...FIRST };
+  private readonly usedParaIds = new Set<string>();
+  private nextParaId = 0x10000000;
 
   /** An id the document has already: it isn't handed out. */
   reserve(kind: IdKind, id: number): void {
     this.used[kind].add(id);
+  }
+
+  /** A `w14:paraId` the document already uses (case-insensitive hex). */
+  reserveParaId(id: string | null | undefined): void {
+    if (id) this.usedParaIds.add(id.toUpperCase());
   }
 
   /** A new id of the kind. Throws if none is left below 0x80000000. */
@@ -339,5 +357,15 @@ export class WordIds {
     this.used[kind].add(id);
     this.next[kind] = id + 1;
     return id;
+  }
+
+  /** A new unique 8-digit hex `w14:paraId` below 0x80000000. */
+  takeParaId(): string {
+    let hex = (this.nextParaId++).toString(16).toUpperCase().padStart(8, "0");
+    while (this.usedParaIds.has(hex)) {
+      hex = (this.nextParaId++).toString(16).toUpperCase().padStart(8, "0");
+    }
+    this.usedParaIds.add(hex);
+    return hex;
   }
 }

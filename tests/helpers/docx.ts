@@ -77,7 +77,7 @@ export function numbersIn(data: Uint8Array): string[] {
  */
 export function checkWellFormed(xml: string): void {
   const markup =
-    /<\?[^?]*\?>|<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*="[^"<]*")*)\s*(\/?)>/g;
+    /<\?[^?]*\?>|<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/g;
   const stack: string[] = [];
   let roots = 0;
   let last = 0;
@@ -91,10 +91,12 @@ export function checkWellFormed(xml: string): void {
     last = match.index + match[0].length;
     if (match[0].startsWith("<?")) continue;
     const [, closing, name, attributes = "", selfClosing] = match;
-    const names = [...attributes.matchAll(/([\w:.-]+)="([^"]*)"/g)].map((attribute) => {
-      checkText(attribute[2] as string);
-      return attribute[1];
-    });
+    const names = [...attributes.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map(
+      (attribute) => {
+        checkText((attribute[2] ?? attribute[3]) as string);
+        return attribute[1];
+      },
+    );
     if (new Set(names).size !== names.length) throw new Error(`Repeated attribute on <${name}>.`);
     if (closing) {
       const open = stack.pop();

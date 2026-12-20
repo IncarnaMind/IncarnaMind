@@ -32,7 +32,6 @@ import {
   closeTag,
   endOf,
   type Splice,
-  scopeOf,
   selfClosing,
   startOf,
 } from "../packagePatch/text";
@@ -42,16 +41,14 @@ import {
   COMMENTS_EXTENDED_CONTENT_TYPE,
   COMMENTS_EXTENDED_RELATIONSHIP,
   COMMENTS_RELATIONSHIP,
-  commentsExtendedPart,
-  commentsPart,
-  type ExtendedComment,
   footnotesPart,
   noteBookmark,
   W_NAMESPACE,
-  W14_NAMESPACE,
   WordIds,
   XML_DECLARATION,
 } from "../wordml";
+
+export { DocumentComments, DocumentCommentsExtended } from "./commentParts";
 
 export const RELATIONSHIP_TYPES = {
   footnotes: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes",
@@ -419,141 +416,16 @@ export class DocumentFootnotes {
 }
 
 // ---------------------------------------------------------------------------
-// Comments
-
-/** The document's comments part, and IncarnaMind's comments added (#107). */
-export class DocumentComments {
-  private constructor(
-    private readonly pkg: PackageWriter,
-    private readonly document: string,
-    private readonly relationships: PartRelationships,
-    private readonly name: string,
-    private readonly part: PartText | null,
-  ) {}
-
-  static async read(
-    pkg: PackageWriter,
-    document: string,
-    relationships: PartRelationships,
-  ): Promise<DocumentComments> {
-    const known = relationships.ofType(RELATIONSHIP_TYPES.comments)?.target ?? null;
-    const part = known ? await pkg.part(known) : null;
-    const name =
-      known ??
-      (pkg.has("word/comments.xml") ? pkg.freeName("word/comments", "xml") : "word/comments.xml");
-    return new DocumentComments(pkg, document, relationships, name, part);
-  }
-
-  /** Writes the comments added after the document's own, or makes the part. */
-  async flush(comments: readonly string[]): Promise<void> {
-    if (comments.length === 0) return;
-    if (this.part) {
-      const { text, root } = this.part;
-      if (selfClosing(root)) {
-        // An empty part says nothing to keep: write it whole, with the namespace the added comments use.
-        this.pkg.set(this.name, commentsPart(comments));
-        return;
-      }
-      // The added ones name their paragraph with `w14:paraId`; an older part may not declare it yet.
-      const declaresW14 = scopeOf(root, new Map()).has("w14");
-      const splices = [appendInside(text, root, comments.join(""))];
-      if (!declaresW14) {
-        const at = startOf(root) + 1 + root.name.length;
-        splices.push({ from: at, to: at, text: ` xmlns:w14="${W14_NAMESPACE}"` });
-      }
-      this.pkg.set(this.name, applySplices(text, splices));
-      return;
-    }
-    this.pkg.add(this.name, commentsPart(comments));
-    this.relationships.add(RELATIONSHIP_TYPES.comments, relativeTo(this.document, this.name));
-    await this.pkg.addContentType(this.name, CONTENT_TYPES.comments);
-  }
-}
-
-/**
- * The document's comments-extended part (#328): which comment answers which,
- * and which are resolved. An entry is rewritten from the Mind's comments, so
- * a resolve or a reply made here reaches the file; an entry the file had and
- * the Mind doesn't know is kept.
- */
-export class DocumentCommentsExtended {
-  private constructor(
-    private readonly pkg: PackageWriter,
-    private readonly document: string,
-    private readonly relationships: PartRelationships,
-    private readonly name: string,
-    private readonly part: PartText | null,
-  ) {}
-
-  static async read(
-    pkg: PackageWriter,
-    document: string,
-    relationships: PartRelationships,
-  ): Promise<DocumentCommentsExtended> {
-    const known = relationships.ofType(RELATIONSHIP_TYPES.commentsExtended)?.target ?? null;
-    const part = known ? await pkg.part(known) : null;
-    const name =
-      known ??
-      (pkg.has("word/commentsExtended.xml")
-        ? pkg.freeName("word/commentsExtended", "xml")
-        : "word/commentsExtended.xml");
-    return new DocumentCommentsExtended(pkg, document, relationships, name, part);
-  }
-
-  /**
-   * Writes the entries: the Mind's, then any the file had that it doesn't
-   * know. A file whose entries say the same is left exactly as it was, so an
-   * export that changed nothing writes nothing.
-   */
-  async flush(entries: readonly ExtendedComment[]): Promise<void> {
-    if (entries.length === 0 && this.part === null) return;
-    const known = new Set(entries.map((entry) => entry.paraId));
-    const were = new Map<string, ExtendedComment>();
-    const kept: ExtendedComment[] = [];
-    for (const element of this.part ? elements(this.part.root) : []) {
-      if (element.name !== "w15:commentEx") continue;
-      const paraId = element.attrs["w15:paraId"];
-      if (!paraId) continue;
-      const entry = {
-        paraId,
-        parentParaId: element.attrs["w15:paraIdParent"] ?? null,
-        done: element.attrs["w15:done"] === "1",
-      };
-      were.set(paraId, entry);
-      if (!known.has(paraId)) kept.push(entry);
-    }
-    const merged = [...entries, ...kept];
-    const same =
-      merged.length === were.size &&
-      merged.every((entry) => {
-        const before = were.get(entry.paraId);
-        return (
-          before !== undefined &&
-          before.parentParaId === entry.parentParaId &&
-          before.done === entry.done
-        );
-      });
-    if (same) return;
-    this.pkg.set(this.name, commentsExtendedPart(merged));
-    if (this.part !== null) return;
-    this.relationships.add(
-      RELATIONSHIP_TYPES.commentsExtended,
-      relativeTo(this.document, this.name),
-    );
-    await this.pkg.addContentType(this.name, CONTENT_TYPES.commentsExtended);
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Ids
 
 /** The parts whose drawings share one set of ids with the main document's. */
-const STORY_PART = /^word\/(?:document\d*|header\d*|footer\d*|footnotes|endnotes|comments)\.xml$/;
+const STORY_PART =
+  /^word\/(?:document\d*|header\d*|footer\d*|footnotes|endnotes|comments(?:Extended)?)\.xml$/;
 
 /**
  * Reserves the ids the document's drawings have, so a new picture's is its
- * own, and every `w:id` its stories have (their changes, comments and
- * bookmarks), so a new tracked change's or comment's is its own.
+ * own, and every `w:id` and `w14:paraId` / `w15:paraId` its stories have, so
+ * a new tracked change's or comment's is its own.
  */
 export async function reserveIds(
   pkg: PackageWriter,
@@ -568,6 +440,9 @@ export async function reserveIds(
     }
     for (const match of text.matchAll(/\bw:id\s*=\s*"(-?\d+)"/g)) {
       ids.reserve("annotation", Number(match[1]));
+    }
+    for (const match of text.matchAll(/\bw1[45]:paraId\s*=\s*"([^"]+)"/g)) {
+      ids.reserveParaId(match[1]);
     }
     for (const match of text.matchAll(/<w:bookmarkStart\b[^>]*\bw:name="([^"]+)"/g))
       bookmarks.add(match[1] ?? "");
