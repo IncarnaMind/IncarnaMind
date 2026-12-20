@@ -9,7 +9,7 @@ import {
   needsSeededMigrationWork,
   seedPendingTaskRuns,
 } from "../../e2e/upgrade/walInspect";
-import { taskMigrations } from "../../src/core/storage/taskMigrations";
+import { migrations } from "../../src/core/storage/migrations";
 
 const dirs: string[] = [];
 
@@ -65,7 +65,7 @@ describe("upgrade WAL inspection and migration workload seeding", () => {
     const seeded = seedPendingTaskRuns(dir, 196, 1_500);
     expect(seeded).toEqual({ table: "runs", rows: 1_500 });
 
-    const migration196 = taskMigrations.find((m) => m.version === 196);
+    const migration196 = migrations.find((m) => m.version === 196);
     if (!migration196) throw new Error("Migration 196 missing.");
 
     const db = new DatabaseSync(dbPath);
