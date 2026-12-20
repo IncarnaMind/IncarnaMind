@@ -32,6 +32,7 @@ import {
   WEB_SEARCH_TOOL_NAMES,
   WEB_TOOL_NAMES,
   WRITE_TOOL_NAMES,
+  wrappedMcpCallOf,
 } from "./acpToolNames";
 import { object } from "./agentCommand";
 import { type agentSteering, type Places, placeOf } from "./ownPlaces";
@@ -273,20 +274,19 @@ export function actionOfAcpTool(
   const hasEdit = hasFileEditFields(toolCall, input);
 
   // agy 1.6.1 wraps MCP requests in an execute call with no command line.
-  if (forCard && name === "call_mcp_tool" && kind === "execute" && !filePath && !hasEdit) {
-    const serverName = text(input.ServerName).trim();
-    const tool = text(input.ToolName).trim();
-    const args = input.Arguments;
-    if (
-      serverName &&
-      tool &&
-      args !== null &&
-      typeof args === "object" &&
-      !Array.isArray(args) &&
-      Object.keys(input).length === 3
-    ) {
-      return mcpCardOf({ server: serverName, tool }, name, title, object(args), toolCall);
-    }
+  const wrappedMcp = !filePath && !hasEdit ? wrappedMcpCallOf(toolCall) : null;
+  if (
+    wrappedMcp &&
+    ((forCard && name === "call_mcp_tool" && kind === "execute") ||
+      (!forCard && wrappedMcp.server !== server))
+  ) {
+    return mcpCardOf(
+      { server: wrappedMcp.server, tool: wrappedMcp.tool },
+      name,
+      title,
+      wrappedMcp.args,
+      toolCall,
+    );
   }
 
   if (name === "exec") {
