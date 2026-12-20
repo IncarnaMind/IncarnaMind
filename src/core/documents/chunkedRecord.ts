@@ -1,130 +1,101 @@
-import { randomUUID } from "node:crypto";
-import type { UnitText } from "../../shared/units";
 import type { Database } from "../storage";
-import type { ProcessedPassage, ProcessingJob, ProcessingResult } from "./processing";
-import { withBulkPassageInsert } from "./searchCatalog";
+import { insertPagesFast, insertPassagesFast } from "./fastInsert";
+import type { ProcessingJob, ProcessingResult } from "./processing";
 
-/** Passages or Pages written per SQLite transaction during chunked large-Document ingest. */
+/**
+ * Passages or Pages inserted per transaction when staging a large initial Document. Keeps each
+ * synchronous SQLite commit + FTS batch under ~25 ms so the main process stays responsive (#231).
+ */
 export const BULK_PASSAGE_CHUNK = 250;
-
-const BULK_TRIGGER_MIN = 16;
 
 type ReadyResult = Extract<ProcessingResult, { outcome: "ready" }>;
 
-/**
- * Inserts Passages using explicit monotonic `seq` values (`db.run` without `RETURNING seq`) and
- * pauses the per-row `_sdv_ins_passages` stamp trigger during multi-Passage writes so large
- * Documents avoid thousands of trigger updates (#231). Caller holds the transaction.
- */
-export function insertPassagesFast(
-  db: Database,
-  index: (seq: number, keywords: string, ownKeywords: string) => void,
-  now: () => string,
-  documentId: string,
-  contentHash: string,
-  passages: readonly ProcessedPassage[],
-): void {
-  if (passages.length === 0) return;
-  const at = now();
-  let nextSeq =
-    Number(
-      db.get<{ seq: number | bigint }>("SELECT coalesce(max(seq), 0) AS seq FROM passages")?.seq ??
-        0,
-    ) + 1;
-  const writeRows = () => {
-    for (const passage of passages) {
-      const seq = nextSeq;
-      nextSeq += 1;
-      db.run(
-        `INSERT INTO passages (seq, id, document_id, content_hash, position, page_from, page_to,
-           window_from, window_to, text, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          BigInt(seq),
-          randomUUID(),
-          documentId,
-          contentHash,
-          BigInt(passage.position),
-          passage.pageFrom === null ? null : BigInt(passage.pageFrom),
-          passage.pageTo === null ? null : BigInt(passage.pageTo),
-          BigInt(passage.windowFrom),
-          BigInt(passage.windowTo),
-          passage.text,
-          at,
-          at,
-        ],
-      );
-      index(seq, passage.keywords, passage.ownKeywords);
-    }
-  };
-  if (passages.length >= BULK_TRIGGER_MIN) withBulkPassageInsert(db, writeRows);
-  else writeRows();
-}
+/** Whether `result` is large enough to stage across bounded transactions instead of one commit. */
+export const isLargeReadyResult = (
+  result: ProcessingResult,
+  early: boolean,
+): result is ReadyResult =>
+  !early &&
+  result.outcome === "ready" &&
+  (result.passages.length > BULK_PASSAGE_CHUNK || result.pages.length > BULK_PASSAGE_CHUNK);
 
-/** Inserts a slice of Pages inside the caller's transaction. */
-export function insertPagesFast(
-  db: Database,
-  now: () => string,
-  documentId: string,
-  contentHash: string,
-  pages: readonly UnitText[],
-  versionAt: string,
-): void {
-  if (pages.length === 0) return;
-  const at = now();
-  for (const { page, text, kind, label, anchors, scaleMarker } of pages) {
-    db.run(
-      `INSERT INTO document_pages (id, document_id, content_hash, page, kind, label, anchors,
-         scale_marker, text, created_at, updated_at, version_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        randomUUID(),
-        documentId,
-        contentHash,
-        page === null ? null : BigInt(page),
-        kind ?? "page",
-        label ? JSON.stringify(label) : null,
-        anchors && anchors.length > 0 ? JSON.stringify(anchors) : null,
-        scaleMarker ?? "",
-        text,
-        at,
-        at,
-        versionAt,
-      ],
-    );
-  }
-}
+/** Whether `documentId` already has live stored Pages (e.g. from an earlier cited version). */
+export const hasLivePages = (db: Database, documentId: string): boolean =>
+  db.get("SELECT 1 FROM document_pages WHERE document_id = ? AND deleted_at IS NULL LIMIT 1", [
+    documentId,
+  ]) !== undefined;
 
 /**
  * Soft-deletes any partial Passages and Pages left by an aborted or interrupted initial staging of
  * `documentId`. Soft-deleting `passages` fires `passages_fts_soft_delete` and
  * `passages_own_fts_soft_delete` automatically.
  */
-export function softDeleteStaged(db: Database, now: () => string, documentId: string): void {
+export function softDeleteStaged(
+  db: Database,
+  now: () => string,
+  documentId: string,
+  contentHash?: string,
+): void {
   const at = now();
   db.run(
     `UPDATE passages SET deleted_at = ?, updated_at = ?, embedding = NULL
      WHERE document_id = ? AND deleted_at IS NULL`,
     [at, at, documentId],
   );
-  db.run(
-    `UPDATE document_pages SET deleted_at = ?, updated_at = ?
-     WHERE document_id = ? AND deleted_at IS NULL`,
-    [at, at, documentId],
-  );
+  if (contentHash !== undefined) {
+    db.run(
+      `UPDATE document_pages SET deleted_at = ?, updated_at = ?
+       WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL`,
+      [at, at, documentId, contentHash],
+    );
+  } else {
+    db.run(
+      `UPDATE document_pages SET deleted_at = ?, updated_at = ?
+       WHERE document_id = ? AND deleted_at IS NULL`,
+      [at, at, documentId],
+    );
+  }
+}
+
+/** Soft-deletes any staged rows for `documentId` and clears its `processing_version = 0` marker. */
+export function clearStaged(db: Database, now: () => string, documentId: string): void {
+  softDeleteStaged(db, now, documentId);
+  db.run("UPDATE documents SET processing_version = 1 WHERE id = ? AND processing_version = 0", [
+    documentId,
+  ]);
+}
+
+/** Soft-deletes staged rows for `documentId` and marks it failed if it was still extracting. */
+export function failStaged(
+  db: Database,
+  now: () => string,
+  documentId: string,
+  contentHash: string,
+): boolean {
+  return db.transaction(() => {
+    softDeleteStaged(db, now, documentId, contentHash);
+    const updated = db.get<{ id: string }>(
+      `UPDATE documents SET status = 'failed', failure_reason = 'extraction-failed',
+         failure_message = NULL, processing_version = 1, updated_at = ?
+       WHERE id = ? AND status = 'extracting' AND deleted_at IS NULL RETURNING id`,
+      [now(), documentId],
+    );
+    if (!updated) {
+      db.run(
+        "UPDATE documents SET processing_version = 1 WHERE id = ? AND processing_version = 0",
+        [documentId],
+      );
+    }
+    return updated !== undefined;
+  });
 }
 
 /** Cleans up any Documents still mid-staging on graceful close before resetting them to queued. */
 export function cleanupStagedOnClose(db: Database, now: () => string): void {
   const rows = db.all<{ id: string }>(
-    "SELECT id FROM documents WHERE deleted_at IS NULL AND status = 'extracting' AND processing_version = 0",
+    "SELECT id FROM documents WHERE deleted_at IS NULL AND processing_version = 0",
   );
-  for (const row of rows) softDeleteStaged(db, now, row.id);
-  if (rows.length > 0) {
-    db.run(
-      "UPDATE documents SET processing_version = 1 WHERE deleted_at IS NULL AND status = 'extracting' AND processing_version = 0",
-    );
-  }
+  for (const row of rows) clearStaged(db, now, row.id);
 }
 
 const yieldMacrotask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -141,11 +112,12 @@ export function createChunkedRecorder(deps: {
   isClosed: () => boolean;
   isStillStaging: (documentId: string) => boolean;
   versionAt: (documentId: string) => string;
-  onError: (error: unknown) => void;
+  onDiscard: (documentId: string, contentHash: string) => void;
+  onFailed: (documentId: string, contentHash: string, error: unknown) => void;
 }) {
   const active = new Map<string, symbol>();
 
-  const cleanupInChunks = async (documentId: string): Promise<void> => {
+  const cleanupInChunks = async (documentId: string, contentHash: string): Promise<void> => {
     while (!deps.isClosed() && !active.has(documentId)) {
       const removed = deps.db.transaction(() => {
         const cleanable = deps.db.get(
@@ -167,8 +139,9 @@ export function createChunkedRecorder(deps: {
           return batch.length;
         }
         const pages = deps.db.all<{ id: string }>(
-          "SELECT id FROM document_pages WHERE document_id = ? AND deleted_at IS NULL LIMIT ?",
-          [documentId, BULK_PASSAGE_CHUNK],
+          `SELECT id FROM document_pages
+           WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL LIMIT ?`,
+          [documentId, contentHash, BULK_PASSAGE_CHUNK],
         );
         if (pages.length > 0) {
           deps.db.run(
@@ -178,11 +151,16 @@ export function createChunkedRecorder(deps: {
           );
           return pages.length;
         }
+        deps.db.run(
+          "UPDATE documents SET processing_version = 1 WHERE id = ? AND processing_version = 0",
+          [documentId],
+        );
         return 0;
       });
       if (removed === 0) break;
       await yieldMacrotask();
     }
+    if (!deps.isClosed() && !active.has(documentId)) deps.onDiscard(documentId, contentHash);
   };
 
   return {
@@ -209,7 +187,7 @@ export function createChunkedRecorder(deps: {
           // Mark `processing_version = 0` atomically before inserting any chunk so searches,
           // checks, and crash recovery recognize partial rows as unfinalized staging (#231).
           deps.db.transaction(() => {
-            softDeleteStaged(deps.db, deps.now, job.documentId);
+            softDeleteStaged(deps.db, deps.now, job.documentId, result.contentHash);
             deps.db.run(
               "UPDATE documents SET processing_version = 0 WHERE id = ? AND status = 'extracting' AND deleted_at IS NULL",
               [job.documentId],
@@ -218,7 +196,7 @@ export function createChunkedRecorder(deps: {
 
           for (let i = 0; i < result.passages.length; i += BULK_PASSAGE_CHUNK) {
             if (!alive()) {
-              if (!deps.isClosed()) await cleanupInChunks(job.documentId);
+              if (!deps.isClosed()) await cleanupInChunks(job.documentId, result.contentHash);
               return;
             }
             const slice = result.passages.slice(i, i + BULK_PASSAGE_CHUNK);
@@ -237,7 +215,7 @@ export function createChunkedRecorder(deps: {
 
           for (let i = 0; i < result.pages.length; i += BULK_PASSAGE_CHUNK) {
             if (!alive()) {
-              if (!deps.isClosed()) await cleanupInChunks(job.documentId);
+              if (!deps.isClosed()) await cleanupInChunks(job.documentId, result.contentHash);
               return;
             }
             const slice = result.pages.slice(i, i + BULK_PASSAGE_CHUNK);
@@ -255,14 +233,14 @@ export function createChunkedRecorder(deps: {
           }
 
           if (!alive()) {
-            if (!deps.isClosed()) await cleanupInChunks(job.documentId);
+            if (!deps.isClosed()) await cleanupInChunks(job.documentId, result.contentHash);
             return;
           }
           active.delete(job.documentId);
           finalize();
         } catch (error) {
           if (active.get(job.documentId) === token) active.delete(job.documentId);
-          if (!deps.isClosed()) deps.onError(error);
+          if (!deps.isClosed()) deps.onFailed(job.documentId, result.contentHash, error);
         }
       })();
     },

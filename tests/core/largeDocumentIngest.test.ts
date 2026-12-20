@@ -206,3 +206,90 @@ test("deleting a large Document mid-staging aborts cleanly and leaves no searcha
     await core.close();
   }
 }, 30_000);
+
+test("staged Document stays hidden from searchPassages and searchDocumentText while still excluded from searchCatalog", async () => {
+  const dir = await createTempDataFolder();
+  const folder = await createSourceFolder();
+  const filePath = await writeSourceFile(
+    folder,
+    "Staged visibility.txt",
+    "Unique staged visibility phrase zephyr-staged-77441 for search isolation.",
+  );
+
+  const core = startCore(dir);
+  try {
+    const [doc] = await addAndProcess(core, [filePath]);
+    expect(doc).toBeDefined();
+    if (!doc) return;
+
+    // Simulate a staged Document whose status already flipped to 'queued' before cleanup finishes.
+    const db = openDatabase(join(dir, "incarnamind.db"));
+    try {
+      db.run("UPDATE documents SET status = 'queued', processing_version = 0 WHERE id = ?", [
+        doc.id,
+      ]);
+    } finally {
+      db.close();
+    }
+
+    const passageHits = await core.searchPassages("zephyr-staged-77441");
+    expect(passageHits.filter((hit) => hit.documentId === doc.id)).toHaveLength(0);
+    const textHits = await core.searchDocumentText("zephyr-staged-77441");
+    expect(textHits.filter((hit) => hit.documentId === doc.id)).toHaveLength(0);
+  } finally {
+    await core.close();
+  }
+});
+
+test("re-reading a Document with historical Pages preserves V1 Pages when V3 is large", async () => {
+  const dir = await createTempDataFolder();
+  const folder = await createSourceFolder();
+  const filePath = await writeSourceFile(
+    folder,
+    "Versioned harbour log.txt",
+    "Version one cited historical sentence from berth nine.",
+  );
+
+  const core = startCore(dir);
+  try {
+    const [v1] = await addAndProcess(core, [filePath]);
+    expect(v1).toBeDefined();
+    if (!v1) return;
+    const v1Hash = v1.contentHash;
+    expect(v1Hash).toBeTruthy();
+
+    // Simulate V2 leaving 0 live Passages (e.g. a no-text reread) while V1's cited Pages remain.
+    const db = openDatabase(join(dir, "incarnamind.db"));
+    try {
+      const at = new Date().toISOString();
+      db.run(
+        "UPDATE passages SET deleted_at = ?, updated_at = ? WHERE document_id = ? AND deleted_at IS NULL",
+        [at, at, v1.id],
+      );
+      db.run("UPDATE documents SET status = 'no-text', content_hash = 'v2-empty' WHERE id = ?", [
+        v1.id,
+      ]);
+    } finally {
+      db.close();
+    }
+
+    // Overwrite file with large V3 (>250 Passages) and re-read it.
+    await writeSourceFile(folder, "Versioned harbour log.txt", buildLargeHarbourText(4_000));
+    await core.retryDocument(v1.id);
+    await waitForProcessing(core, [v1.id]);
+
+    // V1's historical Pages must still be live (not soft-deleted by staging).
+    const checkDb = openDatabase(join(dir, "incarnamind.db"));
+    try {
+      const v1Pages = checkDb.get<{ n: number }>(
+        "SELECT count(*) AS n FROM document_pages WHERE document_id = ? AND content_hash = ? AND deleted_at IS NULL",
+        [v1.id, v1Hash],
+      );
+      expect(Number(v1Pages?.n ?? 0)).toBeGreaterThan(0);
+    } finally {
+      checkDb.close();
+    }
+  } finally {
+    await core.close();
+  }
+}, 60_000);

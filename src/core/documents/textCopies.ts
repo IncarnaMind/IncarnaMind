@@ -240,7 +240,8 @@ export function createTextCopies(db: Database, now: () => string) {
   function nextMissing(): TextVersion | null {
     const row = db.get<{ id: string; content_hash: string }>(
       `SELECT d.id, d.content_hash FROM documents d
-       WHERE d.deleted_at IS NULL AND d.id NOT IN (SELECT value FROM json_each(?))
+       WHERE d.deleted_at IS NULL AND d.processing_version != 0
+         AND d.id NOT IN (SELECT value FROM json_each(?))
          AND EXISTS (SELECT 1 FROM document_pages p
                      WHERE p.document_id = d.id AND p.content_hash = d.content_hash
                        AND p.deleted_at IS NULL)

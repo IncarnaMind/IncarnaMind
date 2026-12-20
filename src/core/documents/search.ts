@@ -91,7 +91,7 @@ export function keywordSearch(
      FROM passages_fts
      JOIN passages p ON p.seq = passages_fts.rowid
      JOIN documents d ON d.id = p.document_id
-     WHERE passages_fts MATCH ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL
+     WHERE passages_fts MATCH ? AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0
        ${scopeClause(documentIds)}`,
     [match, ...scopeParams(documentIds)],
   )) {
@@ -102,7 +102,7 @@ export function keywordSearch(
       `SELECT p.seq, p.document_id AS documentId, p.position
        FROM passages p JOIN documents d ON d.id = p.document_id
        WHERE p.document_id IN (SELECT value FROM json_each(?))
-         AND p.deleted_at IS NULL AND d.deleted_at IS NULL
+         AND p.deleted_at IS NULL AND d.deleted_at IS NULL AND d.processing_version != 0
          ${scopeClause(documentIds)}`,
       [JSON.stringify([...nameScores.keys()]), ...scopeParams(documentIds)],
     )) {
@@ -478,7 +478,7 @@ export function textSearch(
        JOIN passages p ON p.seq = passages_fts.rowid
        JOIN documents d ON d.id = p.document_id
        WHERE passages_fts MATCH ? AND p.deleted_at IS NULL
-         AND d.deleted_at IS NULL AND d.file_status <> 'missing' ${excluded}),
+         AND d.deleted_at IS NULL AND d.processing_version != 0 AND d.file_status <> 'missing' ${excluded}),
      top AS (
        SELECT document_id, min(score) AS best FROM scored
        GROUP BY document_id ORDER BY best LIMIT ?),

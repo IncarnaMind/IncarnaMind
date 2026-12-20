@@ -164,14 +164,16 @@ function buildCatalog(db: Database): PassageCatalog {
     content_hash: string | null;
     read_hidden_sheets: number;
     text_encoding: string | null;
+    processing_version: number;
   }>(
-    `SELECT id, content_hash, read_hidden_sheets, text_encoding FROM documents
-     WHERE deleted_at IS NULL AND NOT (status = 'extracting' AND processing_version = 0)
+    `SELECT id, content_hash, read_hidden_sheets, text_encoding, processing_version FROM documents
+     WHERE deleted_at IS NULL
      ORDER BY file_status <> 'available', created_at, rowid`,
   );
   const docCount = docRows.length;
   const docIds: string[] = new Array(docCount);
   const docIndex = new Map<string, number>();
+  const stagedDoc = new Uint8Array(docCount);
   const canonicalOfDoc = new Int32Array(docCount);
   const firstByText = new Map<string, number>();
   let hasDuplicates = false;
@@ -180,7 +182,9 @@ function buildCatalog(db: Database): PassageCatalog {
     if (!row) continue;
     docIds[i] = row.id;
     docIndex.set(row.id, i);
-    const key = indexedTextKey(row);
+    const staging = row.processing_version === 0;
+    if (staging) stagedDoc[i] = 1;
+    const key = staging ? null : indexedTextKey(row);
     if (key !== null) {
       const canonical = firstByText.get(key);
       if (canonical === undefined) {
@@ -216,7 +220,7 @@ function buildCatalog(db: Database): PassageCatalog {
 
   for (const row of passageRows) {
     const d = docIndex.get(row.document_id);
-    if (d === undefined) continue;
+    if (d === undefined || stagedDoc[d] === 1) continue;
     if (docOfSeqArr && posOfSeqArr) {
       docOfSeqArr[row.seq] = d;
       posOfSeqArr[row.seq] = row.position;

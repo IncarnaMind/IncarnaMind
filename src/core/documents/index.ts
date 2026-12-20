@@ -86,17 +86,18 @@ import { whileOpen } from "../whileOpen";
 import { searchPageFacts } from "./allTermsCheck";
 import { checkKeywordSearch } from "./checkSearch";
 import {
-  BULK_PASSAGE_CHUNK,
   cleanupStagedOnClose,
+  clearStaged,
   createChunkedRecorder,
-  insertPagesFast,
-  insertPassagesFast,
-  softDeleteStaged,
+  failStaged,
+  hasLivePages,
+  isLargeReadyResult,
 } from "./chunkedRecord";
 import { isPlaceholderDate } from "./creationDate";
 import { withNewDamage } from "./damagedVersion";
 import { createDocumentMapper } from "./documentMapper";
 import { createEmbeddingQueue } from "./embedding";
+import { insertPagesFast, insertPassagesFast } from "./fastInsert";
 import { storedFileProperties } from "./fileProperties";
 import {
   DOCUMENT_EXTENSIONS,
@@ -1065,23 +1066,12 @@ export function createDocuments(options: DocumentsOptions) {
    * lines), with their labels and anchors, for the Citation check and the
    * viewer, and when that version was made. Run in a transaction.
    */
-  function insertPages(
-    documentId: string,
-    contentHash: string,
-    pages: readonly PageText[],
-    versionAt: string,
-  ): void {
-    insertPagesFast(db, now, documentId, contentHash, pages, versionAt);
-  }
+  const insertPages = (id: string, hash: string, pages: readonly PageText[], versionAt: string) =>
+    insertPagesFast(db, now, id, hash, pages, versionAt);
 
   /** Stores a version's Passages and indexes them. Run in a transaction. */
-  function insertPassages(
-    documentId: string,
-    contentHash: string,
-    passages: ProcessedPassage[],
-  ): void {
-    insertPassagesFast(db, index, now, documentId, contentHash, passages);
-  }
+  const insertPassages = (id: string, hash: string, passages: ProcessedPassage[]) =>
+    insertPassagesFast(db, index, now, id, hash, passages);
 
   /** Whether a Document's live Passages are exactly these, in order. */
   function samePassages(documentId: string, passages: readonly ProcessedPassage[]): boolean {
@@ -1195,7 +1185,7 @@ export function createDocuments(options: DocumentsOptions) {
    * embedding. Null if no version has Passages indexed.
    */
   function indexedStatus(row: DocumentRow): DocumentStatus | null {
-    if (row.status === "extracting" && row.processing_version === 0) return null;
+    if (row.processing_version === 0) return null;
     const counts = db.get<{ total: number; embedded: number }>(
       `SELECT count(*) AS total, count(embedding) AS embedded FROM passages
        WHERE document_id = ? AND deleted_at IS NULL`,
@@ -1298,6 +1288,7 @@ export function createDocuments(options: DocumentsOptions) {
         ]);
       }
       const at = now();
+      if (!staged && row.processing_version === 0) clearStaged(db, now, row.id);
       if (early && result.outcome === "ready" && result.contentHash === row.content_hash) {
         return storeTheRest(row, result, at);
       }
@@ -1908,7 +1899,12 @@ export function createDocuments(options: DocumentsOptions) {
       const row = find(id);
       return row ? versionMomentOf(row, now()) : now();
     },
-    onError: reportError,
+    onDiscard: (documentId, contentHash) => textCopies.forget({ documentId, contentHash }),
+    onFailed: (documentId, contentHash, error) => {
+      textCopies.forget({ documentId, contentHash });
+      if (failStaged(db, now, documentId, contentHash)) announce(documentId);
+      reportError(error);
+    },
   });
 
   function finishSettle(
@@ -1959,21 +1955,18 @@ export function createDocuments(options: DocumentsOptions) {
   }
 
   function settle(job: ProcessingJob, result: ProcessingResult, early: boolean): void {
-    const large =
-      !early &&
-      result.outcome === "ready" &&
-      (result.passages.length > BULK_PASSAGE_CHUNK || result.pages.length > BULK_PASSAGE_CHUNK);
-    if (large) {
-      const row = find(job.documentId);
-      if (
-        row &&
-        row.status === "extracting" &&
-        !stillReading.early(row) &&
-        indexedStatus(row) === null
-      ) {
-        chunkedRecorder.start(job, result, () => finishSettle(job, result, false, true));
-        return;
-      }
+    const row = isLargeReadyResult(result, early) ? find(job.documentId) : undefined;
+    if (
+      row &&
+      row.status === "extracting" &&
+      !stillReading.early(row) &&
+      indexedStatus(row) === null &&
+      !hasLivePages(db, row.id)
+    ) {
+      chunkedRecorder.start(job, result as Extract<ProcessingResult, { outcome: "ready" }>, () =>
+        finishSettle(job, result, false, true),
+      );
+      return;
     }
     finishSettle(job, result, early, false);
   }
@@ -2343,7 +2336,7 @@ export function createDocuments(options: DocumentsOptions) {
             chunkedRecorder.cancel(row.id);
             processor.cancel(row.id);
             if (row.status === "extracting") {
-              if (row.processing_version === 0) softDeleteStaged(db, now, row.id);
+              if (row.processing_version === 0) clearStaged(db, now, row.id);
               setStatus(row.id, "queued"); // its result is dropped
             }
             if (row.status === "extracting" || early) announce(row.id);
@@ -2505,7 +2498,10 @@ export function createDocuments(options: DocumentsOptions) {
       (Object.entries(CURRENT_SINCE).find(([kind]) => kind === row.kind)?.[1] ??
         PROCESSING_VERSION) && indexedStatus(row) !== null;
   for (const row of unfinished) {
-    if (row.processing_version === 0) softDeleteStaged(db, now, row.id);
+    if (row.processing_version === 0) {
+      clearStaged(db, now, row.id);
+      textCopies.forgetDocument(row.id);
+    }
     if (row.status === "extracting") {
       if (!rereadForNewerPipeline(row)) {
         // Read again by itself, what stopped the app could stop it again, at every start.
@@ -2792,7 +2788,7 @@ export function createDocuments(options: DocumentsOptions) {
   function searchable(documentIds: readonly string[] | undefined) {
     return {
       where: `d.deleted_at IS NULL AND d.file_status <> 'missing' AND ${isSource("d")}
-        AND NOT (d.status = 'extracting' AND d.processing_version = 0)
+        AND d.processing_version != 0
         AND EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL)
         ${documentIds ? "AND d.id IN (SELECT value FROM json_each(?))" : ""}`,
       params: documentIds ? [JSON.stringify(documentIds)] : [],
@@ -3892,7 +3888,7 @@ export function createDocuments(options: DocumentsOptions) {
          FROM documents d
          WHERE d.deleted_at IS NULL AND ${isSource("d")}
            AND (
-             (d.status = 'extracting' AND d.processing_version = 0)
+             d.processing_version = 0
              OR NOT EXISTS (SELECT 1 FROM passages p WHERE p.document_id = d.id AND p.deleted_at IS NULL)
            )
            ${documentIds ? "AND d.id IN (SELECT value FROM json_each(?))" : ""}`,
