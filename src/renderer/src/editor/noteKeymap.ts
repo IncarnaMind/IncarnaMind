@@ -11,7 +11,7 @@ const openNotes = new Set<Editor>();
 
 export function noteHolding(blockId: string, mindId?: string): Editor | null {
   for (const editor of openNotes) {
-    if (editor.isDestroyed) continue;
+    if (editor.isDestroyed || !editor.view.dom.isConnected) continue;
     if (
       mindId !== undefined &&
       editor.view.dom.closest("[data-mind-id]")?.getAttribute("data-mind-id") !== mindId
@@ -43,7 +43,9 @@ export function noteShowing(
 export function noteAround(element: Element | null): Editor | null {
   if (!element) return null;
   for (const editor of openNotes) {
-    if (!editor.isDestroyed && editor.view.dom.contains(element)) return editor;
+    if (!editor.isDestroyed && editor.view.dom.isConnected && editor.view.dom.contains(element)) {
+      return editor;
+    }
   }
   return null;
 }

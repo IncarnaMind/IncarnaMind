@@ -81,6 +81,7 @@ import { useLibraryListsVersion } from "../editor/libraryVersion";
 import { MarginChecks } from "../editor/MarginChecks";
 import { MathEditor } from "../editor/MathEditor";
 import type { MathVisit } from "../editor/mathVisit";
+import { registerMeetingNote } from "../editor/meetingNotes";
 import {
   MindIdContext,
   PageSlotsContext,
@@ -782,6 +783,7 @@ function MindEditorView({
   useEffect(() => {
     if (readOnly) return;
     const unregister = registerMindEditor(mindId, editor);
+    const unregisterMeeting = registerMeetingNote(mindId, editor, doc);
     if (appliedLineIn(editor.state) === null) {
       const closed = takeClosedAgentChange(mindId);
       if (closed) showClosedAgentLine(editor, closed.change, closed.undoable);
@@ -816,6 +818,7 @@ function MindEditorView({
       requestsMap.unobserve(onRequestsChange);
       doc.off("afterTransaction", onAfterTransaction);
       editor.off("transaction", onTransaction);
+      unregisterMeeting();
       unregister();
     };
   }, [editor, doc, mindId, readOnly]);

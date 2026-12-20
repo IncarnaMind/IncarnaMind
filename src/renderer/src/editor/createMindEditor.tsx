@@ -9,8 +9,13 @@ import {
 } from "@tiptap/extension-drag-handle";
 import { Focus, Placeholder } from "@tiptap/extensions";
 import { ReactNodeViewRenderer } from "@tiptap/react";
-import type * as Y from "yjs";
-import { ANSWER_BLOCK, MIND_CONTENT_FIELD, NOTE_TAB_NODE } from "../../../core/api";
+import * as Y from "yjs";
+import {
+  ANSWER_BLOCK,
+  BLOCK_ID_ATTRIBUTE,
+  MIND_CONTENT_FIELD,
+  NOTE_TAB_NODE,
+} from "../../../core/api";
 import { writingTime } from "../../../shared/blockTimes";
 import { figureRunsFor } from "../../../shared/figureRuns";
 import { askedInThisWindow } from "../askedChanges";
@@ -209,6 +214,15 @@ export interface CreateMindEditorOptions {
   host: MindEditorHost;
 }
 
+function hasMissingBlockIds(doc: Y.Doc): boolean {
+  const fragment = doc.getXmlFragment(MIND_CONTENT_FIELD);
+  if (fragment.length === 0) return true;
+  for (const child of fragment.toArray()) {
+    if (child instanceof Y.XmlElement && !child.getAttribute(BLOCK_ID_ATTRIBUTE)) return true;
+  }
+  return false;
+}
+
 /** Builds a Note's Tiptap `Editor` wired to `host` so it can be kept across tab switches (#3188). */
 export function createMindEditor({
   mindId,
@@ -219,7 +233,7 @@ export function createMindEditor({
   host,
 }: CreateMindEditorOptions): Editor {
   const element = typeof document !== "undefined" ? document.createElement("div") : undefined;
-  return new Editor({
+  const editor = new Editor({
     element,
     editable,
     // CopyCitations owns plain-text serialization from the sanitized slice so Tiptap's core
@@ -381,4 +395,9 @@ export function createMindEditor({
       ...(!readOnly ? [blockDragHandleExtension(host)] : []),
     ],
   });
+  // `ySyncPlugin` runs `_forceRerender` inside `createView` before its `update` hook exists, so
+  // initial IDs added by `UniqueID` are not written to Yjs until the next state update; flushing
+  // here keeps `EditorContent`'s `registerPlugin` from wiping them on an empty Note (#3188).
+  if (!readOnly && hasMissingBlockIds(doc)) editor.view.updateState(editor.state);
+  return editor;
 }

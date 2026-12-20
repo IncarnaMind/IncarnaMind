@@ -174,4 +174,19 @@ describe("focusCitationInBlock and noteHolding", () => {
       expect(noteHolding("shared-block", "mind-copy")).toBe(copy);
     });
   });
+
+  test("noteHolding ignores a detached kept editor until it is connected again", async () => {
+    const editor = mountEditor(
+      [{ type: "paragraph", attrs: { id: "kept-block" }, content: [{ type: "text", text: "Hi" }] }],
+      "mind-kept",
+    );
+    await vi.waitFor(() => {
+      expect(noteHolding("kept-block", "mind-kept")).toBe(editor);
+    });
+    const entry = mounted.at(-1);
+    entry?.pane.remove();
+    expect(noteHolding("kept-block", "mind-kept")).toBeNull();
+    if (entry) document.body.append(entry.pane);
+    expect(noteHolding("kept-block", "mind-kept")).toBe(editor);
+  });
 });
