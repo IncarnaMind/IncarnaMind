@@ -287,7 +287,7 @@ describe("conversation-files Check prompt, schema, and multi-file aggregate land
     expect(offer.how).toContain("short exact span holding the deciding words or figure");
     expect(offer.how).toContain("never for text files in `library/`");
     expect(offer.how).toContain("at most 12 source numbers");
-    expect(offer.how).toContain("cite deciding or boundary quotes in `cites` instead of `working`");
+    expect(offer.how).toContain("put deciding or boundary quotes in `cites` instead of `working`");
     expect(offer.how).toContain("(and Passages when sent)");
     expect(page2How).toBeDefined();
 
@@ -295,7 +295,7 @@ describe("conversation-files Check prompt, schema, and multi-file aggregate land
     const schemaJson = JSON.stringify(reportCheckTool?.inputSchema ?? {});
     expect(schemaJson).toContain("short exact deciding quotes, no duplicates");
     expect(schemaJson).toContain("at most 12 cited numbers");
-    expect(schemaJson).toContain("larger aggregates: verify and cite deciding quotes");
+    expect(schemaJson).toContain("larger aggregates: verify and put deciding quotes in cites");
     expect(schemaJson).toContain("sheets/CSV/Library only");
     expect(runAnalysisTool?.description).toContain("never text files in library/");
 

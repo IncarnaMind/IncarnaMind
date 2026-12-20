@@ -26,7 +26,7 @@ const buildReportCheckInputSchema = (
     ? "run_analysis id (sheets/CSV/Library only)."
     : "run_analysis id.";
   const workingDesc = withFileQuotes
-    ? "Worked calculation from at most 12 cited numbers (larger aggregates: verify and cite deciding quotes)."
+    ? "Worked calculation from at most 12 cited numbers (larger aggregates: verify and put deciding quotes in cites)."
     : "Worked calculation from cited numbers.";
   return z.object({
     mindId: z.string(),
