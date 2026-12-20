@@ -1,6 +1,6 @@
 import { APICallError } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
-import type { ChatModelFactory, ChatModelSpec, ClaimedChange } from "../../src/core";
+import type { ChatModelFactory, ChatModelSpec } from "../../src/core";
 import { restateInstructions } from "../../src/core/answers/checks/explanations";
 import { FIRST_SEARCH_ID } from "../../src/core/answers/engine";
 import { type JudgeQuestion, questionOf } from "../../src/core/answers/judge";
@@ -28,10 +28,6 @@ export function judgesNothing(call: GenerateCall): GeneratedReply {
       return { text: sortReply(call.prompt) };
     case "sentence-batch":
       return { text: JSON.stringify({ sentences: [] }) };
-    case "claimed-changes":
-      return { text: JSON.stringify({ claims: [] }) };
-    case "request-done":
-      return { text: JSON.stringify({ asks_change: "no", request: "none" }) };
     // The scripted requests that quote a paragraph as taken out are deletions the User asked for.
     case "removal-asked":
       return { text: JSON.stringify({ asks_for_all: "yes" }) };
@@ -362,33 +358,6 @@ export type GeneratedReply =
   | { error: ScriptedRefusal };
 
 /** One unbacked claim a scripted check returns: about a Note unless `about` says otherwise. */
-type ScriptedClaim = { sentence: string; kind: ClaimedChange; about?: string };
-
-export function claimCheckReply(
-  call: GenerateCall,
-  unbacked: readonly ScriptedClaim[] | ((prompt: string) => readonly ScriptedClaim[]),
-): GeneratedReply {
-  if (call.question === "request-done") {
-    return { text: JSON.stringify({ asks_change: "no", request: "none" }) };
-  }
-  // The reply's uncited sentences are judged after it ends (#3410): none of them is this test's.
-  if (call.question === "sentence-batch" && onlyUncited(call.prompt)) {
-    return { text: JSON.stringify({ sentences: [] }) };
-  }
-  if (call.question && call.question !== "claimed-changes") {
-    return unscripted(call.question, call.system);
-  }
-  const candidates = typeof unbacked === "function" ? unbacked(call.prompt) : unbacked;
-  const reply = /<reply>\n([\s\S]*)\n<\/reply>/.exec(call.prompt)?.[1] ?? "";
-  return {
-    text: JSON.stringify({
-      claims: candidates
-        .filter((claim) => reply.includes(claim.sentence))
-        .map((claim) => ({ about: "mind", ...claim, backed: false })),
-    }),
-  };
-}
-
 /** What a scripted model replies to one request. */
 export type ScriptedReply =
   | {
@@ -551,22 +520,6 @@ export function scriptedModel(
     if (!generate && question === "find-claims") {
       return {
         content: [{ type: "text", text: sortReply(promptText(options.prompt)) }],
-        finishReason: { unified: "stop", raw: undefined },
-        usage,
-        warnings: [],
-      };
-    }
-    if (!generate && (question === "claimed-changes" || question === "request-done")) {
-      return {
-        content: [
-          {
-            type: "text",
-            text:
-              question === "claimed-changes"
-                ? '{"claims":[]}'
-                : '{"asks_change":"no","request":"none"}',
-          },
-        ],
         finishReason: { unified: "stop", raw: undefined },
         usage,
         warnings: [],

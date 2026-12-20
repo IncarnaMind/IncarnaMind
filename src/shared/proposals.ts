@@ -31,7 +31,6 @@ import {
   type ProposalRef,
   type ProposalRequest,
   type RecordAiUseInput,
-  type TouchedParagraphs,
 } from "../core/api";
 import { originOf, restoreOrigins } from "./blockOrigins";
 import { dropEmptied, LISTS } from "./emptiedLists";
@@ -1019,27 +1018,6 @@ export function countChanged(kinds: Iterable<ChangeKind>): number {
   return count;
 }
 
-/** How many paragraphs and headings of a change were edited, added, taken out or left as they were: counts, never text. */
-export function touchedBy(kinds: Iterable<ChangeKind>): TouchedParagraphs {
-  const touched: TouchedParagraphs = {
-    edited: 0,
-    added: 0,
-    removed: 0,
-    titlesAdded: 0,
-    titlesRemoved: 0,
-    untouched: 0,
-  };
-  for (const kind of kinds) {
-    if (kind === "edited") touched.edited++;
-    else if (kind === "added") touched.added++;
-    else if (kind === "removed") touched.removed++;
-    else if (kind === "title-added") touched.titlesAdded++;
-    else if (kind === "title-removed") touched.titlesRemoved++;
-    else if (kind === "kept") touched.untouched++;
-  }
-  return touched;
-}
-
 /**
  * Every paragraph and table a change came to it added whole, the User's kept as they were: it
  * added them and changed none, as everything said of it must say (#2356).
@@ -1061,18 +1039,6 @@ export function onlyRemoves(kinds: Iterable<ChangeKind>): boolean {
     else if (kind !== "kept") return false;
   }
   return removed;
-}
-
-/**
- * How many paragraphs the Proposals that `belongs` takes change (`countChanged`): those whose
- * words they change, and those they add or remove whole, but for the cells of a table they add
- * or remove. What a change's count counts.
- */
-export function changedParagraphs(
-  blocks: Y.XmlFragment,
-  belongs: (ref: ProposalRef) => boolean,
-): number {
-  return countChanged(changeKinds(blocks, belongs));
 }
 
 /** What each paragraph and heading came to in the Proposals that `belongs` takes, in order. */
@@ -1229,15 +1195,6 @@ export function decisionsOn(doc: Y.Doc, request: string): { accepted: number; re
     return typeof value === "number" ? value : 0;
   };
   return { accepted: count(DECISION_KEYS.accept), rejected: count(DECISION_KEYS.reject) };
-}
-
-/** Whether the assistant said a request's change was asked only to take text out, or revises one that was (#2356). */
-export function removesOnlyAsked(doc: Y.Doc, request: string): boolean {
-  const made = proposalRequestOf(doc, request);
-  return (
-    (made?.source === "edit-with-ai" || made?.source === "answer-added") &&
-    made.removesOnly === true
-  );
 }
 
 /** Whether a request's change took out whole paragraphs that the User's words, read, don't all name (#3178). */

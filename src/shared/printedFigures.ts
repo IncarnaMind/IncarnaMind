@@ -144,33 +144,6 @@ function lineValues(
 
 const taken = (run: PrintedRun) => new Set(run.output.results.map((result) => result.name));
 
-const memo = new WeakMap<PrintedRun, PrintedValue[]>();
-
-/**
- * Each number a run printed or wrote to a text file in out/, also one that failed after printing
- * it. A line printed again gives the same values: only its first is read.
- */
-export function printedValues(run: PrintedRun): PrintedValue[] {
-  const known = memo.get(run);
-  if (known) return known;
-  const names = taken(run);
-  const seen = new Set<string>();
-  const values = printedTexts(run).flatMap(({ source, text }) => {
-    const lines = text.split("\n");
-    const labelled = indexLines(lines);
-    let from = 0;
-    return lines.flatMap((line, at) => {
-      const key = `${labelled.has(at)}${line}`;
-      const found = seen.has(key) ? [] : lineValues(source, line, from, names, labelled.has(at));
-      seen.add(key);
-      from += line.length + 1;
-      return found;
-    });
-  });
-  memo.set(run, values);
-  return values;
-}
-
 /** The value a run's record keeps under `name`, reading only its own line; null for none. */
 export function printedValue(
   run: PrintedRun,

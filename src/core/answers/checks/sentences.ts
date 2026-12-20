@@ -298,31 +298,6 @@ export function figuresNow(blocks: Y.XmlFragment): { figureContexts: Map<string,
   };
 }
 
-/** A paragraph's sentence as its check reads it: its words, its paragraph, its Citations and its figures. */
-export function sentenceOf(
-  element: Y.XmlElement,
-  blockId: string,
-  span: { from: number; to: number },
-  figures: ReadonlyMap<string, readonly FigureOccurrence[]>,
-): SelectedSentence {
-  const frame = claimFrame(element);
-  const projection = projectedRange(frame.projection, frame.pieces, span.from, span.to);
-  const text = projection?.text ?? "";
-  return {
-    element,
-    blockId,
-    occurrence: frame.spans.filter((each) => each.from < span.from && each.text === text).length,
-    from: span.from,
-    to: span.to,
-    text,
-    context: frame.text,
-    cited: citedIn(element, span.from, span.to),
-    citations: citationsIn(element, span.from, span.to),
-    figures: inSpan(figures.get(blockId) ?? [], span.from, span.to),
-    ...(projection && { projection }),
-  };
-}
-
 const inSpan = <Figure extends CheckFigure>(figures: readonly Figure[], from: number, to: number) =>
   figures.filter(
     (figure) =>

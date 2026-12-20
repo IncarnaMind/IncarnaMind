@@ -320,14 +320,20 @@ async function fillProfile(profile: ProfileName): Promise<void> {
     await viaCore(
       window,
       async (core, given) => {
-        const tags = [];
-        for (const name of given.tags) tags.push(await core.createTag({ name }));
+        const legacy = core as typeof core & {
+          createTag?: (input: { name: string }) => Promise<{ id: string }>;
+          addDocumentTag?: (documentId: string, tagId: string) => Promise<unknown>;
+        };
         const documents = (await core.listDocuments()).filter(
           (d) => d.meetingMindId === null && d.kind !== "transcript",
         );
-        for (const [index, document] of documents.entries()) {
-          const tag = tags[index % tags.length];
-          if (tag && index % 3 === 0) await core.addDocumentTag(document.id, tag.id);
+        if (typeof legacy.createTag === "function" && typeof legacy.addDocumentTag === "function") {
+          const tags = [];
+          for (const name of given.tags) tags.push(await legacy.createTag({ name }));
+          for (const [index, document] of documents.entries()) {
+            const tag = tags[index % tags.length];
+            if (tag && index % 3 === 0) await legacy.addDocumentTag(document.id, tag.id);
+          }
         }
         const folder = await core.createLibraryGroup({ name: given.folder, description: "" });
         const unfiled = documents.filter((d) => d.linkedFolderId === null);

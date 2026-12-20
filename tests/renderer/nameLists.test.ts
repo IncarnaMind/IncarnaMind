@@ -2,12 +2,6 @@ import { describe, expect, test } from "vitest";
 import type { ClaimReadDocument } from "../../src/core/api";
 import type { Language } from "../../src/core/language";
 import { readsLine } from "../../src/renderer/src/components/agents/agentWords";
-import {
-  envKeptLine,
-  importEnvLine,
-  importHeadersLine,
-  keyMaskLine,
-} from "../../src/renderer/src/components/connectors/connectorLines";
 import { readDocumentsText } from "../../src/renderer/src/editor/readDocumentsText";
 import {
   alreadyAddedLine,
@@ -79,45 +73,6 @@ describe("The Folders an agent reads", () => {
   test("an agent with none says so", () => {
     expect(readsLine([], en, "en")).toBe("Reads no Folders yet");
     expect(readsLine([], zh, "zh-CN")).toBe("还没有可读取的文件夹");
-  });
-});
-
-describe("The names a Connector's lines list", () => {
-  test("the variables its form keeps", () => {
-    expect(envKeptLine(["API_KEY", "REGION"], en, "en")).toBe(
-      "Leave empty to keep the saved values of API_KEY, REGION.",
-    );
-    expect(envKeptLine(["API_KEY", "REGION"], zh, "zh-CN")).toBe(
-      "留空则保留已保存的 API_KEY、REGION 的值。",
-    );
-  });
-
-  test("the variables an import brings", () => {
-    expect(importEnvLine(["API_KEY", "REGION"], en, "en")).toBe(
-      "Environment: API_KEY, REGION (kept in your keychain)",
-    );
-    expect(importEnvLine(["API_KEY", "REGION"], zh, "zh-CN")).toBe(
-      "环境变量：API_KEY、REGION（加密保存在系统中）",
-    );
-  });
-
-  test("the headers an import brings", () => {
-    const headers = ["Authorization", "X-Api-Key"];
-    expect(importHeadersLine(headers, en, "en")).toBe(
-      "Stored here; sent only to this server: Authorization, X-Api-Key",
-    );
-    expect(importHeadersLine(headers, zh, "zh-CN")).toBe(
-      "仅保存在这台设备上，只发送给对应服务器：Authorization、X-Api-Key",
-    );
-  });
-
-  test("the headers that hold a signed-in key, and the key masked", () => {
-    expect(keyMaskLine(["Authorization", "X-Api-Key"], "en")).toBe(
-      "Authorization, X-Api-Key · ••••••••",
-    );
-    expect(keyMaskLine(["Authorization", "X-Api-Key"], "zh-CN")).toBe(
-      "Authorization、X-Api-Key · ••••••••",
-    );
   });
 });
 

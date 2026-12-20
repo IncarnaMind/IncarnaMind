@@ -95,14 +95,7 @@ const CITATION_CHECKS = [
 const EXPORT_FORMATS = ["markdown", "docx", "pdf", "source-pack", "html", "share-page"] as const;
 
 /** The Settings pages (src/renderer/src/settingsPages.ts; a test keeps them the same). */
-export const SETTINGS_PAGES = [
-  "general",
-  "ai",
-  "meetings",
-  "connectors",
-  "skills",
-  "privacy",
-] as const;
+export const SETTINGS_PAGES = ["general", "ai", "meetings", "privacy"] as const;
 
 const generalSkills = [
   "chronology",

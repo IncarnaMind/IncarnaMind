@@ -19,9 +19,7 @@ import {
 } from "../../eval/everyday/checks";
 import { judgeClaims, judgeDocumentAbsence, verdictIn } from "../../eval/everyday/judge";
 import { languageRates, rowRates } from "../../eval/everyday/rates";
-import { ASKED_AGAIN } from "../../eval/everyday/reasks";
 import type { AnswerSteps, AnswerToolCall } from "../../src/core";
-import { askAgainNote } from "../../src/core/answers/claimedChanges";
 import { scriptedModel } from "../helpers/models";
 
 const PAPERS = [
@@ -773,11 +771,6 @@ describe("An earlier try the User never saw", () => {
       says("My earlier message said the citations were replaced, which was wrong.", false),
     ).toEqual([]);
     expect(says("我上一条回复说引文已经换了，这是错的。", false)).toEqual([]);
-  });
-
-  // protects=the mark the evaluation counts the app's asks by is in the note the app asks with; fails_when=the note is reworded and the evaluation stops counting its asks; no_claim=none beyond protects.
-  test("the note the app asks again with carries the mark the evaluation watches for", () => {
-    expect(askAgainNote({ claims: ["added"] }, [], () => null)).toContain(ASKED_AGAIN);
   });
 });
 

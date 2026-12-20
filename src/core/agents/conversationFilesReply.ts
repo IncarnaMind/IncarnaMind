@@ -1,6 +1,7 @@
 import type { Logger } from "../adapters";
 import type { Citation, NoteCitation, NoteTurnReading, SearchScope } from "../api";
 import type { AgentNoteFolderParts } from "./access";
+import { cleanConversationText, replyFileResolver } from "./conversationFilesLinks";
 import type { ConversationPlaceLookup } from "./conversationFilesLook";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import {
@@ -8,6 +9,7 @@ import {
   conversationFilesInstructionsOf,
   conversationFilesPromptOf,
   stripRawHandlesFromReply,
+  wholeNoteCheckForTurn,
 } from "./conversationFilesPrompt";
 import { rewriteInlineQuoteTags, trimIncompleteCitationTail } from "./inlineCitations";
 import {
@@ -59,6 +61,7 @@ export interface ConversationFilesTurnHooks extends ConversationFilesCleaner {
     allowed?: () => boolean,
   ): Promise<unknown>;
   libraryDir(conversationId: string): string | null;
+  roots?(conversationId: string): readonly string[];
   lookup(
     conversationId: string,
     rawPath: string,
@@ -101,6 +104,7 @@ export function conversationPrompt(
   preloadedCheckTask: string | undefined,
   scope: AgentNoteSearchScope | null,
   options?: ConversationFilesPromptOptions,
+  isCheckPurpose = false,
 ): string {
   return files
     ? conversationFilesPromptOf(
@@ -113,7 +117,7 @@ export function conversationPrompt(
         language,
         checkAsItLands,
         empty,
-        wholeNoteCheck,
+        wholeNoteCheckForTurn(wholeNoteCheck, true, empty, quote, request, isCheckPurpose),
         preloadedCheckTask,
         scope,
         options,
@@ -156,18 +160,31 @@ export interface TurnReplySources {
   ): NoteCitation[];
 }
 
+export { cleanConversationText, replyFileResolver };
+
 export function resolveTurnReply(
   sources: TurnReplySources,
   raw: string | undefined,
   pairingId: string,
   mindId: string,
   tokensOfReply: (reply: string) => string[],
-): { reply: string; citations: NoteCitation[]; storedCitations: NoteCitation[] } {
+  conversationId?: string,
+  rawNewest?: string,
+): {
+  reply: string;
+  citations: NoteCitation[];
+  storedCitations: NoteCitation[];
+  newest?: string;
+} {
   if (sources.conversationFiles) {
+    const resolver = replyFileResolver(sources.conversationFiles, conversationId);
+    const cleanedNewest =
+      rawNewest !== undefined ? stripRawHandlesFromReply(rawNewest, true, resolver).trim() : "";
     return {
-      reply: raw ? stripRawHandlesFromReply(raw, true) : "",
+      reply: raw ? stripRawHandlesFromReply(raw, true, resolver) : "",
       citations: [],
       storedCitations: [],
+      ...(cleanedNewest !== "" && { newest: cleanedNewest }),
     };
   }
   const persisted =
@@ -190,7 +207,12 @@ export function resolveTurnReply(
     const cited = byToken.get(token);
     return cited ? [cited] : [];
   });
-  return { reply, citations, storedCitations };
+  return {
+    reply,
+    citations,
+    storedCitations,
+    ...(rawNewest !== undefined && { newest: rawNewest }),
+  };
 }
 
 export function previewTurnReply(
@@ -200,10 +222,12 @@ export function previewTurnReply(
   mindId: string,
   cache: Map<string, Citation | null>,
   tokensOfReply: (reply: string) => string[],
+  conversationId?: string,
 ): { reply: string; citations: NoteCitation[] } {
   if (raw.trim() === "") return { reply: "", citations: [] };
   if (sources.conversationFiles) {
-    return { reply: stripRawHandlesFromReply(raw, false), citations: [] };
+    const resolver = replyFileResolver(sources.conversationFiles, conversationId);
+    return { reply: stripRawHandlesFromReply(raw, false, resolver), citations: [] };
   }
   if (sources.previewReplyCitations) {
     return sources.previewReplyCitations(pairingId, raw, mindId, cache);

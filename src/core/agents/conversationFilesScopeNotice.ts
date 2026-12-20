@@ -30,6 +30,32 @@ export function formatConversationScopeLine(notice: ConversationScopeNotice): st
   return `Scope: ${notice.label} (only these files are laid out here; the User can widen the scope in the Note’s box).`;
 }
 
+/** Reminder placed near the top of `INDEX.txt` only when some Document is not ready or not shared (#4392). */
+export const UNAVAILABLE_DOCUMENTS_INDEX_LINE =
+  "Some Documents are not ready yet or not shared; say so when the request is about them.";
+
+/** Returns the unavailable-documents reminder line for `INDEX.txt`, or null when all Documents are available. */
+export function unavailableDocumentsIndexLine(input: {
+  readonly notSharedCount: number;
+  readonly unready: readonly unknown[];
+  readonly ownTranscript?: { readonly ready: boolean } | null;
+  readonly folders?: readonly { readonly notReady: number }[];
+}): string | null {
+  return input.notSharedCount > 0 ||
+    input.unready.length > 0 ||
+    input.ownTranscript?.ready === false ||
+    (input.folders?.some((folder) => folder.notReady > 0) ?? false)
+    ? UNAVAILABLE_DOCUMENTS_INDEX_LINE
+    : null;
+}
+
+export function formatByteSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 /** Names a Note conversation's effective Search scope for the head of `INDEX.txt` (#4392). */
 export function describeConversationScope(
   scope: SearchScope,

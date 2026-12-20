@@ -82,10 +82,10 @@ export type {
 } from "./library/types";
 export type { TranscriptProblem, TranscriptState } from "./meetings/transcriptState";
 export type { DecisionHost } from "./providers/catalog/decisions";
+export type { TagKind } from "./tags/kinds";
 
 import type { ConsentRequest, DataFlow, DataFlowStatus, RegisteredDataFlow } from "./dataFlowTypes";
 
-export type { TagKind } from "./tags/kinds";
 export type {
   ConsentRequest,
   CustomAcpInvalidReason,
@@ -6021,8 +6021,8 @@ export interface Tag {
   /** Created on first run as one of the preset Tags, rather than by the User. Editing one keeps it a preset. */
   preset: boolean;
   /**
-   * The kind of Document it is the Tag for (#2339), whose name and description it shows in the
-   * interface's language until the User renames it; null for every other Tag.
+   * The kind of Document it is the Tag for (#2339), whose name it shows in the interface's
+   * language until the User renames it; null for every other Tag.
    */
   kind: TagKind | null;
   /**
@@ -14186,14 +14186,6 @@ export interface CoreApi extends VersionsApi {
    * that follows can't be refused. Sends the events a delete sends.
    */
   deleteAgain(refs: DeletedAgainRef[]): Promise<void>;
-  /**
-   * Takes back every change the commands of one of the assistant's Runs made (#1110), the last
-   * first: `CommandDone.run`. A change that can't be taken back is skipped and the rest are;
-   * called again, it tries those left. Throws NotFoundError for a Run of an earlier session.
-   */
-  undoCommands(run: string): Promise<CommandsUndone>;
-  /** Makes again the changes `undoCommands` took back, as far as it can, saying what it couldn't. */
-  redoCommands(run: string): Promise<void>;
   /** What can be restored: the Minds, conversations, Documents, Folders and Tags deleted in the last `RECENTLY_DELETED_DAYS`, newest first. */
   listDeleted(): Promise<DeletedItem[]>;
   /**
@@ -15522,63 +15514,8 @@ export interface CoreApi extends VersionsApi {
    */
   listFolders(): Promise<Folder[]>;
 
-  /**
-   * Tags that are not deleted, in name order (ignoring case). The preset Tags
-   * are created on first run, in the interface language of the time.
-   */
+  /** Tags that are not deleted, in name order (ignoring case). */
   listTags(): Promise<Tag[]>;
-  createTag(input: CreateTagInput): Promise<Tag>;
-  /**
-   * Changes a Tag's name or description and returns the Tag. Documents keep
-   * their Tags; "Re-tag" applies the new definition to the automatic ones. With
-   * `source`, the Undo of an edit, it also puts back whether the Tag was the
-   * User's, if the Tag still shows what the edit left.
-   */
-  updateTag(tagId: string, patch: UpdateTagInput, source?: TagSourceRevert): Promise<Tag>;
-  /** Soft-deletes a Tag, and takes it off every Document. */
-  deleteTag(tagId: string): Promise<void>;
-  /**
-   * The User puts a Tag on a Document. From then on automatic tagging leaves
-   * that Tag on that Document alone. Confirming a Tag automatic tagging
-   * applied (e.g. one marked "needs review") is the same: it becomes the
-   * User's. Returns the Document.
-   */
-  addDocumentTag(documentId: string, tagId: string): Promise<Document>;
-  /**
-   * The User takes a Tag off a Document. The removal is kept, so automatic
-   * tagging never puts it back. Returns the Document.
-   */
-  removeDocumentTag(documentId: string, tagId: string): Promise<Document>;
-  /**
-   * The User puts a Tag on several Documents at once, as `addDocumentTag`
-   * does on each, in one change: if one Document or the Tag doesn't exist,
-   * nothing changes. Returns the Documents, in the order given; one
-   * "documents.tagged" event carries those that changed.
-   */
-  addTagToDocuments(documentIds: string[], tagId: string): Promise<Document[]>;
-  /** The User takes a Tag off several Documents at once, as `removeDocumentTag` does on each. */
-  removeTagFromDocuments(documentIds: string[], tagId: string): Promise<Document[]>;
-  /**
-   * Puts Tags on Documents back as they were, with who chose them, all or none, without
-   * recording a removal: automatic tagging may add a Tag taken off this way. Returns the
-   * Documents, in the order given; one "documents.tagged" event carries those that changed.
-   */
-  revertDocumentTags(links: TagLinkState[]): Promise<Document[]>;
-  /**
-   * The Tags the User decided on for each Document, added or removed: automatic tagging leaves
-   * those links alone, live or removed. Returns each Document's Tag ids, in the order given.
-   */
-  listDocumentTagDecisions(
-    documentIds: string[],
-  ): Promise<{ documentId: string; tagIds: string[] }[]>;
-  /**
-   * Merges a Tag into another: every Document carrying `tagId` carries
-   * `intoTagId` instead, and `tagId` is deleted. Who chose each Tag is kept
-   * (the User's choice wins when a Document had both), and a removal the
-   * User made of the merged Tag carries over to the other. Returns what it
-   * changed, which `restore` undoes.
-   */
-  mergeTags(tagId: string, intoTagId: string): Promise<TagMerge>;
 
   /** TypeSafe Jev: whether it is set up on this device, and how. */
   getJevSettings(): Promise<JevSettings>;
@@ -15688,21 +15625,6 @@ export interface CoreApi extends VersionsApi {
   revokeApprovalPolicy(policyId: string): Promise<void>;
   /** Tool calls still waiting for the User's approval, e.g. for a window that opened after they were raised. */
   listApprovalRequests(): Promise<ApprovalRequest[]>;
-  /** The assistant's questions still waiting for the User's answer, oldest first (#1374). */
-  listUserQuestions(): Promise<UserQuestionRequest[]>;
-  /**
-   * Answers one of the assistant's questions. Answering one no longer waiting (answered in
-   * another window, or its Answer stopped) does nothing. Throws InvalidInputError for a choice it
-   * didn't offer, more than one where one may be chosen, nothing chosen or written, or text where
-   * none may be written.
-   */
-  answerUserQuestion(requestId: string, answer: UserAnswer): Promise<void>;
-  /**
-   * Says that a command the assistant asked the window to run started, then how it ended (#1421).
-   * False: the core no longer waits for it (its Answer stopped before it started, or the window
-   * didn't say it started in time), so it counts as not done.
-   */
-  answerWindowCommand(requestId: string, result: WindowCommandResult): Promise<boolean>;
   /**
    * Answers an approval request. Answering one that's no longer waiting (decided
    * in another window, or its Answer stopped) does nothing. "always-allow" of a
@@ -15782,12 +15704,12 @@ export interface CoreApi extends VersionsApi {
    * The names of the built-in Skills the User removed, which
    * `restoreBuiltInSkills` would install again. Empty when they are all there.
    */
-  listRemovedBuiltInSkills(): Promise<string[]>;
+  listRemovedBuiltInSkills(options?: { meetingTemplatesOnly?: boolean }): Promise<string[]>;
   /**
    * Installs again, turned on, the built-in Skills the User removed (those
    * `listRemovedBuiltInSkills` names), with this version's files. Returns them.
    */
-  restoreBuiltInSkills(): Promise<Skill[]>;
+  restoreBuiltInSkills(options?: { meetingTemplatesOnly?: boolean }): Promise<Skill[]>;
 
   /**
    * What `exportMind` will write with these options: the file name, and how
@@ -16754,8 +16676,6 @@ export interface CoreEvents {
   "references.changed": Document[];
   /** A Check this Note run's sentences checked before it marks them (`MindCheckEarly`). */
   "mindCheck.early": MindCheckEarly;
-  /** How far the check of what the assistant wrote into a Mind is, as it runs and as it ends (#2830). */
-  "writtenCheck.progress": WrittenCheckProgress;
   /** A check or an Answer waits on the model's rate limit, or no longer does: its line says when it resumes. */
   "rateLimit.waiting": RateLimitWaiting;
   /** How far a Mind's `checkReferences` is: `done` of `total` entries looked up. */
@@ -16792,12 +16712,6 @@ export interface CoreEvents {
    * stopped ("deny"): every window takes its card away.
    */
   "approval.resolved": { requestId: string; decision: ApprovalDecision };
-  /** The assistant asks the User a question (#1374): it waits in the tray, in every window. */
-  "question.asked": UserQuestionRequest;
-  /** A question was answered, here or in another window, or withdrawn (null) as its Answer stopped. */
-  "question.answered": { requestId: string; answer: UserAnswer | null };
-  /** The assistant runs a command of the window's list (#1421): the window that asked runs it. */
-  "command.windowRun": WindowCommandRequest;
   /**
    * The Answer event stream. The core writes each Answer into its Mind's Yjs
    * document as it streams (its text, Citations and Tool calls), so every
@@ -17155,21 +17069,9 @@ const methods: Record<CoreApiMethod, true> = {
   restoreAssignment: true,
   restore: true,
   deleteAgain: true,
-  undoCommands: true,
-  redoCommands: true,
   listDeleted: true,
   deletePermanently: true,
   listTags: true,
-  createTag: true,
-  updateTag: true,
-  deleteTag: true,
-  addDocumentTag: true,
-  removeDocumentTag: true,
-  addTagToDocuments: true,
-  removeTagFromDocuments: true,
-  revertDocumentTags: true,
-  listDocumentTagDecisions: true,
-  mergeTags: true,
   getJevSettings: true,
   saveJevSettings: true,
   removeJevSettings: true,
@@ -17208,9 +17110,6 @@ const methods: Record<CoreApiMethod, true> = {
   revokeApprovalPolicy: true,
   listApprovalRequests: true,
   respondToApproval: true,
-  listUserQuestions: true,
-  answerUserQuestion: true,
-  answerWindowCommand: true,
   listSkills: true,
   previewSkillImport: true,
   importSkill: true,

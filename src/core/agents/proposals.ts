@@ -524,7 +524,7 @@ function readerOnceIn(
         const element = elements.get(id);
         if (!element) return null;
         const { from, to } = wholeOf(element, id);
-        const selection = readSelection(changed, from, to, null, undefined, true);
+        const selection = readSelection(changed, from, to, null, true);
         const now = held.get(id);
         return selection.ok ? shownText(selection.selection, words, now && numberingOf(now)) : "";
       };
@@ -858,7 +858,7 @@ export function namedNote(
     let text = added ? (onceIn?.(blockId) ?? "") : "";
     if (!added) {
       const { from, to } = wholeOf(element, blockId);
-      const read = readSelection(blocks, from, to, null, undefined, true, textEntries.get(element));
+      const read = readSelection(blocks, from, to, null, true, textEntries.get(element));
       held = read.ok ? null : read.reason === "busy" ? "busy" : "waiting";
       // This run's own change in a paragraph of the Note reads as it will be, or as taken out.
       const changed =
@@ -2630,7 +2630,7 @@ function writeChanges(
       throw new ChangeRefused("agents.propose.visualAdded", paragraph.name);
     }
     const { from, to } = wholeOf(element, paragraph.blockId);
-    const read = readSelection(blocks, from, to, null, undefined, true);
+    const read = readSelection(blocks, from, to, null, true);
     if (!read.ok) throw new HeldParagraph(paragraph, read.reason === "busy" ? "busy" : "waiting");
     const keeps: Keeps = { selection: read.selection, named: new Set() };
     keepsAt.set(change.at, keeps);

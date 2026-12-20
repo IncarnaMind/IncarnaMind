@@ -21,7 +21,6 @@ import { useWordImport } from "../../wordImport";
 import { ExportResultLine } from "../ExportResultLine";
 import { useIsExample } from "../GettingStarted";
 import { MoveDownIcon, PlusLineIcon } from "../icons";
-import { MakeSkillCard } from "../MakeSkillCard";
 import { MeetingInMind } from "../MeetingInMind";
 import { MindEditor } from "../MindEditor";
 import { EventBar } from "../meetings/EventBar";
@@ -32,6 +31,7 @@ import {
   useSheetOpen,
 } from "../meetings/MeetingFoot";
 import { NoteFootAsk } from "../noteAsk/NoteFootAsk";
+import { SaveMeetingTemplateCard } from "../SaveMeetingTemplateCard";
 import { dropIntoClass } from "../sidebarRows";
 import { buttonStyle } from "../ui";
 import { ReadOnlyVersionView } from "../versions/ReadOnlyVersionView";
@@ -205,7 +205,7 @@ export function MindTab({ mindId }: { mindId: string }) {
                       <MindEditor mindId={mind.id} />
                     </WordPageContext.Provider>
                   </PageSlotsContext.Provider>
-                  <MakeSkillCard mindId={mind.id} />
+                  <SaveMeetingTemplateCard mindId={mind.id} />
                 </div>
               </article>
               <div

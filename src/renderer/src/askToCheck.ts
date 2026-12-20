@@ -71,12 +71,17 @@ function showInConversation(mindId: string, start: OwnAiCheckStart): void {
  * A Check with no model set up goes to the User's own AI at once (#3587): in the background where
  * their command-line AI can run it (#3606), else by the link. Whether it went.
  */
-export async function askToCheck(mindId: string, mode?: CheckMindMode): Promise<boolean> {
+export async function askToCheck(
+  mindId: string,
+  mode?: CheckMindMode,
+  allDocuments = false,
+): Promise<boolean> {
   try {
-    if (mode === "added" && (await recheckAddedOnOwnAi(mindId))) return true;
+    if (mode === "added" && !allDocuments && (await recheckAddedOnOwnAi(mindId))) return true;
     const start = await core.checkItem({
       item: { kind: "note", mindId },
       ...(mode === "all" && { again: true }),
+      ...(allDocuments && { allDocuments: true }),
     });
     if (start.kind === "own-ai" && heardOwnAiStart(mindId, start.start)) {
       showInConversation(mindId, start.start);

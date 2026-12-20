@@ -38,6 +38,6 @@ sudo dnf install bubblewrap socat ripgrep      # Fedora
 sudo pacman -S bubblewrap socat ripgrep        # Arch
 ```
 
-Then restart IncarnaMind. Settings › Skills says when this sandbox can't start, and why. Until it can, the assistant analyses only in the app's own sandbox, on the rows IncarnaMind has read, and each Skill script asks before it runs, with no sandbox.
+Then restart IncarnaMind. Settings › Privacy says when this sandbox can't start, and why. Until it can, analyses run only in the app's own sandbox, on the rows IncarnaMind has read.
 
 On Ubuntu 23.10 and later, the AppArmor rule above can stop bubblewrap from starting a sandbox even when all three packages are installed; Settings then says this computer doesn't let IncarnaMind start one. The last resort above lifts that rule.

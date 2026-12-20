@@ -117,7 +117,6 @@ async function inFolder(core: Core, name: string, contents: string) {
 /** Answers a sort with `word` for each sentence listed, and a request that asks no question with nothing. */
 const sortingInto = (word: (text: string) => SortWord) => (call: GenerateCall) => {
   if (!call.question) return { text: "" };
-  if (call.question === "claimed-changes") return { text: JSON.stringify({ claims: [] }) };
   if (call.question !== "find-claims") return unscripted(call.question, call.system);
   return { text: sortReply(call.prompt, word) };
 };

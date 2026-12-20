@@ -11,7 +11,6 @@ import {
 } from "../shared/searchScope";
 import { explicitWalledFolderScope } from "./answers/scopeLine";
 import {
-  type DeletedItem,
   type Document,
   type DocumentWall,
   NOT_IN_A_FOLDER_ID,
@@ -176,9 +175,6 @@ export function createWorkWall(options: WorkWallOptions) {
       .folders()
       .filter((folder) => folder.keepInside)
       .flatMap((folder) => behindWall(folder.id));
-  /** The wall a thing in Recently deleted was behind: its Folder's, or a deleted Folder's own or its parent's. */
-  const deletedWall = (item: DeletedItem): string | null =>
-    item.kind === "folder" ? library().wallOf(item.id, true) : walledFolderId(item.groupId);
   const walledFolderName = (documentId: string): string | null =>
     wallOfDocument(documentId)?.name ?? null;
   /** Whether any live kept-inside Folder exists outside `mindId`'s own wall (#4050). */
@@ -285,9 +281,6 @@ export function createWorkWall(options: WorkWallOptions) {
     if (filed.folderId !== null) library().assign(documentId, filed.folderId);
     return filed;
   };
-  /** The Documents filed in a wall's Folder and the Folders inside it, whoever asks. */
-  const filedInWall = (wallId: string): string[] | null =>
-    resolveSearchScope(folderScope(wallId), sources);
   /**
    * The Documents a Search scope covers; with no scope, "every Document" as `unscopedDocuments`
    * gives it (#1942, #3083). Every searching surface resolves a default scope here, so all of
@@ -358,7 +351,6 @@ export function createWorkWall(options: WorkWallOptions) {
     walledDocuments,
     walledByDocument,
     documentWalls,
-    deletedWall,
     walledFolderName,
     hasWallOutside,
     turnWall,
@@ -368,7 +360,6 @@ export function createWorkWall(options: WorkWallOptions) {
     filedWithin,
     mayFileWithin,
     fileWithin,
-    filedInWall,
     scopeDocuments,
     documentsToSearch,
     searchedScope,

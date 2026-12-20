@@ -460,6 +460,7 @@ describe("Tokens", { timeout: 30_000 }, () => {
       browser: createFakeBrowser(fake),
     });
     const [connector] = await restarted.listConnectors();
+    await restarted.restartConnector(connector?.id ?? "");
     await connectorState(restarted, connector?.id ?? "", "ready");
 
     expect(refreshes(fake)).toHaveLength(1);
@@ -516,6 +517,7 @@ describe("Tokens", { timeout: 30_000 }, () => {
       browser: createFakeBrowser(fake),
       log: { info: record, warn: record, error: record },
     });
+    await restarted.restartConnector(id);
     const failed = await connectorState(restarted, id, "error");
     expect(refreshes(fake)).toHaveLength(1);
     expect(failed.error).toMatchObject({ kind: "failed", step: "sign-in" });
@@ -568,6 +570,7 @@ describe("Tokens", { timeout: 30_000 }, () => {
       browser: createFakeBrowser(fake),
       log: { info: record, warn: record, error: record },
     });
+    await restarted.restartConnector(id);
     const failed = await connectorState(restarted, id, "error");
     expect(refreshes(fake)).toHaveLength(1);
     expect(failed.error).toMatchObject({ kind: "failed", step: "sign-in", status: 500 });

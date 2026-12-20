@@ -35,14 +35,6 @@ export const messages = {
   "folder.topLevel": "Top level",
   "folder.untitled": "Untitled Folder",
   "folder.untitled.numbered": "Untitled Folder {number}",
-  "folder.wall.changed":
-    "This Folder’s “Keep this Folder’s work inside it” changed while the Answer was written.",
-  "folder.wall.notFiled":
-    "Nothing was made: this work’s Folder can’t be found. Your notes are unchanged.",
-  "folder.wall.pageNotFiled":
-    "A web page it read wasn’t filed, since “Keep this Folder’s work inside it” changed.",
-  "folder.wall.pageNotFiledGone":
-    "A web page it read wasn’t filed: its Folder was deleted meanwhile.",
   "folder.wall.refusal": "This Folder keeps its work inside it.",
   "folder.wall.title": "This Folder keeps its work inside it",
 } as const satisfies Record<string, string>;

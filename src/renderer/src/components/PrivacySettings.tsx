@@ -7,16 +7,14 @@ import type {
 } from "../../../core/api";
 import { core } from "../core";
 import { useT } from "../i18n";
-import { openSandboxHelp, useRunsWithoutSandbox } from "../sandbox";
 import { useAppStore } from "../store";
 import { type ServicesView, useTranscriptionServicesRead } from "../transcriptionServices";
 import { AiUseSettings } from "./AiUseSettings";
-import { ApprovalsSettings } from "./ApprovalsSettings";
 import { DetailsLine } from "./DetailsLine";
 import { ModelRuntimeFolderLine } from "./ModelRuntimeFolderLine";
 import { useWordsWaiting } from "./meetings/WordsWaitingLine";
+import { PrivacySandboxNotices } from "./PrivacySandboxNotices";
 import { PrivacyServices, SERVICES_UNDO_PLACE } from "./PrivacyServices";
-import { ProblemLine } from "./ProblemLine";
 import { MovedToAi } from "./settings/MovedToAi";
 import {
   SettingsGroup,
@@ -34,7 +32,6 @@ const reportError = (failure: unknown) => useAppStore.getState().reportError(fai
 
 export function PrivacySettings() {
   const t = useT();
-  const sandboxOff = useRunsWithoutSandbox();
   const localOnly = useAppStore((state) => state.embedding?.localOnly);
   const services = useTranscriptionServicesRead();
   const [flows, setFlows] = useState<RegisteredDataFlow[] | null>(null);
@@ -72,8 +69,6 @@ export function PrivacySettings() {
         refreshFlows();
         refreshTraffic();
       }),
-      // Each Connector that is on is a service of the "connectors" flow.
-      core.on("connectors.changed", refreshFlows),
       core.on("privacy.changed", (changed) => {
         setChoices(changed);
         refreshTraffic();
@@ -110,7 +105,12 @@ export function PrivacySettings() {
     refreshTraffic();
   };
 
-  const inUse = flows?.filter((flow) => flow.services.length > 0) ?? [];
+  const inUse =
+    flows?.filter(
+      (flow) =>
+        flow.services.length > 0 && flow.id !== "connectors" && flow.id !== "connector-registry",
+    ) ?? [];
+  const visibleTraffic = traffic?.filter((item) => item.id !== "remote-connectors") ?? null;
 
   return (
     <div data-testid="privacy-settings" className="flex flex-col gap-6">
@@ -146,9 +146,9 @@ export function PrivacySettings() {
       />
 
       <SettingsSection title={t("privacy.traffic.title")} testId="network-traffic">
-        {traffic && traffic.length > 0 && (
+        {visibleTraffic && visibleTraffic.length > 0 && (
           <SettingsGroup role="list">
-            {traffic.map((item) =>
+            {visibleTraffic.map((item) =>
               item.id === "usage-data" && choices ? (
                 <UsageDataItem
                   key={`${item.id} ${item.service.id}`}
@@ -176,31 +176,7 @@ export function PrivacySettings() {
         </div>
       </SettingsSection>
 
-      <SettingsSection title={t("approvals.settings.title")} testId="approvals">
-        <ApprovalsSettings />
-      </SettingsSection>
-
-      {sandboxOff && (
-        <div className="px-4">
-          <ProblemLine
-            testId="privacy-no-sandbox"
-            role="status"
-            action={{
-              label: t("sandbox.off.fix"),
-              testId: "privacy-no-sandbox-fix",
-              onClick: openSandboxHelp,
-            }}
-          >
-            {t("sandbox.off")}
-          </ProblemLine>
-        </div>
-      )}
-
-      <div data-testid="skill-scripts-note" role="note">
-        <SettingsSection title={t("privacy.skills.title")}>
-          <SettingsHelp>{t("privacy.skills.body")}</SettingsHelp>
-        </SettingsSection>
-      </div>
+      <PrivacySandboxNotices />
 
       <MeetingsPrivacyNote services={services} />
 

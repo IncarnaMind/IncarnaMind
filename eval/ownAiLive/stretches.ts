@@ -29,7 +29,10 @@ export interface WireEvent {
   bytes?: number;
   nonEmpty?: boolean;
   stopReason?: string | null;
+  subtype?: string | null;
   isError?: boolean;
+  errorCode?: number | null;
+  errorMessage?: string | null;
   outcome?: string | null;
   optionId?: string | null;
 }
