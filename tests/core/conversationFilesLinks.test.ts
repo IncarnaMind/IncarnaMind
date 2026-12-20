@@ -79,6 +79,24 @@ function fixtureResolver() {
         size: 10_000,
       },
       {
+        id: "doc-bracket",
+        name: "Report [2026].pdf",
+        kind: "pdf",
+        folderId: "f-ops",
+        contentHash: "h-bracket",
+        contentKey: "k-bracket",
+        size: 11_000,
+      },
+      {
+        id: "doc-tick",
+        name: "Report `v1` Final.pdf",
+        kind: "pdf",
+        folderId: "f-ops",
+        contentHash: "h-tick",
+        contentKey: "k-tick",
+        size: 11_500,
+      },
+      {
         id: "doc-zh",
         name: "2026年市政运营评估报告.pdf",
         kind: "pdf",
@@ -118,6 +136,10 @@ function fixtureResolver() {
   const nestedLibEntry = plan.entries.find(
     (e) => e.kind === "document" && e.documentId === "doc-nested-lib",
   );
+  const bracketEntry = plan.entries.find(
+    (e) => e.kind === "document" && e.documentId === "doc-bracket",
+  );
+  const tickEntry = plan.entries.find((e) => e.kind === "document" && e.documentId === "doc-tick");
   const zhEntry = plan.entries.find((e) => e.kind === "document" && e.documentId === "doc-zh");
   const noteEntry = plan.entries.find((e) => e.kind === "note" && e.mindId === "note-board");
   const zhNoteEntry = plan.entries.find((e) => e.kind === "note" && e.mindId === "note-zh");
@@ -127,6 +149,8 @@ function fixtureResolver() {
     !hashEntry ||
     !csharpEntry ||
     !nestedLibEntry ||
+    !bracketEntry ||
+    !tickEntry ||
     !zhEntry ||
     !noteEntry ||
     !zhNoteEntry
@@ -151,6 +175,8 @@ function fixtureResolver() {
     hashEntry,
     csharpEntry,
     nestedLibEntry,
+    bracketEntry,
+    tickEntry,
     zhEntry,
     noteEntry,
     zhNoteEntry,
@@ -403,15 +429,38 @@ describe("sanitizing mirrored library links and paths in replies (#4392)", () =>
   });
 
   it("holds back split links, bare paths, autolinks, and citation handles monotonically without freezing start_writing", () => {
-    const { convRoot, winRoot, resolver, muniEntry } = fixtureResolver();
+    const { convRoot, winRoot, resolver, muniEntry, bracketEntry, tickEntry, zhEntry } =
+      fixtureResolver();
     const encodedRoot = "/Users/tester/App%20Support/conversations/conv-1";
     const muniFileName = muniEntry.fullRelPath.split("/").at(-1) ?? "";
     const muniFileUrl = `file://${encodedRoot}/${muniEntry.fullRelPath}#L5374-L5376`;
+    const muniEncodedRel = muniEntry.fullRelPath
+      .split("/")
+      .map((part) => encodeURIComponent(part))
+      .join("/");
+    const muniEncodedFileUrl = `file://${encodedRoot}/${muniEncodedRel}#L5374-L5376`;
+    const zhEncodedRel = zhEntry.fullRelPath
+      .split("/")
+      .map((part) => encodeURIComponent(part))
+      .join("/");
+    const zhEncodedFileUrl = `file://${encodedRoot}/${zhEncodedRel}#L12`;
     const winAbs = `${winRoot}\\${muniEntry.fullRelPath.replaceAll("/", "\\")}`;
 
     const strictMonotonicCases: readonly { raw: string; expected: string }[] = [
       {
         raw: `See ${muniFileUrl}. After.`,
+        expected: "See Municipal Operations Review 2026.pdf. After.",
+      },
+      {
+        raw: `See ${muniEncodedFileUrl}. After.`,
+        expected: "See Municipal Operations Review 2026.pdf. After.",
+      },
+      {
+        raw: `See ${zhEncodedFileUrl}. After.`,
+        expected: "See 2026年市政运营评估报告.pdf. After.",
+      },
+      {
+        raw: `See <${muniEncodedFileUrl}>. After.`,
         expected: "See Municipal Operations Review 2026.pdf. After.",
       },
       {
@@ -421,6 +470,14 @@ describe("sanitizing mirrored library links and paths in replies (#4392)", () =>
       {
         raw: `See ${muniEntry.fullRelPath}. After.`,
         expected: "See Municipal Operations Review 2026.pdf. After.",
+      },
+      {
+        raw: `See ${bracketEntry.fullRelPath}. After.`,
+        expected: "See Report [2026].pdf. After.",
+      },
+      {
+        raw: `See ${tickEntry.fullRelPath}. After.`,
+        expected: "See Report `v1` Final.pdf. After.",
       },
       {
         raw: `See ./${muniEntry.fullRelPath}. After.`,
@@ -489,6 +546,24 @@ describe("sanitizing mirrored library links and paths in replies (#4392)", () =>
       {
         chunks: ["See ", "file", `://${encodedRoot}/${muniEntry.fullRelPath}#L5.`, " After."],
         expected: "See Municipal Operations Review 2026.pdf. After.",
+      },
+      {
+        chunks: [
+          "See ",
+          `file://${encodedRoot}/${muniEncodedRel.slice(0, muniEncodedRel.indexOf("%20") + 2)}`,
+          `${muniEncodedRel.slice(muniEncodedRel.indexOf("%20") + 2)}.`,
+          " After.",
+        ],
+        expected: "See Municipal Operations Review 2026.pdf. After.",
+      },
+      {
+        chunks: [
+          "See ",
+          bracketEntry.fullRelPath.slice(0, bracketEntry.fullRelPath.indexOf("[") + 1),
+          `${bracketEntry.fullRelPath.slice(bracketEntry.fullRelPath.indexOf("[") + 1)}.`,
+          " After.",
+        ],
+        expected: "See Report [2026].pdf. After.",
       },
       {
         chunks: ["See ", "li", `${muniEntry.fullRelPath.slice(2)}.`, " After."],
