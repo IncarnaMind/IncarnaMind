@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { isViewerBesideNote } from "../../shared/sidebarFold";
 import { useCalendars } from "./calendars";
 import { loadCallHelpOffer } from "./callHelpOffer";
 import { useComingUp } from "./comingUp";
@@ -236,17 +237,12 @@ export function Workspace() {
   const sidebarWidth = layout?.sidebarWidth ?? device?.sidebarWidth;
   const sidebarHidden = layout?.sidebarHidden ?? device?.sidebarHidden ?? false;
   const merged = useGroupsMerged();
+  const optimisticViewerBesideNote = useAppStore((state) => state.optimisticViewerBesideNote);
   const viewerBesideNote = useMemo(() => {
-    if (merged || !layout || layout.groups.length < 2) return false;
-    let hasViewer = false;
-    let hasMind = false;
-    for (const group of layout.groups) {
-      const active = group.tabs.find((tab) => tab.id === group.activeTabId);
-      if (active?.item.kind === "document") hasViewer = true;
-      else if (active?.item.kind === "mind") hasMind = true;
-    }
-    return hasViewer && hasMind;
-  }, [merged, layout]);
+    if (merged) return false;
+    if (optimisticViewerBesideNote !== null) return optimisticViewerBesideNote;
+    return layout ? isViewerBesideNote(layout, false) : false;
+  }, [merged, layout, optimisticViewerBesideNote]);
   useWindowTitle();
   useKeymap();
   useMeetingHelpInWindow();

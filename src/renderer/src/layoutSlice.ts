@@ -8,6 +8,7 @@ import type {
   WindowLayout,
 } from "../../core/api";
 import { revealExistingTab } from "../../shared/layoutReveal";
+import { isViewerBesideNote, predictViewerBesideNote } from "../../shared/sidebarFold";
 import { core, files } from "./core";
 import { groupsMergedAt } from "./groupWidths";
 
@@ -58,6 +59,12 @@ export type TabNotice =
 export interface LayoutSlice {
   /** Null until loaded. */
   layout: WindowLayout | null;
+  /**
+   * Optimistic `viewerBesideNote` (D76) applied in the same frame as an open/close click before
+   * `core.changeLayout` resolves. Kept if the background save fails; cleared once a later layout
+   * confirms or after a restart.
+   */
+  optimisticViewerBesideNote: boolean | null;
   /** The tab whose name is being typed in it, if any. */
   renamingTabId: string | null;
   /** Reads the window's layout from the core, as it was left. */
@@ -97,6 +104,8 @@ let layoutChanges = 0;
  * showed, or a row lit for a tab that a newer change hid again stays lit (#1741).
  */
 let layoutShownFor = 0;
+/** The newest change that set an optimistic sidebar fold/unfold, so older answers never clear it. */
+let foldShownFor = 0;
 
 export function createLayoutSlice(
   set: Set,
@@ -129,36 +138,57 @@ export function createLayoutSlice(
   };
   return {
     layout: null,
+    optimisticViewerBesideNote: null,
     renamingTabId: null,
     async loadLayout() {
       const keep = keepPlacingsSince();
       const seenChange = layoutChanges;
       const layout = keep(await core.getLayout(WINDOW_ID));
       confirmed = layout;
-      if (layoutChanges === seenChange) set({ layout });
+      if (layoutChanges === seenChange) set({ layout, optimisticViewerBesideNote: null });
     },
     async changeLayout(change, options) {
       const keep = keepPlacingsSince();
       const previous = get().layout;
       const immediate = previous ? revealExistingTab(previous, change) : null;
+      const merged = groupsMerged();
+      const currentBeside = previous ? isViewerBesideNote(previous, merged) : false;
+      const predicted = previous ? predictViewerBesideNote(previous, change, merged) : null;
+      const foldsNow =
+        predicted !== null && predicted !== (get().optimisticViewerBesideNote ?? currentBeside);
       const changeId = ++layoutChanges;
-      if (immediate) {
-        if (inFlightOptimistic === 0) confirmed = previous;
-        inFlightOptimistic += 1;
-        layoutShownFor = changeId;
-        set({ layout: immediate });
+      if (immediate || foldsNow) {
+        if (immediate) {
+          if (inFlightOptimistic === 0) confirmed = previous;
+          inFlightOptimistic += 1;
+          layoutShownFor = changeId;
+        }
+        if (foldsNow) foldShownFor = changeId;
+        set({
+          ...(immediate && { layout: immediate }),
+          ...(foldsNow && { optimisticViewerBesideNote: predicted }),
+        });
       }
       try {
         const layout = keep(await core.changeLayout(WINDOW_ID, change));
         confirmed = layout;
         if (changeId >= layoutShownFor) {
           layoutShownFor = changeId;
-          set({ layout });
+          set({
+            layout,
+            ...(changeId >= foldShownFor && { optimisticViewerBesideNote: null }),
+          });
         }
         return layout;
       } catch (error) {
         const restore = confirmed ?? previous;
         if (immediate && restore && changeId === layoutChanges) set({ layout: keep(restore) });
+        if (foldsNow) {
+          console.error(
+            `Saving layout change (${change.type}) after optimistic sidebar ${predicted ? "fold" : "unfold"} failed.`,
+            error,
+          );
+        }
         if (!options?.quiet) report(error);
         return null;
       } finally {
@@ -224,7 +254,7 @@ export function followLayout(set: Set, report: (error: unknown) => void): void {
     const seenChange = layoutChanges;
     core.getLayout(WINDOW_ID).then((layout) => {
       if (placings === asked && sidebarChanges === askedSidebar && layoutChanges === seenChange)
-        set({ layout });
+        set({ layout, optimisticViewerBesideNote: null });
     }, report);
   });
 }
