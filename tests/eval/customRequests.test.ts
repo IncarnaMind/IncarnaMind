@@ -12,6 +12,7 @@ import {
   resolveCustomNoteSeed,
   toCustomStandaloneCase,
 } from "../../eval/ownAiLive/customRequests";
+import { buildSeedNoteUpdate, buildSelectionFromSnapshot } from "../../eval/ownAiLive/noteInspect";
 import { detectWireProgramError, formatProgramError } from "../../eval/ownAiLive/programError";
 import { buildRequestProfile } from "../../eval/ownAiLive/stretches";
 
@@ -137,6 +138,75 @@ describe("custom --requests parsing and seed resolution (#4392)", () => {
     expect(() =>
       parseCustomRequests(JSON.stringify([{ prompt: "Hi", note: "empty", noteText: "Not empty" }])),
     ).toThrow(/cannot combine "note": "empty"/);
+  });
+
+  it("validates optional selection against noteText and carries it through for Note arm only", () => {
+    const parsed = parseCustomRequests(
+      JSON.stringify([
+        {
+          id: "sel-edit",
+          prompt: "Make this tighter.",
+          noteText:
+            "First paragraph stays.\nSecond paragraph has the target words here.\nThird stays.",
+          selection: "the target words",
+          arms: ["note", "standalone"],
+        },
+      ]),
+    );
+    expect(parsed).toHaveLength(1);
+    const [entry] = parsed;
+    if (!entry) throw new Error("Expected parsed selection entry.");
+    expect(entry.selection).toBe("the target words");
+    expect(entry.noteText).toContain("the target words");
+    // Standalone arm ignores selection and uses the prompt as before.
+    expect(toCustomStandaloneCase(entry)).toEqual({
+      lang: "en",
+      shape: "sel-edit",
+      label: "sel-edit: Make this tighter.",
+      notePrompt: "Make this tighter.",
+      standalonePrompt: "Make this tighter.",
+    });
+
+    // Build exact renderer-equivalent NoteSelectionBlock payload from seeded snapshot.
+    const update = buildSeedNoteUpdate(entry.noteText ?? "");
+    const built = buildSelectionFromSnapshot({ state: update }, entry.selection ?? "");
+    expect(built.quote).toBe("the target words");
+    expect(built.selection).toHaveLength(1);
+    expect(built.selection[0]?.blockId).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(built.selection[0]?.before).toBe("Second paragraph has ");
+    expect(built.selection[0]?.after).toBe(" here.");
+
+    // Missing from noteText, repeated in noteText, missing noteText, or empty/non-string selection are refused.
+    expect(() =>
+      parseCustomRequests(
+        JSON.stringify([
+          {
+            prompt: "Tighten.",
+            noteText: "Only other words.",
+            selection: "missing phrase",
+          },
+        ]),
+      ),
+    ).toThrow(/not found in "noteText"/);
+    expect(() =>
+      parseCustomRequests(
+        JSON.stringify([
+          {
+            prompt: "Tighten.",
+            noteText: "repeat here and repeat here.",
+            selection: "repeat",
+          },
+        ]),
+      ),
+    ).toThrow(/exactly once in "noteText"/);
+    expect(() =>
+      parseCustomRequests(JSON.stringify([{ prompt: "Tighten.", selection: "Northwind" }])),
+    ).toThrow(/without "noteText"/);
+    expect(() =>
+      parseCustomRequests(
+        JSON.stringify([{ prompt: "Tighten.", noteText: "Some text.", selection: "" }]),
+      ),
+    ).toThrow(/invalid "selection"/);
   });
 });
 
@@ -528,5 +598,112 @@ describe("custom --requests side-by-side report rendering (#4392)", () => {
       "| Two-repeat pair | EN | 1.20 | 0.80 | 2.50 | 2.20 | 2 | 1 | 2 (50ms) | no (0 chars) | none | 1/2 failed: program error: service unavailable |",
     );
     expect(md).toContain("## Per-repeat runs (side by side)");
+  });
+
+  it("reports whether a Note change landed or waited as a Proposal", () => {
+    const requests = parseCustomRequests(
+      JSON.stringify([
+        {
+          id: "sel-wait",
+          label: "Selection edit waiting",
+          prompt: "Rewrite the whole note.",
+          noteText: "Line one.\nLine two.",
+          selection: "Line one.",
+          arms: ["note"],
+        },
+        {
+          id: "sel-land",
+          label: "Selection edit landed",
+          prompt: "Shorten this.",
+          noteText: "Line one.\nLine two.",
+          selection: "Line one.",
+          arms: ["note"],
+        },
+      ]),
+    );
+    const md = renderCustomRequestsMarkdown({
+      program: "antigravity",
+      title: "Antigravity",
+      host: "source",
+      dryRun: true,
+      conversationFiles: true,
+      standaloneSupported: true,
+      docsFolderName: "Sample",
+      docCount: 1,
+      mode: null,
+      model: null,
+      standaloneModel: null,
+      modelScope: null,
+      repeats: 1,
+      startedAt: "2026-12-20T06:00:00.000Z",
+      finishedAt: "2026-12-20T06:00:10.000Z",
+      requests,
+      results: [
+        {
+          repeat: 1,
+          requestId: "sel-wait",
+          label: "Selection edit waiting",
+          lang: "en",
+          arm: "note",
+          prompt: "Rewrite the whole note.",
+          failed: false,
+          firstOnScreenMs: 500,
+          doneMs: 1200,
+          modelTurns: 1,
+          ourToolsCount: 1,
+          ourToolsByName: { propose_changes: 1 },
+          ourHandlingMs: 20,
+          errors: [],
+          reply: "Proposed.",
+          noteChanged: true,
+          noteChangeKind: "waiting",
+          waitingProposals: 2,
+          noteChars: 32,
+          noteText: "Line one.\nLine two.",
+          profile: makeProfile({
+            repeat: 1,
+            mode: "note",
+            lang: "en",
+            shape: "sel-wait",
+            label: "Selection edit waiting",
+            firstWordsMs: 500,
+            totalMs: 1200,
+          }),
+        },
+        {
+          repeat: 1,
+          requestId: "sel-land",
+          label: "Selection edit landed",
+          lang: "en",
+          arm: "note",
+          prompt: "Shorten this.",
+          failed: false,
+          firstOnScreenMs: 400,
+          doneMs: 900,
+          modelTurns: 1,
+          ourToolsCount: 1,
+          ourToolsByName: { propose_changes: 1 },
+          ourHandlingMs: 15,
+          errors: [],
+          reply: "Done.",
+          noteChanged: true,
+          noteChangeKind: "landed",
+          waitingProposals: 0,
+          noteChars: 18,
+          noteText: "Short.\nLine two.",
+          profile: makeProfile({
+            repeat: 1,
+            mode: "note",
+            lang: "en",
+            shape: "sel-land",
+            label: "Selection edit landed",
+            firstWordsMs: 400,
+            totalMs: 900,
+          }),
+        },
+      ],
+    });
+    expect(md).toContain("| waiting (2 Proposals, 32 chars) |");
+    expect(md).toContain("| landed (18 chars) |");
   });
 });

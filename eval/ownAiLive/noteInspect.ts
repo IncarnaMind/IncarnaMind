@@ -1,15 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { getSchema } from "@tiptap/core";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { updateYFragment, yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
 import * as Y from "yjs";
 import { everySentence } from "../../src/core/answers/checks/sentences";
-import type { Document, MindContentSnapshot } from "../../src/core/api";
+import type { Document, MindContentSnapshot, NoteSelectionBlock } from "../../src/core/api";
 import { CITATION_NODE, MIND_CONTENT_FIELD } from "../../src/core/api";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { readNoteState } from "../../src/renderer/src/noteState";
 import { mindCheckOf } from "../../src/shared/mindCheck";
 import { setMindScope } from "../../src/shared/mindScope";
-import { decideProposals } from "../../src/shared/proposals";
+import { decideProposals, NODE_CHARACTER, pendingProposals } from "../../src/shared/proposals";
 import { NO_SCOPE } from "../../src/shared/searchScope";
 import type { CheckCounts } from "./table";
 
@@ -174,10 +175,14 @@ export function countReadableSentences(snapshot: MindContentSnapshot): number {
 }
 
 /**
- * Accepts applied proposals on the Note's Yjs document (mirroring what the asking window does
- * when a Note turn lands with `applied` changes) so subsequent Checks examine the written claims.
+ * Accepts matching proposals on the Note's Yjs document (defaulting to all proposals for existing
+ * writer shapes, or filtered to `applied` request ids for custom requests so waiting Proposals stay
+ * pending as the app keeps them).
  */
-export function buildAcceptProposalsUpdate(snapshot: MindContentSnapshot): Uint8Array | null {
+export function buildAcceptProposalsUpdate(
+  snapshot: Pick<MindContentSnapshot, "state">,
+  match: Parameters<typeof decideProposals>[1] = () => true,
+): Uint8Array | null {
   const doc = new Y.Doc();
   try {
     const state =
@@ -186,14 +191,96 @@ export function buildAcceptProposalsUpdate(snapshot: MindContentSnapshot): Uint8
     const before = Y.encodeStateVector(doc);
     let resolved = 0;
     doc.transact(() => {
-      resolved = decideProposals(
-        doc.getXmlFragment(MIND_CONTENT_FIELD),
-        () => true,
-        "accept",
-      ).length;
+      resolved = decideProposals(doc.getXmlFragment(MIND_CONTENT_FIELD), match, "accept").length;
     });
     if (resolved === 0) return null;
     return Y.encodeStateAsUpdate(doc, before);
+  } finally {
+    doc.destroy();
+  }
+}
+
+/** Counts Proposals still waiting in the Note's Yjs document. */
+export function countPendingProposals(snapshot: Pick<MindContentSnapshot, "state">): number {
+  const doc = new Y.Doc();
+  try {
+    const state =
+      snapshot.state instanceof Uint8Array ? snapshot.state : Uint8Array.from(snapshot.state);
+    Y.applyUpdate(doc, state);
+    return pendingProposals(doc.getXmlFragment(MIND_CONTENT_FIELD)).length;
+  } finally {
+    doc.destroy();
+  }
+}
+
+const selectionLeafOf = (node: ProseMirrorNode) =>
+  node.type.name === "hardBreak" ? " " : NODE_CHARACTER;
+
+/**
+ * Builds the exact `{ quote, selection }` payload the renderer's `selectedForRequest` passes to
+ * `core.askInNote` for the unique occurrence of `selectionText` in the seeded Note snapshot.
+ */
+export function buildSelectionFromSnapshot(
+  snapshot: Pick<MindContentSnapshot, "state">,
+  selectionText: string,
+): { quote: string; selection: NoteSelectionBlock[] } {
+  const doc = new Y.Doc();
+  try {
+    const state =
+      snapshot.state instanceof Uint8Array ? snapshot.state : Uint8Array.from(snapshot.state);
+    Y.applyUpdate(doc, state);
+    const root = yXmlFragmentToProseMirrorRootNode(
+      doc.getXmlFragment(MIND_CONTENT_FIELD),
+      mindSchema,
+    );
+    const blocks: { start: number; end: number; text: string }[] = [];
+    root.forEach((node, offset) => {
+      const start = offset + 1;
+      const end = offset + node.nodeSize - 1;
+      blocks.push({ start, end, text: root.textBetween(start, end, " ", selectionLeafOf) });
+    });
+    const joined = blocks.map((b) => b.text).join("\n");
+    const needle = selectionText.replace(/\r?\n+/g, "\n");
+    const first = joined.indexOf(needle);
+    if (first === -1 || joined.indexOf(needle, first + 1) !== -1) {
+      throw new Error(
+        `Selection "${selectionText}" did not match uniquely in the seeded Note snapshot.`,
+      );
+    }
+    const charToPos = (charIndex: number): number => {
+      let cursor = 0;
+      for (let i = 0; i < blocks.length; i += 1) {
+        const block = blocks[i];
+        if (!block) continue;
+        const nextCursor = cursor + block.text.length;
+        if (charIndex <= nextCursor) {
+          return block.start + (charIndex - cursor);
+        }
+        cursor = nextCursor + 1;
+      }
+      const last = blocks.at(-1);
+      return last ? last.end : 1;
+    };
+    const from = charToPos(first);
+    const to = charToPos(first + needle.length);
+    const selection: NoteSelectionBlock[] = [];
+    root.forEach((node, offset) => {
+      const start = offset + 1;
+      const end = offset + node.nodeSize - 1;
+      if (end <= from || start >= to) return;
+      const blockId = node.attrs.id;
+      if (typeof blockId !== "string" || blockId === "") return;
+      selection.push({
+        blockId,
+        before: root.textBetween(start, Math.max(start, from), " ", selectionLeafOf),
+        after: root.textBetween(Math.min(end, to), end, " ", selectionLeafOf),
+      });
+    });
+    const quote = root.textBetween(from, to, " ", "").trim();
+    if (!quote || selection.length === 0) {
+      throw new Error(`Selection "${selectionText}" resolved to no Note blocks.`);
+    }
+    return { quote, selection };
   } finally {
     doc.destroy();
   }

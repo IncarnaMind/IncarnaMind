@@ -1,6 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import type { NoteSelectionBlock } from "../../src/core/api";
 import type { FakeScanScript } from "../../src/core/documents/scan/fake";
 import type {
   FixtureDocument,
@@ -33,6 +34,8 @@ export interface NoteSequenceCase {
   shape: string;
   label: string;
   notePrompt: string;
+  quote?: string;
+  selection?: readonly NoteSelectionBlock[];
   writesNote?: boolean;
   checksNote?: boolean;
   clearsScopeBefore?: boolean;
