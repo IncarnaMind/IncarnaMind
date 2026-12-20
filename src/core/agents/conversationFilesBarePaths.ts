@@ -104,7 +104,15 @@ function matchesAnyRoot(
   for (const root of libraryRoots) {
     const forms = allowFileUrlSlash && WINDOWS_DRIVE.test(root) ? [root, `/${root}`] : [root];
     for (const r of forms) {
-      if (full === r || full.startsWith(`${r}/`) || r.startsWith(prefix)) return true;
+      if (
+        full === r ||
+        full.startsWith(`${r}/`) ||
+        prefix === r ||
+        prefix.startsWith(`${r}/`) ||
+        r.startsWith(prefix)
+      ) {
+        return true;
+      }
     }
   }
   return false;

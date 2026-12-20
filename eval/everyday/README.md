@@ -1,6 +1,6 @@
 # Everyday requests
 
-`npm run eval:everyday` now runs the static change-claim probes (`INCARNAMIND_EVAL_EVERYDAY=claim-probes`), `change-claims`, and `privacy-record` (#893, #894). Neither `npm test` nor CI runs it. (The `run.everyday.ts` and `filingsInNote.everyday.ts` runners that asked through the built-in asking methods were removed in #4689; the shared case sets, checks, judge, Document helpers and historical results below remain.)
+The `eval/everyday` runners (`run.everyday.ts`, `filingsInNote.everyday.ts`, `claimProbes.everyday.ts`, `changeClaims.everyday.ts`, `privacyRecord.everyday.ts`, and `npm run eval:everyday`) were removed in #4689 when the built-in asking methods and `claimedChanges` left the core. The shared case sets, checks, judge, Document helpers and historical results below remain for `eval/harness` and `tests/eval`.
 
 ## What each request is held to
 

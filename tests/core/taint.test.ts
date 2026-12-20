@@ -141,10 +141,10 @@ describe("A Run is tainted once it has read untrusted content", () => {
     ]);
   });
 
-  test("with no Documents it stays clean: reading the User's own Skill doesn't taint it", async () => {
+  test("reading the User's own Skill doesn't taint it", async () => {
     const calls = [{ tool: "use_skill", input: { name: "tide-tables" } }, BOOKING];
 
-    expect(await gated(documentsFinding(0, 0), calls, [...skills(), book])).toEqual([
+    expect(await gated(documentsFinding(0, 1), calls, [...skills(), book])).toEqual([
       { tool: "use_skill", tainted: false },
       { tool: BOOK, tainted: false },
     ]);

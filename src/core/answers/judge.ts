@@ -39,12 +39,9 @@ import type { TokenUsage } from "../runs/engine";
 /** Every question a judge is asked, each named by its output limit (../providers/outputLimits). */
 export const JUDGE_QUESTIONS = [
   "sentence-batch",
-  "quick-check",
   "parts",
   "record-cite",
   "find-claims",
-  "claimed-changes",
-  "request-done",
   "unmarked-quotes",
   "quote-retry",
   "figure-retry",
