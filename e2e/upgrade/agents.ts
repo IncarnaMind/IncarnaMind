@@ -151,10 +151,13 @@ export async function waitingChangeAndCanvas(window: Page, quote: string): Promi
       mindId,
       version: read.version,
       changes: [
-        { paragraph: "¶1", text: "Tides rise and fall two times a day at Kestrel Bay." },
+        {
+          paragraph: "¶1",
+          text: "Spring currents shift every six hours along the outer breakwater.",
+        },
         {
           paragraph: "¶2",
-          text: "Each Monday the harbour master publishes the week's tide times.",
+          text: "Local skippers check the barometer before clearing the northern channel.",
         },
       ],
     });
