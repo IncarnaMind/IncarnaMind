@@ -459,38 +459,42 @@ async function runTurn(message) {
   if (scenario.mode === "question-cited") {
     const docIds = scenario.docIds ?? [];
     const tokens = [];
-    for (const docId of docIds) {
-      const read = await callTool("read_passages", { documentId: docId, cited: true });
-      const passages = Array.isArray(read?.passages) ? read.passages : [];
-      for (const p of passages) {
-        const text = String(p.text ?? "");
-        if (scenario.quoteMatch && !text.includes(scenario.quoteMatch)) continue;
-        if (scenario.quoteMatch) {
-          // Handles prefix each sentence (`[:P.Sxx] Sentence text`), so pick the last handle BEFORE quoteMatch
-          const at = text.indexOf(scenario.quoteMatch);
-          const before = text.slice(0, at);
-          const allBefore = before.match(/\[:\d+\.\d+[a-z]{2}\]/g);
-          const match = allBefore?.at(-1);
+    // When conversation files are on, read_passages is withheld and Documents live in library/.
+    if (!existsSync(join(process.cwd(), "library", "INDEX.txt"))) {
+      for (const docId of docIds) {
+        const read = await callTool("read_passages", { documentId: docId, cited: true });
+        const passages = Array.isArray(read?.passages) ? read.passages : [];
+        for (const p of passages) {
+          const text = String(p.text ?? "");
+          if (scenario.quoteMatch && !text.includes(scenario.quoteMatch)) continue;
+          if (scenario.quoteMatch) {
+            // Handles prefix each sentence (`[:P.Sxx] Sentence text`), so pick the last handle BEFORE quoteMatch
+            const at = text.indexOf(scenario.quoteMatch);
+            const before = text.slice(0, at);
+            const allBefore = before.match(/\[:\d+\.\d+[a-z]{2}\]/g);
+            const match = allBefore?.at(-1);
+            if (match) {
+              tokens.push(match);
+              break;
+            }
+          }
+          const match = text.match(/\[:\d+\.\d+[a-z]{2}\]/);
           if (match) {
-            tokens.push(match);
+            tokens.push(match[0]);
             break;
           }
         }
-        const match = text.match(/\[:\d+\.\d+[a-z]{2}\]/);
-        if (match) {
-          tokens.push(match[0]);
-          break;
+        if (tokens.length === 0 && passages[0]?.text) {
+          const match = String(passages[0].text).match(/\[:\d+\.\d+[a-z]{2}\]/);
+          if (match) tokens.push(match[0]);
         }
       }
-      if (tokens.length === 0 && passages[0]?.text) {
-        const match = String(passages[0].text).match(/\[:\d+\.\d+[a-z]{2}\]/);
-        if (match) tokens.push(match[0]);
-      }
     }
+    const suffix = tokens[0] ? ` ${tokens[0]}` : "";
     const reply =
       scenario.lang === "zh"
-        ? `根据文档记录，鹿特丹港区在 2026 年第三季度共完成 4,820 次集装箱吊装 ${tokens[0] ?? ""}。`
-        : `According to the report, Rotterdam terminal completed 4,820 container lifts during Q3 2026 ${tokens[0] ?? ""}.`;
+        ? `根据文档记录，鹿特丹港区在 2026 年第三季度共完成 4,820 次集装箱吊装${suffix}。`
+        : `According to the report, Rotterdam terminal completed 4,820 container lifts during Q3 2026${suffix}.`;
     sayText(reply);
     await agent.close();
     finish(reply);

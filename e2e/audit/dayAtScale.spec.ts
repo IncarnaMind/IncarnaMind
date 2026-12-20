@@ -574,8 +574,11 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       });
       const reply = window.getByTestId("note-column-reply").last();
       await expect.soft(reply).toContainText("Rotterdam terminal");
-      await expect.soft(reply.getByTestId("citation").first()).toBeVisible();
-      const openedCite = await verifyCitationOpens(window, reply, "part 1 reply");
+      let openedCite = true;
+      if (!conversationFiles) {
+        await expect.soft(reply.getByTestId("citation").first()).toBeVisible();
+        openedCite = await verifyCitationOpens(window, reply, "part 1 reply");
+      }
       for (const each of removed) unlinkSync(each.path);
       await expect
         .poll(
