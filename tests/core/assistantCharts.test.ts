@@ -29,22 +29,6 @@ vi.mock(import("../../src/core/tools/minds/charts"), async (importOriginal) => {
  * own words. The model's choices are scripted; real models' are checked by hand.
  */
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 describe("A figure from calculate backs a chart value", () => {
   const figure = (value: number, shown: string): PlacedFigure => ({
     value,
@@ -122,4 +106,3 @@ describe("A figure from calculate backs a chart value", () => {
     });
   });
 });
-

@@ -180,9 +180,6 @@ for (const language of ["en", "zh-CN"] as const) {
     expect(answer.citations.some((citation) => citation.documentId === guide.id)).toBe(true);
   });
 
-
-
-  
   for (const action of actions) {
     test(`${language}: ${action.kind} ${action.documents ? "may cite Documents for its task" : "cites only the call"}`, async () => {
       const { core, meeting, guide, calls, fact, spoken } = await setup(language);
@@ -248,7 +245,6 @@ for (const language of ["en", "zh-CN"] as const) {
     await keepsGuideAndCall(made, (kind) => core.askMeetingHelp({ meetingId: meeting.id, kind }));
   });
 
-
   test(`${language}: a summary after Library help leaves that help and unasked notes out`, async () => {
     const { core, meeting, guide, calls, fact, note } = await setup(language);
     await core.setMeetingTemplate({ meetingId: meeting.id, template: "interview" });
@@ -272,5 +268,4 @@ for (const language of ["en", "zh-CN"] as const) {
       expect(call.prompt).not.toContain(guide.name);
     }
   });
-
 }

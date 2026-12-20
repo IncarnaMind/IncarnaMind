@@ -24,7 +24,7 @@ import {
   SMALL_MODEL_PARAMETERS,
   thinkFor,
 } from "../../src/core/providers/ollamaModels";
-import {  BGE_M3, GIB, MISTRAL, QWEN35, setUpLocalModel } from "../helpers/localModels";
+import { BGE_M3, GIB, MISTRAL, QWEN35, setUpLocalModel } from "../helpers/localModels";
 import { startOllamaServer } from "../helpers/ollama";
 
 describe("The context window, num_ctx", () => {
@@ -193,7 +193,6 @@ describe("What a local model can do, from its capabilities", () => {
 });
 
 describe("Every chat request to Ollama", () => {
-
   test("a request that may call no Tool goes without them; the output limit never passes the model's cap", () => {
     const settings = { ...DEFAULT_OLLAMA_SETTINGS };
     const shaped = shapeChatRequest(
@@ -226,7 +225,6 @@ describe("Ollama's models and address", () => {
 
     expect(group?.models).toEqual([QWEN35.name, "mistral:latest"]);
   });
-
 
   test("OLLAMA_HOST is read as Ollama reads it", () => {
     expect(ollamaHostUrl(undefined)).toBeNull();

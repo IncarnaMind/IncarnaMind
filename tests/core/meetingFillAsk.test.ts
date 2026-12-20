@@ -23,7 +23,7 @@ import type { Language } from "../../src/core/language";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { outputTokens } from "../../src/core/providers/outputLimits";
 import { isPartialMeetingFill } from "../../src/shared/meetingFill";
-import {   shownPassages } from "../helpers/citations";
+import { shownPassages } from "../helpers/citations";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { connectToMind } from "../helpers/mindClient";
 import { exactly, heading, note, readMind, writeMind } from "../helpers/minds";
@@ -662,7 +662,6 @@ describe("the ask for a fill's records (#3099)", () => {
       core.close();
     }
   });
-
 
   // protects=a marker the reply used in two facts keeps its own quote in both, and the second fact's other marker gets its own, though the ask names the reused marker's quote again for the second fact (#3099); fails_when=the other marker takes the reused marker's quote; no_claim=a marker reused in one sentence.
   test.each([

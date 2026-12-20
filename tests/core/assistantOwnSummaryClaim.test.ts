@@ -6,10 +6,6 @@ import { CLAIM_CHECK_INSTRUCTIONS } from "../../src/core/answers/claimedChanges"
  * longer: the change log read by the claim check must back the reply's claim (#1559).
  */
 
-
-
-
-
 describe("A claim about its own summary made longer", { timeout: 30_000 }, () => {
   // protects=the judge is told, in Chinese, that a sentence saying a change was not confirmed or
   // did not take effect claims nothing, and that the app's own marks in the Note are not a change;
@@ -18,8 +14,4 @@ describe("A claim about its own summary made longer", { timeout: 30_000 }, () =>
     expect(CLAIM_CHECK_INSTRUCTIONS).toContain("没能, 无法 or 尚未");
     expect(CLAIM_CHECK_INSTRUCTIONS).toContain("已在笔记中标出");
   });
-
-
-
-
 });

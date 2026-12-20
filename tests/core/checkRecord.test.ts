@@ -71,7 +71,7 @@ import {
   startAgentsCore,
 } from "../helpers/agents";
 import { checkingModel, type Plan } from "../helpers/checks";
-import {  shownPassages } from "../helpers/citations";
+import { shownPassages } from "../helpers/citations";
 import { fileCitation, filesFolderOf, ownAiWithFiles } from "../helpers/conversationFilesOn";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { parseCsv, recordRows } from "../helpers/csv";
@@ -6272,7 +6272,6 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       await agent.close();
     }
   });
-
 
   // protects=an IncarnaMind-started conversation's reported explanation is gated on the Document ids it read or was handed through our Tools in that session (ids only, no hashes) rather than its whole reach: unread walled Documents never withhold an Open-A reason, read walled/out-of-reach Documents withhold the reason (Contradicted -> visible quote only), older/unknown-session marks take the safe side, and fixed no-reading lines (too-long) stay shown to every reader (#4050, #4392); fails_when=a conversation's session-read Document leaks, unread walled Documents falsely withhold, hashes are stored in checkRead, or too-long is blanked under a wall.
   test.each([false, true])(

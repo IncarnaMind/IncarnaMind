@@ -9,27 +9,10 @@ import { estimateTokens } from "../../src/core/answers/context";
 import { markedSentence } from "../../src/core/answers/markerPlacement";
 import { nearestExcerpt, parseCorrections } from "../../src/core/answers/quoteRetry";
 import { translate } from "../../src/shared/i18n";
-import {
-  
-  
-  
-  
-  
-  
-  TIDES,
-} from "../helpers/localModels";
+import { TIDES } from "../helpers/localModels";
 
 const SPRING = "Spring tides happen at new moon and at full moon";
 const NEAP = "Neap tides happen at the quarter moons";
-
-
-
-
-
-
-
-
-
 
 describe("What the request shows of an Answer and a Passage", () => {
   test("the sentence a marker is on, without markers; a marker after a full stop is the sentence before's", () => {
@@ -88,4 +71,3 @@ describe("What the request shows of an Answer and a Passage", () => {
     expect(translate("zh-CN", "answer.phase.checking-quotes")).toBe("正在核对引文…");
   });
 });
-

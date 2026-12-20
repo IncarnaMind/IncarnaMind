@@ -1,26 +1,9 @@
 import { describe, expect, test } from "vitest";
-import {  type ConversationAnswer } from "../../src/core/api";
+import { type ConversationAnswer } from "../../src/core/api";
 import { answerBlocks } from "../../src/shared/answerBlocks";
 import type { NodeJSON } from "../../src/shared/blockJson";
 import { calculatedFiguresIn } from "../../src/shared/figureRuns";
 import { FORMULA_VERSION } from "../../src/shared/formula";
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /** What Blocks say, their text run together. */
 const textOf = (node: NodeJSON): string =>
@@ -29,12 +12,6 @@ const textOf = (node: NodeJSON): string =>
     : (node.content ?? []).map((child) => textOf(child)).join("");
 
 describe("an Analysis's figures in a Note (#2378)", () => {
-
-
-
-
-
-
   test.each(["en", "zh-CN"] as const)(
     "%s: a figure whose Analysis this Answer can't give the Note is written without claiming one",
     async (language) => {
@@ -66,6 +43,3 @@ describe("an Analysis's figures in a Note (#2378)", () => {
     },
   );
 });
-
-
-

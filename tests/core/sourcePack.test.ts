@@ -8,21 +8,18 @@ import { readdirSync } from "node:fs";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
 import {
-  
   type CitationAttributes,
   type CitationLocation,
-  
   type Document,
   FOOTNOTE_NODE,
   PROPOSAL_ATTRIBUTE,
   type Printer,
 } from "../../src/core";
 import { createTempDataFolder, manualClock, queryDatabase, startCore } from "../helpers/core";
-import { addAndProcess,  writeSourceFile } from "../helpers/documents";
+import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
 import { fakePrinter } from "../helpers/printer";
-
 
 /** A mark's left, top, width and height, in percent of its picture. */
 const place = (style: string) =>
@@ -65,11 +62,6 @@ function pack(body: string) {
   return { cover, rows, sheets };
 }
 
-
-
-
-
-
 /** A Citation of a Document's page, as a Mind holds one. */
 const citation = (
   document: Pick<Document, "id" | "name" | "contentHash">,
@@ -111,10 +103,7 @@ async function setUp({ printer }: { printer?: Printer } = {}) {
   return { core, mind, client, tides, moon, harbour, sources, dataDir };
 }
 
-
-
 describe("the source pack: after the file is gone, and without the page", () => {
-
   test("a Citation whose page wasn't saved gets a page with its quote as words, and says so; a deleted Document is named as it was", async () => {
     const { printed, printer } = fakePrinter();
     const { core, mind, client, tides, moon } = await setUp({ printer });
@@ -282,7 +271,6 @@ describe("the source pack: the numbers of the Mind's Citations", () => {
 });
 
 describe("the source pack: Chinese, a huge Mind, and the file", () => {
-
   test("a Mind of 300 Citations of as many Locations gets 300 pages and a cover list of 300 rows", async () => {
     const { printed, printer } = fakePrinter();
     const { core, mind, client, tides } = await setUp({ printer });

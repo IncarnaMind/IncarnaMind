@@ -8,23 +8,13 @@ import { type AnswerTools, createAiSdkAnswerEngine } from "../../src/core/answer
 import { countingJudges, type JudgeQuestion } from "../../src/core/answers/judge";
 import { endsAtLimit } from "../../src/core/providers/outputLimits";
 import type { TokenUsage } from "../../src/core/runs/engine";
-import {
-  
-  
-  
-  type ReportedUsage,
-  
-  scriptedModel,
-  
-} from "../helpers/models";
+import { type ReportedUsage, scriptedModel } from "../helpers/models";
 
 /** Tokens a request reports: `input` in, a tenth of it out. */
 const reported = (input: number): ReportedUsage => ({
   inputTokens: { total: input, noCache: input, cacheRead: undefined, cacheWrite: undefined },
   outputTokens: { total: input / 10, text: input / 10, reasoning: undefined },
 });
-
-
 
 /** Records each judge's question a model was asked. */
 const asking = () => {
@@ -39,10 +29,6 @@ const asking = () => {
 };
 
 describe("An Answer's stored usage", { timeout: 30_000 }, () => {
-
-
-
-
   // protects=a local model's retries of its quotes and its figures count where the Answer counts its own requests; fails_when=either retry's tokens are left out, as they were (#2817).
   test("counts a local model's retries of its quotes and its figures", async () => {
     const margin = "Gross margin 41.2% 38.9%";

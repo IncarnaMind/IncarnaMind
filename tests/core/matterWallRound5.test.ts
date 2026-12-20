@@ -1,10 +1,5 @@
 import { describe, expect, test } from "vitest";
 
-
-
-
-
-
 describe("probe #2167 round 5", { timeout: 60_000 }, () => {
   test("R10 backfill SQL: a no-Folder Note's Question in a Conversation filed in A", async () => {
     const { openDatabase } = await import("../../src/core/storage");
@@ -39,8 +34,4 @@ describe("probe #2167 round 5", { timeout: 60_000 }, () => {
     db.close();
     expect(rows[0]?.folder_asked_in).not.toBe("folder-a");
   });
-
-
-
-
 });

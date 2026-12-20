@@ -11,10 +11,6 @@ import { CLAIM_CHECK_INSTRUCTIONS } from "../../src/core/answers/claimedChanges"
 /** The rule the scripted judge keys on: present, it judges the change; absent, it reads the result claim as unbacked. */
 const RESULT_RULE = "this check judges only whether the change the sentence reports was made";
 
-
-
-
-
 describe("The claim check's result rule reaches the judge (#2652 plumbing)", {
   timeout: 60_000,
 }, () => {
@@ -36,6 +32,4 @@ describe("The claim check's result rule reaches the judge (#2652 plumbing)", {
     );
     expect(CLAIM_CHECK_INSTRUCTIONS).toContain("记录里那篇笔记没有改动而句子报告了结果");
   });
-
-
 });

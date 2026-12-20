@@ -211,7 +211,6 @@ describe("Saving a Checkpoint", () => {
     await expect(core.saveCheckpoint(mind.id, "accept")).rejects.toThrow(NotFoundError);
   });
 
-
   test("after five minutes without a change, an idle one is saved; quitting before then saves none", async () => {
     const dataDir = await createTempDataFolder();
     const core = startCore(dataDir);
@@ -602,7 +601,6 @@ describe("Comparing and restoring", () => {
 });
 
 const SPRING = "Spring tides happen at new moon and at full moon.";
-
 
 /*
  * A Checkpoint holds everything in a Note's document but its own choices (#2836): a change only to

@@ -11,17 +11,10 @@ import {
 import type { NodeJSON } from "../../src/core/answers/blocks";
 import { markdownToBlocks } from "../../src/core/answers/markdown";
 import { citationState } from "../../src/shared/citations";
-import {
-  
-  
-  
-  citingModel,
-  type ShownPassage,
-  setUpWithDocuments,
-} from "../helpers/citations";
+import { citingModel, type ShownPassage, setUpWithDocuments } from "../helpers/citations";
 import { startCore } from "../helpers/core";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
-import {   note, question, readMind, writeMind } from "../helpers/minds";
+import { note, question, readMind, writeMind } from "../helpers/minds";
 import { buildPdf } from "../helpers/pdf";
 
 /** Two pages about tides. */
@@ -108,8 +101,6 @@ const cell = (type: "tableHeader" | "tableCell", ...content: JSONContent[]): JSO
 const text = (value: string): JSONContent => ({ type: "text", text: value });
 
 describe("an Answer that writes a Markdown table", { timeout: 30_000 }, () => {
-
-
   test("while it streams, no pipes ever show as text, and the table only grows", async () => {
     const seen: NodeJSON[][] = [];
     for (let cut = 0; cut <= TABLE_ANSWER.length; cut++) {

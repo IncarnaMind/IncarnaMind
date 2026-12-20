@@ -290,4 +290,3 @@ test("framed facts still hear ordinary cite feedback and finish only after the r
   session.check();
   expect(session.finalCitation(1)).toMatchObject({ check: "found", quote: SAID });
 });
-

@@ -8,16 +8,15 @@ import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
 import type { Core } from "../../src/core";
 import type { SortWord } from "../../src/core/answers/checks/claims";
-import {    sentenceOf } from "../helpers/checks";
+import { sentenceOf } from "../helpers/checks";
 import { shownPassages } from "../helpers/citations";
 import { sortReply } from "../helpers/claimSentences";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
-import {  writeMind } from "../helpers/minds";
+import { writeMind } from "../helpers/minds";
 import {
   type GenerateCall,
-  
   type ModelCall,
   type ScriptedReply,
   scriptedModel,
@@ -123,12 +122,7 @@ const sortingInto = (word: (text: string) => SortWord) => (call: GenerateCall) =
   return { text: sortReply(call.prompt, word) };
 };
 
-
-
-
 describe.each(LANGUAGES)("check requests ($language)", (example) => {
-
-
   // protects=a Note longer than one sorting batch has its batches sorted at once on a cloud model (#2002); fails_when=each batch waits for the one before; no_claim=how long a real sort takes.
   test("a long Note's sorting batches go at once", async () => {
     const sentences = Array.from({ length: 25 }, (_, index) => example.sentence(index + 1));

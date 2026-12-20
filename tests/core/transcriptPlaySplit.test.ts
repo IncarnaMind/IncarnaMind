@@ -20,7 +20,6 @@ import {
   savedCues,
   toldCues,
   transcribingCore,
-  
   until,
 } from "../helpers/transcription";
 
@@ -173,7 +172,4 @@ describe("Splitting a line of a Transcript (#138)", { timeout: 60_000 }, () => {
     expect(text.split(`Speaker 1 · ${clockTime(cue.startMs)}`)).toHaveLength(3);
     core.close();
   });
-
 });
-
-

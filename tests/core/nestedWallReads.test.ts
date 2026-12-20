@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import {  recordSearches, setUpWithDocuments } from "../helpers/citations";
+import { recordSearches, setUpWithDocuments } from "../helpers/citations";
 import { type ModelCall, scriptedModel } from "../helpers/models";
 
 /**
@@ -15,7 +15,6 @@ const FILES = [
   { name: "Inner terms.txt", contents: `${INNER_TERMS}\n` },
   { name: "Open terms.txt", contents: "The terms outside every wall are net 90.\n" },
 ];
-
 
 const searchThenAnswer = (call: ModelCall) =>
   call.results.length === 0
@@ -47,7 +46,6 @@ async function setUp() {
   return { core, searches, outer, inner, noteOuter, noteInner, document };
 }
 
-
 const quote = (document: { id: string; contentHash: string }, text: string) => ({
   documentId: document.id,
   quote: text,
@@ -57,8 +55,6 @@ const quote = (document: { id: string; contentHash: string }, text: string) => (
 });
 
 describe("A wall inside a wall", { timeout: 30_000 }, () => {
-
-
   // protects=a Citation is read again only from its own side of a nested wall (#246, #1934); fails_when=either Note reads the other wall's Document again; no_claim=none beyond protects.
   test("neither Note reads the other wall's Document again", async () => {
     const { core, noteOuter, noteInner, document } = await setUp();

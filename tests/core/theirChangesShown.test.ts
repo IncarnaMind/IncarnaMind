@@ -12,7 +12,7 @@ import type { Core, ExportMindOptions } from "../../src/core";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
 import { editMind } from "../helpers/minds";
-import {  scriptedModels, streamingModel } from "../helpers/models";
+import { scriptedModels, streamingModel } from "../helpers/models";
 import { fakePrinter } from "../helpers/printer";
 import { paragraph, picture, run, wordFile } from "../helpers/word";
 import { importWordBytes } from "../helpers/wordMinds";
@@ -78,7 +78,6 @@ async function text(core: Core, mindId: string, options: Omit<ExportMindOptions,
 }
 
 describe("someone else's changes, shown as changes", { timeout: 30_000 }, () => {
-
   test("the pictures a Markdown preview lists follow the saved choice to accept someone's changes, as the export does (#2514)", async () => {
     const dataDir = await createTempDataFolder();
     const core = startCore(dataDir, {

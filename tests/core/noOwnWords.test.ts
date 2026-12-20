@@ -585,7 +585,6 @@ const expected = (shape: Shape) => (shape.anyOrder ? [...shape.after].sort() : s
 describe("A paragraph with no words of its own is never written over by a nameless line between two kept ones (#2356)", {
   timeout: 30_000,
 }, () => {
-
   test.each(SHAPES)("$case, from Edit with AI", async (shape) => {
     const { core, mind, client } = await onNote(shape, (call) =>
       /<passage>\n/.test(call.prompt) ? { text: rewrite(shape) } : { text: "Done." },

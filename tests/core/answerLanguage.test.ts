@@ -7,10 +7,6 @@ import {
   skillSetsLanguage,
 } from "../../src/core/answers/prompt";
 
-
-
-
-
 describe("The instructions on quotation marks and on what goes into a Mind", () => {
   test("words in quotation marks stay in the Document's language, a translation after them, and a Mind gets the same rules", () => {
     const system = documentInstructions("tools", { total: 1, names: ["Tides"] });
@@ -22,7 +18,6 @@ describe("The instructions on quotation marks and on what goes into a Mind", () 
     );
   });
 });
-
 
 describe("A Skill that names a language (#1273)", () => {
   test.each([

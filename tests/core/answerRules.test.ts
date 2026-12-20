@@ -2,12 +2,10 @@ import { describe, expect, test } from "vitest";
 import { createCitationSession } from "../../src/core/answers/citations";
 import {
   bracketedAmountsNote,
-  
   datedDocumentsNote,
   documentInstructions,
-  
 } from "../../src/core/answers/prompt";
-import {   shownPassages } from "../helpers/citations";
+import { shownPassages } from "../helpers/citations";
 
 /** A phrase of each rule, and of each rule's Chinese example. */
 const RULES = [
@@ -17,19 +15,10 @@ const RULES = [
   "较早的手册（2024 年 1 月）写的是 6 小时",
 ];
 
-
-
-
-
-
-
 const datesIn = (text: string) =>
   Object.fromEntries(shownPassages(text).map((passage) => [passage.document, passage.date]));
 
-
 describe("The Passages handed to the model", { timeout: 30_000 }, () => {
-
-
   test("carry no date when none is known", async () => {
     const passage = (documentId: string, documentName: string) => ({
       passageId: `${documentId}-1`,
@@ -65,8 +54,6 @@ describe("The Passages handed to the model", { timeout: 30_000 }, () => {
 });
 
 describe("The Answer instructions", { timeout: 30_000 }, () => {
-
-
   test.each(["tools", "structured-output", "none"] as const)(
     "have both rules when answering with %s, with markers only where the Answer cites",
     (mode) => {
@@ -238,7 +225,4 @@ describe("The note on Documents of different dates (#660)", { timeout: 30_000 },
     expect(datedDocumentsNote(handed(["Memo", "2025"], ["Handbook", null]))).toBe("");
     expect(datedDocumentsNote("No Passages in the User's Documents match this search.")).toBe("");
   });
-
-
-
 });

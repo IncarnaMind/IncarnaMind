@@ -7,7 +7,6 @@ import {
   CONTENT_SCHEMA_VERSION,
   CONTENT_SCHEMA_VERSION_KEY,
   type Core,
-  
   type Document,
   MIND_SETTINGS_FIELD,
 } from "../../src/core";
@@ -39,9 +38,7 @@ const SILT = "Rivers carry silt down to the delta.";
 const NEAP = "Neap tides are the smallest of the month, at the quarter moons.";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-
 const ARTICLE = readFileSync(new URL("../fixtures/web/article.html", import.meta.url), "utf8");
-
 
 /** Each live Document's place, as stored. */
 const places = (dataDir: string) =>
@@ -69,9 +66,7 @@ const identities = (documents: readonly Document[]) =>
     }))
     .sort((a, b) => a.id.localeCompare(b.id));
 
-
 describe("A Linked folder found somewhere else keeps its Documents", { timeout: 60_000 }, () => {
-
   test("copied to another computer, its files are compared by content: only what changed is processed", async () => {
     const dataDir = await createTempDataFolder();
     const drive = await createSourceFolder();
@@ -296,9 +291,7 @@ describe("The workspace and Minds' content schema version", { timeout: 30_000 },
   });
 });
 
-
 describe("Migration 58: a data folder made by the previous version", { timeout: 60_000 }, () => {
-
   test("relative paths are filled in for Linked folders on any system", () => {
     const db = openDatabase(":memory:");
     try {

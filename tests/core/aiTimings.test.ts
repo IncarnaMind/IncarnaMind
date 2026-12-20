@@ -87,7 +87,6 @@ const timingsIn = (dataDir: string) =>
   queryDatabase<TimingRow>(dataDir, "SELECT * FROM ai_timings ORDER BY started_at, rowid");
 
 describe("How long each AI request took, by flow (#1624)", () => {
-
   // protects=a request made outside any flow is still recorded, under its data flow, so a flow nobody tagged shows in the table by itself; a reply cut off before its end says so; fails_when=it is dropped, or a cut-off reply reads as finished; no_claim=which flows are tagged, which the flow tests cover.
   test("a request outside any flow is recorded under its data flow, and a cut-off reply says so", async () => {
     const { core, dataDir } = await cloudCore(thinkingModel({ ends: false }));

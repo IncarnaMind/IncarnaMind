@@ -11,26 +11,9 @@ import { CLAIM_CHECK_INSTRUCTIONS } from "../../src/core/answers/claimedChanges"
  * the live probes (tests/live/claimedCommands.live.test.ts).
  */
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 describe("A reply that says it changed what only the User changes (#2407)", {
   timeout: 60_000,
 }, () => {
-
-
-
   // protects=the claim check is told a card-pointing or completion sentence is about the record, not another action (#2252); fails_when=either clause is dropped; no_claim=the judge's verdicts.
   test("the claim check's instructions excuse pointing at the card and a completion sentence", () => {
     expect(CLAIM_CHECK_INSTRUCTIONS).toContain("points to the card under the reply");
@@ -45,7 +28,3 @@ describe("A reply that says it changed what only the User changes (#2407)", {
     );
   });
 });
-
-
-
-

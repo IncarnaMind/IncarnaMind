@@ -7,20 +7,7 @@ import { describe, expect, test } from "vitest";
 import { recheckKept } from "../../src/core/answers/citations";
 import type { RecheckDocuments } from "../../src/core/answers/recheckDocuments";
 
-
-
-
 describe("Quoted words, at the edges", { timeout: 30_000 }, () => {
-
-
-
-
-
-
-
-
-
-  
   describe("a Citation kept through Edit with AI", () => {
     const documentsWith = (text: string): RecheckDocuments => ({
       currentVersion: () => "v2",
@@ -73,5 +60,4 @@ describe("Quoted words, at the edges", { timeout: 30_000 }, () => {
       expect(now).not.toHaveProperty("quotedWords");
     });
   });
-
-  });
+});

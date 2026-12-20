@@ -1,11 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { withoutDeadMarkers } from "../../src/core/answers/citations";
 
-
-
-
-
-
 describe("The text without markers nothing backs", () => {
   // protects=a marker no Citation backs goes with the space before it unless a word follows, in English and Chinese, while a backed marker, a marker in code and a footnote definition stay; fails_when=a backed marker goes, code changes, or a definition loses its marker; no_claim=none beyond protects.
   test("goes with its space, and code, footnote definitions and backed markers stay", () => {

@@ -11,7 +11,12 @@
  * (./answerRules): the premise flagged first, the newer Document leading.
  */
 
-import { type AnswerRecord, type CitationRun, type GroupSummary, summariseGroup } from "../../lib/citations";
+import {
+  type AnswerRecord,
+  type CitationRun,
+  type GroupSummary,
+  summariseGroup,
+} from "../../lib/citations";
 import type { EvalLanguage, EvalQuestion } from "../../lib/evaluationSet";
 import { flagsPremise, newerLeads, opening } from "./answerRules";
 import { type Manifest, siblingsOf, withTranslations } from "./manifest";

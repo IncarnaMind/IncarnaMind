@@ -30,7 +30,7 @@ import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
 import { agentsAdapter, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { createTempDataFolder, startCore } from "../helpers/core";
-import {  createSourceFolder } from "../helpers/documents";
+import { createSourceFolder } from "../helpers/documents";
 
 const syncItem = (relPath: string, contentKey: string, text = "doc text") => ({
   relPath,
@@ -326,7 +326,6 @@ describe("conversationFiles review fixes (#4392)", () => {
       await core.close();
     }
   });
-
 
   it("ends switch-off Local mode cleanly on a corrupt state file and records revokeConsent clear failure with tool: null (Small points 1 & 2)", async () => {
     const dataDir = await createTempDataFolder();

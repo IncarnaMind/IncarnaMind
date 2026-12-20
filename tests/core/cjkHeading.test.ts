@@ -270,5 +270,4 @@ describe("A Chinese page's heading", { timeout: 30_000 }, () => {
     expect(texts["第三章.pdf"]).toContain("3.1 引言");
     expect(texts["说明书.pdf"]).toContain("四、滤网更换");
   });
-
 });

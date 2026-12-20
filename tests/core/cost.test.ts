@@ -19,7 +19,7 @@ import { createFakeBrowser, startFakeOpenAI } from "../helpers/chatgpt";
 import { createTempDataFolder, manualClock, queryDatabase, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
-import {  note,  writeMind } from "../helpers/minds";
+import { note, writeMind } from "../helpers/minds";
 
 type StreamResult = Awaited<ReturnType<MockLanguageModelV4["doStream"]>>;
 type StreamPart = StreamResult["stream"] extends ReadableStream<infer Part> ? Part : never;
@@ -240,7 +240,6 @@ describe("Recording", () => {
     );
   });
 
-
   test("a request the provider refuses before answering costs nothing, and isn't counted", async () => {
     const refusing = new MockLanguageModelV4({
       doStream: async () => {
@@ -421,7 +420,6 @@ describe("The monthly cap", () => {
     expect(summary.spentTowardCap?.amount).toBeCloseTo(inCurrency(spent, "USD", "CNY"), 10);
   });
 
-
   /** A reply that never ends, after `heard`: the app quits while it is open, as a crash would leave it. */
   const hangingAfter = (heard: StreamPart[]) =>
     new MockLanguageModelV4({
@@ -592,7 +590,6 @@ describe("Spending shows what was spent, and what is set aside apart (#891)", ()
     ]);
   });
 });
-
 
 describe("Plans", () => {
   test("a ChatGPT plan request records its tokens, reserves no dollars, and isn't stopped by the cap", async () => {

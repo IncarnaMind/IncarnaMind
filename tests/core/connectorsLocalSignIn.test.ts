@@ -1,6 +1,6 @@
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
-import type { Connector,  RemoteConnector } from "../../src/core";
+import type { Connector, RemoteConnector } from "../../src/core";
 import { translate } from "../../src/shared/i18n";
 import { waitForState } from "../helpers/connectors";
 import {
@@ -60,7 +60,6 @@ function authorizationServerElsewhere(fake: FakeRemote) {
 const heardByAuthorizationServer = (fake: FakeRemote) =>
   fake.requests.filter((request) => request.path.startsWith("auth:"));
 
-
 const remote = (connector: Connector | undefined): RemoteConnector => {
   if (connector?.transport !== "http") throw new Error("Not a remote Connector.");
   return connector;
@@ -93,13 +92,9 @@ async function signedInWiki(fake: FakeRemote) {
   return { core, id: added.id, clock, start };
 }
 
-
 describe("A Connector on this computer with its sign-in on another, in Local mode", {
   timeout: 40_000,
 }, () => {
-
-
-
   // protects=signing in to a held-back Connector is refused with the reason, and nothing is sent or opened; fails_when=a browser opens, or the far server hears anything; no_claim=none beyond protects.
   test("signing in to it starts nothing", async () => {
     const fake = await startFakeRemote();
@@ -141,7 +136,6 @@ describe("A Connector on this computer with its sign-in on another, in Local mod
     await core.setLocalOnly(false);
     expect(await traffic()).toEqual([fake.mcpOrigin, far]);
   });
-
 });
 
 describe("Why a sign-in is held back, in words", () => {

@@ -19,7 +19,3 @@ describe("The usual wait of a model", () => {
     expect(usualWait([...newestTen, ...Array.from({ length: 20 }, () => 90_000)])).toBe(8);
   });
 });
-
-
-
-

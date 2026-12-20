@@ -263,7 +263,6 @@ test("signing out still clears later headers and OAuth tokens when one header ca
   expect(report).toHaveBeenCalledWith(failed);
 });
 
-
 test.each(["http", "sse"] as const)(
   "a late unknown response id does not disconnect a ready %s server",
   async (connection) => {

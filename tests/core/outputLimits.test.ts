@@ -19,8 +19,8 @@ import {
 } from "../../src/core/providers/outputLimits";
 import { type MessageKey, translate } from "../../src/shared/i18n";
 import { checkGenerate, checkReply, type Plan } from "../helpers/checks";
-import {    setUpWithDocuments } from "../helpers/citations";
-import {  questionOf, type ScriptedReply, scriptedModel } from "../helpers/models";
+import { setUpWithDocuments } from "../helpers/citations";
+import { questionOf, type ScriptedReply, scriptedModel } from "../helpers/models";
 
 const ROOT = join(__dirname, "../..");
 
@@ -108,11 +108,8 @@ function checkModel({ cutVerdict = false } = {}) {
   );
 }
 
-
-
 /** The words of `key` in both languages, as the interface shows them. */
 const inBoth = (key: MessageKey) => [translate("en", key), translate("zh-CN", key)];
-
 
 describe("Every model call's output limit", () => {
   /** The core's source files, but its tests. */
@@ -189,9 +186,6 @@ describe("Every model call's output limit", () => {
     expect(found.length).toBeGreaterThan(5);
     expect(missing).toEqual([]);
   });
-
-
-
 
   // protects=a step never asks for more than the room its window keeps for a reply, so prompt and reply fit the model's window; fails_when=a step asks the table's 16,000 of a window that keeps 1,024 for the reply, and the provider refuses it (#2275).
   test("each step of a Run, and an Answer without Tools, within the room the window keeps for a reply", async () => {
@@ -296,8 +290,6 @@ describe("A kind with its own room", () => {
 });
 
 describe("A reply cut at its limit", () => {
-
-
   // protects=a check whose verdict was cut at its limit is Not checked, never Supported, with and without figures, and says why in English and Chinese; fails_when=the cut verdict is read as whole (#2275).
   test("leaves a check Not checked, where a whole verdict stands", async () => {
     const whole = await setUpWithDocuments(checkModel(), [LEASE]);
@@ -316,5 +308,4 @@ describe("A reply cut at its limit", () => {
       expect(words).not.toBe("claim.reason.cut-short");
     }
   });
-
 });

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
-import {  DATABASE_FILE } from "../../src/core";
+import { DATABASE_FILE } from "../../src/core";
 import { givesStructuredOutput, readsImages } from "../../src/core/providers/capabilities";
 import { catalogMenu } from "../../src/core/providers/catalog";
 import {
@@ -20,13 +20,7 @@ import {
   queryDatabase,
   startCore,
 } from "../helpers/core";
-import {
-  
-  replyingModel,
-  
-  scriptedModels,
-  streamingModel,
-} from "../helpers/models";
+import { replyingModel, scriptedModels, streamingModel } from "../helpers/models";
 
 /** Starts a core with a cloud provider the User has allowed Questions to go to. */
 async function startWithCloudModel(
@@ -53,7 +47,6 @@ function answerFetch(url: string, body: unknown) {
   return fetch;
 }
 
-
 describe("Models in the app, by the catalog", () => {
   test("image input, structured output and context come from the catalog when a model is prepared", async () => {
     const { core } = await startWithCloudModel({ kind: "anthropic", modelId: "claude-sonnet-5-5" });
@@ -67,10 +60,6 @@ describe("Models in the app, by the catalog", () => {
     // A cloud model's quotes are never asked for again (ADR-0007).
     expect(prepared.retryQuotes).toBeUndefined();
   });
-
-
-
-
 });
 
 describe("A provider's model list", () => {

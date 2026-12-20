@@ -529,7 +529,6 @@ describe("Recently deleted", { timeout: 30_000 }, () => {
 });
 
 describe("Recently deleted keeps the Folder an item was in (#2238)", { timeout: 30_000 }, () => {
-
   test("restoring the Folder first puts the Document back in it; restoring the Document alone puts it in no Folder", async () => {
     const { core, clock } = await start();
     const archive = await core.createLibraryGroup({ name: "Archive", description: "" });
@@ -601,7 +600,6 @@ describe("Recently deleted keeps the Folder an item was in (#2238)", { timeout: 
     await core.restore([{ kind: "document", id: leases.id }]);
     expect(await assignmentOf(core, leases.id)).toMatchObject({ groupId: archive.id });
   });
-
 
   test("a Folder deleted in the same moment as a Document, after it, is still the Folder it was in", async () => {
     const { core, clock } = await start();

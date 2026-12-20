@@ -391,9 +391,6 @@ describe("A Note imported from a file whose original isn't in the Library", () =
     },
     120_000,
   );
-
-
-
 });
 
 describe("A search that arrives after the core has closed", () => {

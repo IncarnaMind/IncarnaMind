@@ -34,7 +34,7 @@ import {
   type Plan,
   sentenceOf,
 } from "../helpers/checks";
-import {  shownPassages } from "../helpers/citations";
+import { shownPassages } from "../helpers/citations";
 import {
   createMemoryKeychain,
   createTempDataFolder,
@@ -51,7 +51,7 @@ import {
 } from "../helpers/documents";
 import { GIB } from "../helpers/localModels";
 import { connectToMind, type MindClient, typeInto } from "../helpers/mindClient";
-import {   readMind, writeMind } from "../helpers/minds";
+import { readMind, writeMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
 import { startOllamaServer } from "../helpers/ollama";
 import { buildPdf, type PdfPage } from "../helpers/pdf";
@@ -454,7 +454,6 @@ describe("Check for contradictions", () => {
   });
 });
 
-
 describe("A new version of a Document in the Folder", { timeout: 30_000 }, () => {
   test("has the Folder's Minds with cited claims checked in the background, and records what it found", async () => {
     const calls: ModelCall[] = [];
@@ -593,7 +592,6 @@ describe("A new version of a Document in the Folder", { timeout: 30_000 }, () =>
       { timeout: 10_000 },
     );
   });
-
 
   test("a claim whose reply never comes is given up after its time limit, and the run still records what it found", async () => {
     const never = new Promise<void>(() => undefined);

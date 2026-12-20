@@ -1,20 +1,13 @@
 import { createServer } from "node:http";
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
-import type {
-  
-  Connector,
-  ConnectorState,
-  Core,
-  RemoteConnector,
-} from "../../src/core";
+import type { Connector, ConnectorState, Core, RemoteConnector } from "../../src/core";
 import { waitForState } from "../helpers/connectors";
 import {
   createMemoryKeychain,
   createTempDataFolder,
   type MemoryKeychain,
   manualClock,
-  
   queryDatabase,
   startCore,
   type TestAdapters,
@@ -97,9 +90,6 @@ async function signedIn(overrides: TestAdapters = {}, model?: MockLanguageModelV
   expect(result).toMatchObject({ ok: true, connector: { state: "ready" } });
   return { ...setup, id: added.id };
 }
-
-
-
 
 const tokensIn = (keychain: MemoryKeychain, id: string) => {
   const raw = keychain.secrets.get(`connector:${id}:oauth-tokens`);
@@ -294,7 +284,6 @@ describe("Signing in", { timeout: 30_000 }, () => {
     });
   });
 
-
   test("a redirect that carries another state is refused, and the sign-in still finishes", async () => {
     const setup = await setUp();
     const added = await addWiki(setup);
@@ -457,7 +446,6 @@ describe("Signing in", { timeout: 30_000 }, () => {
 });
 
 describe("Tokens", { timeout: 30_000 }, () => {
-
   test("an access token that has expired is renewed before connecting", async () => {
     const clock = manualClock();
     const dataDir = await createTempDataFolder();
@@ -615,15 +603,9 @@ describe("Tokens", { timeout: 30_000 }, () => {
     expect(JSON.stringify(await setup.core.listConnectors())).not.toContain(manualSecret);
     expect(JSON.stringify(logged)).not.toContain(manualSecret);
   });
-
-
-
-
 });
 
 describe("Consent and removal", { timeout: 30_000 }, () => {
-
-
   test("a sign-in waits for the keychain: without safe storage, it doesn't start, and the Connector says why", async () => {
     const setup = await setUp({ keychain: createMemoryKeychain("unavailable") });
     const added = await addWiki(setup);
@@ -665,7 +647,6 @@ describe("Consent and removal", { timeout: 30_000 }, () => {
 });
 
 describe("Approvals and privacy", { timeout: 30_000 }, () => {
-
   test("the Privacy page lists connecting and signing in to remote Connectors as traffic without User content", async () => {
     const { core, fake, id } = await signedIn();
     const remoteTraffic = async () =>

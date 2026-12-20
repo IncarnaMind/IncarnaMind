@@ -21,11 +21,11 @@ import {
   sentenceOf,
   unsupportedReply,
 } from "../helpers/checks";
-import {  shownPassages } from "../helpers/citations";
+import { shownPassages } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
-import {   readMind, writeMind } from "../helpers/minds";
+import { readMind, writeMind } from "../helpers/minds";
 import {
   type GenerateCall,
   type ModelCall,
@@ -224,7 +224,6 @@ async function noteWith(setup: Setup, lines: readonly (readonly [string, ...JSON
   return { mindId: mind.id, client };
 }
 
-
 async function checkNote(setup: Setup, mindId: string, client: MindClient) {
   const run = await setup.core.checkMind({ requestId: randomUUID(), mindId, mode: "all" });
   expect(run).toMatchObject({ kind: "checked" });
@@ -260,7 +259,6 @@ const shownTo = (calls: readonly ModelCall[], sentence: string | null = null) =>
         ),
       ),
   );
-
 
 const outsideLine = (language: Language, name: string) =>
   translate(language, "claim.reason.outside-scope", { detail: name });
@@ -302,7 +300,6 @@ describe.each(["en", "zh-CN"] as const)("a Note citing an example Document (%s)"
     expect(shownTo(setup.calls)).not.toContain(words.report);
     setup.core.close();
   });
-
 
   // protects=find-support for one sentence and the evidence search a figure's Choose a Citation runs, asked for a Note that cites an example Document, read it as that Note's checks do; asked for another Note they don't (#3083); fails_when=a check from the Note leaves its cited example out, or another Note reaches it; no_claim=the figure schedule's own rows.
   test("find-support and the evidence search for it read it too; for another Note they don't", async () => {

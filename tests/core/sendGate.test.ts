@@ -7,15 +7,9 @@ import {
   lazyRerankingModel,
 } from "../../src/core/providers/lazyModel";
 import { createSendGate } from "../../src/core/sendGate";
-import { replyingModel,  } from "../helpers/models";
+import { replyingModel } from "../helpers/models";
 
 const OPENAI = "https://api.openai.com";
-
-
-
-
-
-
 
 describe("A key test's model at the gate", () => {
   const prompt = [{ role: "user" as const, content: [{ type: "text" as const, text: "Hi" }] }];

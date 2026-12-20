@@ -1,12 +1,6 @@
 import { describe, expect, test } from "vitest";
-import type {  UnreadFile } from "../../src/core";
+import type { UnreadFile } from "../../src/core";
 import { unreadDocumentsNote } from "../../src/core/answers/prompt";
-
-
-
-
-
-
 
 describe("unreadDocumentsNote", () => {
   const scan = (name: string): UnreadFile => ({

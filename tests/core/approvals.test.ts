@@ -1,21 +1,7 @@
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
-import type {
-  
-  
-  Connector,
-  Core,
-  
-  Keychain,
-} from "../../src/core";
-import {
-  logFileIn,
-  
-  
-  testProcesses,
-  tideServer,
-  waitForState,
-} from "../helpers/connectors";
+import type { Connector, Core, Keychain } from "../../src/core";
+import { logFileIn, testProcesses, tideServer, waitForState } from "../helpers/connectors";
 import {
   createMemoryKeychain,
   createTempDataFolder,
@@ -75,14 +61,7 @@ function acceptConsent(core: Core) {
   });
 }
 
-
-
-
-
-
 describe("Approval policies", { timeout: 30_000 }, () => {
-
-
   test("policies follow the sync-ready rules: UUIDs, timestamps and soft deletes", async () => {
     const { core, dataDir, connector } = await setUp(toolModel());
     const subject = { kind: "tool", connectorId: connector.id, tool: "book_boat" } as const;

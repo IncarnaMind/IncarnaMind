@@ -1,30 +1,8 @@
 import { describe, expect, test } from "vitest";
-import type {  ProviderError } from "../../src/core";
+import type { ProviderError } from "../../src/core";
 import { failureOf } from "../../src/core/answers/checks/checkResults";
 import { cellProblemMessage } from "../../src/shared/comparisons";
 import { translate } from "../../src/shared/i18n";
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 describe("Places that keep their own lines (#3045)", () => {
   const SMALL: ProviderError = {
@@ -56,4 +34,3 @@ describe("Places that keep their own lines (#3045)", () => {
     });
   });
 });
-

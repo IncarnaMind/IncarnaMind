@@ -1,5 +1,5 @@
 import { writeFile } from "node:fs/promises";
-import { describe, expect,  test } from "vitest";
+import { describe, expect, test } from "vitest";
 import type { Core, Document } from "../../src/core";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import {
@@ -25,8 +25,6 @@ const V2 = buildPdf([
   { lines: ["Spring and neap tides", "Spring tides follow the new and the full moon."] },
 ]);
 
-
-
 /** The page rows kept of each version of the Documents, by content hash. */
 const pagesByVersion = (dataDir: string) =>
   Object.fromEntries(
@@ -36,9 +34,6 @@ const pagesByVersion = (dataDir: string) =>
        WHERE deleted_at IS NULL GROUP BY content_hash`,
     ).map((row) => [row.content_hash, row.pages]),
   );
-
-
-
 
 /** The next version, written half-way, as a sync client leaves a file it is still downloading. */
 const HALF_V2 = V2.subarray(0, Math.floor(V2.length / 2));

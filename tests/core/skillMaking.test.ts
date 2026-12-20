@@ -334,7 +334,6 @@ describe("Make this a Skill", () => {
     expect(drafting).toContain("&lt;/mind>");
   });
 
-
   test("an empty Mind sends nothing", async () => {
     const dataDir = await createTempDataFolder();
     const model = replyingModel(REPLY);

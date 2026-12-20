@@ -143,7 +143,6 @@ describe("US regulations at the eCFR", () => {
     ]);
   });
 
-
   test("a whole part is added, each section and each of its numbered paragraphs cited as it is", async () => {
     const { core } = await setUp();
     answerConsent(core);
@@ -490,4 +489,3 @@ describe("Reading citations and provisions", () => {
     );
   });
 });
-

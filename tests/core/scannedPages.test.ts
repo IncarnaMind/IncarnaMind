@@ -18,14 +18,7 @@ import { SCAN_CURRENT_SINCE } from "../../src/core/documents/processing";
 import { createFakeTextRecognizer, type FakeScanScript } from "../../src/core/documents/scan/fake";
 import { BUILT_IN_TEXT_RECOGNITION_MODEL } from "../../src/core/documents/scan/model";
 import { openDatabase } from "../../src/core/storage";
-import {
-  
-  checkedResult,
-  citingModel,
-  
-  setUpWithDocuments,
-  
-} from "../helpers/citations";
+import { checkedResult, citingModel, setUpWithDocuments } from "../helpers/citations";
 import { createTempDataFolder, NO_MODEL_FILES, queryDatabase, startCore } from "../helpers/core";
 import { createSourceFolder, sha256, writeSourceFile } from "../helpers/documents";
 import { buildPdf, pdfAppearance } from "../helpers/pdf";
@@ -439,9 +432,6 @@ describe("Scanned pages are read on this computer (#397)", { timeout: 60_000 }, 
     again.close();
   });
 
-
-
-
   test("a re-check asks for a look at the page for a scan's unsure word, and only for one (#535)", async () => {
     const { recognizer } = countingRecognizer({
       pages: { 1: { lines: linesOf("en-clean"), unsure: ["convenience"] } },
@@ -474,9 +464,6 @@ describe("Scanned pages are read on this computer (#397)", { timeout: 60_000 }, 
       checkReason: null,
     });
   });
-
-
-
 
   test("a selection that covers a scan's unsure word is cited as Check the page, not refused (#535)", async () => {
     const line = "Ferry passengers rose to 74,450 against 61,200 a year earlier.";
@@ -601,8 +588,6 @@ describe("Scanned pages are read on this computer (#397)", { timeout: 60_000 }, 
       unsure: ["7a;45o"],
     });
   });
-
-
 
   test("pages that couldn't be read are named, and Retry reads only them", async () => {
     const dataDir = await createTempDataFolder();
@@ -729,7 +714,6 @@ describe("Scanned pages are read on this computer (#397)", { timeout: 60_000 }, 
       );
     },
   );
-
 
   test("pausing a Linked folder stops reading its scan, and resuming goes on from where it stopped", async () => {
     const dataDir = await createTempDataFolder();

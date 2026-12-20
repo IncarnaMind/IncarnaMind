@@ -1,17 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
-import type {  Document } from "../../src/core";
-import {  NO_SCOPE } from "../../src/shared/searchScope";
+import type { Document } from "../../src/core";
+import { NO_SCOPE } from "../../src/shared/searchScope";
 import { checkGenerate, checkReply, isCheckRun, type Plan } from "../helpers/checks";
-import {
-  
-  recordSearches,
-  setUpWithDocuments,
-  shownPassages,
-} from "../helpers/citations";
+import { recordSearches, setUpWithDocuments, shownPassages } from "../helpers/citations";
 import { connectToMind } from "../helpers/mindClient";
-import {   writeMind } from "../helpers/minds";
+import { writeMind } from "../helpers/minds";
 import { type ModelCall, type ScriptedReply, scriptedModel } from "../helpers/models";
 
 const FILES = [
@@ -97,7 +92,6 @@ async function setUp({ wall = true } = {}) {
   };
 }
 
-
 const sentSince = (calls: ModelCall[], from: number) =>
   calls
     .slice(from)
@@ -108,9 +102,6 @@ const sentSince = (calls: ModelCall[], from: number) =>
     .join("\n");
 
 describe("probe #2167 round 2", { timeout: 60_000 }, () => {
-
-
-
   test("O4 a check from N with all Documents never reads A or C", async () => {
     const s = await setUp();
     writeMind(s.clientN, [
@@ -297,9 +288,6 @@ describe("probe #2167 round 2", { timeout: 60_000 }, () => {
     expect(walled.sent).not.toContain("Client A lease");
     expect(JSON.stringify(walled.outcome)).not.toContain("Client A lease");
   });
-
-
-
 
   test("O11 checkClaim API with scope [A, C] (no Note) does not mix two walls", async () => {
     const s = await setUp();

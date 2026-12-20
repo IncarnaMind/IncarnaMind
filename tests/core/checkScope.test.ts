@@ -188,8 +188,6 @@ describe.each(["en", "zh-CN"] as const)("A check from a Mind (%s)", (language) =
     expect(checkedScope((await checkOf(unfiled.client)).check.scope)).toBeNull();
   });
 
-
-
   // protects=a change of the Mind's own scope marks the checks made before it for a re-check, and Check again looks in the new scope; fails_when=earlier checks still show their verdicts as if they held, or Check again searches the old scope; no_claim=a Folder move (#96's tests).
   test("a change of the Mind's scope marks its earlier checks for a re-check, and Check again looks in the new one", async () => {
     const { core, words, own, other, calls, handed } = await setUp(language);

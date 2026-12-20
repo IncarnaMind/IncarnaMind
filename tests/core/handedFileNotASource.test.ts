@@ -194,5 +194,4 @@ describe("a file an outside agent handed over", () => {
       ),
     ).toMatchObject({ status: "checked" });
   });
-
 });

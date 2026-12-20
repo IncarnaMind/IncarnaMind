@@ -91,7 +91,6 @@ async function setUp({ wall = true } = {}) {
   };
 }
 
-
 const citedSentence = async (
   s: Awaited<ReturnType<typeof setUp>>,
   sentence: string,
@@ -148,9 +147,6 @@ const checkOne = async (s: Awaited<ReturnType<typeof setUp>>, sentence: string) 
 };
 
 describe("probe #2167 round 4", { timeout: 60_000 }, () => {
-
-
-
   test("R7 not-found outside Citation, never checked: Not checked, kept-inside, no model call", async () => {
     const s = await setUp({ wall: false });
     await citedSentence(s, "The notice is 90 days.", "Termination notice: 45 days.", "not-found");

@@ -8,27 +8,14 @@
 import { readFileSync } from "node:fs";
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
-import type {
-  
-  
-  
-  
-  CoreAdapters,
-  
-} from "../../src/core";
-import { createTempDataFolder,  startCore } from "../helpers/core";
+import type { CoreAdapters } from "../../src/core";
+import { createTempDataFolder, startCore } from "../helpers/core";
 import { connectToMind } from "../helpers/mindClient";
-import {
-  judgesNothing,
-  
-  
-  scriptedModel,
-} from "../helpers/models";
+import { judgesNothing, scriptedModel } from "../helpers/models";
 import { connectorTo, startWeb, webSearchingModel } from "../helpers/web";
 
 const fixture = (name: string) =>
   readFileSync(new URL(`../fixtures/web/${name}`, import.meta.url), "utf8");
-
 
 const TEA = "http://encyclopedia.example/tea";
 const MEMBERS = "http://news.example/members";
@@ -37,11 +24,8 @@ const FOUND = [
   { url: MEMBERS, title: "Tea's history, for members" },
 ];
 
-
-
 /** Called each time the test web serves the tea page. */
 let servingTea = () => {};
-
 
 /** A core with `model` on Anthropic, Questions allowed to go there, web search on and allowed. */
 async function setUp(
@@ -101,25 +85,7 @@ async function setUp(
   return { core, dataDir, web, provider, asked, folder, mind, client };
 }
 
-
-
 describe("Web search in an Answer", { timeout: 30_000 }, () => {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   test("a User's save into a Folder deleted while it is saved files nowhere and says so", async () => {
     let release = () => {};
     const held = new Promise<void>((resolve) => {
@@ -169,16 +135,4 @@ describe("Web search in an Answer", { timeout: 30_000 }, () => {
       assignments.find((each) => each.documentId === saved.document.id)?.groupId ?? null,
     ).toBeNull();
   });
-
-
-
-
-
-
-
-
-
-
-
-
 });

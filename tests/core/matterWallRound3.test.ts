@@ -90,11 +90,7 @@ async function setUp({ wall = true } = {}) {
   };
 }
 
-
 describe("probe #2167 round 3", { timeout: 60_000 }, () => {
-
-
-
   test("R4 old outside Citation whose last result was not-found: check from N keeps it, not Supported", async () => {
     const s = await setUp({ wall: false });
     const selected = await s.core.citeSelection({
@@ -149,5 +145,4 @@ describe("probe #2167 round 3", { timeout: 60_000 }, () => {
     );
     expect(state).not.toBe("supported");
   });
-
 });

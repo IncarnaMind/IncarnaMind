@@ -7,15 +7,7 @@
 import { describe, expect, test } from "vitest";
 import { translate } from "../../src/shared/i18n";
 
-
-
 describe("What the meta line shows while an Answer is written", () => {
-
-
-
-
-
-
   test("each phase is said in English and in Chinese", () => {
     expect(translate("en", "answer.phase.waiting-for-consent")).toBe(
       "Waiting for your permission to send",

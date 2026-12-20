@@ -8,7 +8,6 @@ import {
   ANALYSIS_TABLE_ATTRIBUTE,
   ANALYSIS_TABLE_NODE,
   CALCULATED_FIGURE_NODE,
-  
   type ClaimCheckAttributes,
   type Document,
   MIND_CHECK_READ_FIELD,
@@ -22,12 +21,7 @@ import { installFigureRuns } from "../../src/shared/figureRuns";
 import { FORMULA_VERSION } from "../../src/shared/formula";
 import { LIBRARY_FACTS, versionsWithLibrary } from "../../src/shared/libraryFacts";
 import { createTempDataFolder, startCore } from "../helpers/core";
-import {
-  addAndProcess,
-  createSourceFolder,
-  
-  writeSourceFile,
-} from "../helpers/documents";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { unzip } from "../helpers/docx";
 import { connectToMind } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
@@ -218,8 +212,6 @@ describe("PR #4413 review regressions and parity checks", () => {
       core.close();
     }
   });
-
-
 
   test("Blocker 2c: blocksNeedDocuments returns false only for known safe prose nodes/attributes and true for charts, Analysis tables, unknown nodes, and unknown attributes", () => {
     const makeDoc = (build: (frag: Y.XmlFragment) => void) => {

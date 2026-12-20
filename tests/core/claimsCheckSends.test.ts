@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { AnswerToolCall, MindChange } from "../../src/core";
 import { unbackedClaims } from "../../src/core/answers/claimedChanges";
-import {   scriptedModel } from "../helpers/models";
+import { scriptedModel } from "../helpers/models";
 
 /**
  * What the check of what a reply says it changed is sent (#2969), through the core as the assistant
@@ -11,16 +11,6 @@ import {   scriptedModel } from "../helpers/models";
  * name, never its path; a command that failed by that it failed. The model's calls are scripted, and
  * so is the judge, which only reads what it was sent.
  */
-
-
-
-
-
-
-
-
-
-
 
 const MINDS = [
   { id: "q3-a", name: "Q3 review" },

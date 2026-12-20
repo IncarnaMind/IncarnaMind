@@ -13,7 +13,6 @@ import {
   CITATION_NODE,
   type Citation,
   CLAIM_CHECK_MARK,
-  
   MIND_CONTENT_FIELD,
   type NoteCitation,
 } from "../../src/core/api";
@@ -26,7 +25,7 @@ import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/
 import { checkingModel } from "../helpers/checks";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
-import { note, readMind,  writeMind } from "../helpers/minds";
+import { note, readMind, writeMind } from "../helpers/minds";
 
 const DOC_A = [
   "# Harbour Report",
@@ -338,8 +337,6 @@ describe("Citations before the stop, strict coverage, and no gaps across every N
     assertCleanLines(splitLines, "agent:multi-block-kept");
     expect(splitLines).toEqual(["First split paragraph[2].", "Bullet split with $10[1]."]);
   }, 120_000);
-
-
 
   // protects=conversation replies (replyBlocks) and Put it in the Note (replyBlocksToInsert) place Citations before stops, drop strictly covered repeats while keeping same-page distinct quotes, and preserve Check per-sentence Citation coverage; fails_when=replies or Put it in the Note leave Citations after stops or duplicate a Passage.
   it("conversation replies (replyBlocks) and Put it in the Note (replyBlocksToInsert)", () => {

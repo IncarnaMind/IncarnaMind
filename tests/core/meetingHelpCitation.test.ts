@@ -37,4 +37,3 @@ test.each([
     input: { citations: [{ marker: 1, passage: "P1", location: time, quote: words }] },
   });
 });
-

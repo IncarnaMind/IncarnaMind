@@ -1,19 +1,10 @@
-import { describe, expect,  test } from "vitest";
-import type {
-  
-  
-  
-  
-  
-  ProcessLauncher,
-  
-} from "../../src/core";
+import { describe, expect, test } from "vitest";
+import type { ProcessLauncher } from "../../src/core";
 import { CHAT_FLOW_SENDS } from "../../src/core/providers/chat";
 import { createProcessLauncher } from "../../src/main/processes";
-import { createTempDataFolder,  nextEvent, startCore } from "../helpers/core";
-import {  scriptedModel, scriptedModels } from "../helpers/models";
+import { createTempDataFolder, nextEvent, startCore } from "../helpers/core";
+import { scriptedModel, scriptedModels } from "../helpers/models";
 import { importSkill, simpleSkillMd, writeFolder } from "../helpers/skills";
-
 
 /** A Skill of tiny scripts, each doing one thing the tests look for. */
 const TOOLBOX = {
@@ -55,7 +46,6 @@ const TOOLBOX = {
   "scripts/convert.ts": 'console.log("typescript");\n',
 };
 
-
 /**
  * Starts processes with a small environment of the test process's (PATH,
  * HOME, temporary folders), and nothing else: no keys reach the scripts.
@@ -81,19 +71,6 @@ function scriptProcesses(extra: Record<string, string> = {}): ProcessLauncher {
   }
   return createProcessLauncher(async () => ({ ...env, ...extra }));
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 describe("The chat flow with Skill scripts", { timeout: 30_000 }, () => {
   test("with a cloud chat model, a Skill whose scripts can run makes chat ask again, for Tool results; turned off, it doesn't", async () => {

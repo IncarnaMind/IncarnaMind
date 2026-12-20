@@ -6,7 +6,7 @@ import { checkGenerate, checkReply, isCheckRun, type Plan, sentenceOf } from "..
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
-import { readMind,  writeMind } from "../helpers/minds";
+import { readMind, writeMind } from "../helpers/minds";
 import {
   type ModelCall,
   type ScriptedReply,
@@ -87,7 +87,6 @@ const BUDGETS: Budget[] = [
   },
 ];
 
-
 const promptOf = (call: ModelCall | undefined) =>
   (call?.options.prompt ?? [])
     .filter((message) => message.role === "user")
@@ -97,8 +96,6 @@ const promptOf = (call: ModelCall | undefined) =>
         : message.content.map((part) => ("text" in part ? part.text : "")).join(""),
     )
     .join("\n");
-
-
 
 async function budgetMind(budget: Budget, model: ReturnType<typeof scriptedModel>) {
   const dataDir = await createTempDataFolder();
@@ -123,11 +120,7 @@ async function budgetMind(budget: Budget, model: ReturnType<typeof scriptedModel
   return { core, client, mindId: mind.id, folderId: folder.id, reopen };
 }
 
-
-
 describe("A sentence's check reads the Passage its Citation quotes", () => {
-
-
   // protects=a check's search may name the Document a Citation quotes, as an Answer's may, and gets that Document's Passages; fails_when=it is told no Document has that name, as checks were before, and searches all of them; no_claim=none beyond protects.
   test("its search may name the Document the Citation quotes", async () => {
     const budget = BUDGETS[0] as Budget;

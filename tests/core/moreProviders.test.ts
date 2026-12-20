@@ -10,12 +10,11 @@ import type { ChatProviderKind } from "../../src/core/api";
 import { catalogModel } from "../../src/core/providers/catalog";
 import { catalogProvider, endpointOf } from "../../src/core/providers/catalog/providers";
 import { type ChatModelSpec, createAiSdkChatModel } from "../../src/core/providers/models";
-import {   setUpWithDocuments } from "../helpers/citations";
+import { setUpWithDocuments } from "../helpers/citations";
 import { fakeProvider, type Loose } from "../helpers/fakeProvider";
 import { replyingModel } from "../helpers/models";
 
 afterEach(() => vi.unstubAllGlobals());
-
 
 interface Case {
   kind: ChatProviderKind;
@@ -34,8 +33,6 @@ interface Case {
   carries?(body: Loose): void;
 }
 
-
-
 /** The catalog's provider and endpoint for a case. */
 function where(each: Case) {
   const provider = catalogProvider(each.kind);
@@ -45,9 +42,6 @@ function where(each: Case) {
   const url = new URL(endpoint.baseUrl);
   return { provider, endpoint, url, base: endpoint.baseUrl };
 }
-
-
-
 
 describe("Regions", () => {
   test("Qwen's regions are separate providers, each with its own key, models and endpoint", async () => {

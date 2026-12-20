@@ -1,40 +1,14 @@
 import { describe, expect, test } from "vitest";
-import {
-  type AnswerSteps,
-  
-  
-  
-  
-  
-  
-  
-  type MarkedCitation,
-} from "../../src/core";
+import { type AnswerSteps, type MarkedCitation } from "../../src/core";
 import {
   mergeStoredSteps,
-  
   STEP_KEYS,
   withStoredRawCells,
 } from "../../src/core/conversations/storedJson";
 
-
-
-
-
-
-
-
-
-
-
-
-
-
 describe("Stored Answers keep values and phases this version does not know (#3072)", {
   timeout: 60_000,
 }, () => {
-
-
   // protects=unknown values are carried only on an exact identity match (phase + at; coverage.used id; uncitedChecks sentence; Citation marker + documentId + quote and QuoteCell name + value), and any known optional key cleared by this version is removed from storage; fails_when=a positional or marker-only fallback attaches an unknown value to a different record, or a cleared known optional key comes back from the stored row; no_claim=none beyond protects.
   test("never attaches an unknown value to a different record at the same position or marker, and removes cleared known optional keys", () => {
     const rawSteps = JSON.stringify({
@@ -242,6 +216,4 @@ describe("Stored Answers keep values and phases this version does not know (#307
         .sort(),
     ).toEqual(Object.keys(STEP_KEYS).sort());
   });
-
-
 });

@@ -4,7 +4,7 @@ import { describe, expect, test } from "vitest";
 import type { ClaimCheckAttributes, Core } from "../../src/core";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { checkGenerate, checkReply, isCheckRun, type Plan } from "../helpers/checks";
-import {  type SourceFile, setUpWithDocuments } from "../helpers/citations";
+import { type SourceFile, setUpWithDocuments } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { waitForProcessing } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
@@ -278,7 +278,6 @@ describe("A saved web page as the opinion", { timeout: 30_000 }, () => {
     return { core, asking, client, web, reached, release };
   }
 
-
   test("a page the User saved counts as the opinion: it supports the sentence and is found there", async () => {
     const { core } = await setUp();
     const saved = await core.saveWebPage({ address: OPINION_ADDRESS, html: OPINION_PAGE });
@@ -299,7 +298,4 @@ describe("A saved web page as the opinion", { timeout: 30_000 }, () => {
       quote: `${LIEN}.`,
     });
   });
-
-
-
 });

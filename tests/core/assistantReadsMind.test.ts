@@ -8,18 +8,6 @@ import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core"
  * by its own rules, and the Answer records which Mind it read, and its version.
  */
 
-
-
-
-
-
-
-
-
-
-
-
-
 describe("The migration", () => {
   // protects=migration 72 gives a Question where the User was and an Answer the Mind it read, and is recorded; fails_when=a column is missing or the version isn't recorded; no_claim=what the columns hold, which the tests above cover.
   test("72 adds the focus and the Mind read to conversation messages", async () => {
@@ -41,4 +29,3 @@ describe("The migration", () => {
     ).toEqual([{ version: 72 }]);
   });
 });
-

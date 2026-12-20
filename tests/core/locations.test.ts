@@ -472,4 +472,3 @@ describe("A Location as the model writes it", () => {
     expect(resolve("p. 4", WORKBOOK)).toBeNull();
   });
 });
-

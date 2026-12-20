@@ -30,8 +30,6 @@ const ACROSS_BLOCKS_ZH = [
   { type: "paragraph", content: [{ type: "text", text: "后面还有 ] 这里。" }] },
 ];
 
-
-
 describe("display mathematics in Markdown", () => {
   test("a line that starts with \\[ and never closes it stays a paragraph, in English and Chinese", () => {
     expect(markdownToBlocks(UNCLOSED_EN)).toEqual([
@@ -166,6 +164,3 @@ describe("display mathematics in Markdown", () => {
     ]);
   });
 });
-
-
-

@@ -1,6 +1,6 @@
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
-import {  type ShownPassage, shownPassages } from "../helpers/citations";
+import { type ShownPassage, shownPassages } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { scriptedModel, scriptedModels } from "../helpers/models";
@@ -28,7 +28,6 @@ function modelling(plan: {
   });
 }
 
-
 async function setUp(
   model: MockLanguageModelV4,
   name: string,
@@ -50,13 +49,7 @@ async function setUp(
   return { core, file, document };
 }
 
-
-
-
 describe("a workbook's formulas in an Answer", () => {
-
-
-
   test("the viewer gets a workbook's text without the formulas and saved values only the core reads", async () => {
     const model = modelling({ query: "EBITDA", calls: [], answer: "Answered." });
     const { core, document } = await setUp(model, "dcf.xlsx", libreOfficeFixture("dcf"));
@@ -67,15 +60,4 @@ describe("a workbook's formulas in an Answer", () => {
       [],
     );
   });
-
-
-
-
-
-
-  
-
-
-
-
 });

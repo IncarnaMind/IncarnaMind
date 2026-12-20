@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { describe, expect, test } from "vitest";
 import { translate } from "../../src/shared/i18n";
-import {  setUpWithDocuments } from "../helpers/citations";
+import { setUpWithDocuments } from "../helpers/citations";
 import { waitForProcessing } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { readMind } from "../helpers/minds";
@@ -99,9 +99,6 @@ async function setUp(walls: { a?: boolean; b?: boolean } = { a: true, b: true })
   };
 }
 
-
-
-
 describe("an Answer's Citations copied out of a wall", () => {
   /** A paragraph citing the lease A with a quote it doesn't hold, checked found when cited. */
   const cited = (s: Setup) => [
@@ -191,11 +188,8 @@ describe("a Citation checked again names the Note it is for", () => {
   });
 });
 
-
-
 describe("a long paste saved as a Document from a Note's composer", () => {
   const OFFER = "The notice of the settlement offer zeta: 4 million omega.";
-
 
   test("from a Note outside every wall, it is in no Folder, as before", async () => {
     const s = await setUp();
@@ -255,14 +249,12 @@ describe("a long paste saved as a Document from a Note's composer", () => {
   });
 });
 
-
 describe("a long paste saved after its Note or conversation was deleted", () => {
   const OFFER = "The notice of the settlement offer zeta: 4 million omega.";
   const said = (key: Parameters<typeof translate>[1]) => ({
     message: translate("en", key),
     wording: { key },
   });
-
 
   test("in a walled Note deleted meanwhile, nothing is saved, not even outside the wall", async () => {
     const s = await setUp();

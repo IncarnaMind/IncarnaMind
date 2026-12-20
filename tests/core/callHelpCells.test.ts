@@ -123,7 +123,6 @@ describe("A call help Citation of a table row", { timeout: 120_000 }, () => {
     expect(answer.citations.map((citation) => citation.cells)).toEqual([NAMED]);
   });
 
-
   // protects=the cells are the Document's words as cited: a Document changed and read again later leaves a kept reply's cells as they were, as its quote is (#2847); fails_when=the cells are read again from the new version; no_claim=what the Citation's card says of the change.
   test("a Document changed later leaves the cells as cited", async () => {
     const { core, meeting } = await setUp();

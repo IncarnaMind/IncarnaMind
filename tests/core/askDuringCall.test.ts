@@ -81,7 +81,6 @@ async function written(core: Core, result: ConversationAskResult): Promise<Conve
 const ask = async (core: Core, meetingId: string, text: string) =>
   written(core, await core.askMeetingQuestion({ meetingId, text }));
 
-
 describe("Asking during a call", { timeout: 60_000 }, () => {
   test("a Question from the meeting's Mind goes with the transcript up to now, and its Answer cites a line by time; the note is untouched", async () => {
     const calls: ModelCall[] = [];
@@ -250,7 +249,4 @@ describe("Asking during a call", { timeout: 60_000 }, () => {
     expect(firstCall.system).toContain('"Them" is the other side of the call');
     expect(firstCall.system).toContain("never guess");
   });
-
-
-
 });

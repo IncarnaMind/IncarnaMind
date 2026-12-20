@@ -355,7 +355,6 @@ describe("Chat providers", () => {
       ),
     ).toBe(OPENAI_KEY);
   });
-
 });
 
 describe("Test connection", () => {

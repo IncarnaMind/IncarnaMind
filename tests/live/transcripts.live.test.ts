@@ -1,13 +1,7 @@
 import { readFile, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import type {
-  
-  
-  
-  
-  TranscriberListener,
-} from "../../src/core";
+import type { TranscriberListener } from "../../src/core";
 import { downloadModel } from "../../src/core/embedding/download";
 import {
   QWEN3_ASR_0_6B,
@@ -15,15 +9,10 @@ import {
   transcriptionModelFiles,
 } from "../../src/core/transcription/model";
 import { createSherpaEngine } from "../../src/core/transcription/sherpa";
-import { createTempDataFolder,  } from "../helpers/core";
+import { createTempDataFolder } from "../helpers/core";
 import { inProcessTranscriber } from "../helpers/transcription";
 
 const MODELS = process.env.INCARNAMIND_EVAL_MODELS ?? "";
-
-
-
-
-
 
 /** A 16-bit WAV's samples, as the fixtures keep them. */
 async function wavSamples(path: string): Promise<Int16Array> {

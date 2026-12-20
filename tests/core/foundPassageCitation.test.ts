@@ -3,7 +3,6 @@ import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { describe, expect, test } from "vitest";
 import {
   CITATION_NODE,
-  
   CLAIM_CHECK_MARK,
   type Core,
   type Document,
@@ -12,11 +11,11 @@ import {
 import { claimsOf, foundElsewhere } from "../../src/renderer/src/editor/claimChecks";
 import { noteHealth } from "../../src/renderer/src/editor/healthCounts";
 import { pendingProposals } from "../../src/shared/proposals";
-import { checkingModel,   type Plan } from "../helpers/checks";
+import { checkingModel, type Plan } from "../helpers/checks";
 import { setUpWithDocuments } from "../helpers/citations";
-import {  type MindClient } from "../helpers/mindClient";
-import { editMind, readMind,  writeMind } from "../helpers/minds";
-import {  type ModelCall } from "../helpers/models";
+import { type MindClient } from "../helpers/mindClient";
+import { editMind, readMind, writeMind } from "../helpers/minds";
+import { type ModelCall } from "../helpers/models";
 
 /*
  * A Passage a check finds that the sentence's Citations don't hold becomes a Citation in the
@@ -268,7 +267,3 @@ function storedAsBefore(block: JSONContent): JSONContent {
     })),
   };
 }
-
-
-
-

@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import type { AnalysisRuntime, OwnAiRunner } from "../../src/core/adapters";
 import { FAKE_PYTHON } from "../../src/core/analysis/fake";
-import type {  NoteTurnEvent } from "../../src/core/api";
+import type { NoteTurnEvent } from "../../src/core/api";
 import {
   type AnalysisJob,
   type AnalysisResult,
@@ -114,7 +114,6 @@ function createQueuedRuntime() {
 type ToolCallResult = { id: string | null; report: string };
 
 describe("Concurrent analysis waits across two conversations and one connected AI (#4213)", () => {
-
   // protects=stopping a Note conversation while its run_analysis call is waiting in the shared queue aborts that wait cleanly without disturbing another running analysis (#4213); fails_when=Stop hangs or cancels the sibling analysis
   it("stops a waiting Note conversation without disturbing another running analysis", async () => {
     const queued = createQueuedRuntime();

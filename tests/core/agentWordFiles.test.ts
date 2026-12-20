@@ -28,7 +28,7 @@ import {
   type RecordedMeeting,
   startMeetingAgentsCore,
 } from "../helpers/agents";
-import {  checkReply, type Plan } from "../helpers/checks";
+import { checkReply, type Plan } from "../helpers/checks";
 import { NO_MODEL_FILES, type TestAdapters, tickingClock } from "../helpers/core";
 import {
   addAndProcess,
@@ -52,8 +52,8 @@ import {
   structured,
 } from "../helpers/handedFiles";
 import { connectToMind } from "../helpers/mindClient";
-import { readMind,  writeMind } from "../helpers/minds";
-import {  type ModelCall } from "../helpers/models";
+import { readMind, writeMind } from "../helpers/minds";
+import { type ModelCall } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 import { expectOnlyGiven } from "../helpers/plantedWordFile";
 import { reviewedContract } from "../helpers/reviewedContracts";
@@ -196,8 +196,6 @@ const paragraphOf = (content: JSONContent[]): JSONContent => ({
   attrs: { id: randomUUID() },
   content,
 });
-
-
 
 /** A Citation of `document` as the editor keeps one, with an id of its own. */
 const citation = (
@@ -941,7 +939,6 @@ describe("a Word file IncarnaMind writes for an outside agent", () => {
       expect(readdirSync(join(linked, "Exports"))).toEqual([]);
     },
   );
-
 
   // protects=a Note naming what no shared Folder gives the agent is told the truth: a Citation of a Document no longer in the Library, or of the Library's own facts, refuses the file in words that say so and what the User can do; a chip of a Document deleted since is written, as read_mind already shows the agent its name (#3751); fails_when=the agent is told to ask for a Folder to be shared, or a chip's name blocks the file
   it.each(["en", "zh-CN"] as const)(

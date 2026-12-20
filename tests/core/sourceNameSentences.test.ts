@@ -20,15 +20,9 @@ import {
   type Plan,
   sentenceOf,
 } from "../helpers/checks";
-import {
-  
-  
-  citationOf,
-  setUpWithDocuments,
-  shownPassages,
-} from "../helpers/citations";
+import { citationOf, setUpWithDocuments, shownPassages } from "../helpers/citations";
 import { sortReply } from "../helpers/claimSentences";
-import {  FROM_CORE } from "../helpers/mindClient";
+import { FROM_CORE } from "../helpers/mindClient";
 import { readMind, writeMind } from "../helpers/minds";
 import {
   type GenerateCall,
@@ -238,7 +232,6 @@ function batchReply(call: GenerateCall, plans: Record<string, Plan>): GeneratedR
     }),
   };
 }
-
 
 /** What the scripted assistant answers, citing `quotes` as markers 1, 2…; with `write`, what it writes into a new Note. */
 interface Answering {
@@ -551,8 +544,6 @@ describe.each(LANGUAGES)("a sentence that only names its source ($language)", (e
     setup.core.close();
   });
 
-
-
   // protects=a cell that names two Documents it cites is read, as the rule leaves it (#3093); fails_when=it is left out; no_claim=what a real model judges it.
   test("a cell that names two Documents it cites is still read", async () => {
     const setup = await setUp(example);
@@ -582,4 +573,3 @@ describe.each(LANGUAGES)("a sentence that only names its source ($language)", (e
     setup.core.close();
   });
 });
-

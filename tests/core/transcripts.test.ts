@@ -29,7 +29,6 @@ async function documentOf(core: Core, documentId: string) {
 }
 
 describe("A Meeting's live Transcript", { timeout: 60_000 }, () => {
-
   test("the engine's process crashes mid-meeting: it starts again, the gap is marked, and filled from the audio at Stop", async () => {
     const dataDir = await createTempDataFolder();
     const { core, record, engineHost } = await transcribingCore(dataDir);

@@ -1,14 +1,8 @@
 import { existsSync } from "node:fs";
-import { lstat,  readdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { lstat, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import {
-  
-  
-  NotFoundError,
-  SKILL_LIMITS,
-  
-} from "../../src/core";
+import { NotFoundError, SKILL_LIMITS } from "../../src/core";
 import { createTempDataFolder, nextEvent, queryDatabase, startCore } from "../helpers/core";
 import {
   importSkill,
@@ -465,10 +459,3 @@ describe("Managing Skills", () => {
     ]);
   });
 });
-
-
-
-
-
-
-

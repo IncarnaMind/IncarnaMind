@@ -84,10 +84,4 @@ describe("the examples' Documents", () => {
     const after = await core.searchDocumentText("Northwind Retail", { limit: 200 });
     expect(after.map((each) => each.documentId)).toEqual([own.id]);
   });
-
-
-
-
-
-
 });

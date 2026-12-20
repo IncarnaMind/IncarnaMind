@@ -1,14 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { createWindowPresence } from "../../src/core/windowPresence";
 
-
 describe("Which window holds what (#2921)", () => {
-
-
-
-
-
-
   // protects=one feature failing to let go leaves the others told, and its failure reported; fails_when=the failure stops the rest or is dropped; no_claim=what the host logs.
   test("a feature that fails to let go doesn't stop the next, and is reported", () => {
     const told: string[] = [];

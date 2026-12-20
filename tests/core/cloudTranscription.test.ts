@@ -567,7 +567,6 @@ describe("Cloud transcription with the User's own key", { timeout: 60_000 }, () 
     core.close();
   });
 
-
   test("Soniox keeps transcribing live while it processes audio without finalizing its words", async () => {
     let processedMs = 0;
     const text = "Let’s review the budget.";

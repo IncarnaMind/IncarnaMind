@@ -3,13 +3,7 @@ import { type Core, type Document, InvalidInputError, NotFoundError } from "../.
 import { documentInstructions } from "../../src/core/answers/prompt";
 import { readClaimCheck } from "../../src/shared/claimChecks";
 import { checkingModel } from "../helpers/checks";
-import {
-  
-  
-  
-  citingModel,
-  setUpWithDocuments,
-} from "../helpers/citations";
+import { citingModel, setUpWithDocuments } from "../helpers/citations";
 import { createTempDataFolder, nextEvent, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 
@@ -103,7 +97,6 @@ describe("A Document the User keeps as their own workings", () => {
       "Workings",
     ]);
   });
-
 
   test("is still searched, but a check's evidence never comes from it, and it is named where it matched", async () => {
     const { core, documents } = await setUpWithDocuments(citesEverything(), [REPORT, WORKINGS]);

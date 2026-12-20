@@ -1,9 +1,9 @@
 import { describe, expect, test } from "vitest";
-import type { AnswerToolCall,  } from "../../src/core";
+import type { AnswerToolCall } from "../../src/core";
 import { toolClaimsIn, unrunToolClaims } from "../../src/core/answers/claimedTools";
 import { answerEnded } from "../helpers/citations";
 import { createTempDataFolder } from "../helpers/core";
-import {  scriptedModel, scriptedModels } from "../helpers/models";
+import { scriptedModel, scriptedModels } from "../helpers/models";
 import { transcribingCore, until } from "../helpers/transcription";
 
 /**
@@ -182,15 +182,7 @@ describe("What a reply says a Tool did", () => {
   });
 });
 
-
-
-
-
-
 describe("A reply that says a Tool ran when none did", { timeout: 60_000 }, () => {
-
-
-
   // protects=one-click help is read by its own panel, so a claim in its reply is neither asked about nor lined; fails_when=the check runs there; no_claim=that the panel's shape is right.
   test("a help Answer is left to its own flow", async () => {
     const model = scriptedModel(() => ({
@@ -216,11 +208,4 @@ describe("A reply that says a Tool ran when none did", { timeout: 60_000 }, () =
     expect(answer.steps).not.toHaveProperty("unrunTools");
     expect(answer.steps).not.toHaveProperty("askedAgainFor");
   });
-
-
-
-
-
-
-
 });

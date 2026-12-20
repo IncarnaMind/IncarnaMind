@@ -10,8 +10,6 @@ import {
   writesThenCites,
 } from "../../src/core/providers/catalog/answerPaths";
 
-
-
 describe("The Answer paths beside the catalog", { timeout: 30_000 }, () => {
   // protects=only the models whose gate passed answer call help in one reply, and only in call help (#3354); fails_when=Claude Haiku 5.5 or Sonnet 5.5, which missed it, are listed, Sol answers any other flow in one reply, or a dated model id isn't read as its model; no_claim=the gate's numbers, in eval/speed/gates/call-help-one-reply.md.
   test("GPT-6.1 Sol answers call help in one reply, on OpenAI and OpenRouter; the Claude models and other flows don't", () => {
@@ -72,6 +70,4 @@ describe("The Answer paths beside the catalog", { timeout: 30_000 }, () => {
     expect(writesThenCites(haiku, "question", { writesThenCites: () => undefined })).toBe(false);
     expect(writesThenCites(other, "question", { writesThenCites: () => true })).toBe(true);
   });
-
-
 });

@@ -1,16 +1,15 @@
 # Harness bake-off
 
-`npm run eval:harness` asks the same requests of IncarnaMind's Run engine and of two outside agent harnesses, on the same model, with the same Document and Citation Tools (#1208). Only the harness differs, so the results say how much the loop itself adds. Neither `npm test` nor CI runs it.
+`npm run eval:harness` asks the same requests of two outside agent harnesses (Claude Code and Codex CLI), on the same model, with the same Document and Citation Tools through IncarnaMind's MCP server (#1208). Neither `npm test` nor CI runs it. (The built-in `incarnamind` arm was removed with the built-in asking methods in #4689.)
 
 ## The harnesses
 
-- **(a) IncarnaMind:** the assistant, asked through the core as `npm run eval:everyday` asks it (`eval/everyday/asking.ts`), with its own Tools, instructions and checks.
-- **(b) Claude Code**, headless: `claude --bare -p`.
-- **(c) Codex CLI**: `codex exec --json`.
+- **Claude Code**, headless: `claude --bare -p`.
+- **Codex CLI**: `codex exec --json`.
 
-(b) and (c) reach the Documents only through IncarnaMind's own MCP server (#351), through `shim.ts`, which speaks the app's handshake and shows them six Tools: `search`, `read_passages`, `cite`, `check_citations`, `list_minds` and `read_mind`. `show_citation` is hidden, since it opens a window. Each run gets a new pairing over every Document of its library, the same Documents (a) searches. The server's instructions and the Agent Skill reach them as the app ships them (`wording.ts`), without what they say of the hidden Tool; the Skill's text goes through each harness's own instructions channel (`--append-system-prompt`, `developer_instructions`), since with its built-in Tools off a harness can't open a Skill's file.
+Both reach the Documents only through IncarnaMind's own MCP server (#351), through `shim.ts`, which speaks the app's handshake and shows them six Tools: `search`, `read_passages`, `cite`, `check_citations`, `list_minds` and `read_mind`. `show_citation` is hidden, since it opens a window. Each run gets a new pairing over every Document of its library. The server's instructions and the Agent Skill reach them as the app ships them (`wording.ts`), without what they say of the hidden Tool; the Skill's text goes through each harness's own instructions channel (`--append-system-prompt`, `developer_instructions`), since with its built-in Tools off a harness can't open a Skill's file.
 
-Every built-in Tool of (b) and (c) is off:
+Every built-in Tool of both harnesses is off:
 
 - **Claude Code:** `--tools ""`, `--strict-mcp-config` and `--allowedTools` for IncarnaMind's six; anything else would ask, and nobody answers (`--permission-prompts none`). `--bare` reads Anthropic's credentials only from `ANTHROPIC_API_KEY`.
 - **Codex:** the shell, images, the web, plugins, apps, subagents and the rest are turned off (`CODEX_OFF` in `codex.ts`), with the read-only sandbox, no user config or rules, and analytics off. The Tools each request offers are kept in the run's record, those Code Mode sends as `additional_tools` included, so one left on shows. Codex 0.162 still offers a few whatever the flags: its MCP resource Tools and `request_user_input`, and in Code Mode also `apply_patch` and its sub-agent Tools. The read-only sandbox refuses a write, and a call to any of them shows in the run's record. On GPT-6.1 Sol, Codex offers the Tools through its Code Mode: the model calls the same Tools from a JavaScript cell.

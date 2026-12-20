@@ -7,17 +7,15 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { type CitationRun,  summariseGroup } from "../../eval/lib/citations";
-import {  readConfig } from "../../eval/lib/config";
+import { type CitationRun, summariseGroup } from "../../eval/lib/citations";
+import { readConfig } from "../../eval/lib/config";
 import type { EvalQuestion } from "../../eval/lib/evaluationSet";
 import { expectedCounts, summariseHanded } from "../../eval/lib/handed";
-import { type EvalReport,  writeReports } from "../../eval/lib/report";
+import { type EvalReport, writeReports } from "../../eval/lib/report";
 import { GATING_MODE, summarise } from "../../eval/lib/retrieval";
 import {
   type AnswerTiming,
   answerOptionsOf,
-  
-  
   firstKeptText,
   isWrittenTwice,
   spreadOf,
@@ -44,12 +42,6 @@ const CHAT = {
   endpoint: null,
   citing: null,
 } as const;
-
-
-
-
-
-
 
 describe("The first text of an Answer", () => {
   test("is the first text that stays: a preamble taken back doesn't count", () => {
@@ -94,7 +86,6 @@ describe("The written-twice check", () => {
   });
 });
 
-
 describe("Tuning the search Tool for Answers", () => {
   test("INCARNAMIND_EVAL_RERANK_DEPTH takes a number or off, and INCARNAMIND_EVAL_MAX_PASSAGES a number", () => {
     expect(readConfig("/repo", {})).toMatchObject({ rerankDepth: null, maxPassages: null });
@@ -112,8 +103,6 @@ describe("Tuning the search Tool for Answers", () => {
       "INCARNAMIND_EVAL_MAX_PASSAGES must be a whole number",
     );
   });
-
-
 
   test("is read from the run's settings", () => {
     expect(answerOptionsOf({ chat: null, rerankDepth: null, maxPassages: null })).toEqual({
@@ -191,7 +180,6 @@ const reportOf = (citations: CitationRun) =>
   }) satisfies EvalReport;
 
 describe("The reports", () => {
-
   test("have no timing section without a chat model's Answers", async () => {
     const results = await mkdtemp(join(tmpdir(), "timing-report-"));
     const run = {

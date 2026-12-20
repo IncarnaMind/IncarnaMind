@@ -6,15 +6,14 @@
  */
 import { randomUUID } from "node:crypto";
 import { describe, expect, test } from "vitest";
-import type {   SearchScope } from "../../src/core/api";
+import type { SearchScope } from "../../src/core/api";
 import { checkReply, isCheckRun } from "../helpers/checks";
-import {  citingModel, setUpWithDocuments } from "../helpers/citations";
+import { citingModel, setUpWithDocuments } from "../helpers/citations";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
 import {
   judgesNothing,
   type ModelCall,
-  
   type ScriptedReply,
   scriptedModel,
 } from "../helpers/models";
@@ -44,10 +43,6 @@ const folderScope = (folderId: string): SearchScope => ({
   tagIds: [],
   documentIds: [],
 });
-
-
-
-
 
 describe("A Mind's own Search scope everywhere else", { timeout: 30_000 }, () => {
   // protects=suggestions while writing take the same rule: a Mind in an empty Folder counts every Document; fails_when=it reports no Documents; no_claim=the suggestion itself.
@@ -91,5 +86,4 @@ describe("A Mind's own Search scope everywhere else", { timeout: 30_000 }, () =>
 
     expect(result.kind).toBe("checked");
   });
-
 });

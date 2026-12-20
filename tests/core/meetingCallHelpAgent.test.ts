@@ -76,7 +76,6 @@ test.each(["claude-code", "codex"] as const)(
   },
 );
 
-
 test("revoking access during an external answer cancels it before it reaches the thread", async () => {
   const delayed = Promise.withResolvers<string>();
   const run = vi.fn<Run>(() => delayed.promise);

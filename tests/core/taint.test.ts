@@ -150,7 +150,3 @@ describe("A Run is tainted once it has read untrusted content", () => {
     ]);
   });
 });
-
-
-
-

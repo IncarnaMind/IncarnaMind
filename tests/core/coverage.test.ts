@@ -9,7 +9,6 @@ import {
   namedCoverage,
 } from "../../src/core/answers/coverage";
 
-
 describe("What a Question asks of the Documents in scope", () => {
   // protects=a summary of the set, in English and Chinese, asks about each Document; fails_when=one reads as an ordinary Question; no_claim=every wording.
   test.each([
@@ -211,11 +210,6 @@ describe("The ask when a reply leaves out Documents (#894)", () => {
   });
 });
 
-
-
-
-
-
 describe("A name in the Question that fits several Documents (#1512)", () => {
   const contract = { id: "contract", name: "劳动合同-王芳" };
   const minutes = { id: "minutes", name: "会议纪要（2026年第三季度）" };
@@ -405,5 +399,3 @@ describe("A name in the Question that fits several Documents (#1512)", () => {
     ]);
   });
 });
-
-

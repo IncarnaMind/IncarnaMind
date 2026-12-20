@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
-import {   type Document } from "../../src/core/api";
+import { type Document } from "../../src/core/api";
 import { createDocuments } from "../../src/core/documents";
 import { statIdentity } from "../../src/core/documents/files";
 import {
@@ -14,14 +14,12 @@ import type { SearchEmbedder } from "../../src/core/embedding/active";
 import { createFolders } from "../../src/core/folders";
 import { type Database, openDatabase } from "../../src/core/storage";
 import { readStoredSpeakers } from "../../src/shared/speakers";
-import { createTempDataFolder,  startedBefore } from "../helpers/core";
+import { createTempDataFolder, startedBefore } from "../helpers/core";
 
 const NOW = "2026-12-15T09:00:00.000Z";
 const OLDER = "2026-12-14T09:00:00.000Z";
 const NEWER = "2026-12-16T09:00:00.000Z";
 const BASE_CREATED_MS = Date.parse("2026-12-01T00:00:00.000Z");
-
-
 
 function inertEmbedder(): SearchEmbedder {
   return {
@@ -527,8 +525,6 @@ async function assertBulkReadParity(count: number): Promise<void> {
 }
 
 describe("PR #4413 follow-ups (#4411)", () => {
-
-
   for (const count of [1, 500, 501] as const) {
     test(`readingNames and listForCheckRecord match the per-Document reads at ${count} Documents`, async () => {
       await assertBulkReadParity(count);

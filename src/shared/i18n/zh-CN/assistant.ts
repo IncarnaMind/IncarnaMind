@@ -10,8 +10,6 @@ export const messages = {
   "assistant.place.under": "在“{heading}”下",
   "assistant.question.quote": "针对：",
   "assistant.question.quoteGone": "（已删除）",
-  "assistant.quote.leftOut": "“{document}”中选中的文字没有发送：那里已没有这些文字。",
-  "assistant.quote.leftOut.deleted": "“{document}”中选中的文字没有发送：该文档已被删除。",
   "assistant.searchesAll": "搜索全部文档",
   "assistant.several.headings": "有 {count} 个标题叫“{name}”：{places}。要改哪一个？",
   "assistant.several.paragraphs": "有 {count} 个段落以“{name}”开头：{places}。是哪一个？",

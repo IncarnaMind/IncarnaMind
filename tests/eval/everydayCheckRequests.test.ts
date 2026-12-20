@@ -5,11 +5,11 @@
  */
 import type { LanguageModelV4Prompt } from "@ai-sdk/provider";
 import { describe, expect, test } from "vitest";
-import {   } from "../../eval/everyday/asking";
+import {} from "../../eval/everyday/asking";
 import { heardChecks } from "../../eval/everyday/checkRequests";
 import { checkCitedSentences } from "../../eval/everyday/support";
 import { watchTokens } from "../../eval/lib/tokens";
-import {  checkingModel,   } from "../helpers/checks";
+import { checkingModel } from "../helpers/checks";
 import { type SourceFile, setUpWithDocuments } from "../helpers/citations";
 
 const asked = (sentence: string): LanguageModelV4Prompt[number] => ({
@@ -179,6 +179,3 @@ describe("Hearing a cited sentence's check through the Library's chat model", ()
     ).toBe(true);
   });
 });
-
-
-

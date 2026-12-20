@@ -11,12 +11,7 @@ import { prosemirrorToYXmlFragment } from "@tiptap/y-tiptap";
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
-import {
-  
-  GENERATED_MARK,
-  MIND_CONTENT_FIELD,
-  PROPOSAL_INSERT_MARK,
-} from "../../src/core";
+import { GENERATED_MARK, MIND_CONTENT_FIELD, PROPOSAL_INSERT_MARK } from "../../src/core";
 import {
   ChangeRefused,
   type NamedChange,
@@ -30,15 +25,14 @@ import { proposeRewrite, readSelection } from "../../src/core/proposals/write";
 import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
 import { translate } from "../../src/shared/i18n";
 import {
-  
   pendingProposals,
   proposalRequestOf,
   recordProposalRequest,
 } from "../../src/shared/proposals";
-import {  setUpWithDocuments } from "../helpers/citations";
+import { setUpWithDocuments } from "../helpers/citations";
 import { wholeParagraph } from "../helpers/editing";
 import type { MindClient } from "../helpers/mindClient";
-import { heading, note,  readMind, writeMind } from "../helpers/minds";
+import { heading, note, readMind, writeMind } from "../helpers/minds";
 import { type ModelCall, type ScriptedReply, scriptedModel } from "../helpers/models";
 
 const CLOCK = "2026-11-08T09:00:00.000Z";
@@ -121,9 +115,6 @@ async function noteOf(
 
 const idOf = (client: MindClient, index: number) => String(readMind(client).child(index).attrs.id);
 
-
-
-
 /** What the agent writes with, as the MCP Tool gives it (../../src/core/agents/access.ts). */
 const agentOptions = (request: string): ProposeOptions => {
   let ids = 0;
@@ -140,19 +131,6 @@ const agentOptions = (request: string): ProposeOptions => {
     newId: () => `${request}-${++ids}`,
   };
 };
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 /** A standalone Note with one paragraph of the User's, as the outside agent's writer gets it. */
 function standalone(text: string) {
@@ -326,7 +304,6 @@ describe("Merged, a change may add Proposals and nothing else", () => {
     },
   );
 });
-
 
 describe("Regenerate makes a change again as it was asked", { timeout: 60_000 }, () => {
   test.each(LANGUAGES)(

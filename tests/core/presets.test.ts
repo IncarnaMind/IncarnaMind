@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { InvalidInputError } from "../../src/core";
 import type { CatalogProvider } from "../../src/core/providers/catalog";
 import { createAiSdkChatModel } from "../../src/core/providers/models";
-import {   setUpWithDocuments } from "../helpers/citations";
+import { setUpWithDocuments } from "../helpers/citations";
 import { fakeProvider, type RecordedRequest } from "../helpers/fakeProvider";
 import { replyingModel } from "../helpers/models";
 
@@ -34,13 +34,9 @@ vi.mock("../../src/core/providers/catalog/presets", async (importOriginal) => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-
-
-
 const posts = (requests: RecordedRequest[]) => requests.filter((each) => each.method === "POST");
 
 describe("Presets on the shared OpenAI-compatible path", () => {
-
   test("two presets are two providers with their own keys and their own consent", async () => {
     const { core } = await setUpWithDocuments(replyingModel(), [], {
       createChatModel: createAiSdkChatModel,

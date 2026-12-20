@@ -10,7 +10,7 @@
 import { readdir, realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { describe, expect, test } from "vitest";
-import type {  PageLook } from "../../src/core";
+import type { PageLook } from "../../src/core";
 import { licenceOf } from "../../src/core/sources/licences";
 import { createPace } from "../../src/core/sources/pace";
 import { queryDatabase } from "../helpers/core";
@@ -619,7 +619,6 @@ describe("Find sources: adding", () => {
     });
   });
 });
-
 
 describe("Licences, as providers write them", () => {
   test("an id or a Creative Commons address is a licence; words about reuse are none", () => {

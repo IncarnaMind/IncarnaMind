@@ -14,7 +14,7 @@ import { checkReply } from "../helpers/checks";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { addAndProcess, waitForProcessing, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
-import { editMind, heading, note,  readMind, writeMind } from "../helpers/minds";
+import { editMind, heading, note, readMind, writeMind } from "../helpers/minds";
 import { scriptedModel, scriptedModels } from "../helpers/models";
 
 const CLAIM = "Harbours publish the times of high water every week.";
@@ -191,7 +191,6 @@ describe("Using a Mind as a source", () => {
       expect.objectContaining({ documentId: document.id, reason: "own-note" }),
     );
   });
-
 
   test("a check finds support in another Mind's note and never in its own", async () => {
     const { core } = await setUp();

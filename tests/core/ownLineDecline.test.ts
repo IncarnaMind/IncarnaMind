@@ -7,7 +7,7 @@ import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
 import { EDIT_INSTRUCTIONS, EDIT_INSTRUCTIONS_NAMED } from "../../src/core/edits/prompt";
 import { setUpWithDocuments } from "../helpers/citations";
-import {  shownWithChanges, writeMind } from "../helpers/minds";
+import { shownWithChanges, writeMind } from "../helpers/minds";
 import {
   judgesNothing,
   type ModelCall,
@@ -95,7 +95,6 @@ describe("A decline: a reply that is why alone", () => {
       expect(result).toEqual({ kind: "unchanged", said: each.why });
       expect(shownWithChanges(client)).toEqual([each.first, SECOND]);
     });
-
   });
 
   // protects=Improve, which is asked without paragraph names, can decline the same way, and its instructions say how; fails_when=a why line alone fails or writes something, or the instructions without names don't tell the model how to decline; no_claim=whether a real model follows them.

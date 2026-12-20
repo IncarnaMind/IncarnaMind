@@ -8,23 +8,10 @@ import { datedDocumentsNote, fileDatesNote } from "../../src/core/answers/prompt
  * as a newcomer asks: what the model is sent, and what the User sees.
  */
 
-
-
-
-
-
-
-
-
-
-
-
 for (const language of ["en", "zh-CN"] as const) {
   describe(`A contract whose text gives no date, in ${language === "en" ? "English" : "Chinese"}`, {
     timeout: 60_000,
-  }, () => {
-
-  });
+  }, () => {});
 }
 
 describe("Passages dated by their file", () => {

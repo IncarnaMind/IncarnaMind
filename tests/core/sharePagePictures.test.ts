@@ -1,21 +1,9 @@
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { describe, expect, test } from "vitest";
-import type {   DrawnPage } from "../../src/core";
+import type { DrawnPage } from "../../src/core";
 import { drawPictures, planPicture } from "../../src/core/exports/sharedPictures";
 
-
-
-
-
-
-
-
 describe("a web page to share: page pictures", { timeout: 60_000 }, () => {
-
-
-
-
-
   test("a contradicted quote is outlined in red on its picture, a found one washed green", async () => {
     const canvas = createCanvas(800, 1100);
     const context = canvas.getContext("2d");

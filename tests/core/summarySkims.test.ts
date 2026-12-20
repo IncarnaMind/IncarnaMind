@@ -51,10 +51,3 @@ describe("A long Document's skim", () => {
     expect(tokens).toBeLessThanOrEqual(1_200);
   });
 });
-
-
-
-
-
-
-

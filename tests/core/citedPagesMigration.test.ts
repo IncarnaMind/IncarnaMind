@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { migrate, openDatabase } from "../../src/core/storage";
 import { migrations } from "../../src/core/storage/migrations";
-import { createTempDataFolder,  } from "../helpers/core";
+import { createTempDataFolder } from "../helpers/core";
 
 const AT = "2026-10-20T09:00:00.000Z";
 const GONE = "2026-10-21T09:00:00.000Z";
@@ -92,4 +92,3 @@ test("a Location with a page saved or waiting keeps it, and a page that went onc
     },
   );
 });
-

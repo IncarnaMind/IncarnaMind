@@ -8,12 +8,7 @@ import { APICallError } from "ai";
 import { describe, expect, test } from "vitest";
 import { classifyProviderError, contextOverflow } from "../../src/core/providers/providerErrors";
 
-
 describe("Fitting an Answer into a local model's window", () => {
-
-
-
-
   test("Ollama's refusal of a request that is too long reads as too long, with its counts", () => {
     const refusal = new APICallError({
       message:

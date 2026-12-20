@@ -1,27 +1,8 @@
 import { describe, expect, onTestFinished, test, vi } from "vitest";
-import {
-  createTempDataFolder,
-  
-  
-  saveProviderUnasked,
-  startCore,
-} from "../helpers/core";
+import { createTempDataFolder, saveProviderUnasked, startCore } from "../helpers/core";
 import { startModelListStub, startOllamaStub, unusedLocalUrl } from "../helpers/ollama";
 
-
-
-
-
-
-
-
-
-
-
-
-
 describe("Choosing the model", () => {
-
   test("the model picker lists each saved provider's models, the default first", async () => {
     const core = startCore(await createTempDataFolder());
     const ollama = await startOllamaStub({
@@ -114,6 +95,3 @@ describe("Choosing the model", () => {
     ]);
   });
 });
-
-
-

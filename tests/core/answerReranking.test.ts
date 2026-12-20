@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Reranker } from "../../src/core";
-import {  setUpWithDocuments } from "../helpers/citations";
+import { setUpWithDocuments } from "../helpers/citations";
 import { type ModelCall, scriptedModel } from "../helpers/models";
 
 const TIDES = {
@@ -27,10 +27,7 @@ const searchingModel = () =>
       : { text: "Spring tides come at new moon." };
   });
 
-
 describe("Which searches rerank", () => {
-
-
   test("a check's search reranks", async () => {
     const { reranked, reranker } = countingReranker();
     const { core } = await setUpWithDocuments(searchingModel(), [TIDES], { reranker });
@@ -41,4 +38,3 @@ describe("Which searches rerank", () => {
     expect(reranked).toEqual(["spring tides"]);
   });
 });
-

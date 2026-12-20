@@ -1,19 +1,11 @@
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
 import { CHAT_FLOW_SENDS } from "../../src/core/providers/chat";
-import {
-  logFileIn,
-  
-  testProcesses,
-  tideServer,
-  waitForState,
-} from "../helpers/connectors";
-import {  createTempDataFolder, nextEvent, startCore } from "../helpers/core";
+import { logFileIn, testProcesses, tideServer, waitForState } from "../helpers/connectors";
+import { createTempDataFolder, nextEvent, startCore } from "../helpers/core";
 import { connectToMind } from "../helpers/mindClient";
-import {  scriptedModel, scriptedModels } from "../helpers/models";
+import { scriptedModel, scriptedModels } from "../helpers/models";
 import { importSkill, simpleSkillMd, writeFolder } from "../helpers/skills";
-
-
 
 /**
  * A core with a local chat model (no chat consent), the tiny server as a
@@ -37,10 +29,7 @@ async function setUp(model: MockLanguageModelV4, { unasked = false } = {}) {
   return { core, models, connector, logFile, mind, client };
 }
 
-
-
 describe("Answers use Connector Tools", { timeout: 30_000 }, () => {
-
   test("connecting it tells the Privacy page at once", async () => {
     const dataDir = await createTempDataFolder();
     const core = startCore(dataDir, { processes: testProcesses() });
@@ -60,12 +49,6 @@ describe("Answers use Connector Tools", { timeout: 30_000 }, () => {
     ]);
   });
 
-
-
-
-
-
-
   test("a Skill's scripts can't be turned off: they ask, or always run", async () => {
     const { core } = await setUp(scriptedModel(() => ({ text: "No Tools needed." })));
     const skill = await importSkill(
@@ -82,7 +65,6 @@ describe("Answers use Connector Tools", { timeout: 30_000 }, () => {
       }),
     ).rejects.toThrow('A Skill\'s scripts always ask unless set to "always".');
   });
-
 });
 
 describe("The chat flow with Connectors", { timeout: 30_000 }, () => {

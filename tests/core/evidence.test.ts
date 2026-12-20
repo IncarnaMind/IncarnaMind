@@ -234,7 +234,6 @@ describe("Files IncarnaMind wrote aren't evidence", () => {
     expect(theirs.ownFile).toBeNull();
   });
 
-
   test("a sentence's check doesn't read IncarnaMind's files, and names the one that matched, for Count it", async () => {
     const model = scriptedModel(
       (call) =>

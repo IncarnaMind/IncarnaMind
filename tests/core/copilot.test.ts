@@ -576,7 +576,6 @@ describe("Questions with IncarnaMind's own app", () => {
   });
 });
 
-
 describe("The editor profile, an experimental sign-in route", () => {
   test("trades the GitHub token for a Copilot token, and its requests carry the profile's headers", async () => {
     const { core, fake } = await signedIn("editor");
@@ -791,7 +790,6 @@ describe("Failures", () => {
 
       expect(await failure(core)).toMatchObject({ kind, signInRoute: problem });
     });
-
   }
 
   test("a passing rate limit is asked again after the wait GitHub gives, then has its own line", async () => {
@@ -854,5 +852,3 @@ describe("Failures", () => {
     }
   });
 });
-
-

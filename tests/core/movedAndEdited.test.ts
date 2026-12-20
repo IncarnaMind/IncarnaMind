@@ -5,7 +5,7 @@ import { describe, expect, test } from "vitest";
 import { DATABASE_FILE, type Document, type Folder, type WatchListener } from "../../src/core";
 import { isInside, type StatIdentity } from "../../src/core/documents/files";
 import { openDatabase } from "../../src/core/storage";
-import { createTempDataFolder,  startCore } from "../helpers/core";
+import { createTempDataFolder, startCore } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
@@ -24,8 +24,6 @@ import { docxOf } from "../helpers/office";
  * are never one Document. Other disks and file systems are stood in for by
  * the stat the core reads them with, since a test has one disk.
  */
-
-
 
 const NOTES = "# Notes\n\nRivers carry silt down to the delta.\n";
 const PAPER = "# Paper\n\nNeap tides are the smallest of the month.\n";
@@ -60,10 +58,7 @@ const byId = (documents: readonly Document[], id: string | undefined) => {
   return document;
 };
 
-
-
 describe("A file moved and edited where IncarnaMind didn't see it", { timeout: 60_000 }, () => {
-
   test("while the app runs, in a Linked folder and as a file added on its own, its new path reported before its old one", async () => {
     const library = await createSourceFolder();
     const downloads = await createSourceFolder();

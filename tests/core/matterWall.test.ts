@@ -1,12 +1,7 @@
 import { describe, expect, test } from "vitest";
-import type {  Document } from "../../src/core";
+import type { Document } from "../../src/core";
 import { NO_SCOPE } from "../../src/shared/searchScope";
-import {
-  
-  recordSearches,
-  setUpWithDocuments,
-  
-} from "../helpers/citations";
+import { recordSearches, setUpWithDocuments } from "../helpers/citations";
 import { startCore } from "../helpers/core";
 import { type ModelCall, scriptedModel } from "../helpers/models";
 
@@ -55,18 +50,7 @@ async function setUp(
   };
 }
 
-
 describe("A Folder that keeps its work inside it", () => {
-
-
-
-
-
-
-
-
-
-
   test("leaves both walled Folders out of an outside Note's All Documents scope", async () => {
     const { core, clientA, clientB } = await setUp();
     for (const folder of [clientA, clientB]) {
@@ -79,8 +63,6 @@ describe("A Folder that keeps its work inside it", () => {
 
     expect(await core.countScopeDocuments(NO_SCOPE)).toBe(1);
   });
-
-
 
   test("keeps the wall after a restart", async () => {
     const { core, dataDir, clientA } = await setUp();

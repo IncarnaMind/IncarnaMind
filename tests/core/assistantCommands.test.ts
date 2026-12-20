@@ -1,7 +1,7 @@
-import {   readFile,  writeFile } from "node:fs/promises";
-import {  join } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import {   setUpWithDocuments } from "../helpers/citations";
+import { setUpWithDocuments } from "../helpers/citations";
 import { createTempDataFolder } from "../helpers/core";
 import { type ModelCall, scriptedModel } from "../helpers/models";
 
@@ -52,16 +52,6 @@ const run =
     input: { command, ids: idsFound(results), ...input },
   });
 
-
-
-
-
-
-
-
-
-
-
 describe("Commands that reach outside IncarnaMind wait for the User (#1110)", {
   timeout: 60_000,
 }, () => {
@@ -70,12 +60,6 @@ describe("Commands that reach outside IncarnaMind wait for the User (#1110)", {
       find("Tides", "mind"),
       run("mind.export", { format: "markdown", ...(folder && { folder }) }),
     );
-
-
-
-
-
-
 
   // protects=a preview that can't check the folder's names says so, instead of showing names it couldn't read; fails_when=every error but "not there" is treated as a free name; no_claim=the text of the failure.
   test("a preview whose folder can't be read fails rather than checking its names", async () => {
@@ -87,20 +71,4 @@ describe("Commands that reach outside IncarnaMind wait for the User (#1110)", {
     ).rejects.toMatchObject({ code: "ENOTDIR" });
     expect(await readFile(folder, "utf8")).toBe("A file, not a folder.");
   });
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 });
-
-

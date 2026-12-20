@@ -3,10 +3,7 @@ import * as Y from "yjs";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { boundEditor, headlessEditor, typeText } from "../helpers/editor";
 import { connectToMind } from "../helpers/mindClient";
-import {  note,  readMind, writeMind } from "../helpers/minds";
-
-
-
+import { note, readMind, writeMind } from "../helpers/minds";
 
 describe("highlighting", () => {
   test("highlighted text round-trips through the Mind's Yjs document, and a restart", async () => {
@@ -73,8 +70,6 @@ describe("highlighting", () => {
 });
 
 describe("smart typography", () => {
-
-
   test("leaves LaTeX typed between $$ as it is, and picks up again after the formula", () => {
     const editor = headlessEditor();
     editor.commands.setTextSelection(1);

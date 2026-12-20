@@ -25,7 +25,7 @@ const MODEL =
   (PROVIDER === "deepseek" ? "deepseek-flash" : "claude-haiku-5-5");
 const MAX_USD = Number(process.env.INCARNAMIND_LIVE_MAX_USD ?? Number.POSITIVE_INFINITY);
 const REPORT = process.env.INCARNAMIND_LIVE_REPORT;
-const {  spent, tokens } = billedModels(MODEL, PROVIDER);
+const { spent, tokens } = billedModels(MODEL, PROVIDER);
 
 interface Case {
   name: string;
@@ -141,13 +141,10 @@ const CASES: readonly Case[] = [
   },
 ];
 
-
-
 describe.skipIf(!RUNS || KEY === undefined)(
   "figure scale pairs, live",
   { timeout: 300_000 },
   () => {
-
     test("the run stays within its spend", () => {
       const used = tokens();
       if (REPORT)

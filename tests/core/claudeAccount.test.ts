@@ -746,9 +746,7 @@ describe("Failures", () => {
 
       expect(await failure(core)).toMatchObject({ kind, signInRoute: problem });
     });
-
   }
-
 
   test("the plan's limit says when it resets", async () => {
     const { core, fake } = await signedIn();

@@ -19,10 +19,7 @@ const V1 = ["# Notice", "", OLD, "", "# Termination", "", OTHER, ""].join("\n");
 /** When each version was made: the files' own dates, weeks apart. */
 const MADE_A = new Date("2026-09-14T09:30:00Z");
 
-
-
 describe("The text kept of a Document's version", { timeout: 30_000 }, () => {
-
   test("a file dated 0 is read as kept when its text was, not as made in 1970", async () => {
     const core = startCore(await createTempDataFolder());
     const path = join(await createSourceFolder(), "Undated.md");
@@ -40,7 +37,6 @@ describe("The text kept of a Document's version", { timeout: 30_000 }, () => {
     expect(Date.parse(version?.versionAt ?? "")).toBeGreaterThan(Date.UTC(2024, 0, 1));
     core.close();
   });
-
 
   test("text kept before versions had a date of their own dates a current version from its file", async () => {
     const at = "2026-10-01T08:00:00.000Z";

@@ -8,23 +8,6 @@ import { citedSentences } from "../../src/shared/citedSentences";
  * already installed, and "dated 2026" under a quote of the Document's title.
  */
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 describe("the sentences of an Answer its check reads", () => {
   test("a table's row and a sentence with a Calculated figure are told apart from an ordinary cited sentence", () => {
     const text = [
@@ -53,5 +36,4 @@ describe("the sentences of an Answer its check reads", () => {
       ["Revenue grew 20.4% in 2025.", [4], true, false],
     ]);
   });
-
 });

@@ -1,11 +1,8 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test, vi } from "vitest";
 import type {
-  
   ApprovalPolicyValue,
-  
   ApprovalSubject,
-  
   Effect,
   ThirdPartyReason,
 } from "../../src/core";
@@ -19,15 +16,10 @@ import { scriptEffects, skillTools } from "../../src/core/skills/tools";
 import { migrate, openDatabase } from "../../src/core/storage";
 import type { Tool } from "../../src/core/tools";
 import { setTextOrigin, textOriginOf } from "../../src/shared/textOrigins";
-import { createTempDataFolder,  startCore } from "../helpers/core";
+import { createTempDataFolder, startCore } from "../helpers/core";
 import { connectToMind } from "../helpers/mindClient";
-import {  editMind, note,  readMind, writeMind } from "../helpers/minds";
-import {
-  type ModelCall,
-  
-  scriptedModel,
-  
-} from "../helpers/models";
+import { editMind, note, readMind, writeMind } from "../helpers/minds";
+import { type ModelCall, scriptedModel } from "../helpers/models";
 
 const CONNECTOR = { id: "connector-1", name: "Tides" };
 const SKILL = { skillId: "skill-1", skillDir: "/data/skills/skill-1" };
@@ -199,16 +191,6 @@ describe('"Always allow" settles waiting calls of the same Tool only where it co
 const QUESTION = "Book me a boat from Dover.";
 const BOOKING = { tool: "tides__book_boat", input: { place: "Dover" } };
 
-
-
-
-
-
-
-
-
-
-
 describe("A Block's origin survives sync and reload", { timeout: 30_000 }, () => {
   test("set offline while another window edits the Block, it reaches every window and a restart, and the editor reads the Mind as before", async () => {
     const dataDir = await createTempDataFolder();
@@ -238,10 +220,6 @@ describe("A Block's origin survives sync and reload", { timeout: 30_000 }, () =>
     expect(readMind(third).toJSON()).toEqual(readMind(second).toJSON());
   });
 });
-
-
-
-
 
 /** Documents that hold one Document, whose every search finds one Passage. */
 const oneDocument = (thirdParty?: "web-page"): AnswerTools => ({
@@ -373,5 +351,3 @@ describe("The Run tells each gated call why it counts as third-party", () => {
     expect(gated.map((each) => each.thirdParty)).toEqual([[], []]);
   });
 });
-
-

@@ -5,8 +5,6 @@ import { describe, expect, onTestFinished, test, vi } from "vitest";
 import {
   ChatNotReadyError,
   ConsentDeclinedError,
-  
-  
   type Core,
   type CoreEventName,
   type CoreEvents,
@@ -21,7 +19,6 @@ import { createFileKeychain, SECRETS_FILE } from "../../src/main/secretsFile";
 import {
   ACCOUNT_MODELS,
   ANSWER,
-  
   createFakeBrowser,
   EMAIL,
   type FakeBrowser,
@@ -1426,7 +1423,6 @@ describe("Refusals", () => {
     expect((await core.getChatGptPlan()).account.state).toBe("signed-in");
   });
 });
-
 
 describe("The experimental provider it replaces", () => {
   /** A data folder as the experimental "ChatGPT plan (via Codex sign-in)" left it, switch on or off. */

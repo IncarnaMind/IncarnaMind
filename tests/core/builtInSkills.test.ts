@@ -510,10 +510,6 @@ describe("Built-in Skills are the app's", () => {
   });
 });
 
-
-
-
-
 /** The `extraResources` entries of electron-builder.yml, read with just enough YAML for them. */
 function extraResources(yaml: string): Record<string, string | string[]>[] {
   const lines = yaml.split(/\r?\n/);

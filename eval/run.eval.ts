@@ -28,11 +28,7 @@ import {
   type RerankingModelDefinition,
 } from "../src/core";
 import { openDatabase } from "../src/core/storage";
-import {
-  type CitationRun,
-  checkQuestionIds,
-  evalOllamaModels,
-} from "./lib/citations";
+import { type CitationRun, checkQuestionIds, evalOllamaModels } from "./lib/citations";
 import { commitOf } from "./lib/commit";
 import { type EvalConfig, readConfig } from "./lib/config";
 import { cloudEmbeddingProvider, createWorkerEmbedder } from "./lib/embedder";

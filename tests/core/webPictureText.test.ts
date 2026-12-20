@@ -55,7 +55,6 @@ async function startSite() {
 }
 
 describe("A web page's pictures, read", { timeout: 30_000 }, () => {
-
   test("a page saved with pictures before they were read has them read once, at startup, and a page without any isn't processed again", async () => {
     const web = await startSite();
     const dataDir = await createTempDataFolder();

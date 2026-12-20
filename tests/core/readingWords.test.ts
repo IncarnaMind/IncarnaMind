@@ -141,17 +141,7 @@ describe("An inline node between two letters reads the same in the Note and the 
       expect(shownWithChanges(client).includes(LINES[language].first)).toBe(keeps);
     },
   );
-
 });
-
-
-
-
-
-
-
-
-
 
 /** A line with no words of its own between two kept ones, written again by the reply in other Unicode forms. */
 const RETYPED = [

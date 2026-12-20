@@ -7,7 +7,7 @@ import { InvalidInputError } from "../../src/core";
 import { serviceFor, serviceForUrl } from "../../src/core/providers/kinds";
 import { createLocalServers } from "../../src/core/providers/localServers";
 import { createAiSdkChatModel } from "../../src/core/providers/models";
-import {   setUpWithDocuments } from "../helpers/citations";
+import { setUpWithDocuments } from "../helpers/citations";
 import { fakeProvider, type RecordedRequest } from "../helpers/fakeProvider";
 import { replyingModel } from "../helpers/models";
 
@@ -181,7 +181,6 @@ describe("LM Studio", () => {
     expect(unloaded.support).toBe("structured-output");
   });
 
-
   test("an LM Studio that wants a token is given the one saved for it", async () => {
     const { core } = await setUp();
     const saved = await core.saveChatProvider({
@@ -198,7 +197,6 @@ describe("LM Studio", () => {
     expect(requests[0]?.headers.authorization).toBe("Bearer lm-token");
   });
 });
-
 
 describe("Local mode", () => {
   const LAN = { id: "http://192.168.1.20:1234", name: "LM Studio" };

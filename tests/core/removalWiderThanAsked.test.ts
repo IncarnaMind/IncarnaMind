@@ -100,9 +100,6 @@ describe.each(CASES)("A removal wider than the request names ($name)", (each) =>
       expect(result).toMatchObject({ kind: "proposed", held: true });
     },
   );
-
-
-
 });
 
 describe("Which model reads the request against what was taken out", () => {

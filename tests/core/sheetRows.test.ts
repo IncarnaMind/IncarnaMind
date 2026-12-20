@@ -5,7 +5,7 @@
  * set-aside row for a current one, nor guesses from the rows' order.
  */
 import { join } from "node:path";
-import {  expect, test } from "vitest";
+import { expect, test } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
 import {
   figureRetryPrompt,
@@ -54,14 +54,6 @@ function worksheet(language: Language, earlier: Partial<SheetRow> = {}): Buffer 
 
 const NOTE =
   "Where a set-aside row and an unmarked one give one item different figures, the unmarked one is the sheet's current figure, and the set-aside one is never given as current.";
-
-
-
-
-
-
-
-
 
 test("a workbook read before the file's set-aside rows were kept is read again and marks them", async () => {
   const dataDir = await createTempDataFolder();
@@ -144,10 +136,6 @@ test("a claim check of a sentence citing a struck-through row reads the row's ma
   expect(prompt).toContain(NOTE);
 });
 
-
-
-
-
 test("a retry's excerpt that starts partway through a set-aside row keeps the row's mark", () => {
   const text = [
     "Item\tNote\tUnit mass (kg)\tQuantity",
@@ -162,12 +150,6 @@ test("a retry's excerpt that starts partway through a set-aside row keeps the ro
     "Logged by the lab. Sent to the buyer.\t0.075\t2",
   );
 });
-
-
-
-
-
-
 
 test("a retry's excerpt of a Passage whose set-aside rows aren't marked line by line keeps saying so", () => {
   const warning = "[rows the file sets aside, not marked line by line: rows 30–31 struck through]";

@@ -21,7 +21,6 @@ async function setup(options: Parameters<typeof startHeaderMcp>[0] = {}) {
 }
 
 describe("Remote Connector keys and older connections", () => {
-
   test.each([
     ["Authorization", "Bearer"],
     ["Authorization", "Basic"],

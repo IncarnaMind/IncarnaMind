@@ -17,25 +17,11 @@ import {
   type TranscriptLine,
   withSpeakerChosen,
 } from "../../src/shared/speakers";
-import {
-  
-  
-  mindCitations,
-  
-  
-  
-} from "../helpers/citations";
+import { mindCitations } from "../helpers/citations";
 import { createTempDataFolder } from "../helpers/core";
 import { connectToMind } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
-import {
-  fakeSeparator,
-  recordedCall,
-  savedCues,
-  toldCues,
-  
-  
-} from "../helpers/transcription";
+import { fakeSeparator, recordedCall, savedCues, toldCues } from "../helpers/transcription";
 
 const linesOf = (cues: readonly Cue[]): TranscriptLine[] =>
   cues.flatMap((cue) => (cue.speaker ? [{ startMs: cue.startMs, label: cue.speaker }] : []));
@@ -197,9 +183,6 @@ describe("Who's who in a Transcript (#138)", { timeout: 60_000 }, () => {
     expect(back.speakers?.lines[`${theirs.startMs} Them`]).toBe(SPEAKER_ME);
     core.close();
   });
-
-
-
 
   // protects=a quote the model copies with the longest mark a name can make loses the whole mark; fails_when=the mark's end stays in the quote, so the quote isn't found; no_claim=marks of other Units.
   test("a quote copied with the longest name's mark loses the mark", () => {

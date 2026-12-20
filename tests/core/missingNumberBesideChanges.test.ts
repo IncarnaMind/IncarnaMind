@@ -8,7 +8,7 @@ import { markKeyOf } from "../../src/shared/markKeys";
 import { pendingProposals } from "../../src/shared/proposals";
 import { setUpWithDocuments } from "../helpers/citations";
 import { type EditCall, editingModel, plainOf } from "../helpers/editing";
-import {  resolveChanges, shownWithChanges, writeMind } from "../helpers/minds";
+import { resolveChanges, shownWithChanges, writeMind } from "../helpers/minds";
 
 /** The editor's one character for an inline node, the mark among them (`shownWithChanges`). */
 const MARK = String.fromCodePoint(0xfffc);
@@ -80,8 +80,6 @@ describe("a paragraph read for a request's own change, as paragraphPlaces says i
     );
   });
 });
-
-
 
 describe.each([
   ["en", "[number missing]"],

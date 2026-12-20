@@ -10,7 +10,7 @@ import {
 } from "../../src/core";
 import type { Logger } from "../../src/core/adapters";
 import { openDatabase } from "../../src/core/storage";
-import {  mindModelOf, setMindModel } from "../../src/shared/mindModel";
+import { mindModelOf, setMindModel } from "../../src/shared/mindModel";
 import {
   createMemoryKeychain,
   createTempDataFolder,
@@ -427,7 +427,6 @@ describe("at the upgrade from the last pick", () => {
 });
 
 describe("a conversation", () => {
-
   test("a Note made from it goes on with its model, unless that is the Answers default or its provider isn't saved", async () => {
     const { core, models, openai, luna, answers } = await setUp();
     await allow(core, openai);

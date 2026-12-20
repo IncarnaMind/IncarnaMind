@@ -9,15 +9,10 @@ import type { CitationSource } from "../../src/core/documents";
 import { type Cue, transcriptUnits, writeVtt } from "../../src/core/documents/formats/vtt";
 import type { WindowedPassage } from "../../src/core/documents/search";
 import {
-  
-  
   checkedResult,
-  
-  
   citingModel,
   mindCitations,
   setUpWithDocuments,
-  
 } from "../helpers/citations";
 import { editingModel, wholeParagraph } from "../helpers/editing";
 import { resolveChanges, writeMind } from "../helpers/minds";
@@ -87,7 +82,7 @@ for (const language of ["en", "zh-CN"] as const) {
   const before = language === "en" ? "Revision A SUPERSEDED" : "修订 A 已被替代";
   const current = language === "en" ? "Revision B CURRENT" : "修订 B 当前有效";
   const lines = [before, row, current, row];
-    test(`locating a repeated quote never chooses the first Unit, ${language}`, () => {
+  test(`locating a repeated quote never chooses the first Unit, ${language}`, () => {
     expect(
       locateQuote(
         [
@@ -391,4 +386,3 @@ for (const language of ["en", "zh-CN"] as const) {
     expect(kept[0]?.quotedWords).toBeUndefined();
   });
 }
-

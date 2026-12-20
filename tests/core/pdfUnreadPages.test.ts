@@ -445,9 +445,6 @@ describe("PDF unread pages and form fields across Tools, check, and Answers (#39
     }
   }, 60_000);
 
-
-
-
   // protects=citing a partly read PDF by file path succeeds on its readable pages, carries notRead (with text: null) when a quote isn't found, refuses a 0-Passage unreadable PDF, and batched unreadPartial reports exact page ranges for multiple partly read PDFs (#3995); fails_when=citedFiles rejects status==='failed' PDFs with Passages, drops notRead on not-found, or drops unread pages when batching multiple PDFs.
   test("cite by file path works on readable pages of partly read PDFs, reports notRead on not-found, still refuses 0-Passage PDFs, and batches multiple partly read PDFs", async () => {
     const recognizer = createFakeTextRecognizer({

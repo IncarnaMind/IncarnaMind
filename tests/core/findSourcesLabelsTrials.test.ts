@@ -194,7 +194,6 @@ describe("Drug labels: adding", () => {
     expect(names).toEqual(expect.arrayContaining(["About this label", "Uses", "Warnings"]));
     expect(names.every((name) => !/^\d/.test(name))).toBe(true);
   });
-
 });
 
 describe("Clinical trials", () => {
@@ -394,4 +393,3 @@ describe("Reading what the services write", () => {
     expect(isoDate("sometime")).toBeNull();
   });
 });
-

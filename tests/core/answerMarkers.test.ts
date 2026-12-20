@@ -13,7 +13,6 @@ import {
 const SPRING = "Spring tides happen at new moon and at full moon.";
 const NEAP = "Neap tides happen when the Moon is at its first or last quarter.";
 
-
 describe("Placing a missing marker", () => {
   test("after the sentence its quote matches, before the full stop", () => {
     const { text, placed } = placeMissingMarkers(
@@ -173,5 +172,3 @@ describe("A figure's Citations, where it has none (#1831)", () => {
     );
   });
 });
-
-

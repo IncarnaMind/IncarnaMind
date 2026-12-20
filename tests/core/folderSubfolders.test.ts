@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { InvalidInputError } from "../../src/core";
 import type { LibraryGroup } from "../../src/core/api";
-import {  recordSearches, setUpWithDocuments } from "../helpers/citations";
+import { recordSearches, setUpWithDocuments } from "../helpers/citations";
 import { type ModelCall, scriptedModel } from "../helpers/models";
 
 /**
@@ -43,9 +43,7 @@ async function setUp() {
   return { ...setup, searches, documentId, folder };
 }
 
-
 describe("Folders inside Folders", () => {
-
   test("a Folder can go into another, out to the top level, but not into itself or a Folder inside it", async () => {
     const { core, folder } = await setUp();
     const thesis = await folder("Thesis");
@@ -145,7 +143,6 @@ describe("Folders inside Folders", () => {
     const restored = (await core.getLibrary()).groups.find((group) => group.id === chapter.id);
     expect(restored?.parentId).toBe(thesis.id);
   });
-
 
   test("two sub-Folders of one wall are one wall's scope, not none", async () => {
     const { core, documentId, folder } = await setUp();
@@ -258,5 +255,4 @@ describe("Folders inside Folders", () => {
       core.moveToFolder({ documentIds: [document], folderId: outside.id, wall: client.id }),
     ).rejects.toThrow(InvalidInputError);
   });
-
 });

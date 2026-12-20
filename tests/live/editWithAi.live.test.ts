@@ -44,16 +44,11 @@ import {
 import { catalogProvider } from "../../src/core/providers/catalog/providers";
 import { createAiSdkChatModel } from "../../src/core/providers/models";
 import { isCloudModelName } from "../../src/core/providers/ollamaCloud";
-import {
-  
-  pendingProposals,
-  proposalRequestOf,
-  resolveProposals,
-} from "../../src/shared/proposals";
-import { createTempDataFolder,  startCore } from "../helpers/core";
+import { pendingProposals, proposalRequestOf, resolveProposals } from "../../src/shared/proposals";
+import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { connectToMind, type MindClient } from "../helpers/mindClient";
-import {   readMind, writeMind } from "../helpers/minds";
+import { readMind, writeMind } from "../helpers/minds";
 
 const TIDES = {
   name: "Tides.md",
@@ -334,7 +329,6 @@ async function liveCore(live: Live) {
   const client = await connectToMind(core, mind.id);
   return { core, client, mind, tides: tides as Document };
 }
-
 
 describe.each(LIVE)("Edit with AI as it writes, live: $name", (live) => {
   test.skipIf(live.apiKey === undefined)(

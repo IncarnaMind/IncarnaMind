@@ -591,7 +591,6 @@ describe("Help during the call", { timeout: 60_000 }, () => {
     expect(helps[1]?.heard).toBeNull();
   });
 
-
   test("a press is the button's, whatever was typed before: its own name typed in the panel first is a typed question, then the press is the button, in English and Chinese (#2925)", async () => {
     const { core, meeting, calls } = await setUp();
     const form = (prompt = "") =>
@@ -963,7 +962,6 @@ describe("Help during the call", { timeout: 60_000 }, () => {
     await ask(core, meeting, "Who joined?");
     expect(specs.at(-1)?.thinking).toBe("off");
   });
-
 
   test("help answers in the call's language, whatever the interface's: Sum up, What to ask next and Check what was said", async () => {
     const { core, meeting, calls } = await setUp(undefined, {

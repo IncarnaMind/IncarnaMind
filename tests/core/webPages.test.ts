@@ -17,7 +17,6 @@ const fixture = (name: string) => readFileSync(new URL(`../fixtures/web/${name}`
 
 const ARTICLE = fixture("article.html");
 
-
 /** The test server's pages; `/changing` serves whatever `live.page` holds. */
 async function startSite() {
   const live = {
@@ -90,7 +89,6 @@ async function saved(core: Core, input: Parameters<Core["saveWebPage"]>[0]) {
   return { result, document: processed };
 }
 
-
 describe("Saving a web page", { timeout: 30_000 }, () => {
   test("its address becomes a Web page Document named by its title, its snapshot in the data folder", async () => {
     const site = await startSite();
@@ -127,7 +125,6 @@ describe("Saving a web page", { timeout: 30_000 }, () => {
     expect(readFileSync(document.path, "utf8")).not.toMatch(/<script|onclick|src=/);
     expect(await core.searchPassages("Portuguese merchants", { mode: "keyword" })).toHaveLength(1);
   });
-
 
   test("a Chinese page in GBK is read, named by its heading and searchable by its words", async () => {
     const site = await startSite();
@@ -241,7 +238,6 @@ describe("Saving a web page", { timeout: 30_000 }, () => {
 });
 
 describe("Fetching a web page again", { timeout: 30_000 }, () => {
-
   test("an unchanged page stays the same version, fetched later; one that can't be fetched now leaves it as it was", async () => {
     const site = await startSite();
     const core = startCore(await createTempDataFolder(), { ...LIMITS, now: tickingClock() });

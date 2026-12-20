@@ -19,22 +19,7 @@ import { createTempDataFolder, NO_MODEL_FILES, queryDatabase, startCore } from "
 import { addAndProcess, waitForProcessing, writeSourceFile } from "../helpers/documents";
 import { buildPdf } from "../helpers/pdf";
 import { para, pptxOf, sp, txBody, xfrm } from "../helpers/pptx";
-import { escapeXml, paragraph,  table, wordFile } from "../helpers/word";
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+import { escapeXml, paragraph, table, wordFile } from "../helpers/word";
 
 const PNL = [
   ["Revenue", "412.6", "455.0", "498.3", "540.9", "601.2"],
@@ -110,24 +95,12 @@ function deck(title: string, rows: readonly (readonly string[])[]): Uint8Array {
   });
 }
 
-
-
-
-
 const SCANS = join(import.meta.dirname, "../fixtures/scans");
 /** What the real recognizer read of the table scan: Table 3, and 表 5 with "1,286" unsure. */
 const scanScript = (): FakeScanScript => {
   const read = JSON.parse(readFileSync(join(SCANS, "read.json"), "utf8")) as FakeScanScript;
   return { pages: { 1: read.pages.table ?? {} } };
 };
-
-
-
-
-
-
-
-
 
 describe("the page heading matrix (#448)", () => {
   type Cell = { text: string; x: number; y: number; width?: number };
@@ -187,12 +160,6 @@ describe("the page heading matrix (#448)", () => {
     expect(tables[0]?.rows.map((row) => row[2])).toEqual(["1,200", "660"]);
   });
 });
-
-
-
-
-
-
 
 describe("Documents read before their tables were kept (#448)", { timeout: 60_000 }, () => {
   test.each([
@@ -315,13 +282,7 @@ describe("a PDF read before its tables were kept (#448)", { timeout: 60_000 }, (
   });
 });
 
-
-
 describe("a Word table's own layout (#448)", { timeout: 60_000 }, () => {
-
-
-
-
   test("a row with gridAfter keeps a tab for its empty grid columns", async () => {
     const tc = (text: string) => `<w:tc>${paragraph(text)}</w:tc>`;
     const grid = `<w:tbl><w:tblGrid>${'<w:gridCol w:w="2000"/>'.repeat(3)}</w:tblGrid>${[
@@ -344,9 +305,6 @@ describe("a Word table's own layout (#448)", { timeout: 60_000 }, () => {
     expect(texts.some((text) => text.split("\n").includes("Widget\t1,200\t"))).toBe(true);
   });
 });
-
-
-
 
 describe("a kept scanned page whose new read finds no table (#448)", {
   timeout: 60_000,
@@ -407,10 +365,6 @@ describe("a kept scanned page whose new read finds no table (#448)", {
 });
 
 describe("the review's table cases (#448)", { timeout: 60_000 }, () => {
-
-
-
-
   test("a PDF's raised footnote digit doesn't join the number", () => {
     const rows = textLayerRows([
       { str: "1,240.50", transform: [10, 0, 0, 10, 300, 684], width: 44, height: 10 },
@@ -426,19 +380,6 @@ describe("the review's table cases (#448)", { timeout: 60_000 }, () => {
     ]);
     expect(rows[0]?.fragments[0]?.text).toBe("1,240.50¹");
   });
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   test("a PDF row that says a value beside a label is not a heading", () => {
     const at = [72, 250, 310];
@@ -514,15 +455,6 @@ describe("the review's table cases (#448)", { timeout: 60_000 }, () => {
     expect(table?.headings.join(" ")).toContain("2023");
     expect(table?.rows.map((row) => row[2])).toEqual(["1,200", "660"]);
   });
-
-
-
-
-
-
-
-
-
 });
 
 describe("a scanned page whose read fails (#448)", { timeout: 60_000 }, () => {

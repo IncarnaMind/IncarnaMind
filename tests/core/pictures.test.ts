@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import type {  CoreAdapters } from "../../src/core";
+import type { CoreAdapters } from "../../src/core";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { createSourceFolder, linkAndProcess, writeSourceFile } from "../helpers/documents";
 import { checkWellFormed, part, unzip } from "../helpers/docx";
@@ -36,11 +36,6 @@ async function setUp(adapters: Partial<CoreAdapters> = {}) {
 }
 
 const decode = (data: Uint8Array) => new TextDecoder().decode(data);
-
-
-
-
-
 
 describe("A picture's exports", () => {
   test("Word holds the picture as its own part, with the User's description", async () => {
@@ -158,4 +153,3 @@ describe("A picture's exports", () => {
     expect((await readdir(out)).sort()).toEqual([saved.file.name, ...names].sort());
   });
 });
-

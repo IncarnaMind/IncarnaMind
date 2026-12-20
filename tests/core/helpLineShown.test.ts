@@ -78,7 +78,6 @@ async function pressPaused(written: string, cut: number) {
   return { core, shown, release: paused.release, answerId: asked.answerId };
 }
 
-
 /** Each line paused right after the word that, on its own, used to hold it back. */
 const PRESSED: [string, string, string][] = [
   ["I", "★ I can confirm Enterprise is $45 a seat with", " single sign-on.\n→ keeps it moving"],
@@ -134,4 +133,3 @@ describe("A press's line shows as it is written (#2526)", { timeout: 60_000 }, (
     await answerEnded(core, answerId);
   });
 });
-

@@ -1,13 +1,8 @@
 import { describe, expect, test } from "vitest";
-import type {  MarkedFigure } from "../../src/core";
+import type { MarkedFigure } from "../../src/core";
 import { answerBlocks } from "../../src/shared/answerBlocks";
 import type { NodeJSON } from "../../src/shared/blockJson";
 import { inputInWorking, readCalculatedFigureAttributes } from "../../src/shared/calculatedFigures";
-
-
-
-
-
 
 /** An Answer's text as its reader sees it, a figure as its shown text, a missing one as ‹mark›. */
 const shown = (nodes: readonly NodeJSON[]): string =>
@@ -23,11 +18,7 @@ const shown = (nodes: readonly NodeJSON[]): string =>
     )
     .join("");
 
-
 describe("The plain calculator", { timeout: 60_000 }, () => {
-
-
-
   // protects=a figure an older build worked out, its unit read by rule, still opens and shows as it did, its card's line writing each input as its quote does; fails_when=an older figure's shown text or input numbers read otherwise than they were saved
   test("a figure an older build worked out still shows as it did", () => {
     const quote = "Revenue was $1,482.6 million in 2025, compared with $1,231.0 million in 2024.";

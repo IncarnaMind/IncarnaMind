@@ -8,12 +8,6 @@ import { answerBlocks } from "../../src/shared/answerBlocks";
  * there and a link back to the Answer, and Undo takes it out.
  */
 
-
-
-
-
-
-
 describe("An Answer as Blocks", () => {
   test("while written, a marker whose Citation hasn't come shows as being checked; once ended, it is left out", () => {
     const streaming = answerBlocks({

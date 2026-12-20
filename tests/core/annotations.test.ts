@@ -479,7 +479,6 @@ describe("annotations", () => {
     }
   });
 
-
   test("a note too long is refused in the interface's words, and so is a highlight that is gone", async () => {
     const core = startCore(await createTempDataFolder());
     const document = await addOne(core, "Costs.md", MARKDOWN);

@@ -6,20 +6,7 @@ import {
   createAiSdkAnswerEngine,
 } from "../../src/core/answers/engine";
 import { heldBackFrom, takeToolText, toolTextIn } from "../../src/core/answers/toolText";
-import {
-  
-  
-  
-  scriptedModel,
-} from "../helpers/models";
-
-
-
-
-
-
-
-
+import { scriptedModel } from "../helpers/models";
 
 /** Documents that find nothing and record what `cite` is given. */
 function recordingDocuments(given: CitationRecordInput[]): AnswerTools {

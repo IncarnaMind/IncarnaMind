@@ -4,29 +4,15 @@ import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
 import {
   CHART_NODE,
-  
   CONTENT_SCHEMA_VERSION_KEY,
   MIND_CONTENT_FIELD,
   MIND_SETTINGS_FIELD,
-  
 } from "../../src/core";
 import { addCitedVersions, type CitedVersions } from "../../src/core/answers/citedVersions";
-import {
-  type ChartAttributes,
-  
-  chartSources,
-  readChart,
-} from "../../src/shared/charts";
+import { type ChartAttributes, chartSources, readChart } from "../../src/shared/charts";
 import { chartOf, Q1, Q2, TABLE } from "../helpers/calculatedCharts";
-import {
-  
-  
-  citingModel,
-  
-  type ShownPassage,
-  setUpWithDocuments,
-} from "../helpers/citations";
-import {    writeMind } from "../helpers/minds";
+import { citingModel, type ShownPassage, setUpWithDocuments } from "../helpers/citations";
+import { writeMind } from "../helpers/minds";
 import { buildPdf } from "../helpers/pdf";
 
 /** Acme's quarterly revenue, a year a page. */
@@ -62,17 +48,10 @@ const figuresModel = () =>
     answer: FIGURES_ANSWER,
   });
 
-
-
 const chartBlock = (chart: ChartAttributes): JSONContent => ({
   type: CHART_NODE,
   attrs: { id: randomUUID(), ...chart },
 });
-
-
-
-
-
 
 describe("the versions a chart's Citations quote", () => {
   test("are kept like any Citation's, so its values can still be checked and opened", () => {
@@ -153,7 +132,6 @@ describe("a chart of calculated figures (#2307)", { timeout: 30_000 }, () => {
     expect(west?.citation?.location).toEqual(Q1.citation.location);
     expect(chartSources(before)).toMatchObject({ values: 3, calculated: 0, uncited: 0 });
   });
-
 
   test("keeps the versions each Input quotes", () => {
     const doc = new Y.Doc();

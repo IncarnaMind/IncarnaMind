@@ -1,13 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, onTestFinished, test } from "vitest";
-import {
-  
-  
-  createOllamaModels,
-  type OllamaApp,
-  RECOMMENDED_OLLAMA_MODEL,
-} from "../../src/core";
+import { createOllamaModels, type OllamaApp, RECOMMENDED_OLLAMA_MODEL } from "../../src/core";
 import {
   classifyProviderError,
   OllamaNotRunningError,
@@ -16,11 +10,7 @@ import { translate } from "../../src/shared/i18n";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { startOllamaStub, unusedLocalUrl } from "../helpers/ollama";
 
-
-
 describe("A Question to a model in Ollama while Ollama isn't running", () => {
-
-
   test("is told in both languages, with the wording the window says it in", () => {
     const error = new OllamaNotRunningError();
 

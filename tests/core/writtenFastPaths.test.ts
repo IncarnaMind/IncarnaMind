@@ -18,11 +18,6 @@ import type { CitationSource } from "../../src/core/documents";
 const DELIVERY = "Quillowgarth delivers the equipment free of charge within the city boundary.";
 const PARAPHRASE = "Within the city boundary, Quillowgarth brings the equipment over for free.";
 
-
-
-
-
-
 describe("which sentences and Citations the quick model may look at", () => {
   const RECORD = "Id. states the terms.";
   const TEXT = `${DELIVERY} ${RECORD}`;

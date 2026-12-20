@@ -88,5 +88,3 @@ test("a refusal takes the check back to six at once, and every mark still lands"
   expect(later.length).toBeGreaterThan(0);
   expect(Math.max(...later)).toBeLessThanOrEqual(6);
 });
-
-

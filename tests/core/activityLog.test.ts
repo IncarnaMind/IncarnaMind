@@ -7,7 +7,6 @@ import { recordingLog } from "../helpers/log";
 const DOCUMENT_NAME = "Merger plan for Northwind";
 const DOCUMENT_TEXT = "The codeword for the merger is zanzibar-lantern.";
 
-
 describe("the log the core writes", { timeout: 30_000 }, () => {
   test("follows a Document's processing status by status, and a failure by its reason", async () => {
     const { log, entries } = recordingLog();
@@ -42,5 +41,4 @@ describe("the log the core writes", { timeout: 30_000 }, () => {
     });
     expect(JSON.stringify(entries)).not.toContain(DOCUMENT_NAME);
   });
-
 });

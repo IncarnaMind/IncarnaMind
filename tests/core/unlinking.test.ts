@@ -1,11 +1,6 @@
 import { describe, expect, test } from "vitest";
-import {   startCore } from "../helpers/core";
-import {
-  createSourceFolder,
-  
-  linkAndProcess,
-  writeSourceFile,
-} from "../helpers/documents";
+import { startCore } from "../helpers/core";
+import { createSourceFolder, linkAndProcess, writeSourceFile } from "../helpers/documents";
 
 /*
  * Unlinking a Linked folder takes its Documents out of the index, but keeps
@@ -13,15 +8,7 @@ import {
  * quote them stay checkable.
  */
 
-
-
-
-
-
 describe("Unlinking a folder keeps the text its Citations quote", { timeout: 30_000 }, () => {
-
-
-
   test("unlinking a Linked folder that merged an inner one removes both empty Folders, while keeping them when a Note stays", async () => {
     const dataDir = await createSourceFolder();
     const root = await createSourceFolder();

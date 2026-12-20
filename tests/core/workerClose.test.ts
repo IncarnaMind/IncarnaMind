@@ -69,7 +69,6 @@ describe("closeWorkerThread", () => {
 });
 
 describe("core.close() while background work is in flight", () => {
-
   test("closing core mid-processing of example documents exits cleanly", async () => {
     for (let round = 0; round < 3; round += 1) {
       const dataDir = await createTempDataFolder();

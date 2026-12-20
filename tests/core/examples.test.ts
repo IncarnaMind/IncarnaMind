@@ -38,8 +38,6 @@ const startOn = (dataDir: string, language: Language = "en") =>
     systemLanguages: () => [language === "zh-CN" ? "zh-CN" : "en-US"],
   });
 
-
-
 /** The Mind the window shows: the focused group's shown tab. */
 function shownMind(layout: WindowLayout | null): string | null {
   const group = layout?.groups.find((each) => each.id === layout.focusedGroupId);
@@ -429,7 +427,6 @@ describe("the example Mind", { timeout: 30_000 }, () => {
     expect(await core.listDocuments()).toEqual([]);
   });
 
-
   test("Undo brings back both examples when two were removed at once (#1292)", async () => {
     const { core } = await startWithExamples();
     const credit = await core.createExamples();
@@ -712,9 +709,6 @@ describe("the example Mind follows the interface language (#709)", { timeout: 60
       ]);
     });
   });
-
-
-
 
   const DIRECTIONS = [
     { from: "en", to: "zh-CN" },

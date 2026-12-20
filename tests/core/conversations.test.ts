@@ -1,50 +1,13 @@
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import {
-  
-  
-  
-  
-  
-  
-  
-  
-  DATABASE_FILE,
-  
-  
-  
-} from "../../src/core";
+import { DATABASE_FILE } from "../../src/core";
 import { migrate, migrations, openDatabase } from "../../src/core/storage";
-import {
-  createTempDataFolder,
-  
-  
-  
-  queryDatabase,
-  startCore,
-} from "../helpers/core";
+import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 
 /**
  * Conversations (ADR-0017): the assistant's own history, through the core's
  * public interface, as the assistant (#253, #201) and its History (#258) use it.
  */
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 describe("The migration", () => {
   test("adds the conversation tables, ready to sync, and turns any Mind of kind chat into a plain one", async () => {
@@ -81,5 +44,4 @@ describe("The migration", () => {
       );
     }
   });
-
 });

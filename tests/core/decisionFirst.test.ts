@@ -873,7 +873,6 @@ describe("Check this Note with a decision model chosen (#3118)", { timeout: 30_0
     expect(found[IN_LIBRARY]?.by).not.toBe(DECIDER.modelId);
   });
 
-
   // protects=a score inside the band of its line is a first reading, not a verdict: the Mark shows it while the AI model checks the sentence, and keeps it as the record once the AI model has answered; fails_when=a score just over the line marks the sentence, the first reading isn't on the Mark while the check runs, or it is gone afterwards; no_claim=how wide the band should be, or how the card draws a first reading.
   test("a score too near its line is a first reading the AI model confirms", async () => {
     const { core, client, host, run, readByAiModel, holdAiModel, aiModelId } = await setUp();

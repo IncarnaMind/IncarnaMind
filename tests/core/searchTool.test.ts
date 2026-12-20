@@ -12,13 +12,7 @@ import {
   topsOfEach,
   type WindowedHit,
 } from "../../src/core/documents/searchTool";
-import {
-  
-  
-  
-  setUpWithDocuments,
-  unaskedModel,
-} from "../helpers/citations";
+import { setUpWithDocuments, unaskedModel } from "../helpers/citations";
 
 /** A hit on the Passage at `position`, whose window range is the window of 3 ending at it. */
 const hit = (position: number, score = 1): WindowedHit & { position: number } => ({
@@ -27,7 +21,6 @@ const hit = (position: number, score = 1): WindowedHit & { position: number } =>
   windowTo: position,
   score,
 });
-
 
 /** A Markdown Document of `count` long sections, the word "lighthouse" only in `marked`. */
 function sections(count: number, marked: number, topic: string): string {
@@ -86,8 +79,6 @@ describe("The sliding-window clustering", () => {
 });
 
 describe("The document-search Tool", { timeout: 30_000 }, () => {
-
-
   test("a reranker plugged into the core reorders the hits before they are grouped", async () => {
     const reranked: string[] = [];
     const reranker: Reranker = async (query, candidates) => {

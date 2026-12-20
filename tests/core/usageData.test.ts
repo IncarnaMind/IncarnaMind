@@ -4,7 +4,6 @@ import { generateText } from "ai";
 import { describe, expect, test } from "vitest";
 import {
   COMMON_FIELDS,
-  
   InvalidInputError,
   USAGE_EVENTS,
   type UsageDataSender,
@@ -54,10 +53,6 @@ function fakeSender({ testerBuild = false } = {}) {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-
-
-
-
 const fieldsOf = (sent: readonly UsageEventMessage[], event: string) =>
   sent.filter((message) => message.event === event).map((message) => message.properties);
 
@@ -84,8 +79,6 @@ describe("Usage data: consent", { timeout: 30_000 }, () => {
       "usage-data",
     );
   });
-
-
 
   test("turning it off stops sending at once, and nothing more is sent", async () => {
     const { sender, switched, sent } = fakeSender();
@@ -512,7 +505,6 @@ describe("Usage data: a week's model spend (#1993)", { timeout: 30_000 }, () => 
       judgesItsAnswers: true,
     });
 
-
   test("a model on this computer: the range is 0, the route local and the provider kind ollama", async () => {
     const clock = manualClock(TUESDAY);
     const dataDir = await createTempDataFolder();
@@ -589,7 +581,6 @@ describe("Usage data: a week's model spend (#1993)", { timeout: 30_000 }, () => 
     expect(fieldsOf((await week(true, "off", false)).sent, "model_spend_week")).toEqual([]);
     expect(fieldsOf((await week(true, "on", true)).sent, "model_spend_week")).toEqual([]);
   });
-
 
   test("the week usage data is turned on in counts only from that moment", async () => {
     const clock = manualClock("2026-10-13T11:00:00.000Z");

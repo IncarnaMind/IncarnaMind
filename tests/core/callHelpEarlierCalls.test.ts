@@ -589,8 +589,6 @@ for (const language of ["en", "zh-CN"] as const) {
         expect(transcriptPassages(each, setup.earlierName).filter(isEarlier)).toEqual([]);
       }
     });
-
-
   });
 
   describe(`${language}: a Folder with no other call`, { timeout: 180_000 }, () => {
@@ -843,7 +841,6 @@ for (const language of ["en", "zh-CN"] as const) {
       };
     };
 
-
     /**
      * Check again on the press's reply sends none of the earlier call's line and passes nothing: its
      * Citation of that call, stored before the reason was, reads not checked for another call.
@@ -872,7 +869,6 @@ for (const language of ["en", "zh-CN"] as const) {
         }
       }
     });
-
 
     const NOT_ON_PAGES = ["not-found", "quoted-words-not-on-pages"];
     const OTHER_CALL = ["not-checked", "other-call"];
@@ -965,7 +961,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await checkedWithoutIt(setup);
     });
 
-
     test("with its Note deleted too, the press's reply is still checked again without the earlier call's Transcript, and its estimate counts the same scope", async () => {
       const setup = await pressedThenStopped();
       const { core, live, pressIds } = setup;
@@ -1051,7 +1046,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await vi.waitFor(async () => expect((await turnOf(core, ids)).answer.status).toBe("stopped"));
       expect((await turnOf(core, ids)).answer.steps?.pressed).toBe("say");
     });
-
   });
 
   describe(`${language}: another call's Transcript with no Passages at the press`, {
@@ -1291,4 +1285,3 @@ describe("Another call elsewhere in the Library", { timeout: 180_000 }, () => {
     }
   });
 });
-

@@ -7,16 +7,10 @@
 import { randomUUID } from "node:crypto";
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
-import {  type Document } from "../../src/core";
-import {
-  
-  
-  
-  
-  setUpWithDocuments,
-} from "../helpers/citations";
+import { type Document } from "../../src/core";
+import { setUpWithDocuments } from "../helpers/citations";
 import { writeMind } from "../helpers/minds";
-import {  streamingModel } from "../helpers/models";
+import { streamingModel } from "../helpers/models";
 
 const FERRY = { name: "Ferry.txt", contents: "The ferry leaves at nine." };
 const QUOTE = "The ferry leaves at nine.";
@@ -49,8 +43,6 @@ const documentNamed = (documents: readonly Document[], name: string) => {
   if (!found) throw new Error(`No Document ${name}.`);
   return found;
 };
-
-
 
 describe("History", () => {
   test("shows each Checkpoint's own names after a Document is renamed", async () => {

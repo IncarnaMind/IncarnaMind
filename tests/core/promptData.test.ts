@@ -291,7 +291,6 @@ describe("Every judge's and second request's prompt keeps its blocks (#2423)", (
   );
 });
 
-
 // protects=a Note's own paragraph that reads like the scope line is kept in the rewrite's context (#2529); fails_when=the generated scope line, or the Note's matching paragraph, is dropped; no_claim=none beyond protects.
 test("drops only the generated scope line, not a Note's own paragraph that reads like one", () => {
   const question = "Summarise this folder.";

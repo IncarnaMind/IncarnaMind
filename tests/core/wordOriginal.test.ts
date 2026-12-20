@@ -11,13 +11,7 @@ import { describe, expect, test } from "vitest";
 import type { Core, Document, ImportWordFileInput } from "../../src/core";
 import { wordFileOf } from "../../src/shared/wordFiles";
 import { checkingModel } from "../helpers/checks";
-import {
-  
-  
-  
-  shownPassages,
-  unaskedModel,
-} from "../helpers/citations";
+import { shownPassages, unaskedModel } from "../helpers/citations";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import { addAndProcess, sha256, waitForProcessing, writeSourceFile } from "../helpers/documents";
 import { refuseWrites } from "../helpers/failingStorage";
@@ -205,7 +199,6 @@ describe("the original as a Document", () => {
     expect(await core.listDocuments()).toEqual([]);
     expect(wordFileOf(client.doc)?.documentId).toBeNull();
   });
-
 });
 
 describe("the Mind's own checks", () => {
@@ -270,7 +263,6 @@ describe("the Mind's own checks", () => {
 });
 
 describe("a newer draft", () => {
-
   test("the same file again is no newer draft", async () => {
     const { core, sources } = await setUp();
     await importWithOriginal(core, await saveContract(join(sources, "v1")));

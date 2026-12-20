@@ -156,7 +156,6 @@ describe("a search on this computer keeps to the Folder walls (#1934)", () => {
     core.close();
   });
 
-
   test("an example's own Note searches every Document, the User's included", async () => {
     const dataDir = await createTempDataFolder();
     const core = startCore(dataDir, { paths: { dataDir, examples: EXAMPLES } });

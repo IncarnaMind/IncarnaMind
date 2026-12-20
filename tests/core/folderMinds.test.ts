@@ -9,10 +9,9 @@ import {
   InvalidInputError,
   type Mind,
   NotFoundError,
-  
 } from "../../src/core";
 import { migrate, migrations, openDatabase } from "../../src/core/storage";
-import {  recordSearches, setUpWithDocuments } from "../helpers/citations";
+import { recordSearches, setUpWithDocuments } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { type ModelCall, scriptedModel } from "../helpers/models";
 
@@ -54,7 +53,6 @@ async function setUp() {
   const id = (name: string) => (byName[name] as Document).id;
   return { ...setup, searches, id };
 }
-
 
 /** Each "minds.changed" list from now on. */
 function mindsEvents(core: Core): Mind[][] {
@@ -238,4 +236,3 @@ describe("A Mind in a Folder", () => {
     expect((await reopened.listMinds())[0]?.folderId).toBe(folder.id);
   });
 });
-

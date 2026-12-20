@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type {  ClaimedChange } from "../../src/core";
+import type { ClaimedChange } from "../../src/core";
 import {
   type AnswerEngineEvent,
   type AnswerTools,
@@ -189,9 +189,6 @@ describe("An Answer whose reply trips two checks", () => {
     expect(shown).toBe("First reply.\n\nInside only.");
   });
 });
-
-
-
 
 describe("What a reply that stands is flagged with (#2407)", () => {
   // protects=two sets of flags merge, each claim, Tool and command once; fails_when=a standing reply's first verdict is lost, or one shows twice; no_claim=none beyond protects.

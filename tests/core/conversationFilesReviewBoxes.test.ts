@@ -35,12 +35,12 @@ import {
 import { openDatabase } from "../../src/core/storage";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { setMindScope } from "../../src/shared/mindScope";
-import {  connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import { connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
-import { note,  readMind, writeMind } from "../helpers/minds";
+import { note, readMind, writeMind } from "../helpers/minds";
 
 interface Agent {
   callTool(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;
@@ -670,5 +670,4 @@ describe("conversationFiles automated review boxes (#4392)", () => {
       await env5.core.close();
     }
   });
-
 });

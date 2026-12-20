@@ -8,10 +8,6 @@ import { mayDrawOn, parseAsked, settleOrphans } from "../../src/core/answers/unm
  * check finds is taken from its reply.
  */
 
-
-
-
-
 describe("What the one request for Citations reads", () => {
   // protects=a marker without a record stays only in the sentence that took it; elsewhere it becomes that sentence's own Citation's marker, or goes; fails_when=a sentence keeps another's Citation; no_claim=none beyond protects.
   test("a shared marker without a record stays only where it was taken", () => {
@@ -99,4 +95,3 @@ describe("What the one request for Citations reads", () => {
     expect(mayDrawOn("训练在 8 块 GPU 上进行了 12 小时。", passages)).toBe(true);
   });
 });
-

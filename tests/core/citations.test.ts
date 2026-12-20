@@ -1,27 +1,7 @@
-import { describe, expect,  test } from "vitest";
-import {  mergeSearches, searchLanguage } from "../../src/core/answers/engine";
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+import { describe, expect, test } from "vitest";
+import { mergeSearches, searchLanguage } from "../../src/core/answers/engine";
 
 describe("Searching across languages without Tools", { timeout: 30_000 }, () => {
-
-
-
-
-
   test("the language searched again is the Documents' most common one the Question isn't in", () => {
     const english = { language: "English", documents: 7 };
     const chinese = { language: "Chinese", documents: 5 };

@@ -1,7 +1,7 @@
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { translate } from "../../src/shared/i18n";
-import { testProcesses,  } from "../helpers/connectors";
+import { testProcesses } from "../helpers/connectors";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { connectToMind } from "../helpers/mindClient";
 import { type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
@@ -62,10 +62,7 @@ async function setUp(model: MockLanguageModelV4) {
   return { core, mind, client };
 }
 
-
 describe("A Connector on another computer in Local mode", { timeout: 30_000 }, () => {
-
-
   // protects=signing in to a paused Connector is refused, since the browser and the server would be reached; fails_when=a sign-in starts, or the server hears anything; no_claim=none beyond protects.
   test("signing in to it is refused", async () => {
     const fake = await startFakeRemote();
@@ -81,7 +78,6 @@ describe("A Connector on another computer in Local mode", { timeout: 30_000 }, (
     expect(fake.requests).toEqual([]);
   });
 });
-
 
 describe("Why a Connector is paused, in words", () => {
   // protects=the row says why in English and Chinese, as the issue words it; fails_when=either wording changes; no_claim=none beyond protects.

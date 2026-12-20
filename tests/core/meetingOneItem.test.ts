@@ -490,7 +490,6 @@ describe("A database from before (#2528)", { timeout: 60_000 }, () => {
   });
 });
 
-
 describe("A first meeting beside the shipped examples", { timeout: 60_000 }, () => {
   test("makes the Library the User's own: its Note searches its words, never the examples", async () => {
     const dataDir = await createTempDataFolder();
