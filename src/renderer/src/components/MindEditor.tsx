@@ -10,6 +10,7 @@ import {
   ySyncPluginKey,
 } from "@tiptap/y-tiptap";
 import {
+  memo,
   useCallback,
   useContext,
   useEffect,
@@ -551,9 +552,6 @@ function MindEditorView({
   const isExample = useIsExample(mindId);
   const place = useCardPlace(mindId);
   const slots = useContext(PageSlotsContext);
-  // The check badge stands with the Note's own controls at its top right (#3677).
-  const [headSlot, setHeadSlot] = useState<HTMLElement | null>(null);
-  const badgeTarget = headSlot ?? slots.badge ?? null;
   /**
    * Whether the Mind's cursor is where Add to note puts an Answer (#201): since
    * the editor last had the focus, only the assistant (its composer, its
@@ -588,16 +586,19 @@ function MindEditorView({
   // The example Mind invites a Question of one's own at its end.
   const [explained, setExplained] = useState(mindExplained);
   const noteAskShown = useNoteAskShown(mindId);
-  const hintText = (place: HintPlace): HintText =>
-    buildNoteHintText({
-      t,
-      place,
-      meetingKind,
-      meetingStopped: meeting?.status === "stopped",
-      explained,
-      noteAskShown,
-      shortcut: shortcutLabel("composer.focus"),
-    });
+  const hintText = useCallback(
+    (place: HintPlace): HintText =>
+      buildNoteHintText({
+        t,
+        place,
+        meetingKind,
+        meetingStopped: meeting?.status === "stopped",
+        explained,
+        noteAskShown,
+        shortcut: shortcutLabel("composer.focus"),
+      }),
+    [t, meetingKind, meeting?.status, explained, noteAskShown],
+  );
   const label = t("mind.editor.label");
   const emptyFormula = t("editor.math.empty");
   /** How a footnote's marker is named, in the interface's language as it is now. */
@@ -959,10 +960,10 @@ function MindEditorView({
   }, [bodyHere, readOnly, editor, importedFromWord]);
 
   /** The hint's "press ⌘J…": their own AI is asked about the Note (#3612). */
-  const askOnLine = () => {
+  const askOnLine = useCallback(() => {
     if (editor.isDestroyed) return;
     void commands.run("composer.focus");
-  };
+  }, [editor]);
 
   const empty = useEditorState({
     editor,
@@ -1052,7 +1053,9 @@ function MindEditorView({
               {reviewing && slots.reviewShown !== "beside" && (
                 <ReviewFold editor={editor} mindId={mindId} />
               )}
-              <div ref={setHeadSlot} data-testid="note-head-badge" className="note-head-badge" />
+              <div data-testid="note-head-badge" className="note-head-badge">
+                <CheckBadge editor={editor} doc={doc} mindId={mindId} />
+              </div>
               <CommentsButton editor={editor} mindId={mindId} doc={doc} />
             </>,
             slots.menu,
@@ -1086,65 +1089,28 @@ function MindEditorView({
         {!readOnly &&
           slots.ask &&
           createPortal(<NoteAsk mindId={mindId} editor={editor} doc={doc} />, slots.ask)}
-        {badgeTarget &&
-          createPortal(<CheckBadge editor={editor} doc={doc} mindId={mindId} />, badgeTarget)}
+        {!slots.menu &&
+          slots.badge &&
+          createPortal(<CheckBadge editor={editor} doc={doc} mindId={mindId} />, slots.badge)}
         {readOnly && <MindNotice kind="read-only" />}
-        <div
-          ref={frame}
-          data-export-width={pageFrame.width}
-          data-length-unit={pageFrame.unit}
-          className={`mind-editor-frame ${guide ? "mind-editor-frame--guide" : ""} ${wordLook ? `mind-editor-frame--word ${wordLook.className}` : ""}`}
-        >
-          {wordLook && <style>{wordLook.css}</style>}
-          {wordLook && <WordTableFades frame={frame} />}
-          {!readOnly && <ProposalBars editor={editor} mindId={mindId} doc={doc} />}
-          {typedNone && (
-            <p data-testid="my-notes-empty" className="my-notes-empty">
-              {t("meetings.mine.empty")}
-            </p>
-          )}
-          <BlockHandle editor={editor} enabled={!readOnly}>
-            <OpinionMenu editor={editor} mindId={mindId} doc={doc}>
-              <EditorContent editor={editor} />
-            </OpinionMenu>
-          </BlockHandle>
-          {!readOnly && <ProposalControls editor={editor} mindId={mindId} doc={doc} />}
-          {meeting?.kind === "meeting" && (
-            <MeetingFillAt editor={editor} doc={doc} meeting={meeting} lineShown={!myNotes} />
-          )}
-          {/* An example is asked at its foot, as a Note of the User's own is (#3791). */}
-          {!readOnly && !isExample && <EndHint editor={editor} text={hintText} onAsk={askOnLine} />}
-          <MarginChecks editor={editor} mind={{ id: mindId, doc }} />
-          <CommentLayer editor={editor} mindId={mindId} doc={doc} readOnly={readOnly} />
-          <DraftComment editor={editor} mindId={mindId} doc={doc} readOnly={readOnly} />
-          {!readOnly && <TableMenu editor={editor} />}
-          {!readOnly && <TableGridPicker editor={editor} />}
-          {!readOnly && <ListMenu editor={editor} />}
-          <FootnoteArea editor={editor} citationView={citationView} />
-          {(style !== "numbered" || styleChoice.bibliography) && (
-            <ReferencesBlock
-              mindId={mindId}
-              editor={editor}
-              readOnly={readOnly}
-              byDefault={styleChoice.chosen === null && style !== "numbered"}
-            />
-          )}
-          {!readOnly &&
-            styleChoice.chosen === null &&
-            style === "numbered" &&
-            !styleChoice.promptDismissed && (
-              <CitationStylePrompt mindId={mindId} editor={editor} doc={doc} />
-            )}
-        </div>
-        {guide && <StartGuide />}
-        {!readOnly && (
-          <SelectionMenu
-            editor={editor}
-            comment={{
-              run: (current) => commentOnSelection(current, mindId, doc),
-            }}
-          />
-        )}
+        <MindEditorBody
+          frame={frame}
+          pageFrame={pageFrame}
+          guide={guide}
+          wordLook={wordLook}
+          readOnly={readOnly}
+          editor={editor}
+          mindId={mindId}
+          doc={doc}
+          typedNone={typedNone}
+          meeting={meeting}
+          myNotes={myNotes}
+          isExample={isExample}
+          hintText={hintText}
+          askOnLine={askOnLine}
+          style={style}
+          styleChoice={styleChoice}
+        />
         {!readOnly && cite && (
           <CiteSearch
             key={`${cite.from}:${cite.to}`}
@@ -1185,3 +1151,104 @@ function MindEditorView({
     </MindIdContext.Provider>
   );
 }
+
+interface MindEditorBodyProps {
+  frame: { current: HTMLDivElement | null };
+  pageFrame: { width: number; unit: string };
+  guide: boolean;
+  wordLook: ReturnType<typeof useWordLookStyle>;
+  readOnly: boolean;
+  editor: Editor;
+  mindId: string;
+  doc: Y.Doc;
+  typedNone: boolean;
+  meeting: ReturnType<typeof useMeetingOf>;
+  myNotes: boolean;
+  isExample: boolean;
+  hintText: (place: HintPlace) => HintText;
+  askOnLine: () => void;
+  style: ReturnType<typeof useMindCitationStyle>;
+  styleChoice: ReturnType<typeof useMindStyleChoice>;
+}
+
+/**
+ * Memoized editor surface so portal slot attachment on mount doesn't re-render the editor body
+ * and its overlays a second time (#3188).
+ */
+const MindEditorBody = memo(function MindEditorBody({
+  frame,
+  pageFrame,
+  guide,
+  wordLook,
+  readOnly,
+  editor,
+  mindId,
+  doc,
+  typedNone,
+  meeting,
+  myNotes,
+  isExample,
+  hintText,
+  askOnLine,
+  style,
+  styleChoice,
+}: MindEditorBodyProps) {
+  const t = useT();
+  const commentAction = useMemo(
+    () => ({ run: (current: Editor) => commentOnSelection(current, mindId, doc) }),
+    [mindId, doc],
+  );
+  return (
+    <>
+      <div
+        ref={frame}
+        data-export-width={pageFrame.width}
+        data-length-unit={pageFrame.unit}
+        className={`mind-editor-frame ${guide ? "mind-editor-frame--guide" : ""} ${wordLook ? `mind-editor-frame--word ${wordLook.className}` : ""}`}
+      >
+        {wordLook && <style>{wordLook.css}</style>}
+        {wordLook && <WordTableFades frame={frame} />}
+        {!readOnly && <ProposalBars editor={editor} mindId={mindId} doc={doc} />}
+        {typedNone && (
+          <p data-testid="my-notes-empty" className="my-notes-empty">
+            {t("meetings.mine.empty")}
+          </p>
+        )}
+        <BlockHandle editor={editor} enabled={!readOnly}>
+          <OpinionMenu editor={editor} mindId={mindId} doc={doc}>
+            <EditorContent editor={editor} />
+          </OpinionMenu>
+        </BlockHandle>
+        {!readOnly && <ProposalControls editor={editor} mindId={mindId} doc={doc} />}
+        {meeting?.kind === "meeting" && (
+          <MeetingFillAt editor={editor} doc={doc} meeting={meeting} lineShown={!myNotes} />
+        )}
+        {/* An example is asked at its foot, as a Note of the User's own is (#3791). */}
+        {!readOnly && !isExample && <EndHint editor={editor} text={hintText} onAsk={askOnLine} />}
+        <MarginChecks editor={editor} mind={{ id: mindId, doc }} />
+        <CommentLayer editor={editor} mindId={mindId} doc={doc} readOnly={readOnly} />
+        <DraftComment editor={editor} mindId={mindId} doc={doc} readOnly={readOnly} />
+        {!readOnly && <TableMenu editor={editor} />}
+        {!readOnly && <TableGridPicker editor={editor} />}
+        {!readOnly && <ListMenu editor={editor} />}
+        <FootnoteArea editor={editor} citationView={citationView} />
+        {(style !== "numbered" || styleChoice.bibliography) && (
+          <ReferencesBlock
+            mindId={mindId}
+            editor={editor}
+            readOnly={readOnly}
+            byDefault={styleChoice.chosen === null && style !== "numbered"}
+          />
+        )}
+        {!readOnly &&
+          styleChoice.chosen === null &&
+          style === "numbered" &&
+          !styleChoice.promptDismissed && (
+            <CitationStylePrompt mindId={mindId} editor={editor} doc={doc} />
+          )}
+      </div>
+      {guide && <StartGuide />}
+      {!readOnly && <SelectionMenu editor={editor} comment={commentAction} />}
+    </>
+  );
+});

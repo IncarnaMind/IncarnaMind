@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { mindName } from "../../../../shared/naming";
 import { isWordFile, isWordType } from "../../../../shared/wordFileTypes";
@@ -116,6 +116,38 @@ export function MindTab({ mindId }: { mindId: string }) {
     if (ask) observer.observe(ask, { childList: true });
     return () => observer.disconnect();
   }, [foot, ask, fade]);
+  const pageSlots = useMemo(
+    () => ({
+      top,
+      menu: viewingThis ? null : (placed?.controls ?? null),
+      more: viewingThis ? null : (placed?.more ?? null),
+      count,
+      badge: viewingThis ? null : badge,
+      review: review.slot,
+      reviewShown,
+      outlineButton,
+      outline,
+      example,
+      ask,
+      suspended: viewingThis,
+      front: read,
+    }),
+    [
+      top,
+      viewingThis,
+      placed?.controls,
+      placed?.more,
+      count,
+      badge,
+      review.slot,
+      reviewShown,
+      outlineButton,
+      outline,
+      example,
+      ask,
+      read,
+    ],
+  );
   if (!mind) return null;
 
   return (
@@ -184,23 +216,7 @@ export function MindTab({ mindId }: { mindId: string }) {
                   <div ref={setTop} data-testid="mind-top-slot" />
                   <EventBar mindId={mind.id} />
                   <MeetingInMind mindId={mind.id} />
-                  <PageSlotsContext.Provider
-                    value={{
-                      top,
-                      menu: viewingThis ? null : (placed?.controls ?? null),
-                      more: viewingThis ? null : (placed?.more ?? null),
-                      count,
-                      badge: viewingThis ? null : badge,
-                      review: review.slot,
-                      reviewShown,
-                      outlineButton,
-                      outline,
-                      example,
-                      ask,
-                      suspended: viewingThis,
-                      front: read,
-                    }}
-                  >
+                  <PageSlotsContext.Provider value={pageSlots}>
                     <WordPageContext.Provider value={setOnPaper}>
                       <MindEditor mindId={mind.id} />
                     </WordPageContext.Provider>
