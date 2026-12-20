@@ -258,20 +258,6 @@ export function AgentPairingRow({
               {t("agents.pairing.skill", { agent: pairingInSentence(pairing, t) })}
             </span>
           )}
-          {pairing.tagNamesNotShared && (
-            <span className="block">
-              {t("agents.sorting.tagConsent", { agent: pairingInSentence(pairing, t) })}{" "}
-              <button
-                type="button"
-                className="rounded-sm text-accent underline-offset-2 hover:underline"
-                onClick={() =>
-                  core.updateAgent(pairing.id, { shareTagNames: true }).catch(reportError)
-                }
-              >
-                {t("agents.sorting.shareTags")}
-              </button>
-            </span>
-          )}
           {sealedCheckBlocked === "managed-settings" && (
             <span data-testid="agent-pairing-managed-settings" className="block">
               {t("agents.connect.background.managedSettings", {

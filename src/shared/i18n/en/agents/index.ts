@@ -39,7 +39,6 @@ import { messages as sentenceMessages } from "./sentence";
 import { messages as settingsMessages } from "./settings";
 import { messages as setupMessages } from "./setup";
 import { messages as shareMessages } from "./share";
-import { messages as sortingMessages } from "./sorting";
 import { messages as unreadMessages } from "./unread";
 import { messages as writeMessages } from "./write";
 import { messages as writtenMessages } from "./written";
@@ -86,7 +85,6 @@ export const messages = {
   ...settingsMessages,
   ...setupMessages,
   ...shareMessages,
-  ...sortingMessages,
   ...unreadMessages,
   ...writeMessages,
   ...writtenMessages,

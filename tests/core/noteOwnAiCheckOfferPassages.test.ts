@@ -869,7 +869,6 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
             documents: [],
             folders: [],
             folderOf: new Map(),
-            tagNames: new Map(),
             notes: [],
           }),
         libraryVersion: () => "v1",

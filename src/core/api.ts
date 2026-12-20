@@ -12576,8 +12576,6 @@ export const ALL_SHARED_ID = "all";
  * per agent, on this device only: the agent runs on this computer.
  */
 export interface AgentPairing {
-  /** An earlier connection allowed only aggregate Tag results. */
-  tagNamesNotShared?: true;
   id: string;
   /** What the User calls it, e.g. "Claude Code". Unique among pairings, ignoring case. */
   name: string;
@@ -12625,7 +12623,6 @@ export interface ConnectAgentInput {
 }
 
 export interface UpdateAgentInput {
-  shareTagNames?: true;
   name?: string;
   folderIds?: string[];
   propose?: boolean;

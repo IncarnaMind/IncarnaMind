@@ -812,7 +812,6 @@ describe("tick to use, nothing installed, and optional external setup", () => {
       folderIds: [ALL_SHARED_ID],
       client: "claude-code",
       propose: true,
-      shareTagNames: true,
       createdAt: "2026-12-05T00:00:00.000Z",
       lastUsedAt: null,
     };
@@ -892,7 +891,6 @@ describe("tick to use, nothing installed, and optional external setup", () => {
       folderIds: [ALL_SHARED_ID],
       client: "claude-code",
       propose: true,
-      shareTagNames: true,
       createdAt: "2026-12-05T00:00:00.000Z",
       lastUsedAt: null,
     };
@@ -996,7 +994,6 @@ describe("tick to use, nothing installed, and optional external setup", () => {
       folderIds: [ALL_SHARED_ID],
       client: "claude-code",
       propose: true,
-      shareTagNames: true,
       createdAt: "2026-12-05T00:00:00.000Z",
       lastUsedAt: null,
     };
