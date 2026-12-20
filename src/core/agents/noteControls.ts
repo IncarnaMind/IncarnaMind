@@ -144,7 +144,8 @@ export function createNoteControls(deps: NoteControlsDeps) {
       const models = deps.listed.get(client) ?? (invalidated ? [] : (saved?.models ?? []));
       const stored =
         deps.storedModelFor(mindId, conversationId === null ? null : targetId, pairing.id) ??
-        (invalidated ? null : (saved?.chosenModel ?? null));
+        saved?.chosenModel ??
+        null;
       const chosenModel =
         models.length === 0
           ? stored

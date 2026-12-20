@@ -79,9 +79,6 @@ export const messages = {
   "privacy.traffic.python-runtime": "下载数据分析用的 Python",
   "privacy.traffic.python-runtime.tip":
     "对整个文件运行数据分析时所用的 Python，只在第一次运行时从此版本的发布地址下载一次。你的文件不会发送出去。",
-  "privacy.traffic.remote-connectors": "远程连接器及其登录",
-  "privacy.traffic.remote-connectors.tip":
-    "连接你的远程连接器的服务器以列出工具，并连接它们指定的登录服务。发送给工具的内容属于上面的连接器数据流。",
   "privacy.traffic.reranking-model": "下载重排序模型",
   "privacy.traffic.reranking-model.tip":
     "有文档可搜索时下载一次内置排序模型；如果这台电脑能用 GPU，还会下载它的 GPU 版本。",

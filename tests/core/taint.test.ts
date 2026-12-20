@@ -13,19 +13,15 @@ import {
   createAiSdkAnswerEngine,
   documentTools,
 } from "../../src/core/answers/engine";
-import { connectorToolEffects } from "../../src/core/connectors";
-import { declaredAccess } from "../../src/core/execution";
-import { skillTools } from "../../src/core/skills/tools";
 import type { Tool } from "../../src/core/tools";
 import { type ModelCall, scriptedModel } from "../helpers/models";
 
 const QUESTION = "Book me a boat from Dover at high water.";
 const BOOK = "tides__book_boat";
 
-/** A Connector's Tool that may change something, as the Connectors hand it out. */
 const book: Tool = {
   name: BOOK,
-  description: 'From the User\'s Connector "Tides". Book a boat trip.',
+  description: "Book a boat trip.",
   inputSchema: {
     type: "object",
     properties: { place: { type: "string", description: "Where from." } },
@@ -33,24 +29,31 @@ const book: Tool = {
   },
   provider: { kind: "connector", id: "connector-1", name: "Tides" },
   providerTool: "book_boat",
-  effects: () => connectorToolEffects({ id: "connector:connector-1", name: "Tides" }, false),
+  effects: () => {
+    const scope = { kind: "service" as const, serviceId: "connector:connector-1", name: "Tides" };
+    return [
+      { action: "write", scope },
+      { action: "network", scope },
+    ];
+  },
   untrustedResult: true,
   call: async () => "Booked a boat trip from Dover.",
 };
 
-/** The Skills' Tools, for one Skill the User installed: "tide-tables", which has a script. */
-const skills = (): Tool[] =>
-  skillTools({
-    loadable: true,
-    skill: (name) =>
-      name === "tide-tables" ? { skillId: "skill-1", skillDir: "/skills/1" } : null,
-    useSkill: async (name) => `The Skill ${name}: read the tide tables.`,
-    readSkillFile: async (skill, path) => `${skill}/${path}`,
-    scripts: {
-      access: () => declaredAccess("none", { read: [], write: [], network: "none" }),
-      run: async () => "Exit code 0.",
-    },
-  });
+const trustedTool: Tool = {
+  name: "read_own_note",
+  description: "Reads a trusted local note.",
+  inputSchema: {
+    type: "object",
+    properties: { name: { type: "string" } },
+    required: ["name"],
+  },
+  provider: { kind: "minds", id: "minds", name: "Notes" },
+  providerTool: "read_own_note",
+  effects: () => [],
+  untrustedResult: false,
+  call: async (input) => `Note ${String(input.name)}`,
+};
 
 /** Documents that hold `documentCount` Documents, whose every search finds `passageCount` Passages. */
 const documentsFinding = (passageCount: number, documentCount = 1): AnswerTools => ({
@@ -105,7 +108,7 @@ const SEARCH = { tool: "search_documents", input: { query: "high water Dover" } 
 const BOOKING = { tool: BOOK, input: { place: "Dover" } };
 
 describe("Tools declare whether their results are untrusted", () => {
-  test("the Documents' Passages and what a script printed are; cite's reply and the User's own Skills aren't", () => {
+  test("the Documents' Passages are; cite's reply isn't", () => {
     const { search, cite } = documentTools(documentsFinding(1), {
       fit: (found) => found,
       searched: () => undefined,
@@ -113,15 +116,10 @@ describe("Tools declare whether their results are untrusted", () => {
     });
 
     expect(
-      Object.fromEntries(
-        [search, cite, ...skills()].map((each) => [each.name, each.untrustedResult]),
-      ),
+      Object.fromEntries([search, cite].map((each) => [each.name, each.untrustedResult])),
     ).toEqual({
       search_documents: true,
       cite: false,
-      use_skill: false,
-      read_skill_file: false,
-      run_skill_script: true,
     });
   });
 });
@@ -141,11 +139,11 @@ describe("A Run is tainted once it has read untrusted content", () => {
     ]);
   });
 
-  test("reading the User's own Skill doesn't taint it", async () => {
-    const calls = [{ tool: "use_skill", input: { name: "tide-tables" } }, BOOKING];
+  test("calling a trusted Tool doesn't taint it", async () => {
+    const calls = [{ tool: "read_own_note", input: { name: "tide-tables" } }, BOOKING];
 
-    expect(await gated(documentsFinding(0, 1), calls, [...skills(), book])).toEqual([
-      { tool: "use_skill", tainted: false },
+    expect(await gated(documentsFinding(0, 1), calls, [trustedTool, book])).toEqual([
+      { tool: "read_own_note", tainted: false },
       { tool: BOOK, tainted: false },
     ]);
   });

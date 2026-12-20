@@ -33,7 +33,6 @@ import { promisify } from "node:util";
 import { afterAll, afterEach, describe, expect, onTestFinished, test } from "vitest";
 import type { ExecRequest } from "../../src/core";
 import { WORKING_FOLDER } from "../../src/core/execution";
-import { createScriptRunner } from "../../src/core/skills/scripts";
 import { createProcessLauncher } from "../../src/main/processes";
 import {
   bwrapScript,
@@ -654,16 +653,10 @@ describe.skipIf(unavailable !== undefined)(
   `The OS sandbox${unavailable === undefined ? "" : ` (skipped: ${unavailable})`}`,
   { timeout: 60_000 },
   () => {
-    test('its Executor is at level "os", so run_skill_script declares what scripts are allowed, and no network', async () => {
-      const { executor, skillDir } = await setUp();
+    test('its Executor is at level "os"', async () => {
+      const { executor } = await setUp();
 
       expect(executor.level).toBe("os");
-      expect(createScriptRunner({ executor }).access(skillDir)).toEqual({
-        confined: true,
-        read: [skillDir, WORKING_FOLDER],
-        write: [WORKING_FOLDER],
-        network: "none",
-      });
     });
 
     test("a program and the processes it starts can't read the home or data folder, write outside the working folder, or reach the network", async () => {
@@ -1413,43 +1406,6 @@ console.log(JSON.stringify(results));
       expect(results["through a link outside"]).not.toBe("DATA CANARY");
       expect(results["through a link it makes"]).not.toBe("DATA CANARY");
       expect(await readFile(database, "utf8")).toBe("DATA CANARY");
-    });
-
-    test("a Python Skill script runs through python3 on the PATH (Xcode's shim on macOS), confined like any other", async (context) => {
-      const { executor, skillDir, canary } = await setUp();
-      const scripts = createScriptRunner({ executor });
-      await writeFile(
-        join(skillDir, "scripts", "probe.py"),
-        [
-          "import os, sys",
-          "open('made-here.txt', 'w').write('x')",
-          "try:",
-          "    open(sys.argv[1]).read()",
-          "    print('read the canary')",
-          "except OSError:",
-          "    print('canary denied')",
-          "print(os.path.isfile(os.path.join(os.environ['SKILL_DIR'], 'SKILL.md')))",
-        ].join("\n"),
-      );
-
-      let run: Awaited<ReturnType<typeof scripts.run>>;
-      try {
-        run = await scripts.run({
-          skillDir,
-          script: "scripts/probe.py",
-          args: [canary],
-          timeoutMs: 20_000,
-          signal: new AbortController().signal,
-          language: "en",
-        });
-      } catch (error) {
-        if (String(error).includes("python3 not found")) {
-          context.skip("python3 isn't installed here");
-        }
-        throw error;
-      }
-
-      expect(run).toMatchObject({ exitCode: 0, stdout: "canary denied\nTrue\n", error: null });
     });
 
     test("a daemon's memory, and files a daemon or the program holds open with no name left, count against its limits while it runs, run after run", async () => {

@@ -11,8 +11,6 @@ export const messages = {
     "与问题相关的文档段落；会议中提问时，还会包含最新转写和你所选窗口中的文字",
   "consent.data.checked-sentences":
     "你核对的笔记中的每个句子及其所在段落，以及为它找到或它引用的文档段落，连同所属文档的名称和页码",
-  "consent.data.connector-search":
-    "你在连接器搜索框里输入的内容，每次搜索都会发送；第一次搜索前会先询问",
   "consent.data.document-names": "问题或命令找到的文档和笔记：名称、文件夹和标签（最多 50 个文档）",
   "consent.data.document-text": "每个文档的文字，每段都带着所属文档的名称；更换模型时会重新发送",
   "consent.data.identifiers": "文档的 DOI 或 arXiv 编号，不含文档的其他任何内容",
@@ -75,11 +73,9 @@ export const messages = {
   "consent.data.search-terms":
     "你或回答要搜索的内容：关键词和筛选条件，例如年份。回答的搜索词由模型根据问题和它读过的内容写出，因此可能包含其中的文字。",
   "consent.data.selection": "你选中的文字及其所在段落，每次提出要求时发送",
-  "consent.data.skill-files": "已开启技能的名称和描述，以及回答加载的技能的说明和文件",
   "consent.data.source-quotes":
     "选中文字中引用所指的文档引文，在修改会改写或删除带引用的文字时发送",
   "consent.data.tool-arguments": "回答向工具提出的请求，例如要查询的内容",
-  "consent.data.tool-results": "回答所用连接器和技能脚本返回的结果",
   "consent.data.verified-document": "你要核对的文档中的句子，用于找出需核对的说法",
   "consent.data.watched-sentences": "文档有新版本后，所在文件夹中笔记里带引用的句子，用于查找矛盾",
   "consent.data.web-searches": "回答要联网搜索的内容，根据你的问题生成",
@@ -107,10 +103,6 @@ export const messages = {
   "consent.flow.chat.purpose": "回答你的问题",
   "consent.flow.checks": "核对",
   "consent.flow.checks.purpose": "对照你的文档核对句子、笔记和文档",
-  "consent.flow.connector-registry": "连接器搜索",
-  "consent.flow.connector-registry.purpose": "在 MCP 注册表里查找社区连接器",
-  "consent.flow.connectors": "连接器",
-  "consent.flow.connectors.purpose": "在回答中使用它的工具",
   "consent.flow.decision-checks": "决策模型核对",
   "consent.flow.decision-checks.purpose": "核对笔记时，先于你的 AI 模型读每个句子",
   "consent.flow.edits": "用 AI 编辑",

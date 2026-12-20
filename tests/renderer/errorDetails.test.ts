@@ -34,8 +34,8 @@ describe("what was being done", () => {
   });
 
   test("an object known and a verb not is worked with", () => {
-    expect(errorDoing(wordsIn("en"), "en", "signInToConnector")).toBe("working with Connectors");
-    expect(errorDoing(wordsIn("zh-CN"), "zh-CN", "signInToConnector")).toBe("处理连接器");
+    expect(errorDoing(wordsIn("en"), "en", "disconnectAgent")).toBe("working with outside agents");
+    expect(errorDoing(wordsIn("zh-CN"), "zh-CN", "disconnectAgent")).toBe("处理智能体");
   });
 
   test("a call that names nothing a person uses says no more", () => {
