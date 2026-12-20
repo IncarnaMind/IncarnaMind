@@ -5,7 +5,6 @@ import type {
   ClaimCheckFailure,
   ClaimCheckPart,
   ClaimJudgment,
-  FigureCheckAttributes,
   FigureCheckResult,
   FigureFinding,
   FigureLocator,
@@ -20,16 +19,9 @@ import {
   readFigureInput,
 } from "./calculatedFigures";
 import type { ClaimCheckShown } from "./claimChecks";
-import {
-  checkWithParts,
-  figuresByPart,
-  isOwnView,
-  partWithResult,
-  pendingPart,
-} from "./claimParts";
+import { checkWithParts, isOwnView } from "./claimParts";
 import type { FigureFooting } from "./figureFooting";
 import type { Ambiguity, Figure, Reading } from "./figures";
-import type { InlineTextProjection } from "./inlineText";
 
 const finite = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
@@ -396,95 +388,6 @@ export function emptyFigureFinding(figure: CheckFigure): FigureFinding {
     roundedFrom: null,
     difference: null,
     footing: [],
-  };
-}
-
-export function beginFigureCheck(
-  previous: ClaimCheckAttributes | null,
-  basis: ClaimCheckBasis,
-  figures: readonly CheckFigure[],
-  selected: ReadonlySet<string> | null,
-  projection?: InlineTextProjection,
-): ClaimCheckAttributes {
-  if (basis.parts) {
-    const { kept: _kept, ...activeBasis } = basis;
-    const plans = basis.parts;
-    const owned = figuresByPart(basis.text, plans, figures, projection);
-    if (!owned)
-      return checkWithParts(
-        basis,
-        plans.map((part) =>
-          partWithResult(part, {
-            verdict: "not-checked",
-            reason: "malformed",
-            detail: null,
-            versions: [],
-            excluded: [],
-          }),
-        ),
-      );
-    const parts = plans.map((plan, index): ClaimCheckPart => {
-      const previousPart = previous?.parts?.find(
-        (part) =>
-          part.kind === plan.kind &&
-          part.span.start === plan.span.start &&
-          part.span.end === plan.span.end,
-      );
-      const current = previousPart ?? plan;
-      const occurrences = owned[index] ?? [];
-      if (selected && !occurrences.some((figure) => selected.has(figure.id))) return current;
-      if (plan.verdict !== "checking" && selected === null) return current;
-      if (plan.kind === "opinion" && plan.verdict === null && selected === null)
-        return pendingPart(plan);
-      if (!occurrences.length)
-        return selected ? current : { ...pendingPart(plan), verdict: "checking" };
-      const native = occurrences.map((figure) => {
-        const old = current.figures?.find((child) => child.id === figure.id);
-        if (selected && !selected.has(figure.id) && old) return old;
-        return {
-          ...emptyFigureFinding(figure),
-          result: { verdict: "checking" as const, versions: [], excluded: [] },
-        };
-      });
-      return {
-        ...pendingPart(plan),
-        verdict: "checking",
-        figures: native,
-        ...(selected
-          ? current.remainder !== undefined && { remainder: current.remainder }
-          : { remainder: { verdict: "checking", versions: [], excluded: [] } }),
-      };
-    });
-    return checkWithParts(activeBasis, parts);
-  }
-  const initial: ClaimCheckAttributes = previous ?? basis;
-  const { figures: _figures, remainder: _remainder, ...old } = initial;
-  const { kept: _kept, ...current } = basis;
-  const pending = { ...current, state: "checking" as const };
-  return {
-    ...pending,
-    figures: figures.map((figure): FigureCheckAttributes => {
-      if (selected === null || selected.has(figure.id))
-        return { ...pending, ...emptyFigureFinding(figure), id: figure.id };
-      const sibling = previous?.figures?.find((child) => child.id === figure.id);
-      return sibling
-        ? { ...sibling, ...(previous?.kept && { kept: true }) }
-        : {
-            ...old,
-            ...emptyFigureFinding(figure),
-            id: figure.id,
-            state: "not-checked",
-            reason: "unread",
-            ...(previous?.kept && { kept: true }),
-          };
-    }),
-    ...(selected === null
-      ? { remainder: { ...pending, id: `${basis.id}:remainder` } }
-      : previous?.kept
-        ? { remainder: { ...old, kept: true } }
-        : previous?.remainder !== undefined
-          ? { remainder: previous.remainder }
-          : {}),
   };
 }
 

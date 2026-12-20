@@ -6,21 +6,13 @@ import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { type ElectronApplication, expect, type Locator, type Page } from "@playwright/test";
 import type { CoreBridge } from "../../src/core/api";
-import {
-  assistantAnswers,
-  leaveText,
-  markShownFor,
-  noteCheck,
-  openDocumentAt,
-  openSteps,
-} from "../app";
+import { assistantAnswers, markShownFor, noteCheck, openDocumentAt, openSteps } from "../app";
 import { say } from "./call";
 import type { Film, Hand } from "./film";
 import { SCENE_TABLE } from "./sceneTable";
 import type { DemoScript } from "./script";
 import { clearAside, command, dismissNotice, openAssistant, openMind, snap } from "./steps";
 import type { Feature } from "./stills";
-import type { Workspace } from "./workspace";
 
 const repository = resolve(__dirname, "../..");
 
@@ -34,7 +26,6 @@ export interface Take {
   script: DemoScript;
   app: ElectronApplication;
   output: string;
-  workspace: Workspace;
   /** The samples of each of the call's lines, in the order the script gives them. */
   call: { samples: number[][]; voices: { them: string; me: string } };
   /** Keeps the crop of this feature picture, for the take to write once it ends. */
@@ -82,46 +73,6 @@ async function hook({ window, hand, script }: Take): Promise<void> {
   await hand.zoomOn([sentence, card], 1.5);
   await hand.hold(1350);
   await hand.zoomOut();
-}
-
-/** Scene 1: both linked folders read; All lists every new Document, each with the Folder it is in. */
-async function organize(take: Take): Promise<void> {
-  const { window, hand, workspace } = take;
-  // The Chinese run's check more often flags a sentence of the draft, and the film settles it
-  // on camera; the Chinese holds are shorter so the film stays at sixty seconds with or
-  // without that beat.
-  const hold = take.script.language === "zh-CN" ? 3400 : 3700;
-  const all = window.getByTestId("all-page");
-  await hand.cut(async () => {
-    await window.keyboard.press("Escape");
-    if ((await window.getByTestId("claim-card").count()) > 0) await leaveText(window);
-    await window.getByTestId("sidebar-all").click();
-    await expect(all).toBeVisible();
-    const toggle = window.getByTestId("all-view-toggle");
-    if ((await toggle.getAttribute("data-shown")) !== "list") await toggle.click();
-    // Every Document is read, whichever few the page lists first.
-    await expect
-      .poll(() =>
-        window.evaluate(async () => {
-          const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-          return (await bridge.listDocuments()).length;
-        }),
-      )
-      .toBe(workspace.documentCount);
-  }, PARK);
-  await hand.hold(hold);
-  // The two new files the story turns on. A row's name is cut with an ellipsis, so the row is
-  // found by the Document's own id, not by what it shows.
-  const ids = await window.evaluate(async (wanted) => {
-    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    const documents = await bridge.listDocuments();
-    return [wanted.workbook, wanted.guide].map(
-      (name) => documents.find((each) => each.name === name)?.id ?? "",
-    );
-  }, workspace.research.names);
-  const rowName = (id: string) =>
-    all.locator(`[data-testid="all-row"][data-item="document:${id}"] [data-testid="all-open"]`);
-  await take.still("sort", ids.map(rowName));
 }
 
 /** The Question is typed; the Answer streams in with Citations; one is clicked. Its picture only. */
@@ -894,7 +845,6 @@ async function endCard({ hand, script }: Take): Promise<void> {
 /** What each scene runs: a name in ./sceneTable without a run here is a scene the take cannot film. */
 const RUN: Readonly<Record<string, (take: Take) => Promise<void>>> = {
   hook,
-  organize,
   ask,
   "add to note": addToNote,
   analyse,
