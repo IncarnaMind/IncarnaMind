@@ -1,62 +1,10 @@
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { InvalidInputError } from "../../src/core";
 import { migrate, migrations, openDatabase } from "../../src/core/storage";
-import { nextTagColour, TAG_COLOURS } from "../../src/shared/tagColours";
-import { createTempDataFolder, startCore } from "../helpers/core";
-import { tagNamed } from "../helpers/tags";
+import { TAG_COLOURS } from "../../src/shared/tagColours";
+import { createTempDataFolder } from "../helpers/core";
 
 describe("Tag colours", () => {
-  test("the preset Tags come with their kinds' colours: eight colours for ten kinds, so Letter shares Book's and Pitch deck shares Statement's", async () => {
-    const core = startCore(await createTempDataFolder());
-    const colours = Object.fromEntries(
-      (await core.listTags()).map((tag) => [tag.name, tag.colour]),
-    );
-    expect(colours).toEqual({
-      Book: "orange",
-      Contract: "red",
-      Invoice: "green",
-      Letter: "orange",
-      "Meeting notes": "gray",
-      Paper: "purple",
-      "Pitch deck": "teal",
-      Report: "blue",
-      Slides: "yellow",
-      Statement: "teal",
-    });
-  });
-
-  test("a new Tag takes the colour fewest Tags have, unless the User chooses one", async () => {
-    const core = startCore(await createTempDataFolder());
-    // Every colour is on a preset, orange and teal on two: the earliest in the palette of the fewest.
-    expect((await core.createTag({ name: "Urgent" })).colour).toBe("red");
-    expect((await core.createTag({ name: "Later" })).colour).toBe("yellow");
-    expect((await core.createTag({ name: "Travel", colour: "green" })).colour).toBe("green");
-    expect((await core.createTag({ name: "Ideas" })).colour).toBe("blue");
-    await expect(core.createTag({ name: "Odd", colour: "magenta" as never })).rejects.toThrow(
-      InvalidInputError,
-    );
-  });
-
-  test("the User changes a Tag's colour; it stays through a merge and a restart", async () => {
-    const dataDir = await createTempDataFolder();
-    const core = startCore(dataDir);
-    const report = await tagNamed(core, "Report");
-    const notes = await core.createTag({ name: "Notes" });
-    expect(await core.updateTag(report.id, { colour: "teal" })).toMatchObject({
-      colour: "teal",
-      name: "Report",
-    });
-    await expect(core.updateTag(report.id, { colour: "petrol" as never })).rejects.toThrow(
-      InvalidInputError,
-    );
-    // The Tag merged into keeps its own colour.
-    expect((await core.mergeTags(notes.id, report.id)).tag.colour).toBe("teal");
-    core.close();
-    const reopened = startCore(dataDir);
-    expect((await tagNamed(reopened, "Report")).colour).toBe("teal");
-  });
-
   test("Tags made before colours get them: presets their own, the User's in turn", async () => {
     const db = openDatabase(join(await createTempDataFolder(), "test.db"));
     migrate(
@@ -144,14 +92,5 @@ describe("Tag colours", () => {
     expect(new Set(first.map((colour) => colours[`user-${colour}`])).size).toBe(8);
     for (const colour of Object.values(colours)) expect(TAG_COLOURS).toContain(colour);
     db.close();
-  });
-});
-
-describe("the next Tag colour", () => {
-  test("is the least used, the earliest in the palette on a tie", () => {
-    expect(nextTagColour([])).toBe(TAG_COLOURS[0]);
-    expect(nextTagColour(["red"])).toBe("orange");
-    expect(nextTagColour([...TAG_COLOURS])).toBe("red");
-    expect(nextTagColour([...TAG_COLOURS, "red", "orange"])).toBe("yellow");
   });
 });

@@ -42,7 +42,6 @@ import { fillReference, linkReference, writeUnlinkedReference } from "../referen
 import type { Secrets } from "../secrets";
 import { createSendGate } from "../sendGate";
 import type { Database } from "../storage";
-import type { Tool, ToolTurn } from "../tools";
 import { cfrId, parseCfr, parseUsc, uscId } from "./citations";
 import { downloadOpenPdf, fileOf } from "./fullText";
 import { gatedHttp, SourceError, type SourceHttp } from "./http";
@@ -50,7 +49,6 @@ import { licenceOf } from "./licences";
 import { type MergedWork, mergeWorks } from "./merge";
 import { sourceKeySecret } from "./providers";
 import { forgetFoundFile, inLibrary, purgedFoundFiles, recordFoundSource } from "./store";
-import { sourcesTool } from "./tool";
 import type {
   FullText,
   FullTextLocation,
@@ -612,18 +610,6 @@ export function createSources(options: SourcesOptions) {
 
     /** See `CoreApi.findSources`. */
     search: (input: unknown, signal: AbortSignal = options.signal) => search(input, signal),
-
-    /**
-     * The Tool an Answer can call: none in local mode, or when the User
-     * declined every provider that searches.
-     */
-    tools(turn: ToolTurn): Tool[] {
-      if (options.localOnly()) return [];
-      const searching = providers.filter(
-        (each) => each.search && consent.status("find-sources", each.service) !== "declined",
-      );
-      return searching.length > 0 ? [sourcesTool(search, searching, turn)] : [];
-    },
 
     /** See `CoreApi.addFoundSource`. */
     async add(input: unknown): Promise<AddFoundSourceResult> {

@@ -37,11 +37,6 @@ export const messages = {
   "folder.topLevel": "顶层",
   "folder.untitled": "未命名文件夹",
   "folder.untitled.numbered": "未命名文件夹 {number}",
-  "folder.wall.changed": "在生成回答期间，该文件夹的“只在本文件夹内工作”发生了变化。",
-  "folder.wall.notFiled": "未新建任何内容：找不到这项工作所在的文件夹。笔记没有变化。",
-  "folder.wall.pageNotFiled":
-    "此回答读过的一个网页没有归入文件夹：期间“只在本文件夹内工作”有变化。",
-  "folder.wall.pageNotFiledGone": "此回答读过的一个网页没有归入文件夹：期间所在文件夹被删除了。",
   "folder.wall.refusal": "只在本文件夹内工作。",
   "folder.wall.title": "只在本文件夹内工作",
 } satisfies Record<keyof typeof english, string>;

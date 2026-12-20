@@ -960,6 +960,8 @@ export interface AgentCreated extends AgentToldCitations {
   next: string | null;
   /** Shown when Documents in the asked set were not yet read in full (#3977). */
   unreadDocuments?: string;
+  /** In a conversation, when no follow-up work remains, tells the AI the write is done (#4392). */
+  done?: string;
 }
 
 /** A picture or chart an agent wrote that isn't in the Note: what it wrote, and why, in words. */
@@ -13670,6 +13672,9 @@ export function createAgentAccess(
             outline,
             outlineLeft,
             nextToCheck,
+            checkRequiredNow: conversationFiles
+              ? deps.checksWritten() && nextToCheck !== null
+              : undefined,
             unreadDocuments,
             hasNeedsLookCitation: citations.some(needsLook),
             omitUncited: conversationFiles,
@@ -13927,10 +13932,25 @@ export function createAgentAccess(
           ...inline.disclosed,
         ];
         const unreadDocuments = unreadNoteWarning(hears);
+        const createdReports = [
+          ...[...tokens.values()].map((each) => each.report),
+          ...inline.extraReports,
+        ];
+        const nextToCheck = leftToCheck(left?.ok ? left.value.sentences.length : 0, true);
+        const done =
+          conversationFiles &&
+          grant?.kind === "conversation" &&
+          !(deps.checksWritten() && nextToCheck !== null) &&
+          made.refused.length === 0 &&
+          uncited.length === 0 &&
+          !createdReports.some(needsLook) &&
+          unreadDocuments === undefined
+            ? t("agents.create.done")
+            : undefined;
         return {
           result: tellCitations(
             { kind: "note", id: mind.id },
-            [...[...tokens.values()].map((each) => each.report), ...inline.extraReports],
+            createdReports,
             leftOut(made.refused),
             (told, refused) => ({
               mindId: mind.id,
@@ -13939,8 +13959,9 @@ export function createAgentAccess(
               ...told,
               uncited,
               refused,
-              next: leftToCheck(left?.ok ? left.value.sentences.length : 0, true),
+              next: nextToCheck,
               ...(unreadDocuments !== undefined && { unreadDocuments }),
+              ...(done !== undefined && { done }),
             }),
             uncitedLeft,
           ),

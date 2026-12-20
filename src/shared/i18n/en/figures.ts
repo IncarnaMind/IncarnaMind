@@ -213,11 +213,9 @@ export const messages = {
   "figures.workbook.note":
     "Each input is cited to its cell; the workbook’s assumptions aren’t checked.",
   "figures.workbook.savedValue": "The workbook’s saved value",
-  "figures.workbook.whatIfAt": "{input} at {value}",
   "figures.workbook.whatIfChange": "{input} at {to} ({from} in the workbook)",
   "figures.workbook.whatIfFormula": "What-if: {cell} = {formula}, with {changes}",
   "figures.workbook.whatIfInput": "Changed for the what-if",
-  "figures.workbook.whatIfLabel": "{label} (what-if: {changes})",
   "figures.workbook.workedOut": "Worked out again from the workbook’s formulas",
   "figures.yourView": "{count} your view",
 } as const satisfies Record<string, string>;

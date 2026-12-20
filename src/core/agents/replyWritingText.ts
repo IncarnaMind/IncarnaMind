@@ -1,11 +1,12 @@
 import { markdownBlockRanges } from "../answers/markdown";
-import type {
-  ActiveReplyWriting,
-  ReplySegment,
-  ReplyWritingPart,
-  ReplyWritingStart,
-  ReplyWritingTurn,
-  TurnReplyWritingState,
+import {
+  type ActiveReplyWriting,
+  nextCleanDelta,
+  type ReplySegment,
+  type ReplyWritingPart,
+  type ReplyWritingStart,
+  type ReplyWritingTurn,
+  type TurnReplyWritingState,
 } from "./replyWritingTypes";
 import type { DraftTargetResolver, StreamedDrafts } from "./streamedDrafts";
 
@@ -49,6 +50,7 @@ export function createActiveReplyWriting<TTurn extends ReplyWritingTurn>(
     segmentText: "",
     segmentLength: 0,
     chunks: [],
+    emittedText: "",
     receivedSaid: false,
     started: false,
     toldWriting: false,
@@ -276,6 +278,7 @@ export function applyReplyWritingDelta<TTurn extends ReplyWritingTurn>(
     conversationId: string;
     drafts: StreamedDrafts;
     resolveTarget(mindId: string, version?: string): DraftTargetResolver | null;
+    cleanText?(raw: string, landed: boolean): string;
     isStopped(): boolean;
     keepsDoing(of: TTurn): boolean;
     hasActiveOwn(of: TTurn): boolean;
@@ -285,6 +288,8 @@ export function applyReplyWritingDelta<TTurn extends ReplyWritingTurn>(
   if (delta === "") return;
   entry.chunks.push(delta);
   if (deps.isStopped()) return;
+  const emit = nextCleanDelta(entry, delta, deps.cleanText);
+  if (emit === "") return;
   const first = !entry.started;
   entry.started = true;
   const shown = deps.drafts.applyDelta({
@@ -293,8 +298,8 @@ export function applyReplyWritingDelta<TTurn extends ReplyWritingTurn>(
     mindId: entry.mindId,
     ...(entry.version !== "" ? { version: entry.version } : {}),
     changes: first
-      ? [{ index: 0, paragraph: entry.paragraph, textDelta: delta }]
-      : [{ index: 0, textDelta: delta }],
+      ? [{ index: 0, paragraph: entry.paragraph, textDelta: emit }]
+      : [{ index: 0, textDelta: emit }],
     resolveTarget: (targetMindId, version) => deps.resolveTarget(targetMindId, version),
   });
   const of = entry.of;

@@ -96,6 +96,9 @@ export interface DedicatedShapeContext {
   firstDraws?: readonly number[];
   firstDrawFirstSessionOnly?: boolean;
   conversationFiles?: boolean;
+  checkAfter?: boolean;
+  keepData?: boolean;
+  baseDataDir?: string;
   workbookCols?: number;
   timeoutMs: number;
   startedAt: string;

@@ -275,10 +275,6 @@ function citingModel(
       generate: (call) => {
         // Stop starts the Transcript's own work (its tags, the notes filled in), none of it this test's.
         if (call.question === undefined) return { error: { status: 500, message: "Not here." } };
-        if (call.question === "claimed-changes") return { text: '{"claims":[]}' };
-        if (call.question === "request-done") {
-          return { text: '{"asks_change":"no","request":"none"}' };
-        }
         if (LOOK_ASKS.has(call.question)) return checkGenerate({})(call);
         if (call.question !== "sentence-batch") return unscripted(call.question, call.system);
         if (!judging.now) return { error: { status: 500, message: "Not judged now." } };

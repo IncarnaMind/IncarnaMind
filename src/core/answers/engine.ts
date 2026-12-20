@@ -509,8 +509,6 @@ export interface AnswerRequest {
    * it, every call runs.
    */
   gate?(tool: Tool, call: GatedCall): Promise<GateDecision>;
-  /** Whether a Tool hears its calls' input as it comes (see `RunRequest.streamsInput`). Without it, none does. */
-  streamsInput?(tool: Tool): boolean;
   /** Which Tools the Run is offered. Absent: "answer", every Tool. */
   toolSet?: ToolSet;
   /** The output limit of each of its replies, when it writes more than an Answer. Absent: by `toolSet`. */
@@ -1415,19 +1413,6 @@ function createWritingEngine(options: AiSdkAnswerEngineOptions): AnswerEngine {
         (request.support ?? "tools") === "tools" &&
         (request.documents.unreadDocuments?.().length ?? 0) > 0;
       if (request.documents.documentCount === 0 && !savesDocuments && !hasUnread) {
-        if (request.tools.length > 0 && (request.support ?? "tools") === "tools") {
-          let unsupported = false;
-          for await (const event of fitted(() =>
-            tempered((sent) => toolLoop(request, engine, maxSteps, "no-documents", sent, budget)),
-          )) {
-            if (event.type === "unsupported") {
-              unsupported = true;
-              break;
-            }
-            yield event;
-          }
-          if (!unsupported || signal.aborted) return;
-        }
         for await (const event of onePass("no-documents")) {
           if (event.type === "unsupported") return;
           yield event;
@@ -2419,10 +2404,6 @@ async function* toolLoop(
       return tool && request.gate
         ? request.gate(tool, { ...call, tainted, thirdParty: [...thirdParty] })
         : RUN;
-    },
-    streamsInput: (name) => {
-      const tool = offered.get(name);
-      return tool !== undefined && (request.streamsInput?.(tool) ?? false);
     },
     window,
     // The Answer written beside `cite` or `calculate`, with all they were given taken, is complete:

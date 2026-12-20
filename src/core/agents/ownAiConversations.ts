@@ -1473,12 +1473,14 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     documentsReadable = false,
   ): NoteTurnEvent | null => {
     if (options.lifetime.aborted) return null;
-    const { reply, citations, storedCitations } = convFiles.resolveTurnReply(
+    const { reply, citations, storedCitations, newest } = convFiles.resolveTurnReply(
       options,
       rest.reply,
       turn.pairingId,
       turn.mindId,
       tokensOfReply,
+      turn.conversationId,
+      rest.newest,
     );
     // Only immediate applied changes in this turn's Note count as "Changed N paragraphs": waiting
     // Proposals elsewhere or here are never called "Changed" (#3731).
@@ -1503,11 +1505,11 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
     const madeList = rest.made ?? [];
     const waitingList = rest.waiting ?? [];
     const resultMeta: StoredResultMeta | null =
-      madeList.length > 0 || waitingList.length > 0 || rest.newest !== undefined
+      madeList.length > 0 || waitingList.length > 0 || newest !== undefined
         ? {
             ...(madeList.length > 0 && { made: madeList }),
             ...(waitingList.length > 0 && { waiting: waitingList }),
-            ...(rest.newest !== undefined && { newest: rest.newest }),
+            ...(newest !== undefined && { newest }),
           }
         : null;
     const autoSeen =
@@ -1585,6 +1587,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           });
         }
       }
+      const { newest: _rawNewest, ...restBase } = rest;
       const told: NoteTurnEvent = {
         ...turn,
         doing: null,
@@ -1608,7 +1611,8 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           workedMs: Math.max(0, Math.round(runRecord.workedMs)),
           reading: runRecord.reading,
         }),
-        ...rest,
+        ...restBase,
+        ...(newest !== undefined && { newest }),
         ...outcome,
         reply,
         citations,
@@ -3263,6 +3267,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           checkTask,
           s.searchScope,
           convFiles.sentFilesPromptOpts(options, conversation.id, entry, pairing.id, mindId),
+          entry.purpose?.kind === "check",
         );
     };
     const filesHooks = options.conversationFiles;
@@ -3432,6 +3437,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         mindId,
         of.previewCache,
         tokensOfReply,
+        conversation.id,
       );
       of.previewInput = raw;
       of.previewResult = result;
@@ -4070,6 +4076,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       drafts,
       resolveTarget: (targetMindId, version) =>
         options.draftTarget?.(pairing.id, targetMindId, front, version) ?? null,
+      cleanText: convFiles.cleanConversationText(options.conversationFiles, conversation.id),
       isStopped: () => signal.aborted || over || lost !== null,
       unshared: () => lost === "access",
       isLost: () => lost !== null,
@@ -5260,6 +5267,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
             : undefined,
           s.searchScope,
           convFiles.withExamplesLine(turnFiles.opts(), options, pairing.id, mindId),
+          turn.purpose?.kind === "check",
         );
         return { meeting, prompt };
       };

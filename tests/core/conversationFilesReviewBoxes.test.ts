@@ -179,7 +179,7 @@ async function setupEnv(
 
 describe("conversationFiles automated review boxes (#4392)", () => {
   it("lists other Notes' mindIds and rules, follows effective Search scope, refreshes Note copies on stale updatedAt, and counts only mirrored-folder reads (Boxes 1, 2, 6, 7)", async () => {
-    let seenInstructions = "";
+    let seenProposeDesc = "";
     let turnIndex = 0;
     const seenIndexByTurn: string[] = [];
     const seenOtherNoteByTurn: string[] = [];
@@ -187,7 +187,10 @@ describe("conversationFiles automated review boxes (#4392)", () => {
 
     const env = await setupEnv(async (agent, request, folder) => {
       turnIndex += 1;
-      seenInstructions = request.instructions;
+      if (turnIndex === 1) {
+        const tools = (await agent.listTools()).tools;
+        seenProposeDesc = tools.find((t) => t.name === "propose_changes")?.description ?? "";
+      }
       const indexText = await readFile(join(folder, CONVERSATION_INDEX_REL), "utf8");
       seenIndexByTurn.push(indexText);
 
@@ -290,9 +293,9 @@ describe("conversationFiles automated review boxes (#4392)", () => {
       });
       const e1 = await waitTurnEnded(env.core, s1, env.events);
       expect(e1.state).toBe("landed");
-      // Box 1 checks: instructions keep the other-Note rule, Other Target changed, Current Note untouched.
-      expect(seenInstructions).toContain("write into another Note by name");
-      expect(seenInstructions).toContain("take its mindId from `library/INDEX.txt`");
+      // Box 1 checks: propose_changes carries the other-Note rule, Other Target changed, Current Note untouched.
+      expect(seenProposeDesc).toContain("write into another Note by name");
+      expect(seenProposeDesc).toContain("take its mindId from library/INDEX.txt");
       expect(seenIndexByTurn[0]).toContain(`Other Target | note | mindId: ${otherNote.id}`);
       expect(readMind(mainClient).textContent).toBe("Current note stays untouched.");
       // Box 2 check: DocA is in INDEX.txt, DocB (another Folder) is NOT.
