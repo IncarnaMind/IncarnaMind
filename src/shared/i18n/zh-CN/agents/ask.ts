@@ -37,7 +37,6 @@ export const messages = {
     "我笔记里这句话引用的文档已更新。请查看新版{document}，只修改这句话，使它与新版本一致，改用新版本的引用，保留原句的标点，不要删去这句话，其他内容不要改动：\n\n{sentence}",
   "agents.ask.inNote.updateCitation.files":
     "我笔记里这句话引用的文档已更新。请在本对话的文件中阅读新版{document}（{file}），只用平实的话改写这句话，使它与新版本一致，保留原句的标点，不要删去这句话，其他内容不要改动：\n\n{sentence}",
-  "agents.ask.left": "回答的最后 {count} 个字符放不下：请提出更具体的问题获取其余内容。",
   "agents.ask.line.check": "对照我在 IncarnaMind 中的文档，核对笔记{title}。",
   "agents.ask.line.checkFile": "对照我在 IncarnaMind 中的文档，核对文件{title}。",
   "agents.ask.line.deckEdit":

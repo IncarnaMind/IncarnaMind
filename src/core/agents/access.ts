@@ -28,14 +28,13 @@
  * Only IncarnaMind mints a Citation (./citations): a quote is checked first,
  * by the Citation check Answers use, and gets a token only once found. A
  * search returns each Passage with a ready token for its best-matching
- * sentence, so an agent can cite without a second call. `ask` runs
- * IncarnaMind's own Answer on the User's chat model and returns it with its
- * Citations as tokens. Every call is recorded for the pairing's activity list.
+ * sentence, so an agent can cite without a second call. Every call is recorded for the
+ * pairing's activity list.
  */
 
 import { createHash, randomUUID } from "node:crypto";
 import * as Y from "yjs";
-import { ownTextLength, turnWaits, waitsForUser } from "../../shared/askedChanges";
+import { turnWaits } from "../../shared/askedChanges";
 import type { NodeJSON } from "../../shared/blockJson";
 import { type ProposalSummary, summarizeProposalChanges } from "../../shared/changeSummary";
 import {
@@ -77,7 +76,6 @@ import { shownSpeaker } from "../../shared/speakers";
 import { stableJson } from "../../shared/stableJson";
 import { setTextOrigin } from "../../shared/textOrigins";
 import type { AnalysisRuntime, NamedFile, OpenNoteEditor, Pictures } from "../adapters";
-import type { OutsideAnswer } from "../answers";
 import {
   type ChosenScopeCovered,
   countNoteCheckRows,
@@ -135,7 +133,6 @@ import {
   type HandedFile,
   type KeptCitationText,
   type LibrarySource,
-  MIND_CONTENT_FIELD,
   type Mind,
   NOT_IN_A_FOLDER_ID,
   NOTE_TAB_NODE,
@@ -371,6 +368,7 @@ import {
   collectProposeDocIds,
   nothingLeftHow,
 } from "./proposeFormat";
+import { checkProposeHold, hasNamedUpdate } from "./proposeHold";
 import type { RunCallDeclaredScope, RunCallRead, RunCallReadPart } from "./readCoverage";
 import { createReadOnePassage, START_FROM_ALIASES } from "./readOnePassage";
 import {
@@ -465,6 +463,7 @@ import type { DraftTargetResolver } from "./streamedDrafts";
 import { openTabs, TAB_FENCE } from "./tabs";
 import { recordToolDisclosure } from "./toolDisclosure";
 import { assertUpdateCitationScope } from "./updateCitationGuard";
+import { withNamedWords } from "./updateCitationSpan";
 import { CHART_FENCE, type NoteVisuals, type VisualRefused } from "./visuals";
 import { within } from "./within";
 import { type AgentWordFile, createWordFileTool, type SaveAsWordInput } from "./wordFiles";
@@ -867,6 +866,8 @@ export interface AgentChange {
   text?: string;
   /** Take the paragraph out, with "¶n". */
   remove?: boolean;
+  /** Update the sentence: the paragraph's words this rewrite replaces (#4637). */
+  replaces?: string;
 }
 
 export interface AgentProposeInput {
@@ -1307,12 +1308,6 @@ export interface AgentAnalysisInput {
   offset?: number;
 }
 
-export interface AgentAskInput {
-  question: string;
-  /** Only these of the pairing's Folders; all of them when absent. */
-  folderIds?: string[];
-}
-
 /** Which of the pairing's waiting requests `read_request` reads, or which continuation page (#3941). */
 export interface AgentReadRequestInput {
   note?: string;
@@ -1331,18 +1326,6 @@ export interface AgentReadRequest {
   /** Next character offset to pass as `from` on `read_request` when more remains (#3941). */
   nextFrom?: number;
   /** How much of the request remains and the `read_request` call that reads it. */
-  left?: string;
-}
-
-export interface AgentAnswer {
-  status: "done" | "stopped";
-  /** IncarnaMind's Answer in Markdown, each Citation as its token. */
-  answer: string;
-  /** Its Citations, each found by the Citation check, in order. */
-  citations: { cite: string; document: string; location: string | null; quote: string }[];
-  /** Citations whose quote wasn't found, or can't be checked: marked in the text, with no token. */
-  unchecked: number;
-  /** When the Answer doesn't fit in one result (#3941): how much was left out. */
   left?: string;
 }
 
@@ -1428,7 +1411,6 @@ export interface AgentAccess extends AgentPreloadAccess {
   /** `after`: the last Note a list before named in its `left`, to list the older ones. */
   listMinds(input?: { after?: unknown }): Promise<AgentMindList>;
   readMind(input: AgentReadMindInput): Promise<AgentMindText>;
-  ask(input: AgentAskInput, signal?: AbortSignal): Promise<AgentAnswer>;
   /**
    * Changes a Note: at once in a Note this agent wrote, as a step the User can undo (#3371);
    * in any other, as changes that wait for the User (#352).
@@ -1939,8 +1921,6 @@ export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.
   createMind(title: string, folderId: string | null): Mind;
   /** How many Notes the pairing wrote since `since` (ISO 8601, UTC). */
   notesWrittenSince(pairingId: string, since: string): number;
-  /** IncarnaMind's Answer to a Question from these Documents, on the default chat model. */
-  answer(question: string, documentIds: string[], signal: AbortSignal): Promise<OutsideAnswer>;
   /**
    * A Note's Check of what it hasn't checked yet, on the Note's model, asking the User nothing and
    * searching none but `documentIds`, the Documents the agent may read, counting only
@@ -13028,120 +13008,6 @@ export function createAgentAccess(
       });
     },
 
-    ask(input, signal) {
-      const question = typeof input?.question === "string" ? input.question : "";
-      return call("ask", question, [READ_DOCUMENTS], async (pairing) => {
-        const asked = text(input?.question, "question", MAX_QUERY_CHARS * 4);
-        const documentIds = scopeOf(pairing, input?.folderIds);
-        const controller = new AbortController();
-        const stop = () => controller.abort();
-        signal?.addEventListener("abort", stop, { once: true });
-        let outcome: OutsideAnswer;
-        try {
-          outcome = await deps.answer(asked, documentIds, controller.signal);
-        } finally {
-          signal?.removeEventListener("abort", stop);
-        }
-        // Local mode turned on while the call was on its way: paused, as every Tool is.
-        if (!outcome.asked && outcome.reason === "local-mode") {
-          throw new AgentRefusedError("local-mode", t("agents.problem.local-mode"));
-        }
-        if (!outcome.asked) {
-          throw new AgentRefusedError(
-            "chat-not-ready",
-            t(
-              outcome.reason === "consent-needed"
-                ? "agents.problem.chat-consent"
-                : "agents.problem.chat-not-ready",
-            ),
-          );
-        }
-        if (outcome.status === "failed") {
-          throw new AgentRefusedError(
-            "failed",
-            t("agents.problem.answer-failed", { message: outcome.error?.message ?? "" }),
-          );
-        }
-        // An Answer is written from all it read, cited or not: one that read a Document the agent
-        // no longer reaches isn't given.
-        const granted = stillReaching([
-          ...outcome.read,
-          ...outcome.citations.map((each) => each.documentId),
-        ]);
-        const byMarker = new Map(outcome.citations.map((each) => [each.marker, each]));
-        const citations: AgentAnswer["citations"] = [];
-        let unchecked = 0;
-        const answer = outcome.markdown
-          .replace(/\[\^(\d{1,4})\]/g, (_whole, number: string) => {
-            const citation = byMarker.get(Number(number));
-            if (!citation) return "";
-            if (citation.check !== "found") {
-              unchecked++;
-              return t(
-                citation.check === "cant-check"
-                  ? "agents.answer.cantCheck"
-                  : "agents.answer.notFound",
-              );
-            }
-            const tag = citeTag(mint(granted, citation).token);
-            if (!citations.some((each) => each.cite === tag)) {
-              citations.push({
-                cite: tag,
-                document: citation.documentName,
-                location: label(
-                  citation.location,
-                  citation.pageFrom,
-                  citation.pageTo,
-                  citation.documentId,
-                  citation.quote,
-                ),
-                quote: clip(citation.quote, READY_QUOTE_CHARS),
-              });
-            }
-            return tag;
-          })
-          .trim();
-        const effects: Effect[] = [
-          READ_DOCUMENTS,
-          ...(outcome.service
-            ? [
-                {
-                  action: "network" as const,
-                  scope: {
-                    kind: "service" as const,
-                    serviceId: outcome.service.id,
-                    name: outcome.service.name,
-                  },
-                },
-              ]
-            : []),
-        ];
-        const status = outcome.status;
-        const wholeAnswer: AgentAnswer = { status, answer, citations, unchecked };
-        const result: AgentAnswer = resultFits(wholeAnswer)
-          ? wholeAnswer
-          : fitWhile(answer.length, (chars): AgentAnswer => {
-              const end = pieceEnd(answer, chars);
-              const cutAnswer = `${safeSlice(answer, end).trimEnd()}…`;
-              const keptCitations = citations.filter((each) => cutAnswer.includes(each.cite));
-              return {
-                status,
-                answer: cutAnswer,
-                citations: keptCitations,
-                unchecked,
-                left: t("agents.ask.left", { count: Math.max(1, answer.length - end) }),
-              };
-            }).result;
-        return {
-          result,
-          count: result.citations.length,
-          documentIds: outcome.citations.map((each) => each.documentId),
-          disclosedDocumentIds: outcome.read,
-          effects,
-        };
-      });
-    },
-
     proposeChanges(input, callId) {
       const mindId = typeof input?.mindId === "string" ? input.mindId : "";
       const effects: Effect[] = [
@@ -13322,40 +13188,35 @@ export function createAgentAccess(
           notFound: t("agents.answer.notFound"),
           visuals,
           newId: deps.newId,
-          updateCitation: madeFor?.purpose,
+          updateCitation: withNamedWords(madeFor?.purpose, input?.changes),
           cannotCite: conversationFiles,
         };
-        // Check >50% User-text rewrite before committing a Checkpoint or Undo step (#3839).
+        // Check >50% User-text rewrite (#3839) or named words past the sentence (#4637) before committing.
         let held = false;
-        if (immediate && resolvedAsked.some((each) => each.kind !== "add")) {
+        let pastSentence = false;
+        const mayHold = immediate && resolvedAsked.some((each) => each.kind !== "add");
+        if (mayHold || hasNamedUpdate(proposeBase.updateCitation)) {
           try {
-            held = deps.mindBlocks(mind.id, (blocks) => {
-              if (!blocks.doc || ownTextLength(blocks, mind.id) === 0) return false;
-              const { note, placed } = assertVersionAndPlace(blocks);
-              const copy = new Y.Doc();
-              try {
-                Y.applyUpdate(copy, Y.encodeStateAsUpdate(blocks.doc));
-                const copyBlocks = copy.getXmlFragment(MIND_CONTENT_FIELD);
-                proposeNamed(copyBlocks, note, placed, {
-                  ...proposeBase,
-                  made: {
-                    source: "outside-agent",
-                    agent: pairing.name,
-                    pairingId: pairing.id,
-                    createdAt: deps.now(),
-                    ...(own &&
-                      madeFor !== null && {
-                        requested: "edit" as const,
-                        instruction: madeFor.words,
-                      }),
-                  },
-                  allowEmptyTab: true,
-                });
-                return waitsForUser(copy, new Set([request]), mind.id);
-              } finally {
-                copy.destroy();
-              }
-            });
+            ({ held, pastSentence } = deps.mindBlocks(mind.id, (blocks) =>
+              checkProposeHold({
+                mindId: mind.id,
+                blocks,
+                mayHold,
+                proposeBase,
+                prepare: (liveBlocks) => {
+                  const { note, placed } = assertVersionAndPlace(liveBlocks);
+                  const ownProposals =
+                    !immediate && reviseTarget === null && askedChangeApplies(front, placed, note)
+                      ? (hears?.own ?? ownPending)
+                      : undefined;
+                  return { note, placed, ...(ownProposals !== undefined && { own: ownProposals }) };
+                },
+                agent: pairing.name,
+                pairingId: pairing.id,
+                createdAt: deps.now(),
+                ...(own && madeFor !== null && { instruction: madeFor.words }),
+              }),
+            ));
           } catch (error) {
             mapWriteError(error);
           }
@@ -13405,16 +13266,19 @@ export function createAgentAccess(
           const staging = isStage ? recordStaging(blocks.doc) : null;
           const proposed = proposeNamed(blocks, note, placed, {
             ...proposeBase,
-            made: revise.outsideAgentMade(
-              pairing,
-              deps.now(),
-              !reviseTarget && ((askedHere && front) || (own && madeFor !== null))
-                ? (front ?? madeFor)?.words
-                : undefined,
-              mode,
-              fromFixAsk,
-              grant?.reportedModel?.() ?? null,
-            ),
+            made: {
+              ...revise.outsideAgentMade(
+                pairing,
+                deps.now(),
+                !reviseTarget && ((askedHere && front) || (own && madeFor !== null))
+                  ? (front ?? madeFor)?.words
+                  : undefined,
+                mode,
+                fromFixAsk,
+                grant?.reportedModel?.() ?? null,
+              ),
+              ...(pastSentence && { pastSentence: true as const }),
+            },
             ...(mode === "core-accept" && { checkpoint: () => deps.checkpoint(mind.id) }),
             ...(isStage && { allowEmptyTab: true }),
             ...((askedHere || reviseTarget !== null) && {

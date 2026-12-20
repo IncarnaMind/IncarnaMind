@@ -23,6 +23,7 @@ import { CitationMark, marginRoom, markTopFor, quoteMarkOf, quoteTone } from "./
 import { CURRENT_QUOTE, markEachQuote, QuoteStepsLine, useQuoteSteps } from "./quoteSteps";
 import { domSelection, useSelectionReader } from "./selectedText";
 import { useDocumentFile } from "./useDocumentFile";
+import { useDomFind } from "./useDomFind";
 import { ViewerHeader } from "./ViewerHeader";
 import { WebLookBar, WebLookLine } from "./WebLook";
 
@@ -254,6 +255,7 @@ function WebPageContent({
   const scroller = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
+  const find = useDomFind({ scroller, root: host });
   useSelectionReader(
     useCallback((range) => (host.current ? domSelection(range, host.current) : { parts: [] }), []),
   );
@@ -433,9 +435,11 @@ function WebPageContent({
           )
         }
         placeGone={citedPlaceGone(target, page.units.length)}
+        find={find}
       />
       <QuoteStepsLine stepper={stepper} />
-      <div className="flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 flex-1">
+        {find.bar}
         {outlineOpen && <OutlinePanel entries={outline} current={current} onGo={goTo} />}
         <div
           ref={scroller}

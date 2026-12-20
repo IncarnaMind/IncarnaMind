@@ -133,7 +133,7 @@ export const CONVERSATION_TOOLS: readonly AgentToolName[] = AGENT_TOOLS.filter(
 
 /**
  * Conversation tools tailored to `client`: omits `check_this_note` for clients that cannot run
- * sealed background checks, and omits the six reading Tools (while offering `start_writing`)
+ * sealed background checks, and omits the five reading Tools (while offering `start_writing`)
  * when `conversationFiles` is on (#4392).
  */
 export const conversationToolsFor = (

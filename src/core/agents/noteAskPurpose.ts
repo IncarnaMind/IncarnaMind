@@ -17,6 +17,8 @@ export interface UpdateCitationTarget {
   documentId: string;
   newContentHash: string;
   citationId?: string;
+  /** The Block's words the program says its rewrite replaces, from its `propose_changes` only (#4637). */
+  replaces?: string;
 }
 
 /** Why a specialized Note request was sent, carried on the turn as data (#4267, #4285). */

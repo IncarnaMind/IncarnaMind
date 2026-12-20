@@ -114,6 +114,10 @@ vi.mock("../../src/renderer/src/useHeld", () => ({
   useHeld: () => false,
 }));
 
+vi.mock("../../src/renderer/src/components/useScrollFade", () => ({
+  useScrollFade: () => undefined,
+}));
+
 vi.mock("../../src/renderer/src/components/useModal", () => ({
   useModal: () => undefined,
 }));

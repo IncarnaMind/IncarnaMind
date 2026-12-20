@@ -20,7 +20,7 @@ registerHooks({
       : nextResolve(specifier, context);
   },
 });
-const { keepWindowPlace } = await import(pathToFileURL(modulePath).href);
+const { createWindowStore } = await import(pathToFileURL(modulePath).href);
 const latest = { x: 100, y: 120, width: 1440, height: 660 };
 class Window extends EventEmitter {
   bounds = { x: 0, y: 0, width: 1280, height: 800 };
@@ -68,6 +68,7 @@ const hook = createHook({
     interrupted = true;
     window.bounds = { ...latest };
     window.emit(mode);
+    if (mode === "close") window.emit("closed");
   },
 });
 function finish(code) {
@@ -81,7 +82,8 @@ process.on("uncaughtException", (error) => {
   errors.push({ name: error.name, message: error.message, stack: error.stack });
   finish(1);
 });
-keepWindowPlace(window, dataDir);
+const store = createWindowStore(dataDir);
+store.track("main", window, { ...window.bounds, maximized: false }, undefined, { save: false });
 hook.enable();
 arming = true;
 window.emit("resize");

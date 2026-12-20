@@ -957,6 +957,11 @@ export interface OutsideAgentRequest {
   instruction?: string;
   /** Held for the User because the change would rewrite most of their own text (#3839). */
   held?: true;
+  /**
+   * An Update the sentence that rewrote the words the program named past the app's own sentence:
+   * it waits for the User, wherever it was asked (#4637).
+   */
+  pastSentence?: true;
   /** Temporary staging for an immediate open-editor accept; rolled back on reload if left behind by a crash (#3839). */
   staging?: true;
   /** Proposed in response to "Ask your AI to fix" from a check result (#4048). */
@@ -12642,8 +12647,8 @@ export interface ConnectedAgent {
 
 /**
  * The Tools an outside agent can call (see src/core/agents/mcp.ts). `list_sorting`,
- * `propose_sorting` and `calculate` are no longer served: their names stay so the steps and
- * activity of earlier conversations still read.
+ * `propose_sorting`, `ask` and `calculate` are no longer served: their names stay so the steps
+ * and activity of earlier conversations still read.
  */
 export const AGENT_TOOLS = [
   "search",
@@ -13905,7 +13910,7 @@ export type AgentToolName = (typeof AGENT_TOOLS)[number];
  * - "outside-scope": what it asked for is outside its Folders;
  * - "not-found": no such Passage, Document, Mind or Citation;
  * - "not-read": the Documents it asked for aren't read yet, failed or have no text (#3970);
- * - "chat-not-ready": `ask` needs a chat model that is set up and allowed;
+ * - "chat-not-ready": `check_mind` needs a model that is set up and allowed;
  * - "read-only": it may read but not propose changes (`AgentPairing.propose`);
  * - "changed": the Note changed since the agent read it, so its paragraphs' names may not hold, or
  *   the Document it reads in parts changed between two of them;

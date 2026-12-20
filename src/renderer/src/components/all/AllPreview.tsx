@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { plainText } from "../../../../shared/plainText";
 import type { AllItem } from "../../allItems";
 import { core } from "../../core";
-import { useAppStore } from "../../store";
 
 /** As much of the first page as a card shows. */
 const KEPT = 240;
@@ -30,23 +29,20 @@ function wordsOf(documentId: string, contentHash: string): Promise<string> {
 }
 
 function useFirstWords(item: AllItem): string {
-  const contentHash = useAppStore((state) =>
-    item.ref.kind === "document"
-      ? (state.documents.find((each) => each.id === item.ref.id)?.contentHash ?? "")
-      : "",
-  );
-  const [words, setWords] = useState("");
+  const documentId = item.ref.kind === "document" ? item.ref.id : null;
+  const contentHash = item.status === "ready" ? item.contentHash : null;
+  const [preview, setPreview] = useState<{ contentHash: string; words: string } | null>(null);
   useEffect(() => {
-    if (item.ref.kind !== "document" || contentHash === "") return;
+    if (!documentId || !contentHash) return;
     let current = true;
-    void wordsOf(item.ref.id, contentHash).then((read) => {
-      if (current) setWords(read);
+    void wordsOf(documentId, contentHash).then((words) => {
+      if (current) setPreview({ contentHash, words });
     });
     return () => {
       current = false;
     };
-  }, [item.ref.kind, item.ref.id, contentHash]);
-  return words;
+  }, [documentId, contentHash]);
+  return preview?.contentHash === contentHash ? preview.words : "";
 }
 
 /** The words after a first line that only repeats the name the card already shows in bold. */
