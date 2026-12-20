@@ -8,6 +8,7 @@ import {
 import type { MessageKey } from "../../../shared/i18n";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
+import { SettingSaveProblem, useSettingSave } from "./settings/useSettingSave";
 
 const SOURCE_NAMES: Record<ModelSourceId, MessageKey> = {
   huggingface: "modelSource.huggingface",
@@ -45,7 +46,7 @@ export function useDownloadSources(
   const id = useId();
   const [open, setOpen] = useState(false);
   const picked = useAppStore((state) => state.settings?.device.modelSource ?? "auto");
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const { failed, save } = useSettingSave();
   if (!failedEverySource(error)) return { toggle: null, panel: null };
   const tried = error?.sources ?? [];
   const choices = MODEL_SOURCE_CHOICES.filter(
@@ -82,8 +83,8 @@ export function useDownloadSources(
           value={choices.includes(picked) ? picked : "auto"}
           onChange={(event) => {
             const choice = choices.find((each) => each === event.target.value) ?? "auto";
-            void updateSettings({ device: { modelSource: choice } }).then(() => {
-              if (useAppStore.getState().settings?.device.modelSource === choice) retry();
+            void save({ device: { modelSource: choice } }).then((saved) => {
+              if (saved && useAppStore.getState().settings?.device.modelSource === choice) retry();
             });
           }}
           className="rounded-sm border border-rule-strong bg-sheet px-1 py-0.5 text-ink"
@@ -95,6 +96,7 @@ export function useDownloadSources(
           ))}
         </select>
       </label>
+      <SettingSaveProblem failed={failed} className="mt-1" />
     </div>
   );
   return { toggle, panel };

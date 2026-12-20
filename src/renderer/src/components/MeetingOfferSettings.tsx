@@ -10,6 +10,7 @@ import { useAppStore } from "../store";
 import { closeTip } from "../tips";
 import { ProblemLine } from "./ProblemLine";
 import { SettingsRow, SettingsSwitch, SettingsSwitchRow } from "./settings/SettingsGroup";
+import { SettingSaveProblem, useSettingSave } from "./settings/useSettingSave";
 import { ghostButtonClass } from "./ui";
 
 const TARGET = ["call-offers"] as const;
@@ -37,7 +38,8 @@ export function MeetingOfferSettings() {
   const language = useLanguage();
   const listId = useId();
   const device = useAppStore((state) => state.settings?.device);
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const calendarSave = useSettingSave();
+  const callSave = useSettingSave();
   const calendarConnected = useCalendars((state) => (state.calendars?.accounts.length ?? 0) > 0);
   const problem = useMeetingOffers((state) => state.offers.problem);
   const [perApp, setPerApp] = useState(false);
@@ -45,7 +47,7 @@ export function MeetingOfferSettings() {
   if (!device) return null;
   const off = device.callOffersOff;
   const setApp = (app: string, on: boolean) =>
-    void updateSettings({
+    void callSave.save({
       device: { callOffersOff: on ? off.filter((each) => each !== app) : [...off, app] },
     });
 
@@ -56,9 +58,11 @@ export function MeetingOfferSettings() {
           label={t("settings.calendarOffers")}
           detail={t("settings.calendarOffers.detail")}
           checked={device.calendarOffers}
-          onChange={(on) => void updateSettings({ device: { calendarOffers: on } })}
+          onChange={(on) => void calendarSave.save({ device: { calendarOffers: on } })}
           switchTestId="calendar-offers-switch"
-        />
+        >
+          <SettingSaveProblem failed={calendarSave.failed} />
+        </SettingsSwitchRow>
       )}
       <SettingsRow
         ref={row}
@@ -85,7 +89,7 @@ export function MeetingOfferSettings() {
               checked={device.callOffers}
               onChange={(on) => {
                 closeTip("call-offers");
-                void updateSettings({ device: { callOffers: on } });
+                void callSave.save({ device: { callOffers: on } });
               }}
               testId="call-offers-switch"
               ariaLabel={t("settings.callOffers")}
@@ -93,6 +97,7 @@ export function MeetingOfferSettings() {
           </>
         }
       >
+        <SettingSaveProblem failed={callSave.failed} />
         {problem && (
           <ProblemLine role="status" testId="call-offers-problem">
             {t(PROBLEM_LINES[problem])}

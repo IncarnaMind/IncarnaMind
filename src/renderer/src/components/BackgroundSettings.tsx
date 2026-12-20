@@ -9,6 +9,7 @@ import { useAppStore } from "../store";
 import { closeTip } from "../tips";
 import { ProblemLine } from "./ProblemLine";
 import { SettingsGroup, SettingsSection, SettingsSwitchRow } from "./settings/SettingsGroup";
+import { SettingSaveProblem, useSettingSave } from "./settings/useSettingSave";
 
 const TARGET = ["background"] as const;
 
@@ -22,7 +23,7 @@ const TARGET = ["background"] as const;
 export function BackgroundSettings() {
   const t = useT();
   const keepRunning = useAppStore((state) => state.settings?.device.keepRunning);
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const keepRunningSave = useSettingSave();
   const [login, setLogin] = useState<OpenAtLogin | null>(null);
   const [failed, setFailed] = useState<{ error: unknown } | null>(null);
   useEffect(() => {
@@ -90,10 +91,12 @@ export function BackgroundSettings() {
           checked={keepRunning}
           onChange={(on) => {
             closeTip("call-offers");
-            void updateSettings({ device: { keepRunning: on } });
+            void keepRunningSave.save({ device: { keepRunning: on } });
           }}
           switchTestId="keep-running-switch"
-        />
+        >
+          <SettingSaveProblem failed={keepRunningSave.failed} />
+        </SettingsSwitchRow>
       </SettingsGroup>
     </SettingsSection>
   );

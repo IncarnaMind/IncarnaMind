@@ -21,6 +21,7 @@ import {
   SettingsSection,
   SettingsSwitchRow,
 } from "./settings/SettingsGroup";
+import { SettingSaveProblem, useSettingSave } from "./settings/useSettingSave";
 import { buttonStyle } from "./ui";
 
 const SCRIPT_LABELS: Record<ChineseScript, MessageKey> = {
@@ -38,7 +39,11 @@ export function MeetingsSettings() {
   const device = useAppStore((state) => state.settings?.device);
   const canRecord = useAppStore((state) => state.settings?.meetingAudio);
   const script = useAppStore((state) => state.settings?.chineseScript);
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const whatSave = useSettingSave();
+  const screenSave = useSettingSave();
+  const pictureLimitSave = useSettingSave();
+  const keepAudioSave = useSettingSave();
+  const scriptSave = useSettingSave();
   const openSettings = useAppStore((state) => state.openSettings);
   const here = useAppStore(transcribesHere);
   const speechModel = useSpeechModel(here);
@@ -86,7 +91,7 @@ export function MeetingsSettings() {
                 value={both ? "both" : "me"}
                 disabled={microphoneOnly}
                 onChange={(event) =>
-                  void updateSettings({
+                  void whatSave.save({
                     device: { meetingSystemAudio: event.target.value === "both" },
                   })
                 }
@@ -95,16 +100,20 @@ export function MeetingsSettings() {
                 <option value="me">{t("meetings.audio.me")}</option>
               </PopUpSelect>
             }
-          />
+          >
+            <SettingSaveProblem failed={whatSave.failed} />
+          </SettingsRow>
           <MeetingNotesAgentSetting />
           <MeetingSummarySetting />
           <SettingsSwitchRow
             label={t("meetings.settings.screen")}
             detail={t("meetings.settings.screenBody")}
             checked={device.meetingScreenAsk}
-            onChange={(meetingScreenAsk) => void updateSettings({ device: { meetingScreenAsk } })}
+            onChange={(meetingScreenAsk) => void screenSave.save({ device: { meetingScreenAsk } })}
             switchTestId="meetings-screen-ask"
-          />
+          >
+            <SettingSaveProblem failed={screenSave.failed} />
+          </SettingsSwitchRow>
           <SettingsRow
             label={t("meetings.settings.pictureLimit")}
             htmlFor={`${whatId}-pictures`}
@@ -119,21 +128,39 @@ export function MeetingsSettings() {
                 key={device.meetingScreenPictureLimit}
                 defaultValue={device.meetingScreenPictureLimit}
                 onBlur={(event) => {
-                  const limit = event.currentTarget.valueAsNumber;
-                  if (Number.isSafeInteger(limit) && limit >= 0)
-                    void updateSettings({ device: { meetingScreenPictureLimit: limit } });
-                  else event.currentTarget.value = String(device.meetingScreenPictureLimit);
+                  const input = event.currentTarget;
+                  const limit = input.valueAsNumber;
+                  if (Number.isSafeInteger(limit) && limit >= 0) {
+                    void pictureLimitSave
+                      .save({ device: { meetingScreenPictureLimit: limit } })
+                      .then((ok) => {
+                        if (!ok) {
+                          input.value = String(
+                            useAppStore.getState().settings?.device.meetingScreenPictureLimit ??
+                              device.meetingScreenPictureLimit,
+                          );
+                        }
+                      });
+                  } else {
+                    input.value = String(device.meetingScreenPictureLimit);
+                  }
                 }}
               />
             }
-          />
+          >
+            <SettingSaveProblem failed={pictureLimitSave.failed} />
+          </SettingsRow>
           <SettingsSwitchRow
             label={t("meetings.settings.keepAudio")}
             detail={t(keptKey)}
             checked={device.keepMeetingAudio}
-            onChange={(keepMeetingAudio) => void updateSettings({ device: { keepMeetingAudio } })}
+            onChange={(keepMeetingAudio) =>
+              void keepAudioSave.save({ device: { keepMeetingAudio } })
+            }
             switchTestId="meetings-keep-audio"
-          />
+          >
+            <SettingSaveProblem failed={keepAudioSave.failed} />
+          </SettingsSwitchRow>
           <SettingsRow
             ref={speechTarget}
             tabIndex={-1}
@@ -182,7 +209,7 @@ export function MeetingsSettings() {
                 value={script}
                 onChange={(event) => {
                   const chosen = CHINESE_SCRIPTS.find((each) => each === event.target.value);
-                  if (chosen) void updateSettings({ user: { transcriptScript: chosen } });
+                  if (chosen) void scriptSave.save({ user: { transcriptScript: chosen } });
                 }}
               >
                 {CHINESE_SCRIPTS.map((each) => (
@@ -192,7 +219,9 @@ export function MeetingsSettings() {
                 ))}
               </PopUpSelect>
             }
-          />
+          >
+            <SettingSaveProblem failed={scriptSave.failed} />
+          </SettingsRow>
         </SettingsGroup>
       </SettingsSection>
       <WordsToKnow services={services} />

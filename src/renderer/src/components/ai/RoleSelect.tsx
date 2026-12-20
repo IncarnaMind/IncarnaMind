@@ -4,6 +4,7 @@ import type {
   ChatModelGroup,
   ChatProvider,
   ModelRoles,
+  SettingsPatch,
 } from "../../../../core/api";
 import { core } from "../../core";
 import { useLanguage, useT } from "../../i18n";
@@ -65,6 +66,7 @@ export function RoleSelect({
   providers,
   roles,
   describedBy,
+  onSave,
 }: {
   id: string;
   job: Role;
@@ -72,6 +74,7 @@ export function RoleSelect({
   providers: readonly ChatProvider[];
   roles: ModelRoles | null;
   describedBy?: string;
+  onSave?(patch: SettingsPatch): Promise<boolean>;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -131,9 +134,16 @@ export function RoleSelect({
     setValue(next);
     if (job === "chatModel" && choice) void setAnswersModel(choice);
     else {
-      void updateSettings({
+      const patch: SettingsPatch = {
         user: job === "quickTasksModel" ? { quickTasksModel: choice } : { imageModel: choice },
-      });
+      };
+      if (onSave) {
+        void onSave(patch).then((ok) => {
+          if (!ok) setValue(keyOf(useAppStore.getState().settings?.user?.[job]));
+        });
+      } else {
+        void updateSettings(patch);
+      }
     }
   };
 
