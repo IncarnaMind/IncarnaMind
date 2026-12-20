@@ -75,7 +75,6 @@ import {
   type AgentOpened,
   type AgentSavedFile,
   type AgentToolName,
-  CITATION_NODE,
   type Citation,
   type CitationRecheck,
   type Effect,
@@ -103,6 +102,7 @@ import {
   rowsSaid,
   takenOutLine,
 } from "./access/changeParse";
+import { createAccessCheckCitations } from "./access/checkCitations";
 import { createCheckDirect } from "./access/checkDirect";
 import { createCheckEntry } from "./access/checkEntry";
 import { createCheckedNote } from "./access/checkedNote";
@@ -134,10 +134,8 @@ import { createCitationTokens, type PendingAdvice } from "./access/citationToken
 import { createAccessCite } from "./access/cite";
 import {
   EXPLANATION_CHARS,
-  FOR_CHAT,
   INLINE_EXCERPT_BUDGET,
   MAX_AROUND,
-  MAX_DRAFT_CHARS,
   MAX_LISTED_DOCUMENTS,
   MAX_LISTED_PART_CHARS,
   MAX_PART_PLANS,
@@ -214,7 +212,6 @@ import { createAccessSearch } from "./access/search";
 import { createAccessShow } from "./access/show";
 import {
   bestSentence,
-  brief,
   callFor,
   clip,
   comparableName,
@@ -222,16 +219,13 @@ import {
   joinLeft,
   needsLook,
   newestFirst,
-  uncitedIn,
 } from "./access/text";
 import { createAccessWordTool } from "./access/wordTool";
 import { type Looking, lookingParts } from "./ask";
 import { type CallHears, type CallStarting, type RunGrant, replyTurnIdOf } from "./askedChecks";
-import { canvasReached } from "./canvases";
 import { claimSharedDraw, conversationCheckDraw } from "./checkFirstDraw";
 import { checkRulesCallbacks, createCheckRulesTracker, type RulesWay } from "./checkRulesPaging";
 import { matchCitationParagraphs } from "./citationAdvice";
-import { citationOf } from "./citationAttributes";
 import {
   type AgentCitation,
   CITATION_TOKEN,
@@ -245,7 +239,6 @@ import { conversationFilesAccessFields } from "./conversationFilesPrompt";
 import { allDocumentsOfGrant } from "./conversationFilesSession";
 import { createGivenHandles } from "./handleRepair";
 import {
-  findInlineQuoteTags,
   parseSentenceHandle,
   rewriteInlineQuoteTags,
   type SentenceRef,
@@ -663,8 +656,7 @@ export function createAgentAccess(
     t,
   };
   const citationTellMod = createCitationTell(stage1);
-  const { visualsFor, leftOut, listWhileFits, writtenLeft, tellCitations, tellCanvas } =
-    citationTellMod;
+  const { visualsFor, leftOut, tellCitations, tellCanvas } = citationTellMod;
   const callFormatMod = createCallFormat(stage1);
   const {
     label,
@@ -2186,7 +2178,7 @@ export function createAgentAccess(
     workbookSheets,
   };
   const citationAdviceMod = createCitationAdvice(stage3, scopeMod, citationCoreMod);
-  const { unknownTokenAdvice, unknownHandleAdvice, malformedTagAdvice } = citationAdviceMod;
+  const { unknownHandleAdvice, malformedTagAdvice } = citationAdviceMod;
   const citationTokensMod = createCitationTokens(
     stage3,
     callFormatMod,
@@ -3747,6 +3739,15 @@ export function createAgentAccess(
   const { tailOf, changedBefore, phrasesOf } = readToolsMod;
   const searchMod = createAccessSearch(stage4, callFormatMod, scopeMod, readStateMod);
   const citeMod = createAccessCite(stage4, callFormatMod, scopeMod, citationCoreMod);
+  const checkCitationsMod = createAccessCheckCitations(
+    stage4,
+    callFormatMod,
+    scopeMod,
+    citationCoreMod,
+    citationAdviceMod,
+    citationTellMod,
+    notePagingMod,
+  );
   const draftTargetMod = createDraftTarget(stage4, scopeMod, notePagingMod, noteToldMod);
   const noteReadWriteMod = createNoteReadWrite(
     stage4,
@@ -4143,404 +4144,7 @@ export function createAgentAccess(
 
     readNamed: readNamedMod.readNamed,
 
-    checkCitations(input) {
-      return call("check_citations", "", [READ_DOCUMENTS], async (pairing) => {
-        const from = whole(input?.from, "from", 0, Number.MAX_SAFE_INTEGER, 0);
-        if (input?.written !== undefined) {
-          const written = text(input.written, "written", 200);
-          const checkLiveNote = (mind: Mind) => {
-            const inScope = new Set(scopeOf(pairing, undefined));
-            const own = deps.citations.documentsOf(pairing.id);
-            const live = deps.liveDocuments();
-            const attrsList: Record<string, unknown>[] = [];
-            const walk = (container: Y.XmlFragment | Y.XmlElement) => {
-              for (const child of container.toArray()) {
-                if (!(child instanceof Y.XmlElement)) continue;
-                if (child.nodeName === CITATION_NODE) attrsList.push(child.getAttributes());
-                else walk(child);
-              }
-            };
-            deps.mindBlocks(mind.id, (blocks) => {
-              walk(blocks);
-            });
-            const needing: AgentCheckedCitation[] = [];
-            const checkedDocs: string[] = [];
-            for (const attrs of attrsList) {
-              const kept = citationOf(attrs);
-              const docId = liveDocumentOf(kept, live)?.id ?? kept.documentId;
-              const allowed =
-                inScope.has(docId) || (!grant && deps.citedOutside(docId) && own.has(docId));
-              if (!allowed) {
-                needing.push({
-                  cite: "[kept]",
-                  check: "unknown",
-                  document: null,
-                  location: null,
-                  quote: null,
-                  changed: false,
-                });
-                continue;
-              }
-              checkedDocs.push(docId);
-              const now = deps.recheck({
-                documentId: docId,
-                quote: kept.quote,
-                pageFrom: kept.pageFrom,
-                pageTo: kept.pageTo,
-                location: kept.location,
-              });
-              const check =
-                now.check === "found" || now.check === "cant-check" ? now.check : "not-found";
-              const changed = now.contentHash !== null && now.contentHash !== kept.contentHash;
-              if (check === "found" && !changed) continue;
-              const cite =
-                kept.passageId !== "" && kept.quote !== ""
-                  ? citeTag(mint(pairing, { ...kept, documentId: docId }).token)
-                  : "[cite:not-found]";
-              needing.push(
-                brief({
-                  cite,
-                  check,
-                  document: withShownName({ ...kept, documentId: docId }, live).documentName,
-                  location: label(
-                    now.location ?? kept.location,
-                    now.pageFrom,
-                    now.pageTo,
-                    docId,
-                    kept.quote,
-                  ),
-                  quote: kept.quote,
-                  changed,
-                }),
-              );
-            }
-            if (from >= needing.length) {
-              return {
-                result: {
-                  citations: [],
-                  uncited: [],
-                  forChat: FOR_CHAT,
-                  left: t("agents.written.nothingLeftNote", { mindId: mind.id }),
-                },
-                count: 0,
-                documentIds: [],
-                disclosedDocumentIds: checkedDocs,
-              };
-            }
-            return {
-              result: listWhileFits(
-                needing,
-                from,
-                writtenLeft({ kind: "note", id: mind.id }),
-                (listed, left) => ({
-                  citations: listed,
-                  uncited: [],
-                  forChat: FOR_CHAT,
-                  ...(left !== undefined && { left }),
-                }),
-              ),
-              count: Math.max(0, needing.length - from),
-              documentIds: [],
-              disclosedDocumentIds: checkedDocs,
-            };
-          };
-          const noteMind = deps.minds().find((each) => each.id === written);
-          if (noteMind) {
-            if (!reaches(pairing, noteMind)) {
-              throw new NotReachedError(t("agents.problem.not-found"));
-            }
-            return checkLiveNote(noteMind);
-          }
-          const canvas = deps.canvases.get(written);
-          if (canvas) {
-            if (!canvasReached(canvas, pairing, reachedFolders(deps, pairing))) {
-              throw new NotReachedError(t("agents.problem.not-found"));
-            }
-            const version = await deps.canvases.version(canvas.id);
-            const nowPairing = deps.admit(pairingId);
-            if (
-              !canvasReached(
-                deps.canvases.get(canvas.id) ?? canvas,
-                nowPairing,
-                reachedFolders(deps, nowPairing),
-              )
-            ) {
-              throw new AgentRefusedError("outside-scope", t("agents.problem.reachChanged"));
-            }
-            const inScope = new Set(scopeOf(nowPairing, undefined));
-            const live = deps.liveDocuments();
-            const { citedTokens } = await import("../canvases/markers");
-            const needing: AgentCheckedCitation[] = [];
-            const checkedDocs: string[] = [];
-            for (const token of citedTokens(version.html)) {
-              const kept = deps.citations.find(nowPairing.id, token);
-              if (!kept || !usable(inScope, kept.documentId)) {
-                needing.push({
-                  cite: citeTag(token),
-                  check: "unknown",
-                  document: null,
-                  location: null,
-                  quote: null,
-                  changed: false,
-                });
-                continue;
-              }
-              checkedDocs.push(kept.documentId);
-              const now = deps.recheck({
-                documentId: kept.documentId,
-                quote: kept.quote,
-                pageFrom: kept.pageFrom,
-                pageTo: kept.pageTo,
-                location: kept.location,
-              });
-              const check =
-                now.check === "found" || now.check === "cant-check" ? now.check : "not-found";
-              const changed = now.contentHash !== null && now.contentHash !== kept.contentHash;
-              if (check === "found" && !changed) continue;
-              needing.push(
-                brief({
-                  cite: citeTag(token),
-                  check,
-                  document: withShownName(kept, live).documentName,
-                  location: label(
-                    now.location ?? kept.location,
-                    now.pageFrom,
-                    now.pageTo,
-                    kept.documentId,
-                    kept.quote,
-                  ),
-                  quote: kept.quote,
-                  changed,
-                }),
-              );
-            }
-            if (from >= needing.length) {
-              return {
-                result: {
-                  citations: [],
-                  uncited: [],
-                  forChat: FOR_CHAT,
-                  left: t("agents.written.nothingLeftCanvas", { canvasId: canvas.id }),
-                },
-                count: 0,
-                documentIds: [],
-                disclosedDocumentIds: checkedDocs,
-              };
-            }
-            return {
-              result: listWhileFits(
-                needing,
-                from,
-                writtenLeft({ kind: "canvas", id: canvas.id }),
-                (listed, left) => ({
-                  citations: listed,
-                  uncited: [],
-                  forChat: FOR_CHAT,
-                  ...(left !== undefined && { left }),
-                }),
-              ),
-              count: Math.max(0, needing.length - from),
-              documentIds: [],
-              disclosedDocumentIds: checkedDocs,
-            };
-          }
-          const handedMindId = deps.handedNote(written);
-          if (handedMindId !== null) {
-            const handedMind = mindInScope(pairing, handedMindId);
-            return checkLiveNote(handedMind);
-          }
-          throw new NotReachedError(t("agents.problem.not-found"));
-        }
-        const draft = text(input?.text, "text", MAX_DRAFT_CHARS);
-        const inScope = new Set(scopeOf(pairing, undefined));
-        const live = deps.liveDocuments();
-        const seen = new Set<string>();
-        const citations: AgentCheckedCitation[] = [];
-        const checkedDocs: string[] = [];
-        for (const match of draft.matchAll(CITATION_TOKEN)) {
-          const token = match[1] as string;
-          if (seen.has(token)) continue;
-          seen.add(token);
-          const kept = deps.citations.find(pairing.id, token);
-          if (!kept || !usable(inScope, kept.documentId)) {
-            const advice = kept
-              ? {
-                  text: t(
-                    conversationFiles
-                      ? "agents.propose.citationUnknownFilesPath"
-                      : "agents.propose.citationUnknownToken",
-                  ),
-                }
-              : unknownTokenAdvice(pairing, inScope, live, token, recheckKept);
-            if (advice.documentId !== undefined) checkedDocs.push(advice.documentId);
-            citations.push({
-              cite: citeTag(token),
-              check: "unknown",
-              document: null,
-              location: null,
-              quote: null,
-              changed: false,
-              text: advice.text,
-            });
-            continue;
-          }
-          checkedDocs.push(kept.documentId);
-          const now = deps.recheck({
-            documentId: kept.documentId,
-            quote: kept.quote,
-            pageFrom: kept.pageFrom,
-            pageTo: kept.pageTo,
-            location: kept.location,
-          });
-          const check =
-            now.check === "found" || now.check === "cant-check" ? now.check : "not-found";
-          citations.push({
-            cite: citeTag(token),
-            check,
-            document: withShownName(kept, live).documentName,
-            location: label(
-              now.location ?? kept.location,
-              now.pageFrom,
-              now.pageTo,
-              kept.documentId,
-              kept.quote,
-            ),
-            quote: kept.quote,
-            changed: now.contentHash !== null && now.contentHash !== kept.contentHash,
-          });
-        }
-        const confirmedHandles = new Set<string>();
-        const checkOneHandle = (ref: SentenceRef, raw: string): boolean => {
-          if (seen.has(raw)) return confirmedHandles.has(raw);
-          seen.add(raw);
-          const resolved = resolveLiveSentenceHandle(pairing, inScope, ref);
-          if (resolved.status === "unknown") {
-            const advice = unknownHandleAdvice(pairing, inScope, ref);
-            if (advice.documentId !== undefined) checkedDocs.push(advice.documentId);
-            citations.push({
-              cite: raw,
-              check: "unknown",
-              document: null,
-              location: null,
-              quote: null,
-              changed: false,
-              text: advice.text,
-            });
-            return false;
-          }
-          if (resolved.status === "changed") {
-            if (resolved.documentId) checkedDocs.push(resolved.documentId);
-            citations.push({
-              cite: raw,
-              check: "not-found",
-              document: resolved.document,
-              location: null,
-              quote: null,
-              changed: true,
-              text: resolved.document
-                ? t("agents.check.handleChanged", { document: resolved.document })
-                : t("agents.propose.citationHandleChanged"),
-            });
-            return false;
-          }
-          if (!resolved.citation || !resolved.passage) {
-            citations.push({
-              cite: raw,
-              check: "unknown",
-              document: null,
-              location: null,
-              quote: null,
-              changed: false,
-            });
-            return false;
-          }
-          checkedDocs.push(resolved.passage.documentId);
-          if (resolved.status === "found") confirmedHandles.add(raw);
-          citations.push({
-            cite: raw,
-            check: resolved.status,
-            document: resolved.citation.documentName,
-            location: label(
-              resolved.citation.location,
-              resolved.citation.pageFrom,
-              resolved.citation.pageTo,
-              resolved.passage.documentId,
-              resolved.citation.quote,
-            ),
-            quote: resolved.citation.quote,
-            changed: resolved.changed,
-          });
-          return resolved.status === "found";
-        };
-        const inlineTags = findInlineQuoteTags([draft]);
-        for (const tag of inlineTags) {
-          if (tag.kind === "sentence") {
-            checkOneHandle(tag, tag.raw);
-          } else if (tag.kind === "sentence-list") {
-            for (const ref of tag.refs) {
-              checkOneHandle(ref, sentenceRefTag(ref));
-            }
-          } else if (tag.kind === "malformed" && tag.raw.startsWith("[:") && !seen.has(tag.raw)) {
-            seen.add(tag.raw);
-            citations.push({
-              cite: clip(tag.raw, 120),
-              check: "unknown",
-              document: null,
-              location: null,
-              quote: null,
-              changed: false,
-              text: t("agents.propose.citationMalformed"),
-            });
-          }
-        }
-        const draftForUncited =
-          rewriteInlineQuoteTags([draft], (tag) => {
-            if (tag.kind === "sentence") {
-              return confirmedHandles.has(tag.raw) ? "[cite:00000000]" : "[cite:00000001]";
-            }
-            if (tag.kind === "sentence-list") {
-              const anyFound = tag.refs.some((ref) => confirmedHandles.has(sentenceRefTag(ref)));
-              return anyFound ? "[cite:00000000]" : "[cite:00000001]";
-            }
-            if (tag.kind === "malformed" && tag.raw.startsWith("[:")) {
-              return "[cite:00000001]";
-            }
-            return tag.raw;
-          })[0] ?? draft;
-        const { listed: uncited, more: uncitedMore } = uncitedIn(
-          [draftForUncited],
-          (token) => token !== "00000001",
-        );
-        const uncitedLeft =
-          uncitedMore > 0
-            ? t(
-                uncitedMore === 1
-                  ? "agents.check.uncitedLeft.one"
-                  : "agents.check.uncitedLeft.other",
-                { count: uncitedMore },
-              )
-            : undefined;
-        const checkLeft = (count: number, next: number) =>
-          t(count === 1 ? "agents.check.left.one" : "agents.check.left.other", {
-            count,
-            from: next,
-          });
-        return {
-          result: listWhileFits(citations.map(brief), from, checkLeft, (listed, citeLeft) => {
-            const left = joinLeft(citeLeft, uncitedLeft);
-            return {
-              citations: listed,
-              uncited,
-              forChat: FOR_CHAT,
-              ...(left !== undefined && { left }),
-            };
-          }),
-          count: citations.length,
-          documentIds: [],
-          disclosedDocumentIds: checkedDocs,
-        };
-      });
-    },
+    checkCitations: checkCitationsMod.checkCitations,
 
     showCitation: showMod.showCitation,
 

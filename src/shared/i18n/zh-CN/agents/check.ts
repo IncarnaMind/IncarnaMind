@@ -237,6 +237,7 @@ export const messages = {
   "agents.check.taskUnknown":
     "IncarnaMind 现在没有这个任务。请调用 check_mind_yourself 获取还需判断的句子（如果你在重新核对每个句子，须把 again 设为 true），再交回结果。",
   "agents.check.tooMany": "这个智能体在过去一小时内已发起 {max} 次核对，达到上限。稍后再试。",
+  "agents.check.tooManyCitations": "一次最多只能核对 {max} 个引用。",
   "agents.check.uncitedLeft.one": "还有 1 句未附引用的句子没有列出。",
   "agents.check.uncitedLeft.other": "还有 {count} 句未附引用的句子没有列出。",
   "agents.check.unknownCites":

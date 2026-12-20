@@ -145,7 +145,16 @@ export function createAccessSearch(
             ownStart = repeatedOf(before, passage);
           }
           previousPassage = passage;
-          const told = asResult(granted, passage, terms, cited, undefined, ownStart);
+          const told = asResult(
+            granted,
+            passage,
+            terms,
+            cited,
+            undefined,
+            ownStart,
+            undefined,
+            true,
+          );
           const last = results.at(-1);
           if (byDocument && last?.passages[0]?.documentId === passage.documentId) {
             last.passages.push(told);
@@ -226,6 +235,8 @@ export function createAccessSearch(
                 documentId: first.documentId,
                 document: first.document,
                 location: first.location,
+                ...(first.fingerprint !== undefined && { fingerprint: first.fingerprint }),
+                ...(first.units !== undefined && { units: first.units }),
                 text: `${safeSlice(first.text, chars)}…`,
               };
               return buildSearch(

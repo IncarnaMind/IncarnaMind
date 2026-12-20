@@ -58,10 +58,12 @@ import type * as revise from "../reviseProposal";
 import type { SheetFramingInput } from "../sheetParts";
 import type { AgentReach, AgentWorkings } from "../workings";
 import type { CheckRuns } from "./checkTypes";
-import type { AdmittedPairing, Lent, ToldVersions } from "./noteTypes";
+import type { AdmittedPairing, Lent, RemovedDocumentDeps, ToldVersions } from "./noteTypes";
 import type { PartPlan } from "./partPlan";
 
-export interface AgentAccessDeps extends Partial<ReferenceQuestionsApi>, revise.MeetingNotes {
+export interface AgentAccessDeps
+  extends Partial<ReferenceQuestionsApi & RemovedDocumentDeps>,
+    revise.MeetingNotes {
   /** The pairing, if it may call now; otherwise throws `AgentRefusedError`. */
   admit(pairingId: string): AdmittedPairing;
   /**
