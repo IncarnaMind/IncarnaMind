@@ -1,9 +1,12 @@
 import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, type Page } from "@playwright/test";
+import { NOT_IN_A_FOLDER_ID } from "../../src/core/api";
 import { openFromAll } from "../all";
 import { askInNote, pointAndClick, recordMeeting, stopMeeting } from "../app";
-import { callTool, citeFound, connectCanvasAgent, publishCanvas } from "../canvases";
+import { callTool, citeFound, publishCanvas } from "../canvases";
 import { viaCore } from "./layout";
 import { noteUpdate } from "./notes";
 
@@ -96,17 +99,25 @@ export async function waitingChangeAndCanvas(window: Page, quote: string): Promi
       { runs: [{ text: "The harbour master posts the times each week." }] },
     ]),
   );
-  const mindId = await viaCore(
+  // An outside agent reads and changes only the Notes in Folders shared with it.
+  const { mindId, launch } = await viaCore(
     window,
-    async (core, change) => {
-      const mind = await core.createMind({ title: "Tide notes" });
+    async (core, [change, unfiled]) => {
+      const folder = await core.createLibraryGroup({ name: "Coast", description: "" });
+      const mind = await core.createMind({ title: "Tide notes", folderId: folder.id });
       await core.applyMindUpdate(mind.id, new Uint8Array(change));
       await core.closeMind(mind.id);
-      return mind.id;
+      const connected = await core.connectAgent({
+        name: "Research assistant",
+        folderIds: [folder.id, unfiled],
+        propose: true,
+      });
+      return { mindId: mind.id, launch: connected.launch };
     },
-    update,
+    [update, NOT_IN_A_FOLDER_ID] as const,
   );
-  const agent = await connectCanvasAgent(window, "Research assistant");
+  const agent = new Client({ name: "upgrade-agent", version: "1.0.0" });
+  await agent.connect(new StdioClientTransport({ ...launch, stderr: "pipe" }));
   try {
     const read = await callTool<{ version: string }>(agent, "read_mind", { mindId, named: true });
     const proposed = await callTool<{ status: string }>(agent, "propose_changes", {
