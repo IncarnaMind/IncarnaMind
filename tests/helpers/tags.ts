@@ -13,6 +13,8 @@ export function seedTag(
     id?: string;
     name: string;
     description?: string;
+    kind?: string | null;
+    madeByUser?: boolean;
     colour?: TagColour;
     deletedAt?: string | null;
     at?: string;
@@ -24,11 +26,13 @@ export function seedTag(
   try {
     db.run(
       `INSERT INTO tags (id, name, description, preset, kind, made_by_user, colour, created_at, updated_at, deleted_at)
-       VALUES (?, ?, ?, NULL, NULL, 1, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         input.name,
         input.description ?? "",
+        input.kind ?? null,
+        input.madeByUser === false ? 0 : 1,
         input.colour ?? "blue",
         at,
         input.deletedAt ?? at,

@@ -1234,7 +1234,7 @@ export function createCore(adapters: CoreAdapters): Core {
   }
   const folders = createFolders(db, now);
   const foldersChanged = () => events.emit("folders.changed", folders.list());
-  const tags = createTags(db, now);
+  const tags = createTags(db, now, () => settings.get().language);
   const tagsChanged = () => {
     events.emit("tags.changed", tags.list());
   };

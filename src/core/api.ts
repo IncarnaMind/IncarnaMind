@@ -56,6 +56,7 @@ export type {
 export type * from "./versions/types";
 
 import type { Localized } from "./providers/catalog/types";
+import type { TagKind } from "./tags/kinds";
 import type { UiUsageEvent } from "./usageEvents";
 
 export type {
@@ -81,6 +82,7 @@ export type {
 } from "./library/types";
 export type { TranscriptProblem, TranscriptState } from "./meetings/transcriptState";
 export type { DecisionHost } from "./providers/catalog/decisions";
+export type { TagKind } from "./tags/kinds";
 
 import type { ConsentRequest, DataFlow, DataFlowStatus, RegisteredDataFlow } from "./dataFlowTypes";
 
@@ -6019,9 +6021,10 @@ export interface Tag {
   /** Created on first run as one of the preset Tags, rather than by the User. Editing one keeps it a preset. */
   preset: boolean;
   /**
-   * The kind of Document it is the Tag for (#2339), from an earlier version; null for every other Tag.
+   * The kind of Document it is the Tag for (#2339), whose name it shows in the interface's
+   * language until the User renames it; null for every other Tag.
    */
-  kind: string | null;
+  kind: TagKind | null;
   /**
    * The User made it, or changed its name, colour or description; a Tag
    * automatic tagging made, and a preset no one edited, is not. The sidebar

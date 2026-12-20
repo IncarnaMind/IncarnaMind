@@ -84,4 +84,51 @@ describe("Stored Tags on Documents", { timeout: 30_000 }, () => {
     await expect(core.listDocuments({ tagId: "" })).rejects.toThrow(InvalidInputError);
     await expect(core.listDocuments({ tagId: randomUUID() })).rejects.toThrow(NotFoundError);
   });
+
+  test("stored kind Tags show their kind's name in the interface language and keep a User's rename", async () => {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir, { now: () => new Date("2026-10-06T10:00:00.000Z") });
+    seedTag(dataDir, { name: "", kind: "meeting-notes", madeByUser: false, colour: "gray" });
+    seedTag(dataDir, { name: "", kind: "pitch-deck", madeByUser: false, colour: "teal" });
+    seedTag(dataDir, { name: "", kind: "book", madeByUser: false, colour: "orange" });
+    seedTag(dataDir, { name: "Agreements", kind: "contract", madeByUser: true, colour: "red" });
+    seedTag(dataDir, { name: "Harbour", colour: "blue" });
+    seedTag(dataDir, {
+      name: "",
+      kind: "invoice",
+      madeByUser: false,
+      colour: "green",
+      deletedAt: "2026-10-06T09:30:00.000Z",
+    });
+
+    expect((await core.listTags()).map((tag) => tag.name)).toEqual([
+      "Agreements",
+      "Book",
+      "Harbour",
+      "Meeting notes",
+      "Pitch deck",
+    ]);
+    expect((await core.listDeleted()).map((item) => item.name)).toEqual(["Invoice"]);
+
+    await core.updateSettings({ user: { language: "zh-CN" } });
+
+    expect((await core.listTags()).map((tag) => tag.name)).toEqual([
+      "Agreements",
+      "Harbour",
+      "书籍",
+      "会议记录",
+      "融资路演",
+    ]);
+    expect((await core.listDeleted()).map((item) => item.name)).toEqual(["发票"]);
+
+    await core.updateSettings({ user: { language: "en" } });
+
+    expect((await core.listTags()).map((tag) => tag.name)).toEqual([
+      "Agreements",
+      "Book",
+      "Harbour",
+      "Meeting notes",
+      "Pitch deck",
+    ]);
+  });
 });

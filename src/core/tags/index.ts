@@ -7,7 +7,9 @@ import { sameName } from "../../shared/names";
 import { isTagColour, type TagColour } from "../../shared/tagColours";
 import type { DocumentTag, Tag, TagAsShown, TagLinkState, TagSource } from "../api";
 import { InvalidInputError, isRecord, NotFoundError } from "../errors";
+import { LANGUAGES, type Language } from "../language";
 import type { Database } from "../storage";
+import { isTagKind, kindName, type TagKind } from "./kinds";
 
 interface TagRow {
   id: string;
@@ -31,15 +33,20 @@ interface LinkRow {
 
 const COLUMNS = "id, name, description, preset, kind, made_by_user, colour, created_at, updated_at";
 
-const shownName = (row: Pick<TagRow, "kind" | "name">): string =>
-  row.name === "" && row.kind !== null ? row.kind : row.name;
+const kindOf = (row: Pick<TagRow, "kind">): TagKind | null =>
+  isTagKind(row.kind) ? row.kind : null;
 
-const toTag = (row: TagRow): Tag => ({
+const shownName = (row: Pick<TagRow, "kind" | "name">, language: Language): string => {
+  const kind = kindOf(row);
+  return kind && row.name === "" ? kindName(kind, language) : row.name;
+};
+
+const toTag = (row: TagRow, language: Language): Tag => ({
   id: row.id,
-  name: shownName(row),
+  name: shownName(row, language),
   description: row.description,
   preset: row.preset !== null,
-  kind: row.kind,
+  kind: kindOf(row),
   madeByUser: row.made_by_user !== 0,
   colour: row.colour,
   createdAt: row.created_at,
@@ -121,7 +128,8 @@ export function tagsOfDocument(db: Database, documentId: string): DocumentTag[] 
 
 export type TagsStore = ReturnType<typeof createTags>;
 
-export function createTags(db: Database, now: () => string) {
+export function createTags(db: Database, now: () => string, language: () => Language = () => "en") {
+  const shown = (row: TagRow) => toTag(row, language());
   const rowOf = (tagId: unknown): TagRow => {
     const row = db.get<TagRow>(`SELECT ${COLUMNS} FROM tags WHERE id = ? AND deleted_at IS NULL`, [
       parseTagId(tagId),
@@ -129,17 +137,23 @@ export function createTags(db: Database, now: () => string) {
     if (!row) throw new NotFoundError({ key: "error.tag.notFound" });
     return row;
   };
-  const get = (tagId: unknown): Tag => toTag(rowOf(tagId));
+  const get = (tagId: unknown): Tag => shown(rowOf(tagId));
 
   const list = (): Tag[] =>
     db
       .all<TagRow>(
         `SELECT ${COLUMNS} FROM tags WHERE deleted_at IS NULL ORDER BY created_at, rowid`,
       )
-      .map(toTag)
+      .map(shown)
       .sort(byName);
 
-  const holderOf = (name: string) => list().find((tag) => sameName(tag.name, name));
+  const holderOf = (name: string) => {
+    const kindNamed = (tag: Tag) =>
+      tag.kind !== null &&
+      tag.name === kindName(tag.kind, language()) &&
+      LANGUAGES.some((each) => tag.kind !== null && sameName(kindName(tag.kind, each), name));
+    return list().find((tag) => sameName(tag.name, name) || kindNamed(tag));
+  };
 
   const liveLink = (documentId: string, tagId: string) =>
     db.get<LinkRow>(
@@ -209,7 +223,7 @@ export function createTags(db: Database, now: () => string) {
           `SELECT ${COLUMNS} FROM tags WHERE id = ? AND deleted_at IS NULL`,
           [id],
         );
-        const showing = row && toTag(row);
+        const showing = row && toTag(row, language());
         if (
           !row ||
           !showing ||
@@ -252,10 +266,17 @@ export function createTags(db: Database, now: () => string) {
       });
     },
 
-    nameShown: (row: Pick<TagRow, "kind" | "name">) => shownName(row),
+    nameShown: (row: Pick<TagRow, "kind" | "name">) => shownName(row, language()),
 
     holderOnRestore(row: Pick<TagRow, "kind" | "name">): Tag | undefined {
-      return holderOf(shownName(row));
+      const kind = kindOf(row);
+      const names =
+        kind && row.name === "" ? LANGUAGES.map((each) => kindName(kind, each)) : [row.name];
+      for (const name of names) {
+        const taken = holderOf(name);
+        if (taken) return taken;
+      }
+      return undefined;
     },
 
     /**
