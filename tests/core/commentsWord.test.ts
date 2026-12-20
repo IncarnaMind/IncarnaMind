@@ -5,7 +5,7 @@
  * made here goes into a file imported from Word, or into a new one, with its
  * range on its words.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { JSONContent } from "@tiptap/core";
@@ -598,6 +598,7 @@ describe("comments in Word, in and out (#328)", () => {
     expect(document).not.toMatch(/<w:commentRange(?:Start|End) /);
     expect(document).not.toContain("<w:commentReference");
     expect(comments).not.toContain("<w:comment ");
+    expect(files.has("word/commentsExtended.xml")).toBe(false);
     expect(result.word?.notKept ?? []).toEqual([]);
     core.close();
   });
@@ -732,6 +733,8 @@ describe("comments in Word, in and out (#328)", () => {
     const paraIds = [...extended.matchAll(/w15:paraId="([^"]+)"/g)].map((each) => each[1]);
     expect(paraIds).toHaveLength(2);
     expect(extended).toContain(`w15:paraIdParent="${paraIds[0]}"`);
+    expect(comments).toMatch(/mc:Ignorable="[^"]*\bw14\b/);
+    expect(extended).toMatch(/mc:Ignorable="[^"]*\bw15\b/);
     core.close();
   });
 
@@ -777,4 +780,244 @@ describe("comments in Word, in and out (#328)", () => {
       core.close();
     },
   );
+
+  // protects=a Word-written .docx fixture with comments, replies (including chained and mixed-case paraIdParent), a resolved thread, multi-paragraph comment, and commentsIds/commentsExtensible round-trips through import and export with every thread, author, UTC date, resolved state, and OOXML invariant intact (#328); fails_when=replies flatten or drop, resolved state or UTC dates change, paraIds collide, or mc:Ignorable/commentsExtended invariants break
+  test("Word fixture with comments, replies and a resolved comment round-trips cleanly through import and export (#328)", async () => {
+    const fixturePath = join(
+      process.cwd(),
+      "tests/fixtures/comments/word-comments-round-trip.docx",
+    );
+    const fixtureBytes = readFileSync(fixturePath);
+    const core = startCore(await createTempDataFolder());
+    const { mindId, client } = await importFile(core, fixtureBytes);
+
+    const summarize = (each: MindClient) =>
+      mindCommentsOf(each.doc).map((c) => ({
+        author: c.author,
+        createdAt: c.createdAt,
+        text: c.text,
+        resolved: c.resolvedAt !== null,
+        words: wordsOf(each, c.id),
+        replies: c.replies.map((r) => ({
+          author: r.author,
+          createdAt: r.createdAt,
+          text: r.text,
+        })),
+      }));
+
+    const expectedInitial = [
+      {
+        author: "Maren Solberg",
+        createdAt: "2026-09-14T08:15:00.000Z",
+        text: "Verify this weekly count against the autumn log.",
+        resolved: true,
+        words: "140 vessels a week",
+        replies: [
+          {
+            author: "Kenji Sato",
+            createdAt: "2026-09-14T09:40:00.000Z",
+            text: "Checked against the October log: 140 is right.",
+          },
+          {
+            author: "Maren Solberg",
+            createdAt: "2026-09-14T10:05:00.000Z",
+            text: "Thanks, marking resolved.",
+          },
+        ],
+      },
+      {
+        author: "Tessa Lind",
+        // w:date had no timezone ("2026-09-15T14:20:00"), while commentsExtensible.xml carries dateUtc.
+        createdAt: "2026-09-15T12:20:00.000Z",
+        text: "Confirm the contractor window before publishing.",
+        resolved: false,
+        words: "early November",
+        replies: [
+          {
+            author: "Kenji Sato",
+            createdAt: "2026-09-15T16:05:00.000Z",
+            text: "Contractor confirmed 4-12 November.",
+          },
+        ],
+      },
+      {
+        author: "Tessa Lind",
+        createdAt: "2026-09-16T07:30:00.000Z",
+        text: "Add sensor calibration date.\nRequired by the annual audit.",
+        resolved: false,
+        words: "normal salinity readings",
+        replies: [],
+      },
+    ];
+    expect(summarize(client)).toEqual(expectedInitial);
+
+    const assertValidCommentPackage = (bytes: Uint8Array) => {
+      const files = unzip(bytes);
+      const docXml = files.get("word/document.xml")?.toString("utf8") ?? "";
+      const commentsXml = files.get("word/comments.xml")?.toString("utf8") ?? "";
+      const extXml = files.get("word/commentsExtended.xml")?.toString("utf8") ?? "";
+      const relsXml = files.get("word/_rels/document.xml.rels")?.toString("utf8") ?? "";
+      const typesXml = files.get("[Content_Types].xml")?.toString("utf8") ?? "";
+      checkWellFormed(docXml);
+      checkWellFormed(commentsXml);
+      checkWellFormed(extXml);
+      checkWellFormed(relsXml);
+      checkWellFormed(typesXml);
+
+      // Word requires mc:Ignorable to list extension namespaces (w14 on comments, w15 on commentsExtended).
+      expect(commentsXml).toMatch(/mc:Ignorable="[^"]*\bw14\b/);
+      expect(extXml).toMatch(/mc:Ignorable="[^"]*\bw15\b/);
+      expect(relsXml).toContain(EXTENDED_REL);
+      expect(typesXml).toContain("wordprocessingml.comments+xml");
+      expect(typesXml).toContain("wordprocessingml.commentsExtended+xml");
+
+      // Every w:comment has a unique w:id, matching rangeStart/rangeEnd/reference in document.xml,
+      // and a unique valid 8-hex-digit (< 0x80000000) w14:paraId on its last paragraph.
+      const commentIds = [...commentsXml.matchAll(/<w:comment\b[^>]*\bw:id="(\d+)"/g)].map(
+        (m) => m[1] as string,
+      );
+      expect(new Set(commentIds).size).toBe(commentIds.length);
+      for (const cid of commentIds) {
+        expect(docXml).toContain(`<w:commentRangeStart w:id="${cid}"/>`);
+        expect(docXml).toContain(`<w:commentRangeEnd w:id="${cid}"/>`);
+        expect(docXml).toContain(`<w:commentReference w:id="${cid}"/>`);
+      }
+
+      const lastParaIds = [
+        ...commentsXml.matchAll(/<w:comment\b[^>]*>([\s\S]*?)<\/w:comment>/g),
+      ].map((m) => {
+        const body = m[1] ?? "";
+        const ids = [...body.matchAll(/\bw14:paraId="([0-9A-Fa-f]{8})"/g)].map(
+          (p) => p[1] as string,
+        );
+        return ids.at(-1) ?? "";
+      });
+      expect(lastParaIds.every((id) => /^[0-7][0-9A-Fa-f]{7}$/.test(id))).toBe(true);
+      const paraIdUpper = new Set(lastParaIds.map((id) => id.toUpperCase()));
+      expect(paraIdUpper.size).toBe(lastParaIds.length);
+
+      // Every commentEx entry in commentsExtended.xml links valid existing paraIds (no orphans).
+      const extEntries = [...extXml.matchAll(/<w15:commentEx\b([^>]*)\/>/g)].map((m) => {
+        const attrs = m[1] ?? "";
+        return {
+          paraId: attrs.match(/\bw15:paraId="([^"]+)"/)?.[1] ?? "",
+          parentParaId: attrs.match(/\bw15:paraIdParent="([^"]+)"/)?.[1] ?? null,
+          done: attrs.match(/\bw15:done="([^"]+)"/)?.[1] ?? null,
+        };
+      });
+      expect(new Set(extEntries.map((e) => e.paraId.toUpperCase())).size).toBe(extEntries.length);
+      for (const entry of extEntries) {
+        expect(paraIdUpper.has(entry.paraId.toUpperCase())).toBe(true);
+        if (entry.parentParaId) {
+          expect(paraIdUpper.has(entry.parentParaId.toUpperCase())).toBe(true);
+        }
+      }
+      return { files, docXml, commentsXml, extXml, extEntries };
+    };
+
+    // 1. Export back untouched: comments, replies, resolved state, and Word 365 parts stay intact.
+    const untouched = await core.exportMind(mindId, { format: "docx", trackChanges: true });
+    expect(untouched.word?.notKept).toEqual([]);
+    expect(untouched.word?.unknownParts).toEqual([]);
+    const check1 = assertValidCommentPackage(untouched.data);
+    expect(check1.files.has("word/commentsIds.xml")).toBe(true);
+    expect(check1.files.has("word/commentsExtensible.xml")).toBe(true);
+    expect(check1.extEntries).toEqual([
+      { paraId: "10000000", parentParaId: null, done: "1" },
+      { paraId: "2A3B4C5D", parentParaId: "10000000", done: "0" },
+      { paraId: "2A3B4C5E", parentParaId: "10000000", done: "0" },
+      { paraId: "3C4D5E6F", parentParaId: null, done: "0" },
+      { paraId: "3C4D5E70", parentParaId: "3C4D5E6F", done: "0" },
+      { paraId: "4D5E6F70", parentParaId: null, done: "0" },
+    ]);
+    const reimported1 = await importFile(core, Buffer.from(untouched.data));
+    expect(summarize(reimported1.client)).toEqual(expectedInitial);
+
+    // 2. Toggle resolved states, add a reply to the 10000000 thread (must not collide!), and add a new comment.
+    const map = client.doc.getMap(MIND_COMMENTS_FIELD);
+    const currentThreads = mindCommentsOf(client.doc);
+    const [thread0, thread1] = currentThreads;
+    if (!thread0 || !thread1) throw new Error("Expected imported threads");
+    map.set(thread0.id, {
+      ...(map.get(thread0.id) as Record<string, unknown>),
+      resolvedAt: null,
+      replies: [
+        ...thread0.replies,
+        {
+          id: "reply-on-10000000",
+          author: null,
+          createdAt: "2026-09-17T11:30:00+02:00",
+          text: "Reopening to re-check December numbers.",
+        },
+      ],
+    });
+    map.set(thread1.id, {
+      ...(map.get(thread1.id) as Record<string, unknown>),
+      resolvedAt: "2026-09-17T12:00:00.000Z",
+    });
+    const newCommentId = "added-here-comment";
+    const blocks = (readMind(client).toJSON().content ?? []) as JSONContent[];
+    writeMind(
+      client,
+      blocks.map((block, idx) =>
+        idx === 2
+          ? {
+              ...block,
+              content: (block.content ?? []).map((node) =>
+                node.type === "text" && node.text === " across the outer channel."
+                  ? {
+                      ...node,
+                      marks: [
+                        ...(node.marks ?? []),
+                        { type: "comment", attrs: { id: newCommentId } },
+                      ],
+                    }
+                  : node,
+              ),
+            }
+          : block,
+      ),
+    );
+    map.set(newCommentId, {
+      id: newCommentId,
+      author: null,
+      createdAt: "2026-09-17T13:15:00Z",
+      text: "Include outer buoy id.",
+      resolvedAt: null,
+      replies: [],
+    });
+    await client.settled();
+
+    const edited = await core.exportMind(mindId, {
+      format: "docx",
+      trackChanges: true,
+      includeMyComments: true,
+    });
+    expect(edited.word?.notKept).toEqual([]);
+    expect(edited.word?.unknownParts).toEqual([]);
+    const check2 = assertValidCommentPackage(edited.data);
+    expect(check2.extEntries).toHaveLength(8);
+    expect(check2.extEntries.find((e) => e.paraId === "10000000")?.done).toBe("0");
+    expect(check2.extEntries.find((e) => e.paraId === "3C4D5E6F")?.done).toBe("1");
+    // New reply's date with +02:00 offset must be written as exact UTC (09:30:00Z).
+    expect(check2.commentsXml).toContain('w:date="2026-09-17T09:30:00Z"');
+    const reimported2 = await importFile(core, Buffer.from(edited.data));
+    const afterEdit = summarize(reimported2.client);
+    expect(afterEdit[0]?.resolved).toBe(false);
+    expect(afterEdit[0]?.replies.at(-1)).toEqual({
+      author: "Priya Raman",
+      createdAt: "2026-09-17T09:30:00.000Z",
+      text: "Reopening to re-check December numbers.",
+    });
+    expect(afterEdit[1]?.resolved).toBe(true);
+    expect(afterEdit[3]).toMatchObject({
+      author: "Priya Raman",
+      createdAt: "2026-09-17T13:15:00.000Z",
+      text: "Include outer buoy id.",
+      resolved: false,
+      words: " across the outer channel.",
+    });
+
+    core.close();
+  });
 });
