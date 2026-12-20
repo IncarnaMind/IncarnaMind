@@ -28,19 +28,22 @@ export function CitedInRow({ documentId }: { documentId: string }) {
           : t("info.citedIn.notes.other", { count: formatCount(notes.length, language) })}
       </button>
       {shown && (
-        <ul data-testid="info-cited-in-notes">
-          {notes.map((note) => (
-            <li key={note.mind.id}>
-              <button
-                type="button"
-                title={t("document.openMind")}
-                onClick={() => void openAtCitation(note, documentId)}
-                className={linkClass}
-              >
-                {mindName(note.mind) || t("mind.untitled")}
-              </button>
-            </li>
-          ))}
+        <ul data-testid="info-cited-in-notes" className="mt-1 space-y-0.5">
+          {notes.map((note) => {
+            const name = mindName(note.mind) || t("mind.untitled");
+            return (
+              <li key={note.mind.id}>
+                <button
+                  type="button"
+                  title={name}
+                  onClick={() => void openAtCitation(note, documentId)}
+                  className={`block max-w-full truncate ${linkClass}`}
+                >
+                  {name}
+                </button>
+              </li>
+            );
+          })}
         </ul>
       )}
     </Row>

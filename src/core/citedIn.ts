@@ -68,7 +68,9 @@ export function createCitedIn(
     if (closed) return;
     unread ??= db
       .all<{ id: string; deleted: number }>(
-        "SELECT id, deleted_at IS NOT NULL AS deleted FROM minds WHERE purged_at IS NULL",
+        `SELECT id, deleted_at IS NOT NULL AS deleted FROM minds
+         WHERE purged_at IS NULL
+         ORDER BY deleted_at IS NOT NULL, updated_at DESC`,
       )
       .map((row) => ({ id: row.id, deleted: row.deleted === 1 }));
     const read: NoteCitations[] = [];

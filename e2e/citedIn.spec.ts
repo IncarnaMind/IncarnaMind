@@ -143,7 +143,7 @@ for (const language of ["en", "zh-CN"] as const) {
     await expect(panel.locator("dt", { hasText: t("info.citedIn") })).toBeVisible();
     await pointAndClick(window, count);
     const list = panel.getByTestId("info-cited-in-notes");
-    await expect(list.getByRole("button")).toHaveText([first, second, third]);
+    await expect(list.getByRole("button")).toHaveText([third, second, first]);
     for (const [width, height] of [
       [1440, 900],
       [900, 640],
@@ -153,8 +153,9 @@ for (const language of ["en", "zh-CN"] as const) {
     }
     await setWindowSize(app, window, 1440, 900);
 
-    // Each opens its Note with its Citation of the Document selected.
+    // Each opens its Note with its Citation of the Document selected, closing the panel.
     await pointAndClick(window, list.getByRole("button", { name: second }));
+    await expect(panel).toBeHidden();
     const editor = frontMind(window).getByTestId("mind-editor");
     await expect
       .poll(() =>
@@ -219,7 +220,66 @@ for (const language of ["en", "zh-CN"] as const) {
     );
     await pointAndClick(window, count);
     await pointAndClick(window, list.getByRole("button", { name: second }));
+    await expect(panel).toBeHidden();
     await expect(frontMind(window)).toHaveAttribute("data-mind-id", ids[1] ?? "");
     await expect.poll(() => chip.getAttribute("data-check")).toBe(before);
+
+    // Deleting several Documents at once counts each citing Note once, and Undo restores them.
+    const deposit = documents.find((each) => each.name === "Deposit");
+    if (!deposit) throw new Error("Deposit wasn't added.");
+    await frontMind(window)
+      .getByTestId("mind-editor")
+      .evaluate(
+        (dom, { documentId, contentHash }) => {
+          (dom as unknown as { editor: Editor }).editor.commands.insertContentAt(0, [
+            {
+              type: "paragraph",
+              content: [
+                { type: "text", text: "The deposit is held." },
+                {
+                  type: "citation",
+                  attrs: {
+                    passageId: "passage-2",
+                    documentId,
+                    documentName: "Deposit",
+                    contentHash,
+                    pageFrom: 1,
+                    pageTo: 1,
+                    location: null,
+                    quote: "The deposit is held for the length of the lease.",
+                    check: "found",
+                    checkReason: null,
+                  },
+                },
+              ],
+            },
+          ]);
+        },
+        { documentId: deposit.id, contentHash: deposit.contentHash },
+      );
+    await expect
+      .poll(async () =>
+        (await coreOf(window)).evaluate(
+          (core, id) =>
+            core
+              .listCitedIn()
+              .then((all) => all.some((n) => n.cited.some((c) => c.documentId === id))),
+          deposit.id,
+        ),
+      )
+      .toBe(true);
+    await openAll(window);
+    await allItem(window, "Lease").getByTestId("all-open").focus();
+    await window.keyboard.press(`${PRIMARY}+a`);
+    await window.keyboard.press(process.platform === "darwin" ? "Meta+Backspace" : "Delete");
+    await expect(message).toHaveText(
+      t("object.withCitedIn", {
+        said: t("object.deleted.documents", { count: "2" }),
+        cited: t("object.citedIn.several", { count: "3" }),
+      }),
+    );
+    await window.keyboard.press(`${PRIMARY}+z`);
+    await expect(allItem(window, "Lease")).toBeVisible();
+    await expect(allItem(window, "Deposit")).toBeVisible();
   });
 }

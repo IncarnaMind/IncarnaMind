@@ -149,6 +149,7 @@ beforeEach(() => {
   for (const each of methods.values()) each.mockReset();
   filesBridge.pickDocuments.mockReset();
   method("restore").mockResolvedValue({ audioLost: [], audioExpired: [] });
+  method("listCitedIn").mockResolvedValue([]);
   useAppStore.setState({
     documents: [doc("a"), doc("b"), doc("c")],
     library: snapshot([assignment("a"), assignment("b")]),
@@ -650,6 +651,32 @@ describe("changes the User can take back", () => {
     expect(chinese(top())).toBe("已将 2 个文档移到回收站 · 2 篇笔记引用了它们");
     await useAppStore.getState().deleteDocuments(["c"]);
     expect(said(top())).toBe("Moved “c v0” to Recently deleted");
+
+    // Singular count (1 note citing 1 Document, and 1 note citing several), Linked folder file, and mixed selection.
+    useAppStore.setState({
+      documents: [{ ...doc("b"), linkedFolderId: "lf1" }, doc("c")],
+      linkedFolders: [{ id: "lf1", path: "/tmp/Research" } as never],
+    });
+    await useAppStore.getState().deleteDocuments(["b"]);
+    expect(said(top())).toBe(
+      "Removed “b v0” from IncarnaMind · cited in 1 note. The file stays in “Research”.",
+    );
+    expect(chinese(top())).toBe(
+      "已从 IncarnaMind 中移除“b v0” · 1 篇笔记引用了它，文件仍在“Research”中。",
+    );
+
+    useAppStore.setState({ documents: [doc("b"), doc("c")], linkedFolders: [] });
+    await useAppStore.getState().deleteDocuments(["b", "c"]);
+    expect(said(top())).toBe("Moved 2 Documents to Recently deleted · cited in 1 note");
+    expect(chinese(top())).toBe("已将 2 个文档移到回收站 · 1 篇笔记引用了它们");
+
+    useAppStore.setState({ documents: [doc("a"), doc("b")] });
+    await useAppStore.getState().deleteSelection([
+      { kind: "document", id: "a" },
+      { kind: "folder", id: "g" },
+    ]);
+    expect(said(top())).toBe("Moved 2 items to Recently deleted · cited in 2 notes");
+    expect(chinese(top())).toBe("已将 2 项移到回收站 · 2 篇笔记引用了它");
 
     emit("citations.changed", { notes: notes.map(({ mindId }) => ({ mindId, cited: [] })) });
   });

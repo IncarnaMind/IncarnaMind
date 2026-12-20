@@ -8,10 +8,14 @@ import { core } from "./core";
 import { findBlock } from "./editor/blockCommands";
 import { noteShowing } from "./editor/noteKeymap";
 import { cursorAtBlock } from "./editor/notePlace";
+import { openTabAt } from "./editor/noteTabs";
 import { languageNow } from "./i18n";
+import { useInfo } from "./info";
+import type { WordsInLine } from "./lineNames";
 import { formatCount } from "./linkedFolders";
 import type { Translate } from "./objects";
 import { useAppStore } from "./store";
+import type { Undoable } from "./undo";
 
 /** Which Notes cite which Documents (#345), as the core reads them, by Note. */
 export const useCitedIn = create<{ byNote: ReadonlyMap<string, readonly CitedDocument[]> }>(() => ({
@@ -91,6 +95,36 @@ export function citedInWords(documentIds: readonly string[]): ((t: Translate) =>
   return (t) => t(key, { count: formatCount(count, languageNow()) });
 }
 
+/** Appends how many Notes cite these Documents to a delete line when any do. */
+export function withCitedIn(said: WordsInLine, documentIds: readonly string[]): WordsInLine {
+  const cited = citedInWords(documentIds);
+  return cited
+    ? (t, cut) => t("object.withCitedIn", { said: said(t, cut), cited: cited(t) })
+    : said;
+}
+
+/** Sets a Document delete step's Undo line, naming a kept file on disk and citing Notes (#345). */
+export function describeDocumentDelete(
+  change: Undoable,
+  documentIds: readonly string[],
+  shown: string,
+  keptInFolder: string | null,
+): void {
+  const cited = citedInWords(documentIds);
+  if (documentIds.length === 1 && keptInFolder) {
+    change.said = (t) =>
+      cited
+        ? t("object.removed.keepsFile.cited", {
+            name: shown,
+            folder: keptInFolder,
+            cited: cited(t),
+          })
+        : t("object.removed.keepsFile", { name: shown, folder: keptInFolder });
+  } else if (cited) {
+    change.said = withCitedIn(change.said, documentIds);
+  }
+}
+
 export function useNotesCiting(documentId: string): CitingNote[] {
   const minds = useAppStore((state) => state.minds);
   const byNote = useCitedIn((state) => state.byNote);
@@ -112,6 +146,7 @@ export function selectCitation(editor: Editor, blockId: string, documentId: stri
     return at === null;
   });
   if (at === null) return false;
+  openTabAt(editor, at);
   const { state, view } = editor;
   view.dispatch(state.tr.setSelection(NodeSelection.create(state.doc, at)).scrollIntoView());
   view.focus();
@@ -120,8 +155,11 @@ export function selectCitation(editor: Editor, blockId: string, documentId: stri
 
 /** Opens the Note at its first Citation of the Document: at its Block when the Citation is in a chart. */
 export async function openAtCitation(note: CitingNote, documentId: string): Promise<void> {
+  useInfo.getState().close();
   useAppStore.getState().openMind(note.mind.id);
   const editor = await noteShowing(note.blockId);
-  if (editor && !selectCitation(editor, note.blockId, documentId))
-    cursorAtBlock(editor, note.blockId);
+  if (!editor || selectCitation(editor, note.blockId, documentId)) return;
+  const block = findBlock(editor.state.doc, note.blockId);
+  if (block) openTabAt(editor, block.pos + 1);
+  cursorAtBlock(editor, note.blockId);
 }
