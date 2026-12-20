@@ -8,6 +8,9 @@ import { expect, onTestFinished, test, vi } from "vitest";
 import * as Y from "yjs";
 import { createElement } from "../../src/core/answers/blocks";
 import { figuresInMind } from "../../src/core/answers/checks/figureOccurrences";
+import { createTempDataFolder, startCore } from "../helpers/core";
+import { addAndProcess, writeSourceFile } from "../helpers/documents";
+import { judgesNothing, scriptedModel } from "../helpers/models";
 
 vi.mock(import("../../src/shared/figures"), async (importOriginal) => {
   const reader = await importOriginal();
@@ -34,4 +37,36 @@ test("a Note's other paragraphs are still read when the reader gives up on one",
   expect(
     figuresInMind(blocks).map((figure) => [figure.reading.chars, figure.reading.value]),
   ).toEqual([["£20", 20]]);
+});
+
+test("a FiguresNotRead error inside a Tool call aborts the engine Run before the model sees it", async () => {
+  let steps = 0;
+  const model = scriptedModel(
+    () => {
+      steps++;
+      if (steps === 1) {
+        return {
+          calls: [{ tool: "search_documents", input: { query: "harbour annex ledger" } }],
+        };
+      }
+      return { text: "Verdict: supported\nExplanation: Confirmed.\nEvidence: []" };
+    },
+    { generate: judgesNothing },
+  );
+  const dataDir = await createTempDataFolder();
+  const sources = await createTempDataFolder();
+  const core = startCore(dataDir, { createChatModel: () => model });
+  await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+  await addAndProcess(core, [
+    await writeSourceFile(sources, "Summary.md", "# Summary\n\nRevenue was 20 million.\n"),
+    await writeSourceFile(
+      sources,
+      "Annex.md",
+      "# Harbour annex ledger\n\nHarbour annex ledger reads GARBLED 99 tonnes.\n",
+    ),
+  ]);
+
+  const result = await core.checkClaim({ claim: "Revenue was 20 million." });
+  expect(steps).toBe(1);
+  expect(result).toMatchObject({ verdict: "not-checked", reason: "failed" });
 });

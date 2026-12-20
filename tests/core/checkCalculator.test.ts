@@ -4,14 +4,19 @@
  * quotes and string values, constants, replacing an earlier marker, error reporting, call limits,
  * and rendering the calculated figure's working (`inputInWorking`).
  */
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { ConversationAnswer } from "../../src/core";
+import { createFakeAnalysisRuntime } from "../../src/core/analysis/fake";
+import { createFakeTextRecognizer } from "../../src/core/documents/scan/fake";
+import { ANALYSIS_TOOLS } from "../../src/core/tools";
 import { answerBlocks } from "../../src/shared/answerBlocks";
 import { inputInWorking } from "../../src/shared/calculatedFigures";
 import { answerEnded, shownPassages } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { scriptedModel } from "../helpers/models";
+import { judgesNothing, scriptedModel } from "../helpers/models";
+import { buildPdf } from "../helpers/pdf";
 import { sheetWithRows } from "../helpers/sheetRows";
 import { transcribingCore } from "../helpers/transcription";
 
@@ -288,5 +293,196 @@ describe("Calculator through checkClaim and call help", { timeout: 60_000 }, () 
     expect(answer.text).not.toContain("[struck through]");
     expect(JSON.stringify(answerBlocks(answer))).toContain("0.25 kg");
     core.close();
+  });
+
+  test("quoteOf, work, and calculate reject analysis marker reuse, bad inline passages, unsure scanned figures, bad shown values, and record structured failures", async () => {
+    // 1. In checkClaim with analysis + scanned PDF: analysis marker collision (`calculate` L388),
+    // bad inline passage (`quoteOf` L217), unsure scanned figure (`quoteOf` L227 + `work` L268-275),
+    // mismatched shown value (`work` L284), and "Nothing was recorded." (`calculate` L429).
+    const calcResults: string[] = [];
+    let step = 0;
+    const model = scriptedModel(
+      (call) => {
+        const calcs = call.results.filter((r) => r.tool === "calculate");
+        if (calcs.length > calcResults.length) {
+          for (const r of calcs.slice(calcResults.length)) calcResults.push(r.text);
+        }
+        const searches = call.results.filter((r) => r.tool === "search_documents");
+        if (searches.length < 2) {
+          const query = searches.length === 0 ? "Glass beads" : "Tariff rate 31.5";
+          return { calls: [{ tool: "search_documents", input: { query } }] };
+        }
+        const all = searches.flatMap((s) => shownPassages(s.text));
+        const sheetPassage = all.find((p) => p.text.includes("Glass beads"));
+        const scanPassage = all.find((p) => p.text.includes("31.5"));
+        step++;
+        if (step === 1) {
+          return {
+            calls: [
+              {
+                tool: ANALYSIS_TOOLS.run,
+                input: {
+                  title: "Sum",
+                  inputs: [{ name: "load", passage: sheetPassage?.id }],
+                  code: 'figure("total", "Total", 0.25, unit="kg")',
+                },
+              },
+            ],
+          };
+        }
+        if (step === 2) {
+          return {
+            calls: [
+              {
+                tool: "calculate",
+                input: {
+                  figures: [
+                    // Unknown inline passage -> quoteOf L217.
+                    {
+                      marker: 2,
+                      label: "Missing passage",
+                      formula: "a",
+                      shown: "1",
+                      inputs: [{ name: "a", value: 1, passage: "P99", quote: "nope" }],
+                    },
+                    // Unsure scanned word -> quoteOf L227 + work L268-275.
+                    {
+                      marker: 3,
+                      label: "Scanned tariff",
+                      formula: "rate * 10",
+                      shown: "315",
+                      inputs: [
+                        {
+                          name: "rate",
+                          value: 31.5,
+                          passage: scanPassage?.id,
+                          quote: "Tariff rate is 31.5 cents per kWh.",
+                        },
+                      ],
+                    },
+                    // Wrong shown value -> work L284.
+                    {
+                      marker: 4,
+                      label: "Wrong shown",
+                      formula: "a * 2",
+                      shown: "99.00",
+                      inputs: [
+                        {
+                          name: "a",
+                          value: 0.15,
+                          passage: sheetPassage?.id,
+                          quote: "Glass beads\t0.075\t2\t0.15",
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+            ],
+          };
+        }
+        return { text: "Verdict: supported\nExplanation: Checked.\nEvidence: []" };
+      },
+      { generate: judgesNothing },
+    );
+    const runtime = createFakeAnalysisRuntime({
+      answer: () => ({
+        output: {
+          results: [{ kind: "figure", name: "total", label: "Total", unit: "kg", value: 0.25 }],
+        },
+      }),
+    });
+    const recognizer = createFakeTextRecognizer({
+      script: {
+        pages: {
+          1: { lines: [{ text: "Tariff rate is 31.5 cents per kWh.", unsure: ["31.5"] }] },
+        },
+      },
+    });
+    const scanJpg = readFileSync(new URL("../fixtures/scans/en-clean.jpg", import.meta.url));
+    const dataDir = await createTempDataFolder();
+    const sources = await createTempDataFolder();
+    const core = startCore(dataDir, {
+      createChatModel: () => model,
+      analysisRuntime: runtime,
+      textRecognizer: recognizer,
+      textRecognitionModelSource: { baseUrl: "http://127.0.0.1/", files: [] },
+    });
+    core.on("consent.requested", (asked) => void core.respondToConsent(asked.requestId, true));
+    await core.saveChatProvider({
+      kind: "anthropic",
+      apiKey: "sk-ant-test",
+      modelId: "claude-haiku-5-5",
+    });
+    await addAndProcess(core, [
+      await writeSourceFile(sources, "Load.xlsx", loadWorkbook()),
+      await writeSourceFile(sources, "Scan.pdf", buildPdf([{ scan: scanJpg }])),
+    ]);
+
+    await core.checkClaim({ claim: "The tariff rate is 31.5 cents and total load is 0.25 kg." });
+
+    expect(calcResults[0]).toContain("Nothing was recorded.");
+    expect(calcResults[0]).toContain("P99");
+    expect(calcResults[0]).toContain("may be misread");
+    expect(calcResults[0]).toContain("99.00");
+    core.close();
+
+    // 2. Structured-output failing calculation with a recorded citation (`calculate` L398-412).
+    const retryPrompts: string[] = [];
+    const structuredModel = scriptedModel(
+      (call) => {
+        if (call.question === "figure-retry") {
+          retryPrompts.push(call.prompt);
+          return { text: '{"figures":[]}' };
+        }
+        if (call.question === "unmarked-quotes") return { text: '{"citations":[]}' };
+        if (call.tools.length > 0) {
+          return { error: { status: 400, message: "this model does not support tools" } };
+        }
+        const passages = shownPassages(call.system);
+        const tariff = passages.find((p) => p.text.includes("31.5"));
+        return {
+          text: JSON.stringify({
+            answer: "The tariff is 31.5 cents [^1], giving [=1].",
+            citations: [
+              {
+                marker: 1,
+                passage: tariff?.id ?? "P1",
+                quote: "Tariff rate is 31.5 cents per kWh.",
+              },
+            ],
+            calculations: [
+              {
+                marker: 1,
+                label: "Tenfold tariff",
+                formula: "rate * 10",
+                shown: "999 cents",
+                inputs: [{ name: "rate", value: 31.5, citation: 1 }],
+              },
+            ],
+          }),
+        };
+      },
+      { generate: judgesNothing },
+    );
+    const sDir = await createTempDataFolder();
+    const sSources = await createTempDataFolder();
+    const { core: sCore } = await transcribingCore(sDir, { model: structuredModel });
+    await sCore.saveChatProvider({ kind: "ollama", modelId: "local-model" });
+    await addAndProcess(sCore, [
+      await writeSourceFile(sSources, "Tariff.md", "Tariff rate is 31.5 cents per kWh.\n"),
+    ]);
+    const meeting = await sCore.createMeeting();
+    await sCore.startMeeting({ meetingId: meeting.id });
+    const asked = await sCore.askMeetingQuestion({
+      meetingId: meeting.id,
+      text: "What is ten times the tariff rate?",
+    });
+    if (!asked.asked) throw new Error("Not asked.");
+    expect((await answerEnded(sCore, asked.answerId)).event).toBe("finished");
+    const { messages } = await sCore.getConversation(asked.conversation.id);
+    const ans = messages.find((m): m is ConversationAnswer => m.id === asked.answerId);
+    expect(ans?.figures).toEqual([]);
+    sCore.close();
   });
 });
