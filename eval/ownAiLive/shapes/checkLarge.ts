@@ -1,14 +1,6 @@
 import { join } from "node:path";
-import { DEFAULT_CHECK_FIRST_DRAW } from "../../../src/core/agents/checkFirstDraw";
-import {
-  CHECK_LARGE_SENTENCES,
-  type CheckLargeReport,
-  type CheckLargeRunResult,
-  renderCheckLargeMarkdown,
-  runCheckLargeCase,
-} from "../checkLarge";
+import type { CheckLargeReport, CheckLargeRunResult } from "../checkLarge";
 import type { LiveShape } from "../shapeRegistry";
-import { wholeNoteCheckPathOf } from "../wholeNoteCheck";
 
 export const shape: LiveShape = {
   name: "check-large",
@@ -21,6 +13,15 @@ export const shape: LiveShape = {
     };
   },
   async runDedicated(ctx) {
+    const [
+      { DEFAULT_CHECK_FIRST_DRAW },
+      { CHECK_LARGE_SENTENCES, renderCheckLargeMarkdown, runCheckLargeCase },
+      { wholeNoteCheckPathOf },
+    ] = await Promise.all([
+      import("../../../src/core/agents/checkFirstDraw"),
+      import("../checkLarge"),
+      import("../wholeNoteCheck"),
+    ]);
     if (ctx.firstDrawFirstSessionOnly && !ctx.spec.sealedCheck) {
       throw new Error(
         `--first-draw-first-session-only has no effect on ${ctx.programId}: check-large uses the Note's conversation (one session), not parallel background Check sessions.`,
