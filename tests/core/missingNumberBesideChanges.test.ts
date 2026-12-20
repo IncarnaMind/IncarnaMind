@@ -1,10 +1,3 @@
-/**
- * The mark where a figure couldn't be calculated, beside changes still waiting (#3024): an
- * assistant's write and Edit with AI read the paragraphs as they read with their own change accepted
- * and no other's, so the words their change takes out and the words another request adds are not
- * counted, and the rule that keeps the mark (#2577) judges the change and nothing else.
- */
-import type { JSONContent } from "@tiptap/core";
 import { describe, expect, onTestFinished, test } from "vitest";
 import * as Y from "yjs";
 import { createElement } from "../../src/core/answers/blocks";
@@ -13,18 +6,9 @@ import { paragraphPlaces } from "../../src/core/proposals/placed";
 import type { MarkJSON, NodeJSON } from "../../src/shared/blockJson";
 import { markKeyOf } from "../../src/shared/markKeys";
 import { pendingProposals } from "../../src/shared/proposals";
-import { askAssistant } from "../helpers/assistant";
 import { setUpWithDocuments } from "../helpers/citations";
-import { createTempDataFolder, startCore } from "../helpers/core";
 import { type EditCall, editingModel, plainOf } from "../helpers/editing";
-import { connectToMind } from "../helpers/mindClient";
-import { heading, resolveChanges, shownWithChanges, writeMind } from "../helpers/minds";
-import {
-  type ModelCall,
-  type ScriptedReply,
-  scriptedModel,
-  scriptedModels,
-} from "../helpers/models";
+import { resolveChanges, shownWithChanges, writeMind } from "../helpers/minds";
 
 /** The editor's one character for an inline node, the mark among them (`shownWithChanges`). */
 const MARK = String.fromCodePoint(0xfffc);
@@ -96,119 +80,6 @@ describe("a paragraph read for a request's own change, as paragraphPlaces says i
     );
   });
 });
-
-const WORDS = {
-  en: {
-    title: "Growth",
-    asked: "Delete the growth sentence.",
-    part: "Harbour growth was",
-    paragraph: [text("Harbour growth was "), mark, text(". Sales held.")],
-    kept: "Sales held.",
-    digits: "Harbour growth was 8.0%. Sales held.",
-    elsewhere: [
-      text("Revenue rose. "),
-      text("Costs fell. ", removes("r1")),
-      text("Margins held.", adds("r2")),
-    ],
-    elsewhereAccepted: "Revenue rose. Margins held.",
-  },
-  zh: {
-    title: "增长",
-    asked: "把增长率那句删掉。",
-    part: "港湾分馆的增长率",
-    paragraph: [text("港湾分馆的增长率为"), mark, text("。销量保持稳定。")],
-    kept: "销量保持稳定。",
-    digits: "港湾分馆的增长率为 8.0%。销量保持稳定。",
-    elsewhere: [
-      text("营收上升。"),
-      text("成本下降。", removes("r1")),
-      text("利润持平。", adds("r2")),
-    ],
-    elsewhereAccepted: "营收上升。利润持平。",
-  },
-} as const;
-
-describe.each(["en", "zh"] as const)(
-  "the assistant asked only to take text out, in %s",
-  { timeout: 30_000 },
-  (language) => {
-    const words = WORDS[language];
-
-    async function removing(reply: string, removesOnly: boolean, others: readonly NodeJSON[]) {
-      const model = scriptedModel((call: ModelCall): ScriptedReply => {
-        if (/<passage>\n/.test(call.prompt)) return { text: `¶1 ${reply}\n<why>Done.</why>` };
-        return call.results.length === 0
-          ? {
-              calls: [
-                {
-                  tool: "edit_mind",
-                  input: { instruction: words.asked, part: words.part, removes_only: removesOnly },
-                },
-              ],
-            }
-          : { text: "Done." };
-      });
-      const core = startCore(await createTempDataFolder(), {
-        createChatModel: scriptedModels(model).createChatModel,
-      });
-      onTestFinished(() => core.close());
-      await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-      const mind = await core.createMind({ title: words.title });
-      const client = await connectToMind(core, mind.id);
-      const beside: JSONContent[] =
-        others.length > 0
-          ? [{ type: "paragraph", attrs: { id: "beside" }, content: [...others] }]
-          : [];
-      writeMind(client, [
-        heading(1, words.title),
-        ...beside,
-        { type: "paragraph", attrs: { id: "growth" }, content: [...words.paragraph] },
-      ]);
-      await client.settled();
-      const answer = await askAssistant(core, { text: words.asked, mindId: mind.id });
-      await client.settled();
-      const [call] = answer.toolCalls.filter((each) => each.tool === "edit_mind");
-      return { client, status: call?.status, problem: call?.mindProblem?.kind };
-    }
-
-    test("a change that takes the sentence holding the mark out with its words lands", async () => {
-      const { client, status, problem } = await removing(words.kept, true, []);
-      expect(problem).toBeUndefined();
-      expect(status).toBe("done");
-      await resolveChanges(client, "accept");
-      expect(shownWithChanges(client)).toEqual([words.title, words.kept]);
-    });
-
-    test("it lands with other requests' changes waiting in the Note, and leaves them waiting", async () => {
-      const { client, status, problem } = await removing(words.kept, true, words.elsewhere);
-      expect(problem).toBeUndefined();
-      expect(status).toBe("done");
-      expect(new Set(pendingProposals(client.blocks).map((each) => each.request))).toEqual(
-        new Set(["r1", "r2", expect.any(String)]),
-      );
-      await resolveChanges(client, "accept");
-      expect(shownWithChanges(client)).toEqual([words.title, words.elsewhereAccepted, words.kept]);
-    });
-
-    test("one that types digits where the mark was is refused, and the mark stays", async () => {
-      const { client, status, problem } = await removing(words.digits, true, words.elsewhere);
-      expect(problem).toBe("missing-number");
-      expect(status).toBe("failed");
-      expect(shownWithChanges(client).at(-1)).toBe(
-        language === "en"
-          ? `Harbour growth was ${MARK}. Sales held.`
-          : `港湾分馆的增长率为${MARK}。销量保持稳定。`,
-      );
-    });
-
-    test("asked for any other change, one that drops the sentence with the mark is refused", async () => {
-      const { client, status, problem } = await removing(words.kept, false, words.elsewhere);
-      expect(problem).toBe("missing-number");
-      expect(status).toBe("failed");
-      expect(shownWithChanges(client).at(-1)).toContain(MARK);
-    });
-  },
-);
 
 describe.each([
   ["en", "[number missing]"],

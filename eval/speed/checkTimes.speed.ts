@@ -30,42 +30,25 @@
  * this computer that counts its requests: the models under test must then run on OpenRouter, whose
  * key the decision model's host takes. A request the host refused or left unanswered voids the run.
  */
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { loadavg, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { LanguageModelV4 } from "@ai-sdk/provider";
-import { type LanguageModelMiddleware, wrapLanguageModel } from "ai";
 import { test, vi } from "vitest";
-import * as Y from "yjs";
-import {
-  type ChatModelChoice,
-  type ChatModelFactory,
-  type ConversationMessage,
-  type Core,
-  MIND_CONTENT_FIELD,
-} from "../../src/core";
-import { isSentenceBatch } from "../../src/core/answers/checks/sentenceBatch";
-import type { ChatModelSpec } from "../../src/core/providers/models";
-import { outputTokens } from "../../src/core/providers/outputLimits";
+import type * as Y from "yjs";
+import { type ChatModelChoice, type Core, MIND_CONTENT_FIELD } from "../../src/core";
 import { BUILT_IN_RERANKING_MODEL } from "../../src/core/reranking/model";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
-import { findQuote } from "../../src/shared/quoteMatch";
-import { shownPassages } from "../../tests/helpers/citations";
 import { queryDatabase } from "../../tests/helpers/core";
 import { connectToMind } from "../../tests/helpers/mindClient";
 import { note, readMind, writeMind } from "../../tests/helpers/minds";
-import { type ModelCall, scriptedModel } from "../../tests/helpers/models";
-import { buildPdf } from "../../tests/helpers/pdf";
 import { reports } from "../everyday/asking";
 import { readConfig } from "../lib/config";
 import { createWorkerEmbedder } from "../lib/embedder";
-import { type EvalDocument, loadEvaluationSet } from "../lib/evaluationSet";
+import type { EvalDocument } from "../lib/evaluationSet";
 import { type Library, openLibrary } from "../lib/library";
 import { createLog } from "../lib/log";
 import { createWorkerCrossEncoder } from "../lib/rerank";
 import { SETS, writeDocuments } from "../repeats/cases";
-import { ROOM_DOCUMENTS, ROOM_ITEMS } from "./checkRoomCases";
-import { roomGateSection } from "./checkRoomGate";
 import {
   checkRecorder,
   checkTimesReport,
@@ -77,11 +60,7 @@ import {
 } from "./checkTimes";
 import { decisionUsd } from "./decisionFirstScore";
 import { DECIDER, OPENROUTER, startRelay } from "./decisionRelay";
-import { judgeOf } from "./judge";
 import { env, list, modelsAsked, spentUsd } from "./settings";
-
-import { unstatedSentences } from "./unstated";
-import { HELD_OUT_DOCUMENTS, HELD_OUT_ITEMS } from "./writtenHeldOut";
 
 const ROOT = resolve(__dirname, "../..");
 
@@ -109,141 +88,6 @@ const NOTE: Record<Language, string[]> = {
   en: NOTE_SENTENCES.en.map((each) => each.text),
   "zh-CN": NOTE_SENTENCES["zh-CN"].map((each) => each.text),
 };
-
-/** Thirty sentences over the membership rules, each with the quote it cites; or the room gate's. */
-const CITED = (language: Language) =>
-  env("ANSWER_SET") === "room"
-    ? ROOM_ITEMS.filter((item) => item.language === language)
-    : HELD_OUT_ITEMS.filter((item) => item.language === language && item.library === "terms").slice(
-        0,
-        30,
-      );
-
-const marked = (sentence: string, marker: number) =>
-  /[.。!?！？]$/u.test(sentence)
-    ? `${sentence.slice(0, -1)}[^${marker}]${sentence.slice(-1)}`
-    : `${sentence}[^${marker}]`;
-
-/**
- * How a scripted turn writes its sentences: as an Answer; into a new Note; into a new Note with the
- * second half written with no Citation; or into three new Notes, one after another (#2830).
- */
-type Into = "answer" | "note" | "note-mixed" | "notes";
-
-const intoOf = (flow: string): Into =>
-  flow === "write"
-    ? "note"
-    : flow === "write-mixed"
-      ? "note-mixed"
-      : flow === "writes"
-        ? "notes"
-        : "answer";
-
-/** The held-out sentences a flow writes. */
-const itemsOf = (flow: string, language: Language) =>
-  flow === "write-mixed" ? CITED(language).slice(0, 20) : CITED(language);
-
-/** Searches for each quote, cites them, then writes the sentences: an Answer, or new Notes. */
-function scriptedTurn(call: ModelCall, items: ReturnType<typeof CITED>, into: Into) {
-  const searches = call.results.filter((result) => result.tool === "search_documents");
-  if (searches.length === 0)
-    return {
-      calls: [...new Set(items.map((each) => each.quote))].map((quote) => ({
-        tool: "search_documents",
-        input: { query: quote },
-      })),
-    };
-  if (!call.results.some((result) => result.tool === "cite")) {
-    const passages = searches.flatMap((search) => shownPassages(search.text));
-    const citations = items.flatMap(({ quote }, index) => {
-      const passage = passages.find((each) =>
-        findQuote(each.text, quote, { numbers: "if-needed" }),
-      );
-      return passage ? [{ marker: index + 1, passage: passage.id, quote }] : [];
-    });
-    return { calls: [{ tool: "cite", input: { citations } }] };
-  }
-  const uncitedFrom = into === "note-mixed" ? items.length / 2 : items.length;
-  const paragraphsOf = (part: ReturnType<typeof CITED>, offset: number) =>
-    part.flatMap((each, at) => {
-      const index = offset + at;
-      const sentence = index < uncitedFrom ? marked(each.sentence, index + 1) : each.sentence;
-      return [
-        ...(each.paragraphBefore ? [each.paragraphBefore] : []),
-        [each.before, sentence].filter(Boolean).join(" "),
-      ];
-    });
-  if (into === "answer") return { text: paragraphsOf(items, 0).join("\n\n") };
-  const parts =
-    into === "notes" ? [0, 10, 20].map((start) => items.slice(start, start + 10)) : [items];
-  const made = call.results.filter((result) => result.tool === "create_mind").length;
-  const part = parts[made];
-  if (part)
-    return {
-      calls: [
-        {
-          tool: "create_mind",
-          input: {
-            title: parts.length > 1 ? `Membership notes ${made + 1}` : "Membership notes",
-            content: ["## Notes", ...paragraphsOf(part, made * 10)].join("\n\n"),
-          },
-        },
-      ],
-    };
-  return { text: "Wrote them into new notes." };
-}
-
-/**
- * The chat models of a run: requests the script answers (an Answer's own turns, a write) never
- * reach the model under test, and every other request goes to it, recorded.
- */
-function scripted(
-  recorded: (inner: ChatModelFactory) => ChatModelFactory,
-  current: () => { flow: string; items: ReturnType<typeof CITED>; arm?: string } | null,
-) {
-  const answers = scriptedModel((call) => {
-    const flow = current();
-    if (!flow) return { text: "Nothing to write." };
-    return scriptedTurn(call, flow.items, intoOf(flow.flow));
-  });
-  const scriptsIt = (params: { tools?: readonly { name: string }[]; prompt: unknown }) => {
-    const flow = current()?.flow;
-    if (flow?.startsWith("write"))
-      return params.tools?.some((tool) => tool.name === "create_mind") ?? false;
-    if (flow !== "answer") return false;
-    const prompt = params.prompt as { role: string; content: unknown }[];
-    return !prompt.some((message) => message.role === "system" && isSentenceBatch(message.content));
-  };
-  const middleware: LanguageModelMiddleware = {
-    specificationVersion: "v4",
-    wrapStream: async ({ doStream, params }) =>
-      scriptsIt(params) ? answers.doStream(params) : doStream(),
-    wrapGenerate: async ({ doGenerate, params }) =>
-      scriptsIt(params) ? answers.doGenerate(params) : doGenerate(),
-  };
-  // Every model's thinking as one arm asks for it: only an Answer's batches reach the model with
-  // anything but "off" (src/core/answers/checks/index.ts).
-  const thinking = env("THINKING") as ChatModelSpec["thinking"] | null;
-  const room = env("BATCH_ROOM");
-  middleware.transformParams = async ({ params }) => {
-    const prompt = params.prompt as { role: string; content: unknown }[];
-    const batch = prompt.some(
-      (message) => message.role === "system" && isSentenceBatch(message.content),
-    );
-    if (!batch) return params;
-    if (current()?.arm?.startsWith("main")) {
-      const asked = JSON.stringify(prompt).match(/<sentence number=/g)?.length ?? 1;
-      return { ...params, maxOutputTokens: outputTokens("sentence-batch-records", asked) };
-    }
-    return room ? { ...params, maxOutputTokens: Number(room) } : params;
-  };
-  return (inner: ChatModelFactory): ChatModelFactory =>
-    (spec) =>
-      wrapLanguageModel({
-        model: recorded(inner)(thinking ? { ...spec, thinking } : spec) as LanguageModelV4,
-        middleware,
-      });
-}
 
 /** Each sentence's mark as it lands in a Note, as the page shows it: a mark no longer checking. */
 function watchNote(
@@ -378,191 +222,6 @@ async function searchDuring(
   return { atMs, ms: recorder.since() - atMs };
 }
 
-async function writeFlow(
-  core: Core,
-  choice: ChatModelChoice,
-  items: ReturnType<typeof CITED>,
-  recorder: ReturnType<typeof checkRecorder>,
-) {
-  const sentences = items.map((each) => each.sentence);
-  const versions = await versionsOf(core);
-  recorder.begin(sentences);
-  const docs = new Map<string, Y.Doc>();
-  const watches: ReturnType<typeof watchNote>[] = [];
-  let pageChangeMs: number | null = null;
-  const stop = core.on("mind.update", (event) => {
-    pageChangeMs ??= recorder.since();
-    let doc = docs.get(event.mindId);
-    if (!doc) {
-      const fresh = new Y.Doc();
-      docs.set(event.mindId, fresh);
-      doc = fresh;
-      watches.push(watchNote(fresh, sentences, recorder.since, versions));
-      void core.openMind(event.mindId).then(
-        ({ state }) => Y.applyUpdate(fresh, state),
-        (error: unknown) =>
-          console.error(`Couldn't open Mind ${event.mindId} to watch its marks:`, error),
-      );
-    }
-    Y.applyUpdate(doc, event.update);
-  });
-  const asked = await core.askInConversation({
-    text: "Write these into a new note.",
-    model: choice,
-  });
-  if (!asked.asked) throw new Error(`Not asked: ${JSON.stringify(asked)}`);
-  await answerEnds(core, asked.conversation.id, asked.answerId);
-  // What it wrote is checked after the reply (#2830): its check's end is the end.
-  await writtenChecksEnd(core, asked.conversation.id, asked.answerId);
-  const doneMs = recorder.since();
-  stop();
-  for (const watch of watches) watch.stop();
-  return {
-    checkStartMs: pageChangeMs ?? doneMs,
-    doneMs,
-    landed: watches.flatMap((watch) => watch.landed),
-  };
-}
-
-/** Resolves once no check of what the Answer wrote still runs. */
-async function writtenChecksEnd(core: Core, conversationId: string, answerId: string) {
-  await vi.waitFor(
-    async () => {
-      const { messages } = await core.getConversation(conversationId);
-      const found = messages.find((message) => message.id === answerId);
-      if (found?.kind !== "answer") throw new Error("No Answer.");
-      if (found.toolCalls.some((call) => call.mindChange?.selfCheck?.running))
-        throw new Error("What it wrote is still being checked.");
-    },
-    { timeout: 10 * 60_000, interval: 100 },
-  );
-}
-
-/** Resolves once the Answer has ended and none of its Citations is still being judged. */
-function answerEnds(
-  core: Core,
-  conversationId: string,
-  answerId: string,
-  onMessage?: (message: ConversationMessage) => void,
-) {
-  return new Promise<void>((resolve, reject) => {
-    const check = async () => {
-      const { messages } = await core.getConversation(conversationId);
-      const found = messages.find((message) => message.id === answerId);
-      if (found?.kind !== "answer" || found.status === "streaming") return;
-      if (found.citations.some((citation) => citation.check === "checking")) return;
-      clearInterval(poll);
-      clearTimeout(late);
-      stop();
-      resolve();
-    };
-    const stop = core.on("conversation.message", (message) => {
-      if (message.id === answerId) onMessage?.(message);
-    });
-    const poll = setInterval(() => void check().catch(reject), 100);
-    const late = setTimeout(() => {
-      clearInterval(poll);
-      stop();
-      reject(new Error("The check didn't end in 10 minutes."));
-    }, 10 * 60_000);
-  });
-}
-
-/**
- * Each Citation marker of an Answer by the sentence it closes: the Answer may number its
- * Citations otherwise than the script did, and some sentences are written twice, in order.
- */
-function markersIn(text: string, sentences: readonly string[]): Map<number, number> {
-  const placed = new Map<number, number>();
-  const taken = new Set<number>();
-  for (const match of text.matchAll(/\[\^(\d+)\]/gu)) {
-    const marker = Number(match[1]);
-    if (placed.has(marker)) continue;
-    const before = text
-      .slice(0, match.index)
-      .replace(/\[\^\d+\]/gu, "")
-      .trimEnd();
-    const index = sentences.findIndex(
-      (sentence, at) => !taken.has(at) && before.endsWith(sentence.replace(/[.。!?！？]$/u, "")),
-    );
-    if (index < 0) continue;
-    placed.set(marker, index);
-    taken.add(index);
-  }
-  return placed;
-}
-
-async function answerFlow(
-  core: Core,
-  choice: ChatModelChoice,
-  recorder: ReturnType<typeof checkRecorder>,
-  items: ReturnType<typeof CITED>,
-) {
-  const sentences = items.map((each) => each.sentence);
-  recorder.begin(sentences);
-  const asked = await core.askInConversation({ text: "What do the rules say?", model: choice });
-  if (!asked.asked) throw new Error(`Not asked: ${JSON.stringify(asked)}`);
-  const landed: Landed[] = [];
-  let endedMs: number | null = null;
-  await answerEnds(core, asked.conversation.id, asked.answerId, (message) => {
-    if (message.kind !== "answer") return;
-    if (message.status !== "streaming") endedMs ??= recorder.since();
-    // While it streams, a Citation shows its quote's check, which no judgement made.
-    if (endedMs === null) return;
-    const placed = markersIn(message.text, sentences);
-    for (const citation of message.citations) {
-      if (citation.check === "checking") continue;
-      const sentence = placed.get(citation.marker);
-      if (sentence === undefined) continue;
-      const before = landed.find((each) => each.sentence === sentence);
-      if (!before) landed.push({ sentence, ms: recorder.since(), verdict: citation.check });
-      // A sentence with two Citations shows the worse of their results.
-      else if (citation.check !== "found" && before.verdict === "found")
-        before.verdict = citation.check;
-    }
-  });
-  const doneMs = recorder.since();
-  return { checkStartMs: endedMs ?? doneMs, doneMs, landed };
-}
-
-/** An Answer the model under test writes, judged once it ends. */
-async function askedFlow(
-  core: Core,
-  choice: ChatModelChoice,
-  recorder: ReturnType<typeof checkRecorder>,
-  question: string,
-) {
-  recorder.begin([]);
-  const asked = await core.askInConversation({ text: question, model: choice });
-  if (!asked.asked) throw new Error(`Not asked: ${JSON.stringify(asked)}`);
-  let endedMs: number | null = null;
-  await answerEnds(core, asked.conversation.id, asked.answerId, (message) => {
-    if (message.kind === "answer" && message.status !== "streaming") endedMs ??= recorder.since();
-  });
-  const doneMs = recorder.since();
-  return { checkStartMs: endedMs ?? doneMs, doneMs, landed: [] };
-}
-
-/** The set's sentences from the `run`th Answer of `size` on, taking up after the last at the first. */
-const windowOf = (all: ReturnType<typeof CITED>, size: number, run: number) =>
-  Array.from({ length: size }, (_, at) => all[((run - 1) * size + at) % all.length]).filter(
-    (each) => each !== undefined,
-  );
-
-/** The ids the judge listed, this run's or those of the run INCARNAMIND_EVAL_SPEED_JUDGED names. */
-async function unstatedIdsFrom(
-  judged: Record<string, string[] | null>,
-): Promise<Set<string> | null> {
-  const path = env("JUDGED");
-  const read = path
-    ? (JSON.parse(await readFile(path, "utf8")) as { unstated: Record<string, string[] | null> })
-        .unstated
-    : judged;
-  const lists = Object.values(read);
-  if (lists.length === 0 || lists.some((each) => each === null)) return null;
-  return new Set(lists.flatMap((each) => each ?? []));
-}
-
 const wanted = list("CHECK_TIMES");
 const timedChecks = wanted ? test : test.skip;
 
@@ -574,33 +233,9 @@ timedChecks("where a check's time goes, on each model and language", async () =>
   const flows = wanted ?? [];
   const languages = (list("LANGUAGES") ?? ["en", "zh-CN"]) as Language[];
   const runs = Number(env("RUNS") ?? "2");
-  // `1:24` asks 24 Answers of one sentence; a size alone asks RUNS of them.
-  const answerSizes = (list("ANSWER_SENTENCES") ?? [null]).map((each) => {
-    if (each === null) return { size: null, count: runs };
-    const [size, count] = each.split(":").map(Number);
-    return { size: size ?? null, count: count ?? runs };
-  });
-  // The second of two arms of one name is told apart as `<name>#2`.
-  const arms = (list("ROOM_ARMS") ?? [null]).map((arm, at, all) => {
-    const before = all.slice(0, at).filter((each) => each === arm).length;
-    return arm && before > 0 ? `${arm}#${before + 1}` : arm;
-  });
-  const passesOf = (flow: string) =>
-    (flow === "answer" ? answerSizes : [{ size: null, count: runs }])
-      .flatMap(({ size, count }) =>
-        Array.from({ length: count }, (_, at) => ({ size, run: at + 1, runs: count })),
-      )
-      .flatMap((pass, pair) => {
-        const asked = flow === "answer" ? arms : [null];
-        return asked.map((_, at) => ({ ...pass, arm: asked[(at + pair) % asked.length] ?? null }));
-      });
   const stopUsd = Number(env("STOP_USD") ?? "3");
   const recorder = checkRecorder();
-  let current: { flow: string; items: ReturnType<typeof CITED>; arm?: string } | null = null;
   const results: FlowTimes[] = [];
-  const judge = env("ANSWER_SET") === "room" && env("JUDGE") ? judgeOf(models) : null;
-  const judged: Record<string, string[] | null> = {};
-  const unstatedIds = () => unstatedIdsFrom(judged);
   let stopped: string | null = null;
   let spentBefore = 0;
   const decision = env("DECISION") === "on" ? await startRelay(OPENROUTER) : null;
@@ -612,28 +247,6 @@ timedChecks("where a check's time goes, on each model and language", async () =>
     });
     // The mixed sample set beside them, for searches that rank as many Passages as a real Library's.
     if (env("LIBRARY") === "mixed") documents.push(...(await reports()));
-    const gating = flows.includes("asked") ? loadEvaluationSet(ROOT) : null;
-    if (gating) documents.push(...gating.documents);
-    const questions = (gating?.questions ?? []).filter(
-      (each) => each.language === (language === "en" ? "en" : "zh"),
-    );
-    if (judge) {
-      const items = CITED(language);
-      const listed = await unstatedSentences(
-        judge.model,
-        items.map((item, at) => ({ at, sentence: item.sentence, quote: item.quote, found: true })),
-      );
-      judged[language] =
-        listed?.flatMap(({ sentence }) =>
-          items.filter((item) => item.sentence === sentence).map((item) => item.id),
-        ) ?? null;
-    }
-    for (const document of env("ANSWER_SET") === "room" ? ROOM_DOCUMENTS : HELD_OUT_DOCUMENTS) {
-      if (document.language !== language || !document.libraries.includes("terms")) continue;
-      const path = join(folder, document.file);
-      await writeFile(path, buildPdf(document.pages));
-      documents.push({ key: document.file, path });
-    }
     const repeats = repeatCounter(createWorkerCrossEncoder(config.rerankOnCpu));
     const library: Library = await openLibrary({
       name: "check-times",
@@ -644,7 +257,7 @@ timedChecks("where a check's time goes, on each model and language", async () =>
       embeddings: false,
       keep: config.keepData,
       log,
-      chatModels: scripted(recorder.chatModels, () => current),
+      chatModels: recorder.chatModels,
       examples: join(ROOT, "resources", "examples"),
       ...(decision && { decisionOrigins: { openrouter: decision.url } }),
     });
@@ -654,8 +267,7 @@ timedChecks("where a check's time goes, on each model and language", async () =>
         "consent.requested",
         (request) => void core.respondToConsent(request.requestId, true),
       );
-      // The writes timed here are the ones checked as they land (#3154).
-      await core.updateSettings({ user: { language, checkAssistantWrites: true } });
+      await core.updateSettings({ user: { language } });
       // A first run's Library, as the paired checks set has it: the example's Documents beside.
       await core.createExamples();
       await vi.waitFor(
@@ -675,7 +287,8 @@ timedChecks("where a check's time goes, on each model and language", async () =>
         const choice: ChatModelChoice = { providerId: saved.id, modelId: model.modelId };
         if (decision) await core.updateSettings({ device: { checkDecisionModel: DECIDER } });
         for (const flow of flows) {
-          for (const { size, run, runs, arm } of passesOf(flow)) {
+          if (flow !== "note") throw new Error(`Unsupported check-times flow: ${flow}`);
+          for (let run = 1; run <= runs; run++) {
             const spent = await spentUsd(core);
             if (spentBefore + spent >= stopUsd) {
               stopped = `Stopped at $${(spentBefore + spent).toFixed(2)}, before ${name} · ${flow} · ${language} · ${run}.`;
@@ -685,29 +298,12 @@ timedChecks("where a check's time goes, on each model and language", async () =>
             const load = loadavg()[0] ?? 0;
             const load15 = loadavg()[2] ?? 0;
             log(
-              `${name} · ${flow}${size ? ` of ${size}` : ""}${arm ? ` · ${arm}` : ""} · ${language} · ${run}/${runs} · load ${load.toFixed(1)}, ${load15.toFixed(1)} over 15 minutes`,
+              `${name} · ${flow} · ${language} · ${run}/${runs} · load ${load.toFixed(1)}, ${load15.toFixed(1)} over 15 minutes`,
             );
-            const items = flow.startsWith("write")
-              ? itemsOf(flow, language)
-              : size
-                ? windowOf(CITED(language), size, run)
-                : CITED(language);
-            current = { flow, items, ...(arm && { arm }) };
             const startedAt = new Date().toISOString();
             const hostAsked = decision?.asked() ?? 0;
             repeats.begin();
-            const times: Pick<
-              FlowTimes,
-              "checkStartMs" | "firstSignMs" | "doneMs" | "landed" | "searchedDuring"
-            > =
-              flow === "note"
-                ? await noteFlow(core, choice, language, recorder, run)
-                : flow.startsWith("write")
-                  ? await writeFlow(core, choice, items, recorder)
-                  : flow === "asked"
-                    ? await askedFlow(core, choice, recorder, questions[run - 1]?.question ?? "")
-                    : await answerFlow(core, choice, recorder, items);
-            current = null;
+            const times = await noteFlow(core, choice, language, recorder, run);
             const reranks = queryDatabase<{ started_at: string; end_ms: number }>(
               dataDir,
               "SELECT started_at, end_ms FROM ai_timings WHERE kind = 'local' AND model_id = ? AND started_at >= ? ORDER BY started_at",
@@ -723,8 +319,6 @@ timedChecks("where a check's time goes, on each model and language", async () =>
               model: name,
               language,
               run,
-              ...(size && { answerSentences: size }),
-              ...(arm && { arm }),
               load,
               load15,
               checkStartMs: times.checkStartMs,
@@ -737,9 +331,7 @@ timedChecks("where a check's time goes, on each model and language", async () =>
               reranks,
               rerankRepeats: repeats.end(),
               ...(times.searchedDuring && { searchedDuring: times.searchedDuring }),
-              ...(flow === "note" && {
-                stated: NOTE_SENTENCES[language].map((each) => each.expected === "supported"),
-              }),
+              stated: NOTE_SENTENCES[language].map((each) => each.expected === "supported"),
               spentUsd: after - spent,
               ...(decision && { decisionRequests: decision.asked() - hostAsked }),
             });
@@ -760,13 +352,7 @@ timedChecks("where a check's time goes, on each model and language", async () =>
     }
     if (stopped) break;
   }
-  const counts = new Map([
-    ["note", 10],
-    ["write", 30],
-    ["write-mixed", 20],
-    ["writes", 30],
-    ["answer", 30],
-  ]);
+  const counts = new Map([["note", 10]]);
   const report = [
     "# Where a check's time goes",
     "",
@@ -774,12 +360,6 @@ timedChecks("where a check's time goes, on each model and language", async () =>
     "",
     checkTimesReport(results, counts),
     ...(decision ? ["", ...decisionHostLines(decision)] : []),
-    ...(arms[0]
-      ? [
-          "",
-          roomGateSection(results, (language) => CITED(language as Language), await unstatedIds()),
-        ]
-      : []),
   ].join("\n");
   console.log(report);
   const out = join(
@@ -789,12 +369,6 @@ timedChecks("where a check's time goes, on each model and language", async () =>
   await mkdir(out, { recursive: true });
   await writeFile(join(out, "report.md"), report);
   await writeFile(join(out, "report.json"), JSON.stringify(results, null, 2));
-  if (judge) {
-    await writeFile(
-      join(out, "judged.json"),
-      JSON.stringify({ judge: judge.name, spentUsd: judge.spent(), unstated: judged }, null, 2),
-    );
-  }
   log(`Report in ${out}`);
   await decision?.close();
 });

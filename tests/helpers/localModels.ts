@@ -3,12 +3,10 @@
  * ./ollama), with the app's own model factory and model lookups, and the
  * models the stub plays.
  */
-import type { Core } from "../../src/core";
 import { createOllamaModels } from "../../src/core";
-import { answerEnded } from "./citations";
 import { createTempDataFolder, startCore } from "./core";
 import { addAndProcess, writeSourceFile } from "./documents";
-import { connectToMind, type MindClient } from "./mindClient";
+import { connectToMind } from "./mindClient";
 import type { OllamaChatReply, OllamaModelStub, OllamaServer } from "./ollama";
 
 export const GIB = 1024 ** 3;
@@ -115,16 +113,3 @@ export function answering(
 /** The Answer requests the stub got. */
 export const answerChats = (ollama: OllamaServer) =>
   ollama.chats.filter((chat) => isAnswer(chat.body));
-
-/** Asks a Question already written and waits for its Answer to end. */
-export async function askAndEnd(
-  core: Core,
-  client: MindClient,
-  mindId: string,
-  questionId: string,
-) {
-  await client.settled();
-  const result = await core.askQuestion({ mindId, questionId });
-  if (!result.asked) throw new Error(`The Question wasn't asked: ${JSON.stringify(result)}`);
-  return { answerId: result.answerId, ended: await answerEnded(core, result.answerId) };
-}

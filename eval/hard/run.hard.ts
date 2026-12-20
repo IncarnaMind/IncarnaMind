@@ -34,7 +34,7 @@ import {
 } from "../lib/rerank";
 import { KEYWORD_RERANK_DEPTH, rerankedLabel, rerankMode, TOP_K } from "../lib/retrieval";
 import { answerOptionsOf } from "../lib/timing";
-import { type HardCitations, runHardCitations } from "./lib/citations";
+import type { HardCitations } from "./lib/citations";
 import { fetchLibrary } from "./lib/fetch";
 import { embedEveryPassage } from "./lib/indexing";
 import { timeKeywordSearch } from "./lib/keywordTiming";
@@ -180,17 +180,9 @@ test("the hard tier", async () => {
         `Keyword search at ${keywordTiming.passages} Passages: median ${keywordTiming.app.median.toFixed(1)} ms, 95th percentile ${keywordTiming.app.p95.toFixed(1)} ms a query (Passages alone: ${keywordTiming.alone.median.toFixed(1)} and ${keywordTiming.alone.p95.toFixed(1)} ms)`,
       );
 
-      if (config.chat) {
-        // Answers search as Users' do by default, with embeddings off: keyword search, reranked.
-        await library.core.saveEmbeddingProvider({ kind: "off" });
-        log("Embeddings off for the Answers, as by default: keyword search, reranked");
-      }
-      const citations: HardCitations | { skipped: string } = config.chat
-        ? await runHardCitations(library, scored, config.chat, config, manifest, log)
-        : {
-            skipped:
-              "no chat model was given. Set INCARNAMIND_EVAL_CHAT_KIND, INCARNAMIND_EVAL_CHAT_MODEL and INCARNAMIND_EVAL_CHAT_KEY (eval/README.md).",
-          };
+      const citations: HardCitations | { skipped: string } = {
+        skipped: "built-in Answers were removed (#4689).",
+      };
 
       const byKey = new Map(manifest.documents.map((document) => [document.key, document]));
       const added = [...readyKeys]

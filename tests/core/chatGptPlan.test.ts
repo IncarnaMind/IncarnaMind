@@ -5,8 +5,6 @@ import { describe, expect, onTestFinished, test, vi } from "vitest";
 import {
   ChatNotReadyError,
   ConsentDeclinedError,
-  type ConversationAnswer,
-  type ConversationAskResult,
   type Core,
   type CoreEventName,
   type CoreEvents,
@@ -18,11 +16,9 @@ import { planResetTime, shapePlanRequest } from "../../src/core/providers/chatgp
 import { classifyProviderError } from "../../src/core/providers/providerErrors";
 import { migrate, migrations, openDatabase } from "../../src/core/storage";
 import { createFileKeychain, SECRETS_FILE } from "../../src/main/secretsFile";
-import { firstReset, nextPlanModel } from "../../src/shared/planLimits";
 import {
   ACCOUNT_MODELS,
   ANSWER,
-  answerResponses,
   createFakeBrowser,
   EMAIL,
   type FakeBrowser,
@@ -33,7 +29,6 @@ import {
   startFakeOpenAI,
 } from "../helpers/chatgpt";
 import { createFakeCipher, createLegacyCipher } from "../helpers/cipher";
-import { answerEnded } from "../helpers/citations";
 import {
   createMemoryKeychain,
   createTempDataFolder,
@@ -1426,215 +1421,6 @@ describe("Refusals", () => {
     expect(result).toMatchObject({ ok: false, error: { kind: "blocked" } });
     expect(refreshes(fake)).toHaveLength(1);
     expect((await core.getChatGptPlan()).account.state).toBe("signed-in");
-  });
-});
-
-describe("A model's usage limit, used up", { timeout: 30_000 }, () => {
-  const SOL = "gpt-6.1-sol";
-  const ASTRA = "gpt-6-astra";
-  const LUNA = "gpt-6-luna";
-  const PLAN_MODELS = [
-    { slug: SOL, display_name: "GPT-6.1 Sol", visibility: "list" },
-    { slug: ASTRA, display_name: "GPT-6 Astra", visibility: "list" },
-    { slug: LUNA, display_name: "GPT-6 Luna", visibility: "list" },
-  ];
-  const START = Date.parse("2026-10-06T09:00:00.000Z");
-  const hours = (count: number) => count * 60 * 60_000;
-
-  /** The plan refuses `model` for its usage limit, saying when it resets (epoch milliseconds) or not. */
-  const usedUp = (fake: FakeOpenAI, model: string, resetsAt: number | null) => {
-    fake.replyFor[model] = {
-      kind: "error",
-      status: 429,
-      body: {
-        error: {
-          code: "subscription_sharing_usage_limit_exceeded",
-          message: "Limit reached.",
-          ...(resetsAt !== null && { resets_at: resetsAt / 1000 }),
-        },
-      },
-    };
-  };
-
-  const onPlan = () => signedIn({}, PLAN_MODELS);
-
-  /** Asks in a conversation, or regenerates its Answer, and resolves once the Answer ended. */
-  async function settled(core: Core, result: Promise<ConversationAskResult>) {
-    const asked = await result;
-    if (!asked.asked) throw new Error(`The Question wasn't asked: ${JSON.stringify(asked)}`);
-    const { event } = await answerEnded(core, asked.answerId);
-    const { messages } = await core.getConversation(asked.conversation.id);
-    const answer = messages.find((message) => message.id === asked.answerId);
-    if (answer?.kind !== "answer") throw new Error("No Answer.");
-    return { event, answer: answer as ConversationAnswer, conversationId: asked.conversation.id };
-  }
-
-  const lastModel = (fake: FakeOpenAI) => answerResponses(fake).at(-1)?.body.model;
-
-  /** What the Problem line offers for an Answer `modelId` couldn't write: the next model, or the first reset. */
-  async function offered(core: Core, modelId: string) {
-    const { models, limits } = await core.getChatGptPlan();
-    return { next: nextPlanModel(models, limits, modelId)?.id ?? null, reset: firstReset(limits) };
-  }
-
-  test("the chosen model's limit offers the next model in the plan's order; one click answers with it, in place, until the reset", async () => {
-    const { core, fake } = await onPlan();
-    const resetsAt = START + hours(2);
-    usedUp(fake, SOL, resetsAt);
-
-    const failed = await settled(core, core.askInConversation({ text: "What is attention?" }));
-
-    expect(failed.event).toBe("failed");
-    expect(failed.answer).toMatchObject({ errorKind: "plan-limit", model: { modelId: SOL } });
-    expect((await core.getChatGptPlan()).limits).toEqual({
-      usedUp: [{ modelId: SOL, resetsAt: new Date(resetsAt).toISOString() }],
-      standIn: null,
-    });
-    expect(await offered(core, SOL)).toEqual({
-      next: ASTRA,
-      reset: new Date(resetsAt).toISOString(),
-    });
-
-    const status = await core.answerWithPlanModel({ insteadOf: SOL, modelId: ASTRA });
-    expect(status.limits.standIn).toEqual({
-      insteadOf: SOL,
-      modelId: ASTRA,
-      until: new Date(resetsAt).toISOString(),
-    });
-    const again = await settled(
-      core,
-      core.regenerateConversationAnswer({
-        conversationId: failed.conversationId,
-        answerId: failed.answer.id,
-      }),
-    );
-    expect(again).toMatchObject({
-      event: "finished",
-      answer: { id: failed.answer.id, text: ANSWER },
-    });
-    expect(again.answer.model?.modelId).toBe(ASTRA);
-    expect(lastModel(fake)).toBe(ASTRA);
-
-    const followUp = await settled(
-      core,
-      core.askInConversation({ text: "And transformers?", conversationId: failed.conversationId }),
-    );
-    expect(followUp.answer.model?.modelId).toBe(ASTRA);
-  });
-
-  test("a model whose limit is already used up is passed over, and with none left the first reset is all there is", async () => {
-    const { core, fake } = await onPlan();
-    usedUp(fake, SOL, START + hours(3));
-    const first = await settled(core, core.askInConversation({ text: "What is attention?" }));
-    await core.answerWithPlanModel({ insteadOf: SOL, modelId: ASTRA });
-    usedUp(fake, ASTRA, START + hours(1));
-
-    const second = await settled(
-      core,
-      core.askInConversation({ text: "And transformers?", conversationId: first.conversationId }),
-    );
-
-    expect(second.answer).toMatchObject({ errorKind: "plan-limit", model: { modelId: ASTRA } });
-    expect((await offered(core, ASTRA)).next).toBe(LUNA);
-    // Luna stands in for the model the User chose, until that one's reset.
-    const status = await core.answerWithPlanModel({ insteadOf: ASTRA, modelId: LUNA });
-    expect(status.limits.standIn).toEqual({
-      insteadOf: SOL,
-      modelId: LUNA,
-      until: new Date(START + hours(3)).toISOString(),
-    });
-
-    usedUp(fake, LUNA, START + hours(2));
-    const third = await settled(
-      core,
-      core.askInConversation({
-        text: "And attention heads?",
-        conversationId: first.conversationId,
-      }),
-    );
-    expect(third.answer).toMatchObject({ errorKind: "plan-limit", model: { modelId: LUNA } });
-    expect(await offered(core, LUNA)).toEqual({
-      next: null,
-      reset: new Date(START + hours(1)).toISOString(),
-    });
-  });
-
-  test("after the reset time the chosen model answers again, with nothing to click", async () => {
-    const { core, fake, clock } = await onPlan();
-    usedUp(fake, SOL, START + hours(2));
-    const first = await settled(core, core.askInConversation({ text: "What is attention?" }));
-    await core.answerWithPlanModel({ insteadOf: SOL, modelId: ASTRA });
-    fake.replyFor = {};
-
-    clock.advance(hours(2));
-    const after = await settled(
-      core,
-      core.askInConversation({ text: "And transformers?", conversationId: first.conversationId }),
-    );
-
-    expect(after.answer.model?.modelId).toBe(SOL);
-    expect(lastModel(fake)).toBe(SOL);
-    expect((await core.getChatGptPlan()).limits).toEqual({ usedUp: [], standIn: null });
-  });
-
-  test("the User's own pick wins over the stand-in", async () => {
-    const { core, fake } = await onPlan();
-    usedUp(fake, SOL, START + hours(2));
-    const first = await settled(core, core.askInConversation({ text: "What is attention?" }));
-    await core.answerWithPlanModel({ insteadOf: SOL, modelId: ASTRA });
-
-    expect((await core.endPlanStandIn()).limits.standIn).toBeNull();
-    const picked = await settled(
-      core,
-      core.askInConversation({ text: "And transformers?", conversationId: first.conversationId }),
-    );
-
-    // Sol is still used up: the Answer says so again, rather than switch by itself.
-    expect(picked.answer).toMatchObject({ errorKind: "plan-limit", model: { modelId: SOL } });
-    expect(lastModel(fake)).toBe(SOL);
-  });
-
-  test("nothing switches model without the click", async () => {
-    const { core, fake } = await onPlan();
-    usedUp(fake, SOL, START + hours(2));
-    const first = await settled(core, core.askInConversation({ text: "What is attention?" }));
-
-    const again = await settled(
-      core,
-      core.askInConversation({ text: "And transformers?", conversationId: first.conversationId }),
-    );
-
-    expect(again.answer).toMatchObject({ errorKind: "plan-limit", model: { modelId: SOL } });
-    expect(fake.responses().map((request) => request.body.model)).toEqual([SOL, SOL]);
-  });
-
-  test("with no reset time, it lasts for now: the chosen model gets one small try an hour, and answers once it can", async () => {
-    const { core, fake, clock } = await onPlan();
-    usedUp(fake, SOL, null);
-    const first = await settled(core, core.askInConversation({ text: "What is attention?" }));
-    expect((await core.getChatGptPlan()).limits.usedUp).toEqual([{ modelId: SOL, resetsAt: null }]);
-    await core.answerWithPlanModel({ insteadOf: SOL, modelId: LUNA });
-    const ask = (text: string) =>
-      settled(core, core.askInConversation({ text, conversationId: first.conversationId }));
-
-    clock.advance(hours(1) - 60_000);
-    expect((await ask("Second?")).answer.model?.modelId).toBe(LUNA);
-    clock.advance(60_000);
-    const sent = answerResponses(fake).length;
-    expect((await ask("Third?")).answer.model?.modelId).toBe(LUNA);
-    // One small try of Sol first, refused, then the Question to Luna.
-    expect(
-      answerResponses(fake)
-        .slice(sent)
-        .map((request) => request.body.model),
-    ).toEqual([SOL, LUNA]);
-    expect((await core.getChatGptPlan()).limits.standIn).toMatchObject({ modelId: LUNA });
-
-    fake.replyFor = {};
-    clock.advance(hours(1));
-    const back = await ask("Fourth?");
-    expect(back.answer.model?.modelId).toBe(SOL);
-    expect((await core.getChatGptPlan()).limits).toEqual({ usedUp: [], standIn: null });
   });
 });
 

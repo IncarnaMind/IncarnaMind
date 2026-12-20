@@ -8,10 +8,6 @@ export const messages = {
   "assistant.place.under": "under “{heading}”",
   "assistant.question.quote": "About:",
   "assistant.question.quoteGone": "(since deleted)",
-  "assistant.quote.leftOut":
-    "The selection from “{document}” wasn’t sent: those words aren’t there now.",
-  "assistant.quote.leftOut.deleted":
-    "A quote from “{document}” wasn’t sent: the Document has been deleted.",
   "assistant.searchesAll": "Searches All Documents",
   "assistant.several.headings": "There are {count} headings called “{name}”: {places}. Which one?",
   "assistant.several.paragraphs":
