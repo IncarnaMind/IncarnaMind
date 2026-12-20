@@ -51,7 +51,7 @@ export function changedBlocks(doc: ProseMirrorNode, applying: ReadonlySet<string
           blocks.push({
             key,
             pos: range.from,
-            how: proposal.block === "insert" ? "added" : "removed",
+            how: range.node === "insert" ? "added" : "removed",
           });
         }
       }

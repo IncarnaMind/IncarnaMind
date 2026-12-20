@@ -97,6 +97,7 @@ import {
   proposalKindOf,
   writeAccepted,
 } from "./editor/arrivedChanges";
+import { blockChangePlaces } from "./editor/blockProposalParts";
 import {
   asOneStep,
   type EditorUndoOffer,
@@ -505,25 +506,8 @@ function changesOf(state: EditorState, request: string): ChangePlace[] {
   const relative = (pos: number): unknown =>
     absolutePositionToRelativePosition(pos, binding.type, binding.mapping);
   const { doc } = state;
-  return ofRequest(state, request).map((proposal: PendingProposal): ChangePlace => {
-    if (proposal.block === "insert") {
-      return {
-        from: relative(proposal.from),
-        // Inside the new Block's end: at the Mind's end, the end itself would take in what comes after it.
-        to: relative(proposal.to - 1),
-        removed: Fragment.empty,
-        block: "added",
-      };
-    }
-    if (proposal.block === "delete") {
-      const node = doc.nodeAt(proposal.from);
-      return {
-        from: relative(proposal.from),
-        to: relative(proposal.from),
-        removed: node ? Fragment.from(asItWas(node)) : Fragment.empty,
-        block: "removed",
-      };
-    }
+  return ofRequest(state, request).flatMap((proposal: PendingProposal): ChangePlace[] => {
+    if (proposal.block !== null) return blockChangePlaces(doc, proposal, asItWas, relative);
     const removed: ProseMirrorNode[] = [];
     const added = { from: -1, to: -1 };
     let end = proposal.from;
@@ -545,14 +529,16 @@ function changesOf(state: EditorState, request: string): ChangePlace[] {
     }
     const words = added.from < 0 ? { from: end, to: end } : added;
     const paragraph = rewrittenParagraphOf(doc, proposal);
-    return {
-      from: relative(words.from),
-      to: relative(words.to),
-      removed: Fragment.from(removed),
-      block: null,
-      ...(paragraph && { paragraph }),
-      writtenSize: words.to - words.from,
-    };
+    return [
+      {
+        from: relative(words.from),
+        to: relative(words.to),
+        removed: Fragment.from(removed),
+        block: null,
+        ...(paragraph && { paragraph }),
+        writtenSize: words.to - words.from,
+      },
+    ];
   });
 }
 
