@@ -221,6 +221,7 @@ async function seedWorkbook30MB(dataDir: string, sourceDir: string) {
 function clearFileChecks(dataDir: string): void {
   const db = openDatabase(join(dataDir, DATABASE_FILE));
   try {
+    db.run("DELETE FROM file_check_updates");
     db.run("DELETE FROM file_checks");
   } finally {
     db.close();
@@ -254,7 +255,10 @@ async function runCheckMeasured(dataDir: string, documentId: string, verifyOutpu
   hooks.wrapDb = (db) => {
     const { all, get, run, eachRow } = db;
     const isDocPages = (sql: string) => sql.includes("FROM document_pages");
-    const isSaveCheck = (sql: string) => sql.includes("UPDATE file_checks SET doc =");
+    const isSaveCheck = (sql: string) =>
+      sql.includes("INSERT INTO file_check_updates") ||
+      sql.includes("UPDATE file_checks SET updated_at =");
+    const isAppendUpdate = (sql: string) => sql.includes("INSERT INTO file_check_updates");
     db.all = <Row>(sql: string, params?: readonly SqlValue[]) => {
       if (!isDocPages(sql)) {
         return all.call<typeof db, [string, (readonly SqlValue[])?], Row[]>(db, sql, params);
@@ -312,7 +316,7 @@ async function runCheckMeasured(dataDir: string, documentId: string, verifyOutpu
       if (!isSaveCheck(sql)) return run.call(db, sql, params);
       const t0 = performance.now();
       const res = run.call(db, sql, params);
-      saveCount += 1;
+      if (isAppendUpdate(sql)) saveCount += 1;
       saveSqlTotalMs += performance.now() - t0;
       return res;
     };
