@@ -184,7 +184,7 @@ async function setupEnv(
 }
 
 describe("Stop keeps what the User has already seen (#4392)", () => {
-  // protects=Box 2 (#4392): Stop while a start_writing stream is in progress (before landing starts) keeps the already-streamed writing (plus any pre-writing prose) in the stopped reply across failed, finished, and thrown runner exits, drops nothing seen and leaks nothing emitted after Stop, clears the draft, leaves the Note unchanged, and survives a restart; fails_when=Stop mid-writing drops streamed text or keeps post-Stop text
+  // protects=Box 2 (#4392): Stop while a marker reply stream is in progress (before landing starts) keeps the already-streamed writing (plus any pre-writing prose, without the marker line) in the stopped reply across failed, finished, and thrown runner exits, drops nothing seen and leaks nothing emitted after Stop, clears the draft, leaves the Note unchanged, and survives a restart; fails_when=Stop mid-writing drops streamed text or keeps post-Stop text
   it.each(["failed", "finished", "throw"] as const)(
     "Box 2: Stop while writing is streaming (%s exit) keeps said writing without notice, live and after restart",
     async (exitKind) => {
@@ -195,33 +195,29 @@ describe("Stop keeps what the User has already seen (#4392)", () => {
       const extraAfterStop = "Extra sentence emitted after Stop.";
 
       const env = await setupEnv(
-        async (agent, request) => {
-          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-          request.progress?.({ kind: "said", text: prose });
-          structured(
-            await agent.callTool({
-              name: "start_writing",
-              arguments: { mindId, paragraph: "¶0+" },
-            }),
-          );
-          request.progress?.({ kind: "said", text: "First sentence\n", delta: "First sentence\n" });
+        async (_agent, request) => {
+          request.progress?.({ kind: "said", text: prose, partId: "p1" });
+          const open = "<<note ¶0+>>\nFirst sentence\n";
+          request.progress?.({ kind: "said", text: open, partId: "p2" });
           request.progress?.({
             kind: "said",
-            text: streamedBeforeStop,
+            text: `<<note ¶0+>>\n${streamedBeforeStop}`,
             delta: "streamed before Stop.",
+            partId: "p2",
           });
           midStream.reached();
           await waitAbort(request.signal);
           request.progress?.({
             kind: "said",
-            text: `${streamedBeforeStop} ${extraAfterStop}`,
+            text: `<<note ¶0+>>\n${streamedBeforeStop} ${extraAfterStop}`,
             delta: ` ${extraAfterStop}`,
+            partId: "p2",
           });
           if (exitKind === "throw") throw new Error("aborted");
           if (exitKind === "finished") {
             return {
               kind: "finished",
-              reply: `${prose}\n\n${streamedBeforeStop} ${extraAfterStop}`,
+              reply: `${prose}\n\n<<note ¶0+>>\n${streamedBeforeStop} ${extraAfterStop}`,
             };
           }
           return { kind: "failed", reason: "other" };
@@ -279,21 +275,10 @@ describe("Stop keeps what the User has already seen (#4392)", () => {
     const env = await setupEnv(
       async (agent, request) => {
         const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-        structured(
-          await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
-        );
-        request.progress?.({ kind: "said", text: `${firstWriting}\n` });
+        request.progress?.({ kind: "said", text: `<<note ¶0+>>\n${firstWriting}\n` });
         // read_mind flushes writing #1 into the Note before starting writing #2.
-        const read = structured<{ version: string }>(
-          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-        );
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId, paragraph: "¶1+", version: read.version },
-          }),
-        );
-        request.progress?.({ kind: "said", text: secondWriting });
+        structured(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
+        request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${secondWriting}` });
         midSecond.reached();
         await waitAbort(request.signal);
         return { kind: "failed", reason: "other" };
@@ -442,13 +427,7 @@ describe("Stop keeps what the User has already seen (#4392)", () => {
           async (agent, request) => {
             const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
             if (conversationFiles) {
-              structured(
-                await agent.callTool({
-                  name: "start_writing",
-                  arguments: { mindId, paragraph: "¶0+" },
-                }),
-              );
-              request.progress?.({ kind: "said", text: `${landedParagraph}\n` });
+              request.progress?.({ kind: "said", text: `<<note ¶0+>>\n${landedParagraph}\n` });
               structured(
                 await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
               );

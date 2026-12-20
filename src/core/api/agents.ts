@@ -104,7 +104,6 @@ export const AGENT_TOOLS = [
   "read_mind",
   "ask",
   "propose_changes",
-  "start_writing",
   "create_mind",
   "check_mind",
   "check_this_note",

@@ -439,8 +439,6 @@ export type {
   AgentMindList,
   AgentProposed,
   AgentProposeInput,
-  AgentStartWritingInput,
-  AgentStartWritingResult,
   Done,
   Lent,
   ToldVersions,
@@ -5560,6 +5558,7 @@ export function createAgentAccess(
             mindId: mind.id,
             reaches,
             t,
+            versionlessInsert: internalProposeInputs.has(input) && version === "",
           });
           if (note.paragraphs.length === 0 && waitingChanges(blocks, forUser) > 0) {
             throw new AgentRefusedError("waiting", t("agents.propose.firstWaiting"));
@@ -6119,7 +6118,7 @@ export function createAgentAccess(
       );
     },
 
-    startWriting: noteReadWriteMod.startWriting,
+    landReplyWriting: noteReadWriteMod.landReplyWriting,
 
     createMind: noteCreateMod.createMind,
 

@@ -29,6 +29,8 @@ import type { NoteScopeReaders } from "../noteSearchScope";
 import type { OwnAiNoteCheck } from "../ownRun";
 import type { ConversationPreloadHooks } from "../preloadMeetingTranscript";
 import type { LiveDocumentLookup } from "../readCoverage";
+import type { NoteWritePlace } from "../replyWritingMarker";
+import type { ReplyWritingLandControl, ReplyWritingLandResult } from "../replyWritingTypes";
 import type { RequestTraceStore } from "../requestTrace";
 import type { DraftTargetResolver } from "../streamedDrafts";
 
@@ -41,6 +43,13 @@ export interface ConversationTurnGrant extends Partial<ConversationPreloadHooks>
   programVersion?(): string | null;
   setModel?(model: string | null): void;
   setPartDelivery?(verified: boolean): void;
+  landReplyWriting?(
+    mindId: string,
+    paragraph: NoteWritePlace,
+    text: string,
+    callId: string,
+    control?: ReplyWritingLandControl,
+  ): Promise<ReplyWritingLandResult>;
   end(): Promise<void>;
 }
 
@@ -129,6 +138,7 @@ export interface OwnAiConversationsOptions extends NoteScopeReaders {
     mindId: string,
     front: Pick<ConversationRun["front"], "mindId" | "selection" | "reviseProposal">,
     version?: string,
+    versionlessInsert?: boolean,
   ): DraftTargetResolver | null;
   /** A grant for one run, which tells it of its own calls and changes, and of no one else's. */
   conversationGrant(

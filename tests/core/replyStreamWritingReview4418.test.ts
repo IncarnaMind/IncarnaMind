@@ -16,8 +16,8 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Core } from "../../src/core";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
 import { LANDING_DRAIN_MS } from "../../src/core/agents/replyWriting";
-import { createActiveReplyWriting, nextWritingDelta } from "../../src/core/agents/replyWritingText";
-import { emptyReplyWritingState, type ReplySegment } from "../../src/core/agents/replyWritingTypes";
+import { nextStreamDelta, partSeparatorFor } from "../../src/core/agents/replyWritingText";
+import { emptyReplyWritingState } from "../../src/core/agents/replyWritingTypes";
 import {
   ALL_SHARED_ID,
   type NoteDraftEvent,
@@ -258,17 +258,11 @@ describe("Follow-ups from the review of #4418 (Part of #4392)", { timeout: 60_00
     let callToolBeforeClosing = false;
     const env = await setupEnv(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
       if (includePre) request.progress?.({ kind: "said", text: pre });
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶1+", version: read.version },
-        }),
-      );
-      request.progress?.({ kind: "said", text: callToolBeforeClosing ? `${writing}\n` : writing });
+      request.progress?.({
+        kind: "said",
+        text: `<<note ¶end+>>\n${callToolBeforeClosing ? `${writing}\n` : writing}`,
+      });
       if (callToolBeforeClosing) {
         structured(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
       }
@@ -439,13 +433,7 @@ describe("Follow-ups from the review of #4418 (Part of #4392)", { timeout: 60_00
       const env = await setupEnv(
         async (agent, request) => {
           const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-          structured(
-            await agent.callTool({
-              name: "start_writing",
-              arguments: { mindId, paragraph: "¶0+" },
-            }),
-          );
-          request.progress?.({ kind: "said", text: "Held paragraph.\n" });
+          request.progress?.({ kind: "said", text: "<<note ¶0+>>\nHeld paragraph.\n" });
           readyToCallTool.reached();
           await callToolGo.shut;
           try {
@@ -466,7 +454,7 @@ describe("Follow-ups from the review of #4418 (Part of #4392)", { timeout: 60_00
               proposeResumed.reached();
               return;
             }
-            if (tool !== "start_writing") dispatchedTools.push(tool);
+            dispatchedTools.push(tool);
           },
         },
       );
@@ -594,15 +582,8 @@ describe("Follow-ups from the review of #4418 (Part of #4392)", { timeout: 60_00
 
     // 3a. No delta, no partId: reviewer's 65-char then 66-char separate item lands as two full paragraphs.
     {
-      const env = await setupEnv(async (agent, request) => {
-        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId, paragraph: "¶0+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: first65 });
+      const env = await setupEnv(async (_agent, request) => {
+        request.progress?.({ kind: "said", text: `<<note ¶0+>>\n${first65}` });
         request.progress?.({ kind: "said", text: second66 });
         return { kind: "finished", reply: second66 };
       });
@@ -622,15 +603,8 @@ describe("Follow-ups from the review of #4418 (Part of #4392)", { timeout: 60_00
     // 3b. Distinct partIds (Codex item/completed shape): lands as two separate parts even when the second starts with the first.
     {
       const secondPrefixMatch = `${first65} second item.`;
-      const env = await setupEnv(async (agent, request) => {
-        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId, paragraph: "¶0+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: first65, partId: "item-1" });
+      const env = await setupEnv(async (_agent, request) => {
+        request.progress?.({ kind: "said", text: `<<note ¶0+>>\n${first65}`, partId: "item-1" });
         request.progress?.({ kind: "said", text: second66, partId: "item-2" });
         request.progress?.({ kind: "said", text: secondPrefixMatch, partId: "item-3" });
         return { kind: "finished", reply: secondPrefixMatch };
@@ -656,17 +630,10 @@ describe("Follow-ups from the review of #4418 (Part of #4392)", { timeout: 60_00
     {
       const firstLine = `${first65}\n\n`;
       const extended = `${firstLine}continued tail.`;
-      const env = await setupEnv(async (agent, request) => {
-        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId, paragraph: "¶0+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: firstLine });
-        request.progress?.({ kind: "said", text: extended });
-        return { kind: "finished", reply: extended };
+      const env = await setupEnv(async (_agent, request) => {
+        request.progress?.({ kind: "said", text: `<<note ¶0+>>\n${firstLine}` });
+        request.progress?.({ kind: "said", text: `<<note ¶0+>>\n${extended}` });
+        return { kind: "finished", reply: `<<note ¶0+>>\n${extended}` };
       });
       const mind = await env.core.createMind({ title: "True-cont", folderId: env.folder.id });
       const end = await env.waitEnd(
@@ -685,47 +652,28 @@ describe("Follow-ups from the review of #4418 (Part of #4392)", { timeout: 60_00
 
     // 3d. Flat per-snapshot work on 30,000-character writings (count prefix comparisons, no wall-clock timing)
     //     and switch-off parity for createStreamedPart(false).
-    const makeTurn = () => ({
-      written: "",
-      doing: null,
-      activeCalls: [],
-      readOnly: false,
-      keptYours: false,
-      newerVersion: false,
-    });
     const measureStartsWith = (length: number) => {
       const unit = "Ferries carried 212,000 passengers across the harbour in May. ";
       const text = `${unit.repeat(Math.ceil(length / unit.length)).slice(0, length - 1)}.`;
       const part = createStreamedPart(true, "item-long");
-      const segment: ReplySegment = { kind: "writing", text: "" };
-      const entry = createActiveReplyWriting(
-        makeTurn(),
-        emptyReplyWritingState(),
-        {
-          callId: "c1",
-          mindId: "m1",
-          paragraph: "¶0+",
-          version: "",
-          inputVersion: "",
-          land: async () => null,
-        },
-        segment,
-      );
+      const state = emptyReplyWritingState();
+      const chunks: string[] = [];
       const spy = vi.spyOn(String.prototype, "startsWith");
       try {
-        let chunks = 0;
+        let count = 0;
         for (let i = 0; i < text.length; i += 24) {
           const step = part.append(text.slice(i, i + 24));
           if (!step) continue;
-          const delta = nextWritingDelta(entry, step.text, step.delta, step.partId);
-          if (delta !== null) entry.chunks.push(delta);
-          chunks += 1;
+          const next = nextStreamDelta(state, step.text, step.delta, step.partId);
+          if (next !== null) chunks.push(next.delta);
+          count += 1;
         }
         // A separate 30,001-char part with a new partId also does 0 prefix comparisons.
         const other = `${text.slice(0, 32)}!${text.slice(33)}!`;
-        const separateDelta = nextWritingDelta(entry, other, undefined, "item-other");
-        expect(separateDelta).toBe(`\n\n${other}`);
-        return { calls: spy.mock.calls.length, chunks, joinedLen: entry.chunks.join("").length };
+        const sep = nextStreamDelta(state, other, undefined, "item-other");
+        expect(sep?.isNewPart).toBe(true);
+        expect(`${partSeparatorFor(chunks)}${sep?.delta ?? ""}`).toBe(`\n\n${other}`);
+        return { calls: spy.mock.calls.length, chunks: count, joinedLen: chunks.join("").length };
       } finally {
         spy.mockRestore();
       }
@@ -743,28 +691,16 @@ describe("Follow-ups from the review of #4418 (Part of #4392)", { timeout: 60_00
     const measureWholeMessage = (length: number) => {
       const unit = "Ferries carried 212,000 passengers across the harbour in May. ";
       const text = `${unit.repeat(Math.ceil(length / unit.length)).slice(0, length - 1)}.`;
-      const entry = createActiveReplyWriting(
-        makeTurn(),
-        emptyReplyWritingState(),
-        {
-          callId: "c-whole",
-          mindId: "m1",
-          paragraph: "¶0+",
-          version: "",
-          inputVersion: "",
-          land: async () => null,
-        },
-        { kind: "writing", text: "" },
-      );
-      nextWritingDelta(entry, text);
+      const state = emptyReplyWritingState();
+      nextStreamDelta(state, text);
       const spy = vi.spyOn(String.prototype, "startsWith");
       try {
         // Exact repeat (e.g. final assistant / item.completed) exits on equality with 0 startsWith calls.
-        expect(nextWritingDelta(entry, text)).toBeNull();
+        expect(nextStreamDelta(state, text)).toBeNull();
         const afterRepeat = spy.mock.calls.length;
         // One whole message extending the text compares once against the `length`-char prefix.
         const tail = " Final line.";
-        expect(nextWritingDelta(entry, `${text}${tail}`)).toBe(tail);
+        expect(nextStreamDelta(state, `${text}${tail}`)).toEqual({ delta: tail, isNewPart: false });
         const comparedChars = spy.mock.calls.reduce(
           (sum, [prefix]) => sum + String(prefix).length,
           0,

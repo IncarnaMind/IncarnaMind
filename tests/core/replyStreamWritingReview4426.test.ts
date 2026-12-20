@@ -306,44 +306,44 @@ describe("Follow-ups from the review of #4426 (Part of #4392)", { timeout: 60_00
     ];
 
     let activeCase = cases[0];
-    const env = await setupEnv(async (agent, request) => {
+    const env = await setupEnv(async (_agent, request) => {
       const tc = activeCase;
       if (!tc) throw new Error("Missing case");
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
       request.progress?.({ kind: "said", text: pre });
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶1+", version: read.version },
-        }),
-      );
+      let wroteMarker = false;
       if (tc.includeWriting) {
+        wroteMarker = true;
         request.progress?.({
           kind: "said",
-          text: writing,
+          text: `<<note ¶end+>>\n${writing}`,
           ...(tc.withPartId && { partId: "w1" }),
         });
       }
       let prev = "";
       for (const snap of tc.snapshots) {
-        const delta = prev !== "" && snap.startsWith(prev) ? snap.slice(prev.length) : undefined;
+        const text = wroteMarker ? snap : `<<note ¶end+>>\n${snap}`;
+        const delta = prev !== "" && text.startsWith(prev) ? text.slice(prev.length) : undefined;
         request.progress?.({
           kind: "said",
-          text: snap,
+          text,
           ...(tc.withDelta && delta !== undefined && { delta }),
           ...(tc.withPartId && { partId: "c1" }),
         });
-        prev = snap;
+        prev = text;
       }
+      const markedSnaps = wroteMarker
+        ? tc.snapshots
+        : tc.snapshots.map((s) => `<<note ¶end+>>\n${s}`);
       const reply =
         tc.replyMode === "joined-all"
-          ? [pre, ...(tc.includeWriting ? [writing] : []), ...tc.snapshots].join("\n\n")
+          ? [
+              pre,
+              ...(tc.includeWriting ? [`<<note ¶end+>>\n${writing}`] : []),
+              ...markedSnaps,
+            ].join("\n\n")
           : tc.replyMode === "joined-closings"
-            ? tc.snapshots.join("\n\n")
-            : (tc.snapshots.at(-1) ?? "");
+            ? markedSnaps.join("\n\n")
+            : (markedSnaps.at(-1) ?? "");
       return { kind: "finished", reply };
     });
 
@@ -413,13 +413,10 @@ describe("Follow-ups from the review of #4426 (Part of #4392)", { timeout: 60_00
     const env = await setupEnv(
       async (agent, request) => {
         const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId, paragraph: "¶0+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: "Held paragraph for the user to copy.\n" });
+        request.progress?.({
+          kind: "said",
+          text: "<<note ¶0+>>\nHeld paragraph for the user to copy.\n",
+        });
         readyForFirstCall.reached();
         await firstCallGo.shut;
         firstRefusalText = refusal(
@@ -444,7 +441,7 @@ describe("Follow-ups from the review of #4426 (Part of #4392)", { timeout: 60_00
             proposeResumed.reached();
             return;
           }
-          if (tool !== "start_writing") dispatchedTools.push(tool);
+          dispatchedTools.push(tool);
         },
       },
     );
@@ -518,13 +515,7 @@ describe("Follow-ups from the review of #4426 (Part of #4392)", { timeout: 60_00
         async (agent, request) => {
           const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
           request.progress?.({ kind: "said", text: "Checking the harbour log first." });
-          structured(
-            await agent.callTool({
-              name: "start_writing",
-              arguments: { mindId, paragraph: "¶0+" },
-            }),
-          );
-          request.progress?.({ kind: "said", text: "Held paragraph before stop.\n" });
+          request.progress?.({ kind: "said", text: "<<note ¶0+>>\nHeld paragraph before stop.\n" });
           refusal(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
           toolSettled.reached();
           await finishAct.shut;
@@ -583,16 +574,10 @@ describe("Follow-ups from the review of #4426 (Part of #4392)", { timeout: 60_00
       const releaseLanding = gate();
       const proposeResumed = gate();
       const env = await setupEnv(
-        async (agent, request) => {
-          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-          structured(
-            await agent.callTool({
-              name: "start_writing",
-              arguments: { mindId, paragraph: "¶0+" },
-            }),
-          );
-          request.progress?.({ kind: "said", text: "Held turn-end paragraph." });
-          return { kind: "finished", reply: "Held turn-end paragraph." };
+        async (_agent, request) => {
+          const text = "<<note ¶0+>>\nHeld turn-end paragraph.";
+          request.progress?.({ kind: "said", text });
+          return { kind: "finished", reply: text };
         },
         {
           beforeCall: async (tool) => {
@@ -644,16 +629,10 @@ describe("Follow-ups from the review of #4426 (Part of #4392)", { timeout: 60_00
       const releaseLanding = gate();
       const proposeResumed = gate();
       const env = await setupEnv(
-        async (agent, request) => {
-          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-          structured(
-            await agent.callTool({
-              name: "start_writing",
-              arguments: { mindId, paragraph: "¶0+" },
-            }),
-          );
-          request.progress?.({ kind: "said", text: "Must not leak in Local mode." });
-          return { kind: "finished", reply: "Must not leak in Local mode." };
+        async (_agent, request) => {
+          const text = "<<note ¶0+>>\nMust not leak in Local mode.";
+          request.progress?.({ kind: "said", text });
+          return { kind: "finished", reply: text };
         },
         {
           beforeCall: async (tool) => {
@@ -720,7 +699,7 @@ describe("Follow-ups from the review of #4426 (Part of #4392)", { timeout: 60_00
         pre,
         writing,
         postSaid: ["Done."],
-        finalReply: `${pre}\n\n${writing}\n\nDone.`,
+        finalReply: `${pre}\n\n<<note ¶end+>>\n${writing}\n\nDone.`,
         expectedReply: `${pre}\n\nDone.`,
       },
       {
@@ -760,7 +739,7 @@ describe("Follow-ups from the review of #4426 (Part of #4392)", { timeout: 60_00
         pre,
         writing,
         postSaid: [],
-        finalReply: writing,
+        finalReply: `<<note ¶end+>>\n${writing}`,
         expectedReply: pre,
       },
       {
@@ -768,7 +747,7 @@ describe("Follow-ups from the review of #4426 (Part of #4392)", { timeout: 60_00
         pre: "我写好了：",
         writing: "渡轮全年运送了乘客。",
         postSaid: ["请查看。"],
-        finalReply: "我写好了：渡轮全年运送了乘客。请查看。",
+        finalReply: "我写好了：<<note ¶end+>>\n渡轮全年运送了乘客。请查看。",
         expectedReply: "我写好了：请查看。",
       },
     ];
@@ -778,17 +757,8 @@ describe("Follow-ups from the review of #4426 (Part of #4392)", { timeout: 60_00
       const sc = activeShape;
       if (!sc) throw new Error("Missing shape");
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
       request.progress?.({ kind: "said", text: sc.pre });
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶1+", version: read.version },
-        }),
-      );
-      request.progress?.({ kind: "said", text: `${sc.writing}\n` });
+      request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${sc.writing}\n` });
       structured(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
       for (const part of sc.postSaid) {
         request.progress?.({ kind: "said", text: part });

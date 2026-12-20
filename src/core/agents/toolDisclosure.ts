@@ -21,7 +21,6 @@ export const AGENT_TOOL_DISCLOSURE = {
   list_minds: "records",
   read_mind: "records",
   propose_changes: "records",
-  start_writing: "shows-nothing",
   create_mind: "records",
   check_mind: "records",
   check_this_note: "shows-nothing",

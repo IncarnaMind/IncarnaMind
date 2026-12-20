@@ -251,6 +251,20 @@ export function createConversationLease(
           deps.prepareMeetingTranscript?.(turnAccess, documentId) ?? Promise.resolve(null),
         deliverPreloadedMeetingTranscript: (record?: boolean) =>
           turnAccess.deliverPreloadedMeetingTranscript?.(record) ?? null,
+        landReplyWriting: (
+          targetMindId: string,
+          paragraph: "¶0+" | "¶end+",
+          text: string,
+          callId: string,
+          control?: import("./replyWritingTypes").ReplyWritingLandControl,
+        ) => {
+          if (!turnAccess.landReplyWriting) {
+            return Promise.reject(
+              new AgentRefusedError("invalid", "Reply writing is unavailable."),
+            );
+          }
+          return turnAccess.landReplyWriting(targetMindId, paragraph, text, callId, control);
+        },
         end: async () => {
           if (activeAccess === turnAccess) activeAccess = null;
         },

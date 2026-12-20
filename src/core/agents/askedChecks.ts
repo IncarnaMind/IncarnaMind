@@ -130,13 +130,12 @@ export interface CheckRun {
  * carries the User's request and the Note's `mindId` (never a queued external handoff).
  */
 export const CONVERSATION_TOOLS: readonly AgentToolName[] = AGENT_TOOLS.filter(
-  (tool) => tool !== "read_request" && tool !== "start_writing",
+  (tool) => tool !== "read_request",
 );
 
 /**
  * Conversation tools tailored to `client`: omits `check_this_note` for clients that cannot run
- * sealed background checks, and omits the five reading Tools (while offering `start_writing`)
- * when `conversationFiles` is on (#4392).
+ * sealed background checks, and omits the five reading Tools when `conversationFiles` is on (#4392).
  */
 export const conversationToolsFor = (
   client: string | null | undefined,
@@ -147,7 +146,7 @@ export const conversationToolsFor = (
       ? CONVERSATION_TOOLS.filter((tool) => tool !== "check_this_note")
       : CONVERSATION_TOOLS;
   return options?.conversationFiles === true
-    ? [...base.filter((tool) => !CONVERSATION_FILES_OMITTED_TOOLS.has(tool)), "start_writing"]
+    ? base.filter((tool) => !CONVERSATION_FILES_OMITTED_TOOLS.has(tool))
     : base;
 };
 

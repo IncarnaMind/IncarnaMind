@@ -186,22 +186,17 @@ describe("Own-AI conversation closing after core.close()", () => {
     }
   });
 
-  // protects=closing the core while a start_writing reply landing is held (switch on) never reads the closed database or throws an unhandled rejection; fails_when=cancelInFlight evaluates translate/uiLanguage against the closed DB or catch reads titleOf after core.close()
-  it("ends an in-flight start_writing landing cleanly after core.close() (switch on)", async () => {
+  // protects=closing the core while a marker reply landing is held (switch on) never reads the closed database or throws an unhandled rejection; fails_when=cancelInFlight evaluates translate/uiLanguage against the closed DB or catch reads titleOf after core.close()
+  it("ends an in-flight marker reply landing cleanly after core.close() (switch on)", async () => {
     const proposeEntered = gate();
     const releasePropose = gate();
     const runExited = gate();
     try {
       const env = await setupCore(
-        async (agent, request) => {
-          const mindId = request.prompt.match(/mindId:\s*([0-9a-f-]+)/)?.[1] ?? "";
-          const startRes = await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId, paragraph: "¶0+" },
-          });
-          expect(startRes.isError ?? false, startRes.content?.[0]?.text).toBe(false);
-          request.progress?.({ kind: "said", text: "Streamed paragraph before close." });
-          return { kind: "finished", reply: "Streamed paragraph before close." };
+        async (_agent, request) => {
+          const text = "<<note ¶0+>>\nStreamed paragraph before close.";
+          request.progress?.({ kind: "said", text });
+          return { kind: "finished", reply: text };
         },
         {
           conversationFiles: true,

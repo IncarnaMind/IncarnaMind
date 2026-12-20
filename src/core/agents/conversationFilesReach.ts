@@ -285,6 +285,12 @@ export function createConversationFilesAgentHelpers<
         setPartDelivery: (verified: boolean) => {
           partDelivery = verified;
         },
+        landReplyWriting: (...args: Parameters<NonNullable<AgentAccess["landReplyWriting"]>>) => {
+          if (!sharedAccess) sharedAccess = deps.createAccess(pairingId, runGrant);
+          return sharedAccess.landReplyWriting
+            ? sharedAccess.landReplyWriting(...args)
+            : Promise.reject(new AgentRefusedError("invalid", "Reply writing is unavailable."));
+        },
         ...createConversationPreloadHooks({
           getAccess: () => sharedAccess,
           createAccess: () => deps.createAccess(pairingId, runGrant),

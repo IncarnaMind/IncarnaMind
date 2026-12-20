@@ -141,12 +141,13 @@ export function resolveVersionedChanges(
   resolvedAsked: readonly AskedChange[],
   t: Say,
   isOpening = true,
+  versionlessInsert = false,
 ): Omit<BuiltOnToldResult, "read"> {
   if (inspected.kind === "empty") {
     if (!isFirstWriteAddOnly(resolvedAsked)) {
       throw invalidNoteWrite(t, "reread", "agents.propose.version");
     }
-    if (!inspected.emptyNote) {
+    if (!versionlessInsert && !inspected.emptyNote) {
       throw new AgentRefusedError("changed", t("agents.propose.versionNotEmpty"));
     }
     return emptyBuilt([...resolvedAsked]);
@@ -294,20 +295,19 @@ export function resolveBuiltOnTold(input: {
   mindId: string;
   reaches: (attributes: Record<string, unknown>) => boolean;
   t: Say;
+  versionlessInsert?: boolean;
 }): BuiltOnToldResult {
-  const { note, resolvedAsked, t } = input;
+  const { note, resolvedAsked, t, versionlessInsert = false } = input;
   const inspected = inspectNoteVersion(input);
   if (!inspected.ok) {
-    if (inspected.reason === "too-long") {
+    if (inspected.reason === "too-long")
       throw invalidNoteWrite(t, "reread", "agents.propose.version");
-    }
     const cause = changedCause({ ...input, ...inspected });
-    if (cause === "wrongNoteVersion") {
+    if (cause === "wrongNoteVersion")
       throw invalidNoteWrite(t, "reread", "agents.problem.wrongNoteVersion");
-    }
     throw new AgentRefusedError("changed", t(`agents.problem.${cause}`));
   }
-  const resolved = resolveVersionedChanges(inspected, resolvedAsked, t);
+  const resolved = resolveVersionedChanges(inspected, resolvedAsked, t, true, versionlessInsert);
   const read =
     inspected.kind === "empty"
       ? note.paragraphs.map(({ name, blockId }) => ({ name, blockId }))

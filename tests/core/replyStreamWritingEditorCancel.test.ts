@@ -1,6 +1,6 @@
 /**
  * Core integration tests for item 6 of #4431 (Part of #4392):
- * When a `start_writing` reply landing has already been handed to an open Note editor
+ * When a reply-marker Note landing has already been handed to an open Note editor
  * (`OpenNoteEditor.acceptInEditor`), the 8 s wait limit (both before a subsequent Tool call and
  * at the end of a request) and Stop must propagate cancellation to the editor request and
  * reconcile the editor's final outcome before returning a refusal or keeping copy text.
@@ -176,6 +176,7 @@ async function setupEnv(
     dataDir,
     folder,
     pairing: connected.pairing,
+    launch: connected.launch,
     async reopen(): Promise<Core> {
       await activeCore.close();
       activeCore = startCore(dataDir, {
@@ -226,7 +227,7 @@ async function askAndWait(
   }
 }
 
-/** Creates an AI-owned Note through `create_mind` so `start_writing` lands through `openNoteEditor`. */
+/** Creates an AI-owned Note through `create_mind` so landings go through `openNoteEditor`. */
 async function createAiOwnedNote(
   core: Core,
   agent: Agent,
@@ -249,7 +250,30 @@ async function createAiOwnedNote(
   return { mindId: created.mindId, version: read.version, client };
 }
 
-describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () => {
+/** Creates an AI-owned Note before a conversation turn starts so marker writes target it directly. */
+async function createAiOwnedNoteBefore(
+  env: { core: Core; folder: { id: string }; launch: Parameters<typeof connectLegacyAgent>[0] },
+  title: string,
+  markdown: string,
+): Promise<{ mindId: string; client: MindClient }> {
+  const agent = (await connectLegacyAgent(env.launch)) as unknown as Agent;
+  try {
+    const created = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title, markdown, folderId: env.folder.id },
+      }),
+    );
+    const client = await connectToMind(env.core, created.mindId);
+    await client.settled();
+    onTestFinished(() => client.doc.destroy());
+    return { mindId: created.mindId, client };
+  } finally {
+    await agent.close?.();
+  }
+}
+
+describe("reply-marker editor-cancel reconciliation (#4392, #4431 item 6)", () => {
   // protects=when the open editor applies before the 8 s limit, both pre-Tool and end-of-request landings work exactly as today with writing only in the Note; fails_when=editor signal breaks normal in-time landings
   it("applies normally before the 8 s limit on both pre-Tool wait and end-of-request wait", async () => {
     let clientRef: MindClient | null = null;
@@ -274,23 +298,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
 
     const env = await setupEnv(
       async (agent, request) => {
-        const created = await createAiOwnedNote(
-          env.core,
-          agent,
-          env.folder.id,
-          "Fast editor note",
-          opening,
-        );
-        aiMindId = created.mindId;
-        clientRef = created.client;
-
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: `${firstWriting}\n` });
+        request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${firstWriting}\n` });
         const afterFirst = structured<{ markdown: string; version: string }>(
           await agent.callTool({
             name: "read_mind",
@@ -299,21 +307,20 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
         );
         readBackAfterFirst = afterFirst.markdown;
 
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId: aiMindId, version: afterFirst.version, paragraph: "¶end+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: secondWriting });
-        return { kind: "finished", reply: `${firstWriting}\n\n${secondWriting}` };
+        request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${secondWriting}` });
+        return {
+          kind: "finished",
+          reply: `<<note ¶end+>>\n${firstWriting}\n\n<<note ¶end+>>\n${secondWriting}`,
+        };
       },
       { openNoteEditor: editor },
     );
 
-    const hostMind = await env.core.createMind({ title: "Host" });
+    const created = await createAiOwnedNoteBefore(env, "Fast editor note", opening);
+    aiMindId = created.mindId;
+    clientRef = created.client;
     const end = await askAndWait(env.core, {
-      mindId: hostMind.id,
+      mindId: aiMindId,
       pairingId: env.pairing.id,
       words: "Write both sections.",
     });
@@ -372,23 +379,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
 
     const env = await setupEnv(
       async (agent, request) => {
-        const created = await createAiOwnedNote(
-          env.core,
-          agent,
-          env.folder.id,
-          "Cancel wins pre-tool",
-          opening,
-        );
-        aiMindId = created.mindId;
-        clientRef = created.client;
-
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: `${writing}\n` });
+        request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${writing}\n` });
         readyForTool.reached();
         await readyForTool.shut;
 
@@ -404,11 +395,13 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
       { openNoteEditor: editor },
     );
 
-    const hostMind = await env.core.createMind({ title: "Host" });
+    const created = await createAiOwnedNoteBefore(env, "Cancel wins pre-tool", opening);
+    aiMindId = created.mindId;
+    clientRef = created.client;
     const notice = translate("en", "agents.propose.replyFallbackOther");
     const end = await askAndWait(
       env.core,
-      { mindId: hostMind.id, pairingId: env.pairing.id, words: "Write and then read." },
+      { mindId: aiMindId, pairingId: env.pairing.id, words: "Write and then read." },
       async () => {
         await readyForTool.at;
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -477,23 +470,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
 
     const env = await setupEnv(
       async (agent, request) => {
-        const created = await createAiOwnedNote(
-          env.core,
-          agent,
-          env.folder.id,
-          "Apply wins pre-tool",
-          opening,
-        );
-        aiMindId = created.mindId;
-        clientRef = created.client;
-
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: `${writing}\n` });
+        request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${writing}\n` });
         readyForTool.reached();
         await readyForTool.shut;
 
@@ -511,11 +488,13 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
       { openNoteEditor: editor },
     );
 
-    const hostMind = await env.core.createMind({ title: "Host" });
+    const created = await createAiOwnedNoteBefore(env, "Apply wins pre-tool", opening);
+    aiMindId = created.mindId;
+    clientRef = created.client;
     const notice = translate("en", "agents.propose.replyFallbackOther");
     const end = await askAndWait(
       env.core,
-      { mindId: hostMind.id, pairingId: env.pairing.id, words: "Write and read." },
+      { mindId: aiMindId, pairingId: env.pairing.id, words: "Write and read." },
       async () => {
         await readyForTool.at;
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -580,36 +559,22 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
     let aiMindId = "";
 
     const env = await setupEnv(
-      async (agent, request) => {
-        const created = await createAiOwnedNote(
-          env.core,
-          agent,
-          env.folder.id,
-          "Cancel wins end",
-          opening,
-        );
-        aiMindId = created.mindId;
-        clientRef = created.client;
-
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: writing });
+      async (_agent, request) => {
+        request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${writing}` });
         readyToEnd.reached();
         await readyToEnd.shut;
-        return { kind: "finished", reply: writing };
+        return { kind: "finished", reply: `<<note ¶end+>>\n${writing}` };
       },
       { openNoteEditor: editor },
     );
 
-    const hostMind = await env.core.createMind({ title: "Host" });
+    const created = await createAiOwnedNoteBefore(env, "Cancel wins end", opening);
+    aiMindId = created.mindId;
+    clientRef = created.client;
     const notice = translate("en", "agents.propose.replyFallbackOther");
     const end = await askAndWait(
       env.core,
-      { mindId: hostMind.id, pairingId: env.pairing.id, words: "Write a paragraph." },
+      { mindId: aiMindId, pairingId: env.pairing.id, words: "Write a paragraph." },
       async () => {
         await readyToEnd.at;
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -669,36 +634,22 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
     let aiMindId = "";
 
     const env = await setupEnv(
-      async (agent, request) => {
-        const created = await createAiOwnedNote(
-          env.core,
-          agent,
-          env.folder.id,
-          "Apply wins end",
-          opening,
-        );
-        aiMindId = created.mindId;
-        clientRef = created.client;
-
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: writing });
+      async (_agent, request) => {
+        request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${writing}` });
         readyToEnd.reached();
         await readyToEnd.shut;
-        return { kind: "finished", reply: writing };
+        return { kind: "finished", reply: `<<note ¶end+>>\n${writing}` };
       },
       { openNoteEditor: editor },
     );
 
-    const hostMind = await env.core.createMind({ title: "Host" });
+    const created = await createAiOwnedNoteBefore(env, "Apply wins end", opening);
+    aiMindId = created.mindId;
+    clientRef = created.client;
     const notice = translate("en", "agents.propose.replyFallbackOther");
     const end = await askAndWait(
       env.core,
-      { mindId: hostMind.id, pairingId: env.pairing.id, words: "Write a paragraph." },
+      { mindId: aiMindId, pairingId: env.pairing.id, words: "Write a paragraph." },
       async () => {
         await readyToEnd.at;
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -737,31 +688,17 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
     };
     const opening = "Opening line.";
     const beforeWriting = "Landed via core-accept after editor closed in time.";
-    let beforeMindId = "";
     const envBefore = await setupEnv(
-      async (agent, request) => {
-        const created = await createAiOwnedNote(
-          envBefore.core,
-          agent,
-          envBefore.folder.id,
-          "Closed before",
-          opening,
-        );
-        beforeMindId = created.mindId;
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId: beforeMindId, version: created.version, paragraph: "¶end+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: beforeWriting });
-        return { kind: "finished", reply: beforeWriting };
+      async (_agent, request) => {
+        request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${beforeWriting}` });
+        return { kind: "finished", reply: `<<note ¶end+>>\n${beforeWriting}` };
       },
       { openNoteEditor: beforeLimitEditor },
     );
-    const hostA = await envBefore.core.createMind({ title: "Host A" });
+    const createdBefore = await createAiOwnedNoteBefore(envBefore, "Closed before", opening);
+    const beforeMindId = createdBefore.mindId;
     const endA = await askAndWait(envBefore.core, {
-      mindId: hostA.id,
+      mindId: beforeMindId,
       pairingId: envBefore.pairing.id,
       words: "Write.",
     });
@@ -799,35 +736,21 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
       },
     };
     const afterWriting = "Must stay only in reply when editor closes after cancel.";
-    let afterMindId = "";
     const envAfter = await setupEnv(
-      async (agent, request) => {
-        const created = await createAiOwnedNote(
-          envAfter.core,
-          agent,
-          envAfter.folder.id,
-          "Closed after",
-          opening,
-        );
-        afterMindId = created.mindId;
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId: afterMindId, version: created.version, paragraph: "¶end+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: afterWriting });
+      async (_agent, request) => {
+        request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${afterWriting}` });
         readyToEnd.reached();
         await readyToEnd.shut;
-        return { kind: "finished", reply: afterWriting };
+        return { kind: "finished", reply: `<<note ¶end+>>\n${afterWriting}` };
       },
       { openNoteEditor: afterLimitEditor },
     );
-    const hostB = await envAfter.core.createMind({ title: "Host B" });
+    const createdAfter = await createAiOwnedNoteBefore(envAfter, "Closed after", opening);
+    const afterMindId = createdAfter.mindId;
     const notice = translate("en", "agents.propose.replyFallbackOther");
     const endB = await askAndWait(
       envAfter.core,
-      { mindId: hostB.id, pairingId: envAfter.pairing.id, words: "Write." },
+      { mindId: afterMindId, pairingId: envAfter.pairing.id, words: "Write." },
       async () => {
         await readyToEnd.at;
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -900,25 +823,12 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
 
       const env = await setupEnv(
         async (agent, request) => {
-          const created = await createAiOwnedNote(
-            env.core,
-            agent,
-            env.folder.id,
-            `Stop ${waitPoint} ${raceWinner}`,
-            opening,
-          );
-          aiMindId = created.mindId;
-          clientRef = created.client;
-
-          structured(
-            await agent.callTool({
-              name: "start_writing",
-              arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-            }),
-          );
           request.progress?.({
             kind: "said",
-            text: waitPoint === "pre-tool" ? `${writing}\n` : writing,
+            text:
+              waitPoint === "pre-tool"
+                ? `<<note ¶end+>>\n${writing}\n`
+                : `<<note ¶end+>>\n${writing}`,
           });
 
           if (waitPoint === "pre-tool") {
@@ -931,16 +841,22 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
             await finishAct.shut;
             return { kind: "finished", reply: "" };
           }
-          return { kind: "finished", reply: writing };
+          return { kind: "finished", reply: `<<note ¶end+>>\n${writing}` };
         },
         { openNoteEditor: editor },
       );
 
-      const hostMind = await env.core.createMind({ title: "Host" });
+      const created = await createAiOwnedNoteBefore(
+        env,
+        `Stop ${waitPoint} ${raceWinner}`,
+        opening,
+      );
+      aiMindId = created.mindId;
+      clientRef = created.client;
       const notice = translate("en", "agents.propose.replyFallbackOther");
       const end = await askAndWait(
         env.core,
-        { mindId: hostMind.id, pairingId: env.pairing.id, words: "Write." },
+        { mindId: aiMindId, pairingId: env.pairing.id, words: "Write." },
         async (started) => {
           await enteredAccept.at;
           await env.core.stopInNote(started.conversationId);
@@ -1018,7 +934,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
     let aiMindId = "";
 
     const env = await setupEnv(
-      async (agent, request) => {
+      async (_agent, request) => {
         request.own?.meanwhile?.(
           (id) => {
             secondTurnId = id;
@@ -1026,29 +942,13 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
           },
           () => false,
         );
-        const created = await createAiOwnedNote(
-          env.core,
-          agent,
-          env.folder.id,
-          "Answered reconcile order",
-          opening,
-        );
-        aiMindId = created.mindId;
-        clientRef = created.client;
-
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: writing });
+        request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${writing}` });
         midWrite.reached();
         await secondQueued.at;
 
         request.progress?.({
           kind: "answered",
-          end: { kind: "finished", reply: writing },
+          end: { kind: "finished", reply: `<<note ¶end+>>\n${writing}` },
         });
         await enteredAccept.at;
         request.progress?.({ kind: "taken", id: secondTurnId });
@@ -1058,7 +958,9 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
       { openNoteEditor: editor, onRunFinally: () => runReturned.reached() },
     );
 
-    const hostMind = await env.core.createMind({ title: "Host", folderId: env.folder.id });
+    const created = await createAiOwnedNoteBefore(env, "Answered reconcile order", opening);
+    aiMindId = created.mindId;
+    clientRef = created.client;
     const notice = translate("en", "agents.propose.replyFallbackOther");
     const landedEvents = new Map<string, NoteTurnEvent>();
     let resolveBoth!: () => void;
@@ -1074,7 +976,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
 
     try {
       const first = await env.core.askInNote({
-        mindId: hostMind.id,
+        mindId: aiMindId,
         pairingId: env.pairing.id,
         words: "Write the first paragraph.",
       });
@@ -1082,7 +984,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
       await midWrite.at;
 
       const second = await env.core.askInNote({
-        mindId: hostMind.id,
+        mindId: aiMindId,
         pairingId: env.pairing.id,
         conversationId: first.conversationId,
         words: "Quick follow-up.",
@@ -1147,7 +1049,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
     let aiMindId = "";
 
     const env = await setupEnv(
-      async (agent, request) => {
+      async (_agent, request) => {
         request.own?.meanwhile?.(
           (id) => {
             secondTurnId = id;
@@ -1155,29 +1057,13 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
           },
           () => false,
         );
-        const created = await createAiOwnedNote(
-          env.core,
-          agent,
-          env.folder.id,
-          "Normal immediate close",
-          opening,
-        );
-        aiMindId = created.mindId;
-        clientRef = created.client;
-
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: writing });
+        request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${writing}` });
         midWrite.reached();
         await secondQueued.at;
 
         request.progress?.({
           kind: "answered",
-          end: { kind: "finished", reply: writing },
+          end: { kind: "finished", reply: `<<note ¶end+>>\n${writing}` },
         });
         request.progress?.({ kind: "taken", id: secondTurnId });
         await allowSecondFinish.shut;
@@ -1186,7 +1072,9 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
       { openNoteEditor: editor },
     );
 
-    const hostMind = await env.core.createMind({ title: "Host", folderId: env.folder.id });
+    const created = await createAiOwnedNoteBefore(env, "Normal immediate close", opening);
+    aiMindId = created.mindId;
+    clientRef = created.client;
     const firstDone = gate();
     const secondDone = gate();
     const ended = new Map<string, NoteTurnEvent>();
@@ -1202,7 +1090,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
 
     try {
       const first = await env.core.askInNote({
-        mindId: hostMind.id,
+        mindId: aiMindId,
         pairingId: env.pairing.id,
         words: "Write now.",
       });
@@ -1211,7 +1099,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
       await midWrite.at;
 
       const second = await env.core.askInNote({
-        mindId: hostMind.id,
+        mindId: aiMindId,
         pairingId: env.pairing.id,
         conversationId: first.conversationId,
         words: "Wait on me.",
@@ -1286,7 +1174,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
       let aiMindId = "";
 
       const env = await setupEnv(
-        async (agent, request) => {
+        async (_agent, request) => {
           request.own?.meanwhile?.(
             (id) => {
               secondTurnId = id;
@@ -1294,29 +1182,13 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
             },
             () => false,
           );
-          const created = await createAiOwnedNote(
-            env.core,
-            agent,
-            env.folder.id,
-            `Queued ${kind}`,
-            opening,
-          );
-          aiMindId = created.mindId;
-          clientRef = created.client;
-
-          structured(
-            await agent.callTool({
-              name: "start_writing",
-              arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-            }),
-          );
-          request.progress?.({ kind: "said", text: writing });
+          request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${writing}` });
           midWrite.reached();
           await secondQueued.at;
 
           request.progress?.({
             kind: "answered",
-            end: { kind: "finished", reply: writing },
+            end: { kind: "finished", reply: `<<note ¶end+>>\n${writing}` },
           });
           await enteredAccept.at;
           request.progress?.({ kind: "taken", id: secondTurnId });
@@ -1334,7 +1206,9 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
         { openNoteEditor: editor },
       );
 
-      const hostMind = await env.core.createMind({ title: "Host", folderId: env.folder.id });
+      const created = await createAiOwnedNoteBefore(env, `Queued ${kind}`, opening);
+      aiMindId = created.mindId;
+      clientRef = created.client;
       const notice = translate("en", "agents.propose.replyFallbackOther");
       const landedEvents = new Map<string, NoteTurnEvent>();
       let resolveBoth!: () => void;
@@ -1350,7 +1224,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
 
       try {
         const first = await env.core.askInNote({
-          mindId: hostMind.id,
+          mindId: aiMindId,
           pairingId: env.pairing.id,
           words: "Write first.",
         });
@@ -1358,7 +1232,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
         await midWrite.at;
 
         const second = await env.core.askInNote({
-          mindId: hostMind.id,
+          mindId: aiMindId,
           pairingId: env.pairing.id,
           conversationId: first.conversationId,
           words: "Follow-up.",
@@ -1396,7 +1270,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
   );
 
   // protects=with conversation-files switch off, propose_changes still lands through openNoteEditor unchanged with no signal interference; fails_when=switch-off path changes behaviour
-  it("switch off: unchanged (start_writing absent, propose_changes applies through openNoteEditor)", async () => {
+  it("switch off: unchanged (propose_changes applies through openNoteEditor)", async () => {
     let clientRef: MindClient | null = null;
     let receivedSignal: AbortSignal | undefined;
     const editor: OpenNoteEditor = {
@@ -1499,7 +1373,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
       let aiMindId = "";
 
       const env = await setupEnv(
-        async (agent, request) => {
+        async (_agent, request) => {
           request.own?.meanwhile?.(
             (id) => {
               secondTurnId = id;
@@ -1507,23 +1381,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
             },
             () => false,
           );
-          const created = await createAiOwnedNote(
-            env.core,
-            agent,
-            env.folder.id,
-            `Taken ${mode}`,
-            opening,
-          );
-          aiMindId = created.mindId;
-          clientRef = created.client;
-
-          structured(
-            await agent.callTool({
-              name: "start_writing",
-              arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-            }),
-          );
-          request.progress?.({ kind: "said", text: writing });
+          request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${writing}` });
           midWrite.reached();
           await secondQueued.at;
 
@@ -1545,7 +1403,9 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
         { openNoteEditor: editor },
       );
 
-      const hostMind = await env.core.createMind({ title: "Host", folderId: env.folder.id });
+      const created = await createAiOwnedNoteBefore(env, `Taken ${mode}`, opening);
+      aiMindId = created.mindId;
+      clientRef = created.client;
       const notice = translate("en", "agents.propose.replyFallbackOther");
       const endedEvents = new Map<string, NoteTurnEvent>();
       let resolveBoth!: () => void;
@@ -1561,7 +1421,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
 
       try {
         const first = await env.core.askInNote({
-          mindId: hostMind.id,
+          mindId: aiMindId,
           pairingId: env.pairing.id,
           words: "Write directly.",
         });
@@ -1569,7 +1429,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
         await midWrite.at;
 
         const second = await env.core.askInNote({
-          mindId: hostMind.id,
+          mindId: aiMindId,
           pairingId: env.pairing.id,
           conversationId: first.conversationId,
           words: "Second turn.",
@@ -1692,7 +1552,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
     let aiMindId = "";
 
     const env = await setupEnv(
-      async (agent, request) => {
+      async (_agent, request) => {
         request.own?.meanwhile?.(
           (id) => {
             secondTurnId = id;
@@ -1700,29 +1560,13 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
           },
           () => false,
         );
-        const created = await createAiOwnedNote(
-          env.core,
-          agent,
-          env.folder.id,
-          "Answered apply wins",
-          opening,
-        );
-        aiMindId = created.mindId;
-        clientRef = created.client;
-
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: writing });
+        request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${writing}` });
         midWrite.reached();
         await secondQueued.at;
 
         request.progress?.({
           kind: "answered",
-          end: { kind: "finished", reply: writing },
+          end: { kind: "finished", reply: `<<note ¶end+>>\n${writing}` },
         });
         await enteredAccept.at;
         request.progress?.({ kind: "taken", id: secondTurnId });
@@ -1741,7 +1585,9 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
       { openNoteEditor: editor },
     );
 
-    const hostMind = await env.core.createMind({ title: "Host", folderId: env.folder.id });
+    const created = await createAiOwnedNoteBefore(env, "Answered apply wins", opening);
+    aiMindId = created.mindId;
+    clientRef = created.client;
     const endedEvents = new Map<string, NoteTurnEvent>();
     let resolveBoth!: () => void;
     const bothDone = new Promise<void>((resolve) => {
@@ -1756,7 +1602,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
 
     try {
       const first = await env.core.askInNote({
-        mindId: hostMind.id,
+        mindId: aiMindId,
         pairingId: env.pairing.id,
         words: "Write first.",
       });
@@ -1764,7 +1610,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
       await midWrite.at;
 
       const second = await env.core.askInNote({
-        mindId: hostMind.id,
+        mindId: aiMindId,
         pairingId: env.pairing.id,
         conversationId: first.conversationId,
         words: "Follow-up.",
@@ -1845,7 +1691,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
       let aiMindId = "";
 
       const env = await setupEnv(
-        async (agent, request) => {
+        async (_agent, request) => {
           request.own?.meanwhile?.(
             (id) => {
               secondTurnId = id;
@@ -1853,29 +1699,13 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
             },
             () => false,
           );
-          const created = await createAiOwnedNote(
-            env.core,
-            agent,
-            env.folder.id,
-            `Silent ${outcome}`,
-            opening,
-          );
-          aiMindId = created.mindId;
-          clientRef = created.client;
-
-          structured(
-            await agent.callTool({
-              name: "start_writing",
-              arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-            }),
-          );
-          request.progress?.({ kind: "said", text: writing });
+          request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${writing}` });
           midWrite.reached();
           await secondQueued.at;
 
           request.progress?.({
             kind: "answered",
-            end: { kind: "finished", reply: writing },
+            end: { kind: "finished", reply: `<<note ¶end+>>\n${writing}` },
           });
           await enteredAccept.at;
           request.progress?.({ kind: "taken", id: secondTurnId });
@@ -1893,7 +1723,9 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
         { openNoteEditor: editor, onRunFinally: () => runReturned.reached() },
       );
 
-      const hostMind = await env.core.createMind({ title: "Host", folderId: env.folder.id });
+      const created = await createAiOwnedNoteBefore(env, `Silent ${outcome}`, opening);
+      aiMindId = created.mindId;
+      clientRef = created.client;
       const notice = translate("en", "agents.propose.replyFallbackOther");
       const endedEvents = new Map<string, NoteTurnEvent>();
       let resolveBoth!: () => void;
@@ -1909,7 +1741,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
 
       try {
         const first = await env.core.askInNote({
-          mindId: hostMind.id,
+          mindId: aiMindId,
           pairingId: env.pairing.id,
           words: "Write with silent editor.",
         });
@@ -1917,7 +1749,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
         await midWrite.at;
 
         const second = await env.core.askInNote({
-          mindId: hostMind.id,
+          mindId: aiMindId,
           pairingId: env.pairing.id,
           conversationId: first.conversationId,
           words: "Follow-up.",
@@ -2010,7 +1842,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
     let aiMindId = "";
 
     const env = await setupEnv(
-      async (agent, request) => {
+      async (_agent, request) => {
         runCount += 1;
         if (runCount === 2) {
           return { kind: "finished", reply: thirdAnswer };
@@ -2022,27 +1854,14 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
           },
           () => false,
         );
-        const created = await createAiOwnedNote(
-          env.core,
-          agent,
-          env.folder.id,
-          "Two follow-ups",
-          opening,
-        );
-        aiMindId = created.mindId;
-        clientRef = created.client;
-
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: writing });
+        request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${writing}` });
         midWrite.reached();
         await bothQueued.at;
 
-        request.progress?.({ kind: "answered", end: { kind: "finished", reply: writing } });
+        request.progress?.({
+          kind: "answered",
+          end: { kind: "finished", reply: `<<note ¶end+>>\n${writing}` },
+        });
         await enteredAccept.at;
         request.progress?.({ kind: "taken", id: queuedIds[0] ?? "" });
         request.progress?.({ kind: "said", text: secondPartial });
@@ -2060,7 +1879,9 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
       { openNoteEditor: editor },
     );
 
-    const hostMind = await env.core.createMind({ title: "Host", folderId: env.folder.id });
+    const created = await createAiOwnedNoteBefore(env, "Two follow-ups", opening);
+    aiMindId = created.mindId;
+    clientRef = created.client;
     const endedEvents = new Map<string, NoteTurnEvent>();
     let resolveAll!: () => void;
     const allDone = new Promise<void>((resolve) => {
@@ -2075,7 +1896,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
 
     try {
       const first = await env.core.askInNote({
-        mindId: hostMind.id,
+        mindId: aiMindId,
         pairingId: env.pairing.id,
         words: "Write first.",
       });
@@ -2083,7 +1904,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
       await midWrite.at;
 
       const second = await env.core.askInNote({
-        mindId: hostMind.id,
+        mindId: aiMindId,
         pairingId: env.pairing.id,
         conversationId: first.conversationId,
         words: "Follow-up one.",
@@ -2092,7 +1913,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
       await env.core.sendNowInNote(second.conversationId, second.turnId);
 
       const third = await env.core.askInNote({
-        mindId: hostMind.id,
+        mindId: aiMindId,
         pairingId: env.pairing.id,
         conversationId: first.conversationId,
         words: "Follow-up two.",
@@ -2121,7 +1942,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
     }
   });
 
-  // protects=Box 3 on the host Note itself (#4392): when start_writing targets the AI-owned host Note open in the editor and Stop arrives while Turn 1's end is pending and the editor applies, Turn 1 lands with applied non-empty and changedCount > 0 (Undo offered), live and after restart; fails_when=host Note apply-wins is saved as stopped or loses applied/changedCount
+  // protects=Box 3 on the host Note itself (#4392): when a marker targets the AI-owned host Note open in the editor and Stop arrives while Turn 1's end is pending and the editor applies, Turn 1 lands with applied non-empty and changedCount > 0 (Undo offered), live and after restart; fails_when=host Note apply-wins is saved as stopped or loses applied/changedCount
   it("host Note open in editor: Stop when editor applies pending first turn keeps Turn 1 landed with applied and changedCount > 0", async () => {
     let clientRef: MindClient | null = null;
     const midWrite = gate();
@@ -2168,7 +1989,6 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
           aiHostMindId = created.mindId;
           return { kind: "finished", reply: "Created." };
         }
-        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
         request.own?.meanwhile?.(
           (id) => {
             secondTurnId = id;
@@ -2176,20 +1996,14 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
           },
           () => false,
         );
-        const read = structured<{ version: string }>(
-          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-        );
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId, version: read.version, paragraph: "¶end+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: writing });
+        request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${writing}` });
         midWrite.reached();
         await secondQueued.at;
 
-        request.progress?.({ kind: "answered", end: { kind: "finished", reply: writing } });
+        request.progress?.({
+          kind: "answered",
+          end: { kind: "finished", reply: `<<note ¶end+>>\n${writing}` },
+        });
         await enteredAccept.at;
         request.progress?.({ kind: "taken", id: secondTurnId });
         request.progress?.({ kind: "said", text: secondPartial });

@@ -6,6 +6,8 @@ import type { AgentHandedFile } from "../handedFiles";
 import type { AgentMindText, AgentReadMindInput } from "../mcpReadMind";
 import type { AgentPreloadAccess } from "../preloadMeetingTranscript";
 import type { AgentReadManyPassagesResult } from "../readOnePassage";
+import type { NoteWritePlace } from "../replyWritingMarker";
+import type { ReplyWritingLandControl, ReplyWritingLandResult } from "../replyWritingTypes";
 import type { ResultBound } from "../resultBound";
 import type { DraftTargetResolver } from "../streamedDrafts";
 import type { AgentWordFile, SaveAsWordInput } from "../wordFiles";
@@ -25,8 +27,6 @@ import type {
   AgentMindList,
   AgentProposed,
   AgentProposeInput,
-  AgentStartWritingInput,
-  AgentStartWritingResult,
 } from "./noteTypes";
 import type {
   AgentAnalysisInput,
@@ -91,6 +91,7 @@ export interface AgentAccess extends AgentPreloadAccess {
     mindId: string,
     front: Pick<ConversationRun["front"], "mindId" | "selection" | "reviseProposal">,
     version?: string,
+    versionlessInsert?: boolean,
   ): DraftTargetResolver | null;
   search(input: AgentSearchInput, signal?: AbortSignal): Promise<AgentSearchResult>;
   /** `search` with `phrases`: each sentence holding one, in every Document in scope (#3970). */
@@ -127,8 +128,14 @@ export interface AgentAccess extends AgentPreloadAccess {
    * in any other, as changes that wait for the User (#352).
    */
   proposeChanges(input: AgentProposeInput, callId?: string): Promise<AgentProposed>;
-  /** Validates a Note insertion place and routes the following reply stream into the Note (#4392). */
-  startWriting(input: AgentStartWritingInput): Promise<AgentStartWritingResult>;
+  /** Lands reply-stream text opened by `<<note ¶0+>>` or `<<note ¶end+>>` into `mindId` (#4392). */
+  landReplyWriting?(
+    mindId: string,
+    paragraph: NoteWritePlace,
+    text: string,
+    callId: string,
+    control?: ReplyWritingLandControl,
+  ): Promise<ReplyWritingLandResult>;
   /** Writes a new Note in one of the pairing's Folders (#3306): there at once, as the agent's text. */
   createMind(input: AgentCreateInput): Promise<AgentCreated>;
   /** Has a Note the agent wrote checked claim by claim against its Folder's Documents (#3317). */

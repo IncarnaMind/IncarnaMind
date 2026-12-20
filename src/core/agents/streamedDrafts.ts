@@ -95,7 +95,7 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
           : undefined;
       let draft = active.get(draftId);
       if (!draft) {
-        const target = input.resolveTarget(input.mindId, cleanVersion);
+        const target = input.resolveTarget(input.mindId, cleanVersion, input.versionlessInsert);
         if (!target) {
           if (cleanVersion !== undefined) markClosed(input.conversationId, draftId);
           return false;
@@ -105,6 +105,7 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
           conversationId: input.conversationId,
           mindId: input.mindId,
           ...(cleanVersion !== undefined ? { version: cleanVersion } : {}),
+          ...(input.versionlessInsert ? { versionlessInsert: true } : {}),
           mode: target.modeFor([]),
           revision: 0,
           emitted: false,
@@ -212,7 +213,7 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
             !canDrawWithoutVersion(
               change.paragraph,
               change.remove === true,
-              draft.resolver.emptyNote,
+              draft.resolver.emptyNote || draft.versionlessInsert === true,
               draft.held.size > 0,
             )
           ) {
@@ -320,6 +321,7 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
     noteChanged(mindId: string, touch: NoteTouch): void {
       for (const draft of [...active.values()]) {
         if (draft.mindId !== mindId) continue;
+        if (draft.versionlessInsert) continue;
         // Drawn without a version only because the Note was empty, which an edit may end.
         if (draft.version === undefined && draft.parts.size > 0) {
           const kept = redrawnOn(draft, draft.resolveTarget(mindId, draft.version));
@@ -363,20 +365,16 @@ export function createStreamedDrafts(emit: (event: NoteDraftEvent) => void) {
       const out: NoteDraftSnapshot[] = [];
       for (const draft of active.values()) {
         if (!draft.emitted || draft.parts.size === 0) continue;
+        const parts = [...draft.parts.values()]
+          .sort((a, b) => a.index - b.index)
+          .map(({ index, anchor, remove, text }) => ({ index, anchor, remove, text }));
         out.push({
           draftId: draft.draftId,
           conversationId: draft.conversationId,
           mindId: draft.mindId,
           mode: draft.mode,
           revision: draft.revision,
-          parts: [...draft.parts.values()]
-            .sort((a, b) => a.index - b.index)
-            .map((part) => ({
-              index: part.index,
-              anchor: part.anchor,
-              remove: part.remove,
-              text: part.text,
-            })),
+          parts,
         });
       }
       return out;

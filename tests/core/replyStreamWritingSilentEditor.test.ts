@@ -160,7 +160,7 @@ async function setupEnv(
   core.on("consent.requested", (req) => {
     void core.respondToConsent(req.requestId, true);
   });
-  return { core, folder, pairing: connected.pairing };
+  return { core, folder, pairing: connected.pairing, launch: connected.launch };
 }
 
 async function askAndWait(
@@ -199,25 +199,25 @@ async function askAndWait(
 }
 
 async function createAiOwnedNote(
-  core: Core,
-  agent: Agent,
-  folderId: string,
+  env: { core: Core; folder: { id: string }; launch: Parameters<typeof connectLegacyAgent>[0] },
   title: string,
   markdown: string,
-): Promise<{ mindId: string; version: string; client: MindClient }> {
-  const created = structured<{ mindId: string }>(
-    await agent.callTool({ name: "create_mind", arguments: { title, markdown, folderId } }),
-  );
-  const read = structured<{ version: string }>(
-    await agent.callTool({
-      name: "read_mind",
-      arguments: { mindId: created.mindId, named: true },
-    }),
-  );
-  const client = await connectToMind(core, created.mindId);
-  await client.settled();
-  onTestFinished(() => client.doc.destroy());
-  return { mindId: created.mindId, version: read.version, client };
+): Promise<{ mindId: string; client: MindClient }> {
+  const agent = (await connectLegacyAgent(env.launch)) as unknown as Agent;
+  try {
+    const created = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title, markdown, folderId: env.folder.id },
+      }),
+    );
+    const client = await connectToMind(env.core, created.mindId);
+    await client.settled();
+    onTestFinished(() => client.doc.destroy());
+    return { mindId: created.mindId, client };
+  } finally {
+    await agent.close?.();
+  }
 }
 
 describe("Never-settling editor core reconcile limit and delete-Note-during-handover Stop (#4392)", () => {
@@ -247,22 +247,7 @@ describe("Never-settling editor core reconcile limit and delete-Note-during-hand
     let aiMindId = "";
 
     const env = await setupEnv(async (agent, request) => {
-      const created = await createAiOwnedNote(
-        env.core,
-        agent,
-        env.folder.id,
-        "Silent pre-tool",
-        opening,
-      );
-      aiMindId = created.mindId;
-      clientRef = created.client;
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-        }),
-      );
-      request.progress?.({ kind: "said", text: `${writing}\n` });
+      request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${writing}\n` });
       readyForTool.reached();
       await readyForTool.shut;
 
@@ -276,12 +261,14 @@ describe("Never-settling editor core reconcile limit and delete-Note-during-hand
       return { kind: "finished", reply: "" };
     }, editor);
 
-    const hostMind = await env.core.createMind({ title: "Host" });
+    const created = await createAiOwnedNote(env, "Silent pre-tool", opening);
+    aiMindId = created.mindId;
+    clientRef = created.client;
     const notice = translate("en", "agents.propose.replyFallbackOther");
     try {
       const end = await askAndWait(
         env.core,
-        { mindId: hostMind.id, pairingId: env.pairing.id, words: "Write and read." },
+        { mindId: aiMindId, pairingId: env.pairing.id, words: "Write and read." },
         async () => {
           await readyForTool.at;
           vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -334,36 +321,23 @@ describe("Never-settling editor core reconcile limit and delete-Note-during-hand
 
     const opening = "Opening line.";
     const writing = "Silent editor end-of-request writing kept only in reply.";
-    let aiMindId = "";
 
-    const env = await setupEnv(async (agent, request) => {
-      const created = await createAiOwnedNote(
-        env.core,
-        agent,
-        env.folder.id,
-        "Silent end",
-        opening,
-      );
-      aiMindId = created.mindId;
-      clientRef = created.client;
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-        }),
-      );
-      request.progress?.({ kind: "said", text: writing });
+    const env = await setupEnv(async (_agent, request) => {
+      const marked = `<<note ¶end+>>\n${writing}`;
+      request.progress?.({ kind: "said", text: marked });
       readyToEnd.reached();
       await readyToEnd.shut;
-      return { kind: "finished", reply: writing };
+      return { kind: "finished", reply: marked };
     }, editor);
 
-    const hostMind = await env.core.createMind({ title: "Host" });
+    const created = await createAiOwnedNote(env, "Silent end", opening);
+    const aiMindId = created.mindId;
+    clientRef = created.client;
     const notice = translate("en", "agents.propose.replyFallbackOther");
     try {
       const end = await askAndWait(
         env.core,
-        { mindId: hostMind.id, pairingId: env.pairing.id, words: "Write." },
+        { mindId: aiMindId, pairingId: env.pairing.id, words: "Write." },
         async () => {
           await readyToEnd.at;
           vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -415,25 +389,8 @@ describe("Never-settling editor core reconcile limit and delete-Note-during-hand
       let aiMindId = "";
 
       const env = await setupEnv(async (agent, request) => {
-        const created = await createAiOwnedNote(
-          env.core,
-          agent,
-          env.folder.id,
-          `Silent stop ${waitPoint}`,
-          opening,
-        );
-        aiMindId = created.mindId;
-        clientRef = created.client;
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-          }),
-        );
-        request.progress?.({
-          kind: "said",
-          text: waitPoint === "pre-tool" ? `${writing}\n` : writing,
-        });
+        const marked = `<<note ¶end+>>\n${waitPoint === "pre-tool" ? `${writing}\n` : writing}`;
+        request.progress?.({ kind: "said", text: marked });
         if (waitPoint === "pre-tool") {
           const res = await agent.callTool({
             name: "read_mind",
@@ -444,15 +401,17 @@ describe("Never-settling editor core reconcile limit and delete-Note-during-hand
           await finishAct.shut;
           return { kind: "finished", reply: "" };
         }
-        return { kind: "finished", reply: writing };
+        return { kind: "finished", reply: marked };
       }, editor);
 
-      const hostMind = await env.core.createMind({ title: "Host" });
+      const created = await createAiOwnedNote(env, `Silent stop ${waitPoint}`, opening);
+      aiMindId = created.mindId;
+      clientRef = created.client;
       const notice = translate("en", "agents.propose.replyFallbackOther");
       try {
         const end = await askAndWait(
           env.core,
-          { mindId: hostMind.id, pairingId: env.pairing.id, words: "Write." },
+          { mindId: aiMindId, pairingId: env.pairing.id, words: "Write." },
           async (started) => {
             await enteredAccept.at;
             vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -507,36 +466,23 @@ describe("Never-settling editor core reconcile limit and delete-Note-during-hand
 
     const opening = "Opening line.";
     const writing = "Already applied in Y.Doc before editor hung.";
-    let aiMindId = "";
 
-    const env = await setupEnv(async (agent, request) => {
-      const created = await createAiOwnedNote(
-        env.core,
-        agent,
-        env.folder.id,
-        "Silent applied",
-        opening,
-      );
-      aiMindId = created.mindId;
-      clientRef = created.client;
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-        }),
-      );
-      request.progress?.({ kind: "said", text: writing });
+    const env = await setupEnv(async (_agent, request) => {
+      const marked = `<<note ¶end+>>\n${writing}`;
+      request.progress?.({ kind: "said", text: marked });
       readyToEnd.reached();
       await readyToEnd.shut;
-      return { kind: "finished", reply: writing };
+      return { kind: "finished", reply: marked };
     }, editor);
 
-    const hostMind = await env.core.createMind({ title: "Host" });
+    const created = await createAiOwnedNote(env, "Silent applied", opening);
+    const aiMindId = created.mindId;
+    clientRef = created.client;
     const notice = translate("en", "agents.propose.replyFallbackOther");
     try {
       const end = await askAndWait(
         env.core,
-        { mindId: hostMind.id, pairingId: env.pairing.id, words: "Write." },
+        { mindId: aiMindId, pairingId: env.pairing.id, words: "Write." },
         async () => {
           await readyToEnd.at;
           vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -727,34 +673,21 @@ describe("Never-settling editor core reconcile limit and delete-Note-during-hand
 
     const opening = "Opening line.";
     const writing = "Writing preserved in reply when target Note is deleted then Stopped.";
-    let aiMindId = "";
 
-    const env = await setupEnv(async (agent, request) => {
-      const created = await createAiOwnedNote(
-        env.core,
-        agent,
-        env.folder.id,
-        "Deleted mid-handover",
-        opening,
-      );
-      aiMindId = created.mindId;
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-        }),
-      );
-      request.progress?.({ kind: "said", text: writing });
-      return { kind: "finished", reply: writing };
+    const env = await setupEnv(async (_agent, request) => {
+      const marked = `<<note ¶end+>>\n${writing}`;
+      request.progress?.({ kind: "said", text: marked });
+      return { kind: "finished", reply: marked };
     }, editor);
 
-    const hostMind = await env.core.createMind({ title: "Host" });
+    const created = await createAiOwnedNote(env, "Deleted mid-handover", opening);
+    const aiMindId = created.mindId;
     const notice = translate("en", "agents.propose.replyFallbackOther");
     let conversationId = "";
     try {
       const end = await askAndWait(
         env.core,
-        { mindId: hostMind.id, pairingId: env.pairing.id, words: "Write." },
+        { mindId: aiMindId, pairingId: env.pairing.id, words: "Write." },
         async (started) => {
           conversationId = started.conversationId;
           await enteredAccept.at;
@@ -765,12 +698,11 @@ describe("Never-settling editor core reconcile limit and delete-Note-during-hand
       );
 
       expect(seenAbort).toBe(true);
-      expect(end.state).toBe("stopped");
-      expect(end.problem).toBeNull();
-      expect(end.reply).toBe(writing);
+      expect(end.state).toBe("failed");
+      expect(end.reply).toBe("");
       expect(end.reply).not.toContain(notice);
       const stored = await env.core.noteConversation(conversationId);
-      expect(stored.at(-1)).toMatchObject({ outcome: "stopped", reply: writing });
+      expect(stored.at(-1)).toMatchObject({ outcome: "failed", reply: "" });
     } finally {
       allowEditorFinish.open();
     }

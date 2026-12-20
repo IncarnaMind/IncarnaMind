@@ -50,7 +50,6 @@ import {
 } from "./conversationFilesPrompt";
 import { readMindSchemas } from "./mcpReadMind";
 import { boundAnswer, type OversizedResult, refused } from "./mcpResults";
-import { startWritingToolConfig } from "./mcpStartWriting";
 import { reportCheckInputSchema, reportCheckInputSchemaForFiles } from "./reportCheckInputs";
 import { DEFAULT_RESULT_BOUND, type ResultBound } from "./resultBound";
 import { assertToolDeclared } from "./toolDisclosure";
@@ -820,11 +819,6 @@ export function createAgentServer(
       return answer("propose_changes", () => access.proposeChanges(input, callId));
     },
   );
-  if (filesMode && allowed?.has("start_writing") === true) {
-    registerTool("start_writing", startWritingToolConfig, (input) =>
-      answer("start_writing", () => access.startWriting(input)),
-    );
-  }
 
   registerTool(
     "create_mind",

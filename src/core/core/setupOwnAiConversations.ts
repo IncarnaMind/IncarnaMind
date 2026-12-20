@@ -113,8 +113,8 @@ export function setupOwnAiConversations(ctx: Stage34) {
     noteFolderParts: (pairingId, mindId, startedVersion, deliveryVerified) =>
       agents.noteFolderParts(pairingId, mindId, startedVersion, deliveryVerified),
     examplesNotShared: (pairingId, mindId) => agents.examplesNotShared(pairingId, mindId),
-    draftTarget: (pairingId, mindId, front, version) =>
-      agents.draftTarget(pairingId, mindId, front, version),
+    draftTarget: (pairingId, mindId, front, version, versionlessInsert) =>
+      agents.draftTarget(pairingId, mindId, front, version, versionlessInsert),
     consented: (pairing) => hostedConsent(pairing, HOSTED_FLOW_SENDS),
     heldBack: hosted.heldBack,
     linkable: (mindId) => agents.askable(mindId).length > 0,

@@ -87,18 +87,6 @@ export interface AgentProposeInput {
   changes: AgentChange[];
 }
 
-export interface AgentStartWritingInput {
-  mindId: string;
-  /** One insertion place ending in `+` (`¶0+`, `¶end+`, `¶3+`, or `¶+`). */
-  paragraph: string;
-  /** `version` from `read_mind` with `named` or the last `propose_changes`; omit only for a first add into an empty Note. */
-  version?: string;
-}
-
-export interface AgentStartWritingResult {
-  message: string;
-}
-
 export interface AgentProposed extends AgentToldCitations {
   mindId: string;
   /**

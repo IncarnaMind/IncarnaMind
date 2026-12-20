@@ -154,12 +154,14 @@ interface Case {
   expectedNoteBlocks: readonly string[];
 }
 
+const MARKER = "<<note ¶end+>>\n";
+
 const cases: readonly Case[] = [
   {
     name: "1. said then written identically, no Tool call after (joined end.reply)",
     preSaid: [{ text: "The harbour is open." }],
     writingSaid: [{ text: "The harbour is open." }],
-    finalReply: "The harbour is open.\n\nThe harbour is open.",
+    finalReply: `The harbour is open.\n\n${MARKER}The harbour is open.`,
     expectedReply: "The harbour is open.",
     expectedNoteBlocks: ["Opening line.", "The harbour is open."],
   },
@@ -167,7 +169,7 @@ const cases: readonly Case[] = [
     name: "2. said then written identically, no Tool call after (last-part end.reply)",
     preSaid: [{ text: "The harbour is open." }],
     writingSaid: [{ text: "The harbour is open." }],
-    finalReply: "The harbour is open.",
+    finalReply: `${MARKER}The harbour is open.`,
     expectedReply: "The harbour is open.",
     expectedNoteBlocks: ["Opening line.", "The harbour is open."],
   },
@@ -175,7 +177,7 @@ const cases: readonly Case[] = [
     name: "3. said, then written with one word changed (no Tool call after)",
     preSaid: [{ text: "The harbour is open." }],
     writingSaid: [{ text: "The harbour is closed." }],
-    finalReply: "The harbour is open.\n\nThe harbour is closed.",
+    finalReply: `The harbour is open.\n\n${MARKER}The harbour is closed.`,
     expectedReply: "The harbour is open.",
     expectedNoteBlocks: ["Opening line.", "The harbour is closed."],
   },
@@ -183,7 +185,7 @@ const cases: readonly Case[] = [
     name: "4. said, then written as a strict prefix of pre-writing prose (no Tool call after)",
     preSaid: [{ text: "The harbour is open today." }],
     writingSaid: [{ text: "The harbour is open" }],
-    finalReply: "The harbour is open today.\n\nThe harbour is open",
+    finalReply: `The harbour is open today.\n\n${MARKER}The harbour is open`,
     expectedReply: "The harbour is open today.",
     expectedNoteBlocks: ["Opening line.", "The harbour is open"],
   },
@@ -194,7 +196,7 @@ const cases: readonly Case[] = [
       { text: "The harbour is open.", partId: "p2" },
     ],
     writingSaid: [{ text: "The harbour is open.", partId: "w1" }],
-    finalReply: "The harbour is open.\n\nThe harbour is open.\n\nThe harbour is open.",
+    finalReply: `The harbour is open.\n\nThe harbour is open.\n\n${MARKER}The harbour is open.`,
     expectedReply: "The harbour is open.\n\nThe harbour is open.",
     expectedNoteBlocks: ["Opening line.", "The harbour is open."],
   },
@@ -202,7 +204,7 @@ const cases: readonly Case[] = [
     name: "6. said twice (no partIds), then written identically (no Tool call after)",
     preSaid: [{ text: "The harbour is open." }, { text: "The harbour is open." }],
     writingSaid: [{ text: "The harbour is open." }],
-    finalReply: "The harbour is open.\n\nThe harbour is open.\n\nThe harbour is open.",
+    finalReply: `The harbour is open.\n\nThe harbour is open.\n\n${MARKER}The harbour is open.`,
     expectedReply: "The harbour is open.\n\nThe harbour is open.",
     expectedNoteBlocks: ["Opening line.", "The harbour is open."],
   },
@@ -212,7 +214,7 @@ const cases: readonly Case[] = [
     writingSaid: [{ text: "The harbour is open." }],
     toolAfter: true,
     postSaid: ["The harbour is open."],
-    finalReply: "The harbour is open.\n\nThe harbour is open.",
+    finalReply: `${MARKER}The harbour is open.\n\nThe harbour is open.`,
     expectedReply: "The harbour is open.",
     expectedNoteBlocks: ["Opening line.", "The harbour is open."],
   },
@@ -222,7 +224,7 @@ const cases: readonly Case[] = [
     writingSaid: [{ text: "The harbour is open." }],
     toolAfter: true,
     postSaid: ["Done."],
-    finalReply: "The harbour is open.\n\nThe harbour is open.\n\nDone.",
+    finalReply: `The harbour is open.\n\n${MARKER}The harbour is open.\n\nDone.`,
     expectedReply: "The harbour is open.\n\nDone.",
     expectedNoteBlocks: ["Opening line.", "The harbour is open."],
   },
@@ -230,7 +232,7 @@ const cases: readonly Case[] = [
     name: "9. Chinese without spaces, said then written identically (no Tool call after)",
     preSaid: [{ text: "渡轮全年运送了乘客。" }],
     writingSaid: [{ text: "渡轮全年运送了乘客。" }],
-    finalReply: "渡轮全年运送了乘客。渡轮全年运送了乘客。",
+    finalReply: `渡轮全年运送了乘客。${MARKER}渡轮全年运送了乘客。`,
     expectedReply: "渡轮全年运送了乘客。",
     expectedNoteBlocks: ["Opening line.", "渡轮全年运送了乘客。"],
   },
@@ -238,7 +240,7 @@ const cases: readonly Case[] = [
     name: "10. heading said then written identically (no Tool call after)",
     preSaid: [{ text: "## Harbour summary" }],
     writingSaid: [{ text: "## Harbour summary" }],
-    finalReply: "## Harbour summary\n\n## Harbour summary",
+    finalReply: `## Harbour summary\n\n${MARKER}## Harbour summary`,
     expectedReply: "## Harbour summary",
     expectedNoteBlocks: ["Opening line.", "Harbour summary"],
   },
@@ -246,7 +248,7 @@ const cases: readonly Case[] = [
     name: "11. genuine unstreamed tail after pre-writing prose still lands once",
     preSaid: [{ text: "The harbour is open." }],
     writingSaid: [{ text: "The harbour is open" }],
-    finalReply: "The harbour is open.\n\nThe harbour is open all winter.",
+    finalReply: `The harbour is open.\n\n${MARKER}The harbour is open all winter.`,
     expectedReply: "The harbour is open.",
     expectedNoteBlocks: ["Opening line.", "The harbour is open all winter."],
   },
@@ -254,7 +256,7 @@ const cases: readonly Case[] = [
     name: "12. joined reply, a paragraph after the streamed writing: closing words or the writing's last part, kept in both (EN)",
     preSaid: [{ text: "Checked the harbour log." }],
     writingSaid: [{ text: WRITING }],
-    finalReply: `Checked the harbour log.\n\n${WRITING}\n\n${CLOSING}`,
+    finalReply: `Checked the harbour log.\n\n${MARKER}${WRITING}\n\n${CLOSING}`,
     expectedReply: `Checked the harbour log.\n\n${CLOSING}`,
     expectedNoteBlocks: [...WRITTEN_BLOCKS, CLOSING],
   },
@@ -262,8 +264,7 @@ const cases: readonly Case[] = [
     name: "13. joined reply, a paragraph after the streamed writing: closing words or the writing's last part, kept in both (zh-CN)",
     preSaid: [{ text: "已查看港口日志。" }],
     writingSaid: [{ text: "## 调查结果\n\n渡轮运送了21.2万名乘客。" }],
-    finalReply:
-      "已查看港口日志。\n\n## 调查结果\n\n渡轮运送了21.2万名乘客。\n\n如需按月细分请告诉我。",
+    finalReply: `已查看港口日志。\n\n${MARKER}## 调查结果\n\n渡轮运送了21.2万名乘客。\n\n如需按月细分请告诉我。`,
     expectedReply: "已查看港口日志。\n\n如需按月细分请告诉我。",
     expectedNoteBlocks: [
       "Opening line.",
@@ -273,10 +274,10 @@ const cases: readonly Case[] = [
     ],
   },
   {
-    name: "14. nothing streamed after start_writing, last-part reply begins with sentence just said (EN)",
+    name: "14. nothing streamed after marker, last-part reply begins with sentence just said (EN)",
     preSaid: [{ text: "The harbour is open all winter." }],
     writingSaid: [],
-    finalReply: "The harbour is open all winter. Ferries run every hour.",
+    finalReply: `${MARKER}The harbour is open all winter. Ferries run every hour.`,
     expectedReply: "The harbour is open all winter.",
     expectedNoteBlocks: [
       "Opening line.",
@@ -284,10 +285,10 @@ const cases: readonly Case[] = [
     ],
   },
   {
-    name: "15. nothing streamed after start_writing, last-part reply begins with sentence just said (zh-CN without spaces)",
+    name: "15. nothing streamed after marker, last-part reply begins with sentence just said (zh-CN without spaces)",
     preSaid: [{ text: "港口整个冬季开放。" }],
     writingSaid: [],
-    finalReply: "港口整个冬季开放。渡轮每小时一班。",
+    finalReply: `${MARKER}港口整个冬季开放。渡轮每小时一班。`,
     expectedReply: "港口整个冬季开放。",
     expectedNoteBlocks: ["Opening line.", "港口整个冬季开放。渡轮每小时一班。"],
   },
@@ -295,7 +296,7 @@ const cases: readonly Case[] = [
     name: "16. nothing said before the writing, a paragraph after it: kept in both",
     preSaid: [],
     writingSaid: [{ text: WRITING }],
-    finalReply: `${WRITING}\n\n${CLOSING}`,
+    finalReply: `${MARKER}${WRITING}\n\n${CLOSING}`,
     expectedReply: CLOSING,
     expectedNoteBlocks: [...WRITTEN_BLOCKS, CLOSING],
   },
@@ -303,7 +304,7 @@ const cases: readonly Case[] = [
     name: "17. the reply holds only the last part, a paragraph after the writing: kept in both",
     preSaid: [{ text: "Checked the harbour log." }],
     writingSaid: [{ text: WRITING }],
-    finalReply: `${WRITING}\n\n${CLOSING}`,
+    finalReply: `${MARKER}${WRITING}\n\n${CLOSING}`,
     expectedReply: `Checked the harbour log.\n\n${CLOSING}`,
     expectedNoteBlocks: [...WRITTEN_BLOCKS, CLOSING],
   },
@@ -311,7 +312,7 @@ const cases: readonly Case[] = [
     name: "18. the stream stopped after a paragraph break: what follows is the writing's last part",
     preSaid: [{ text: "Checked the harbour log." }],
     writingSaid: [{ text: `${WRITING}\n\n` }],
-    finalReply: `Checked the harbour log.\n\n${WRITING}\n\n${LAST_PART}`,
+    finalReply: `Checked the harbour log.\n\n${MARKER}${WRITING}\n\n${LAST_PART}`,
     expectedReply: "Checked the harbour log.",
     expectedNoteBlocks: [...WRITTEN_BLOCKS, LAST_PART],
   },
@@ -319,7 +320,7 @@ const cases: readonly Case[] = [
     name: "19. the stream stopped at a paragraph end, a further paragraph: kept in both",
     preSaid: [{ text: "Checked the harbour log." }],
     writingSaid: [{ text: WRITING }],
-    finalReply: `Checked the harbour log.\n\n${WRITING}\n\n${LAST_PART}`,
+    finalReply: `Checked the harbour log.\n\n${MARKER}${WRITING}\n\n${LAST_PART}`,
     expectedReply: `Checked the harbour log.\n\n${LAST_PART}`,
     expectedNoteBlocks: [...WRITTEN_BLOCKS, LAST_PART],
   },
@@ -327,7 +328,7 @@ const cases: readonly Case[] = [
     name: "20. parts joined with nothing, a paragraph after the writing: the writing's last part",
     preSaid: [{ text: "Checked the harbour log." }],
     writingSaid: [{ text: WRITING }],
-    finalReply: `Checked the harbour log.${WRITING}\n\n${LAST_PART}`,
+    finalReply: `Checked the harbour log.${MARKER}${WRITING}\n\n${LAST_PART}`,
     expectedReply: "Checked the harbour log.",
     expectedNoteBlocks: [...WRITTEN_BLOCKS, LAST_PART],
   },
@@ -335,7 +336,7 @@ const cases: readonly Case[] = [
     name: "21. parts joined with one newline, a paragraph after the writing: the writing's last part",
     preSaid: [{ text: "Checked the harbour log." }],
     writingSaid: [{ text: WRITING }],
-    finalReply: `Checked the harbour log.\n${WRITING}\n\n${LAST_PART}`,
+    finalReply: `Checked the harbour log.\n${MARKER}${WRITING}\n\n${LAST_PART}`,
     expectedReply: "Checked the harbour log.",
     expectedNoteBlocks: [...WRITTEN_BLOCKS, LAST_PART],
   },
@@ -343,7 +344,7 @@ const cases: readonly Case[] = [
     name: "22. parts joined with nothing, words right after the writing: kept in both (zh-CN)",
     preSaid: [{ text: "已查看港口日志。" }],
     writingSaid: [{ text: "## 调查结果\n\n渡轮运送了21.2万名乘客。" }],
-    finalReply: "已查看港口日志。## 调查结果\n\n渡轮运送了21.2万名乘客。如需按月细分请告诉我。",
+    finalReply: `已查看港口日志。${MARKER}## 调查结果\n\n渡轮运送了21.2万名乘客。如需按月细分请告诉我。`,
     expectedReply: "已查看港口日志。如需按月细分请告诉我。",
     expectedNoteBlocks: [
       "Opening line.",
@@ -355,7 +356,7 @@ const cases: readonly Case[] = [
     name: "23. parts joined with one newline, words on the next line: kept in both",
     preSaid: [{ text: "Checked the harbour log." }],
     writingSaid: [{ text: WRITING }],
-    finalReply: `Checked the harbour log.\n${WRITING}\n${CLOSING}`,
+    finalReply: `Checked the harbour log.\n${MARKER}${WRITING}\n${CLOSING}`,
     expectedReply: `Checked the harbour log.\n\n${CLOSING}`,
     // One newline lands as a line break inside the paragraph, which holds no text of its own.
     expectedNoteBlocks: [
@@ -368,7 +369,7 @@ const cases: readonly Case[] = [
     name: "24. nothing said before the writing, the stream stopped mid-sentence: the writing's last part",
     preSaid: [],
     writingSaid: [{ text: "The harbour is open" }],
-    finalReply: "The harbour is open all winter.",
+    finalReply: `${MARKER}The harbour is open all winter.`,
     expectedReply: "",
     expectedNoteBlocks: ["Opening line.", "The harbour is open all winter."],
   },
@@ -376,7 +377,7 @@ const cases: readonly Case[] = [
     name: "25. nothing said before the writing, the stream stopped inside an open code block",
     preSaid: [],
     writingSaid: [{ text: "~~~text\nJanuary: 12" }],
-    finalReply: "~~~text\nJanuary: 12\n\nFebruary: 16\n~~~",
+    finalReply: `${MARKER}~~~text\nJanuary: 12\n\nFebruary: 16\n~~~`,
     expectedReply: "",
     expectedNoteBlocks: ["Opening line.", "January: 12\n\nFebruary: 16"],
   },
@@ -384,22 +385,19 @@ const cases: readonly Case[] = [
     name: "26. nothing said before the writing, a paragraph after a closed code block: kept in both",
     preSaid: [],
     writingSaid: [{ text: "~~~text\nJanuary: 12\n~~~" }],
-    finalReply: `~~~text\nJanuary: 12\n~~~\n\n${CLOSING}`,
+    finalReply: `${MARKER}~~~text\nJanuary: 12\n~~~\n\n${CLOSING}`,
     expectedReply: CLOSING,
     expectedNoteBlocks: ["Opening line.", "January: 12", CLOSING],
   },
 ];
 
-describe("Same sentence said before start_writing and then written (#4392 box 6)", {
+describe("Same sentence said before marker and then written (#4392 box 6)", {
   timeout: 60_000,
 }, () => {
-  // protects=a sentence said before start_writing stays in the reply and lands once in the Note across all shapes, and words after a streamed writing stand in the reply when they are closing words, in the Note when they are the writing's last part, and in both when the two can't be told apart; fails_when=finalWritingTail lands the writing twice, drops a real last part from the Note, or drops closing words from the reply
+  // protects=a sentence said before a marker stays in the reply and lands once in the Note across all shapes, and words after a streamed writing stand in the reply when they are closing words, in the Note when they are the writing's last part, and in both when the two can't be told apart; fails_when=unstreamedReplyTail lands the writing twice, drops a real last part from the Note, or drops closing words from the reply
   it.each(cases)("$name", async (tc) => {
     const env = await setupEnv(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
       for (const pre of tc.preSaid) {
         request.progress?.({
           kind: "said",
@@ -407,19 +405,20 @@ describe("Same sentence said before start_writing and then written (#4392 box 6)
           ...(pre.partId && { partId: pre.partId }),
         });
       }
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶1+", version: read.version },
-        }),
-      );
-      for (const w of tc.writingSaid) {
-        const text = tc.toolAfter && !w.text.includes("\n") ? `${w.text}\n` : w.text;
-        request.progress?.({
-          kind: "said",
-          text,
-          ...(w.partId && { partId: w.partId }),
-        });
+      if (tc.writingSaid.length === 0) {
+        request.progress?.({ kind: "said", text: MARKER });
+      } else {
+        for (let i = 0; i < tc.writingSaid.length; i += 1) {
+          const w = tc.writingSaid[i];
+          if (!w) continue;
+          const raw = i === 0 ? `${MARKER}${w.text}` : w.text;
+          const text = tc.toolAfter && !w.text.includes("\n") ? `${raw}\n` : raw;
+          request.progress?.({
+            kind: "said",
+            text,
+            ...(w.partId && { partId: w.partId }),
+          });
+        }
       }
       if (tc.toolAfter) {
         structured(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
@@ -450,60 +449,9 @@ describe("Same sentence said before start_writing and then written (#4392 box 6)
   });
 });
 
-describe("Writing into another Note and ending in a writing (#4392 box 6)", {
+describe("Ending in a writing (#4392 box 6)", {
   timeout: 60_000,
 }, () => {
-  // protects=writing the same sentence said before start_writing into ANOTHER Note (no Tool call after) places it once in the target Note, leaves the host Note unchanged, and keeps it once in the reply; fails_when=target Note receives the sentence twice
-  it("lands writing once in another Note when the same sentence was said before start_writing", async () => {
-    let targetMindId = "";
-    const sentence = "Harbour cargo reached a five-year high.";
-    const env = await setupEnv(async (agent, request) => {
-      const read = structured<{ version: string }>(
-        await agent.callTool({
-          name: "read_mind",
-          arguments: { mindId: targetMindId, named: true },
-        }),
-      );
-      request.progress?.({ kind: "said", text: sentence });
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId: targetMindId, paragraph: "¶1+", version: read.version },
-        }),
-      );
-      request.progress?.({ kind: "said", text: sentence });
-      return { kind: "finished", reply: `${sentence}\n\n${sentence}` };
-    });
-
-    const hostMind = await env.core.createMind({ title: "Host", folderId: env.folder.id });
-    const targetMind = await env.core.createMind({ title: "Other Note", folderId: env.folder.id });
-    targetMindId = targetMind.id;
-
-    const hostClient = await connectToMind(env.core, hostMind.id);
-    await writeMind(hostClient, [note("Host opening.")]);
-    await hostClient.settled();
-    hostClient.doc.destroy();
-
-    const targetClient = await connectToMind(env.core, targetMind.id);
-    await writeMind(targetClient, [note("Other opening.")]);
-    await targetClient.settled();
-    targetClient.doc.destroy();
-
-    const end = await env.waitEnd(
-      await env.core.askInNote({
-        mindId: hostMind.id,
-        pairingId: env.pairing.id,
-        words: "Write into the other note",
-      }),
-    );
-
-    expect(end.state).toBe("landed");
-    expect(end.problem).toBeNull();
-    expect(end.reply).toBe(sentence);
-    expect(await readNoteTextblocks(env.core, hostMind.id)).toEqual(["Host opening."]);
-    expect(await readNoteTextblocks(env.core, targetMind.id)).toEqual(["Other opening.", sentence]);
-  });
-
   // protects=a request whose last act is a writing with no closing words ends on the change card without any app-composed closing line: the kept reply (live and persisted) holds only words the AI itself said, nothing of ours and nothing of the written text (#4392 comment 7722210372); fails_when=the app composes a closing line, leaks written text into the reply, or omits the change card
   it("ends on the change card with only the AI's own words when a request finishes in a writing", async () => {
     const scenarios = [
@@ -522,24 +470,15 @@ describe("Writing into another Note and ending in a writing (#4392 box 6)", {
     ];
 
     let active = scenarios[0];
-    const env = await setupEnv(async (agent, request) => {
+    const env = await setupEnv(async (_agent, request) => {
       const scenario = active;
       if (!scenario) throw new Error("Missing scenario");
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
       for (const line of scenario.preSaid) {
         request.progress?.({ kind: "said", text: line });
       }
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶1+", version: read.version },
-        }),
-      );
-      request.progress?.({ kind: "said", text: scenario.written });
-      const finalReply = [...scenario.preSaid, scenario.written].join("\n\n");
+      const marked = `${MARKER}${scenario.written}`;
+      request.progress?.({ kind: "said", text: marked });
+      const finalReply = [...scenario.preSaid, marked].join("\n\n");
       return { kind: "finished", reply: finalReply };
     });
 

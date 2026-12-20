@@ -178,16 +178,7 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
     const env = await setupEnv(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
       request.progress?.({ kind: "said", text: "Checking the harbour notes." });
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶1+", version: read.version },
-        }),
-      );
-      request.progress?.({ kind: "said", text: "Unplaced paragraph body.\n" });
+      request.progress?.({ kind: "said", text: "<<note ¶end+>>\nUnplaced paragraph body.\n" });
       midStream.reached();
       await bumped.shut;
       // Calling another tool flushes the writing mid-turn and tells the AI it was not placed.
@@ -230,87 +221,6 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
     expect(end.applied).toEqual([]);
     expect(secondToolRefusal).toMatch(/not placed/i);
     expect(secondToolRefusal).toMatch(/newer IncarnaMind/i);
-
-    // 1b. Direct start_writing on a newer-schema Note returns the newer-IncarnaMind message, not generic failure.
-    let directError = "";
-    const envDirect = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      directError = refusal(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶0+" },
-        }),
-      );
-      return { kind: "finished", reply: "Cannot edit this note." };
-    });
-    const newerMind = await envDirect.core.createMind({
-      title: "Already newer",
-      folderId: envDirect.folder.id,
-    });
-    const newerClient = await connectToMind(envDirect.core, newerMind.id);
-    newerClient.doc.transact(() => {
-      newerClient.doc
-        .getMap(MIND_SETTINGS_FIELD)
-        .set(CONTENT_SCHEMA_VERSION_KEY, CONTENT_SCHEMA_VERSION + 1);
-    });
-    await newerClient.settled();
-    await envDirect.waitEnd(
-      await envDirect.core.askInNote({
-        mindId: newerMind.id,
-        pairingId: envDirect.pairing.id,
-        words: "Write here",
-      }),
-    );
-    newerClient.doc.destroy();
-    expect(directError).toMatch(/newer IncarnaMind/i);
-    expect(directError).not.toMatch(/Something went wrong/i);
-
-    // 1c. Writing targeting another Note in scope that is deleted before landing, after prior prose
-    // and followed by "Done.", must fail (never landed/null) and tell the AI on the next tool call.
-    const midOther = gate();
-    const deletedOther = gate();
-    let otherToolRefusal = "";
-    let otherMindId = "";
-    const envOther = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      request.progress?.({ kind: "said", text: "Updating the linked note." });
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId: otherMindId, paragraph: "¶0+" },
-        }),
-      );
-      request.progress?.({ kind: "said", text: "Text for deleted note.\n" });
-      midOther.reached();
-      await deletedOther.shut;
-      otherToolRefusal = refusal(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
-      request.progress?.({ kind: "said", text: "Done." });
-      return { kind: "finished", reply: "Done." };
-    });
-    const hostMind = await envOther.core.createMind({
-      title: "Host note",
-      folderId: envOther.folder.id,
-    });
-    const otherMind = await envOther.core.createMind({
-      title: "Other note",
-      folderId: envOther.folder.id,
-    });
-    otherMindId = otherMind.id;
-    const otherStart = await envOther.core.askInNote({
-      mindId: hostMind.id,
-      pairingId: envOther.pairing.id,
-      words: "Write into the other note",
-    });
-    await midOther.at;
-    await envOther.core.deleteMind(otherMind.id);
-    deletedOther.open();
-    const otherEnd = await envOther.waitEnd(otherStart);
-    expect(otherEnd.state).toBe("failed");
-    expect(otherEnd.problem).toBe("failed");
-    expect(otherEnd.applied).toEqual([]);
-    expect(otherToolRefusal).toMatch(/not placed/i);
   });
 
   it("Box 2: Stop during a writing keeps pre-writing prose and streamed writing; read-only Note ending normally keeps pre-writing prose", async () => {
@@ -318,16 +228,9 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
     const midStream = gate();
     const stopped = gate();
     const envStop = await setupEnv(
-      async (agent, request) => {
-        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      async (_agent, request) => {
         request.progress?.({ kind: "said", text: "Checking the harbour log first." });
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId, paragraph: "¶0+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: "Half of the aborted writing" });
+        request.progress?.({ kind: "said", text: "<<note ¶0+>>\nHalf of the aborted writing" });
         midStream.reached();
         await stopped.shut;
         return { kind: "failed", reason: "other" };
@@ -353,24 +256,14 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
     // 2b. Read-only pairing (switched to read-only before landing) ending normally keeps pre-writing prose.
     const midRo = gate();
     const switchedRo = gate();
-    const envRo = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+    const envRo = await setupEnv(async (_agent, request) => {
       request.progress?.({ kind: "said", text: "I read the files before writing." });
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶1+", version: read.version },
-        }),
-      );
-      request.progress?.({ kind: "said", text: "Unplaced read-only writing." });
+      request.progress?.({ kind: "said", text: "<<note ¶end+>>\nUnplaced read-only writing." });
       midRo.reached();
       await switchedRo.shut;
       return {
         kind: "finished",
-        reply: "I read the files before writing.\n\nUnplaced read-only writing.",
+        reply: "I read the files before writing.\n\n<<note ¶end+>>\nUnplaced read-only writing.",
       };
     });
     const mindRo = await envRo.core.createMind({
@@ -398,24 +291,14 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
     // 2c. Newer-schema Note ending normally keeps pre-writing prose and drops unplaced writing text.
     const midNewer = gate();
     const bumpedNewer = gate();
-    const envNewer = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+    const envNewer = await setupEnv(async (_agent, request) => {
       request.progress?.({ kind: "said", text: "Checked the harbour notes first." });
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶1+", version: read.version },
-        }),
-      );
-      request.progress?.({ kind: "said", text: "Unplaced newer-schema writing." });
+      request.progress?.({ kind: "said", text: "<<note ¶end+>>\nUnplaced newer-schema writing." });
       midNewer.reached();
       await bumpedNewer.shut;
       return {
         kind: "finished",
-        reply: "Checked the harbour notes first.\n\nUnplaced newer-schema writing.",
+        reply: "Checked the harbour notes first.\n\n<<note ¶end+>>\nUnplaced newer-schema writing.",
       };
     });
     const mindNewer = await envNewer.core.createMind({
@@ -480,7 +363,7 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
         name: "joined writing line + closing starting with writing still strips writing line only",
         written: "The",
         postSaid: "The end of it.",
-        finalReply: "The\n\nThe end of it.",
+        finalReply: "<<note ¶0+>>\nThe\n\nThe end of it.",
         expectedReply: "The end of it.",
       },
     ];
@@ -490,13 +373,7 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
         async (agent, request) => {
           const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
           if (tc.preSaid) request.progress?.({ kind: "said", text: tc.preSaid });
-          structured(
-            await agent.callTool({
-              name: "start_writing",
-              arguments: { mindId, paragraph: "¶0+" },
-            }),
-          );
-          request.progress?.({ kind: "said", text: `${tc.written}\n` });
+          request.progress?.({ kind: "said", text: `<<note ¶0+>>\n${tc.written}\n` });
           await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } });
           if (tc.postSaid) request.progress?.({ kind: "said", text: tc.postSaid });
           return { kind: "finished", reply: tc.finalReply };
@@ -518,41 +395,26 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
 
   it("Box 4: an earlier writing kept as a fallback reply survives a later Stop or Local mode cut-off", async () => {
     for (const cutOff of ["stop", "localMode"] as const) {
-      const midFirst = gate();
-      const noteEdited = gate();
       const midSecond = gate();
       const cutApplied = gate();
+      const oversizedFirst = `First writing kept in reply.\n\n${"x".repeat(100_050)}`;
       const env = await setupEnv(
         async (agent, request) => {
           const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-          const read = structured<{ version: string }>(
-            await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-          );
-          structured(
-            await agent.callTool({
-              name: "start_writing",
-              arguments: { mindId, paragraph: "¶1+", version: read.version },
-            }),
-          );
-          request.progress?.({ kind: "said", text: "First writing kept in reply.\n" });
-          midFirst.reached();
-          await noteEdited.shut;
-          // Flushing via read_mind lands Writing #1 against a changed Note -> fallback reply saved
-          // and first tool call tells the AI Writing #1 was not placed; retry reads fresh version.
+          request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${oversizedFirst}\n` });
+          // Flushing via read_mind fails Writing #1 as too-long -> fallback reply saved
+          // and first tool call tells the AI Writing #1 was not placed; retry succeeds.
           const firstFlushNotice = refusal(
             await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
           );
           expect(firstFlushNotice).toMatch(/not placed/i);
-          const reread = structured<{ version: string }>(
+          structured(
             await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
           );
-          structured(
-            await agent.callTool({
-              name: "start_writing",
-              arguments: { mindId, paragraph: "¶1+", version: reread.version },
-            }),
-          );
-          request.progress?.({ kind: "said", text: "Second writing cut off mid-stream." });
+          request.progress?.({
+            kind: "said",
+            text: "<<note ¶end+>>\nSecond writing cut off mid-stream.",
+          });
           midSecond.reached();
           await cutApplied.shut;
           return { kind: "failed", reason: "other" };
@@ -573,10 +435,6 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
         pairingId: env.pairing.id,
         words: "Write two sections",
       });
-      await midFirst.at;
-      await writeMind(client, [note("Initial paragraph edited by User.")]);
-      await client.settled();
-      noteEdited.open();
 
       await midSecond.at;
       if (cutOff === "stop" && start.kind === "started") {
@@ -591,7 +449,7 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
 
       expect(end.state, cutOff).toBe(cutOff === "stop" ? "stopped" : "failed");
       expect(end.reply, cutOff).toContain("First writing kept in reply.");
-      expect(end.reply, cutOff).toMatch(/note changed while it was being written/i);
+      expect(end.reply, cutOff).toMatch(/too long/i);
       if (cutOff === "stop") {
         expect(end.reply, cutOff).toContain("Second writing cut off mid-stream.");
       } else {
@@ -609,8 +467,7 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
       let secondTurnId = "";
 
       const env = await setupEnv(
-        async (agent, request) => {
-          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+        async (_agent, request) => {
           request.own?.meanwhile?.(
             (id) => {
               secondTurnId = id;
@@ -618,19 +475,14 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
             },
             () => false,
           );
-          structured(
-            await agent.callTool({
-              name: "start_writing",
-              arguments: { mindId, paragraph: "¶0+" },
-            }),
-          );
-          request.progress?.({ kind: "said", text: "First queued writing text." });
+          const firstText = "<<note ¶0+>>\nFirst queued writing text.";
+          request.progress?.({ kind: "said", text: firstText });
           midWrite.reached();
           await secondQueued.at;
           // Request 1 answers (starting its async landing via propose_changes) while Request 2 is taken and ends immediately.
           request.progress?.({
             kind: "answered",
-            end: { kind: "finished", reply: "First queued writing text." },
+            end: { kind: "finished", reply: firstText },
           });
           await firstLandingEntered.at;
           request.progress?.({ kind: "taken", id: secondTurnId });
@@ -710,8 +562,7 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
     const takeQueued = gate();
     let takeSecondTurnId = "";
     const envTake = await setupEnv(
-      async (agent, request) => {
-        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      async (_agent, request) => {
         request.own?.meanwhile?.(
           (id) => {
             takeSecondTurnId = id;
@@ -719,13 +570,7 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
           },
           () => false,
         );
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId, paragraph: "¶0+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: "Direct taken writing text." });
+        request.progress?.({ kind: "said", text: "<<note ¶0+>>\nDirect taken writing text." });
         midTake.reached();
         await takeQueued.at;
         request.progress?.({ kind: "taken", id: takeSecondTurnId });
@@ -783,7 +628,7 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
     expect(takeEnd2.applied).toEqual([]);
   });
 
-  // protects=when an arriving start_writing is cleared without Stop (drain time limit, lost access, or unshared), its unlanded words are never recorded as a landed writing segment that strips text out of a finished reply (#4392, #4501); fails_when=clearActive writes unlanded chunks into entry.segment.text without Stop so stripWrittenSegments removes matching words from the finished reply
+  // protects=when an arriving marker writing is cleared without Stop (drain time limit, lost access, or unshared), its unlanded words are never recorded as a landed writing segment that strips text out of a finished reply (#4392, #4501); fails_when=clearActive writes unlanded chunks into entry.segment.text without Stop so stripWrittenSegments removes matching words from the finished reply
   it("keeps a finished reply whole when an arriving writing is cleared without Stop (time limit, lost access, unshared)", async () => {
     vi.useFakeTimers();
     try {
@@ -792,9 +637,13 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
         let stopped = false;
         let lost = false;
         let unshared = false;
+        let callSeq = 0;
+        let finishHangingLand!: () => void;
         const controller = createReplyWritingController({
           enabled: true,
           conversationId: `conv-${reason}`,
+          mindId: "mind-1",
+          newCallId: () => `w-${++callSeq}`,
           drafts,
           resolveTarget: () => ({
             emptyNote: true,
@@ -802,6 +651,12 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
             resolveAnchor: () => ({ kind: "top" }),
             modeFor: () => "apply",
           }),
+          land: (_mindId, _paragraph, _text, callId) =>
+            callId === "w-1"
+              ? new Promise((resolve) => {
+                  finishHangingLand = () => resolve(null);
+                })
+              : Promise.resolve({ version: "v2" }),
           isStopped: () => stopped,
           unshared: () => unshared,
           isLost: () => lost,
@@ -823,35 +678,12 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
           keptYours: false,
           newerVersion: false,
         };
-        const hears = controller.hearsFor(() => turn);
 
         // 1. Start a first writing whose landing hangs so we can exercise timeout/cancel while a
         //    second writing's text is still arriving.
-        let finishHangingLand!: () => void;
-        hears.beginReplyWriting?.({
-          callId: "w-1",
-          mindId: "mind-1",
-          paragraph: "¶0+",
-          version: "v1",
-          inputVersion: "v1",
-          land: () =>
-            new Promise((resolve) => {
-              finishHangingLand = () => resolve(null);
-            }),
-        });
-        controller.onSaid(turn, "First hung text.");
-        // Starting a second writing flushes the first into allInFlight, then begins streaming text.
-        controller.onToolProgress(turn, { kind: "tool", name: "start_writing", id: "t-2" });
-        hears.beginReplyWriting?.({
-          callId: "w-2",
-          mindId: "mind-1",
-          paragraph: "¶0+",
-          version: "v1",
-          inputVersion: "v1",
-          land: async () => ({ version: "v2", settled: "s2" }),
-        });
+        controller.onSaid(turn, "<<note ¶0+>>\nFirst hung text.\n<</note>>\n");
         const arriving = "Arriving words never landed in the Note.";
-        controller.onSaid(turn, arriving);
+        controller.onSaid(turn, `<<note ¶end+>>\n${arriving}`, undefined, "p2");
 
         if (reason === "timeout") {
           const drain = controller.drainPending(new Set());

@@ -418,24 +418,13 @@ describe("Note write Tools on a Note from a newer IncarnaMind (#4392)", { timeou
     expect(end.problem).not.toBe("newer-version");
   });
 
-  // protects=start_writing with --conversation-files on refuses a newer-version Note with error.mind.newerVersionEdit and ends the turn with problem newer-version; fails_when=start_writing drops the refusal or ends with generic failure
-  it("start_writing refuses with newerVersionEdit and reports problem newer-version with switch on", async () => {
-    const expectedRefusal = translate("en", "error.mind.newerVersionEdit");
-    const genericFailure = translate("en", "agents.problem.failed");
-    let refusedText = "";
+  // protects=marker Note writing with --conversation-files on refuses a newer-version Note and ends the turn with problem newer-version; fails_when=marker writing drops the refusal or ends with generic failure
+  it("marker Note writing refuses with newerVersionEdit and reports problem newer-version with switch on", async () => {
     const env = await setupEnv(
-      async (agent, request) => {
-        const mindId = request.prompt.match(/mindId:\s*([0-9a-f-]+)/)?.[1] ?? "";
-        const read = structured<{ version: string }>(
-          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-        );
-        refusedText = refusal(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId, paragraph: "¶1+", version: read.version },
-          }),
-        );
-        return { kind: "finished", reply: "" };
+      async (_agent, request) => {
+        const text = "<<note ¶end+>>\nA new paragraph for the future Note.";
+        request.progress?.({ kind: "said", text });
+        return { kind: "finished", reply: text };
       },
       { conversationFiles: true, language: "en" },
     );
@@ -455,8 +444,6 @@ describe("Note write Tools on a Note from a newer IncarnaMind (#4392)", { timeou
       }),
     );
 
-    expect(refusedText).toBe(expectedRefusal);
-    expect(refusedText).not.toBe(genericFailure);
     expect(end.state).toBe("failed");
     expect(end.problem).toBe("newer-version");
   });

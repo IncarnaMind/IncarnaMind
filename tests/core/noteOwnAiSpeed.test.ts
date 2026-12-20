@@ -359,7 +359,6 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
         created: Record<string, unknown> | null;
         createdBadShort: Record<string, unknown> | null;
         createdBadShortText: string;
-        startWriting: Record<string, unknown> | null;
       } = {
         cited: null,
         uncited: null,
@@ -368,7 +367,6 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
         created: null,
         createdBadShort: null,
         createdBadShortText: "",
-        startWriting: null,
       };
       const doingSeen: (NoteDoing | null)[] = [];
       let releaseClosing: (() => void) | null = null;
@@ -493,20 +491,7 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
           }
 
           if (request.prompt.includes("start-writing-case")) {
-            const readMind = structured<{ version: string }>(
-              await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-            );
-            const raw = await agent.callTool({
-              name: "start_writing",
-              arguments: {
-                mindId,
-                version: readMind.version,
-                paragraph: "¶end+",
-              },
-            });
-            expect(raw.isError, JSON.stringify(raw.content)).not.toBe(true);
-            proposeState.startWriting = structured<Record<string, unknown>>(raw);
-            const text = "Electric vans now account for 34% of active vehicles.";
+            const text = "<<note ¶end+>>\nElectric vans now account for 34% of active vehicles.";
             request.progress?.({ kind: "said", text, delta: text });
             return { kind: "finished", reply: text };
           }
@@ -692,7 +677,6 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
       if (files) {
         await core.askInNote({ mindId, words: "Write start-writing-case via reply stream." });
         await waitDone(7);
-        expect(String(proposeState.startWriting?.message ?? "")).not.toMatch(/uncited|cite/i);
         expect(runs.every((r) => !r.instructions.includes("could not lay out"))).toBe(true);
       }
     },

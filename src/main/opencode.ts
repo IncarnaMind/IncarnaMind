@@ -213,7 +213,6 @@ export function mergeOpenCodeConfig(
   instructionsFile?: string,
   server?: OpenCodeMcpServer,
   toolOutput: Readonly<{ max_bytes: number; max_lines: number }> | null = OPENCODE_TOOL_OUTPUT,
-  filesMode = false,
 ): { kind: "ok"; content: string } | { kind: "invalid" } {
   let base: Record<string, unknown> = {};
   if (inherited !== undefined && inherited.trim() !== "") {
@@ -290,9 +289,7 @@ export function mergeOpenCodeConfig(
 
   // Allow only the exact Tool names of IncarnaMind's session server (never a prefix glob like
   // `${runServer}_*` that would override a User's rule for a server whose name starts the same).
-  const ownToolNames = AGENT_TOOLS.filter((tool) => filesMode || tool !== "start_writing").map(
-    (tool) => `${runServer}_${tool}`,
-  );
+  const ownToolNames = AGENT_TOOLS.map((tool) => `${runServer}_${tool}`);
   if (Array.isArray(base.permissions)) {
     merged.permissions = [
       ...base.permissions,

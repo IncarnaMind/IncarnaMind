@@ -33,6 +33,7 @@ export interface ActiveDraft {
   conversationId: string;
   mindId: string;
   version?: string;
+  versionlessInsert?: boolean;
   mode: NoteDraftMode;
   revision: number;
   emitted: boolean;
@@ -53,6 +54,11 @@ export interface StreamedDraftDeltaInput {
   callId: string;
   mindId: string;
   version?: string;
+  versionlessInsert?: boolean;
   changes: readonly OwnAiDraftChangeDelta[];
-  resolveTarget: (mindId: string, version?: string) => DraftTargetResolver | null;
+  resolveTarget: (
+    mindId: string,
+    version?: string,
+    versionlessInsert?: boolean,
+  ) => DraftTargetResolver | null;
 }
