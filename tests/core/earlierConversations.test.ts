@@ -24,6 +24,7 @@ import { allOrigins } from "../../src/shared/blockOrigins";
 import { conversationModelOf } from "../../src/shared/mindModel";
 import { mindScopeOf, setMindScope } from "../../src/shared/mindScope";
 import { createTempDataFolder, manualClock, queryDatabase, startCore } from "../helpers/core";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 import {
   addAndProcess,
   createSourceFolder,
@@ -284,7 +285,7 @@ describe("Earlier Conversations after the built-in asking cut (#4689)", { timeou
     }
   });
 
-  test("delete, restore, Folder restore, permanent purge, locateReference, and revertDocumentTags", async () => {
+  test("delete, restore, Folder restore, permanent purge, and locateReference", async () => {
     const dataDir = await createTempDataFolder();
     const clock = manualClock();
     const core = startCore(dataDir, { now: clock.now });
@@ -356,31 +357,18 @@ describe("Earlier Conversations after the built-in asking cut (#4689)", { timeou
         ),
       ).toEqual([{ title: "", auto_title: "" }]);
 
-      // Tags: revertDocumentTags and permanent Tag purge
+      // Tags: permanent purge of a Tag already in Recently deleted
       const sources = await createSourceFolder();
       const [doc] = await addAndProcess(core, [
         await writeSourceFile(sources, "Policy.md", "# Policy\n\nAll trips need sign-off."),
       ]);
       if (!doc) throw new Error("Document wasn't added.");
-      const tag = await core.createTag({ name: "Travel", description: "" });
+      const deletedAt = clock.now().toISOString();
+      const tag = seedTag(dataDir, { name: "Travel", description: "", deletedAt });
+      seedDocumentTag(dataDir, doc.id, tag.id, { deletedAt });
       const tagsOfDoc = async () =>
         (await core.listDocuments()).find((each) => each.id === doc.id)?.tags.map((t) => t.tagId) ??
         [];
-      await core.addTagToDocuments([doc.id], tag.id);
-      expect(await tagsOfDoc()).toEqual([tag.id]);
-
-      await core.revertDocumentTags([{ documentId: doc.id, tagId: tag.id, link: null }]);
-      expect(await tagsOfDoc()).toEqual([]);
-      await core.revertDocumentTags([
-        {
-          documentId: doc.id,
-          tagId: tag.id,
-          link: { source: "user", confidence: null, needsReview: false },
-        },
-      ]);
-      expect(await tagsOfDoc()).toEqual([tag.id]);
-
-      await core.deleteTag(tag.id);
       await core.deletePermanently([{ kind: "tag", id: tag.id }]);
       expect(await tagsOfDoc()).toEqual([]);
       expect(

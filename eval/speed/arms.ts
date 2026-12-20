@@ -10,7 +10,6 @@ import { type LanguageModelMiddleware, wrapLanguageModel } from "ai";
 import type {
   AnswerPathsOverride,
   ChatModelFactory,
-  CheckPathsOverride,
   Core,
 } from "../../src/core";
 import { estimateTokens } from "../../src/core/answers/context";
@@ -335,16 +334,12 @@ export function armSwitch() {
     retrievesFirst: () => current?.paths?.retrievesFirst,
     answersInOneReply: () => current?.paths?.answersInOneReply,
   };
-  const checkPaths: CheckPathsOverride = {
-    quickFirstLook: () => current?.checks?.quickFirstLook,
-  };
   return {
     chatModels:
       (inner: ChatModelFactory): ChatModelFactory =>
       (spec) =>
         wrapLanguageModel({ model: inner(current?.spec?.(spec) ?? spec), middleware }),
     answerPaths,
-    checkPaths,
     notesBeforeSpeakers: () => current?.notes?.beforeSpeakers,
     helpFormJudged: () => current?.helpFormJudged,
     quotesAsGiven: () => current?.quotesAsGiven,

@@ -8,6 +8,7 @@ import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
+import { seedTag } from "../helpers/tags";
 import { recordedMeeting, stoppedMeeting, transcribingCore, until } from "../helpers/transcription";
 
 /*
@@ -162,7 +163,7 @@ describe("A meeting's Transcript is never filed alone", { timeout: 60_000 }, () 
     },
   );
 
-  test("a move, a drag's filing and Tags leave it with its Note; another Document files as before", async () => {
+  test("a move and a drag's filing leave it with its Note; another Document files as before", async () => {
     const { core, dataDir, meeting } = await recordedMeeting("en");
     const { document } = await stoppedMeeting(core, dataDir, meeting.id);
     const [own] = await addAndProcess(core, [
@@ -170,7 +171,6 @@ describe("A meeting's Transcript is never filed alone", { timeout: 60_000 }, () 
     ]);
     if (!own) throw new Error("No Document added.");
     const harbour = await core.createLibraryGroup({ name: "Harbour works", description: "" });
-    const tag = await core.createTag({ name: "Tides" });
 
     await expect(
       core.moveToFolder({ documentIds: [document.id], folderId: harbour.id }),
@@ -178,18 +178,11 @@ describe("A meeting's Transcript is never filed alone", { timeout: 60_000 }, () 
     await expect(core.assignDocumentGroup(document.id, harbour.id)).rejects.toMatchObject({
       wording: { key: "error.transcript.withNote" },
     });
-    await expect(core.addDocumentTag(document.id, tag.id)).rejects.toMatchObject({
-      wording: { key: "error.transcript.tagWithNote" },
-    });
-    await expect(core.addTagToDocuments([own.id, document.id], tag.id)).rejects.toMatchObject({
-      wording: { key: "error.transcript.tagWithNote" },
-    });
     expect(await filedTranscripts(core, document.id)).toEqual([]);
     expect((await core.listDocuments()).find((each) => each.id === document.id)?.tags).toEqual([]);
 
-    // Another Document moves and is tagged as ever.
+    // Another Document moves as ever.
     await core.moveToFolder({ documentIds: [own.id], folderId: harbour.id });
-    await core.addDocumentTag(own.id, tag.id);
     expect((await filedTranscripts(core, own.id)).map((each) => each.groupId)).toEqual([
       harbour.id,
     ]);
@@ -262,7 +255,7 @@ describe("A database from before (#2528)", { timeout: 60_000 }, () => {
     const behind = await core.createMind({ title: "Harbour vault notes" });
     await core.moveToFolder({ mindIds: [behind.id], folderId: vault.id });
     const outside = await core.createMind({ title: "Ferry timetable" });
-    const tag = await core.createTag({ name: "Calls" });
+    const tag = seedTag(dataDir, { name: "Calls" });
     core.close();
     // The Transcript filed on its own behind the wall, and tagged, as a drag or Organize could.
     asBefore(dataDir, (db) => {
@@ -313,14 +306,6 @@ describe("A database from before (#2528)", { timeout: 60_000 }, () => {
     const apart = (await again.listDocuments()).find((each) => each.id === document.id);
     expect(apart?.meetingMindId).toBeNull();
     expect(apart?.tags.map((each) => each.tagId)).toEqual([tag.id]);
-    // Left apart, its Tags are its own: the refusal is only for a joined Transcript (#2579 pin).
-    const later = await again.createTag({ name: "Later filing" });
-    await again.addDocumentTag(document.id, later.id);
-    expect(
-      (await again.listDocuments())
-        .find((each) => each.id === document.id)
-        ?.tags.map((each) => each.tagId),
-    ).toEqual(expect.arrayContaining([tag.id, later.id]));
     expect((await filedTranscripts(again, document.id)).map((each) => each.groupId)).toEqual([
       vault.id,
     ]);
@@ -384,7 +369,7 @@ describe("A database from before (#2528)", { timeout: 60_000 }, () => {
     const behind = await core.createMind({ title: "Harbour vault notes" });
     await core.moveToFolder({ mindIds: [behind.id], folderId: vault.id });
     const outside = await core.createMind({ title: "Ferry timetable" });
-    const tag = await core.createTag({ name: "Calls" });
+    const tag = seedTag(dataDir, { name: "Calls" });
     core.close();
     asBefore(dataDir, (db) => {
       db.run(

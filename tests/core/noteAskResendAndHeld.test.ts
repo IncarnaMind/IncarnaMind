@@ -28,6 +28,7 @@ import { MAX_NOTE_ASK_CHARS } from "../../src/shared/noteAsk";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { createFixQuoteDocument, writeFixQuoteMarks } from "../helpers/fixQuoteMarks";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 
 const utf8 = new TextEncoder();
 
@@ -272,10 +273,10 @@ async function createWideScopedMind(
   await core.moveToFolder({ documentIds: [doc.id], mindIds: [], folderId });
   const tagIds: string[] = [];
   for (let i = 0; i < 360; i += 1) {
-    const tag = await core.createTag({
+    const tag = seedTag(dataDir, {
       name: `${prefix}${String(i).padStart(3, "0")}${"标".repeat(90)}`,
     });
-    await core.addDocumentTag(doc.id, tag.id);
+    seedDocumentTag(dataDir, doc.id, tag.id);
     tagIds.push(tag.id);
   }
   await core.updateAgent(pairingId, { folderIds: [ALL_SHARED_ID] });

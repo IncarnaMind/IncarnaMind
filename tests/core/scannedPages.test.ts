@@ -12,7 +12,7 @@ import {
   type RecognizedLine,
   type TextRecognizer,
 } from "../../src/core";
-import { createCitationSession, recheckWhereSelected } from "../../src/core/answers/citations";
+import { createCitationSession } from "../../src/core/answers/citations";
 import type { PageText } from "../../src/core/documents/passages";
 import { SCAN_CURRENT_SINCE } from "../../src/core/documents/processing";
 import { createFakeTextRecognizer, type FakeScanScript } from "../../src/core/documents/scan/fake";
@@ -495,36 +495,6 @@ describe("Scanned pages are read on this computer (#397)", { timeout: 60_000 }, 
       pageTo: 1,
       location: { kind: "page", from: 1, to: 1 },
     });
-  });
-
-  test("a Question's quote is re-checked as Check the page where its unsure word was selected (#535)", () => {
-    const text = "Ferry passengers rose to 74,450 against 61,200 a year earlier.";
-    const from = text.indexOf("61,200");
-    const unit: PageText = {
-      page: 1,
-      kind: "page",
-      text,
-      label: { scan: { reader: READER, unsure: [[from, from + "61,200".length]] } },
-    };
-    const documents = {
-      currentVersion: () => "hash",
-      documentName: () => "Annual report.pdf",
-      pageTexts: () => [unit],
-      passagesCovering: () => [{ id: "passage-1", text }],
-    };
-    const cited = recheckWhereSelected(documents, {
-      documentId: "document",
-      quote: "against 61,200 a year earlier",
-      pageFrom: 1,
-      pageTo: 1,
-      location: { kind: "page", from: 1, to: 1 },
-    });
-    expect(cited).toMatchObject({
-      check: "cant-check",
-      checkReason: "unsure-word",
-      unsure: ["61,200"],
-    });
-    expect(cited.quote).toBe("against 61,200 a year earlier");
   });
 
   test("a corrected quote that lands on a scan's unsure word is Check the page, not rejected (#535)", async () => {

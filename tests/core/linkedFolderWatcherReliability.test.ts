@@ -21,6 +21,7 @@ import {
   scanTreeSnapshot,
 } from "../../src/core/documents/watchSweep";
 import { createTempDataFolder, startCore } from "../helpers/core";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 import {
   addAndProcess,
   createSourceFolder,
@@ -267,15 +268,16 @@ describe("Linked folder watcher reliability and safety net (#4407)", () => {
       "Added on its own before moving in.\n",
     );
 
-    const core = startCore(await createTempDataFolder(), {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir, {
       linkedFolders: { watch: fsWatchFolder(30, 60_000) },
     });
     const [standaloneDoc] = await addAndProcess(core, [standalone]);
     if (!standaloneDoc) throw new Error("Standalone document was not added.");
     const initialDocs = await linkAndProcess(core, folder);
     const originalDoc = documentAt(initialDocs, original);
-    const tag = await core.createTag({ name: "KeepMe" });
-    await core.addDocumentTag(originalDoc.id, tag.id);
+    const tag = seedTag(dataDir, { name: "KeepMe" });
+    seedDocumentTag(dataDir, originalDoc.id, tag.id);
 
     // Rename keeps Document id and Tags.
     const renamed = join(folder, "Renamed.txt");

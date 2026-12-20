@@ -28,6 +28,7 @@ import {
   formatByteSize,
 } from "../../src/core/agents/conversationFilesFormat";
 import { createAgentServer } from "../../src/core/agents/mcp";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 import { resolveReportFileQuote } from "../../src/core/agents/reportFileQuote";
 import {
   ALL_SHARED_ID,
@@ -527,8 +528,8 @@ describe("conversationFiles Part 3 (#4392)", () => {
           await writeSourceFile(src, "DocB.md", "Beta content."),
           folderB.id,
         );
-        const tagX = await env.core.createTag({ name: "TagX", description: "" });
-        await env.core.addDocumentTag(docA.id, tagX.id);
+        const tagX = seedTag(env.dataDir, { name: "TagX", description: "" });
+        seedDocumentTag(env.dataDir, docA.id, tagX.id);
 
         // Other Notes across all folders + unfiled + walled.
         const noteA = await env.core.createMind({ title: "NoteA", folderId: folderA.id });

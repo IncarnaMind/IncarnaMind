@@ -541,7 +541,6 @@ test("with the sidebar hidden, the name is still typed in All's Folder line", as
     await setWindowSize(app, window, 1100, 700);
     await dismissChatSetup(window);
     await (await coreOf(window)).evaluate(async (core) => {
-      await core.createTag({ name: "Tides" });
       await core.createLibraryGroup({ name: "Finance", description: "" });
     });
     await addDocuments(window, await writeTexts("Tide notes"));

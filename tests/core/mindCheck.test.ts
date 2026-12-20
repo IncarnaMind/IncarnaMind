@@ -26,6 +26,7 @@ import { setMindModel } from "../../src/shared/mindModel";
 import { readOpinionSentences } from "../../src/shared/opinions";
 import { recordCiteSettingsOf, writeRecordCiteChoice } from "../../src/shared/recordCiteChoices";
 import { captureLog } from "../helpers/agents";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 import {
   checkGenerate,
   checkReply,
@@ -1482,7 +1483,8 @@ describe("Check this note starts each sentence's check once its claims are named
       { generate: checkGenerate(plans) },
     );
     const sort = sortStopsAfterFirst(scripted, then, requested.promise);
-    const core = startCore(await createTempDataFolder(), {
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir, {
       createChatModel: () => sort.model,
     });
     core.on("consent.requested", (asked) => void core.respondToConsent(asked.requestId, true));
@@ -1504,7 +1506,7 @@ describe("Check this note starts each sentence's check once its claims are named
     ]);
     await client.settled();
     const runsOf = (sentence: string) => runsIn(checks).filter(checking(sentence));
-    return { core, client, mindId: mind.id, sort: sort.state, runsOf };
+    return { core, client, dataDir, mindId: mind.id, sort: sort.state, runsOf };
   }
 
   // protects=a sentence's check starts as soon as the reply naming the claims has named its parts, before that reply ends, and that check is the run's: sent once, its verdict landing (#2532); fails_when=the checks wait for the whole reply, or a check started early is sent again; no_claim=how long the model takes.
@@ -1672,18 +1674,21 @@ describe("Check this note starts each sentence's check once its claims are named
 
   // protects=a check started early is kept when only a model's own status (the reranking model loading, as at a session's first search) or a Document's Tags (as background tagging sets them) change meanwhile, neither of which a check's search reads (#2532); fails_when=either counts as a change and the early check is sent again; no_claim=a sentence about the Library's Tags, whose early check reads them as they were when it started.
   test("a check started early is kept when the reranking model's status or a Document's Tags change before the claims are named", async () => {
-    const { core, mindId, sort, runsOf } = await noteOfTwo("held");
+    const { core, dataDir, mindId, sort, runsOf } = await noteOfTwo("held");
     const changes: string[] = [];
     core.on("rerank.changed", () => changes.push("rerank"));
     core.on("documents.tagged", () => changes.push("tagged"));
 
+    const [tides] = await core.listDocuments();
+    if (!tides) throw new Error("The Document is missing.");
+    const deletedAt = new Date().toISOString();
+    const tag = seedTag(dataDir, { name: "Tides", deletedAt });
+    seedDocumentTag(dataDir, tides.id, tag.id, { deletedAt });
+
     const checking = core.checkMind(request(mindId, "all"));
     await vi.waitFor(() => expect(runsOf(MOON)).toHaveLength(1));
     await core.downloadRerankingModel();
-    const [tides] = await core.listDocuments();
-    if (!tides) throw new Error("The Document is missing.");
-    const tag = await core.createTag({ name: "Tides" });
-    await core.addDocumentTag(tides.id, tag.id);
+    await core.restore([{ kind: "tag", id: tag.id }]);
     expect(changes).toEqual(expect.arrayContaining(["rerank", "tagged"]));
     sort.release();
 

@@ -11,6 +11,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { promptOf } from "../../src/core/agents/noteRequestPrompt";
 import {
@@ -717,10 +718,10 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
   it("names a scoped Tag only when shareTagNames is on and an in-reach Document carries it (B1)", async () => {
     const env = await setupScopedCore(async () => ({ kind: "finished", reply: "ok" }));
     try {
-      const secretTag = await env.core.createTag({ name: "SecretBravoTag" });
-      const harborTag = await env.core.createTag({ name: "HarborSignalTag" });
-      await env.core.addDocumentTag(env.docC.id, secretTag.id);
-      await env.core.addDocumentTag(env.docA.id, harborTag.id);
+      const secretTag = seedTag(env.dataDir, { name: "SecretBravoTag" });
+      const harborTag = seedTag(env.dataDir, { name: "HarborSignalTag" });
+      seedDocumentTag(env.dataDir, env.docC.id, secretTag.id);
+      seedDocumentTag(env.dataDir, env.docA.id, harborTag.id);
       // Restrict pairing to Harbor only: SecretBravoTag sits only on Desert's docC.
       await env.core.updateAgent(env.pairing.id, { folderIds: [env.harbor.id] });
 
@@ -968,8 +969,8 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
       await env.waitForTurn(5);
 
       // 5. Tag scope whose tagged Document is outside reach (pins resolveNoteScopeOutside tagDocs, N12).
-      const outTag = await env.core.createTag({ name: "DesertOnlyTag" });
-      await env.core.addDocumentTag(env.docC.id, outTag.id);
+      const outTag = seedTag(env.dataDir, { name: "DesertOnlyTag" });
+      seedDocumentTag(env.dataDir, env.docC.id, outTag.id);
       const taggedOutside = await env.core.createMind({
         title: "Tagged outside scope",
         folderId: env.harbor.id,
@@ -1726,11 +1727,11 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
         expect(p1).not.toContain("only its Transcript is searched here");
 
         // 2. Tag with readable Document while tag-name sharing is actually OFF -> search covers it -> no sentence.
-        const harborTag = await core.createTag({ name: "Harbor Tag" });
-        await core.addDocumentTag(harborDoc.id, harborTag.id);
-        const mixedTag = await core.createTag({ name: "Mixed Tag" });
-        await core.addDocumentTag(harborDoc.id, mixedTag.id);
-        await core.addDocumentTag(desertDoc.id, mixedTag.id);
+        const harborTag = seedTag(dataDir, { name: "Harbor Tag" });
+        seedDocumentTag(dataDir, harborDoc.id, harborTag.id);
+        const mixedTag = seedTag(dataDir, { name: "Mixed Tag" });
+        seedDocumentTag(dataDir, harborDoc.id, mixedTag.id);
+        seedDocumentTag(dataDir, desertDoc.id, mixedTag.id);
         const setShareTagNames = (pairingId: string, on: boolean) => {
           const db = openDatabase(join(dataDir, "incarnamind.db"));
           try {
@@ -1758,7 +1759,7 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
         setShareTagNames(tickedPairing.id, true);
 
         // 3. Partly-searched Document scope ([harborDoc, deletedDoc] / [harborDoc, vaultDoc]) -> no line.
-        const emptyTag = await core.createTag({ name: "Empty Tag" });
+        const emptyTag = seedTag(dataDir, { name: "Empty Tag" });
         await core.deleteDocument(deletedDoc.id);
         await core.deleteLibraryGroup(deletedFolder.id);
 
