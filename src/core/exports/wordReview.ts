@@ -421,7 +421,7 @@ export class Review {
     }
     const has = (msg: Pick<MindComment, "text" | "word">) =>
       (this.intoWordFile && msg.word !== undefined) || msg.text.trim() !== "";
-    for (const root of mindComments.filter(has)) {
+    for (const root of mindComments.filter((each) => has(each) || each.replies.some(has))) {
       const rootId = this.placeComment(root);
       if (rootId)
         this.extended.push({ paraId: rootId, parentParaId: null, done: root.resolvedAt !== null });
@@ -489,7 +489,6 @@ export class Review {
       const messages = [root, ...root.replies];
       for (const message of messages) {
         if (this.intoWordFile && message.word) continue;
-        if (message.text.trim() === "") continue;
         const id = this.commentWordIds.get(message.id);
         const paraId = this.commentParaIds.get(message.id);
         if (id === undefined || !paraId) continue;
@@ -498,7 +497,7 @@ export class Review {
             id,
             message.author ?? this.choices.authorName,
             message.createdAt || this.choices.now,
-            message.text,
+            message.text.trim() === "" ? "" : message.text,
             this.styles(),
             paraId,
           ),

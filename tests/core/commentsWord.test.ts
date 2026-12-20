@@ -1020,4 +1020,181 @@ describe("comments in Word, in and out (#328)", () => {
 
     core.close();
   });
+
+  test.each([
+    { initial: "w15", expected: ["w15", "w14"] },
+    { initial: "w14 w15", expected: ["w14", "w15"] },
+  ])(
+    "adding a comment extends a single-quoted spaced mc:Ignorable ($initial) without adding a second attribute",
+    async ({ initial, expected }) => {
+      const core = startCore(await createTempDataFolder());
+      const existing = commented(0, "Dana Kim", "Existing note.", run("Revenue grew 12%."));
+      const commentsXml =
+        `${DECLARATION}<w:comments ` +
+        'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ' +
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ' +
+        'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" ' +
+        `mc:Ignorable = '${initial}'>` +
+        `${existing.comment}</w:comments>`;
+      const source = wordFile({
+        body: paragraph(`${existing.inline}${run(" The rest.")}`),
+        rels: '<Relationship Id="rIdComments" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>',
+        parts: [{ name: "word/comments.xml", data: commentsXml }],
+      });
+      const { mindId, client } = await importFile(core, source);
+      const id = "added-comment";
+      const blocks = (readMind(client).toJSON().content ?? []) as JSONContent[];
+      writeMind(
+        client,
+        blocks.map((block, at) =>
+          at === 0
+            ? {
+                ...block,
+                content: (block.content ?? []).map((node) =>
+                  node.type === "text" && node.text === " The rest."
+                    ? {
+                        ...node,
+                        marks: [...(node.marks ?? []), { type: "comment", attrs: { id } }],
+                      }
+                    : node,
+                ),
+              }
+            : block,
+        ),
+      );
+      client.doc.getMap(MIND_COMMENTS_FIELD).set(id, {
+        id,
+        author: null,
+        createdAt: "2026-10-03T09:00:00Z",
+        text: "Check the rest.",
+        resolvedAt: null,
+        replies: [],
+      });
+      await client.settled();
+
+      const exported = await core.exportMind(mindId, {
+        format: "docx",
+        includeMyComments: true,
+      });
+      const outComments = unzip(exported.data).get("word/comments.xml")?.toString("utf8") ?? "";
+      checkWellFormed(outComments);
+      expect(outComments).toContain("Check the rest.");
+      expect([...outComments.matchAll(/\bmc:Ignorable\s*=/g)]).toHaveLength(1);
+      const match = outComments.match(/\smc:Ignorable\s*=\s*(?:"([^"]*)"|'([^']*)')/);
+      const value = match?.[1] ?? match?.[2] ?? "";
+      expect(value.trim().split(/\s+/)).toEqual(expected);
+      core.close();
+    },
+  );
+
+  test("a blank root comment with a text reply exports both linked in commentsExtended, while an all-blank thread is skipped", async () => {
+    const core = startCore(await createTempDataFolder());
+    const mind = await core.createMind({ title: "Blank root with reply" });
+    const client = await connectToMind(core, mind.id);
+    writeMind(client, [
+      {
+        type: "paragraph",
+        content: [
+          {
+            type: "text",
+            text: "Draft.",
+            marks: [{ type: "comment", attrs: { id: "blank-with-reply" } }],
+          },
+          { type: "text", text: " " },
+          {
+            type: "text",
+            text: "Other.",
+            marks: [{ type: "comment", attrs: { id: "all-blank" } }],
+          },
+        ],
+      },
+    ]);
+    const map = client.doc.getMap(MIND_COMMENTS_FIELD);
+    map.set("blank-with-reply", {
+      id: "blank-with-reply",
+      author: null,
+      createdAt: "2026-10-03T09:00:00Z",
+      text: "   ",
+      resolvedAt: null,
+      replies: [
+        {
+          id: "reply-text",
+          author: null,
+          createdAt: "2026-10-03T10:00:00Z",
+          text: "Follow-up note.",
+        },
+        {
+          id: "reply-blank",
+          author: null,
+          createdAt: "2026-10-03T10:05:00Z",
+          text: "  ",
+        },
+      ],
+    });
+    map.set("all-blank", {
+      id: "all-blank",
+      author: null,
+      createdAt: "2026-10-03T11:00:00Z",
+      text: "  ",
+      resolvedAt: null,
+      replies: [
+        {
+          id: "all-blank-reply",
+          author: null,
+          createdAt: "2026-10-03T11:05:00Z",
+          text: "   ",
+        },
+      ],
+    });
+    await client.settled();
+
+    const result = await core.exportMind(mind.id, { format: "docx" });
+    const files = unzip(result.data);
+    const document = files.get("word/document.xml")?.toString("utf8") ?? "";
+    const comments = files.get("word/comments.xml")?.toString("utf8") ?? "";
+    const extended = files.get("word/commentsExtended.xml")?.toString("utf8") ?? "";
+    checkWellFormed(document);
+    checkWellFormed(comments);
+    checkWellFormed(extended);
+
+    const parsed = [
+      ...comments.matchAll(/<w:comment w:id="(\d+)"[^>]*>([\s\S]*?)<\/w:comment>/g),
+    ].map((m) => ({
+      id: m[1] as string,
+      body: m[2] ?? "",
+      paraId: (m[2] ?? "").match(/\bw14:paraId="([0-9A-Fa-f]{8})"/)?.[1] ?? "",
+    }));
+    expect(parsed).toHaveLength(2);
+    const [rootComment, replyComment] = parsed;
+    if (!rootComment || !replyComment) throw new Error("Expected root and reply comments");
+    expect(rootComment.body).not.toContain("<w:t");
+    expect(replyComment.body).toContain("Follow-up note.");
+    expect(rootComment.paraId).toMatch(/^[0-7][0-9A-Fa-f]{7}$/);
+    expect(replyComment.paraId).toMatch(/^[0-7][0-9A-Fa-f]{7}$/);
+
+    for (const cid of [rootComment.id, replyComment.id]) {
+      expect(document).toContain(`<w:commentRangeStart w:id="${cid}"/>`);
+      expect(document).toContain(`<w:commentRangeEnd w:id="${cid}"/>`);
+      expect(document).toContain(`<w:commentReference w:id="${cid}"/>`);
+    }
+
+    const extEntries = [...extended.matchAll(/<w15:commentEx\b([^>]*)\/>/g)].map((m) => {
+      const attrs = m[1] ?? "";
+      return {
+        paraId: attrs.match(/\bw15:paraId="([^"]+)"/)?.[1] ?? "",
+        parentParaId: attrs.match(/\bw15:paraIdParent="([^"]+)"/)?.[1] ?? null,
+      };
+    });
+    expect(extEntries).toEqual([
+      { paraId: rootComment.paraId, parentParaId: null },
+      { paraId: replyComment.paraId, parentParaId: rootComment.paraId },
+    ]);
+
+    const reimported = await importFile(core, Buffer.from(result.data));
+    const threads = mindCommentsOf(reimported.client.doc);
+    expect(threads).toHaveLength(1);
+    expect(threads[0]?.text).toBe("");
+    expect(threads[0]?.replies.map((r) => r.text)).toEqual(["Follow-up note."]);
+    core.close();
+  });
 });

@@ -64,12 +64,17 @@ export class DocumentComments {
       let addAttrs = "";
       if (!ns.has("w14")) addAttrs += ` xmlns:w14="${W14_NAMESPACE}"`;
       if (!ns.has("mc")) addAttrs += ` xmlns:mc="${MC_NAMESPACE}"`;
-      const ignorable = openTag.match(/\bmc:Ignorable="([^"]*)"/);
+      const ignorable = openTag.match(/\smc:Ignorable\s*=\s*(?:"([^"]*)"|'([^']*)')/);
       if (!ignorable) {
         addAttrs += ' mc:Ignorable="w14"';
-      } else if (!/\bw14\b/.test(ignorable[1] ?? "")) {
-        const idx = startOf(root) + (ignorable.index ?? 0) + ignorable[0].length - 1;
-        splices.push({ from: idx, to: idx, text: ignorable[1] ? " w14" : "w14" });
+      } else {
+        const value = ignorable[1] ?? ignorable[2] ?? "";
+        const prefixes = value.trim() ? value.trim().split(/\s+/) : [];
+        if (!prefixes.includes("w14")) {
+          const idx = startOf(root) + (ignorable.index ?? 0) + ignorable[0].length - 1;
+          const lead = prefixes.length > 0 && !/\s$/.test(value) ? " w14" : "w14";
+          splices.push({ from: idx, to: idx, text: lead });
+        }
       }
       if (addAttrs) splices.push({ from: at, to: at, text: addAttrs });
       this.pkg.set(this.name, applySplices(text, splices));
