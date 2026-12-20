@@ -2702,7 +2702,7 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
           await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
         );
         const line = read.markdown.split("\n").find((each) => each.includes("212,000")) ?? "";
-        const token = line.match(/\[cite:[a-z0-9]+\]/)?.[0] ?? "";
+        const token = line.match(/\[kept:\d+\]/)?.[0] ?? "";
         expect(token).not.toBe("");
         const done = structured<{ status: string }>(
           await agent.callTool({
@@ -11420,7 +11420,7 @@ describe("a request after the AI's own changes in a Note's conversation (#3917)"
       const run = runner(async (agent, request) => {
         const mindId = mindIdOf(request);
         const { markdown, version } = await readNamed(agent, mindId);
-        const token = markdown.match(/\[cite:[^\]]+\]/)?.[0] ?? "";
+        const token = markdown.match(/\[kept:\d+\]/)?.[0] ?? "";
         expect(token).not.toBe("");
         asked.reached();
         await asked.shut;

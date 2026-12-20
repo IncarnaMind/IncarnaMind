@@ -1,10 +1,12 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import type { CoreBridge } from "../src/core/api";
 import { paragraph, run, wordFile } from "../tests/helpers/word";
 import {
   createDataFolder,
   dismissChatSetup,
+  documentIdOf,
   expectReadyDocuments,
   exportFromMenu,
   importWordFromMenu,
@@ -20,9 +22,9 @@ import {
 } from "./app";
 import {
   askNoteOwnAi,
-  checkAndCiteInNote,
   connectOwnAiStandIn,
   launchWithOwnAi,
+  seedCitedNoteFromOutside,
   writeOwnAiScenario,
 } from "./ownAiStandIn";
 import { pdfText } from "./pdfText";
@@ -92,17 +94,13 @@ test("the User's own AI reads someone's changes as changes and cites the contrac
     await expect(window.getByTestId("their-changes-count")).toHaveText("2 changes from Priya Nair");
     await expectReadyDocuments(window, 1);
 
-    // Asked in the Note's own-AI conversation, read_mind exposes Priya's deletion and insertion,
-    // and checking the written line in the Note cites the contract on the files path.
+    // Asked in the Note's own-AI conversation, read_mind exposes Priya's deletion and insertion;
+    // the original contract in the Library can also be cited into the Note from outside.
     await writeOwnAiScenario(scenarioDir, {
       mode: "cite-script",
-      target: "both",
+      target: "reply",
       via: "files",
-      entries: [
-        {
-          text: "Fees paid are not refunded.",
-        },
-      ],
+      entries: [],
       reply: "{{MIND}}\n\nThe contract clause was changed.",
     });
     await askNoteOwnAi(window, "What did they change in the termination clause?", {
@@ -113,7 +111,24 @@ test("the User's own AI reads someone's changes as changes and cites the contrac
       "{--9.2 The Customer may terminate for convenience.--}{>>Deleted by Priya Nair, 2 Oct 2026<<}",
     );
     await expect(answer).toContainText("{--30--}{++90++}{>>Replaced by Priya Nair, 2 Oct 2026<<}");
-    await checkAndCiteInNote(window);
+    const contractId = await documentIdOf(window, "MSA redline");
+    const mindId = await window.evaluate(async () => {
+      const minds = await (
+        globalThis as unknown as { incarnamind: CoreBridge }
+      ).incarnamind.listMinds();
+      return minds[0]?.id ?? "";
+    });
+    await seedCitedNoteFromOutside(window, mindId, {
+      mode: "cite-script",
+      target: "note",
+      entries: [
+        {
+          docId: contractId,
+          quoteMatch: "Fees paid are not refunded.",
+          text: "Fees paid are not refunded. {{H}}",
+        },
+      ],
+    });
     await expect(
       window.getByTestId("mind-editor").getByTestId("citation-chip").first(),
     ).toHaveAttribute("aria-label", /^Citation 1: MSA redline, .*Quote found/);

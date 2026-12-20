@@ -231,7 +231,7 @@ for (const { language, width, via } of CASES) {
       [text.documentsReadable, modelLabel, "2"],
       [text.checkedUse, modelLabel, "1"],
     ]);
-    expect(byHeading?.at(1)?.slice(0, 3)).toEqual([text.heading, "1", "0"]);
+    expect(byHeading?.at(1)?.slice(0, 3)).toEqual([text.heading, "0", "1"]);
     expect(Number(byHeading?.at(1)?.[3])).toBeGreaterThan(0);
     expect(citations?.at(1)).toEqual([text.found, String(found)]);
     await expect(statement.locator(":scope > p").last()).toHaveText(text.note);

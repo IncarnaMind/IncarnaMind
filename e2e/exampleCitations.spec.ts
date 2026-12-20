@@ -180,7 +180,7 @@ test("a Chinese Conversation's Citations open their original pages after the int
     via: "files",
     entries: [
       {
-        text: "优先级贷款协议中合并经营利润界定了 EBITDA 定义。",
+        text: "“EBITDA”指任一相关期间内集团扣除利息、税项、折旧及摊销前的合并经营利润，以该相关期间的合规证明所载数额为准。",
       },
       {
         text: "第三季度业绩中基础 EBITDA 为 9,600 万英镑。",

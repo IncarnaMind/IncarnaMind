@@ -267,8 +267,8 @@ const citationsOf = (paragraph: Locator) =>
     const dom = el.closest(".ProseMirror") as (Element & { editor?: Editor }) | null;
     const editor = dom?.editor;
     if (!editor) return [] as CitationAttrs[];
-    const index = Array.from(el.parentElement?.children ?? []).indexOf(el);
-    const block = index >= 0 ? editor.state.doc.child(index) : null;
+    const pos = editor.view.posAtDOM(el, 0);
+    const block = editor.state.doc.resolve(pos).node(1);
     const found: CitationAttrs[] = [];
     block?.descendants((node) => {
       if (node.type.name !== "citation") return;

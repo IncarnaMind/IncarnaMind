@@ -388,16 +388,39 @@ export async function seedCitedNoteFromOutside(
           token = list[0]?.cite ? String(list[0].cite) : "";
         } else if (passage && entry.rawPassageQuote) {
           needsDirectEditorInsert = true;
-          isRawMisquote = true;
-          directPassageId = passage.passageId;
-          const placeMatch = String(passage.place ?? "").match(/(\d+)/);
-          directPage =
-            typeof passage.page === "number"
-              ? passage.page
-              : placeMatch
-                ? Number(placeMatch[1])
-                : 1;
-          directQuote = entry.rawPassageQuote;
+          if (passage.passageId) {
+            const base = await window.evaluate(
+              async ({ pid, q }) => {
+                const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
+                const cited = await core.citePassage({ passageId: pid, text: q });
+                return cited ? (cited as unknown as Record<string, unknown>) : null;
+              },
+              {
+                pid: passage.passageId,
+                q: entry.quoteMatch ?? stripHandles(String(passage.text ?? "")),
+              },
+            );
+            if (base) {
+              directAttrs = {
+                ...base,
+                quote: entry.rawPassageQuote,
+                check: "not-found",
+                checkReason: "quote-not-on-pages",
+              };
+            }
+          }
+          if (!directAttrs) {
+            isRawMisquote = true;
+            directPassageId = passage.passageId;
+            const placeMatch = String(passage.place ?? "").match(/(\d+)/);
+            directPage =
+              typeof passage.page === "number"
+                ? passage.page
+                : placeMatch
+                  ? Number(placeMatch[1])
+                  : 1;
+            directQuote = entry.rawPassageQuote;
+          }
         } else if (passage) {
           const text = String(passage.text ?? "");
           if (entry.quoteMatch && text.includes(entry.quoteMatch)) {
@@ -408,22 +431,6 @@ export async function seedCitedNoteFromOutside(
           if (!token) {
             const match = text.match(handleRe);
             token = match?.[0] ?? "";
-          }
-          if (passage.passageId) {
-            const probed = await window.evaluate(
-              async ({ pid, q }) => {
-                const core = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-                const res = await core.citePassage({ passageId: pid, text: q });
-                return res && res.check === "cant-check"
-                  ? (res as unknown as Record<string, unknown>)
-                  : null;
-              },
-              { pid: passage.passageId, q: entry.quoteMatch ?? stripHandles(text) },
-            );
-            if (probed) {
-              needsDirectEditorInsert = true;
-              directAttrs = probed;
-            }
           }
         }
       }
@@ -464,8 +471,12 @@ export async function seedCitedNoteFromOutside(
                   documentId: doc.id,
                   documentName: doc.name,
                   contentHash: doc.contentHash,
-                  page: item.page ?? 1,
+                  pageFrom: item.page ?? 1,
+                  pageTo: item.page ?? 1,
+                  location: { kind: "page", from: item.page ?? 1, to: item.page ?? 1 },
                   quote: item.quote ?? "",
+                  check: "not-found",
+                  checkReason: "quote-not-on-pages",
                 };
               }
             }

@@ -21,7 +21,7 @@ export function createNoteTold(
   citationCoreMod: ReturnType<typeof createCitationCore>,
   notePagingMod: ReturnType<typeof createNotePaging>,
 ) {
-  const { deps, t } = base;
+  const { conversationFiles, deps, t } = base;
   const { scopeOf } = scopeMod;
   const { mint } = citationCoreMod;
   const { reaches } = notePagingMod;
@@ -114,6 +114,10 @@ export function createNoteTold(
       // token is of its Passage that holds the quote.
       const documentId = liveDocumentOf(kept, live)?.id ?? kept.documentId;
       if (!inScope.has(documentId) || kept.check !== "found" || kept.passageId === "") return null;
+      if (conversationFiles) {
+        cited.push(documentId);
+        return null;
+      }
       const replacement =
         documentId === kept.documentId
           ? null

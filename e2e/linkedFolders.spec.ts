@@ -734,13 +734,6 @@ test("after unlinking, a Citation of a Document in the folder still says its quo
   await expectLinkedState(linkedFolderRow(window, "Library"), "idle");
   await expect(linkedRows(window)).toHaveCount(1);
   await window.getByTestId("mind-tab").first().click();
-  if ((await window.getByTestId("note-column-reply").count()) === 0) {
-    await window
-      .getByTestId("note-ask-pill-open")
-      .or(window.getByTestId("note-ask-handle-toggle"))
-      .first()
-      .click();
-  }
   await citation.getByTestId("citation-chip").click();
   await expect(window.getByTestId("citation-badge")).toHaveText("Quote found on p. 2");
   await expect(window.getByTestId("viewer-title")).toHaveText("Tides");
