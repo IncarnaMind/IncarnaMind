@@ -1,5 +1,18 @@
 import { estimateTokens, tokenParts, tokensOfParts } from "../answers/context";
 import { DEFAULT_RESULT_BOUND, type ResultBound } from "./hostResultLimits";
+import {
+  ACK_KEYS,
+  CHECK_WHOLE_KEYS,
+  defaultCutNotice,
+  mapValue,
+  maxLengths,
+  noticeSlotOf,
+  ResultBoundError,
+  safeSlice,
+  WHOLE_KEYS,
+  wholeChars,
+  withCutNotice,
+} from "./resultBoundTrim";
 
 export {
   ANTIGRAVITY_RESULT_BYTES,
@@ -18,6 +31,7 @@ export {
   resultBoundFor,
   transcriptPreloadBytesFor,
 } from "./hostResultLimits";
+export { defaultCutNotice, ResultBoundError, safeSlice } from "./resultBoundTrim";
 
 /**
  * The most tokens text of these counts takes in practice, in any script: one for every two ASCII
@@ -125,16 +139,6 @@ export function joinedFits(
   return joinedTokens([joined], bound) <= bound.tokens && joined.bytes <= bound.bytes;
 }
 
-/** A prefix of `text` of at most `chars` code units, never splitting a UTF-16 surrogate pair. */
-export function safeSlice(text: string, chars: number): string {
-  let end = Math.max(0, Math.min(text.length, chars));
-  if (end > 0 && end < text.length) {
-    const code = text.charCodeAt(end - 1);
-    if (code >= 0xd800 && code <= 0xdbff) end -= 1;
-  }
-  return text.slice(0, end);
-}
-
 /**
  * The result `build` makes of the most of a list, from its first item, that still fits `bound`;
  * `build` is given how many to take, and a result grows with each one taken. With none fitting it
@@ -177,197 +181,6 @@ export function fitInWindows(total: number, within: (window: number) => number):
 }
 
 /**
- * Keys holding IDs, cursors, continuation handles, counts or enum labels that `ensureResultFits`
- * must never shorten (#3941).
- */
-const PROTECTED_KEYS = new Set([
-  "id",
-  "mindId",
-  "documentId",
-  "passageId",
-  "fileId",
-  "canvasId",
-  "folderId",
-  "runId",
-  "requestId",
-  "version",
-  "status",
-  "kind",
-  "check",
-  "result",
-  "task",
-  "cite",
-  "ref",
-  "updatedAt",
-  "started",
-  "transcript",
-  "lastParagraph",
-  "group",
-  "cell",
-  "after",
-  "next",
-  "nextSlides",
-  "nextOffset",
-  "nextFrom",
-  "nextFromShape",
-  "from",
-  "written",
-  "shown",
-  "verdict",
-  "left",
-  "state",
-  "more",
-]);
-
-/**
- * Keys `ensureResultFits` never shortens, not even to fit: a check's rules (`how`) are given whole
- * or not at all (#4339).
- */
-const WHOLE_KEYS = new Set(["how"]);
-
-const keeps = (key: string | null, clipProtected: boolean): boolean =>
-  key !== null && (WHOLE_KEYS.has(key) || (!clipProtected && PROTECTED_KEYS.has(key)));
-
-function mapValue(
-  value: unknown,
-  key: string | null,
-  parentKey: string | null,
-  stringCap: number | null,
-  arrayCap: number | null,
-  cutFields: Set<string>,
-  clipProtected = false,
-): unknown {
-  if (typeof value === "string") {
-    if (stringCap === null) return value;
-    if (keeps(key, clipProtected)) return value;
-    if (value.length <= stringCap) return value;
-    cutFields.add(key ?? parentKey ?? "text");
-    return stringCap === 0 ? "…" : `${safeSlice(value, stringCap)}…`;
-  }
-  if (Array.isArray(value)) {
-    const trimmed = arrayCap !== null && value.length > arrayCap;
-    if (trimmed) cutFields.add(key ?? parentKey ?? "items");
-    const sliced = trimmed ? value.slice(0, arrayCap) : value;
-    return sliced.map((item) =>
-      mapValue(item, null, key ?? parentKey, stringCap, arrayCap, cutFields, clipProtected),
-    );
-  }
-  if (value !== null && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) {
-      out[k] = mapValue(v, k, key ?? parentKey, stringCap, arrayCap, cutFields, clipProtected);
-    }
-    return out;
-  }
-  return value;
-}
-
-function maxLengths(
-  value: unknown,
-  key: string | null,
-  includeProtected = false,
-): { str: number; arr: number } {
-  if (typeof value === "string") {
-    if (keeps(key, includeProtected)) return { str: 0, arr: 0 };
-    return { str: value.length, arr: 0 };
-  }
-  if (Array.isArray(value)) {
-    let str = 0;
-    let arr = value.length;
-    for (const item of value) {
-      const sub = maxLengths(item, null, includeProtected);
-      if (sub.str > str) str = sub.str;
-      if (sub.arr > arr) arr = sub.arr;
-    }
-    return { str, arr };
-  }
-  if (value !== null && typeof value === "object") {
-    let str = 0;
-    let arr = 0;
-    for (const [k, v] of Object.entries(value)) {
-      const sub = maxLengths(v, k, includeProtected);
-      if (sub.str > str) str = sub.str;
-      if (sub.arr > arr) arr = sub.arr;
-    }
-    return { str, arr };
-  }
-  return { str: 0, arr: 0 };
-}
-
-function wholeChars(value: unknown, key: string | null): number {
-  if (typeof value === "string") return key !== null && WHOLE_KEYS.has(key) ? value.length : 0;
-  if (Array.isArray(value)) {
-    return value.reduce((most, item) => Math.max(most, wholeChars(item, key)), 0);
-  }
-  if (value !== null && typeof value === "object") {
-    return Object.entries(value).reduce((most, [k, v]) => Math.max(most, wholeChars(v, k)), 0);
-  }
-  return 0;
-}
-
-/** Where the full value lives when `ensureResultFits` had to shorten a field (#3941). */
-export function defaultCutNotice(
-  fields: readonly string[],
-  target: Record<string, unknown>,
-): string {
-  const list = fields.join(", ");
-  const where =
-    "mindId" in target || "folders" in target
-      ? "Read the full note with read_mind or see the full name in IncarnaMind."
-      : "documentId" in target ||
-          "passageId" in target ||
-          "passages" in target ||
-          "slides" in target
-        ? "Read the full Document with read_passages or read_deck, or open it in IncarnaMind."
-        : "canvasId" in target
-          ? "Read the full Canvas with read_canvas or see it in IncarnaMind."
-          : "See the full item in IncarnaMind.";
-  return `Shortened ${list} to fit the result size limit. ${where}`;
-}
-
-/**
- * The field a cut notice joins: a check's `more` or a report's `next`, whose `left` is a count and
- * not text (#3974), else `left`.
- */
-function noticeSlotOf(rec: Record<string, unknown>): string {
-  if (typeof rec.left === "number" || "sentences" in rec || "marked" in rec) {
-    return "next" in rec ? "next" : "more";
-  }
-  return "left";
-}
-
-function withCutNotice<R extends object>(
-  shaped: R,
-  cutFields: ReadonlySet<string>,
-  describeCut: (fields: readonly string[], target: Record<string, unknown>) => string,
-): R {
-  if (cutFields.size === 0) return shaped;
-  const rec = shaped as Record<string, unknown>;
-  const notice = describeCut([...cutFields], rec);
-  const slot = noticeSlotOf(rec);
-  const prior = typeof rec[slot] === "string" && rec[slot] !== "" ? (rec[slot] as string) : null;
-  return { ...rec, [slot]: prior ? `${prior} ${notice}` : notice } as R;
-}
-
-const ACK_KEYS = [
-  "mindId",
-  "canvasId",
-  "documentId",
-  "fileId",
-  "requestId",
-  "status",
-  "waiting",
-  "waitingInNote",
-  "version",
-  "marked",
-  "task",
-  "sheetsNext",
-  "title",
-  "folder",
-  "path",
-] as const;
-
-/**
  * Guarantees a Tool result stays within `bound` even when a fixed field (a huge Document name,
  * Note title, Folder name, or long list of Folders) exceeds the bound on its own (#3941).
  * Never shortens counts, cursors, `from`/`nextFrom`, IDs, or `requestId`; names every field it
@@ -383,12 +196,14 @@ export function ensureResultFits<R extends object>(
   ) => string = defaultCutNotice,
 ): R {
   if (resultFits(result, bound)) return result;
+  const howLen = wholeChars(result, null, WHOLE_KEYS);
+  const wholeKeys = howLen > 0 ? CHECK_WHOLE_KEYS : WHOLE_KEYS;
   const build = (stringCap: number | null, arrayCap: number | null): R => {
     const cutFields = new Set<string>();
-    const mapped = mapValue(result, null, null, stringCap, arrayCap, cutFields) as R;
+    const mapped = mapValue(result, null, null, stringCap, arrayCap, cutFields, wholeKeys) as R;
     return withCutNotice(mapped, cutFields, describeCut);
   };
-  const { str: maxStr, arr: maxArr } = maxLengths(result, null);
+  const { str: maxStr, arr: maxArr } = maxLengths(result, null, wholeKeys);
   if (maxStr > 0) {
     const byStrings = fitWhile(maxStr, (cap) => build(cap, null), bound);
     if (resultFits(byStrings.result, bound)) return byStrings.result;
@@ -404,25 +219,20 @@ export function ensureResultFits<R extends object>(
   // Even the minimum shape exceeded `bound` (for instance an oversized protected string): first
   // keep the exact schema shape while shortening oversized protected strings so MCP outputSchema
   // validation still holds; only if even that overflows, fall back to a compact acknowledgement.
-  const { str: maxAllStr } = maxLengths(result, null, true);
+  const { str: maxAllStr } = maxLengths(result, null, wholeKeys, true);
   if (maxAllStr > 0) {
     const byAllStrings = fitWhile(
       maxAllStr,
       (cap) => {
         const cutFields = new Set<string>();
-        const mapped = mapValue(result, null, null, cap, 0, cutFields, true) as R;
+        const mapped = mapValue(result, null, null, cap, 0, cutFields, wholeKeys, true) as R;
         return withCutNotice(mapped, cutFields, describeCut);
       },
       bound,
     );
     if (resultFits(byAllStrings.result, bound)) return byAllStrings.result;
   }
-  const whole = wholeChars(result, null);
-  if (whole > 0) {
-    throw new Error(
-      `A result's how of ${whole} characters doesn't fit its bound of ${bound.bytes} bytes whole.`,
-    );
-  }
+  if (howLen > 0) throw new ResultBoundError(bound, howLen);
   // Preserve resource identity and write status so committed writes are never retried (#3941).
   const rec = result as Record<string, unknown>;
   const noticeSlot = noticeSlotOf(rec);

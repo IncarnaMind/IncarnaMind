@@ -3575,7 +3575,10 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
           expect(alone.sentences).toEqual([]);
           turn1RulesMore = alone.more;
           const drawn = structured<DrawnTaskResult>(
-            await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId, task: alone.task },
+            }),
           );
           expect(drawn.sentences).toHaveLength(1);
           const token = await citeCrossing1();
@@ -3602,7 +3605,10 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
           turn2RulesMore = alone.more;
           // Follow-up plain check_mind_yourself (without again: true) must still draw the sentence.
           const drawn = structured<DrawnTaskResult>(
-            await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } }),
+            await agent.callTool({
+              name: "check_mind_yourself",
+              arguments: { mindId, task: alone.task },
+            }),
           );
           turn2FollowUpCount = drawn.sentences.length;
           if (drawn.sentences.length > 0) {
@@ -3631,7 +3637,10 @@ describe("Note conversation shared check hand-overs (#4057)", () => {
         expect(alone.sentences).toEqual([]);
         buttonRulesMore = alone.more;
         const drawn = structured<DrawnTaskResult>(
-          await agent.callTool({ name: "check_mind_yourself", arguments: { mindId, again: true } }),
+          await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId, again: true, task: alone.task },
+          }),
         );
         if (drawn.sentences.length > 0) {
           const token = await citeCrossing1();

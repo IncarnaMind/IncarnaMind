@@ -1,7 +1,10 @@
 /**
  * Built-in tool name sets and structured MCP metadata helpers for `./acpAsks`.
  */
+import { AGENT_TOOLS } from "../core/api";
 import { object } from "./agentCommand";
+
+const KNOWN_AGENT_TOOLS = new Set<string>(AGENT_TOOLS);
 
 export const SHELL_TOOL_NAMES = new Set(["run_shell_command", "run_command", "shell", "bash"]);
 export const WRITE_TOOL_NAMES = new Set(["write_file", "write"]);
@@ -109,4 +112,62 @@ export function mcpToolFromName(
       : { server: mcpServer, tool: rest.slice(at + sep.length) };
   }
   return null;
+}
+
+/**
+ * Extracts a wrapped MCP request (`{ ServerName, ToolName, Arguments }` with no command, location,
+ * or diff fields, as Antigravity 1.6.1 sends in `call_mcp_tool` / `kind: "execute"` updates).
+ */
+export function wrappedMcpCallOf(
+  toolCall: Record<string, unknown>,
+): { server: string; tool: string; args: Record<string, unknown> } | null {
+  const meta = object(toolCall._meta);
+  const name = text(toolCall.name) || text(meta.toolName) || text(meta.tool);
+  if (name !== "" && name !== "call_mcp_tool") return null;
+  const kind = text(toolCall.kind);
+  if (kind !== "" && kind !== "execute" && kind !== "other") return null;
+  if (
+    Array.isArray(toolCall.locations) &&
+    toolCall.locations.some((each) => text(object(each).path) !== "")
+  ) {
+    return null;
+  }
+  if (
+    Array.isArray(toolCall.content) &&
+    toolCall.content.some((each) => {
+      const part = object(each);
+      return part.type === "diff" && text(part.path) !== "" && typeof part.newText === "string";
+    })
+  ) {
+    return null;
+  }
+  const input = object(toolCall.rawInput);
+  if (Object.keys(input).length !== 3) return null;
+  const server = text(input.ServerName).trim();
+  const tool = text(input.ToolName).trim();
+  const args = input.Arguments;
+  if (!server || !tool || args === null || typeof args !== "object" || Array.isArray(args)) {
+    return null;
+  }
+  return { server, tool, args: object(args) };
+}
+
+/**
+ * Resolves a conversation `tool_call` / `tool_call_update` to IncarnaMind's own Tool name and
+ * input: first via the program's `directOurTool`, then via a wrapped MCP request targeting
+ * `serverName` with a known Tool name (conversation step attribution only; never sealed checks or
+ * permission auto-approval).
+ */
+export function resolveConversationOurTool(
+  toolCall: Record<string, unknown>,
+  serverName: string,
+  directOurTool: (toolCall: Record<string, unknown>, server: string) => string | null,
+): { name: string; input: Record<string, unknown> } | null {
+  const direct = directOurTool(toolCall, serverName);
+  if (direct !== null) return { name: direct, input: object(toolCall.rawInput) };
+  const wrapped = wrappedMcpCallOf(toolCall);
+  if (!wrapped || wrapped.server !== serverName || !KNOWN_AGENT_TOOLS.has(wrapped.tool)) {
+    return null;
+  }
+  return { name: wrapped.tool, input: wrapped.args };
 }

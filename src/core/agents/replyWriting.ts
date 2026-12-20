@@ -27,6 +27,7 @@ import {
   emptyReplyWritingState,
   type InFlightLanding,
   isCleanWritingFinish,
+  isOwnStartWritingNotice,
   isStartWritingNotice,
   type ReplySegment,
   type ReplyWritingHears,
@@ -259,7 +260,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
       if (!startsNew) return;
       if (step.id) state.seenOwnIds.add(step.id);
       if (!active || active.of !== of) return;
-      if (step.id && active.seenOwnIdsAtStart.has(step.id)) return;
+      if (isOwnStartWritingNotice(active, step)) return;
       startActiveFor(of);
     },
 
