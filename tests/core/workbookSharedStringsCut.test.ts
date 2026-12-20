@@ -9,6 +9,7 @@ import { expect, test } from "vitest";
 import { shownSheetRows } from "../../src/core/analysis/ranges";
 import { extractXlsx } from "../../src/core/documents/formats/xlsx";
 import { unreadPartsOf } from "../../src/core/documents/formats/xlsxRows";
+import { xlsxPackage } from "../helpers/office";
 import { withoutResults, withParts } from "../helpers/workbookParts";
 
 const FIXTURES = join(import.meta.dirname, "../fixtures");
@@ -60,3 +61,37 @@ test.each([
     for (const ref of notWorked) expect(unsaved).toContain(ref);
   },
 );
+
+test("a self-closing empty string table or trailing comment still works out formulas", async () => {
+  const base = xlsxPackage({
+    sharedStrings: [],
+    sheets: [
+      {
+        name: "Totals",
+        xml: '<sheetData><row r="1"><c r="A1"><v>10</v></c><c r="B1"><f>A1*2</f></c></row></sheetData>',
+      },
+    ],
+  });
+  for (const xml of [
+    '<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="0" uniqueCount="0"/>',
+    `<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="0" uniqueCount="0"></sst><!-- end -->${" ".repeat(80)}`,
+  ]) {
+    const read = await extractXlsx(withParts(base, { "xl/sharedStrings.xml": () => xml }));
+    expect(read.workbook.stringsCut).toBeUndefined();
+    expect(read.units[0]?.label?.worked?.B1).toBe("20");
+  }
+});
+
+test("a blank t='s' cell without a shared strings table does not mark the sheet damaged", async () => {
+  const bytes = xlsxPackage({
+    sheets: [
+      {
+        name: "Totals",
+        xml: '<sheetData><row r="1"><c r="A1" t="s"/><c r="B1"><v>5</v></c><c r="C1"><f>B1+1</f></c></row></sheetData>',
+      },
+    ],
+  });
+  const read = await extractXlsx(bytes);
+  expect(unreadPartsOf(read.workbook)?.damagedSheets).toBeUndefined();
+  expect(read.units[0]?.label?.worked?.C1).toBe("6");
+});

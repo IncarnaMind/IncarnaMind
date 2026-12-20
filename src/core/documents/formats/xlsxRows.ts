@@ -87,15 +87,20 @@ export function watchedChunks(
   chunks: AsyncIterable<string>;
   whole: () => boolean;
 } {
+  const close = new RegExp(`</(?:[\\w.-]+:)?${root}\\s*>$`);
+  const empty = new RegExp(`<(?:[\\w.-]+:)?${root}(?:\\s[^>]*)?/>$`);
   let tail = "";
   return {
     chunks: (async function* () {
       for await (const chunk of chunks) {
-        tail = (tail + chunk).slice(-64);
+        tail = (tail + chunk).replace(/\s+$/, " ").slice(-512);
         yield chunk;
       }
     })(),
-    whole: () => new RegExp(`</(?:[\\w.-]+:)?${root}>\\s*$`).test(tail),
+    whole: () => {
+      const ended = tail.replace(/(?:\s|<!--[\s\S]*?-->)+$/g, "");
+      return close.test(ended) || empty.test(ended);
+    },
   };
 }
 
@@ -128,8 +133,12 @@ export function unreadPartsOf(workbook: Workbook): UnreadParts | null {
  * a string table cut short (#3963): the cell would read as blank, and a count over it be wrong.
  */
 export function wordsKept(row: XmlElement, shared: readonly string[]): void {
-  const lost = elements(row).some(
-    (c) => c.attrs.t === "s" && Number(textOf(child(c, "v") ?? c)) >= shared.length,
-  );
+  const lost = elements(row).some((c) => {
+    if (c.attrs.t !== "s") return false;
+    const raw = textOf(child(c, "v") ?? c).trim();
+    if (raw === "") return false;
+    const index = Number(raw);
+    return !Number.isInteger(index) || index < 0 || index >= shared.length;
+  });
   if (lost) throw new ExtractionError("unreadable", "A cell's shared string was cut off.");
 }

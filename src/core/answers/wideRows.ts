@@ -153,7 +153,10 @@ function labelledAndMarked(
   const place = wide.size > 0 ? laid.indexOf(text) : -1;
   if (place < 0) return withSheetRowMarks(shown, text, units, start);
   let at = start;
-  while (!/^[ \t]*\n/.test(shown) && at < text.length && /\s/.test(text[at] ?? "")) at++;
+  const firstShown = shown.replace(PREFIX, "")[0] ?? "";
+  if (firstShown !== "" && !/\s/.test(firstShown)) {
+    while (at < text.length && /\s/.test(text[at] ?? "")) at++;
+  }
   const firstLine = laid.slice(0, place + at).split("\n").length - 1;
   const shownLines = shown.split("\n");
   const cutAtEnd = shown.endsWith("…");

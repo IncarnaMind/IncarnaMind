@@ -152,10 +152,12 @@ export function sheetRows(
     ]) {
       const at = parseCellRef(ref);
       if (!at) continue;
+      const value = workedCell(unit.label, ref);
+      if (value === null) continue;
       const cells = rows.get(at.row) ?? [];
       if ((cells[at.column] ?? null) !== null) continue;
       while (cells.length < at.column) cells.push(null);
-      cells[at.column] = workedCell(unit.label, ref);
+      cells[at.column] = value;
       rows.set(at.row, cells);
     }
   }

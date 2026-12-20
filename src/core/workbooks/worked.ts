@@ -58,12 +58,20 @@ export async function putWorkedValues(
     const label = unit.label;
     if (!label) continue;
     if (text === undefined) {
-      label.notWorked = [...(label.notWorked ?? []), ref];
+      label.notWorked ??= [];
+      label.notWorked.push(ref);
       continue;
     }
-    label.worked = { ...label.worked, [ref]: text };
-    if (number !== undefined) label.workedNumbers = { ...label.workedNumbers, [ref]: number };
-    if (from.length > 0) label.workedFrom = { ...label.workedFrom, [ref]: from };
+    label.worked ??= {};
+    label.worked[ref] = text;
+    if (number !== undefined) {
+      label.workedNumbers ??= {};
+      label.workedNumbers[ref] = number;
+    }
+    if (from.length > 0) {
+      label.workedFrom ??= {};
+      label.workedFrom[ref] = from;
+    }
   }
 }
 
@@ -71,6 +79,8 @@ export async function putWorkedValues(
 interface Reading {
   sheets: Sheet[];
   facts?: Pick<WorkbookFacts, "cut">;
+  sheetsNotRead?: readonly string[];
+  damagedSheets?: readonly string[];
 }
 
 interface Worked {
@@ -83,6 +93,34 @@ interface Worked {
   from: string[];
 }
 
+/** Calculation-only Units for hidden sheets that have no stored cells for `gridUnits` to emit. */
+function bareHiddenUnits(all: Reading, hidden: readonly string[]): UnitText[] {
+  const unread = new Set([...(all.sheetsNotRead ?? []), ...(all.damagedSheets ?? [])]);
+  const units: UnitText[] = [];
+  for (const sheet of all.sheets) {
+    if (!hidden.includes(sheet.name) || sheet.cells.length > 0) continue;
+    const hasFormulas = (sheet.formulas?.size ?? 0) > 0;
+    if (!hasFormulas && unread.has(sheet.name)) continue;
+    units.push({
+      page: 0,
+      kind: "rows",
+      text: "",
+      label: {
+        sheet: sheet.name,
+        from: 1,
+        to: 1,
+        rows: [],
+        column: 0,
+        ...(hasFormulas && sheet.formulas && { formulas: Object.fromEntries(sheet.formulas) }),
+        ...(sheet.saved && sheet.saved.size > 0 && { saved: Object.fromEntries(sheet.saved) }),
+        ...(sheet.formats &&
+          sheet.formats.size > 0 && { formats: Object.fromEntries(sheet.formats) }),
+      },
+    });
+  }
+  return units;
+}
+
 async function workOut(
   units: UnitText[],
   hidden: readonly string[],
@@ -91,10 +129,13 @@ async function workOut(
 ): Promise<Worked[]> {
   const all = hidden.length === 0 ? null : await readAll();
   const hiddenUnits = all
-    ? gridUnits(
-        all.sheets.filter((sheet) => hidden.includes(sheet.name)),
-        true,
-      )
+    ? [
+        ...gridUnits(
+          all.sheets.filter((sheet) => hidden.includes(sheet.name)),
+          true,
+        ),
+        ...bareHiddenUnits(all, hidden),
+      ]
     : [];
   const model = workbookModel("", "", [...units, ...hiddenUnits]);
   if (!model) return [];

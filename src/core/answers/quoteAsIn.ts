@@ -16,7 +16,17 @@ export function quoteAsIn(
   written: string,
   matching: Pick<MatchOptions, "lostLigatures">,
 ): string {
-  const readings = new Set([written, fromData(written), withoutCellLabels(written, units)]);
-  const found = [...readings].find((quote) => quoteInUnits(units, quote, matching));
-  return found ?? quoteWithoutWorkedValues(units, written, matching) ?? written;
+  const decoded = fromData(written);
+  const readings = new Set([
+    written,
+    decoded,
+    withoutCellLabels(written, units),
+    withoutCellLabels(decoded, units),
+  ]);
+  for (const quote of readings) if (quoteInUnits(units, quote, matching)) return quote;
+  for (const quote of readings) {
+    const stored = quoteWithoutWorkedValues(units, quote, matching);
+    if (stored) return stored;
+  }
+  return written;
 }

@@ -172,13 +172,11 @@ export function* findQuoteOnceInWindows(
         ? { quote: unlabelled, ranges: found }
         : null;
   }
-  return yield* findFilledQuoteInWindows(
-    text,
-    units,
-    [{ quote: cleaned }, { quote: unlabelled, once: true }],
-    options,
-    rejectedStarts,
-  );
+  const filled = [
+    ...[cleaned, unescaped].map((quote) => ({ quote })),
+    ...[unlabelled, withoutCellLabels(unescaped, units)].map((quote) => ({ quote, once: true })),
+  ];
+  return yield* findFilledQuoteInWindows(text, units, filled, options, rejectedStarts);
 }
 
 const coversPage = (passage: ReportFilePassage, page: number | null): boolean =>

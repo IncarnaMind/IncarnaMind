@@ -265,7 +265,10 @@ export function workedValuesIn(
   if (place < 0) return none;
   const rows = laidRows(units);
   let at = start;
-  while (!/^[ \t]*\n/.test(shown) && at < text.length && /\s/.test(text[at] ?? "")) at++;
+  const firstShown = shown.replace(MARKS, "")[0] ?? "";
+  if (firstShown !== "" && !/\s/.test(firstShown)) {
+    while (at < text.length && /\s/.test(text[at] ?? "")) at++;
+  }
   const firstLine = laid.slice(0, place + at).split("\n").length - 1;
   const lineStart = laid.lastIndexOf("\n", place + at - 1) + 1;
   const firstColumn = laid.slice(lineStart, place + at).split("\t").length - 1;

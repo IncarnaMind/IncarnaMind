@@ -6,10 +6,14 @@
  */
 import { expect, test } from "vitest";
 import { formatDocumentUnitsText } from "../../src/core/agents/conversationFilesFormat";
+import { findQuoteOnceInWindows } from "../../src/core/agents/reportFileQuoteMatch";
 import { sheetRows } from "../../src/core/analysis/ranges";
+import { quoteAsIn } from "../../src/core/answers/quoteAsIn";
 import { sheetRowsGivenOut } from "../../src/core/answers/wideRows";
 import { extractXlsx } from "../../src/core/documents/formats/xlsx";
 import { laidOut } from "../../src/core/documents/passages";
+import { joinUnits, numbersIn } from "../../src/shared/locations";
+import { runSteps } from "../../src/shared/quoteWindows";
 import type { UnitText } from "../../src/shared/units";
 import { xlsxPackage } from "../helpers/office";
 import { withParts } from "../helpers/workbookParts";
@@ -131,4 +135,99 @@ test("a formula over a hidden sheet cut short isn't worked out from the rows rea
   expect(label?.notWorked).toContain("B1");
   expect(label?.worked?.B2).toBe("3");
   expect(sheetRows(units, "Totals").get(1)?.[1]).toBe("[no saved value]");
+});
+
+test("an uncited continuation starting on whitespace keeps worked values in their columns", async () => {
+  const bytes = xlsxPackage({
+    sheets: [
+      {
+        name: "Grid",
+        xml: sheetData(
+          row(
+            1,
+            text("A1", "Foo"),
+            formula("B1", "2"),
+            text("C1", "Bar"),
+            formula("D1", "4"),
+            text("E1", "Baz"),
+          ),
+        ),
+      },
+    ],
+  });
+  const { units } = await extractXlsx(bytes);
+  const sheet = ofSheet(units, "Grid");
+  const passage = laidOut(sheet);
+  const start = passage.indexOf("\t");
+  const given = sheetRowsGivenOut(passage.slice(start), passage, sheet, start);
+  expect(given.split("\n")[1]).toBe("\t2\tBar\t4\tBaz");
+});
+
+test("a hidden sheet holding only unsaved formulas still feeds visible formulas, up to any cut", async () => {
+  const bytes = withParts(
+    xlsxPackage({
+      sheets: [
+        {
+          name: "Totals",
+          xml: sheetData(
+            row(1, text("A1", "Total"), formula("B1", "Calc!A1*10")),
+            row(2, text("A2", "Past cut"), formula("B2", "SUM(Calc!A1:A5)")),
+          ),
+        },
+        {
+          name: "Calc",
+          xml: sheetData(row(1, formula("A1", "2+3")), row(2, formula("A2", "4+5"))),
+          state: "hidden",
+        },
+      ],
+    }),
+    { "xl/worksheets/sheet2.xml": (xml) => xml.slice(0, xml.indexOf('<row r="2"')) },
+  );
+  const { units } = await extractXlsx(bytes);
+  const label = units.find((unit) => unit.label?.formulas?.B1 !== undefined)?.label;
+  expect(label?.worked?.B1).toBe("50");
+  expect(label?.workedFrom?.B1).toEqual(["Calc"]);
+  expect(label?.worked?.B2).toBeUndefined();
+  expect(label?.notWorked).toContain("B2");
+});
+
+test("decoded and unlabelled quotes with worked-out values are found as stored", async () => {
+  const bytes = xlsxPackage({
+    sheets: [
+      {
+        name: "Notes",
+        xml: sheetData(row(1, text("A1", "&lt;passage&gt;"), formula("B1", "20"))),
+      },
+    ],
+  });
+  const { units } = await extractXlsx(bytes);
+  const pages = units.map((unit) => ({ ...unit, page: unit.page ?? 1 }));
+  expect(quoteAsIn(pages, "&lt;passage>\t20", { lostLigatures: false })).toBe("<passage>");
+  const joined = joinUnits(pages);
+  const found = runSteps(
+    findQuoteOnceInWindows(
+      joined.text,
+      "&lt;passage>\t20",
+      { lostLigatures: false, numbers: numbersIn(pages) },
+      [],
+      pages,
+    ),
+  );
+  expect(found?.quote).toBe("<passage>");
+
+  const wideUnit: UnitText & { page: number } = {
+    page: 2,
+    kind: "rows",
+    text: "Item\tAmount\nTotal\t",
+    label: {
+      sheet: "Wide",
+      from: 2,
+      to: 2,
+      rows: [1, 2],
+      column: 0,
+      header: true,
+      worked: { B2: "20" },
+    },
+  };
+  expect(quoteAsIn([wideUnit], "[Item] Total [Amount] 20", { lostLigatures: false })).toBe("Total");
 });
