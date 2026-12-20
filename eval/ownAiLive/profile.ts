@@ -1571,10 +1571,18 @@ async function runStandaloneRepeat(options: {
   return { profiles, standaloneModel, modelApplied };
 }
 
-async function main() {
+export interface RunProfileCliOptions {
+  readonly env?: Readonly<Record<string, string>>;
+  readonly quiet?: boolean;
+}
+
+export async function runProfileCli(
+  argv: readonly string[] = process.argv.slice(2),
+  options?: RunProfileCliOptions,
+): Promise<number> {
   const registeredShapes = await loadRegisteredShapes();
   const shapeByName = new Map(registeredShapes.map((each) => [each.name, each]));
-  const args = parseArgs(process.argv.slice(2), registeredShapes);
+  const args = parseArgs(argv, registeredShapes);
   if (args.help) {
     const allShapeNames = registeredShapes.map((each) => each.name).join(",");
     const defaultShapeNames = registeredShapes
@@ -1617,7 +1625,7 @@ async function main() {
         "  --cols <n>          Numeric columns per row for workbook tables (default: 4)",
       ].join("\n")}\n`,
     );
-    return;
+    return 0;
   }
 
   const customRequests = args.requestsFile
@@ -1745,6 +1753,9 @@ async function main() {
     if (args.model && spec.id === "goose") {
       envOverrides.GOOSE_MODEL = args.model;
     }
+    if (options?.env) {
+      Object.assign(envOverrides, options.env);
+    }
 
     const tapConfigPath = join(workspaceDir, "tap-config.json");
     await writeFile(
@@ -1856,15 +1867,15 @@ async function main() {
         docPaths,
         tapShim,
         wireOut,
+        ...(options?.env ? { env: options.env } : {}),
         openHost,
       });
       await writeFile(outPath, result.markdown, "utf8");
       await writeFile(outJsonPath, `${JSON.stringify(result.json, null, 2)}\n`, "utf8");
-      process.stdout.write(`\n${result.markdown}\nReport written to: ${outPath}\n`);
-      if (result.failed) {
-        process.exitCode = 1;
+      if (!options?.quiet) {
+        process.stdout.write(`\n${result.markdown}\nReport written to: ${outPath}\n`);
       }
-      return;
+      return result.failed ? 1 : 0;
     }
 
     const profiles: RequestProfile[] = [];
@@ -1972,10 +1983,10 @@ async function main() {
       )}\n`,
       "utf8",
     );
-    process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
-    if (profiles.some((p) => p.scopeReport !== undefined && p.errors.length > 0)) {
-      process.exitCode = 1;
+    if (!options?.quiet) {
+      process.stdout.write(`\n${markdown}\nReport written to: ${outPath}\n`);
     }
+    return profiles.some((p) => p.scopeReport !== undefined && p.errors.length > 0) ? 1 : 0;
   } finally {
     if (!args.keepData) {
       await rm(workspaceDir, { recursive: true, force: true });
@@ -1983,4 +1994,7 @@ async function main() {
   }
 }
 
-await main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const code = await runProfileCli(process.argv.slice(2));
+  if (code !== 0) process.exitCode = code;
+}
