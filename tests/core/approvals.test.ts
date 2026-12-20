@@ -348,7 +348,6 @@ describe("A Tool that may change something asks first", { timeout: 30_000 }, () 
       createChatModel: scriptedModels(toolModel()).createChatModel,
       processes: testProcesses(),
     });
-    await waitForState(second, first.connector.id, "ready");
     expect(await second.listApprovalRequests()).toEqual([]);
     const client = await connectToMind(second, first.mind.id);
     expect(answerIn(client, answerId).attrs.status).toBe("stopped");
@@ -466,6 +465,7 @@ describe("Approval policies", { timeout: 30_000 }, () => {
     });
     acceptConsent(second);
     expect(await second.listApprovalPolicies()).toEqual(before);
+    await second.restartConnector(first.connector.id);
     await waitForState(second, first.connector.id, "ready");
     const { requested } = recordApprovals(second);
     const client = await connectToMind(second, first.mind.id);

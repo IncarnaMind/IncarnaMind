@@ -122,6 +122,7 @@ describe("A Connector on this computer with its sign-in on another, in Local mod
     asked.length = 0;
 
     const restarted = await start();
+    await restarted.restartConnector(id);
     const held = remote(await waitForState(restarted, id, "needs-sign-in"));
     const text = await ask(restarted, "What does the wiki say?");
 
@@ -142,6 +143,7 @@ describe("A Connector on this computer with its sign-in on another, in Local mod
     core.close();
     clock.advance(2 * 3600_000);
     const restarted = await start();
+    await restarted.restartConnector(id);
     await waitForState(restarted, id, "needs-sign-in");
     asked.length = 0;
 
@@ -188,6 +190,7 @@ describe("A Connector on this computer with its sign-in on another, in Local mod
     setup.core.close();
     setup.clock.advance(2 * 3600_000);
     const core = await setup.start();
+    await core.restartConnector(setup.id);
     await waitForState(core, setup.id, "needs-sign-in");
     const heard = heardByAuthorizationServer(fake).length;
     const opened = fake.authorizeRequests.length;

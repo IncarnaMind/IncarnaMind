@@ -4729,8 +4729,6 @@ export function createCore(adapters: CoreAdapters): Core {
     syncChatFlow();
     readinessChanged().catch((error: unknown) => console.error(error));
   };
-  // Connectors that are on start with the app.
-  connectors.startAll();
   const directory = connectorDirectory(adapters.connectorDirectory);
   const registry = createConnectorRegistry({
     baseUrl: adapters.connectorRegistryUrl ?? REGISTRY.id,

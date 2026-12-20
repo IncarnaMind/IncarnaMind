@@ -218,7 +218,6 @@ describe("Answers use Connector Tools", { timeout: 30_000 }, () => {
     const second = start();
     const requests: unknown[] = [];
     second.on("consent.requested", (request) => requests.push(request));
-    await waitForState(second, connector.id, "ready");
     const client = await connectToMind(second, mind.id);
     expect(toolCalls(answerIn(client, answerId).attrs.toolCalls)).toMatchObject([
       { tool: "lookup_tide", input: { place: "Dover" }, status: "done" },

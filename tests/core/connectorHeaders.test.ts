@@ -565,6 +565,7 @@ describe("Remote Connector keys and older connections", () => {
     await core.close();
     await vi.waitFor(() => expect(server.activeStreams).toBe(0));
     const restarted = startCore(dataDir, { keychain });
+    await restarted.restartConnector(added.id);
     await waitForState(restarted, added.id, "ready");
     expect(server.activeStreams).toBe(1);
     await restarted.deleteConnector(added.id);
@@ -657,6 +658,7 @@ describe("Remote Connector keys and older connections", () => {
     await core.close();
     const count = server.requests.length;
     const restarted = startCore(dataDir, { keychain: createMemoryKeychain() });
+    await restarted.restartConnector(connector.id);
     expect((await waitForState(restarted, connector.id, "error")).error).toMatchObject({
       kind: "missing-secrets",
       retrying: false,

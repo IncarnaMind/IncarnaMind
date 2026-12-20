@@ -442,7 +442,7 @@ describe("The login-shell environment", { timeout: 30_000 }, () => {
 });
 
 describe("Connectors and restarts", { timeout: 30_000 }, () => {
-  test("Connectors, their environments and whether they are on survive a restart; those on start with the app", async () => {
+  test("Connectors, their environments and whether they are on survive a restart without starting automatically", async () => {
     const dataDir = await createTempDataFolder();
     const keychain = createMemoryKeychain();
     const logFile = logFileIn(dataDir);
@@ -470,6 +470,9 @@ describe("Connectors and restarts", { timeout: 30_000 }, () => {
       { name: "Spare tides", enabled: false, env: ["MCP_TEST_LOG", "TIDE_TOKEN"] },
       { name: "Tides", enabled: true, env: ["MCP_TEST_LOG", "TIDE_TOKEN"] },
     ]);
+    // Neither Connector starts on open; restarting the enabled one starts it with its kept env.
+    expect(await serverStarts(logFile)).toHaveLength(1);
+    await second.restartConnector(on.id);
     const ready = await waitForState(second, on.id, "ready");
     expect(ready.tools?.map((tool) => tool.name)).toEqual(["lookup_tide", "book_boat"]);
     const starts = await serverLog(logFile);
@@ -490,6 +493,7 @@ describe("Connectors and restarts", { timeout: 30_000 }, () => {
       keychain: createMemoryKeychain(),
       processes: testProcesses(),
     });
+    await second.restartConnector(added.id);
 
     expect((await waitForState(second, added.id, "error")).error).toMatchObject({
       kind: "missing-secrets",
