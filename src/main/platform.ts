@@ -41,6 +41,7 @@ import {
   type SystemCalendarFixture,
 } from "../core/calendars/fakeSystem";
 import { scansAtOnce } from "../core/documents/processor";
+import { type Resolve, systemResolve } from "../core/documents/web/addresses";
 import type { PageFetch } from "../core/documents/web/fetch";
 import { isModelHost, type ModelCopies } from "../core/embedding/modelSources";
 import { createFakeCapture, type FakeCapture, wavSamples } from "../core/meetings/fakeCapture";
@@ -48,7 +49,6 @@ import type { ModelFactsLayer } from "../core/providers/capabilities";
 import { DECISION_HOSTS } from "../core/providers/catalog/decisions";
 import { COPILOT_PROFILES } from "../core/providers/copilot/config";
 import { type LocalServers, scriptedLocalServers } from "../core/providers/localServers";
-import { type Resolve, systemResolve } from "../core/documents/web/addresses";
 import type { FakeTranscriberOptions } from "../core/transcription/fake";
 import { SHOW_AGENT_CONNECTION } from "../shared/agentConnection";
 import type { AnalysisJob } from "../shared/analysis";

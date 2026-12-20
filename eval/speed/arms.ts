@@ -7,11 +7,7 @@
  */
 import type { LanguageModelV4CallOptions, LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { type LanguageModelMiddleware, wrapLanguageModel } from "ai";
-import type {
-  AnswerPathsOverride,
-  ChatModelFactory,
-  Core,
-} from "../../src/core";
+import type { AnswerPathsOverride, ChatModelFactory, Core } from "../../src/core";
 import { estimateTokens } from "../../src/core/answers/context";
 import { CITE_RETRY_INSTRUCTIONS } from "../../src/core/answers/prompt";
 import type { ChatModelSpec } from "../../src/core/providers/models";

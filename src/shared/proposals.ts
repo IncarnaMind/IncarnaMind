@@ -1197,15 +1197,6 @@ export function decisionsOn(doc: Y.Doc, request: string): { accepted: number; re
   return { accepted: count(DECISION_KEYS.accept), rejected: count(DECISION_KEYS.reject) };
 }
 
-/** Whether the assistant said a request's change was asked only to take text out, or revises one that was (#2356). */
-export function removesOnlyAsked(doc: Y.Doc, request: string): boolean {
-  const made = proposalRequestOf(doc, request);
-  return (
-    (made?.source === "edit-with-ai" || made?.source === "answer-added") &&
-    made.removesOnly === true
-  );
-}
-
 /** Whether a request's change took out whole paragraphs that the User's words, read, don't all name (#3178). */
 export function widerThanAsked(doc: Y.Doc, request: string): boolean {
   const made = proposalRequestOf(doc, request);

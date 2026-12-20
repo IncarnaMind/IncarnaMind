@@ -25,7 +25,15 @@ export function seedTag(
     db.run(
       `INSERT INTO tags (id, name, description, preset, kind, made_by_user, colour, created_at, updated_at, deleted_at)
        VALUES (?, ?, ?, NULL, NULL, 1, ?, ?, ?, ?)`,
-      [id, input.name, input.description ?? "", input.colour ?? "blue", at, input.deletedAt ?? at, input.deletedAt ?? null],
+      [
+        id,
+        input.name,
+        input.description ?? "",
+        input.colour ?? "blue",
+        at,
+        input.deletedAt ?? at,
+        input.deletedAt ?? null,
+      ],
     );
   } finally {
     db.close();

@@ -49,6 +49,7 @@ import {
   type ConversationQuestion,
   type CoreEventName,
   type CoreEvents,
+  type FigureRetry,
   type MarkedCitation,
   type MarkedFigure,
   type MindFocus,
@@ -62,16 +63,8 @@ import {
   type UncalculatedFigure,
   type UncitedCheck,
   type UnreadFile,
-  type FigureRetry,
 } from "../api";
-import type {
-  AddedTurn,
-  AnswerRead,
-  AnswerWrite,
-  QuestionInput,
-  RetryOrigin,
-  Turn,
-} from "../conversations";
+import type { AddedTurn, AnswerRead, AnswerWrite, QuestionInput, Turn } from "../conversations";
 import type { WindowedPassage } from "../documents/search";
 import { ChatNotReadyError, InvalidInputError, isRecord } from "../errors";
 import type { createEventHub } from "../events";
@@ -321,16 +314,12 @@ export interface AnswerConversations {
     answerId: string;
     question: ConversationQuestion;
   };
-  /**
-   * Empties an Answer, where it is, to write it again, reading `read`; with `origin`, records it
-   * on the Question in the same transaction.
-   */
+  /** Empties an Answer, where it is, to write it again, reading `read`. */
   restartAnswer(
     answerId: string,
     answerModel: ChatModelChoice | null,
     read: AnswerRead | null,
     emit?: boolean,
-    origin?: RetryOrigin,
     pressed?: MeetingHelpKind | null,
   ): Turn;
   /** Writes an Answer as it stands; false when it is gone: its conversation was deleted. */
@@ -1041,7 +1030,9 @@ export function createAnswers(options: AnswersOptions) {
       read: AnswerRead | null;
       request: RequestMind;
       share: number;
-      within(tokens: number): { context: QuestionContext; request: RequestMind; share: number } | null;
+      within(
+        tokens: number,
+      ): { context: QuestionContext; request: RequestMind; share: number } | null;
     };
     /** The Documents this Answer searches; null: every live Document. */
     documentIds: string[] | null;
@@ -1289,7 +1280,6 @@ export function createAnswers(options: AnswersOptions) {
           return otherCalls.has(documentId);
         },
       },
-      undefined,
       ids,
     );
     /**
@@ -2599,7 +2589,6 @@ export function createAnswers(options: AnswersOptions) {
           ready.model,
           readOf(readyMind),
           false,
-          undefined,
           pressOf(help),
         );
         options.conversations.publish(readyTurn);

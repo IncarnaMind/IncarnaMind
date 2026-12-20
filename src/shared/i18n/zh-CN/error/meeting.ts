@@ -15,7 +15,6 @@ export const messages = {
   "error.meeting.callHelpAgentDenied":
     "请将会议所在的文件夹共享给所选 AI，或在会议设置中选择其他 AI。",
   "error.meeting.callHelpAgentFailed": "所选 AI 未能回答。请在通话助手中重试。",
-  "error.meeting.callHelpAgentRetry": "请在会议进行时回到通话助手重新提问。",
   "error.meeting.callHelpQuestionTooLong": "请缩短问题后再提问。",
   "error.meeting.candidateReviewFailed": "所选 AI 未能核对转写稿。重试会重新发起核对。",
   "error.meeting.candidateReviewIncomplete": "AI 返回的原话列表不完整。重试会重新发起核对。",

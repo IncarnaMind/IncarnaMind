@@ -134,16 +134,6 @@ export interface AddedTurn {
   previousConversationUpdatedAt: string | null;
 }
 
-/**
- * What a Try again reads, kept on its Question in the same transaction as the Answer's reset
- * (#2529): a field left undefined keeps what the Question had. Written together, an interrupted
- * Try again leaves the old origin with its old Answer, never a new Folder over text it holds.
- */
-export interface RetryOrigin {
-  folderId?: string;
-  scope?: SearchScope | null;
-}
-
 interface ConversationRow {
   seq: number;
   id: string;
@@ -1295,7 +1285,6 @@ export function createConversations(db: Database, now: () => string) {
       answerId: string,
       answerModel: ChatModelChoice | null,
       read: AnswerRead | null,
-      origin?: RetryOrigin,
       pressed: MeetingHelpKind | null = null,
     ): Turn {
       return db.transaction(() => {
@@ -1303,21 +1292,6 @@ export function createConversations(db: Database, now: () => string) {
         const question = liveMessage(answer?.question_id);
         if (!answer || !question)
           throw new NotFoundError({ key: "error.answer.notInConversation" });
-        if (origin) {
-          const at = now();
-          if (origin.scope !== undefined) {
-            db.run(
-              "UPDATE conversation_messages SET scope = ?, updated_at = ? WHERE id = ? AND kind = 'question'",
-              [origin.scope ? JSON.stringify(origin.scope) : null, at, question.id],
-            );
-          }
-          if (origin.folderId !== undefined) {
-            db.run(
-              "UPDATE conversation_messages SET folder_asked_in = ?, updated_at = ? WHERE id = ? AND kind = 'question'",
-              [origin.folderId, at, question.id],
-            );
-          }
-        }
         db.run(
           `UPDATE conversation_messages SET text = '', citations = '[]', figures = '[]', analyses = '[]', tool_calls = '[]',
              status = 'streaming', error_kind = NULL, error_message = NULL,
@@ -1335,7 +1309,7 @@ export function createConversations(db: Database, now: () => string) {
           ],
         );
         db.run("DELETE FROM conversation_messages_fts WHERE rowid = ?", [BigInt(answer.seq)]);
-        return turnOf(origin ? (liveMessage(question.id) ?? question) : question, answerId);
+        return turnOf(question, answerId);
       });
     },
 

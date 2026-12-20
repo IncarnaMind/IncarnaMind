@@ -24,7 +24,6 @@ import { allOrigins } from "../../src/shared/blockOrigins";
 import { conversationModelOf } from "../../src/shared/mindModel";
 import { mindScopeOf, setMindScope } from "../../src/shared/mindScope";
 import { createTempDataFolder, manualClock, queryDatabase, startCore } from "../helpers/core";
-import { seedDocumentTag, seedTag } from "../helpers/tags";
 import {
   addAndProcess,
   createSourceFolder,
@@ -34,6 +33,7 @@ import {
 import { connectToMind } from "../helpers/mindClient";
 import { scriptedModel, scriptedModels } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 import { transcribingCore } from "../helpers/transcription";
 
 const PNG_1X1 =

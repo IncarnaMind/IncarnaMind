@@ -2007,16 +2007,13 @@ export interface CitationSessionEvents {
 /**
  * One Answer's Citations: the Passages it was given (each with a short id such
  * as "P3", which is what the model cites), the records it gave, and the Tools
- * the Answer engine offers the model. `opening`, when the Question is asked
- * beside the working copy of a Document (#1036): that Document's opening
- * Passages, which a search that finds nothing gives instead, once. `ids`: the Citations the
- * Question context shows, which a record names by id to keep one as it is.
+ * the Answer engine offers the model. `ids`: the Citations the Question context
+ * shows, which a record names by id to keep one as it is.
  */
 export function createCitationSession(
   given: Omit<AnswerDocuments, "search" | "searchableCount"> &
     Partial<Pick<AnswerDocuments, "search" | "searchableCount">>,
   events: CitationSessionEvents,
-  opening?: { documentId: string; name: string; passages(): WindowedPassage[] },
   ids?: ContextCitations,
 ) {
   const handles = new Map<string, string>();
@@ -2078,7 +2075,6 @@ export function createCitationSession(
   const remember = (list: string[], id: string) => {
     if (!list.includes(id)) list.push(id);
   };
-  let openingGiven = false;
   /** Markers in the final text, in order of first appearance, and those that had no record. */
   const finalMarkers: number[] = [];
   let removedMarkers = 0;
@@ -3028,19 +3024,7 @@ export function createCitationSession(
           text: found.text === "" ? marked : `${found.text}\n\n${marked}`,
         };
       }
-      if (found.passageCount > 0 || !opening || openingGiven) return found;
-      if (within && !within.includes(opening.documentId)) return found;
-      const passages = opening.passages();
-      if (passages.length === 0) return found;
-      openingGiven = true;
-      return {
-        text: `No Passages match these words. The opening of “${opening.name}”, which the Note is the working copy of, instead:\n${show(passages)}`,
-        passageCount: passages.length,
-        passageIds: passages.map((passage) => passage.passageId),
-        ...(passages.some((passage) => passage.documentKind === "web") && {
-          thirdParty: ["web-page"] as const,
-        }),
-      };
+      return found;
     },
 
     ...(documents.documentNamed && documents.passagesCovering && documents.passagesBetween
@@ -3311,7 +3295,6 @@ export function createCitationSession(
       rejected.length = 0;
       searched.clear();
       reads = 0;
-      openingGiven = false;
     },
 
     /** What the model was given of each Passage so far, in order, with its Document's id, name and kind. */

@@ -28,7 +28,6 @@ import {
   formatByteSize,
 } from "../../src/core/agents/conversationFilesFormat";
 import { createAgentServer } from "../../src/core/agents/mcp";
-import { seedDocumentTag, seedTag } from "../helpers/tags";
 import { resolveReportFileQuote } from "../../src/core/agents/reportFileQuote";
 import {
   ALL_SHARED_ID,
@@ -49,6 +48,7 @@ import { note, readMind, writeMind } from "../helpers/minds";
 import { docxOf, xlsxOf } from "../helpers/office";
 import { buildPdf } from "../helpers/pdf";
 import { plainDeck } from "../helpers/pptx";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 
 interface Agent {
   callTool(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;

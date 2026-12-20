@@ -21,7 +21,6 @@ import {
   scanTreeSnapshot,
 } from "../../src/core/documents/watchSweep";
 import { createTempDataFolder, startCore } from "../helpers/core";
-import { seedDocumentTag, seedTag } from "../helpers/tags";
 import {
   addAndProcess,
   createSourceFolder,
@@ -31,6 +30,7 @@ import {
   waitForDocuments,
   writeSourceFile,
 } from "../helpers/documents";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

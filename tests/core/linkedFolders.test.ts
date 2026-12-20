@@ -28,7 +28,6 @@ import {
 import { suggestLayout } from "../../src/core/documents/library";
 import { createFakeEmbedder } from "../../src/core/embedding/fake";
 import { createTempDataFolder, startCore, watchFoldersForReal } from "../helpers/core";
-import { seedDocumentTag, seedTag } from "../helpers/tags";
 import {
   addAndProcess,
   createSourceFolder,
@@ -41,6 +40,7 @@ import {
 } from "../helpers/documents";
 import { turnOnEmbeddings } from "../helpers/embedding";
 import { buildPdf } from "../helpers/pdf";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 
 watchFoldersForReal();
 

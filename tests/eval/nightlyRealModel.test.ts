@@ -683,7 +683,10 @@ describe("a key asked for its first request", () => {
       },
     );
     expect(asked).toEqual(["NIGHTLY_ANTHROPIC_KEY_1", "NIGHTLY_ANTHROPIC_KEY_2"]);
-    expect(ran).toEqual(["live NIGHTLY_ANTHROPIC_KEY_2", "anthropic-second NIGHTLY_ANTHROPIC_KEY_2"]);
+    expect(ran).toEqual([
+      "live NIGHTLY_ANTHROPIC_KEY_2",
+      "anthropic-second NIGHTLY_ANTHROPIC_KEY_2",
+    ]);
     expect(attempts.every((each) => each.skipped === undefined)).toBe(true);
   });
 

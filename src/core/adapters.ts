@@ -54,6 +54,7 @@ import type { Reranker } from "./documents/searchTool";
 import type { AnswerSearchTuning } from "./documents/searchTuning";
 import type { WatchFolder } from "./documents/watcher";
 import type { FetchLimits, PageFetch } from "./documents/web/fetch";
+import type { PublicFetchOptions } from "./documents/web/fetcher";
 import type { PictureLimits } from "./documents/web/pictures";
 import type { ModelCopies } from "./embedding/modelSources";
 import type { Logger } from "./logger";
@@ -71,7 +72,6 @@ import type { CodeHost } from "./runCode";
 import type { RunEngine } from "./runs/engine";
 import type { PaceTimers } from "./sources/pace";
 import type { SourceProviderUrls } from "./sources/providers";
-import type { PublicFetchOptions } from "./documents/web/fetcher";
 import type { UsageEventName, UsageValue } from "./usageEvents";
 
 export type { LogFields, Logger, LogValue } from "./logger";

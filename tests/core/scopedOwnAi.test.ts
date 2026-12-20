@@ -11,7 +11,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { seedDocumentTag, seedTag } from "../helpers/tags";
 import type { OwnAiRunner } from "../../src/core/adapters";
 import { promptOf } from "../../src/core/agents/noteRequestPrompt";
 import {
@@ -32,7 +31,7 @@ import {
   type OwnAiCheckEnd,
   type SearchScope,
 } from "../../src/core/api";
-import { openDatabase } from "../../src/core/storage";
+import type { openDatabase } from "../../src/core/storage";
 import { decideNoneNotice } from "../../src/renderer/src/askNoneNotice";
 import { readNoteState } from "../../src/renderer/src/noteState";
 import { translate } from "../../src/shared/i18n";
@@ -53,6 +52,7 @@ import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 
 type RunRequest = Parameters<OwnAiRunner["run"]>[0];
 type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
@@ -1707,7 +1707,7 @@ describe("scoped asks and Checks on a ticked-only own AI (#4275)", () => {
       const filesAdapters = files
         ? await ownAiWithFiles(run.adapter, true)
         : { ...(await ownAiWithFiles(run.adapter, false)), conversationFiles: false as const };
-      const { core, recordMeeting } = await startMeetingAgentsCore(
+      const { core, dataDir, recordMeeting } = await startMeetingAgentsCore(
         {
           mine: ["The quartzite dredging schedule begins on Tuesday morning."],
           theirs: ["Confirmed for berth three."],

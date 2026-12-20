@@ -26,7 +26,6 @@ import { setMindModel } from "../../src/shared/mindModel";
 import { readOpinionSentences } from "../../src/shared/opinions";
 import { recordCiteSettingsOf, writeRecordCiteChoice } from "../../src/shared/recordCiteChoices";
 import { captureLog } from "../helpers/agents";
-import { seedDocumentTag, seedTag } from "../helpers/tags";
 import {
   checkGenerate,
   checkReply,
@@ -49,6 +48,7 @@ import {
   scriptedModel,
   scriptedModels,
 } from "../helpers/models";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 import { wordFile, paragraph as wordParagraph } from "../helpers/word";
 import { importWordBytes } from "../helpers/wordMinds";
 

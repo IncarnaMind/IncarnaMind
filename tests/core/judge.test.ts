@@ -344,17 +344,18 @@ describe("each question", () => {
 
 describe("the module", () => {
   test("a provider's own refusal is refused, and a right reply from the same provider is read", async () => {
-    expect(await (await ask("removal-asked", { text: "Yes." })).judged).toMatchObject({
+    const recordCite = questionNamed("record-cite");
+    expect(await (await ask("record-cite", { text: recordCite.right })).judged).toMatchObject({
       ok: true,
-      value: true,
+      value: recordCite.read,
     });
-    expect(
-      await (await ask("removal-asked", { text: "", finish: "content-filter" })).judged,
-    ).toEqual({
-      ok: false,
-      reason: "refused",
-      usage: COUNTED,
-    });
+    expect(await (await ask("record-cite", { text: "", finish: "content-filter" })).judged).toEqual(
+      {
+        ok: false,
+        reason: "refused",
+        usage: COUNTED,
+      },
+    );
   });
 
   test("a time limit that passes is a failure, not a stop", async () => {
@@ -500,7 +501,7 @@ describe("the module", () => {
     const counted: TokenUsage[] = [];
     async function* events() {
       yield "started";
-      await (await ask("removal-asked", { text: "Yes." })).judged;
+      await (await ask("removal-asked", { text: questionNamed("removal-asked").right })).judged;
       yield "judged";
       await (await ask("restate", { status: 500 })).judged;
       await (await ask("record-cite", { text: "Judgement: partly", finish: "length" })).judged;
@@ -523,7 +524,7 @@ describe("the module", () => {
         yield "started";
         yield "more";
       } finally {
-        await (await ask("removal-asked", { text: "Yes." })).judged;
+        await (await ask("removal-asked", { text: questionNamed("removal-asked").right })).judged;
       }
     }
     for await (const event of countingJudges(events(), (usage) => counted.push(usage))) {

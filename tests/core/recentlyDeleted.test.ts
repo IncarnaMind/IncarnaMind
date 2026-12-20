@@ -355,7 +355,11 @@ describe("Recently deleted", { timeout: 30_000 }, () => {
     const recent = await core.createMind({ title: "Recent" });
     await core.deleteMind(recent.id);
     clock.advance(DAY);
-    const tag = seedTag(dataDir, { name: "Slides", colour: "yellow", deletedAt: clock.now().toISOString() });
+    const tag = seedTag(dataDir, {
+      name: "Slides",
+      colour: "yellow",
+      deletedAt: clock.now().toISOString(),
+    });
     expect(ids(await core.listDeleted())).toEqual([tag.id, recent.id, old.id]);
 
     clock.advance(10 * DAY);

@@ -28,7 +28,6 @@ import {
   writeSourceFile,
 } from "../helpers/documents";
 import { refuseChangesOf } from "../helpers/failingStorage";
-import { seedDocumentTag, seedTag } from "../helpers/tags";
 import {
   DECK,
   gate,
@@ -49,6 +48,7 @@ import { editMind, readMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 import { plainDeck } from "../helpers/pptx";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 import { paragraph, wordFile } from "../helpers/word";
 
 // Each file the core opens to read, and each it writes whole (by its rename into place), by its

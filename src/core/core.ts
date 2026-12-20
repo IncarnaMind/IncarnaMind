@@ -324,6 +324,7 @@ import { tunedSearch } from "./documents/searchTuning";
 import { createViewing } from "./documents/viewing";
 import { fsWatchFolder } from "./documents/watcher";
 import { createWebPages, wallKey } from "./documents/web";
+import { createPublicFetch } from "./documents/web/fetcher";
 import { createEdits } from "./edits";
 import { BUILT_IN_EMBEDDING_MODEL, createEmbeddingModel } from "./embedding";
 import { createActiveEmbedding } from "./embedding/active";
@@ -511,7 +512,6 @@ import { createSuggestions } from "./suggestions";
 import { createTags } from "./tags";
 import { inFlow } from "./timing/flows";
 import { createTimings } from "./timing/timings";
-import { createPublicFetch } from "./documents/web/fetcher";
 import { createCloudTranscription } from "./transcription/cloud/routes";
 import { createTranscriptionModel, KEEPS_UP, QWEN3_ASR_0_6B } from "./transcription/model";
 import { createSpeakerModel, speakerThreads } from "./transcription/speakerModel";
@@ -2476,13 +2476,9 @@ export function createCore(adapters: CoreAdapters): Core {
       publish: publishConversation,
       discard: (added) => conversations.discard(added),
       questionOf: (input) => conversations.questionOf(input),
-      restartAnswer: (answerId, answerModel, read, emit = true, origin, pressed) => {
-        const turn = conversations.restartAnswer(answerId, answerModel, read, origin, pressed);
-        if (emit) {
-          // An origin and the Answer it resets were written together: both changed at once.
-          if (origin) events.emit("conversation.message", turn.question);
-          events.emit("conversation.message", turn.answer);
-        }
+      restartAnswer: (answerId, answerModel, read, emit = true, pressed) => {
+        const turn = conversations.restartAnswer(answerId, answerModel, read, pressed);
+        if (emit) events.emit("conversation.message", turn.answer);
         return turn;
       },
       writeAnswer: (answerId, write) => {

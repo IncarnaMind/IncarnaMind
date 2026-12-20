@@ -15,7 +15,6 @@ import { inertBrackets } from "../../shared/inertBrackets";
 import type { NodeJSON } from "../answers/blocks";
 import { BLOCK_ID_ATTRIBUTE, PICTURE_NODE } from "../api";
 import type { Language } from "../language";
-import { chartAsked, chartOfTable } from "./tableCharts";
 import {
   HELD_PICTURE,
   HOLDING_PICTURES,
@@ -24,6 +23,7 @@ import {
   pictureName,
   type ReadPicture,
 } from "./pictures";
+import { chartAsked, chartOfTable } from "./tableCharts";
 
 /** The language a fenced block names to be a chart. */
 export const CHART_FENCE = "chart";

@@ -50,7 +50,7 @@ describe("Many Documents renamed in one session", () => {
       folderId: harbour.id,
     });
     expect(
-      (await core.listDocuments({ folderId: harbour.id })).length,
+      (await core.getLibrary()).assignments.filter((each) => each.groupId === harbour.id).length,
     ).toBe(documents.length);
     core.close();
   });
@@ -75,7 +75,9 @@ describe("Many Documents renamed in one session", () => {
     expect(names(kept)).toEqual(
       names(documents.map((each, index) => ({ ...each, name: `Harbour report ${index + 1}` }))),
     );
-    expect((await again.listDocuments({ folderId: harbour.id })).length).toBe(documents.length);
+    expect(
+      (await again.getLibrary()).assignments.filter((each) => each.groupId === harbour.id).length,
+    ).toBe(documents.length);
     again.close();
   });
 });

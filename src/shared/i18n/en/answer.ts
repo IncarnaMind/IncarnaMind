@@ -11,8 +11,6 @@ export const messages = {
   "answer.addTo.none": "No note is called that",
   "answer.addTo.open": "Open in a tab",
   "answer.addTo.recent": "Recent",
-  "answer.commands.mergePart": "“{from}” into “{into}”",
-  "answer.commands.merged": "Merged {parts}.",
   "answer.copy": "Copy",
   "answer.error.addCredit": "Add credit",
   "answer.error.allow": "Allow it",
@@ -83,28 +81,6 @@ export const messages = {
   "answer.label": "Answer",
   "answer.more": "More for this Answer",
   "answer.notAllDone": "The assistant didn’t do everything this reply says",
-  "answer.notCalculated": "No calculation ran, so the figures this reply works out are unchecked",
-  "answer.notCalculated.unavailable":
-    "No calculation ran: this model can’t use IncarnaMind’s calculation Tool, so the figures worked out in this reply are unchecked",
-  "answer.notDone.approvals":
-    "Not changed: only you can change what the assistant may do unasked, in Settings › Privacy",
-  "answer.notDone.authorship":
-    "No text was marked as yours. Only you can do that: select it and choose “Mark as mine”",
-  "answer.notDone.command":
-    "The assistant didn’t do everything in the app that this reply says it did",
-  "answer.notDone.keys":
-    "Keys and sign-ins weren’t changed. Only you can change them, in Settings › AI",
-  "answer.notDone.permanent":
-    "Nothing was deleted for good. Only you can do that, in Recently deleted",
-  "answer.notDone.privacy":
-    "Not changed: only you can change what leaves this computer, in Settings › AI and Settings › Privacy",
-  "answer.notDone.signOff":
-    "Nothing was marked “Checked by me”. Only you can do that, on each Citation’s card",
-  "answer.notDone.spending":
-    "The monthly spending cap wasn’t changed. Only you can change it, in Settings › AI",
-  "answer.notDone.wall":
-    "Not changed: only you can set whether a Folder keeps its work inside it, in its ⋯ menu",
-  "answer.notSearched": "No search ran: this reply wasn’t drawn from a search",
   "answer.notWritten": "Nothing was written: {reason}",
   "answer.notWritten.noCall": "the assistant didn’t run the write",
   "answer.offline.line": "You’re offline, so the model can’t answer yet.",
@@ -117,9 +93,6 @@ export const messages = {
   "answer.phase.searching": "Searching your Documents…",
   "answer.phase.waiting-for-consent": "Waiting for your permission to send",
   "answer.phase.writing": "Writing…",
-  "answer.refused.noSuchMind": "There is no note called “{name}”, so the change wasn’t made.",
-  "answer.refused.noSuchMind.many":
-    "There are no notes called {names}, so those changes weren’t made.",
   "answer.regenerate": "Regenerate",
   "answer.setAsideHidden": "(hidden in the file)",
   "answer.setAsideStruck": "(struck through in the file)",
