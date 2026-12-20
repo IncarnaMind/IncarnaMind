@@ -34,9 +34,9 @@ export function AuthorNameSettings() {
   const commit = () => {
     const name = draft.trim();
     if (name === author) return;
-    void save({ user: { authorName: name === "" ? null : name } }).then((saved) => {
-      if (!saved) setDraft(useAppStore.getState().settings?.author ?? author);
-    });
+    void save({ user: { authorName: name === "" ? null : name } }, () =>
+      setDraft(useAppStore.getState().settings?.author ?? author),
+    );
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Enter") commit();

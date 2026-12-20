@@ -74,7 +74,7 @@ export function RoleSelect({
   providers: readonly ChatProvider[];
   roles: ModelRoles | null;
   describedBy?: string;
-  onSave?(patch: SettingsPatch): Promise<boolean>;
+  onSave?(patch: SettingsPatch, onFailed?: () => void): Promise<boolean>;
 }) {
   const t = useT();
   const language = useLanguage();
@@ -132,18 +132,18 @@ export function RoleSelect({
     const choice = choiceOf(next);
     if (job === "chatModel" && !choice) return;
     setValue(next);
-    if (job === "chatModel" && choice) void setAnswersModel(choice);
-    else {
-      const patch: SettingsPatch = {
-        user: job === "quickTasksModel" ? { quickTasksModel: choice } : { imageModel: choice },
-      };
-      if (onSave) {
-        void onSave(patch).then((ok) => {
-          if (!ok) setValue(keyOf(useAppStore.getState().settings?.user?.[job]));
-        });
-      } else {
-        void updateSettings(patch);
-      }
+    const patch: SettingsPatch =
+      job === "chatModel" && choice
+        ? { user: { chatModel: choice, quickTasksModel: null, imageModel: null } }
+        : {
+            user: job === "quickTasksModel" ? { quickTasksModel: choice } : { imageModel: choice },
+          };
+    if (onSave) {
+      void onSave(patch, () => setValue(keyOf(useAppStore.getState().settings?.user?.[job])));
+    } else if (job === "chatModel" && choice) {
+      void setAnswersModel(choice);
+    } else {
+      void updateSettings(patch);
     }
   };
 

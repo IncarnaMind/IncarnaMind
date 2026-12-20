@@ -44,14 +44,19 @@ export function BackgroundSettings() {
 
   const setOpenAtLogin = (on: boolean) => {
     if (!login) return;
-    closeTip("call-offers");
     const before = login;
     setLogin({ ...login, on });
     setFailed(null);
-    core.setOpenAtLogin(on).then(setLogin, (error: unknown) => {
-      setLogin(before);
-      setFailed({ error });
-    });
+    core.setOpenAtLogin(on).then(
+      (saved) => {
+        setLogin(saved);
+        closeTip("call-offers");
+      },
+      (error: unknown) => {
+        setLogin(before);
+        setFailed({ error });
+      },
+    );
   };
 
   return (
@@ -90,8 +95,9 @@ export function BackgroundSettings() {
           detail={t(mac ? "settings.keepRunning.detail.mac" : "settings.keepRunning.detail.other")}
           checked={keepRunning}
           onChange={(on) => {
-            closeTip("call-offers");
-            void keepRunningSave.save({ device: { keepRunning: on } });
+            void keepRunningSave.save({ device: { keepRunning: on } }).then((ok) => {
+              if (ok) closeTip("call-offers");
+            });
           }}
           switchTestId="keep-running-switch"
         >

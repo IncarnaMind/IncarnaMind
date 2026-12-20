@@ -88,8 +88,9 @@ export function MeetingOfferSettings() {
             <SettingsSwitch
               checked={device.callOffers}
               onChange={(on) => {
-                closeTip("call-offers");
-                void callSave.save({ device: { callOffers: on } });
+                void callSave.save({ device: { callOffers: on } }).then((ok) => {
+                  if (ok) closeTip("call-offers");
+                });
               }}
               testId="call-offers-switch"
               ariaLabel={t("settings.callOffers")}

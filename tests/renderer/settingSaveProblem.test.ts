@@ -6,6 +6,7 @@ import { translate } from "../../src/shared/i18n";
 
 let updateSettings = vi.fn<(patch: unknown) => Promise<Settings>>();
 let updatePrivacySettings = vi.fn<(patch: unknown) => Promise<PrivacySettings>>();
+let setLocalOnly = vi.fn<(enabled: boolean) => Promise<void>>();
 let root: { render(node: unknown): void; unmount(): void } | undefined;
 let container: HTMLElement;
 
@@ -35,6 +36,7 @@ function baseSettings(language: "en" | "zh-CN" = "en"): Settings {
       calendarOffers: true,
       callOffers: true,
       callOffersOff: [],
+      tips: {},
       meetingSystemAudio: true,
       meetingScreenAsk: false,
       meetingScreenPictureLimit: 0,
@@ -72,6 +74,7 @@ beforeAll(() => {
     {
       updateSettings: (patch: unknown) => updateSettings(patch),
       updatePrivacySettings: (patch: unknown) => updatePrivacySettings(patch),
+      setLocalOnly: (enabled: boolean) => setLocalOnly(enabled),
       getOpenAtLogin: async () => ({ supported: false, on: false, needsApproval: false }),
       getPrivacySettings: async () => basePrivacy,
       listRegisteredDataFlows: async () => [],
@@ -107,6 +110,7 @@ beforeAll(() => {
     window,
     HTMLElement: window.HTMLElement,
     HTMLInputElement: window.HTMLInputElement,
+    HTMLSelectElement: window.HTMLSelectElement,
     Element: window.Element,
     Event: window.Event,
     Node: window.Node,
@@ -122,6 +126,7 @@ afterEach(async () => {
   container?.remove();
   updateSettings = vi.fn();
   updatePrivacySettings = vi.fn();
+  setLocalOnly = vi.fn();
   vi.restoreAllMocks();
   const { useNotices } = await import("../../src/renderer/src/notices");
   useNotices.setState({ errors: [], confirmation: null });
@@ -254,6 +259,197 @@ describe("Settings save failures show in place (#2008)", () => {
     const alert = row?.querySelector('[role="alert"]');
     expect(alert?.textContent).toBe(translate("en", "error.system.notAllowed"));
     expect(toggle?.getAttribute("aria-checked")).toBe("true");
+    expect(useNotices.getState().errors).toEqual([]);
+  });
+
+  test("SettingsRow hides its empty footer wrapper when there is no error (B2)", async () => {
+    const { SavedWebPagesSettings } = await import(
+      "../../src/renderer/src/components/SavedWebPagesSettings"
+    );
+    await mount(createElement(SavedWebPagesSettings), "en");
+
+    const footers = [...container.querySelectorAll(".settings-row > div")].filter(
+      (each) => each.children.length === 0,
+    );
+    for (const footer of footers) {
+      expect(footer.className).toContain("empty:hidden");
+    }
+  });
+
+  test("Answers model selection routes through onSave, shows inline error, and reverts on failure (B1)", async () => {
+    const { RoleSelect } = await import("../../src/renderer/src/components/ai/RoleSelect");
+    const { SettingSaveProblem, useSettingSave } = await import(
+      "../../src/renderer/src/components/settings/useSettingSave"
+    );
+    updateSettings.mockRejectedValueOnce(new Error("attempt to write a readonly database"));
+
+    function Harness() {
+      const { failed, save } = useSettingSave();
+      return createElement(
+        "div",
+        null,
+        createElement(RoleSelect, {
+          id: "answers-model",
+          job: "chatModel",
+          providers: [{ id: "p1", name: "Anthropic", kind: "anthropic", service: null } as never],
+          groups: [
+            {
+              provider: { id: "p1", name: "Anthropic", kind: "anthropic", service: null },
+              models: ["m1", "m2"],
+              cloud: [],
+              about: {},
+            } as never,
+          ],
+          roles: null,
+          onSave: save,
+        }),
+        createElement(SettingSaveProblem, { failed }),
+      );
+    }
+
+    const { useAppStore, useNotices } = await mount(createElement(Harness), "en");
+    const initial = baseSettings("en");
+    initial.user.chatModel = { providerId: "p1", modelId: "m1" };
+    await act(async () => {
+      useAppStore.setState({ settings: initial } as never);
+      await Promise.resolve();
+    });
+
+    const select = container.querySelector<HTMLSelectElement>(
+      '[data-testid="model-default-chatModel"]',
+    );
+    expect(select?.value).toBe("p1\nm1");
+    const valueSetter = Object.getOwnPropertyDescriptor(
+      window.HTMLSelectElement.prototype,
+      "value",
+    )?.set;
+    await act(async () => {
+      if (select) {
+        valueSetter?.call(select, "p1\nm2");
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      translate("en", "error.system.notAllowed"),
+    );
+    expect(select?.value).toBe("p1\nm1");
+    expect(useNotices.getState().errors).toEqual([]);
+  });
+
+  test("BackgroundSettings and MeetingOfferSettings do not fire closeTip when save fails on a fresh profile (B3)", async () => {
+    const { BackgroundSettings } = await import(
+      "../../src/renderer/src/components/BackgroundSettings"
+    );
+    const { MeetingOfferSettings } = await import(
+      "../../src/renderer/src/components/MeetingOfferSettings"
+    );
+    updateSettings.mockRejectedValue(new Error("attempt to write a readonly database"));
+
+    const { useNotices } = await mount(
+      createElement(
+        "div",
+        null,
+        createElement(BackgroundSettings),
+        createElement(MeetingOfferSettings),
+      ),
+      "en",
+    );
+
+    const keepRunning = container.querySelector<HTMLButtonElement>(
+      '[data-testid="keep-running-switch"]',
+    );
+    const callOffers = container.querySelector<HTMLButtonElement>(
+      '[data-testid="call-offers-switch"]',
+    );
+    await act(async () => {
+      keepRunning?.click();
+      await Promise.resolve();
+    });
+    expect(updateSettings).toHaveBeenCalledTimes(1);
+    expect(useNotices.getState().errors).toEqual([]);
+
+    await act(async () => {
+      callOffers?.click();
+      await Promise.resolve();
+    });
+    expect(updateSettings).toHaveBeenCalledTimes(2);
+    expect(useNotices.getState().errors).toEqual([]);
+  });
+
+  test("LocalOnlyRow shows save failures in place without a corner toast (B4)", async () => {
+    const { LocalOnlyRow } = await import(
+      "../../src/renderer/src/components/providers/LocalOnlySetting"
+    );
+    setLocalOnly.mockRejectedValueOnce(new Error("attempt to write a readonly database"));
+
+    const { useAppStore, useNotices } = await mount(createElement(LocalOnlyRow), "en");
+    await act(async () => {
+      useAppStore.setState({ embedding: { localOnly: false } } as never);
+      await Promise.resolve();
+    });
+
+    const toggle = container.querySelector<HTMLButtonElement>('[data-testid="local-only"]');
+    expect(toggle).not.toBeNull();
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      translate("en", "error.system.notAllowed"),
+    );
+    expect(useNotices.getState().errors).toEqual([]);
+  });
+
+  test("a stale rejection never reverts a newer edit or replaces a newer save state", async () => {
+    const { AuthorNameSettings } = await import(
+      "../../src/renderer/src/components/AuthorNameSettings"
+    );
+    let rejectFirst!: (reason: Error) => void;
+    updateSettings.mockImplementationOnce(
+      () =>
+        new Promise<Settings>((_resolve, reject) => {
+          rejectFirst = reject;
+        }),
+    );
+    const { useNotices } = await mount(createElement(AuthorNameSettings), "en");
+
+    const input = container.querySelector<HTMLInputElement>('[data-testid="author-name"]');
+    const valueSetter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    const typeAndEnter = async (text: string) => {
+      await act(async () => {
+        if (input) {
+          valueSetter?.call(input, text);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      });
+      await act(async () => {
+        const enter = new window.Event("keydown", { bubbles: true });
+        Object.assign(enter, { key: "Enter" });
+        input?.dispatchEvent(enter);
+        await Promise.resolve();
+      });
+    };
+
+    await typeAndEnter("First Draft");
+    const savedSecond = baseSettings("en");
+    savedSecond.author = "Second Draft";
+    savedSecond.user.authorName = "Second Draft";
+    updateSettings.mockResolvedValueOnce(savedSecond);
+    await typeAndEnter("Second Draft");
+
+    await act(async () => {
+      rejectFirst(new Error("attempt to write a readonly database"));
+      await Promise.resolve();
+    });
+
+    expect(input?.value).toBe("Second Draft");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
     expect(useNotices.getState().errors).toEqual([]);
   });
 });

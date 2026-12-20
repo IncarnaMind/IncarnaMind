@@ -33,9 +33,7 @@ export function CheckDecisionRow({ id, status }: { id: string; status: CheckDeci
   const turn = (next: boolean) => {
     setAsked({ on: next, of: status });
     const checkDecisionModel = next ? { host: model.host, modelId: model.modelId } : "off";
-    void save({ device: { checkDecisionModel } }).then((saved) => {
-      if (!saved) setAsked(null);
-    });
+    void save({ device: { checkDecisionModel } }, () => setAsked(null));
   };
 
   return (

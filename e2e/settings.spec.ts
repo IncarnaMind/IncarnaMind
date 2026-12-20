@@ -278,6 +278,7 @@ test("a setting whose save fails says so in place, in English and Chinese, with 
     const problem = section.getByTestId("setting-save-problem");
     await expect(problem).toHaveText("IncarnaMind isn’t allowed to change that file or folder.");
     await expect(window.getByTestId("error-notice")).toHaveCount(0);
+    await problem.scrollIntoViewIfNeeded();
     await motionSettled(window);
     await test.info().attach("setting-save-problem-en", {
       body: await window.screenshot(),
@@ -294,6 +295,7 @@ test("a setting whose save fails says so in place, in English and Chinese, with 
     await toggle.click();
     await expect(problem).toHaveText("IncarnaMind 没有权限修改这个文件或文件夹。");
     await expect(window.getByTestId("error-notice")).toHaveCount(0);
+    await problem.scrollIntoViewIfNeeded();
     await motionSettled(window);
     await test.info().attach("setting-save-problem-zh-CN", {
       body: await window.screenshot(),

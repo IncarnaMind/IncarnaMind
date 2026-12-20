@@ -67,7 +67,7 @@ export function TranscriptionRouteSelect({
   /** "Add a key…": a company's key the cloud services use, added where keys are (Settings › AI). */
   onAddKey?(): void;
   onChosen?(chosen: TranscriptionRoute): void;
-  onSave?(patch: SettingsPatch): Promise<boolean>;
+  onSave?(patch: SettingsPatch, onFailed?: () => void): Promise<boolean>;
   onBlur?(): void;
   onEscape?(): void;
 }) {
@@ -123,9 +123,10 @@ export function TranscriptionRouteSelect({
         setValue(chosen);
         const patch: SettingsPatch = { device: { transcriptionRoute: chosen } };
         if (onSave) {
-          void onSave(patch).then((ok) => {
+          void onSave(patch, () =>
+            setValue(useAppStore.getState().settings?.device.transcriptionRoute ?? null),
+          ).then((ok) => {
             if (ok) onChosen?.(chosen);
-            else setValue(useAppStore.getState().settings?.device.transcriptionRoute ?? null);
           });
         } else {
           void updateSettings(patch);

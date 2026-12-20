@@ -160,6 +160,7 @@ export function PrivacySettings() {
                   usageData={choices.usageData}
                   failed={usageDataSave.failed}
                   onChange={(enabled) => void update({ usageData: enabled }, usageDataSave)}
+                  onReset={() => usageDataSave.run(() => core.resetUsageInstallId())}
                 />
               ) : (
                 <TrafficItem
@@ -254,19 +255,20 @@ function UsageDataItem({
   usageData,
   failed,
   onChange,
+  onReset,
 }: {
   traffic: NetworkTraffic;
   usageData: PrivacyChoices["usageData"];
   failed: SettingSaveFailure | null;
   onChange(enabled: boolean): void;
+  onReset(): Promise<boolean>;
 }) {
   const t = useT();
   const id = useId();
   const [reset, setReset] = useState(false);
-  const resetSave = useSettingSave();
   const resetId = async () => {
     setReset(false);
-    if (await resetSave.run(() => core.resetUsageInstallId())) setReset(true);
+    if (await onReset()) setReset(true);
   };
   return (
     <SettingsRow
@@ -325,7 +327,7 @@ function UsageDataItem({
           </span>
         )}
       </div>
-      <SettingSaveProblem failed={failed ?? resetSave.failed} className="mt-1" />
+      <SettingSaveProblem failed={failed} className="mt-1" />
     </SettingsRow>
   );
 }

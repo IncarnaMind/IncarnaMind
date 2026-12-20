@@ -73,11 +73,9 @@ export function SpendingCapRow() {
   if (cap === undefined) return null;
 
   const save = (next: MonthlyCap | null) =>
-    void persistCap({ user: { monthlyCap: next } }).then((saved) => {
-      if (!saved) {
-        const current = useAppStore.getState().settings?.user.monthlyCap;
-        if (current) setDraft(String(current.amount));
-      }
+    void persistCap({ user: { monthlyCap: next } }, () => {
+      const current = useAppStore.getState().settings?.user.monthlyCap;
+      if (current) setDraft(String(current.amount));
     });
   const currency: Currency = cap?.currency ?? (language === "zh-CN" ? "CNY" : "USD");
   const typed = Number(draft);
@@ -190,7 +188,10 @@ export function SpendingCapRow() {
                 aria-describedby={problem ? `${id}-problem` : undefined}
                 data-testid="spending-cap-amount"
                 value={draft}
-                onChange={(event) => setDraft(event.target.value)}
+                onChange={(event) => {
+                  setDraft(event.target.value);
+                  clearSaveError();
+                }}
                 onBlur={commit}
                 onKeyDown={onKeyDown}
                 className={`${rowFieldClass} w-24`}

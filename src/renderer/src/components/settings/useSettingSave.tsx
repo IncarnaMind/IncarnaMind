@@ -17,26 +17,32 @@ export function useSettingSave() {
   const [failed, setFailed] = useState<SettingSaveFailure | null>(null);
   const generation = useRef(0);
 
-  const run = useCallback(async (action: () => Promise<void>): Promise<boolean> => {
-    const current = ++generation.current;
-    setFailed(null);
-    try {
-      await action();
-      return true;
-    } catch (error) {
-      console.error(error);
-      if (current === generation.current) setFailed({ error });
-      return false;
-    }
-  }, []);
+  const run = useCallback(
+    async (action: () => Promise<void>, onFailed?: () => void): Promise<boolean> => {
+      const current = ++generation.current;
+      setFailed(null);
+      try {
+        await action();
+        return true;
+      } catch (error) {
+        console.error(error);
+        if (current === generation.current) {
+          setFailed({ error });
+          onFailed?.();
+        }
+        return false;
+      }
+    },
+    [],
+  );
 
   const save = useCallback(
-    (patch: SettingsPatch): Promise<boolean> =>
+    (patch: SettingsPatch, onFailed?: () => void): Promise<boolean> =>
       run(async () => {
         const store = useAppStore.getState();
         const persist = store.saveSettings ?? store.updateSettings;
         await persist(patch);
-      }),
+      }, onFailed),
     [run],
   );
 

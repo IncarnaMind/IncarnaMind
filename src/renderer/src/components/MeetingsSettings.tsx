@@ -131,16 +131,15 @@ export function MeetingsSettings() {
                   const input = event.currentTarget;
                   const limit = input.valueAsNumber;
                   if (Number.isSafeInteger(limit) && limit >= 0) {
-                    void pictureLimitSave
-                      .save({ device: { meetingScreenPictureLimit: limit } })
-                      .then((ok) => {
-                        if (!ok) {
-                          input.value = String(
-                            useAppStore.getState().settings?.device.meetingScreenPictureLimit ??
-                              device.meetingScreenPictureLimit,
-                          );
-                        }
-                      });
+                    void pictureLimitSave.save(
+                      { device: { meetingScreenPictureLimit: limit } },
+                      () => {
+                        input.value = String(
+                          useAppStore.getState().settings?.device.meetingScreenPictureLimit ??
+                            device.meetingScreenPictureLimit,
+                        );
+                      },
+                    );
                   } else {
                     input.value = String(device.meetingScreenPictureLimit);
                   }
