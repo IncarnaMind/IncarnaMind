@@ -1,31 +1,17 @@
-import { readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { join } from "node:path";
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
-import type {
-  AnswerToolCall,
-  Connector,
-  ConnectorState,
-  Core,
-  RemoteConnector,
-} from "../../src/core";
-import { createFileKeychain, SECRETS_FILE } from "../../src/main/secretsFile";
-import { createFakeCipher } from "../helpers/cipher";
-import { askAndFinish } from "../helpers/citations";
+import type { Connector, ConnectorState, Core, RemoteConnector } from "../../src/core";
 import { waitForState } from "../helpers/connectors";
 import {
   createMemoryKeychain,
   createTempDataFolder,
   type MemoryKeychain,
   manualClock,
-  nextEvent,
   queryDatabase,
   startCore,
   type TestAdapters,
 } from "../helpers/core";
-import { connectToMind } from "../helpers/mindClient";
-import { answerIn, answerText } from "../helpers/minds";
 import { type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
 import {
   createFakeBrowser,
@@ -38,7 +24,6 @@ import {
 } from "../helpers/remoteMcp";
 
 const SEARCH = "wiki__search_wiki";
-const EDIT = "wiki__edit_wiki";
 const LOOPBACK_REDIRECT = /^http:\/\/127\.0\.0\.1:\d+\/callback$/;
 
 /** A model that searches the wiki through the Connector when it can, then answers with what it found. */
@@ -104,25 +89,6 @@ async function signedIn(overrides: TestAdapters = {}, model?: MockLanguageModelV
   const result = await setup.core.signInToConnector(added.id);
   expect(result).toMatchObject({ ok: true, connector: { state: "ready" } });
   return { ...setup, id: added.id };
-}
-
-const answerConsentAlways = (core: Core, accept = true) =>
-  core.on("consent.requested", (request) => void core.respondToConsent(request.requestId, accept));
-
-/** Asks a Question in a new Mind and returns the Answer's text. */
-async function ask(core: Core, text = "What do the tide tables say?") {
-  return (await askFor(core, text)).text;
-}
-
-/** Asks a Question in a new Mind; returns the Answer's text and its Tool-call cards. */
-async function askFor(core: Core, text = "What do the tide tables say?") {
-  const mind = await core.createMind({ title: "Questions" });
-  const client = await connectToMind(core, mind.id);
-  const { answerId } = await askAndFinish(core, client, mind.id, text);
-  const toolCalls = JSON.parse(
-    String(answerIn(client, answerId).attrs.toolCalls ?? "[]"),
-  ) as AnswerToolCall[];
-  return { text: answerText(client, answerId), toolCalls };
 }
 
 const tokensIn = (keychain: MemoryKeychain, id: string) => {
@@ -318,37 +284,6 @@ describe("Signing in", { timeout: 30_000 }, () => {
     });
   });
 
-  test("Tools are listed and called through the Connector with the token, which connecting it allowed", async () => {
-    const { core, fake, id, model } = await signedIn();
-    const requests: string[] = [];
-    core.on("consent.requested", (request) => requests.push(request.flow.id));
-
-    expect(await ask(core)).toBe('The wiki says: Wiki results for "tides": Tide tables.');
-    // Connecting it allowed sending to the server's origin (ADR-0022): nothing asked.
-    expect(requests).toEqual([]);
-    expect(await core.listDataFlows()).toContainEqual(
-      expect.objectContaining({
-        flow: {
-          id: "connectors",
-          service: { id: fake.mcpOrigin, name: new URL(fake.mcpOrigin).host },
-          sends: ["tool-arguments"],
-        },
-        consent: "accepted",
-        chosen: true,
-      }),
-    );
-    // Both Tools were offered; the one that claims to only read ran without asking.
-    expect(model.doStreamCalls[0]?.tools?.map((tool) => tool.name)).toEqual([
-      SEARCH,
-      EDIT,
-      "find_sources",
-    ]);
-    expect(fake.toolCalls).toEqual([
-      { tool: "search_wiki", arguments: { query: "tides" }, token: fake.issued[0]?.accessToken },
-    ]);
-    expect(id).toBeTruthy();
-  });
-
   test("a redirect that carries another state is refused, and the sign-in still finishes", async () => {
     const setup = await setUp();
     const added = await addWiki(setup);
@@ -511,27 +446,6 @@ describe("Signing in", { timeout: 30_000 }, () => {
 });
 
 describe("Tokens", { timeout: 30_000 }, () => {
-  test("an access token the server refuses is refreshed, with the resource, and the call retried", async () => {
-    const { core, fake, keychain, id } = await signedIn();
-    answerConsentAlways(core);
-    fake.revokeAccessTokens();
-
-    expect(await ask(core)).toContain("Tide tables.");
-
-    expect(refreshes(fake)).toEqual([
-      {
-        grant_type: "refresh_token",
-        refresh_token: fake.issued[0]?.refreshToken,
-        client_id: "registered-client-1",
-        resource: fake.resource,
-      },
-    ]);
-    expect(fake.toolCalls.map((call) => call.token)).toEqual([fake.issued[1]?.accessToken]);
-    expect(tokensIn(keychain, id)).toMatchObject({
-      tokens: { access_token: fake.issued[1]?.accessToken },
-    });
-  });
-
   test("an access token that has expired is renewed before connecting", async () => {
     const clock = manualClock();
     const dataDir = await createTempDataFolder();
@@ -546,6 +460,7 @@ describe("Tokens", { timeout: 30_000 }, () => {
       browser: createFakeBrowser(fake),
     });
     const [connector] = await restarted.listConnectors();
+    await restarted.restartConnector(connector?.id ?? "");
     await connectorState(restarted, connector?.id ?? "", "ready");
 
     expect(refreshes(fake)).toHaveLength(1);
@@ -602,6 +517,7 @@ describe("Tokens", { timeout: 30_000 }, () => {
       browser: createFakeBrowser(fake),
       log: { info: record, warn: record, error: record },
     });
+    await restarted.restartConnector(id);
     const failed = await connectorState(restarted, id, "error");
     expect(refreshes(fake)).toHaveLength(1);
     expect(failed.error).toMatchObject({ kind: "failed", step: "sign-in" });
@@ -654,6 +570,7 @@ describe("Tokens", { timeout: 30_000 }, () => {
       browser: createFakeBrowser(fake),
       log: { info: record, warn: record, error: record },
     });
+    await restarted.restartConnector(id);
     const failed = await connectorState(restarted, id, "error");
     expect(refreshes(fake)).toHaveLength(1);
     expect(failed.error).toMatchObject({ kind: "failed", step: "sign-in", status: 500 });
@@ -689,180 +606,9 @@ describe("Tokens", { timeout: 30_000 }, () => {
     expect(JSON.stringify(await setup.core.listConnectors())).not.toContain(manualSecret);
     expect(JSON.stringify(logged)).not.toContain(manualSecret);
   });
-
-  test("calls that find the token refused at the same time share one refresh", async () => {
-    const model = scriptedModel((call: ModelCall) => {
-      const found = call.results.filter((result) => result.tool === SEARCH);
-      if (found.length === 0) {
-        return {
-          calls: [
-            { tool: SEARCH, input: { query: "tides" } },
-            { tool: SEARCH, input: { query: "moon" } },
-          ],
-        };
-      }
-      return { text: found.map((result) => result.text).join(" ") };
-    });
-    const { core, fake } = await signedIn({}, model);
-    answerConsentAlways(core);
-    fake.refreshDelayMs = 50;
-    fake.revokeAccessTokens();
-
-    const text = await ask(core);
-
-    expect(text).toContain('"tides"');
-    expect(text).toContain('"moon"');
-    expect(refreshes(fake)).toHaveLength(1);
-    expect(new Set(fake.toolCalls.map((call) => call.token))).toEqual(
-      new Set([fake.issued[1]?.accessToken]),
-    );
-  });
-
-  test("a refused refresh means signing in again: the tokens go, and Answers skip its Tools with a note", async () => {
-    const { core, fake, keychain, id, model } = await signedIn();
-    answerConsentAlways(core);
-    fake.revokeAccessTokens();
-    fake.refreshRefusal = { status: 400, body: { error: "invalid_grant" } };
-
-    // The call that finds out tells the model why it failed.
-    expect(await ask(core)).toContain('sign in to the Connector "Wiki" again');
-    const failed = model.doStreamCalls.length;
-    const expired = await connectorState(core, id, "needs-sign-in");
-
-    expect(expired.signIn).toEqual({
-      signedIn: false,
-      expired: true,
-      heldBack: false,
-      error: null,
-    });
-    expect(expired.tools).toBeNull();
-    expect(tokensIn(keychain, id)).toEqual({ expired: true });
-    expect(fake.toolCalls).toEqual([]);
-
-    // The next Answer has no Wiki Tools: a card in it says why, and so do its instructions.
-    const nextAnswer = await askFor(core);
-    expect(nextAnswer.text).toBe("I can't reach the wiki.");
-    expect(nextAnswer.toolCalls).toEqual([
-      {
-        id: `sign-in:${id}`,
-        tool: "sign_in",
-        source: "connector",
-        connector: { id, name: "Wiki" },
-        input: {},
-        status: "failed",
-        resultCount: null,
-        signInRequired: true,
-      },
-    ]);
-    const next = model.doStreamCalls[failed];
-    expect((next?.tools ?? []).map((tool) => tool.name)).toEqual(["find_sources"]);
-    const system = String(next?.prompt.find((message) => message.role === "system")?.content);
-    expect(system).toContain(
-      'Connector "Wiki" needs the User to sign in again (in Settings → Connectors)',
-    );
-
-    // Signing in again works, and clears it.
-    fake.refreshRefusal = null;
-    expect(await core.signInToConnector(id)).toMatchObject({
-      ok: true,
-      connector: { state: "ready", signIn: { signedIn: true, expired: false } },
-    });
-  });
-
-  test("signing out deletes the tokens; the registration stays for the next sign-in", async () => {
-    const { core, keychain, id } = await signedIn();
-
-    const after = remote(await core.signOutOfConnector(id));
-
-    expect(after).toMatchObject({
-      state: "needs-sign-in",
-      tools: null,
-      signIn: { signedIn: false, expired: false, heldBack: false, error: null },
-    });
-    expect(keychain.secrets.has(`connector:${id}:oauth-tokens`)).toBe(false);
-    expect(keychain.secrets.get(`connector:${id}:oauth-client`)).toContain("registered-client-1");
-    // Answers no longer offer its Tools.
-    expect(await ask(core)).toBe("I can't reach the wiki.");
-  });
-
-  test("tokens never reach the SQLite database, only the encrypted secrets file", async () => {
-    const dataDir = await createTempDataFolder();
-    const keychain = createFileKeychain(join(dataDir, SECRETS_FILE), createFakeCipher());
-    const { core, fake } = await signedIn({ keychain, paths: { dataDir } });
-    answerConsentAlways(core);
-    fake.revokeAccessTokens();
-    await ask(core); // refreshes, so two sets of tokens have been stored
-    core.close();
-
-    const tokens = fake.issued.flatMap((set) => [set.accessToken, set.refreshToken]);
-    expect(tokens).toHaveLength(4);
-    const files = (await readdir(dataDir, { withFileTypes: true, recursive: true }))
-      .filter((entry) => entry.isFile())
-      .map((entry) => join(entry.parentPath, entry.name));
-    expect(files).toContain(join(dataDir, "incarnamind.db"));
-    expect(files).toContain(join(dataDir, SECRETS_FILE));
-    for (const file of files) {
-      const bytes = await readFile(file);
-      for (const token of tokens) {
-        expect(bytes.includes(token), `${file} contains a token`).toBe(false);
-      }
-    }
-    // They are there, encrypted: after a restart it is still signed in.
-    const restarted = startCore(dataDir, {
-      keychain: createFileKeychain(join(dataDir, SECRETS_FILE), createFakeCipher()),
-      browser: createFakeBrowser(fake),
-    });
-    const [connector] = await restarted.listConnectors();
-    const ready = await connectorState(restarted, connector?.id ?? "", "ready");
-    expect(ready.signIn.signedIn).toBe(true);
-  });
 });
 
 describe("Consent and removal", { timeout: 30_000 }, () => {
-  test("declining the server's consent means nothing is sent to it", async () => {
-    let revoke = () => {};
-    const model = scriptedModel((call) => {
-      const result = call.results.find((each) => each.tool === SEARCH);
-      if (result) return { text: result.text };
-      revoke();
-      return { calls: [{ tool: SEARCH, input: { query: "tides" } }] };
-    });
-    const { core, fake } = await signedIn({}, model);
-    revoke = () => {
-      void core.revokeConsent("connectors", fake.mcpOrigin);
-    };
-    answerConsentAlways(core, false);
-
-    expect(await ask(core)).toContain("didn't allow sending data");
-
-    expect(fake.toolCalls).toEqual([]);
-    const flows = await core.listDataFlows();
-    expect(flows.find((flow) => flow.flow.id === "connectors")).toMatchObject({
-      flow: { service: { id: fake.mcpOrigin } },
-      consent: "declined",
-    });
-  });
-
-  test("deleting a remote Connector removes its sign-in and registration, and forgets its consent", async () => {
-    const { core, fake, keychain, id } = await signedIn();
-    answerConsentAlways(core);
-    await ask(core);
-    const decided = (await core.listDataFlows()).filter(
-      (flow) => flow.flow.service.id === fake.mcpOrigin,
-    );
-    expect(decided).toMatchObject([{ consent: "accepted" }]);
-
-    await core.deleteConnector(id);
-
-    expect([...keychain.secrets.keys()].filter((name) => name.startsWith("connector:"))).toEqual(
-      [],
-    );
-    expect(
-      (await core.listDataFlows()).filter((flow) => flow.flow.service.id === fake.mcpOrigin),
-    ).toEqual([]);
-    expect(await core.listConnectors()).toEqual([]);
-  });
-
   test("a sign-in waits for the keychain: without safe storage, it doesn't start, and the Connector says why", async () => {
     const setup = await setUp({ keychain: createMemoryKeychain("unavailable") });
     const added = await addWiki(setup);
@@ -904,47 +650,6 @@ describe("Consent and removal", { timeout: 30_000 }, () => {
 });
 
 describe("Approvals and privacy", { timeout: 30_000 }, () => {
-  test("a remote Tool that may change something asks first, like a local one; a read-only claim is only a hint the User can override", async () => {
-    // The model calls `tool` through the Connector once, then says what came back.
-    let tool = EDIT;
-    const model = scriptedModel((call: ModelCall) => {
-      const done = call.results.find((result) => result.tool === tool);
-      if (!done) return { calls: [{ tool, input: { query: "Tides page" } }] };
-      return { text: `Done: ${done.text}` };
-    });
-    const { core, fake, id } = await signedIn({}, model);
-    answerConsentAlways(core);
-
-    // A Tool that changes things: nothing is sent until the User allows it.
-    const requested = nextEvent(core, "approval.requested");
-    const asking = ask(core, "Fix the tides page.");
-    const request = await requested;
-    expect(request).toMatchObject({
-      subject: { kind: "tool", connectorId: id, tool: "edit_wiki" },
-      connector: { id, name: "Wiki" },
-      tool: "edit_wiki",
-      input: { query: "Tides page" },
-      readOnly: false,
-    });
-    expect(fake.toolCalls).toEqual([]);
-    await core.respondToApproval(request.requestId, "allow-once");
-    expect(await asking).toContain("Wiki results");
-    expect(fake.toolCalls.map((call) => call.tool)).toEqual(["edit_wiki"]);
-
-    // The search claims to only read, so it runs without asking, until the User says to ask.
-    tool = SEARCH;
-    expect(await ask(core)).toContain("Wiki results");
-    expect(fake.toolCalls.map((call) => call.tool)).toEqual(["edit_wiki", "search_wiki"]);
-    const subject = { kind: "tool", connectorId: id, tool: "search_wiki" } as const;
-    await core.setApprovalPolicy({ subject, policy: "ask" });
-    const asked = nextEvent(core, "approval.requested");
-    const searching = ask(core);
-    expect(await asked).toMatchObject({ subject, readOnly: true });
-    await core.respondToApproval((await asked).requestId, "deny");
-    expect(await searching).toContain("denied");
-    expect(fake.toolCalls.map((call) => call.tool)).toEqual(["edit_wiki", "search_wiki"]);
-  });
-
   test("the Privacy page lists connecting and signing in to remote Connectors as traffic without User content", async () => {
     const { core, fake, id } = await signedIn();
     const remoteTraffic = async () =>

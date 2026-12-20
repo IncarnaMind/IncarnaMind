@@ -16,7 +16,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { type Core, DATABASE_FILE } from "../../src/core";
 import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
 import type { ConversationFilesAdapter } from "../../src/core/agents/conversationFilesAdapter";
@@ -35,13 +35,12 @@ import {
 import { openDatabase } from "../../src/core/storage";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { setMindScope } from "../../src/shared/mindScope";
-import { agentsAdapter, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import { connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
-import { createTempDataFolder, startCore } from "../helpers/core";
+import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
-import { note, question, readMind, writeMind } from "../helpers/minds";
-import { controlledModel, scriptedModels } from "../helpers/models";
+import { note, readMind, writeMind } from "../helpers/minds";
 
 interface Agent {
   callTool(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;
@@ -180,7 +179,7 @@ async function setupEnv(
 
 describe("conversationFiles automated review boxes (#4392)", () => {
   it("lists other Notes' mindIds and rules, follows effective Search scope, refreshes Note copies on stale updatedAt, and counts only mirrored-folder reads (Boxes 1, 2, 6, 7)", async () => {
-    let seenInstructions = "";
+    let seenProposeDesc = "";
     let turnIndex = 0;
     const seenIndexByTurn: string[] = [];
     const seenOtherNoteByTurn: string[] = [];
@@ -188,7 +187,10 @@ describe("conversationFiles automated review boxes (#4392)", () => {
 
     const env = await setupEnv(async (agent, request, folder) => {
       turnIndex += 1;
-      seenInstructions = request.instructions;
+      if (turnIndex === 1) {
+        const tools = (await agent.listTools()).tools;
+        seenProposeDesc = tools.find((t) => t.name === "propose_changes")?.description ?? "";
+      }
       const indexText = await readFile(join(folder, CONVERSATION_INDEX_REL), "utf8");
       seenIndexByTurn.push(indexText);
 
@@ -291,9 +293,9 @@ describe("conversationFiles automated review boxes (#4392)", () => {
       });
       const e1 = await waitTurnEnded(env.core, s1, env.events);
       expect(e1.state).toBe("landed");
-      // Box 1 checks: instructions keep the other-Note rule, Other Target changed, Current Note untouched.
-      expect(seenInstructions).toContain("write into another Note by name");
-      expect(seenInstructions).toContain("take its mindId from `library/INDEX.txt`");
+      // Box 1 checks: propose_changes carries the other-Note rule, Other Target changed, Current Note untouched.
+      expect(seenProposeDesc).toContain("write into another Note by name");
+      expect(seenProposeDesc).toContain("take its mindId from library/INDEX.txt");
       expect(seenIndexByTurn[0]).toContain(`Other Target | note | mindId: ${otherNote.id}`);
       expect(readMind(mainClient).textContent).toBe("Current note stays untouched.");
       // Box 2 check: DocA is in INDEX.txt, DocB (another Folder) is NOT.
@@ -669,281 +671,6 @@ describe("conversationFiles automated review boxes (#4392)", () => {
       expect(e2.problem).toBe("files-unavailable");
     } finally {
       await env5.core.close();
-    }
-  });
-
-  it("clears files laid out in a switch-on launch even after restarting with the switch off, and stops cloud Answers before disk clear in Local mode (Boxes 11 & 12)", async () => {
-    // Box 11: Launch #1 with switch ON lays out 5 conversations; Launch #2 with switch OFF clears all 5 via every trigger.
-    const sharedDataDir = await createTempDataFolder();
-    const sharedConvsDir = await createTempDataFolder();
-    const sharedStateFile = join(sharedDataDir, "conversation-files-dirs.json");
-    const folderFor = async (key: string) => {
-      const dir = join(sharedConvsDir, key);
-      await mkdir(dir, { recursive: true });
-      return dir;
-    };
-    const makeRunner = (): OwnAiRunner => ({
-      installed: async () => true,
-      status: async () => ({ kind: "ready" }),
-      choosesModes: () => false,
-      folder: folderFor,
-      purge: async () => true,
-      async run() {
-        return { kind: "finished", reply: "Ready." };
-      },
-    });
-    const openLaunch = async (conversationFiles: boolean) => {
-      const store = createConversationFilesStore({
-        folderOf: folderFor,
-        conversationsRoot: () => sharedConvsDir,
-        stateFile: sharedStateFile,
-      });
-      const core = startCore(sharedDataDir, {
-        agents: await agentsAdapter(sharedDataDir),
-        ownAi: makeRunner(),
-        ...(conversationFiles && { conversationFiles: true }),
-        conversationFilesStore: store,
-      });
-      core.on("consent.requested", (req) => void core.respondToConsent(req.requestId, true));
-      return core;
-    };
-
-    const convIds: string[] = [];
-    let noteToDeleteId = "";
-    let pairingRevokeId = "";
-    let pairingDisconnectId = "";
-    const coreOn = await openLaunch(true);
-    try {
-      await coreOn.setAgentsEnabled(true);
-      const folder = await coreOn.createLibraryGroup({ name: "Carry", description: "" });
-      const src = await createSourceFolder();
-      await addDocToFolder(
-        coreOn,
-        await writeSourceFile(src, "Carry.md", "Carry text."),
-        folder.id,
-      );
-
-      const p1 = (
-        await coreOn.connectAgent({
-          name: "P1",
-          client: "claude-code",
-          folderIds: [ALL_SHARED_ID],
-          propose: true,
-        })
-      ).pairing;
-      const p2 = (
-        await coreOn.connectAgent({
-          name: "P2",
-          client: "opencode",
-          folderIds: [ALL_SHARED_ID],
-          propose: true,
-        })
-      ).pairing;
-      const p3 = (
-        await coreOn.connectAgent({
-          name: "P3",
-          client: "codex",
-          folderIds: [ALL_SHARED_ID],
-          propose: true,
-        })
-      ).pairing;
-      pairingRevokeId = p1.id;
-      pairingDisconnectId = p2.id;
-
-      const eventsOn: NoteTurnEvent[] = [];
-      coreOn.on("agents.noteTurn", (ev) => eventsOn.push(ev));
-
-      // Create 5 separate conversations: [0] delete conv, [1] delete Note, [2] revoke consent (p1), [3] disconnect (p2), [4] local mode (p3).
-      const m0 = await coreOn.createMind({ title: "M0", folderId: folder.id });
-      const m1 = await coreOn.createMind({ title: "M1", folderId: folder.id });
-      noteToDeleteId = m1.id;
-      const m2 = await coreOn.createMind({ title: "M2", folderId: folder.id });
-      const m3 = await coreOn.createMind({ title: "M3", folderId: folder.id });
-      const m4 = await coreOn.createMind({ title: "M4", folderId: folder.id });
-      const specs = [
-        { mindId: m0.id, pairingId: p1.id },
-        { mindId: m1.id, pairingId: p1.id },
-        { mindId: m2.id, pairingId: p1.id },
-        { mindId: m3.id, pairingId: p2.id },
-        { mindId: m4.id, pairingId: p3.id },
-      ];
-      for (const spec of specs) {
-        const s = await coreOn.askInNote({ ...spec, words: "Lay out." });
-        await waitTurnEnded(coreOn, s, eventsOn);
-        expect(s.kind).toBe("started");
-        if (s.kind === "started") convIds.push(s.conversationId);
-      }
-      for (const id of convIds) {
-        expect(
-          existsSync(join(sharedConvsDir, id, CONVERSATION_LIBRARY_DIR, "Carry", "Carry.txt")),
-        ).toBe(true);
-      }
-    } finally {
-      await coreOn.close();
-    }
-
-    // Launch #2 with switch OFF: every clearing trigger still removes the files laid out above!
-    const coreOff = await openLaunch(false);
-    try {
-      // (a) Delete conversation
-      await coreOff.deleteNoteConversation(convIds[0] ?? "");
-      expect(existsSync(join(sharedConvsDir, convIds[0] ?? "", CONVERSATION_LIBRARY_DIR))).toBe(
-        false,
-      );
-
-      // (b) Move Note to Recently Deleted
-      await coreOff.deleteMind(noteToDeleteId);
-      expect(existsSync(join(sharedConvsDir, convIds[1] ?? "", CONVERSATION_LIBRARY_DIR))).toBe(
-        false,
-      );
-
-      // (c) Disconnect pairing p2
-      await coreOff.disconnectAgent(pairingDisconnectId);
-      expect(existsSync(join(sharedConvsDir, convIds[3] ?? "", CONVERSATION_LIBRARY_DIR))).toBe(
-        false,
-      );
-
-      // (d) Revoke consent on p1 clears convIds[2], leaving p3's convIds[4] intact.
-      const revokedAt = await coreOff.revokeConsent("hosted-agents", `agent:${pairingRevokeId}`);
-      await vi.waitFor(() => {
-        expect(existsSync(join(sharedConvsDir, convIds[2] ?? "", CONVERSATION_LIBRARY_DIR))).toBe(
-          false,
-        );
-      });
-      expect(revokedAt).toBeTruthy();
-      expect(existsSync(join(sharedConvsDir, convIds[4] ?? "", CONVERSATION_LIBRARY_DIR))).toBe(
-        true,
-      );
-
-      // (e) Local mode clears remaining p3 convIds[4] even with the switch off.
-      await coreOff.setLocalOnly(true);
-      expect(existsSync(join(sharedConvsDir, convIds[4] ?? "", CONVERSATION_LIBRARY_DIR))).toBe(
-        false,
-      );
-    } finally {
-      await coreOff.close();
-    }
-
-    // Box 12: Local mode stops cloud Answers BEFORE waiting on disk clear, reports clear failure, and retries on next call.
-    const localDataDir = await createTempDataFolder();
-    const localConvsDir = await createTempDataFolder();
-    const localStateFile = join(localDataDir, "conversation-files-dirs.json");
-    const controlled = controlledModel();
-    const models = scriptedModels(controlled.model);
-    // Clear all clears each conversation in its own lane: one conversation here, one clear a press.
-    let clearAllCalls = 0;
-    let inLocalMode = false;
-    let releaseClearAll = () => {};
-    const clearAllGate = new Promise<void>((resolve) => {
-      releaseClearAll = resolve;
-    });
-    let failNextClearAll = true;
-    const baseStore12 = createConversationFilesStore({
-      folderOf: async (key) => {
-        const dir = join(localConvsDir, key);
-        await mkdir(dir, { recursive: true });
-        return dir;
-      },
-      conversationsRoot: () => localConvsDir,
-      stateFile: localStateFile,
-    });
-    const core12 = startCore(localDataDir, {
-      createChatModel: models.createChatModel,
-      agents: await agentsAdapter(localDataDir),
-      ownAi: {
-        installed: async () => true,
-        status: async () => ({ kind: "ready" }),
-        choosesModes: () => false,
-        folder: async (key) => {
-          const dir = join(localConvsDir, key);
-          await mkdir(dir, { recursive: true });
-          return dir;
-        },
-        purge: async () => true,
-        run: async () => ({ kind: "finished", reply: "Done." }),
-      },
-      conversationFiles: true,
-      conversationFilesStore: {
-        ...baseStore12,
-        async clear(key) {
-          if (!inLocalMode) return baseStore12.clear(key);
-          clearAllCalls += 1;
-          if (clearAllCalls === 1) await clearAllGate;
-          if (failNextClearAll) throw new Error("disk-clear-blocked");
-          return baseStore12.clear(key);
-        },
-      },
-    });
-    try {
-      core12.on("consent.requested", (req) => void core12.respondToConsent(req.requestId, true));
-      await core12.setAgentsEnabled(true);
-      const folder = await core12.createLibraryGroup({ name: "CloudF", description: "" });
-      const src = await createSourceFolder();
-      await addDocToFolder(core12, await writeSourceFile(src, "Cloud.md", "Cloud doc."), folder.id);
-      const p = (
-        await core12.connectAgent({
-          name: "CloudAgent",
-          client: "claude-code",
-          folderIds: [ALL_SHARED_ID],
-          propose: true,
-        })
-      ).pairing;
-      const events12: NoteTurnEvent[] = [];
-      core12.on("agents.noteTurn", (ev) => events12.push(ev));
-      const mind = await core12.createMind({ title: "Local Mode Note", folderId: folder.id });
-      const s = await core12.askInNote({ mindId: mind.id, pairingId: p.id, words: "Lay out." });
-      await waitTurnEnded(core12, s, events12);
-      const convId = s.kind === "started" ? s.conversationId : "";
-      expect(existsSync(join(localConvsDir, convId, CONVERSATION_LIBRARY_DIR))).toBe(true);
-
-      // Set up a cloud chat provider and start an in-flight cloud Answer.
-      const savedProvider = await core12.saveChatProvider({
-        kind: "openai",
-        modelId: "gpt-4o",
-        apiKey: "sk-test",
-      });
-      if (savedProvider.service) await core12.allowDataFlow("chat", savedProvider.service.id);
-      const mindClient = await connectToMind(core12, mind.id);
-      const asked = question("Summarize the cloud doc?");
-      writeMind(mindClient, [asked]);
-      await mindClient.settled();
-      const askResult = await core12.askQuestion({ mindId: mind.id, questionId: asked.attrs.id });
-      expect(askResult.asked).toBe(true);
-      if (!askResult.asked) throw new Error("Expected cloud answer to start");
-      await controlled.requested();
-      const answerStopped = new Promise<string>((resolve) => {
-        const off = core12.on("answer.failed", (ev) => {
-          if (ev.answerId === askResult.answerId) {
-            off();
-            resolve(ev.error.kind);
-          }
-        });
-      });
-
-      // Turn on Local mode while clearAll is blocked on clearAllGate: cloud Answer MUST stop BEFORE clearAll finishes!
-      inLocalMode = true;
-      const localPromise = core12.setLocalOnly(true);
-      expect(await answerStopped).toBe("local-mode");
-      expect(controlled.aborted).toBe(true);
-      // Release clearAll -> attempt 1 throws -> setLocalOnly still resolves normally, reports via Activity (tool: null), folder stays on disk.
-      releaseClearAll();
-      await expect(localPromise).resolves.toMatchObject({ localOnly: true });
-      expect(clearAllCalls).toBe(1);
-      expect(existsSync(join(localConvsDir, convId, CONVERSATION_LIBRARY_DIR))).toBe(true);
-      const clearFailures = (await core12.listAgentActivity(p.id)).filter(
-        (a) => a.problem === "files-clear-failed",
-      );
-      expect(clearFailures).toHaveLength(1);
-      expect(clearFailures[0]?.tool).toBeNull();
-
-      // Retry setLocalOnly(true) even though Local mode is already on -> retries clearAll and succeeds!
-      failNextClearAll = false;
-      await core12.setLocalOnly(true);
-      expect(clearAllCalls).toBe(2);
-      expect(existsSync(join(localConvsDir, convId, CONVERSATION_LIBRARY_DIR))).toBe(false);
-      mindClient.doc.destroy();
-    } finally {
-      await core12.close();
     }
   });
 });

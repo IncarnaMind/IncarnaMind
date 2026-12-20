@@ -50,9 +50,6 @@ export const messages = {
   "privacy.screen.sendsText": "你提问时，屏幕文字可能发给所选模型。",
   "privacy.screen.stop": "停止会议录音后，截取的画面和识别出的文字会被删除。",
   "privacy.screen.title": "共享屏幕",
-  "privacy.skills.body":
-    "技能脚本在这台电脑上运行，可发送它读取的内容。每个脚本运行前都会询问，除非你设为“始终允许”。",
-  "privacy.skills.title": "技能脚本",
 
   "privacy.tabs.general": "通用",
   "privacy.tabs.privacy": "隐私",

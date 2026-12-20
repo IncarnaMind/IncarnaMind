@@ -42,9 +42,7 @@ import {
   type RowsOrLines,
   resolveRequested,
   unitLocation,
-  withoutArea,
 } from "../../shared/locations";
-import { citesSource, type NamedSource } from "../../shared/namedSources";
 import { cleanQuote } from "../../shared/quotedSpans";
 import {
   findQuote,
@@ -59,7 +57,6 @@ import { foldRadicals, normaliseText } from "../../shared/text";
 import { TURN_PAUSE_MS } from "../../shared/transcriptTurns";
 import { parseCueTarget, sameRun, transcriptCueLines } from "../../shared/units";
 import {
-  type AskedQuote,
   type ChangedQuote,
   type Citation,
   type CitationCheck,
@@ -87,7 +84,6 @@ import type { WindowedPassage } from "../documents/search";
 import { writtenInCjk } from "../documents/textLanguage";
 import { asAttribute, fromData, type PromptTag, tagged } from "../promptData";
 import { diffSteps, splitWords } from "../proposals/diff";
-import { formulaRows } from "../workbooks/formulaCells";
 import {
   type ContextCitation,
   type ContextCitations,
@@ -107,6 +103,7 @@ import type {
 } from "./engine";
 import type { SharedScreenText } from "./liveTranscript";
 import { NOT_CITED_ATTRIBUTE } from "./prompt";
+import { quoteAsIn } from "./quoteAsIn";
 import { quoteCells } from "./quoteCells";
 import {
   nearestPlace,
@@ -119,7 +116,6 @@ import { readDocumentPages } from "./readDocumentPages";
 import { notOnPages, type RecheckDocuments } from "./recheckDocuments";
 import { withSetAsideMarks } from "./sheetRows";
 import { wholeSentences } from "./wholeSentences";
-import { withoutCellLabels } from "./wideRows";
 
 /** The kinds of Document someone other than the User wrote or said, and the third-party text each is. */
 const THIRD_PARTY_KINDS: ReadonlyMap<DocumentKind, ThirdPartySource> = new Map([
@@ -241,16 +237,6 @@ function citedUnits(
   }
   const located = locatedAmong(units, own, record, matching);
   return { range: located ?? own, requested: null, unresolved: false };
-}
-
-/**
- * A model's quote as these Units hold it: as written, else with the prompt tags its Passage was
- * shown with defused (#2423) taken back, else without the labels a wide sheet's rows were given
- * out with (#3963). A Document's own "&lt;" is never changed.
- */
-export function quoteAsIn(units: readonly PageText[], written: string, matching: Matching): string {
-  const readings = new Set([written, fromData(written), withoutCellLabels(written, units)]);
-  return [...readings].find((quote) => quoteInUnits(units, quote, matching)) ?? written;
 }
 
 /** Where the record's quote is within these pages of the Passage's Units, when they are more than one. */
@@ -1673,49 +1659,6 @@ function citeSelectionAt(
 }
 
 /**
- * Checks words the User selected to ask about (`AskedQuote`) against their Document's current
- * version: found only at their Location on their Units, as `citeSelection` cited them, never
- * moved to the same words elsewhere. Found, its quote is the Document's own words at that place,
- * read as `citeSelection` reads them; else it is "". The words given are only looked for: what
- * they hold that the matching passes over (location marks, say) never comes back.
- */
-export function recheckWhereSelected(
-  documents: RecheckDocuments,
-  input: Pick<AskedQuote, "documentId" | "quote" | "pageFrom" | "pageTo" | "location">,
-): CitedSelection {
-  const cited = { pageFrom: input.pageFrom, pageTo: input.pageTo };
-  const contentHash = documents.currentVersion(input.documentId);
-  if (contentHash === null) return { ...removedFrom(cited), quote: "" };
-  const quote = cleanQuote(input.quote);
-  const version = versionOf(documents, input.documentId, contentHash);
-  const covered = version.inRange(cited);
-  const wanted = JSON.stringify(withoutArea(parseLocation(input.location)));
-  const options = { ...version.matching, numbers: numbersIn(covered) };
-  const place =
-    quote === "" || covered.length === 0 || covered.length > MAX_CITED_PAGES
-      ? undefined
-      : placesOf(joinUnits(covered).text, quote, options).find(
-          (found) =>
-            JSON.stringify(withoutArea(parseLocation(locationOf(covered, found)))) === wanted,
-        );
-  const own = place ? foldRadicals(readableQuote(joinUnits(covered).text, place)) : "";
-  const found = place ? quoteInUnits(covered, cleanQuote(own), version.matching) : null;
-  if (!place || !found) {
-    return { ...version.result(NOT_ON_PAGES, cited, quote), quote: "" };
-  }
-  const unsure = unsureWordsCovered(covered, found);
-  return {
-    ...version.result(
-      unsure.length > 0 ? { check: "cant-check", checkReason: "unsure-word", unsure } : FOUND,
-      cited,
-      own,
-      place,
-    ),
-    quote: own,
-  };
-}
-
-/**
  * A Citation that a change of its sentence keeps (Edit with AI, #93), checked
  * again: its new attributes when its quote is found in the Document's current
  * version and it said otherwise (not found yet, or found in an older
@@ -2031,8 +1974,6 @@ const toCitation = (record: Accepted, result: CheckResult | null, asShown = true
 export interface CitationSessionEvents {
   /** The model gave a valid record for a marker (again: it replaces the earlier one). */
   onRecord(marker: number, citation: Citation): void;
-  /** Whether a workbook's Passage names the rows its formulas work out: when the model can trace them (#2372). */
-  marksFormulas?(): boolean;
   /**
    * The tags of the prompt the Passages are shown in besides `passage`, which their text may not
    * open or close: the Answer's own (#2473) or a check's (#2423). A quote copied from them still
@@ -2066,16 +2007,13 @@ export interface CitationSessionEvents {
 /**
  * One Answer's Citations: the Passages it was given (each with a short id such
  * as "P3", which is what the model cites), the records it gave, and the Tools
- * the Answer engine offers the model. `opening`, when the Question is asked
- * beside the working copy of a Document (#1036): that Document's opening
- * Passages, which a search that finds nothing gives instead, once. `ids`: the Citations the
- * Question context shows, which a record names by id to keep one as it is.
+ * the Answer engine offers the model. `ids`: the Citations the Question context
+ * shows, which a record names by id to keep one as it is.
  */
 export function createCitationSession(
   given: Omit<AnswerDocuments, "search" | "searchableCount"> &
     Partial<Pick<AnswerDocuments, "search" | "searchableCount">>,
   events: CitationSessionEvents,
-  opening?: { documentId: string; name: string; passages(): WindowedPassage[] },
   ids?: ContextCitations,
 ) {
   const handles = new Map<string, string>();
@@ -2137,12 +2075,9 @@ export function createCitationSession(
   const remember = (list: string[], id: string) => {
     if (!list.includes(id)) list.push(id);
   };
-  let openingGiven = false;
   /** Markers in the final text, in order of first appearance, and those that had no record. */
   const finalMarkers: number[] = [];
   let removedMarkers = 0;
-  /** Markers whose Citations went into a Mind rather than the Answer's text (#202). */
-  const placedElsewhere = new Set<number>();
   /** The Question context's Citations the model wrote as ids in text, not as records (`citeWrittenIds`), each once. */
   const idsAsText = new Set<string>();
 
@@ -2964,7 +2899,7 @@ export function createCitationSession(
         location: severalSections ? null : passageLocation(units),
         text,
         notCited,
-        formulas: events.marksFormulas?.() ? formulaRows(units) : null,
+        formulas: null,
         call: callOf(passage.documentId),
       };
     });
@@ -3089,19 +3024,7 @@ export function createCitationSession(
           text: found.text === "" ? marked : `${found.text}\n\n${marked}`,
         };
       }
-      if (found.passageCount > 0 || !opening || openingGiven) return found;
-      if (within && !within.includes(opening.documentId)) return found;
-      const passages = opening.passages();
-      if (passages.length === 0) return found;
-      openingGiven = true;
-      return {
-        text: `No Passages match these words. The opening of “${opening.name}”, which the Note is the working copy of, instead:\n${show(passages)}`,
-        passageCount: passages.length,
-        passageIds: passages.map((passage) => passage.passageId),
-        ...(passages.some((passage) => passage.documentKind === "web") && {
-          thirdParty: ["web-page"] as const,
-        }),
-      };
+      return found;
     },
 
     ...(documents.documentNamed && documents.passagesCovering && documents.passagesBetween
@@ -3372,7 +3295,6 @@ export function createCitationSession(
       rejected.length = 0;
       searched.clear();
       reads = 0;
-      openingGiven = false;
     },
 
     /** What the model was given of each Passage so far, in order, with its Document's id, name and kind. */
@@ -3438,11 +3360,6 @@ export function createCitationSession(
 
     streamingCitation,
 
-    /** A marker's node while the Answer streams: its record's details, if given yet, "checking". */
-    streamingNode(marker: number): NodeJSON {
-      return citationNode(streamingCitation(marker));
-    },
-
     /** Checks every record, once, when the Answer finishes. */
     check(): void {
       for (const record of records.values()) record.result ??= check(record);
@@ -3502,43 +3419,6 @@ export function createCitationSession(
     finalCitation,
 
     /**
-     * The nodes of the markers in text the Answer writes into a Mind (#202): each record checked
-     * now, and the words the text puts in quotation marks checked as an Answer's are (#2712), on
-     * copies of the records, so the Answer's own Citations keep their checks. With the words to
-     * lose their quotation marks; a node is null to remove a marker with no record.
-     */
-    checkedNodes(quoted: readonly QuotedSentence[]): {
-      translated: string[];
-      node(marker: number): NodeJSON | null;
-    } {
-      const copies = new Map<number, Accepted>();
-      const copyOf = (marker: number): Accepted | undefined => {
-        const record = records.get(marker);
-        if (!record) return undefined;
-        record.result ??= check(record);
-        let copy = copies.get(marker);
-        if (!copy) {
-          copy = {
-            ...record,
-            ...(record.quotedWordsFound && { quotedWordsFound: [...record.quotedWordsFound] }),
-          };
-          copies.set(marker, copy);
-        }
-        return copy;
-      };
-      const translated = applyQuotedWords(quoted, copyOf);
-      return {
-        translated,
-        node(marker) {
-          const copy = copyOf(marker);
-          if (!copy) return null;
-          placedElsewhere.add(marker);
-          return citationNode(checkedCitation(copy, copy.result));
-        },
-      };
-    },
-
-    /**
      * `markdown` with each id of the Question context's Citations written as text (`writtenIds`,
      * "[Tides, p. 3 · C2]") made a marker of that Citation, kept as `cite` keeps one; one the
      * Answer can't keep is taken out, `notKept` said in its place. An id never shows (#1800).
@@ -3567,14 +3447,6 @@ export function createCitationSession(
       });
     },
 
-    /** The marker of a Citation recorded for a source written as its name in brackets; null for none. */
-    markerFor(source: NamedSource): number | null {
-      for (const record of records.values()) {
-        if (citesSource(toCitation(record, record.result), source)) return record.marker;
-      }
-      return null;
-    },
-
     /** A marker's node once the Answer has finished: `finalCitation`'s, or null to remove the marker. */
     finalNode(marker: number): NodeJSON | null {
       const citation = finalCitation(marker);
@@ -3593,9 +3465,7 @@ export function createCitationSession(
         const record = records.get(marker);
         return record ? [checkedCitation(record, record.result)] : [];
       });
-      const unused = [...records.keys()].filter(
-        (marker) => !finalMarkers.includes(marker) && !placedElsewhere.has(marker),
-      ).length;
+      const unused = [...records.keys()].filter((marker) => !finalMarkers.includes(marker)).length;
       return {
         citations,
         droppedMarkers: removedMarkers,

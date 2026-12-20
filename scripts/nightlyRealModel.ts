@@ -3,11 +3,8 @@
  * .github/workflows/nightly-real-model.yml runs every night on main. It runs, one after the other,
  *
  * - the live tests (tests/live) on Claude Haiku 5.5,
- * - the everyday requests (eval/everyday) on Claude Haiku 5.5,
- * - the live smoke test of Kimi International,
- * - the everyday requests in Chinese on Kimi K2.6,
- * - the live smoke test of DeepSeek, and
- * - the everyday requests in Chinese on DeepSeek V4.1 Flash,
+ * - the live smoke test of Kimi International, and
+ * - the live smoke test of DeepSeek,
  *
  * and writes `summary.md` (a result for every case, and the spend) with each step's reports into
  * NIGHTLY_OUT (eval/results/nightly-real-model by default). It exits 1 when a step fails or could
@@ -17,16 +14,14 @@
  *
  * The keys come from the environment, never from the command line: NIGHTLY_ANTHROPIC_KEY_1 and _2
  * (the run moves to the second for good when the first is out of credit), NIGHTLY_KIMI_KEY, and
- * optionally NIGHTLY_DEEPSEEK_KEY (when absent, the DeepSeek steps are skipped cleanly with a
- * plain line). NIGHTLY_STEPS (live, everyday, kimi-live, kimi-everyday, deepseek-live,
- * deepseek-everyday, claim-probes, separated by commas) runs only those. Kimi's and DeepSeek's
- * terms allow training on what they are sent, so they only ever see the evaluation's own public
- * and made-up Documents.
+ * optionally NIGHTLY_DEEPSEEK_KEY (when absent, the DeepSeek step is skipped cleanly with a
+ * plain line). NIGHTLY_STEPS (live, kimi-live, deepseek-live, separated by commas)
+ * runs only those. Kimi's and DeepSeek's terms allow training on what they are sent, so they only
+ * ever see the evaluation's own public and made-up Documents.
  */
 import { spawn } from "node:child_process";
 import {
   appendFileSync,
-  cpSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -324,7 +319,7 @@ export interface Step {
   provider: Provider;
   /** The step is stopped, and fails, when it takes longer. */
   minutes: number;
-  results: "vitest" | "everyday" | "claim-probes";
+  results: "vitest";
   command: (folder: string) => string[];
   env: (key: string) => Record<string, string>;
 }
@@ -343,11 +338,6 @@ const vitestRun = (files: string, folder: string, extra: readonly string[] = [])
   `--outputFile.json=${join(folder, "vitest.json")}`,
 ];
 
-const requests = (fallback?: string): Record<string, string> => {
-  const asked = process.env.INCARNAMIND_EVAL_EVERYDAY?.trim() || fallback;
-  return asked ? { INCARNAMIND_EVAL_EVERYDAY: asked } : {};
-};
-
 export const STEPS: readonly Step[] = [
   {
     id: "live",
@@ -362,20 +352,6 @@ export const STEPS: readonly Step[] = [
     }),
   },
   {
-    id: "everyday",
-    name: "Everyday requests on Claude Haiku 5.5",
-    provider: "anthropic",
-    minutes: 100,
-    results: "everyday",
-    command: () => ["npm", "run", "eval:everyday"],
-    env: (key) => ({
-      ...requests(),
-      INCARNAMIND_EVAL_CHAT_KIND: "anthropic",
-      INCARNAMIND_EVAL_CHAT_MODEL: HAIKU,
-      INCARNAMIND_EVAL_CHAT_KEY: key,
-    }),
-  },
-  {
     id: "kimi-live",
     name: "Kimi International answers",
     provider: "kimi",
@@ -385,25 +361,6 @@ export const STEPS: readonly Step[] = [
     env: (key) => ({ MOONSHOT_API_KEY: key, KIMI_REGION: "intl" }),
   },
   {
-    id: "kimi-everyday",
-    name: "Everyday requests in Chinese on Kimi K2.6",
-    provider: "kimi",
-    minutes: 60,
-    results: "everyday",
-    command: () => ["npm", "run", "eval:everyday"],
-    env: (key) => ({
-      ...requests("chinese"),
-      INCARNAMIND_EVAL_CHAT_KIND: "kimi",
-      INCARNAMIND_EVAL_CHAT_MODEL: "kimi-k2.6",
-      INCARNAMIND_EVAL_CHAT_ENDPOINT: "intl",
-      INCARNAMIND_EVAL_CHAT_KEY: key,
-      INCARNAMIND_EVAL_JUDGE_KIND: "kimi",
-      INCARNAMIND_EVAL_JUDGE_MODEL: "kimi-k3",
-      INCARNAMIND_EVAL_JUDGE_ENDPOINT: "intl",
-      INCARNAMIND_EVAL_JUDGE_KEY: key,
-    }),
-  },
-  {
     id: "deepseek-live",
     name: "DeepSeek answers",
     provider: "deepseek",
@@ -411,37 +368,6 @@ export const STEPS: readonly Step[] = [
     results: "vitest",
     command: (folder) => vitestRun("tests/live/providers.live.test.ts", folder),
     env: (key) => ({ DEEPSEEK_API_KEY: key }),
-  },
-  {
-    id: "deepseek-everyday",
-    name: "Everyday requests in Chinese on DeepSeek V4.1 Flash",
-    provider: "deepseek",
-    minutes: 60,
-    results: "everyday",
-    command: () => ["npm", "run", "eval:everyday"],
-    env: (key) => ({
-      ...requests("chinese"),
-      INCARNAMIND_EVAL_CHAT_KIND: "deepseek",
-      INCARNAMIND_EVAL_CHAT_MODEL: "deepseek-flash",
-      INCARNAMIND_EVAL_CHAT_KEY: key,
-      INCARNAMIND_EVAL_JUDGE_KIND: "deepseek",
-      INCARNAMIND_EVAL_JUDGE_MODEL: "deepseek-v4-pro",
-      INCARNAMIND_EVAL_JUDGE_KEY: key,
-    }),
-  },
-  {
-    id: "claim-probes",
-    name: "Change-claim probes on Claude Haiku 5.5",
-    provider: "anthropic",
-    minutes: 10,
-    results: "claim-probes",
-    command: () => ["npm", "run", "eval:everyday"],
-    env: (key) => ({
-      INCARNAMIND_EVAL_EVERYDAY: "claim-probes",
-      INCARNAMIND_EVAL_CHAT_KIND: "anthropic",
-      INCARNAMIND_EVAL_CHAT_MODEL: HAIKU,
-      INCARNAMIND_EVAL_CHAT_KEY: key,
-    }),
   },
 ];
 
@@ -883,53 +809,7 @@ interface VitestReport {
   }[];
 }
 
-interface ClaimProbesReport {
-  rows?: { id: string; run: number; passed: boolean }[];
-  backed?: { passed: boolean };
-}
-
-interface EverydayReport {
-  rows?: {
-    id: string;
-    language: string;
-    passed: number;
-    runs: number;
-    floor: number;
-    under: boolean;
-  }[];
-}
-
-export function casesOf(step: Step, folder: string): { cases: Case[]; skipped: number } {
-  if (step.results === "claim-probes") {
-    const report = readJson(join(folder, "everyday", "report.json")) as ClaimProbesReport | null;
-    const probes = new Map<string, { passed: number; runs: number }>();
-    for (const row of report?.rows ?? []) {
-      const counted = probes.get(row.id) ?? { passed: 0, runs: 0 };
-      probes.set(row.id, { passed: counted.passed + (row.passed ? 1 : 0), runs: counted.runs + 1 });
-    }
-    const cases = [...probes].map(([id, counted]) => ({
-      name: id,
-      passed: counted.passed === counted.runs,
-      detail: `${counted.passed} of ${counted.runs} runs passed`,
-    }));
-    if (report?.backed) {
-      cases.push({
-        name: "backed write",
-        passed: report.backed.passed,
-        detail: report.backed.passed ? "left alone" : "flagged",
-      });
-    }
-    return { cases, skipped: 0 };
-  }
-  if (step.results === "everyday") {
-    const report = readJson(join(folder, "everyday", "report.json")) as EverydayReport | null;
-    const cases = (report?.rows ?? []).map((row) => ({
-      name: `${row.id} (${row.language})`,
-      passed: !row.under,
-      detail: `${row.passed} of ${row.runs} runs passed, floor ${Math.round(row.floor * 100)}%`,
-    }));
-    return { cases, skipped: 0 };
-  }
+export function casesOf(_step: Step, folder: string): { cases: Case[]; skipped: number } {
   const report = readJson(join(folder, "vitest.json")) as VitestReport | null;
   const files = report?.testResults ?? [];
   const all = files.flatMap((file) => file.assertionResults ?? []);
@@ -960,15 +840,6 @@ export function casesOf(step: Step, folder: string): { cases: Case[]; skipped: n
   return { cases, skipped: all.filter((each) => each.status !== "passed" && each.status !== "failed").length };
 }
 
-const everydayReports = () => {
-  const results = join(ROOT, "eval", "results");
-  return new Set(
-    existsSync(results)
-      ? readdirSync(results).filter((n) => n.endsWith("-everyday") || n.endsWith("-claim-probes"))
-      : [],
-  );
-};
-
 /** The step that is running, for a night that is cancelled to stop it. */
 export interface Running {
   current: { step: Step; secret: string; begun: number; stop(): void } | null;
@@ -987,7 +858,6 @@ export function executeIn(
     for (const name of Object.values(SECRETS).flat()) delete child[name];
     child.NIGHTLY_USAGE_FILE = join(folder, "usage.jsonl");
     child.NODE_OPTIONS = `${env.NODE_OPTIONS ?? ""} --import ${preload}`.trim();
-    const before = everydayReports();
     const begun = Date.now();
     const [command = "", ...args] = step.command(folder);
     return new Promise((done) => {
@@ -1033,12 +903,6 @@ export function executeIn(
       const finish = (exitCode: number) => {
         clearTimeout(timer);
         running.current = null;
-        for (const name of everydayReports()) {
-          if (before.has(name)) continue;
-          cpSync(join(ROOT, "eval", "results", name), join(folder, "everyday"), {
-            recursive: true,
-          });
-        }
         done({ exitCode, log, seconds: (Date.now() - begun) / 1000 });
       };
       run.on("error", (error) => {

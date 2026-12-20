@@ -338,4 +338,68 @@ describe("the person's files in a conversation's folder (#4392)", () => {
     expect(await readFile(join(library, "my-notes.txt"), "utf8")).toBe(THEIRS);
     expect(existsSync(join(library, "Docs/Report.txt"))).toBe(false);
   });
+
+  for (const matched of [true, false] as const) {
+    it(`resolving a conversation's target waits for an unrecorded sweep of its ${matched ? "own" : "folder"} to finish`, async () => {
+      const { root, stateFile } = await place();
+      const folderName = matched ? KEY : "saved folder";
+      const folder = join(root, folderName);
+      const makeStore = (folderOf: (key: string) => Promise<string | null> | string | null) =>
+        createConversationFilesStore({
+          folderOf,
+          conversationsRoot: () => root,
+          stateFile,
+        });
+      await layOut(makeStore((key) => (key === KEY ? folder : join(root, key))));
+      await rm(stateFile);
+      const library = join(folder, CONVERSATION_LIBRARY_DIR);
+      await writeFile(join(library, "my-notes.txt"), THEIRS, "utf8");
+
+      let inSweep: () => void = () => undefined;
+      const enteredSweep = new Promise<void>((done) => {
+        inSweep = done;
+      });
+      let releaseSweep: () => void = () => undefined;
+      const holdSweep = new Promise<void>((done) => {
+        releaseSweep = done;
+      });
+      const store = makeStore(async (key) => {
+        if (key === "other-active") {
+          inSweep();
+          await holdSweep;
+          return join(root, key);
+        }
+        return key === KEY ? folder : join(root, key);
+      });
+
+      let sweepFinished = false;
+      const evicting = store
+        .evict?.({
+          nowMs: 10_000_000,
+          idleMs: 1,
+          protectKeys: new Set(["other-active"]),
+        })
+        .then((count) => {
+          sweepFinished = true;
+          return count;
+        });
+      await enteredSweep;
+
+      let resolvedBeforeSweep = false;
+      const targeting = store.resolveTarget?.(KEY).then((target) => {
+        if (!sweepFinished) resolvedBeforeSweep = true;
+        return target;
+      });
+      // Give an unqueued lookup time to run ahead of the held sweep.
+      await new Promise((done) => setTimeout(done, 30));
+      releaseSweep();
+
+      const [, target] = await Promise.all([evicting, targeting]);
+      expect(resolvedBeforeSweep).toBe(false);
+      expect(target?.libraryDir).toBe(CONVERSATION_LIBRARY_FALLBACK_DIR);
+      expect(existsSync(join(folder, MANIFEST_FILE))).toBe(false);
+      expect(existsSync(join(library, "Docs/Report.txt"))).toBe(false);
+      expect(await readFile(join(library, "my-notes.txt"), "utf8")).toBe(THEIRS);
+    });
+  }
 });

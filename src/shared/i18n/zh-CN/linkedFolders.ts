@@ -66,6 +66,9 @@ export const messages = {
   "linkedFolders.unlink.notes": "其中的笔记仍留在文件夹“{folder}”中。",
   "linkedFolders.unlink.title": "移除关联文件夹“{name}”？",
   "linkedFolders.unlinkAction": "移除关联文件夹…",
+  "linkedFolders.unreadableFolders.cantRead.one": "IncarnaMind 无法读取其中的“{folder}”。",
+  "linkedFolders.unreadableFolders.cantRead.other":
+    "IncarnaMind 无法读取其中的 {count} 个文件夹，包括“{folder}”。",
   "linkedFolders.unreadableFolders.one": "IncarnaMind 无权读取其中的“{folder}”。",
   "linkedFolders.unreadableFolders.other":
     "IncarnaMind 无权读取其中的 {count} 个文件夹，包括“{folder}”。",

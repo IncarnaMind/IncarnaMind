@@ -44,6 +44,7 @@ import { useAppStore, type ViewerTarget } from "../store";
 import { CitedAreaContext, useCitedArea } from "./citedArea";
 import { citedPlaceGone, quotesOf } from "./citedPlace";
 import { DamagedSheetsNotice } from "./DamagedSheetsNotice";
+import { sha256Hex } from "./documentBytes";
 import { FileStates } from "./FileStates";
 import { CitationMark, MARK_HEIGHT, quoteMarkOf, quoteTone, useMarkMeasure } from "./quoteMark";
 import {
@@ -79,6 +80,7 @@ import { useDocumentFile } from "./useDocumentFile";
 import { ViewerHeader } from "./ViewerHeader";
 import "./officeFonts.css";
 import { officeFontName } from "./officeFontNames";
+import { useWorkedValues, WorkedValuesNotice } from "./WorkedValues";
 
 /** The header row's height and the row numbers' width, in CSS pixels; rows and columns drawn past the view. */
 const HEADER_HEIGHT = 24;
@@ -87,6 +89,9 @@ const OVERSCAN = 12;
 const COLUMN_OVERSCAN = 4;
 /** The most columns drawn. */
 const MAX_COLUMNS = 256;
+/** A worked-out value that reads as a number or date, which Excel aligns right. */
+const NUMBER_LIKE = /^[^\p{L}]*\d[^\p{L}]*$/u;
+const NONE_WORKED: ReadonlyMap<number, string> = new Map();
 /** A CSV's default row height. */
 const CSV_ROW_HEIGHT = 24;
 /** The space a cell keeps between its text and its edges, as Excel does. */
@@ -97,15 +102,20 @@ const INDENT = 9;
 interface Loaded {
   workbook: Workbook;
   units: TextUnit[];
+  /** SHA-256 of the bytes read into `workbook` (for xlsx); binds worked values to what is drawn (#3963). */
+  bytesHash?: string;
 }
 
 const readXlsx = async (bytes: Uint8Array, readHiddenSheets: boolean): Promise<Loaded> => {
-  const workbook = await readWorkbook(
-    bytes,
-    undefined,
-    { shortDate: shortDatePattern(navigator.language) },
-    readHiddenSheets,
-  );
+  const [workbook, bytesHash] = await Promise.all([
+    readWorkbook(
+      bytes,
+      undefined,
+      { shortDate: shortDatePattern(navigator.language) },
+      readHiddenSheets,
+    ),
+    sha256Hex(bytes),
+  ]);
   if (workbook.unreadable.length > 0) {
     console.warn("viewer.xlsx.partsNotRead", workbook.unreadable.join(", "));
   }
@@ -118,7 +128,7 @@ const readXlsx = async (bytes: Uint8Array, readHiddenSheets: boolean): Promise<L
       .map((style) => canvasFont(fullFont(style, workbook.layout ?? null), 11)),
   );
   await Promise.allSettled([...fonts].map((font) => globalThis.document.fonts.load(font)));
-  return { workbook, units: gridUnits(workbook.sheets, true) };
+  return { workbook, units: gridUnits(workbook.sheets, true), bytesHash };
 };
 
 const readCsv = (bytes: Uint8Array, textEncoding: string | null, documentId: string): Loaded =>
@@ -207,8 +217,9 @@ function Sheets({
 }) {
   const t = useT();
   const name = document.name;
-  const { workbook, units } = loaded;
+  const { workbook, units, bytesHash } = loaded;
   const sheets = workbook.sheets;
+  const worked = useWorkedValues(document, bytesHash);
   const locationSheet =
     target.citation?.location?.kind === "rows" ? target.citation.location.sheet : null;
   const locationFrom =
@@ -295,11 +306,17 @@ function Sheets({
         list.push(cell);
         byRow.set(cell.row, list);
       }
-      // The core takes the first 10 rows that have anything, however far down they start.
-      rows.set(each.name, headerRow(byRow));
+      // A CSV's first row is its header; a workbook sheet's is found among its first ten rows.
+      let header: number | null = null;
+      if (document.kind === "csv") {
+        for (const row of byRow.keys()) if (header === null || row < header) header = row;
+      } else {
+        header = headerRow(byRow);
+      }
+      rows.set(each.name, header);
     }
     return rows;
-  }, [sheets]);
+  }, [document.kind, sheets]);
   const language = useLanguage();
   const mark = useMemo(
     () =>
@@ -419,6 +436,7 @@ function Sheets({
             quoteOf={found?.quoteOf ?? null}
             mark={found?.sheet === sheet.name ? mark : null}
             scrollTo={scrollTo?.sheet === sheet.name ? scrollTo : null}
+            worked={worked && (worked.get(sheet.name)?.cells ?? NONE_WORKED)}
           />
         ) : (
           <ProblemLine
@@ -447,6 +465,7 @@ function Sheets({
           </p>
         )}
         <DamagedSheetsNotice names={workbook.damagedSheets ?? []} />
+        <WorkedValuesNotice worked={sheet ? worked?.get(sheet.name) : undefined} />
         <div
           role="tablist"
           aria-label={t("viewer.sheet.tabs")}
@@ -683,6 +702,7 @@ function Grid({
   quoteOf,
   mark,
   scrollTo,
+  worked,
 }: {
   sheet: Sheet;
   doc: Document;
@@ -694,6 +714,8 @@ function Grid({
   quoteOf: ReadonlyMap<string, readonly number[]> | null;
   mark: ReturnType<typeof quoteMarkOf>;
   scrollTo: ScrollRequest | null;
+  /** The values worked out for formulas the file saved no result for, by `cellIndex`; null while read. */
+  worked: ReadonlyMap<number, string> | null;
 }) {
   const t = useT();
   const step = useContext(QuoteStepContext);
@@ -720,10 +742,16 @@ function Grid({
     () => (csv ? units : units.filter((unit) => (unit.label?.sheet ?? "") === sheet.name)),
     [units, csv, sheet.name],
   );
-  /** A cell's own text, as the Document stores it: what the range's Citation is checked against. */
+  /**
+   * A cell's text as the sheet shows it: what the file saved, or else what IncarnaMind worked out
+   * (#3963). The range's Citation is checked against its stored rows (`rangeParts`).
+   */
   const cellValue = useCallback(
-    (row: number, column: number) => model.cells.get(cellIndex(row, column))?.value ?? "",
-    [model],
+    (row: number, column: number) => {
+      const at = cellIndex(row, column);
+      return model.cells.get(at)?.value ?? worked?.get(at) ?? "";
+    },
+    [model, worked],
   );
   const activeRange = useMemo(
     () =>
@@ -1132,7 +1160,12 @@ function Grid({
     const font = fullFont(style, model.book);
     const horizontal = style?.horizontal ?? "general";
     const wraps = style?.wrap || horizontal === "justify" || horizontal === "distributed";
-    const numeric = cell?.numeric ?? false;
+    // A formula the file saved no result for shows what IncarnaMind worked out, never 0 (#1514, #3963).
+    const unsaved = !csv && !cell && (model.look?.noValue.has(at) ?? false);
+    const workedOut = unsaved ? worked?.get(at) : undefined;
+    // One it couldn't work out is a dash, its words on hover, however many a sheet holds.
+    const unworked = unsaved && worked !== null && workedOut === undefined;
+    const numeric = cell?.numeric ?? (workedOut !== undefined && NUMBER_LIKE.test(workedOut));
     let right = merge ? merge.right : column;
     let width = columns.start(Math.min(right, columns.last) + 1) - columns.start(column);
     const runOn = (further: (over: number) => boolean) => {
@@ -1143,22 +1176,7 @@ function Grid({
         right = over;
       }
     };
-    let display = text;
-    // A formula the file saved no result for says so; it is never shown as 0 (#1514).
-    const unsaved = !csv && !cell && (model.look?.noValue.has(at) ?? false);
-    let unsavedMark = false;
-    if (unsaved) {
-      display = t("sheet.noSavedValue");
-      const measured = measure(display, canvasFont(font, model.points));
-      if (!merge && column >= model.frozen.columns) {
-        runOn(() => width - 2 * CELL_PADDING < measured);
-      }
-      // Words the cell still can't hold would be cut mid-letter: a dash, and the words on hover.
-      if (width - 2 * CELL_PADDING < measured) {
-        display = "\u2014";
-        unsavedMark = true;
-      }
-    }
+    let display = unworked ? "\u2014" : (workedOut ?? text);
     if (!csv && cell && !merge && text) {
       const measured = model.widths.get(at) ?? measure(text, canvasFont(font, model.points));
       model.widths.set(at, measured);
@@ -1194,8 +1212,7 @@ function Grid({
       wraps,
       numeric,
       display,
-      unsaved,
-      unsavedMark,
+      unworked,
       right,
       width,
     };
@@ -1237,7 +1254,7 @@ function Grid({
       const layout =
         index === gapAt && carried ? carried : layoutOf(top, merge?.left ?? column, merge);
       const { at, shown, text, style, font, horizontal, wraps, numeric, display } = layout;
-      const { unsaved, unsavedMark, right, width } = layout;
+      const { unworked, right, width } = layout;
       const leftmost = layout.column;
       const ref = `${columnName(leftmost)}${top}`;
       const isHighlighted = highlighted?.has(cellKey(sheet.name, ref)) ?? false;
@@ -1367,9 +1384,9 @@ function Grid({
           data-selected={isPicked ? "" : undefined}
           rowSpan={spanRows > 1 ? spanRows : undefined}
           colSpan={spanColumns > 1 ? spanColumns : undefined}
-          title={note ?? (unsavedMark ? t("sheet.noSavedValue") : undefined)}
-          aria-label={unsavedMark ? t("sheet.noSavedValue") : undefined}
-          className={`${csv && numeric ? "viewer-cell--number" : ""} ${isHighlighted ? `viewer-cell--quote${quoteClass(quote, step)}` : ""} ${note ? "viewer-cell--note" : ""} ${unsaved ? "viewer-cell--unsaved" : ""}`}
+          title={note ?? (unworked ? t("sheet.noSavedValue") : undefined)}
+          aria-label={unworked ? t("sheet.noSavedValue") : undefined}
+          className={`${csv && numeric ? "viewer-cell--number" : ""} ${isHighlighted ? `viewer-cell--quote${quoteClass(quote, step)}` : ""} ${note ? "viewer-cell--note" : ""} ${unworked ? "viewer-cell--unsaved" : ""}`}
           style={css}
         >
           {csv ? (

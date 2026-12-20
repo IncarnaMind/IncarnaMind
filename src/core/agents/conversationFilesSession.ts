@@ -12,7 +12,7 @@ import { updateCitationFilesWords } from "./updateCitationFiles";
 
 /** True when a run grant widens check search scope to all shared Documents (#4392). */
 export const allDocumentsOfGrant = (grant: RunGrant | undefined): boolean =>
-  (grant?.kind === "conversation" && grant.allDocuments === true) ||
+  ((grant?.kind === "conversation" || grant?.kind === "check") && grant.allDocuments === true) ||
   ((grant?.kind === "check" || grant?.kind === "conversation") &&
     grant.narrow?.allDocuments === true);
 

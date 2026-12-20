@@ -82,10 +82,10 @@ export type {
 } from "./library/types";
 export type { TranscriptProblem, TranscriptState } from "./meetings/transcriptState";
 export type { DecisionHost } from "./providers/catalog/decisions";
+export type { TagKind } from "./tags/kinds";
 
 import type { ConsentRequest, DataFlow, DataFlowStatus, RegisteredDataFlow } from "./dataFlowTypes";
 
-export type { TagKind } from "./tags/kinds";
 export type {
   ConsentRequest,
   CustomAcpInvalidReason,
@@ -162,6 +162,18 @@ import type { TagColour } from "../shared/tagColours";
 import type { Anchor, UnitKind, UnitLabel } from "../shared/units";
 import type { ErrorWording } from "./errors";
 import type { Language, LanguagePreference } from "./language";
+
+/** A Document a Note cites, and the first top-level Block of the Note that cites it (#345). */
+export interface CitedDocument {
+  documentId: string;
+  blockId: string;
+}
+
+/** The Documents one Note cites (#345); none once it cites nothing. */
+export interface NoteCitations {
+  mindId: string;
+  cited: CitedDocument[];
+}
 
 export interface Mind {
   /** A random UUID generated on this device. */
@@ -6009,8 +6021,8 @@ export interface Tag {
   /** Created on first run as one of the preset Tags, rather than by the User. Editing one keeps it a preset. */
   preset: boolean;
   /**
-   * The kind of Document it is the Tag for (#2339), whose name and description it shows in the
-   * interface's language until the User renames it; null for every other Tag.
+   * The kind of Document it is the Tag for (#2339), whose name it shows in the interface's
+   * language until the User renames it; null for every other Tag.
    */
   kind: TagKind | null;
   /**
@@ -6163,8 +6175,8 @@ export interface LinkedFolder {
   status: LinkedFolderStatus;
   /** While it is "unavailable" because IncarnaMind isn't allowed to read it: why. */
   noAccess?: LinkedFolderNoAccess;
-  /** Folders inside it IncarnaMind isn't allowed to read: the first's path in it, and how many. */
-  unreadableFolders?: { first: string; count: number };
+  /** Folders inside it that couldn't be listed: the first's path in it, how many, and their error codes. */
+  unreadableFolders?: { first: string; count: number; codes: string[] };
   layout: LinkedFolderLayout;
   progress: {
     /** Supported files in it that are or will be Documents (missing ones and online-only files not counted). */
@@ -12576,8 +12588,6 @@ export const ALL_SHARED_ID = "all";
  * per agent, on this device only: the agent runs on this computer.
  */
 export interface AgentPairing {
-  /** An earlier connection allowed only aggregate Tag results. */
-  tagNamesNotShared?: true;
   id: string;
   /** What the User calls it, e.g. "Claude Code". Unique among pairings, ignoring case. */
   name: string;
@@ -12625,7 +12635,6 @@ export interface ConnectAgentInput {
 }
 
 export interface UpdateAgentInput {
-  shareTagNames?: true;
   name?: string;
   folderIds?: string[];
   propose?: boolean;
@@ -14177,14 +14186,6 @@ export interface CoreApi extends VersionsApi {
    * that follows can't be refused. Sends the events a delete sends.
    */
   deleteAgain(refs: DeletedAgainRef[]): Promise<void>;
-  /**
-   * Takes back every change the commands of one of the assistant's Runs made (#1110), the last
-   * first: `CommandDone.run`. A change that can't be taken back is skipped and the rest are;
-   * called again, it tries those left. Throws NotFoundError for a Run of an earlier session.
-   */
-  undoCommands(run: string): Promise<CommandsUndone>;
-  /** Makes again the changes `undoCommands` took back, as far as it can, saying what it couldn't. */
-  redoCommands(run: string): Promise<void>;
   /** What can be restored: the Minds, conversations, Documents, Folders and Tags deleted in the last `RECENTLY_DELETED_DAYS`, newest first. */
   listDeleted(): Promise<DeletedItem[]>;
   /**
@@ -14294,6 +14295,11 @@ export interface CoreApi extends VersionsApi {
   wordFonts(mindId: string): Promise<string[]>;
   /** Minds that are not deleted, most recently updated first. Editing a Mind's content updates it. */
   listMinds(): Promise<Mind[]>;
+  /**
+   * The Notes that cite a Document, each with the Documents it cites (#345), Notes in Recently
+   * deleted too: those read since the core started; `"citations.changed"` brings the rest.
+   */
+  listCitedIn(): Promise<NoteCitations[]>;
   /** Changes a Mind's title (trimmed; empty means "Untitled") and returns the Mind. */
   renameMind(mindId: string, title: string): Promise<Mind>;
   /**
@@ -14377,20 +14383,6 @@ export interface CoreApi extends VersionsApi {
     name: string | null,
   ): Promise<RenamedCheckpoint>;
 
-  /**
-   * Asks a Question in the assistant (ADR-0017): adds it to the conversation, or starts
-   * a conversation with it, and the Answer streams into the conversation ("answer.*"
-   * events with its `conversationId`, and each write as "conversation.message"). The
-   * Question records the Mind in focus, which its Answer reads, the selection first; a
-   * new conversation belongs to that Mind's Folder, or to none. When the Question can't be
-   * asked, nothing is kept: no Question, and no conversation. "conversations.changed" follows.
-   */
-  askInConversation(input: AskInConversationInput): Promise<ConversationAskResult>;
-  /**
-   * Writes an Answer of a conversation again, in place, for its Question as it was asked,
-   * reading the Mind it was asked from as that Mind is now.
-   */
-  regenerateConversationAnswer(input: ConversationAnswerInput): Promise<ConversationAskResult>;
   /**
    * How many Documents a Search scope covers that can be searched now; for a
    * scope of none (null), every Document's. 0: the scope holds none (#748).
@@ -15178,23 +15170,6 @@ export interface CoreApi extends VersionsApi {
   estimateRun(input: RunEstimateInput): Promise<RunEstimate>;
 
   /**
-   * Asks a Question: its Answer is written into the Mind right after it, as the
-   * model streams it ("answer.*" events follow its progress). Asking a Question
-   * that already has an Answer writes it again in place. An Answer the User
-   * has edited isn't replaced: the new one is written, once it is finished,
-   * as Proposals over the User's version (#94), which stays until they accept
-   * a change to it. Nothing is sent when Questions can't be asked yet.
-   */
-  askQuestion(input: AskQuestionInput): Promise<AskResult>;
-  /** Writes an Answer again, in place, from its Question. Same rules as `askQuestion`. */
-  regenerateAnswer(input: RegenerateAnswerInput): Promise<AskResult>;
-  /**
-   * Stops an Answer being written. It keeps what was written so far and is
-   * marked "stopped". Stopping a finished Answer does nothing.
-   */
-  stopAnswer(input: StopAnswerInput): Promise<void>;
-
-  /**
    * At a pause at the end of a paragraph: how it may go on, from the
    * Documents of `scope`, with a checked Citation (#282). The paragraph's end
    * is searched as an Answer's Question is; only when the best Passage
@@ -15233,7 +15208,7 @@ export interface CoreApi extends VersionsApi {
    * new Proposals, written as `editWithAi` writes them; when the model gives
    * the text back as it is, the change just goes ("unchanged"). If the model
    * fails or is stopped, the change stays. Not for changes from other
-   * requests (an Answer's Regenerate is `regenerateAnswer`).
+   * requests.
    */
   regenerateProposal(input: RegenerateProposalInput): Promise<EditWithAiResult>;
   /** Stops an Edit with AI request: it gives "cancelled". Stopping one that ended does nothing. */
@@ -15539,63 +15514,8 @@ export interface CoreApi extends VersionsApi {
    */
   listFolders(): Promise<Folder[]>;
 
-  /**
-   * Tags that are not deleted, in name order (ignoring case). The preset Tags
-   * are created on first run, in the interface language of the time.
-   */
+  /** Tags that are not deleted, in name order (ignoring case). */
   listTags(): Promise<Tag[]>;
-  createTag(input: CreateTagInput): Promise<Tag>;
-  /**
-   * Changes a Tag's name or description and returns the Tag. Documents keep
-   * their Tags; "Re-tag" applies the new definition to the automatic ones. With
-   * `source`, the Undo of an edit, it also puts back whether the Tag was the
-   * User's, if the Tag still shows what the edit left.
-   */
-  updateTag(tagId: string, patch: UpdateTagInput, source?: TagSourceRevert): Promise<Tag>;
-  /** Soft-deletes a Tag, and takes it off every Document. */
-  deleteTag(tagId: string): Promise<void>;
-  /**
-   * The User puts a Tag on a Document. From then on automatic tagging leaves
-   * that Tag on that Document alone. Confirming a Tag automatic tagging
-   * applied (e.g. one marked "needs review") is the same: it becomes the
-   * User's. Returns the Document.
-   */
-  addDocumentTag(documentId: string, tagId: string): Promise<Document>;
-  /**
-   * The User takes a Tag off a Document. The removal is kept, so automatic
-   * tagging never puts it back. Returns the Document.
-   */
-  removeDocumentTag(documentId: string, tagId: string): Promise<Document>;
-  /**
-   * The User puts a Tag on several Documents at once, as `addDocumentTag`
-   * does on each, in one change: if one Document or the Tag doesn't exist,
-   * nothing changes. Returns the Documents, in the order given; one
-   * "documents.tagged" event carries those that changed.
-   */
-  addTagToDocuments(documentIds: string[], tagId: string): Promise<Document[]>;
-  /** The User takes a Tag off several Documents at once, as `removeDocumentTag` does on each. */
-  removeTagFromDocuments(documentIds: string[], tagId: string): Promise<Document[]>;
-  /**
-   * Puts Tags on Documents back as they were, with who chose them, all or none, without
-   * recording a removal: automatic tagging may add a Tag taken off this way. Returns the
-   * Documents, in the order given; one "documents.tagged" event carries those that changed.
-   */
-  revertDocumentTags(links: TagLinkState[]): Promise<Document[]>;
-  /**
-   * The Tags the User decided on for each Document, added or removed: automatic tagging leaves
-   * those links alone, live or removed. Returns each Document's Tag ids, in the order given.
-   */
-  listDocumentTagDecisions(
-    documentIds: string[],
-  ): Promise<{ documentId: string; tagIds: string[] }[]>;
-  /**
-   * Merges a Tag into another: every Document carrying `tagId` carries
-   * `intoTagId` instead, and `tagId` is deleted. Who chose each Tag is kept
-   * (the User's choice wins when a Document had both), and a removal the
-   * User made of the merged Tag carries over to the other. Returns what it
-   * changed, which `restore` undoes.
-   */
-  mergeTags(tagId: string, intoTagId: string): Promise<TagMerge>;
 
   /** TypeSafe Jev: whether it is set up on this device, and how. */
   getJevSettings(): Promise<JevSettings>;
@@ -15705,21 +15625,6 @@ export interface CoreApi extends VersionsApi {
   revokeApprovalPolicy(policyId: string): Promise<void>;
   /** Tool calls still waiting for the User's approval, e.g. for a window that opened after they were raised. */
   listApprovalRequests(): Promise<ApprovalRequest[]>;
-  /** The assistant's questions still waiting for the User's answer, oldest first (#1374). */
-  listUserQuestions(): Promise<UserQuestionRequest[]>;
-  /**
-   * Answers one of the assistant's questions. Answering one no longer waiting (answered in
-   * another window, or its Answer stopped) does nothing. Throws InvalidInputError for a choice it
-   * didn't offer, more than one where one may be chosen, nothing chosen or written, or text where
-   * none may be written.
-   */
-  answerUserQuestion(requestId: string, answer: UserAnswer): Promise<void>;
-  /**
-   * Says that a command the assistant asked the window to run started, then how it ended (#1421).
-   * False: the core no longer waits for it (its Answer stopped before it started, or the window
-   * didn't say it started in time), so it counts as not done.
-   */
-  answerWindowCommand(requestId: string, result: WindowCommandResult): Promise<boolean>;
   /**
    * Answers an approval request. Answering one that's no longer waiting (decided
    * in another window, or its Answer stopped) does nothing. "always-allow" of a
@@ -15799,12 +15704,12 @@ export interface CoreApi extends VersionsApi {
    * The names of the built-in Skills the User removed, which
    * `restoreBuiltInSkills` would install again. Empty when they are all there.
    */
-  listRemovedBuiltInSkills(): Promise<string[]>;
+  listRemovedBuiltInSkills(options?: { meetingTemplatesOnly?: boolean }): Promise<string[]>;
   /**
    * Installs again, turned on, the built-in Skills the User removed (those
    * `listRemovedBuiltInSkills` names), with this version's files. Returns them.
    */
-  restoreBuiltInSkills(): Promise<Skill[]>;
+  restoreBuiltInSkills(options?: { meetingTemplatesOnly?: boolean }): Promise<Skill[]>;
 
   /**
    * What `exportMind` will write with these options: the file name, and how
@@ -16667,6 +16572,8 @@ export interface CoreEvents {
   "versions.changed": { target: VersionTarget };
   /** A Note's results whose frame changed are worked out (`MindContentSnapshot.judged`): read it again. */
   "mind.reframed": { mindId: string };
+  /** What these Notes cite changed, or they were read for the first time (#345). */
+  "citations.changed": { notes: NoteCitations[] };
   /**
    * A Document was added or restored, or its processing status (or embedding
    * progress) changed, or its creation date, title or reference record was read
@@ -16769,8 +16676,6 @@ export interface CoreEvents {
   "references.changed": Document[];
   /** A Check this Note run's sentences checked before it marks them (`MindCheckEarly`). */
   "mindCheck.early": MindCheckEarly;
-  /** How far the check of what the assistant wrote into a Mind is, as it runs and as it ends (#2830). */
-  "writtenCheck.progress": WrittenCheckProgress;
   /** A check or an Answer waits on the model's rate limit, or no longer does: its line says when it resumes. */
   "rateLimit.waiting": RateLimitWaiting;
   /** How far a Mind's `checkReferences` is: `done` of `total` entries looked up. */
@@ -16807,12 +16712,6 @@ export interface CoreEvents {
    * stopped ("deny"): every window takes its card away.
    */
   "approval.resolved": { requestId: string; decision: ApprovalDecision };
-  /** The assistant asks the User a question (#1374): it waits in the tray, in every window. */
-  "question.asked": UserQuestionRequest;
-  /** A question was answered, here or in another window, or withdrawn (null) as its Answer stopped. */
-  "question.answered": { requestId: string; answer: UserAnswer | null };
-  /** The assistant runs a command of the window's list (#1421): the window that asked runs it. */
-  "command.windowRun": WindowCommandRequest;
   /**
    * The Answer event stream. The core writes each Answer into its Mind's Yjs
    * document as it streams (its text, Citations and Tool calls), so every
@@ -16942,6 +16841,7 @@ const methods: Record<CoreApiMethod, true> = {
   showSkippedFile: true,
   wordFonts: true,
   listMinds: true,
+  listCitedIn: true,
   renameMind: true,
   deleteMind: true,
   openMind: true,
@@ -16956,8 +16856,6 @@ const methods: Record<CoreApiMethod, true> = {
   compareCheckpoints: true,
   restoreCheckpoint: true,
   renameCheckpoint: true,
-  askInConversation: true,
-  regenerateConversationAnswer: true,
   countScopeDocuments: true,
   checkReach: true,
   stopConversationAnswer: true,
@@ -17082,9 +16980,6 @@ const methods: Record<CoreApiMethod, true> = {
   setChatModelInMenu: true,
   getCostSummary: true,
   estimateRun: true,
-  askQuestion: true,
-  regenerateAnswer: true,
-  stopAnswer: true,
   suggestNext: true,
   cancelSuggestion: true,
   acceptSuggestion: true,
@@ -17174,21 +17069,9 @@ const methods: Record<CoreApiMethod, true> = {
   restoreAssignment: true,
   restore: true,
   deleteAgain: true,
-  undoCommands: true,
-  redoCommands: true,
   listDeleted: true,
   deletePermanently: true,
   listTags: true,
-  createTag: true,
-  updateTag: true,
-  deleteTag: true,
-  addDocumentTag: true,
-  removeDocumentTag: true,
-  addTagToDocuments: true,
-  removeTagFromDocuments: true,
-  revertDocumentTags: true,
-  listDocumentTagDecisions: true,
-  mergeTags: true,
   getJevSettings: true,
   saveJevSettings: true,
   removeJevSettings: true,
@@ -17227,9 +17110,6 @@ const methods: Record<CoreApiMethod, true> = {
   revokeApprovalPolicy: true,
   listApprovalRequests: true,
   respondToApproval: true,
-  listUserQuestions: true,
-  answerUserQuestion: true,
-  answerWindowCommand: true,
   listSkills: true,
   previewSkillImport: true,
   importSkill: true,

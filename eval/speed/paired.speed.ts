@@ -26,9 +26,6 @@ import { meetingNotesSet } from "./meetingNotes";
 import {
   type ArmRun,
   checksSet,
-  everydaySet,
-  gatingSet,
-  hardSet,
   type Language,
   needsJudge,
   openForArms,
@@ -56,10 +53,8 @@ import {
 } from "./pairedReport";
 import { percentile } from "./report";
 import { env, list, modelsAsked, spentUsd } from "./settings";
-import { writtenSet } from "./written";
 
 const ROOT = resolve(__dirname, "../..");
-const ANSWER_TIMEOUT_MS = 5 * 60_000;
 /** An error kind no later item would get past (src/core/api.ts, ProviderErrorKind). */
 const KEY_REFUSED = /^(?:out-of-credit|auth):/;
 
@@ -68,18 +63,10 @@ function recorderOf(library: Library): TimingRecorder {
   return library.timings;
 }
 
-function groupsOf(set: SetId, cacheDir: string): PairedGroup[] {
+function groupsOf(set: SetId): PairedGroup[] {
   switch (set) {
-    case "gating":
-      return gatingSet(ROOT, ANSWER_TIMEOUT_MS);
-    case "hard":
-      return hardSet(ROOT, cacheDir, ANSWER_TIMEOUT_MS);
-    case "everyday":
-      return everydaySet(ROOT, cacheDir);
     case "checks":
       return checksSet(ROOT);
-    case "written":
-      return writtenSet();
     case "call-help":
     case "call-help-held-out":
     case "call-help-fresh":
@@ -146,7 +133,7 @@ test.skipIf(env("PAIRED") === null)("paired runs: today's path against a new one
   const arms = [armNamed(named[0] as string), armNamed(named[1] as string)] as const;
   const models = modelsAsked();
   if (models.length === 0) throw new Error("Set INCARNAMIND_EVAL_SPEED_MODELS.");
-  const sets = (list("SETS") ?? ["gating"]).map((set) => {
+  const sets = (list("SETS") ?? ["checks"]).map((set) => {
     const found = SET_IDS.find((known) => known === set);
     if (!found)
       throw new Error(`INCARNAMIND_EVAL_SPEED_SETS: no set "${set}" (${SET_IDS.join(", ")}).`);
@@ -182,7 +169,7 @@ test.skipIf(env("PAIRED") === null)("paired runs: today's path against a new one
   let spentBefore = 0;
   let stopped: string | null = null;
 
-  const bySet = sets.map((set) => groupsOf(set, config.cacheDir));
+  const bySet = sets.map((set) => groupsOf(set));
   // A set's items are chosen across its libraries, so EACH counts a kind once per set.
   const asked = new Set(
     bySet.flatMap((ofSet) =>
@@ -232,7 +219,6 @@ test.skipIf(env("PAIRED") === null)("paired runs: today's path against a new one
       recordTimings: true,
       chatModels: switches[which].chatModels,
       answerPaths: switches[which].answerPaths,
-      checkPaths: switches[which].checkPaths,
       notesBeforeSpeakers: switches[which].notesBeforeSpeakers,
       helpFormJudged: switches[which].helpFormJudged,
       quotesAsGiven: switches[which].quotesAsGiven,

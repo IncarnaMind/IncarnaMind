@@ -3,37 +3,15 @@
  * src/core/answers/markerPlacement.ts): the rules on their own, then through
  * the engine with scripted models, in the Tool loop and with structured output.
  */
-import { describe, expect, test, vi } from "vitest";
-import type { ConversationAnswer } from "../../src/core";
+import { describe, expect, test } from "vitest";
 import {
   placeMissingMarkers,
   withFigureCitations,
   withMissingMarkers,
 } from "../../src/core/answers/markerPlacement";
-import {
-  answerEnded,
-  askAndFinish,
-  citationsIn,
-  citingModel,
-  setUpWithDocuments,
-  shownPassages,
-} from "../helpers/citations";
-import type { MindClient } from "../helpers/mindClient";
-import { answerIn } from "../helpers/minds";
-import { scriptedModel } from "../helpers/models";
 
 const SPRING = "Spring tides happen at new moon and at full moon.";
 const NEAP = "Neap tides happen when the Moon is at its first or last quarter.";
-
-const TIDES_MD = [
-  "# Tides",
-  "",
-  "The Moon's gravity raises two tidal bulges on the Earth.",
-  "",
-  SPRING,
-  "",
-  NEAP,
-].join("\n");
 
 describe("Placing a missing marker", () => {
   test("after the sentence its quote matches, before the full stop", () => {
@@ -194,122 +172,3 @@ describe("A figure's Citations, where it has none (#1831)", () => {
     );
   });
 });
-
-describe("The engine places the markers a model left out", { timeout: 30_000 }, () => {
-  test("in the Tool loop: records given with cite, an Answer written without their markers", async () => {
-    const model = citingModel({
-      query: "spring tides",
-      records: (passages) => [
-        { marker: 1, passage: passages[0]?.id ?? "P1", quote: SPRING },
-        { marker: 2, passage: passages[0]?.id ?? "P1", quote: NEAP },
-      ],
-      answer: "Spring tides come at new and full moon. Neap tides come at the quarter moons.",
-    });
-    const { core, client, mind } = await setUpWithDocuments(model, [
-      { name: "Tides.md", contents: TIDES_MD },
-    ]);
-
-    const { answerId, finished } = await askAndFinish(
-      core,
-      client,
-      mind.id,
-      "Tell me about tides.",
-    );
-
-    expect(citationsIn(client, answerId).map((citation) => citation.quote)).toEqual([SPRING, NEAP]);
-    expect(finished).toMatchObject({ placedMarkers: 2, droppedRecords: 0, droppedMarkers: 0 });
-    expect(withCitationsShown(client, answerId)).toBe(
-      "Spring tides come at new and full moon[c]. Neap tides come at the quarter moons[c].",
-    );
-  });
-
-  test("with structured output: the JSON's records, an answer without their markers", async () => {
-    const model = scriptedModel((call) => {
-      if (call.tools.length > 0)
-        return { error: { status: 400, message: "tiny does not support tools" } };
-      const passage = shownPassages(call.system)[0];
-      return {
-        text: JSON.stringify({
-          answer: "Spring tides come at new and full moon. The Moon raises two bulges.",
-          citations: [{ marker: 1, passage: passage?.id ?? "P1", quote: SPRING }],
-        }),
-      };
-    });
-    const { core, client, mind } = await setUpWithDocuments(model, [
-      { name: "Tides.md", contents: TIDES_MD },
-    ]);
-
-    const { answerId, finished } = await askAndFinish(
-      core,
-      client,
-      mind.id,
-      "When are spring tides?",
-    );
-
-    expect(finished).toMatchObject({ citationSupport: "structured-output", placedMarkers: 1 });
-    const [citation] = citationsIn(client, answerId);
-    expect(citation).toMatchObject({ quote: SPRING, check: "found" });
-    // After the sentence it supports, not the last one.
-    expect(withCitationsShown(client, answerId)).toBe(
-      "Spring tides come at new and full moon[c]. The Moon raises two bulges.",
-    );
-  });
-
-  // protects=an Answer in the assistant ends as it always has: a number the engine puts in for a Citation the model gave without one is written as soon as it is in, while the end's one request for the reply's other Citations is still out; only call help's reply holds its end's edits for its end (#2847); fails_when=the number waits for that request; no_claim=what the request gives.
-  test("in the assistant, a number put in for a Citation the model gave shows while the end's request is out", async () => {
-    let release = () => {};
-    const until = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const model = scriptedModel(
-      (call) => {
-        if (call.question === "unmarked-quotes") {
-          return { text: '{"citations":[]}', pause: { after: 0, until } };
-        }
-        const searches = call.results.filter((result) => result.tool === "search_documents");
-        if (searches.length === 0) {
-          return { calls: [{ tool: "search_documents", input: { query: "spring tides" } }] };
-        }
-        if (!call.results.some((result) => result.tool === "cite")) {
-          const passage = shownPassages(searches.at(-1)?.text ?? "").find((each) =>
-            each.text.includes(SPRING),
-          );
-          const citations = [{ marker: 1, passage: passage?.id, quote: SPRING }];
-          return { calls: [{ tool: "cite", input: { citations } }] };
-        }
-        // Its second number has no Citation, so the end asks once more for one.
-        return { text: "Spring tides come at new and full moon. Neap tides come later [^3]." };
-      },
-      { judgesItsAnswers: true },
-    );
-    const { core } = await setUpWithDocuments(model, [{ name: "Tides.md", contents: TIDES_MD }]);
-    const written: ConversationAnswer[] = [];
-    core.on("conversation.message", (message) => {
-      if (message.kind === "answer") written.push(message);
-    });
-    const asked = await core.askInConversation({ text: "When are spring tides?" });
-    if (!asked.asked) throw new Error("Not asked.");
-
-    const placed = await vi.waitFor(
-      () => {
-        const shown = written.find(
-          (each) => each.id === asked.answerId && each.text.includes("[^1]"),
-        );
-        expect(shown?.status).toBe("streaming");
-        return shown;
-      },
-      { timeout: 20_000, interval: 5 },
-    );
-    expect(placed?.citations.map((citation) => citation.marker)).toEqual([1]);
-    release();
-    await answerEnded(core, asked.answerId);
-  });
-});
-
-/** An Answer's text with each Citation shown as "[c]". */
-function withCitationsShown(client: MindClient, answerId: string): string {
-  const answer = answerIn(client, answerId);
-  return answer.textBetween(0, answer.content.size, "\n", (leaf) =>
-    leaf.type.name === "citation" ? "[c]" : "",
-  );
-}

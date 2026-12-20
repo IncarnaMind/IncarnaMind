@@ -68,6 +68,10 @@ export const messages = {
   "linkedFolders.unlink.notes": "Its notes stay in the Folder “{folder}”.",
   "linkedFolders.unlink.title": "Unlink “{name}”?",
   "linkedFolders.unlinkAction": "Unlink…",
+  "linkedFolders.unreadableFolders.cantRead.one":
+    "IncarnaMind couldn’t read “{folder}” in this folder.",
+  "linkedFolders.unreadableFolders.cantRead.other":
+    "IncarnaMind couldn’t read {count} folders in this folder, “{folder}” among them.",
   "linkedFolders.unreadableFolders.one":
     "IncarnaMind isn’t allowed to read “{folder}” in this folder.",
   "linkedFolders.unreadableFolders.other":

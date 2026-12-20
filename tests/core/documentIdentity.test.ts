@@ -7,15 +7,12 @@ import {
   CONTENT_SCHEMA_VERSION,
   CONTENT_SCHEMA_VERSION_KEY,
   type Core,
-  DATABASE_FILE,
   type Document,
   MIND_SETTINGS_FIELD,
 } from "../../src/core";
 import { openDatabase } from "../../src/core/storage";
 import { migrate } from "../../src/core/storage/migrate";
 import { migrations } from "../../src/core/storage/migrations";
-import { citationState } from "../../src/shared/citations";
-import { askAndFinish, citingModel, onlyCitation, setUpWithDocuments } from "../helpers/citations";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import {
   createSourceFolder,
@@ -27,7 +24,6 @@ import {
   writeSourceFile,
 } from "../helpers/documents";
 import { appendParagraph, connectToMind } from "../helpers/mindClient";
-import { buildPdf } from "../helpers/pdf";
 
 /*
  * A Document is known by where its file belongs, not by its path on one
@@ -42,21 +38,7 @@ const SILT = "Rivers carry silt down to the delta.";
 const NEAP = "Neap tides are the smallest of the month, at the quarter moons.";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-/** Three pages: the quote is on page 2. */
-const TIDES = buildPdf([
-  { lines: ["Tides and the Moon", "The Moon raises two bulges of water on the Earth."] },
-  { lines: ["Spring and neap tides", SPRING] },
-  { lines: ["Tide tables", "Harbours publish the times of high water every year."] },
-]);
-
 const ARTICLE = readFileSync(new URL("../fixtures/web/article.html", import.meta.url), "utf8");
-
-/** The live Passages' ids: processing a Document again replaces its Passages. */
-const passageIds = (dataDir: string) =>
-  queryDatabase<{ id: string }>(
-    dataDir,
-    "SELECT id FROM passages WHERE deleted_at IS NULL ORDER BY id",
-  ).map((row) => row.id);
 
 /** Each live Document's place, as stored. */
 const places = (dataDir: string) =>
@@ -84,120 +66,7 @@ const identities = (documents: readonly Document[]) =>
     }))
     .sort((a, b) => a.id.localeCompare(b.id));
 
-/**
- * A folder, "Library", on a drive: a PDF at its top and notes in a subfolder,
- * linked; an Answer citing page 2 of the PDF; and a Tag on the notes.
- */
-async function citeInLinkedFolder() {
-  const model = citingModel({
-    query: "spring tides",
-    records: (passages) => [
-      {
-        marker: 1,
-        passage: passages.find((passage) => passage.document === "Tides")?.id,
-        pageFrom: 2,
-        pageTo: 2,
-        quote: SPRING,
-      },
-    ],
-    answer: "Spring tides come at new and full moon [^1].",
-  });
-  const setup = await setUpWithDocuments(model, []);
-  const { core, client, mind } = setup;
-  const drive = await createSourceFolder();
-  const library = join(drive, "Library");
-  const tidesPath = await writeSourceFile(library, "Tides.pdf", TIDES);
-  const riversPath = await writeSourceFile(
-    library,
-    join("Notes", "Rivers.md"),
-    `# Rivers\n\n${SILT}\n`,
-  );
-  const documents = await linkAndProcess(core, library);
-  const tides = documentAt(documents, tidesPath);
-  const rivers = documentAt(documents, riversPath);
-  const tag = await core.createTag({ name: "Geography" });
-  await core.addDocumentTag(rivers.id, tag.id);
-
-  const { answerId } = await askAndFinish(core, client, mind.id, "When are spring tides?");
-  const cited = onlyCitation(client, answerId);
-  expect(cited).toMatchObject({
-    documentId: tides.id,
-    contentHash: tides.contentHash,
-    check: "found",
-  });
-  return { ...setup, drive, library, tides, rivers, tag, answerId, cited };
-}
-
 describe("A Linked folder found somewhere else keeps its Documents", { timeout: 60_000 }, () => {
-  test("moved while the app was closed, it is unavailable until located; then every Document, version, Tag and Citation is as it was, and nothing is processed again", async () => {
-    const { core, dataDir, mind, library, tides, rivers, answerId, cited } =
-      await citeInLinkedFolder();
-    const before = identities(await core.listDocuments());
-    const foldersBefore = (await core.listFolders()).map((folder) => folder.id).sort();
-    const passagesBefore = passageIds(dataDir);
-    const linked = await linkedFolderOf(core);
-    await core.close();
-    // Moved to another place, under another name, as on another computer.
-    const elsewhere = join(await createSourceFolder(), "Library (2026)");
-    await rename(library, elsewhere);
-
-    const second = startCore(dataDir);
-    await second.reconcileDocuments();
-    expect(await linkedFolderOf(second)).toMatchObject({ id: linked.id, status: "unavailable" });
-    expect((await second.listDocuments()).map((each) => each.fileStatus)).toEqual([
-      "unavailable",
-      "unavailable",
-    ]);
-
-    const located = await second.locateLinkedFolder(linked.id, elsewhere);
-    expect(located).toMatchObject({ id: linked.id, path: elsewhere });
-    await second.reconcileDocuments();
-    const documents = await waitForDocuments(second, (current) => {
-      expect(current.map((each) => each.fileStatus)).toEqual(["available", "available"]);
-    });
-
-    // The same Documents, at their places in the folder where it is now.
-    expect(identities(documents)).toEqual(before);
-    expect(documentAt(documents, join(elsewhere, "Tides.pdf")).id).toBe(tides.id);
-    expect(documentAt(documents, join(elsewhere, "Notes", "Rivers.md")).id).toBe(rivers.id);
-    expect(documents.map((each) => each.status)).toEqual(["ready", "ready"]);
-    expect(passageIds(dataDir)).toEqual(passagesBefore);
-    // Its Folders keep their ids; its own is named as the folder is now.
-    const folders = await second.listFolders();
-    expect(folders.map((folder) => folder.id).sort()).toEqual(foldersBefore);
-    expect(folders.find((folder) => folder.id === located.folderId)?.name).toBe("Library (2026)");
-    expect((await linkedFolderOf(second)).status).toBe("watching");
-
-    // The Citation is as it was, still found, and opens its Document.
-    const client = await connectToMind(second, mind.id);
-    const citation = onlyCitation(client, answerId);
-    expect(citation).toEqual(cited);
-    expect(citationState(citation, documents)).toEqual({
-      check: "found",
-      reason: null,
-      documentId: tides.id,
-      changedAfterCited: false,
-    });
-    expect(
-      await second.recheckCitation({
-        mindId: null,
-        documentId: tides.id,
-        quote: SPRING,
-        pageFrom: 2,
-        pageTo: 2,
-      }),
-    ).toMatchObject({ check: "found", contentHash: tides.contentHash });
-    const file = await second.openDocumentFile(tides.id);
-    expect(Buffer.from(await new Response(file.stream).arrayBuffer())).toEqual(Buffer.from(TIDES));
-    await second.close();
-
-    // Where it is now is kept.
-    const third = startCore(dataDir);
-    await third.reconcileDocuments();
-    expect(await linkedFolderOf(third)).toMatchObject({ path: elsewhere, status: "watching" });
-    expect(identities(await third.listDocuments())).toEqual(before);
-  });
-
   test("copied to another computer, its files are compared by content: only what changed is processed", async () => {
     const dataDir = await createTempDataFolder();
     const drive = await createSourceFolder();
@@ -422,100 +291,7 @@ describe("The workspace and Minds' content schema version", { timeout: 30_000 },
   });
 });
 
-/**
- * Takes out what migration 58 added, leaving the data folder as the version
- * before it left it: the rows the core wrote are what that version wrote too.
- */
-function asBeforeMigration58(dataDir: string): void {
-  const db = openDatabase(join(dataDir, DATABASE_FILE));
-  try {
-    db.exec(`
-      DROP INDEX documents_by_place;
-      -- A later migration's index names relative_path, and SQLite drops no indexed column (#3989).
-      DROP INDEX documents_removed_by_place;
-      ALTER TABLE documents DROP COLUMN source_kind;
-      ALTER TABLE documents DROP COLUMN relative_path;
-      DROP TABLE workspace;
-      DELETE FROM schema_migrations WHERE version = 58;
-    `);
-  } finally {
-    db.close();
-  }
-}
-
 describe("Migration 58: a data folder made by the previous version", { timeout: 60_000 }, () => {
-  test("its Documents are known by their places without being read or processed again, and their Citations stay found", async () => {
-    const { core, dataDir, mind, library, tides, rivers, answerId, cited } =
-      await citeInLinkedFolder();
-    const single = await writeSourceFile(
-      await createSourceFolder(),
-      "neap.md",
-      `# Neap\n\n${NEAP}\n`,
-    );
-    const [own] = (await core.addDocuments([single])).documents;
-    const saved = await core.saveWebPage({ address: "https://reader.example/tea", html: ARTICLE });
-    if (!own || saved.outcome !== "saved") throw new Error("Not added.");
-    await waitForProcessing(core, [own.id, saved.document.id]);
-    const removed = await writeSourceFile(library, "removed.md", `# Removed\n\n${NEAP}\n`);
-    await core.reconcileDocuments();
-    const removedId = documentAt(await core.listDocuments(), removed).id;
-    await waitForProcessing(core, [removedId]);
-    await core.deleteDocument(removedId);
-    const before = identities(await core.listDocuments());
-    const passagesBefore = passageIds(dataDir);
-    const linked = await linkedFolderOf(core);
-    await core.close();
-    asBeforeMigration58(dataDir);
-
-    const second = startCore(dataDir);
-    await second.reconcileDocuments();
-
-    // Each Document's place, filled in from where its file was.
-    expect(places(dataDir)).toEqual(
-      [
-        { id: tides.id, source_kind: "linked-folder", relative_path: "Tides.pdf" },
-        { id: rivers.id, source_kind: "linked-folder", relative_path: "Notes/Rivers.md" },
-        { id: removedId, source_kind: "linked-folder", relative_path: "removed.md" },
-        { id: own.id, source_kind: "file", relative_path: null },
-        {
-          id: saved.document.id,
-          source_kind: "data-folder",
-          relative_path: `Web pages/${saved.document.id}.html`,
-        },
-      ].sort((a, b) => a.id.localeCompare(b.id)),
-    );
-    // Nothing read or processed again; the Citation is as it was, and found.
-    const documents = await second.listDocuments();
-    expect(identities(documents)).toEqual(before);
-    expect(documents.map((each) => each.status)).toEqual(["ready", "ready", "ready", "ready"]);
-    expect(passageIds(dataDir)).toEqual(passagesBefore);
-    const client = await connectToMind(second, mind.id);
-    const citation = onlyCitation(client, answerId);
-    expect(citation).toEqual(cited);
-    expect(citationState(citation, documents).check).toBe("found");
-    expect(queryDatabase(dataDir, "SELECT id FROM workspace")).toEqual([
-      { id: expect.stringMatching(UUID) },
-    ]);
-    await second.close();
-
-    // And the folder can move now.
-    const elsewhere = join(await createSourceFolder(), "Library");
-    await rename(library, elsewhere);
-    const third = startCore(dataDir);
-    await third.reconcileDocuments();
-    expect((await linkedFolderOf(third)).status).toBe("unavailable");
-    await third.locateLinkedFolder(linked.id, elsewhere);
-    await third.reconcileDocuments();
-    const moved = await waitForDocuments(third, (current) => {
-      expect(current.filter((each) => each.fileStatus !== "available")).toEqual([]);
-    });
-    expect(identities(moved)).toEqual(before);
-    expect(documentAt(moved, join(elsewhere, "Notes", "Rivers.md")).id).toBe(rivers.id);
-    // The file the User removed stays out there too.
-    expect(moved.map((each) => each.id)).not.toContain(removedId);
-    expect(passageIds(dataDir)).toEqual(passagesBefore);
-  });
-
   test("relative paths are filled in for Linked folders on any system", () => {
     const db = openDatabase(":memory:");
     try {

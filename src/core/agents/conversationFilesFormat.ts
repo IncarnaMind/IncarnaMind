@@ -1,6 +1,7 @@
 import { clockTime } from "../../shared/clock";
 import type { UnitText } from "../../shared/units";
 import { sheetOutOfViewAt } from "../answers/sheetRows";
+import { sheetWorkedAt } from "../answers/workedCells";
 import type { TranscriptSpeakers } from "../api";
 import {
   formatIndexReadyDocLine,
@@ -11,7 +12,9 @@ import {
 } from "./conversationFilesMeeting";
 import {
   type ConversationScopeNotice,
+  formatByteSize,
   formatConversationScopeLine,
+  unavailableDocumentsIndexLine,
 } from "./conversationFilesScopeNotice";
 
 export {
@@ -21,7 +24,7 @@ export {
   foldFileKey,
   lookupConversationFile,
 } from "./conversationFilesPaths";
-export { type ConversationScopeNotice, formatConversationScopeLine };
+export { type ConversationScopeNotice, formatByteSize, formatConversationScopeLine };
 
 /** Subfolder inside a conversation's working folder holding mirrored Library text files (#4392). */
 export const CONVERSATION_LIBRARY_DIR = "library";
@@ -147,13 +150,6 @@ export function sanitizeFileSegment(raw: string, fallback = "unnamed"): string {
   return isWindowsReservedStem(clipped) ? `_${clipped}` : clipped;
 }
 
-export function formatByteSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 /** One Folder's line in a split INDEX.txt (#4392). */
 export interface ConversationIndexFolder {
   readonly fullRelPath: string;
@@ -205,6 +201,8 @@ export function formatConversationIndex(input: {
   readonly folders?: readonly ConversationIndexFolder[];
 }): string {
   const lines: string[] = CONVERSATION_INDEX_HEADER.split("\n");
+  const missingLine = unavailableDocumentsIndexLine(input);
+  if (missingLine) lines.push(missingLine);
   if (!input.nothingShared && input.scopeNotice) {
     lines.push(formatConversationScopeLine(input.scopeNotice));
   }
@@ -326,7 +324,7 @@ export function formatDocumentUnitsText(
   return units
     .map(
       (unit, index) =>
-        `${labelForUnit(unit, index)}\n${sheetOutOfViewAt(units, index)}${formatUnitBodyText(unit, speakers)}`,
+        `${labelForUnit(unit, index)}\n${sheetWorkedAt(units, index)}${sheetOutOfViewAt(units, index)}${formatUnitBodyText(unit, speakers)}`,
     )
     .join("\n\n");
 }

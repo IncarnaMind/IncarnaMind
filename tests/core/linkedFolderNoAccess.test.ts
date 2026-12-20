@@ -7,7 +7,9 @@ import { chmod, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Core } from "../../src/core";
+import { createIgnore } from "../../src/core/documents/files";
 import { createFolderAccess } from "../../src/core/documents/folderAccess";
+import { walkLinkedFolderParts } from "../../src/core/documents/linkedFolderWalk";
 import { fsWatchFolder } from "../../src/core/documents/watcher";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import {
@@ -80,7 +82,7 @@ describe.skipIf(process.platform === "win32")("a Linked folder IncarnaMind may n
       core.checkWatchedFolders();
       await expect
         .poll(async () => (await linkedOf(core)).unreadableFolders, { timeout: 10_000 })
-        .toEqual({ first: "Accounts/Bank", count: 2 });
+        .toEqual({ first: "Accounts/Bank", count: 2, codes: ["EACCES"] });
       const linked = await linkedOf(core);
       expect(linked.status).not.toBe("unavailable");
       expect(linked).not.toHaveProperty("noAccess");
@@ -91,7 +93,7 @@ describe.skipIf(process.platform === "win32")("a Linked folder IncarnaMind may n
       core.checkWatchedFolders();
       await expect
         .poll(async () => (await linkedOf(core)).unreadableFolders, { timeout: 10_000 })
-        .toEqual({ first: "Taxes", count: 1 });
+        .toEqual({ first: "Taxes", count: 1, codes: ["EACCES"] });
 
       await chmod(taxes, 0o755);
       await writeFile(join(taxes, "2026.md"), "# 2026\n\nTaxes.\n");
@@ -101,6 +103,96 @@ describe.skipIf(process.platform === "win32")("a Linked folder IncarnaMind may n
         .not.toHaveProperty("unreadableFolders");
     } finally {
       await restore([taxes, bank]);
+      core.close();
+    }
+  }, 30_000);
+
+  // protects=a failed check of a Document's file is never reported as an unreadable folder; only a failed folder listing counts; fails_when=walkLinkedFolderParts passes a file path to onWalked when lstat fails
+  test("a failed check of a Document's file isn't reported as an unreadable folder", async () => {
+    const root = await createSourceFolder();
+    const taxes = join(root, "Taxes");
+    const secret = await writeSourceFile(root, "Taxes/2025.md", "# 2025\n\nTaxes.\n");
+    try {
+      await chmod(taxes, 0o000);
+      const row = { id: "lf-1", path: root, paused: 0 };
+      const walked: { part: string; unreadable: readonly unknown[] }[] = [];
+      const knownFile = new Map<string, { path: string }>();
+      await walkLinkedFolderParts(row, [secret], {
+        ignore: createIgnore(),
+        detectDataless: false,
+        downloading: false,
+        isClosed: () => false,
+        documentsUnder: (part) => (part === secret ? [{ path: secret }] : []),
+        known: knownFile,
+        found: new Map(),
+        placeholders: new Map(),
+        wasPlaceholder: new Set(),
+        notRead: new Set(),
+        scanned: new Set(),
+        onUnreadable: () => undefined,
+        onReadable: () => undefined,
+        onRootUnreachable: () => undefined,
+        onWalked: (part, unreadable) => walked.push({ part, unreadable }),
+      });
+      expect(walked).toEqual([]);
+      expect(knownFile.has(secret)).toBe(false);
+
+      const knownDir = new Map<string, { path: string }>();
+      await walkLinkedFolderParts(row, [taxes], {
+        ignore: createIgnore(),
+        detectDataless: false,
+        downloading: false,
+        isClosed: () => false,
+        documentsUnder: (part) => (part === taxes ? [{ path: secret }] : []),
+        known: knownDir,
+        found: new Map(),
+        placeholders: new Map(),
+        wasPlaceholder: new Set(),
+        notRead: new Set(),
+        scanned: new Set(),
+        onUnreadable: () => undefined,
+        onReadable: () => undefined,
+        onRootUnreachable: () => undefined,
+        onWalked: (part, unreadable) => walked.push({ part, unreadable }),
+      });
+      expect(walked).toHaveLength(1);
+      expect(walked[0]?.part).toBe(taxes);
+      expect(walked[0]?.unreadable).toEqual([{ path: taxes, code: "EACCES" }]);
+      expect(knownDir.has(secret)).toBe(false);
+    } finally {
+      await restore([taxes]);
+    }
+  });
+
+  // protects=locating a Linked folder to a new root drops the old root's unreadable folders from the count; fails_when=old root unreadable subfolders stay in unreadableFolders after locate
+  test("locating a Linked folder to a new root drops the old root's unreadable folders", async () => {
+    const oldRoot = await createSourceFolder();
+    const newRoot = await createSourceFolder();
+    const taxes = join(oldRoot, "Taxes");
+    await writeSourceFile(oldRoot, "Report.md", "# Report\n\nOld.\n");
+    await writeSourceFile(oldRoot, "Taxes/2025.md", "# 2025\n\nTaxes.\n");
+    await writeSourceFile(newRoot, "Report.md", "# Report\n\nNew.\n");
+    const core = startCore(await createTempDataFolder(), {
+      linkedFolders: { watch: fsWatchFolder(30, 60_000) },
+    });
+    try {
+      await linkAndProcess(core, oldRoot);
+      const linked = await linkedOf(core);
+      await chmod(taxes, 0o000);
+      core.checkWatchedFolders();
+      await expect
+        .poll(async () => (await linkedOf(core)).unreadableFolders, { timeout: 10_000 })
+        .toMatchObject({ first: "Taxes", count: 1 });
+
+      const moved = await core.locateLinkedFolder(linked.id, newRoot);
+      expect(moved).not.toHaveProperty("unreadableFolders");
+      expect(moved).not.toHaveProperty("noAccess");
+      await expect
+        .poll(async () => (await linkedOf(core)).status, { timeout: 10_000 })
+        .toBe("watching");
+      expect(await linkedOf(core)).not.toHaveProperty("unreadableFolders");
+    } finally {
+      await restore([taxes]);
       core.close();
     }
   }, 30_000);
@@ -117,4 +209,24 @@ test("tells the system's refusal from the folder's own permissions", () => {
   expect(access.of("c", "/x")).toEqual({});
   access.root("a", null);
   expect(access.of("a", "/x")).toEqual({});
+});
+
+// protects=subfolder listing failures keep their error codes through to the published LinkedFolder state so non-permission errors (e.g. EIO) are distinguished from EACCES/EPERM; fails_when=error codes are dropped and I/O errors look like permission refusals
+test("keeps subfolder listing error codes through to published state", () => {
+  const access = createFolderAccess();
+  access.walked("a", "/x", [{ path: "/x/Bad", code: "EIO" }]);
+  access.walked("b", "/x", [{ path: "/x/Locked", code: "EACCES" }]);
+  access.walked("c", "/x", [
+    { path: "/x/B", code: "EIO" },
+    { path: "/x/A", code: "EACCES" },
+  ]);
+  expect(access.of("a", "/x")).toEqual({
+    unreadableFolders: { first: "Bad", count: 1, codes: ["EIO"] },
+  });
+  expect(access.of("b", "/x")).toEqual({
+    unreadableFolders: { first: "Locked", count: 1, codes: ["EACCES"] },
+  });
+  expect(access.of("c", "/x")).toEqual({
+    unreadableFolders: { first: "A", count: 2, codes: ["EACCES", "EIO"] },
+  });
 });

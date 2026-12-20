@@ -269,18 +269,24 @@ export function addCitedVersions(
   return true;
 }
 
-/** Calls `visit` with each Citation's attributes under `fragment`, at any depth, in order; `charts`: a chart's values' too. */
+/** Calls `visit` with each Citation's attributes in or under `fragment`, at any depth, in order; `charts`: a chart's values' too. */
 export function eachCitation(
   fragment: Y.XmlFragment | Y.XmlElement,
   visit: (citation: CitationFields) => void,
   { charts = false }: { charts?: boolean } = {},
 ): void {
+  if (fragment instanceof Y.XmlElement) {
+    if (fragment.nodeName === CITATION_NODE) {
+      visit(fragment.getAttributes());
+      return;
+    }
+    if (charts && fragment.nodeName === CHART_NODE) {
+      for (const each of chartCitations(fragment)) visit(each);
+      return;
+    }
+  }
   for (const child of fragment.toArray()) {
-    if (!(child instanceof Y.XmlElement)) continue;
-    if (child.nodeName === CITATION_NODE) visit(child.getAttributes());
-    else if (charts && child.nodeName === CHART_NODE)
-      for (const each of chartCitations(child)) visit(each);
-    else eachCitation(child, visit, { charts });
+    if (child instanceof Y.XmlElement) eachCitation(child, visit, { charts });
   }
 }
 

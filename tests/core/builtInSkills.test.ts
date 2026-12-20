@@ -12,7 +12,6 @@ import {
 } from "../../src/core";
 import { parseSkillMd, renameSkillMd } from "../../src/core/skills/frontmatter";
 import { readSkillSource } from "../../src/core/skills/source";
-import { answerEnded, citationsIn, shownPassages } from "../helpers/citations";
 import {
   createTempDataFolder,
   nextEvent,
@@ -20,15 +19,6 @@ import {
   startCore,
   tickingClock,
 } from "../helpers/core";
-import { addAndProcess, writeSourceFile } from "../helpers/documents";
-import { connectToMind } from "../helpers/mindClient";
-import { answerIn, note, question, writeMind } from "../helpers/minds";
-import {
-  type ModelCall,
-  type ScriptedReply,
-  scriptedModel,
-  scriptedModels,
-} from "../helpers/models";
 import {
   BUILT_IN_SKILL_NAMES,
   BUILT_IN_SKILLS_DIR,
@@ -518,239 +508,27 @@ describe("Built-in Skills are the app's", () => {
     expect(await core.restoreBuiltInSkills()).toEqual([]);
     expect(named(await core.listSkills(), "mind-to-report")).toEqual(mine);
   });
-});
 
-const TIDES = [
-  "Tides rise and fall twice a day along the coast.",
-  "Spring tides happen at new moon and at full moon.",
-  "Neap tides come in between, when the pull of the Sun and the Moon is at right angles.",
-].join("\n");
-const SPRING = "Spring tides happen at new moon and at full moon.";
-
-describe("Built-in Skills forced on a Question", { timeout: 30_000 }, () => {
-  test.each(BUILT_IN_SKILL_NAMES)(
-    "%s: its instructions are loaded up front, and the Answer cites the Documents through the normal Citation flow",
-    async (name) => {
-      const calls: ModelCall[] = [];
-      // A model that follows the Skill: it searches, records its Citation, then writes.
-      const model = scriptedModel((call): ScriptedReply => {
-        calls.push(call);
-        if (!call.tools.includes("search_documents")) return { text: "No search was offered." };
-        const searches = call.results.filter((result) => result.tool === "search_documents");
-        if (searches.length === 0) {
-          return { calls: [{ tool: "search_documents", input: { query: "spring tides" } }] };
-        }
-        if (!call.results.some((result) => result.tool === "cite")) {
-          const [passage] = shownPassages(searches.at(-1)?.text ?? "");
-          if (!passage) return { text: "Nothing found." };
-          return {
-            calls: [
-              {
-                tool: "cite",
-                input: { citations: [{ marker: 1, passage: passage.id, quote: SPRING }] },
-              },
-            ],
-          };
-        }
-        return { text: "Spring tides come at new and full moon [^1]." };
-      });
-      const dataDir = await createTempDataFolder();
-      const sources = await createTempDataFolder();
-      const core = startWithBuiltIns(dataDir, BUILT_IN_SKILLS_DIR, {
-        createChatModel: scriptedModels(model).createChatModel,
-      });
-      await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-      await addAndProcess(core, [await writeSourceFile(sources, "Tides.txt", TIDES)]);
-      const mind = await core.createMind({ title: "Tides" });
-      const client = await connectToMind(core, mind.id);
-      // A Note holding a Citation, which Question context shows as a reference.
-      const cited = note("The Moon drives the tides");
-      cited.content?.push(
-        {
-          type: "citation",
-          attrs: {
-            passageId: "p",
-            documentId: "d",
-            documentName: "Tides",
-            contentHash: "h",
-            pageFrom: null,
-            pageTo: null,
-            quote: "Tides rise and fall twice a day along the coast.",
-            check: "found",
-          },
-        },
-        { type: "text", text: "." },
-      );
-      const asked = question("When are spring tides?");
-      Object.assign(asked.attrs, { forcedSkill: name });
-      writeMind(client, [cited, asked]);
-      await client.settled();
-
-      const result = await core.askQuestion({ mindId: mind.id, questionId: asked.attrs.id });
-      if (!result.asked) throw new Error(`Not asked: ${JSON.stringify(result)}`);
-      const ended = await answerEnded(core, result.answerId);
-      if (ended.event !== "finished") throw new Error(JSON.stringify(ended.payload));
-
-      // Every request carried the Skill's instructions, as the app ships them.
-      const { body } = await shipped(name);
-      expect(calls.length).toBeGreaterThanOrEqual(3);
-      for (const call of calls) {
-        expect(call.system).toContain(`For this Question the User chose the Skill "${name}"`);
-        expect(call.system).toContain(body);
-      }
-      // They tell the model to write in the Question's language, but before the Passages: the search says it again after them (#1273).
-      const searched = calls
-        .flatMap((call) => call.results)
-        .find((result) => result.tool === "search_documents");
-      expect(searched?.text).toMatch(
-        /The Skill's instructions don't change the language of your Answer\. The Question is written in English, so answer in English\.$/,
-      );
-      // The other built-in Skills are listed by name and description only.
-      for (const other of BUILT_IN_SKILL_NAMES.filter((each) => each !== name)) {
-        const { frontmatter, body: otherBody } = await shipped(other);
-        expect(calls[0]?.system).toContain(
-          `<skill name="${other}">${frontmatter.description}</skill>`,
-        );
-        expect(calls[0]?.system).not.toContain(otherBody);
-      }
-      // The Mind reached the model, its Citation as a reference with the id cite takes (#1800).
-      const firstUser = calls[0]?.options.prompt.find((message) => message.role === "user");
-      expect(JSON.stringify(firstUser?.content)).toContain(
-        "The Moon drives the tides[Tides · C1].",
-      );
-
-      // The normal Citation flow: a checked Citation in the Answer's text.
-      expect(citationsIn(client, result.answerId)).toEqual([
-        expect.objectContaining({ documentName: "Tides", quote: SPRING, check: "found" }),
-      ]);
-      expect(ended.payload).toMatchObject({ status: "done", citationSupport: "tools" });
-      const toolCalls = JSON.parse(String(answerIn(client, result.answerId).attrs.toolCalls));
-      expect(toolCalls).toMatchObject([
-        { tool: "use_skill", source: "skill", input: { name }, forced: true, status: "done" },
-        { tool: "search_documents", source: "documents", status: "done" },
-      ]);
-    },
-  );
-});
-
-const AGREEMENT = [
-  "Employment agreement between Harbour Logistics Limited and Wei Chen.",
-  "The term is three years from the start date, with a three-month probation.",
-  "The employee is paid 3,200 pounds a month and works forty hours a week.",
-].join("\n");
-const PAPER = [
-  "Abstract. We propose GraphST, a contrastive model for urban graphs.",
-  "We evaluate it on traffic prediction with ablations over each component.",
-  "A limitation is that region graphs built from noisy data may mislead it.",
-].join("\n");
-
-describe("The summary Skill's sections follow the kind of Document (#1175)", {
-  timeout: 30_000,
-}, () => {
-  /**
-   * A model that follows the Skill as it reaches it: it searches, cites the first Passage, and
-   * writes the sections the instructions give for the kind of Document the Question names, those
-   * the Document has something for (`covered`) and no others.
-   */
-  function followingTheSkill(kind: "agreement" | "paper", quote: string, covered: string[]) {
-    return scriptedModel((call): ScriptedReply => {
-      if (!call.tools.includes("search_documents")) return { text: "No search was offered." };
-      const searches = call.results.filter((result) => result.tool === "search_documents");
-      if (searches.length === 0) {
-        return { calls: [{ tool: "search_documents", input: { query: quote } }] };
-      }
-      if (!call.results.some((result) => result.tool === "cite")) {
-        const [passage] = shownPassages(searches.at(-1)?.text ?? "");
-        if (!passage) return { text: "Nothing found." };
-        return {
-          calls: [
-            { tool: "cite", input: { citations: [{ marker: 1, passage: passage.id, quote }] } },
-          ],
-        };
-      }
-      const given =
-        kind === "agreement"
-          ? /\*\*A contract or agreement\*\* gets ([^\n]*?)\. Give the amounts/.exec(
-              call.system,
-            )?.[1]
-          : /\*\*A research paper\*\* gets these sections:\n\n((?:\d\. [^\n]*\n)+)/.exec(
-              call.system,
-            )?.[1];
-      const headings = [...(given ?? "").matchAll(/\*\*([^*]+)\*\*/g)]
-        .map((each) => each[1])
-        .filter((heading) => heading !== undefined && covered.includes(heading));
-      return {
-        text: headings.map((heading) => `### ${heading}\n\n- ${quote} [^1]`).join("\n\n"),
-      };
-    });
-  }
-
-  async function summarise(
-    kind: "agreement" | "paper",
-    text: string,
-    quote: string,
-    covered: string[],
-  ) {
+  test("meetingTemplatesOnly scopes removed listing and restore to meeting templates, leaving removed non-meeting Skills removed", async () => {
     const dataDir = await createTempDataFolder();
-    const sources = await createTempDataFolder();
-    const core = startWithBuiltIns(dataDir, BUILT_IN_SKILLS_DIR, {
-      createChatModel: scriptedModels(followingTheSkill(kind, quote, covered)).createChatModel,
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const name = kind === "agreement" ? "Employment agreement.txt" : "GraphST.txt";
-    await addAndProcess(core, [await writeSourceFile(sources, name, text)]);
-    const mind = await core.createMind({ title: "Summary" });
-    const client = await connectToMind(core, mind.id);
-    const asked = question(
-      kind === "agreement" ? "Summarise the employment agreement" : "Summarise the GraphST paper",
-    );
-    Object.assign(asked.attrs, { forcedSkill: "summarise-document" });
-    writeMind(client, [asked]);
-    await client.settled();
-    const result = await core.askQuestion({ mindId: mind.id, questionId: asked.attrs.id });
-    if (!result.asked) throw new Error(`Not asked: ${JSON.stringify(result)}`);
-    const ended = await answerEnded(core, result.answerId);
-    if (ended.event !== "finished") throw new Error(JSON.stringify(ended.payload));
-    const headings: string[] = [];
-    answerIn(client, result.answerId).descendants((node) => {
-      if (node.type.name === "heading") headings.push(node.textContent);
-    });
-    return {
-      headings,
-      cited: citationsIn(client, result.answerId).length,
-    };
-  }
+    const core = startWithBuiltIns(dataDir);
+    const team = named(await core.listSkills(), "meeting-team");
+    const summary = named(await core.listSkills(), "summarise-document");
+    await core.removeSkill(team.id);
+    await core.removeSkill(summary.id);
 
-  test("an employment agreement gets the sections its text has, each point cited, none for what it lacks, and no paper sections", async () => {
-    const { headings, cited } = await summarise(
-      "agreement",
-      AGREEMENT,
-      "The term is three years from the start date, with a three-month probation.",
-      ["Parties", "Term", "Pay"],
+    expect(await core.listRemovedBuiltInSkills({ meetingTemplatesOnly: true })).toEqual([
+      "meeting-team",
+    ]);
+    const restored = await core.restoreBuiltInSkills({ meetingTemplatesOnly: true });
+    expect(restored).toMatchObject([
+      { name: "meeting-team", builtIn: true, enabled: true, meetingTemplate: true },
+    ]);
+    expect(await core.listRemovedBuiltInSkills({ meetingTemplatesOnly: true })).toEqual([]);
+    expect(await core.listRemovedBuiltInSkills()).toEqual(["summarise-document"]);
+    expect((await core.listSkills()).some((skill) => skill.name === "summarise-document")).toBe(
+      false,
     );
-    // The agreement gives no place of work and no notice: its summary has no heading for them.
-    expect(headings).toEqual(["Parties", "Term", "Pay"]);
-    for (const paperOnly of [
-      "Key claims",
-      "Methods or approach",
-      "Limitations",
-      "Open questions",
-    ]) {
-      expect(headings).not.toContain(paperOnly);
-    }
-    expect(cited).toBeGreaterThanOrEqual(headings.length);
-  });
-
-  test("a paper keeps its claims, method and limitations", async () => {
-    const { headings, cited } = await summarise(
-      "paper",
-      PAPER,
-      "We evaluate it on traffic prediction with ablations over each component.",
-      ["Key claims", "Methods or approach", "Limitations"],
-    );
-    // The paper names no future work: no Open questions.
-    expect(headings).toEqual(["Key claims", "Methods or approach", "Limitations"]);
-    expect(cited).toBeGreaterThanOrEqual(headings.length);
   });
 });
 

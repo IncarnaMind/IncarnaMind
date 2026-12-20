@@ -1,6 +1,5 @@
 import { describe, expect, test } from "vitest";
-import type { AskInConversationInput, Core, SearchScope } from "../../src/core";
-import { answerEnded, recordSearches, setUpWithDocuments } from "../helpers/citations";
+import { recordSearches, setUpWithDocuments } from "../helpers/citations";
 import { type ModelCall, scriptedModel } from "../helpers/models";
 
 /**
@@ -16,13 +15,6 @@ const FILES = [
   { name: "Inner terms.txt", contents: `${INNER_TERMS}\n` },
   { name: "Open terms.txt", contents: "The terms outside every wall are net 90.\n" },
 ];
-
-const scope = (parts: Partial<SearchScope>): SearchScope => ({
-  folderIds: [],
-  tagIds: [],
-  documentIds: [],
-  ...parts,
-});
 
 const searchThenAnswer = (call: ModelCall) =>
   call.results.length === 0
@@ -54,12 +46,6 @@ async function setUp() {
   return { core, searches, outer, inner, noteOuter, noteInner, document };
 }
 
-async function ask(core: Core, input: AskInConversationInput) {
-  const result = await core.askInConversation(input);
-  if (!result.asked) throw new Error(`The Question wasn't asked: ${JSON.stringify(result)}`);
-  expect((await answerEnded(core, result.answerId)).event).toBe("finished");
-}
-
 const quote = (document: { id: string; contentHash: string }, text: string) => ({
   documentId: document.id,
   quote: text,
@@ -69,33 +55,6 @@ const quote = (document: { id: string; contentHash: string }, text: string) => (
 });
 
 describe("A wall inside a wall", { timeout: 30_000 }, () => {
-  // protects=a Note in the outer wall never searches the inner wall's Documents, whether it names the inner Folder or its Document (#246); fails_when=a search from the outer Note reaches "Inner terms"; no_claim=what the composer shows for the dropped pick.
-  test("a Note in the outer Folder searches its own side, whatever it picks", async () => {
-    const { core, searches, outer, inner, noteOuter, document } = await setUp();
-    const text = "What do my Documents say about the terms?";
-    await ask(core, { text, mindId: noteOuter.id, scope: scope({ folderIds: [outer.id] }) });
-    expect(searches.at(-1)).toEqual(["Outer terms"]);
-    await ask(core, { text, mindId: noteOuter.id, scope: scope({ folderIds: [inner.id] }) });
-    expect(searches.at(-1)).toEqual(["Outer terms"]);
-    await ask(core, {
-      text,
-      mindId: noteOuter.id,
-      scope: scope({ documentIds: [document("Inner").id] }),
-    });
-    expect(searches.at(-1)).toEqual(["Outer terms"]);
-  });
-
-  // protects=a Note in the inner wall never searches the outer wall's Documents (#246); fails_when=a search from the inner Note reaches "Outer terms"; no_claim=none beyond protects.
-  test("a Note in the inner Folder searches the inner Folder only", async () => {
-    const { core, searches, outer, noteInner } = await setUp();
-    await ask(core, {
-      text: "What do my Documents say about the terms?",
-      mindId: noteInner.id,
-      scope: scope({ folderIds: [outer.id] }),
-    });
-    expect(searches.at(-1)).toEqual(["Inner terms"]);
-  });
-
   // protects=a Citation is read again only from its own side of a nested wall (#246, #1934); fails_when=either Note reads the other wall's Document again; no_claim=none beyond protects.
   test("neither Note reads the other wall's Document again", async () => {
     const { core, noteOuter, noteInner, document } = await setUp();

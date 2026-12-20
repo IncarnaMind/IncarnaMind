@@ -379,14 +379,7 @@ test("Claude Code connected and a model: Your AI first, then every job, Accounts
   await connectClaudeCode(window);
   await setUpModel(window);
   const settings = await openSettings(window, "ai");
-  expect(await nav(settings)).toEqual([
-    "general",
-    "ai",
-    "meetings",
-    "connectors",
-    "skills",
-    "privacy",
-  ]);
+  expect(await nav(settings)).toEqual(["general", "ai", "meetings", "privacy"]);
   expect(await order(settings, PARTS)).toEqual([
     "agents-connected",
     "ai-jobs",

@@ -17,7 +17,6 @@ import {
   PROPOSAL_ATTRIBUTE,
   PROPOSAL_DELETE_MARK,
   PROPOSAL_INSERT_MARK,
-  type SentenceChanges,
 } from "../core/api";
 import { diffSteps, splitWords } from "../core/proposals/diff";
 import { hasMarkIn, markValueOf } from "./markKeys";
@@ -26,17 +25,9 @@ import {
   proposalRequestOf,
   readProposalAttribute,
   readProposalRef,
-  removesOnlyAsked,
   widerThanAsked,
 } from "./proposals";
 import { isRecord } from "./record";
-import {
-  changedText,
-  sentenceChanges,
-  takesOnlyOut,
-  writtenAgain,
-  writtenBy,
-} from "./sentenceChanges";
 
 /** The share of the User's own text a change takes out above which it is "most of" it. */
 export const MOST_OF_YOUR_TEXT = 0.5;
@@ -242,9 +233,8 @@ export function translationRequested(doc: Y.Doc, requests: ReadonlySet<string>):
 
 /**
  * Why the requests' changes wait for the User, or null when they apply: they take out most of the
- * User's own text, or one the assistant said was asked only to take text out does more (#2356),
- * as `changes` says, or the reply's other changes there write back what it takes out
- * (`writtenAgain`), or an Update the sentence rewrote past the app's own sentence (#4637).
+ * User's own text, or an edit took out paragraphs wider than asked, or an Update the sentence
+ * rewrote past the app's own sentence (#4637).
  */
 export function whyItWaits(
   doc: Y.Doc,
@@ -254,7 +244,6 @@ export function whyItWaits(
   | { why: "most-of-their-text" }
   | { why: "wider-than-asked" }
   | { why: "past-the-sentence" }
-  | { why: "more-than-taken-out"; changes: SentenceChanges; writtenAgain: string[] }
   | null {
   if (requests.size === 0) return null;
   const pastSentence = (request: string) => {
@@ -271,19 +260,6 @@ export function whyItWaits(
   }
   if ([...requests].some((request) => widerThanAsked(doc, request))) {
     return { why: "wider-than-asked" };
-  }
-  for (const request of requests) {
-    if (!removesOnlyAsked(doc, request)) continue;
-    const { before, after } = changedText(blocks, request);
-    // A removal the reply revised in place left no Proposals of its own: its revision is judged instead.
-    if (before.length === 0 && after.length === 0) continue;
-    const changes = sentenceChanges(before, after);
-    // The reply's other changes may write back what this one takes out: together they do more.
-    const others = new Set([...requests].filter((each) => each !== request));
-    const again = others.size === 0 ? [] : writtenAgain(before, writtenBy(blocks, others));
-    if (!takesOnlyOut(changes) || again.length > 0) {
-      return { why: "more-than-taken-out", changes, writtenAgain: again };
-    }
   }
   return null;
 }

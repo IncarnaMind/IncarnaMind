@@ -12,7 +12,7 @@
 import { once } from "node:events";
 import { type Session, session, type WebContents } from "electron";
 import type { Logger, PageLook, WebPageLookFailure } from "../core";
-import type { Resolve } from "../core/tools/web/addresses";
+import type { Resolve } from "../core/documents/web/addresses";
 import { messageOf } from "../shared/errorMessage";
 import { onHiddenPage } from "./hiddenPage";
 import { LOOK_PROXY_USER, startLookProxy } from "./lookProxy";

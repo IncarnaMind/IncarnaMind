@@ -15,16 +15,6 @@ export const messages = {
   "approvals.card.noArguments": "No arguments.",
   "approvals.card.readOnly": "{connector} says it only reads. You chose to ask every time.",
   "approvals.card.title": "{connector} wants to run {tool}",
-  "approvals.policy.always": "Always allow",
-  "approvals.policy.alwaysRun": "Always run",
-  "approvals.policy.ask": "Ask every time",
-  "approvals.policy.off": "Off",
-  "approvals.settings.body": "Tools and Skills you changed from the default.",
-  "approvals.settings.none": "None changed",
-  "approvals.settings.revoke": "Reset",
-  "approvals.settings.revokeLabel": "Reset {name} to its default",
-  "approvals.settings.skillScripts": "Scripts of {skill}",
-  "approvals.settings.title": "Approvals",
   "approvals.thirdParty.conversation.checkedDocument":
     "Asks first: this conversation has text from the checked document.",
   "approvals.thirdParty.conversation.imported": "Asks first: this conversation has imported text.",
@@ -55,8 +45,4 @@ export const messages = {
   "approvals.thirdParty.read.transcript":
     "This Answer read what was said in a meeting, so it asks you first.",
   "approvals.thirdParty.read.webPage": "Asks first: this Answer read a web page.",
-  "approvals.tools.always": "Always allow",
-  "approvals.tools.ask": "Ask every time",
-  "approvals.tools.off": "Off",
-  "approvals.tools.select": "When an Answer calls {tool}",
 } as const satisfies Record<string, string>;

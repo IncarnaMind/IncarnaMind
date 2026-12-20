@@ -23,8 +23,6 @@ import { nodeOf, topLevelBlocks } from "../answers/blocks";
 import { citationSentences } from "../answers/checks/sentences";
 import { addCitedUnits, addCitedVersions, type CitedUnits } from "../answers/citedVersions";
 import {
-  ANSWER_BLOCK,
-  BLOCK_ID_ATTRIBUTE,
   CHECKPOINT_IDLE_MS,
   type Checkpoint,
   type CheckpointList,
@@ -58,8 +56,6 @@ export interface CheckpointsOptions {
   /** The Mind's id, once it is known to exist, not deleted, and of a kind this version writes. */
   requireMind(mindId: unknown): string;
   changed(mindId: string): void;
-  /** Stops an Answer being written in the Mind, keeping what it has. */
-  stopAnswer(mindId: string, answerId: string): void;
   /** Marks the Mind's Answers left "streaming" with nothing writing them as stopped. */
   settleAnswers(mindId: string): void;
   reportError(error: unknown): void;
@@ -93,13 +89,6 @@ const toCheckpoint = (row: Row): Checkpoint => ({
   name: row.name,
   file: row.detail,
 });
-
-const streamingAnswers = (blocks: Y.XmlFragment): string[] =>
-  blocks.toArray().flatMap((block) => {
-    if (!(block instanceof Y.XmlElement) || block.nodeName !== ANSWER_BLOCK) return [];
-    const id = block.getAttribute(BLOCK_ID_ATTRIBUTE);
-    return block.getAttribute("status") === "streaming" && typeof id === "string" ? [id] : [];
-  });
 
 /** The versions of Documents the Citations in a Mind's document quote, and their Units. */
 function citedIn(doc: Y.Doc): RetainVersion[] {
@@ -362,10 +351,6 @@ export function createCheckpoints(options: CheckpointsOptions) {
         restoreBlocks(previewBlocks);
         const runs = figureRunsFor(old, topLevelBlocks(previewBlocks).map(nodeOf));
         installFigureRuns(preview, runs);
-        // An Answer being written would go on into Blocks the restore replaces.
-        for (const answerId of content.peek(mindId, streamingAnswers)) {
-          options.stopAnswer(mindId, answerId);
-        }
         const before = save(mindId, "restore");
         content.edit(mindId, (blocks) => {
           if (!blocks.doc) throw new Error("The Mind has no content document.");

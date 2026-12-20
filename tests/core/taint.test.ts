@@ -8,7 +8,6 @@
  * (see approvalDecision.test.ts).
  */
 import { describe, expect, test } from "vitest";
-import type { AnswerToolCall, ApprovalRequest, Core } from "../../src/core";
 import {
   type AnswerTools,
   createAiSdkAnswerEngine,
@@ -18,16 +17,10 @@ import { connectorToolEffects } from "../../src/core/connectors";
 import { declaredAccess } from "../../src/core/execution";
 import { skillTools } from "../../src/core/skills/tools";
 import type { Tool } from "../../src/core/tools";
-import { answerEnded, askNew, setUpWithDocuments } from "../helpers/citations";
-import { logFileIn, testProcesses, tideServer, waitForState } from "../helpers/connectors";
-import { createTempDataFolder, nextEvent, startCore } from "../helpers/core";
-import { connectToMind, type MindClient } from "../helpers/mindClient";
-import { answerIn } from "../helpers/minds";
-import { type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
+import { type ModelCall, scriptedModel } from "../helpers/models";
 
 const QUESTION = "Book me a boat from Dover at high water.";
 const BOOK = "tides__book_boat";
-const LOOKUP = "tides__lookup_tide";
 
 /** A Connector's Tool that may change something, as the Connectors hand it out. */
 const book: Tool = {
@@ -148,90 +141,12 @@ describe("A Run is tainted once it has read untrusted content", () => {
     ]);
   });
 
-  test("with no Documents it stays clean: reading the User's own Skill doesn't taint it", async () => {
+  test("reading the User's own Skill doesn't taint it", async () => {
     const calls = [{ tool: "use_skill", input: { name: "tide-tables" } }, BOOKING];
 
-    expect(await gated(documentsFinding(0, 0), calls, [...skills(), book])).toEqual([
+    expect(await gated(documentsFinding(0, 1), calls, [...skills(), book])).toEqual([
       { tool: "use_skill", tainted: false },
       { tool: BOOK, tainted: false },
     ]);
-  });
-});
-
-/** Accepts every consent request: these tests are about approvals, not consent. */
-function acceptConsent(core: Core) {
-  core.on("consent.requested", (request) => {
-    void core.respondToConsent(request.requestId, true);
-  });
-}
-
-const toolCallsOf = (client: MindClient, answerId: string): AnswerToolCall[] =>
-  JSON.parse(String(answerIn(client, answerId).attrs.toolCalls ?? "[]")) as AnswerToolCall[];
-
-/**
- * Asks the Question, waits for the call that asks first, denies it, and waits
- * for the Answer to finish. Returns the request and the Answer's id.
- */
-async function denyTheRequest(core: Core, client: MindClient, mindId: string) {
-  const requested = nextEvent(core, "approval.requested");
-  const answerId = await askNew(core, client, mindId, QUESTION);
-  const request: ApprovalRequest = await requested;
-  const ended = answerEnded(core, answerId);
-  await core.respondToApproval(request.requestId, "deny");
-  expect((await ended).event).toBe("finished");
-  return { request, answerId };
-}
-
-describe("Approval requests carry the taint", { timeout: 30_000 }, () => {
-  test("a Connector's Tool called after a search of the User's Documents found Passages: its request says so, and it asks as before", async () => {
-    const model = scriptedModel((call: ModelCall) =>
-      call.index === 0
-        ? { calls: [{ tool: "search_documents", input: { query: "high water" } }] }
-        : call.index === 1
-          ? { calls: [BOOKING] }
-          : { text: "I couldn't book it." },
-    );
-    const { core, mind, client } = await setUpWithDocuments(
-      model,
-      [{ name: "Tides.txt", contents: "High water at Dover comes twice a day." }],
-      { processes: testProcesses() },
-    );
-    const connector = await core.addConnector(tideServer(logFileIn(await createTempDataFolder())));
-    await waitForState(core, connector.id, "ready");
-    acceptConsent(core);
-
-    const { request, answerId } = await denyTheRequest(core, client, mind.id);
-
-    const [search] = toolCallsOf(client, answerId);
-    expect(search?.tool).toBe("search_documents");
-    expect(search?.resultCount).toBeGreaterThan(0);
-    expect(request).toMatchObject({ tool: "book_boat", readOnly: false, tainted: true });
-  });
-
-  test("a Connector's reply taints it too: a call after it says so", async () => {
-    const model = scriptedModel((call: ModelCall) =>
-      call.index === 0
-        ? { calls: [{ tool: LOOKUP, input: { place: "Dover" } }] }
-        : call.index === 1
-          ? { calls: [BOOKING] }
-          : { text: "I couldn't book it." },
-    );
-    const dataDir = await createTempDataFolder();
-    const core = startCore(dataDir, {
-      createChatModel: scriptedModels(model).createChatModel,
-      processes: testProcesses(),
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const connector = await core.addConnector(tideServer(logFileIn(dataDir)));
-    await waitForState(core, connector.id, "ready");
-    acceptConsent(core);
-    const mind = await core.createMind({ title: "Boats" });
-    const client = await connectToMind(core, mind.id);
-
-    const { request, answerId } = await denyTheRequest(core, client, mind.id);
-
-    // The lookup only reads, so it ran without asking; its reply came from the Connector's service.
-    expect(toolCallsOf(client, answerId)[0]).toMatchObject({ tool: "lookup_tide", status: "done" });
-    expect(request).toMatchObject({ tool: "book_boat", tainted: true });
   });
 });

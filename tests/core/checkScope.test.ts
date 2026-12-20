@@ -6,13 +6,16 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
 import * as Y from "yjs";
-import { type Core, MIND_CONTENT_FIELD, type SearchScope } from "../../src/core";
-import { messageReference } from "../../src/core/references";
+import {
+  type Core,
+  MIND_CONTENT_FIELD,
+  MIND_SETTINGS_FIELD,
+  type SearchScope,
+} from "../../src/core";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
 import { checkedScope, claimCheckShown } from "../../src/shared/claimChecks";
-import { mindScopeOf, scopeBeforeOf, setMindScope } from "../../src/shared/mindScope";
-import { folderScope, NO_SCOPE } from "../../src/shared/searchScope";
-import { askAssistant } from "../helpers/assistant";
+import { mindScopeOf, setMindScope } from "../../src/shared/mindScope";
+import { folderScope } from "../../src/shared/searchScope";
 import { checkGenerate, checkReply, isCheckRun, type Plan } from "../helpers/checks";
 import { shownPassages } from "../helpers/citations";
 import { createTempDataFolder, startCore } from "../helpers/core";
@@ -190,64 +193,6 @@ describe.each(["en", "zh-CN"] as const)("A check from a Mind (%s)", (language) =
     expect(checkedScope((await checkOf(unfiled.client)).check.scope)).toBeNull();
   });
 
-  // protects=a summary added from an Answer asked with one Document as its scope is checked against that Document, a Mind's own scope isn't replaced, and an Answer that searched everything brings none; fails_when=the summary is checked against every Document, an own scope is overwritten, or a scope appears from nowhere; no_claim=Undo of the add.
-  test("text added from an Answer asked of one Document brings that scope into a Mind with none, and its check looks there", async () => {
-    const { core, words, own, other, handed } = await setUp(language);
-    const answer = await askAssistant(core, { text: words.summary, scope: documentsScope(own.id) });
-    const origin = {
-      from: messageReference(answer.conversationId, answer.id),
-      question: words.summary,
-    };
-    const blocks = [{ type: "paragraph", content: [text(words.own.line)] }];
-
-    const summary = await core.createMind({ title: "Summary" });
-    await core.addToNote({ mindId: summary.id, blocks, origin, model: null });
-    const client = await connectToMind(core, summary.id);
-    expect(mindScopeOf(client.doc)).toEqual(documentsScope(own.id));
-    await checkAll(core, summary.id);
-    expect([...handed()]).toEqual([words.own.name]);
-    expect(checkedScope((await checkOf(client)).check.scope)).toEqual(documentsScope(own.id));
-
-    const chosen = await mindWith(core, words.other.line);
-    setMindScope(chosen.client.doc, documentsScope(other.id));
-    await chosen.client.settled();
-    await core.addToNote({ mindId: chosen.mindId, blocks, origin, model: null });
-    expect(mindScopeOf((await connectToMind(core, chosen.mindId)).doc)).toEqual(
-      documentsScope(other.id),
-    );
-
-    const everything = await askAssistant(core, { text: words.summary });
-    const plain = await core.createMind({ title: "Plain" });
-    await core.addToNote({
-      mindId: plain.id,
-      blocks,
-      origin: { from: messageReference(everything.conversationId, everything.id), question: "" },
-      model: null,
-    });
-    expect(mindScopeOf((await connectToMind(core, plain.id)).doc)).toBeNull();
-  });
-
-  // protects=Undo of Add to note takes back the scope the add brought, and leaves one the User set since; fails_when=the Mind keeps the Answer's scope after Undo, or Undo clears the User's own choice; no_claim=the editor's own Undo of an add into the open Mind (the same step, in the editor).
-  test("Undo of the add takes back the scope it brought, unless the User changed it since", async () => {
-    const { core, words, own, other } = await setUp(language);
-    const answer = await askAssistant(core, { text: words.summary, scope: documentsScope(own.id) });
-    const origin = { from: messageReference(answer.conversationId, answer.id), question: "" };
-    const blocks = [{ type: "paragraph", content: [text(words.own.line)] }];
-
-    const mind = await core.createMind({ title: "Summary" });
-    const added = await core.addToNote({ mindId: mind.id, blocks, origin, model: null });
-    const client = await connectToMind(core, mind.id);
-    expect(mindScopeOf(client.doc)).toEqual(documentsScope(own.id));
-    await core.undoAddToNote({ mindId: mind.id, blockIds: added.blockIds });
-    expect(mindScopeOf((await connectToMind(core, mind.id)).doc)).toBeNull();
-
-    const again = await core.addToNote({ mindId: mind.id, blocks, origin, model: null });
-    setMindScope(client.doc, documentsScope(other.id));
-    await client.settled();
-    await core.undoAddToNote({ mindId: mind.id, blockIds: again.blockIds });
-    expect(mindScopeOf((await connectToMind(core, mind.id)).doc)).toEqual(documentsScope(other.id));
-  });
-
   // protects=a change of the Mind's own scope marks the checks made before it for a re-check, and Check again looks in the new scope; fails_when=earlier checks still show their verdicts as if they held, or Check again searches the old scope; no_claim=a Folder move (#96's tests).
   test("a change of the Mind's scope marks its earlier checks for a re-check, and Check again looks in the new one", async () => {
     const { core, words, own, other, calls, handed } = await setUp(language);
@@ -347,48 +292,32 @@ describe("A check whose chosen scope holds nothing to check against", () => {
   });
 });
 
-describe("Where one click takes a narrowed scope back to", () => {
-  // protects=a narrowed scope remembers the wide scope it narrowed, the Mind's own or every Document chosen, keeps it while narrowed further and after a restart, and forgets it once the scope is wide again; fails_when=the one click would go back elsewhere, or the way back is lost on a restart; no_claim=the chip that does it (e2e).
-  test("is the Mind's own, or every Document when the User chose that, and survives a restart", async () => {
+describe("A Note whose stored scope still carries an earlier before field", () => {
+  // protects=a Note whose stored scope was written with the retired `before` field still opens with its scope unchanged, and setting a new scope still works without storing `before`; fails_when=a stored `before` field breaks scope reading or stops a later scope update
+  test("opens with its scope unchanged and lets a new scope be set", async () => {
     const { core, dataDir, words, own, other } = await setUp("en");
-    const folder = await core.createLibraryGroup({ name: "Agreements", description: "" });
-    await core.moveToFolder({ documentIds: [own.id], folderId: folder.id });
-    const { mindId, client } = await mindWith(core, words.own.line, folder.id);
+    const { mindId, client } = await mindWith(core, words.own.line);
 
-    setMindScope(client.doc, documentsScope(own.id));
-    expect(scopeBeforeOf(client.doc)).toBeNull();
-    setMindScope(client.doc, NO_SCOPE);
-    expect(scopeBeforeOf(client.doc)).toBeNull();
-    setMindScope(client.doc, documentsScope(own.id));
-    expect(scopeBeforeOf(client.doc)).toEqual(NO_SCOPE);
-    setMindScope(client.doc, documentsScope(own.id, other.id));
-    expect(scopeBeforeOf(client.doc)).toEqual(NO_SCOPE);
+    client.doc.getMap(MIND_SETTINGS_FIELD).set("scope", {
+      folderIds: [],
+      tagIds: [],
+      documentIds: [own.id],
+      before: "all",
+    });
     await client.settled();
 
     core.close();
-    const restarted = await connectToMind(startCore(dataDir), mindId);
-    expect(mindScopeOf(restarted.doc)).toEqual(documentsScope(own.id, other.id));
-    expect(scopeBeforeOf(restarted.doc)).toEqual(NO_SCOPE);
-  });
+    const reopened = await connectToMind(startCore(dataDir), mindId);
+    expect(mindScopeOf(reopened.doc)).toEqual(documentsScope(own.id));
 
-  // protects=two devices narrowing the scope at once end on one device's scope with that device's way back, never one's scope with the other's; fails_when=the scope and its way back come from different devices; no_claim=which device wins (Yjs decides).
-  test("two devices narrowing at once keep one device's scope with its own way back", () => {
-    const first = new Y.Doc();
-    const second = new Y.Doc();
-    setMindScope(first, NO_SCOPE);
-    Y.applyUpdate(second, Y.encodeStateAsUpdate(first));
-    setMindScope(first, documentsScope("okoro"));
-    setMindScope(second, null);
-    setMindScope(second, documentsScope("adeyemi"));
-    Y.applyUpdate(second, Y.encodeStateAsUpdate(first));
-    Y.applyUpdate(first, Y.encodeStateAsUpdate(second));
-
-    const ended = [mindScopeOf(first), scopeBeforeOf(first)];
-    expect([mindScopeOf(second), scopeBeforeOf(second)]).toEqual(ended);
-    expect([
-      [documentsScope("okoro"), NO_SCOPE],
-      [documentsScope("adeyemi"), null],
-    ]).toContainEqual(ended);
+    setMindScope(reopened.doc, documentsScope(own.id, other.id));
+    await reopened.settled();
+    expect(mindScopeOf(reopened.doc)).toEqual(documentsScope(own.id, other.id));
+    expect(reopened.doc.getMap(MIND_SETTINGS_FIELD).get("scope")).toEqual({
+      folderIds: [],
+      tagIds: [],
+      documentIds: [own.id, other.id],
+    });
   });
 });
 

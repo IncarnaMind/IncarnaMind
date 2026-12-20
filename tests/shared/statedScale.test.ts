@@ -78,11 +78,11 @@ function pagesOf(text: string): string[] {
 }
 
 /**
- * Every string literal the figure reader's own cases write, and the calculation tests' too: their
+ * Every string literal the figure reader's own cases write: their
  * scale lines, row heads and the rows that must or mustn't take a scale (#2365).
  */
 function figureCaseTexts(): string[] {
-  const source = ["tests/shared/figures.test.ts", "tests/core/calculations.test.ts"]
+  const source = ["tests/shared/figures.test.ts"]
     .map((file) => readFileSync(join(ROOT, file), "utf8"))
     .join("\n");
   const quoted = [...source.matchAll(/"(?:[^"\\\n]|\\.)*"/g)].flatMap(([literal]) => {

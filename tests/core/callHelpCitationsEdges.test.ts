@@ -5,11 +5,13 @@
 import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test, vi } from "vitest";
 import { type ConversationAnswer, type Core, createOllamaModels } from "../../src/core";
+import { writeVtt } from "../../src/core/documents/formats/vtt";
 import { FAKE_LINES } from "../../src/core/transcription/fake";
 import { answerEnded, shownPassages } from "../helpers/citations";
 import { createTempDataFolder } from "../helpers/core";
 import { addAndProcess, writeSourceFile } from "../helpers/documents";
 import { type ModelCall, scriptedModel } from "../helpers/models";
+import { docxOf } from "../helpers/office";
 import { startOllamaServer } from "../helpers/ollama";
 import { plainDeck } from "../helpers/pptx";
 import { transcribingCore, until } from "../helpers/transcription";
@@ -325,6 +327,14 @@ describe("Call help: search, citation edges, coverage, and follow-up records", {
         { name: "Theta Report.md", contents: "Theta short note." },
         { name: "Iota Report.md", contents: "Iota short note." },
         { name: "Kappa Report.md", contents: "Kappa short note." },
+        { name: "Lambda Report.md", contents: "Lambda short note." },
+        { name: "Mu Report.md", contents: "Mu short note." },
+        { name: "Nu Report.md", contents: "Nu short note." },
+        { name: "Xi Report.md", contents: "Xi short note." },
+        { name: "Omicron Report.md", contents: "Omicron short note." },
+        { name: "Pi Report.md", contents: "Pi short note." },
+        { name: "Rho Report.md", contents: "Rho short note." },
+        { name: "Sigma Report.md", contents: "Sigma short note." },
       ],
       { engine: { live: true } },
     );
@@ -343,8 +353,25 @@ describe("Call help: search, citation edges, coverage, and follow-up records", {
     expect(prompts.some((p) => p.includes("<document-skims>"))).toBe(true);
     expect(prompts.some((p) => partialText !== "" && p.includes(partialText))).toBe(true);
     expect(systems.some((s) => s.includes("This Answer covers the"))).toBe(true);
+    expect(systems.some((s) => s.includes("more come after those"))).toBe(true);
     expect(systems.some((s) => s.includes("The User asked about the main Documents"))).toBe(true);
     core.close();
+
+    // Two Documents in scope with "each" exercises the non-capped coverageInstructions branch.
+    const twoSystems: string[] = [];
+    const twoModel = scriptedModel((call) => {
+      twoSystems.push(call.system);
+      return { text: "Both noted." };
+    });
+    const two = await setUp(twoModel, [
+      { name: "First Note.md", contents: "First harbour schedule." },
+      { name: "Second Note.md", contents: "Second harbour schedule." },
+    ]);
+    await askInCall(two.core, two.meeting.id, "Summarise each of the documents.");
+    expect(
+      twoSystems.some((s) => s.includes("The User asked about each of the 2 Documents.")),
+    ).toBe(true);
+    two.core.close();
   });
 
   test("transcript citation rejects speaker-only location, accepts cue timestamp, and logs quoteRetry and askForCitations failures", async () => {
@@ -467,5 +494,84 @@ describe("Call help: search, citation edges, coverage, and follow-up records", {
     } finally {
       errorSpy.mockRestore();
     }
+  });
+
+  test("innerMarks marks Word comments and takeQuote narrows multi-page transcript cues", async () => {
+    const commentText = "Finance asked to lower the contingency to 8 per cent.";
+    const commented = docxOf([
+      { text: "Costs", heading: 1 },
+      {
+        text: "A contingency of 10 per cent is held.",
+        comment: { text: commentText, author: "Reviewer" },
+      },
+    ]);
+    const opener = "We open the quarterly budget review with every director present.";
+    const budgetQuote = "The budget passed with two reservations.";
+    const vtt = writeVtt({
+      cues: [
+        { startMs: 0, endMs: 12_000, text: opener, speaker: "Alex" },
+        ...Array.from({ length: 79 }, (_, index) => ({
+          startMs: (index + 1) * 100,
+          endMs: (index + 1) * 100 + 50,
+          text: "Yes.",
+          speaker: "Alex",
+        })),
+        { startMs: 8000, endMs: 8400, text: budgetQuote, speaker: "Dana" },
+      ],
+      gaps: [],
+    });
+    const seenPassages: string[] = [];
+    let searchStep = 0;
+    const model = scriptedModel((call) => {
+      const allText = `${call.system}\n${promptOf(call)}\n${call.results.map((r) => r.text).join("\n")}`;
+      seenPassages.push(allText);
+      const searches = call.results.filter((r) => r.tool === "search_documents");
+      if (searchStep < 2) {
+        const query = searchStep++ === 0 ? "contingency Finance" : "budget passed reservations";
+        return { calls: [{ tool: "search_documents", input: { query } }] };
+      }
+      if (!call.results.some((r) => r.tool === "cite")) {
+        const passages = [
+          ...shownPassages(allText),
+          ...searches.flatMap((s) => shownPassages(s.text)),
+        ];
+        const docPassage = passages.find((p) => p.text.includes("contingency"));
+        const vttPassage = passages.find((p) => p.text.includes(budgetQuote));
+        return {
+          calls: [
+            {
+              tool: "cite",
+              input: {
+                citations: [
+                  { marker: 1, passage: docPassage?.id, quote: commentText },
+                  { marker: 2, passage: vttPassage?.id, location: "0:08 Dana", quote: budgetQuote },
+                ],
+              },
+            },
+          ],
+        };
+      }
+      return { text: "Contingency was reviewed [^1] and the budget passed [^2]." };
+    });
+    const { core, meeting } = await setUp(model, [
+      { name: "Costs.docx", contents: commented },
+      { name: "Budget.vtt", contents: vtt },
+    ]);
+
+    const answer = await askInCall(
+      core,
+      meeting.id,
+      "What did the review and budget transcript say?",
+    );
+
+    expect(seenPassages.some((text) => text.includes("[comment by Reviewer]"))).toBe(true);
+    expect(answer.citations.find((c) => c.marker === 1)).toMatchObject({ check: "found" });
+    expect(answer.citations.find((c) => c.marker === 2)).toMatchObject({
+      check: "found",
+      pageFrom: 3,
+      pageTo: 3,
+      location: { kind: "time", from: 8000, to: 8400, speaker: "Dana" },
+    });
+    core.close();
   });
 });

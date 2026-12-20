@@ -21,7 +21,8 @@ import { extractDocx } from "./formats/docx";
 import { extractPptx } from "./formats/pptx";
 import { refuseMisnamed } from "./formats/sniff";
 import { type FigureReading, readWebPage, webUnits } from "./formats/web";
-import { extractXlsx, unreadPartsOf } from "./formats/xlsx";
+import { extractXlsx } from "./formats/xlsx";
+import { unreadPartsOf } from "./formats/xlsxRows";
 import {
   joinCjkLineWraps,
   joinPrintedLines,
@@ -73,16 +74,12 @@ export interface PageReading {
   /** Aborted when the job is stopped: no further page is read. */
   signal: AbortSignal;
   /**
-   * The first `pages` pages, said as soon as they are all read, before any scanned page after
-   * them is: what the Library classifies a Document from while the rest is read (#2308).
+   * Called once the first `pages` pages are read, before any scanned page after them, so a long
+   * scan can give way to scans whose first pages are unread (#2308).
    */
   head?: {
     pages: number;
-    read(
-      units: readonly TextUnit[],
-      keptBreaks: ReadonlyMap<number, ReadonlySet<number>>,
-      pageCount: number,
-    ): void;
+    read(): void;
   };
   /**
    * The Document with its scanned pages still to read marked pending (`UnitLabel.pending`), said
@@ -864,7 +861,6 @@ async function extractPdf(
             scanned,
             reading,
             scanFields,
-            keptBreaks,
             early && ((snapshot) => early(finish(snapshot, null))),
           )
         : null;

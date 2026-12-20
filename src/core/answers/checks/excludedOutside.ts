@@ -2,6 +2,7 @@ import { caseCitations, isOpinionOf } from "../../../shared/caseCitations";
 import type { ClaimCheckResult, EvidenceExclusion, LeftOutDocument } from "../../api";
 
 const NAMED_EXCLUSIONS: ReadonlySet<EvidenceExclusion> = new Set([
+  "checked-document",
   "same-text",
   "own-note",
   "own-workings",
@@ -16,6 +17,7 @@ export function withExcludedSameText(
   excludedOf: () => ReadonlyMap<string, EvidenceExclusion> | null,
   documents: { live(ids: readonly string[]): readonly { id: string; name: string }[] },
   matchesSentence?: (documentId: string) => boolean,
+  verifiedDocumentId?: string | null,
 ): ClaimCheckResult {
   if (result.verdict !== "unsupported" || result.excluded.length > 0) {
     return result;
@@ -25,6 +27,7 @@ export function withExcludedSameText(
   const matched: { id: string; reason: EvidenceExclusion }[] = [];
   for (const [id, reason] of excluded) {
     if (!NAMED_EXCLUSIONS.has(reason)) continue;
+    if (reason === "checked-document" && id === verifiedDocumentId) continue;
     if (reason !== "same-text" && matchesSentence && !matchesSentence(id)) continue;
     matched.push({ id, reason });
   }
@@ -125,9 +128,16 @@ export function enrichOutsideResult(
       skipIds: readonly string[],
     ): boolean;
   },
+  verifiedDocumentId?: string | null,
 ): ClaimCheckResult {
   const matchesSentence = (documentId: string) =>
     text.trim().length > 0 && documents.othersHoldTerms(text, "", [documentId], []);
-  const withExcluded = withExcludedSameText(result, excludedOf, documents, matchesSentence);
+  const withExcluded = withExcludedSameText(
+    result,
+    excludedOf,
+    documents,
+    matchesSentence,
+    verifiedDocumentId,
+  );
   return withCourtDecisions(text, withExcluded, documentIdsOf, documents);
 }

@@ -96,14 +96,20 @@ export interface DedicatedShapeContext {
   firstDraws?: readonly number[];
   firstDrawFirstSessionOnly?: boolean;
   conversationFiles?: boolean;
+  checkAfter?: boolean;
+  keepData?: boolean;
+  baseDataDir?: string;
   workbookCols?: number;
   timeoutMs: number;
   startedAt: string;
   workspaceDir: string;
   docsDir: string;
+  docsFolderName?: string;
+  repliesFile?: string;
   docPaths: readonly string[];
   tapShim: string;
   wireOut: string;
+  env?: Readonly<Record<string, string>>;
   openHost: (options: OpenHostOptions) => Promise<LiveCoreHost>;
 }
 
@@ -121,6 +127,7 @@ export interface DryRunSession {
   cwd: string;
   mcp: DryRunMcpClient | null;
   lastMindId: string;
+  stopReason?: string;
 }
 
 export interface DryRunExtractedHandle {
@@ -155,6 +162,12 @@ export interface DryRunHelpers {
     emitReply: (text: string) => void,
   ) => Promise<void>;
   sendStandaloneReply: (sessionId: string, text: string) => void;
+  reportFileAction: (
+    sessionId: string,
+    kind: "read" | "edit",
+    filePath: string,
+    isClaudeCli?: boolean,
+  ) => void;
 }
 
 export interface DryRunNoteContext {

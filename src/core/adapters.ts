@@ -54,12 +54,12 @@ import type { Reranker } from "./documents/searchTool";
 import type { AnswerSearchTuning } from "./documents/searchTuning";
 import type { WatchFolder } from "./documents/watcher";
 import type { FetchLimits, PageFetch } from "./documents/web/fetch";
+import type { PublicFetchOptions } from "./documents/web/fetcher";
 import type { PictureLimits } from "./documents/web/pictures";
 import type { ModelCopies } from "./embedding/modelSources";
 import type { Logger } from "./logger";
 import type { ModelFactsLayer } from "./providers/capabilities";
 import type { AnswerPathsOverride } from "./providers/catalog/answerPaths";
-import type { CheckPathsOverride } from "./providers/catalog/checkPaths";
 import type { ChatGptPlanEndpoints } from "./providers/chatgpt/plan";
 import type { AnthropicOAuthConfig } from "./providers/claudeAccount/config";
 import type { CopilotProfile } from "./providers/copilot/config";
@@ -72,7 +72,6 @@ import type { CodeHost } from "./runCode";
 import type { RunEngine } from "./runs/engine";
 import type { PaceTimers } from "./sources/pace";
 import type { SourceProviderUrls } from "./sources/providers";
-import type { PublicFetchOptions } from "./tools/web/fetcher";
 import type { UsageEventName, UsageValue } from "./usageEvents";
 
 export type { LogFields, Logger, LogValue } from "./logger";
@@ -1444,6 +1443,10 @@ export interface CoreAdapters {
    * out with `scansAtOnce` (src/core/documents/processor.ts). Absent: one.
    */
   scansAtOnce?: number;
+  /** Logical CPU cores on this computer. Absent: background work assumes a small machine. */
+  cores?: number;
+  /** Whether this computer is running on battery power right now. Absent: assumed plugged in. */
+  onBattery?: () => boolean;
   /**
    * Test-only (#3906): Documents wait to be read until this settles, as they wait while a meeting
    * is recorded, so a smoke test can press Check while the Documents are still being read.
@@ -1616,11 +1619,6 @@ export interface CoreAdapters {
    * (../providers/catalog/answerPaths). Only tests and the evaluation pass one.
    */
   answerPaths?: AnswerPathsOverride;
-  /**
-   * Which written sentences take the check's fast paths, instead of the list beside the catalog
-   * (../providers/catalog/checkPaths). Only tests and the evaluation pass one.
-   */
-  checkPaths?: CheckPathsOverride;
   /**
    * Whether a call's notes start once its words are final, while its speakers are told apart
    * (#2773), instead of after them; unset, they do. Only tests and the evaluation pass one.

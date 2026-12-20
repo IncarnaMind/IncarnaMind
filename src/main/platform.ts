@@ -41,6 +41,7 @@ import {
   type SystemCalendarFixture,
 } from "../core/calendars/fakeSystem";
 import { scansAtOnce } from "../core/documents/processor";
+import { type Resolve, systemResolve } from "../core/documents/web/addresses";
 import type { PageFetch } from "../core/documents/web/fetch";
 import { isModelHost, type ModelCopies } from "../core/embedding/modelSources";
 import { createFakeCapture, type FakeCapture, wavSamples } from "../core/meetings/fakeCapture";
@@ -48,7 +49,6 @@ import type { ModelFactsLayer } from "../core/providers/capabilities";
 import { DECISION_HOSTS } from "../core/providers/catalog/decisions";
 import { COPILOT_PROFILES } from "../core/providers/copilot/config";
 import { type LocalServers, scriptedLocalServers } from "../core/providers/localServers";
-import { type Resolve, systemResolve } from "../core/tools/web/addresses";
 import type { FakeTranscriberOptions } from "../core/transcription/fake";
 import { SHOW_AGENT_CONNECTION } from "../shared/agentConnection";
 import type { AnalysisJob } from "../shared/analysis";
@@ -1185,6 +1185,7 @@ export async function createElectronAdapters(
     process.env,
     log,
   );
+  const deckFiles = createHostDeckFiles();
   return {
     requestTraces: createRequestTraceStore(dataDir, log, (wake) => powerMonitor.on("resume", wake)),
     ...(connectorDirectory !== undefined && { connectorDirectory }),
@@ -1373,6 +1374,8 @@ export async function createElectronAdapters(
     }),
     scansAtOnce:
       testScansAtOnce > 0 ? testScansAtOnce : scansAtOnce(availableParallelism(), totalmem()),
+    cores: availableParallelism(),
+    onBattery: () => powerMonitor.isOnBatteryPower() === true,
     // The fake models have no files to download.
     ...(fakeEmbedder && {
       embeddingModelSource: testModelDownloads?.source ?? {
@@ -1384,9 +1387,6 @@ export async function createElectronAdapters(
     ...(fakeRecognizer && {
       textRecognitionModelSource: { baseUrl: "http://localhost/", files: [] },
     }),
-    ...(() => {
-      const deckFiles = createHostDeckFiles();
-      return deckFiles ? { deckFiles } : {};
-    })(),
+    ...(deckFiles && { deckFiles }),
   };
 }

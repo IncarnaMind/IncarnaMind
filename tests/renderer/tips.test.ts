@@ -16,12 +16,12 @@ import { closeTip, offerTip, releaseTip, restoreTip } from "../../src/renderer/s
 
 beforeEach(() => {
   releaseTip("citation-style", "note");
-  releaseTip("connect-app", "note");
+  releaseTip("deck-edits", "note");
   state.tips = {};
 });
 
 describe("contextual device tips", () => {
-  test.each(["citation-style", "connect-app"] as const)(
+  test.each(["citation-style", "deck-edits"] as const)(
     "%s automatically offers at most twice across mounts",
     (id) => {
       expect(offerTip(id, "note")).toBe(true);
@@ -40,16 +40,16 @@ describe("contextual device tips", () => {
     expect(state.tips["citation-style"]).toBe(2);
     expect(offerTip("citation-style", "note")).toBe(false);
     restoreTip("citation-style", "note");
-    expect(offerTip("connect-app", "note")).toBe(false);
+    expect(offerTip("deck-edits", "note")).toBe(false);
     expect(state.tips["citation-style"]).toBe(2);
     releaseTip("citation-style", "note");
-    expect(offerTip("connect-app", "note")).toBe(true);
+    expect(offerTip("deck-edits", "note")).toBe(true);
   });
 
   test("unmounting another offer does not clear the one still shown", () => {
     expect(offerTip("citation-style", "note")).toBe(true);
-    releaseTip("connect-app", "note");
-    expect(offerTip("connect-app", "note")).toBe(false);
+    releaseTip("deck-edits", "note");
+    expect(offerTip("deck-edits", "note")).toBe(false);
   });
 
   // protects=a count a device stored for a tip that no longer exists (#1031 took "transcript-word" away) stays as it is and gets in no other tip's way; fails_when=reading or writing the counts drops, rewrites or trips over a stored key no tip has; no_claim=that the core loads such a key, which "settings survive a restart" in the settings tests covers.

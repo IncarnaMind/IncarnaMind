@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
@@ -13,6 +13,10 @@ import { createConversationFilesStore } from "../../src/main/conversationFiles";
 import { MANIFEST_FILE } from "../../src/main/conversationFilesIo";
 import { createConversationFilesState } from "../../src/main/conversationFilesState";
 import { targetOfFolder } from "../../src/main/conversationFilesTarget";
+import {
+  removeVerifiedSubfolder,
+  verifyManifestOwnsDirWithIds,
+} from "../../src/main/conversationFilesVerifiedRemove";
 import { CONVERSATION_KEY } from "../../src/main/conversationsFolder";
 import { createTempDataFolder, startCore } from "../helpers/core";
 
@@ -557,5 +561,37 @@ describe("a conversation's folder looked up as the store closes (#1741)", () => 
       expect(await steps(closedAfter)).toBeNull();
     }
     expect(all).toBe(6);
+  });
+
+  it("skips removing a verified subfolder when unlinking a mirrored file fails with a non-ENOENT error", async () => {
+    const files = await conversationsRoot();
+    const earlier = createConversationFilesStore({
+      folderOf: files.folderOf,
+      conversationsRoot: () => files.root,
+      stateFile: files.stateFile,
+    });
+    await earlier.sync(
+      "conversation-1",
+      [fileItem("a/One.md.txt", "First file."), fileItem("b/Two.md.txt", "Second file.")],
+      "INDEX",
+      undefined,
+      Date.now() - TWO_HOURS_MS,
+    );
+    const folder = join(files.root, "conversation-1");
+    const manifest = JSON.parse(readFileSync(join(folder, MANIFEST_FILE), "utf8"));
+    const verified = await verifyManifestOwnsDirWithIds(folder, manifest);
+    if (!verified) throw new Error("Expected verified mirrored folder.");
+    const first = verified.files.find((each) => each.rel.includes("/"));
+    const second = verified.files.find((each) => each.rel.includes("/") && each.rel !== first?.rel);
+    if (!first || !second) throw new Error("Missing verified subdir files.");
+    const lockedDir = join(first.absPath, "..");
+    await chmod(lockedDir, 0o500);
+    try {
+      expect(await removeVerifiedSubfolder(folder, verified)).toBe("skipped");
+      expect(existsSync(first.absPath)).toBe(true);
+      expect(existsSync(second.absPath)).toBe(true);
+    } finally {
+      await chmod(lockedDir, 0o700);
+    }
   });
 });

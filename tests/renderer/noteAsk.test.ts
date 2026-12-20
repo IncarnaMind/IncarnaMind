@@ -1822,4 +1822,131 @@ describe("a change made while the request runs (#3885)", () => {
       bridge.askInNote = originalAsk;
     }
   });
+
+  // protects=Case 4 (#4104): when a request is stopped during the socket wait and the wait rejects (emitting stopped before askInNote resolves with started), both alone and while Note B has a different live turn running in the same conversation, the start response never writes a working row over stopped or replaces Note B's live turn; fails_when=askInNote overwrites byConversation with a working row for the stopped turn or replaces Note B's live turn
+  test("Case 4 (#4104): stopped-start response never writes working over stopped or replaces Note B's live turn in the same conversation", async () => {
+    const originalAsk = bridge.askInNote;
+    try {
+      // 4a: Stopped during socket wait on its own (stopped emitted before started resolves).
+      let resolveAlone!: (value: NoteRequestStart) => void;
+      bridge.askInNote = () =>
+        new Promise<NoteRequestStart>((resolve) => {
+          resolveAlone = resolve;
+        });
+      const pendingAlone = askInNote(
+        "note-a",
+        { words: "Stop during socket wait", quote: "", selection: null },
+        { conversationId: "c-4a", pairingId: claude.id },
+      );
+      tell(
+        event({
+          conversationId: "c-4a",
+          mindId: "note-a",
+          turnId: "t-4a",
+          state: "working",
+        }),
+      );
+      tell(
+        event({
+          conversationId: "c-4a",
+          mindId: "note-a",
+          turnId: "t-4a",
+          state: "stopped",
+        }),
+      );
+      resolveAlone({
+        kind: "started",
+        pairing: claude,
+        conversationId: "c-4a",
+        turnId: "t-4a",
+      });
+      await pendingAlone;
+      expect(ask("c-4a")).toBeUndefined();
+
+      // 4b: Note A stopped during socket wait while Note B started a live turn in the same
+      // conversation, and Note A's stopped event arrives before Note A's started response resolves.
+      let resolveA!: (value: NoteRequestStart) => void;
+      bridge.askInNote = () =>
+        new Promise<NoteRequestStart>((resolve) => {
+          resolveA = resolve;
+        });
+      const pendingA = askInNote(
+        "note-a",
+        { words: "Note A ask", quote: "", selection: null },
+        { conversationId: "c-4b", pairingId: claude.id },
+      );
+      tell(
+        event({
+          conversationId: "c-4b",
+          mindId: "note-a",
+          turnId: "t-a",
+          state: "working",
+          startedAt: "2026-11-22T10:00:00.000Z",
+        }),
+      );
+      // Note B takes over the conversation with a live turn while Note A is settling.
+      tell(
+        event({
+          conversationId: "c-4b",
+          mindId: "note-a",
+          turnId: "t-a",
+          state: "stopped",
+          startedAt: "2026-11-22T10:00:00.000Z",
+        }),
+      );
+      tell(
+        event({
+          conversationId: "c-4b",
+          mindId: "note-b",
+          turnId: "t-b",
+          state: "working",
+          startedAt: "2026-11-22T10:00:01.000Z",
+        }),
+      );
+      resolveA({
+        kind: "started",
+        pairing: claude,
+        conversationId: "c-4b",
+        turnId: "t-a",
+      });
+      await pendingA;
+      expect(ask("c-4b")?.turnId).toBe("t-b");
+      expect(ask("c-4b")?.mindId).toBe("note-b");
+      expect(ask("c-4b")?.state).toBe("working");
+
+      // 4c: Note A's start response resolves while Note B already has a different live turn
+      // running in the same conversation, even before Note A's terminal event is recorded.
+      let resolveA2!: (value: NoteRequestStart) => void;
+      bridge.askInNote = () =>
+        new Promise<NoteRequestStart>((resolve) => {
+          resolveA2 = resolve;
+        });
+      const pendingA2 = askInNote(
+        "note-a",
+        { words: "Note A late start", quote: "", selection: null },
+        { conversationId: "c-4c", pairingId: claude.id },
+      );
+      tell(
+        event({
+          conversationId: "c-4c",
+          mindId: "note-b",
+          turnId: "t-b2",
+          state: "working",
+          startedAt: "2026-11-22T10:00:02.000Z",
+        }),
+      );
+      resolveA2({
+        kind: "started",
+        pairing: claude,
+        conversationId: "c-4c",
+        turnId: "t-a2",
+      });
+      await pendingA2;
+      expect(ask("c-4c")?.turnId).toBe("t-b2");
+      expect(ask("c-4c")?.mindId).toBe("note-b");
+      expect(ask("c-4c")?.state).toBe("working");
+    } finally {
+      bridge.askInNote = originalAsk;
+    }
+  });
 });

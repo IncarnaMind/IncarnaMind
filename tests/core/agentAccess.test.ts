@@ -116,10 +116,9 @@ function accessChecking(
       libraryLists: ({ source, documentIds, folderIds, mindIds }) =>
         libraryLists({
           source,
-          documents: documentIds.map((id) => ({ id, name: id, kind: "markdown", tags: [] })),
+          documents: documentIds.map((id) => ({ id, name: id, kind: "markdown" })),
           folders: folderIds.map((id) => ({ id, name: id, parentId: null })),
           folderOf: new Map(),
-          tagNames: new Map(),
           notes: mindIds.map((id) => ({ name: id, folderId: null })),
         }),
       checkNote,
@@ -2335,7 +2334,6 @@ describe("a call that waits while what the agent reaches changes (#3458 review)"
       documents: [],
       folders: [{ id: "coast", name: "Coast", parentId: null }],
       folderOf: new Map(),
-      tagNames: new Map(),
       notes: [],
     });
     const version = libraryVersion(lists);
@@ -2459,7 +2457,6 @@ describe("a call that waits while what the agent reaches changes (#3458 review)"
       documents: [],
       folders: [{ id: "coast", name: "Coast", parentId: null }],
       folderOf: new Map(),
-      tagNames: new Map(),
       notes: [{ name: "Before", folderId: "coast" }],
     });
     const listsB = libraryLists({
@@ -2467,7 +2464,6 @@ describe("a call that waits while what the agent reaches changes (#3458 review)"
       documents: [],
       folders: [{ id: "coast", name: "Coast", parentId: null }],
       folderOf: new Map(),
-      tagNames: new Map(),
       notes: [{ name: "After", folderId: "coast" }],
     });
     const versionA = libraryVersion(listsA);
@@ -2554,10 +2550,9 @@ describe("a long Note's draw while what its check reaches changes (#3946)", () =
         libraryLists: ({ source, documentIds, folderIds, mindIds }) =>
           libraryLists({
             source,
-            documents: documentIds.map((id) => ({ id, name: id, kind: "markdown", tags: [] })),
+            documents: documentIds.map((id) => ({ id, name: id, kind: "markdown" })),
             folders: folderIds.map((id) => ({ id, name: id, parentId: null })),
             folderOf: new Map(),
-            tagNames: new Map(),
             notes: mindIds.map((id) => ({ name: id, folderId: null })),
           }),
         checkTask: () => ({
@@ -2676,10 +2671,9 @@ describe("a check pressed on something in no Folder (#4292)", () => {
         libraryLists: ({ source, documentIds, folderIds, mindIds }) =>
           libraryLists({
             source,
-            documents: documentIds.map((id) => ({ id, name: id, kind: "markdown", tags: [] })),
+            documents: documentIds.map((id) => ({ id, name: id, kind: "markdown" })),
             folders: folderIds.map((id) => ({ id, name: id, parentId: null })),
             folderOf: new Map(),
-            tagNames: new Map(),
             notes: mindIds.map((id) => ({ name: id, folderId: null })),
           }),
         checkTask,
@@ -3036,10 +3030,9 @@ describe("an example the User asks their AI in (#3791)", () => {
         libraryLists: ({ source, documentIds, folderIds, mindIds }) =>
           libraryLists({
             source,
-            documents: documentIds.map((id) => ({ id, name: id, kind: "markdown", tags: [] })),
+            documents: documentIds.map((id) => ({ id, name: id, kind: "markdown" })),
             folders: folderIds.map((id) => ({ id, name: id, parentId: null })),
             folderOf: new Map(),
-            tagNames: new Map(),
             notes: mindIds.map((id) => ({ name: id, folderId: null })),
           }),
         search: async () => {
@@ -3165,10 +3158,9 @@ describe("an example the User asks their AI in (#3791)", () => {
           libraryLists: ({ source, documentIds, folderIds, mindIds }) =>
             libraryLists({
               source,
-              documents: documentIds.map((id) => ({ id, name: id, kind: "markdown", tags: [] })),
+              documents: documentIds.map((id) => ({ id, name: id, kind: "markdown" })),
               folders: folderIds.map((id) => ({ id, name: id, parentId: null })),
               folderOf: new Map(),
-              tagNames: new Map(),
               notes: mindIds.map((id) => ({ name: id, folderId: null })),
             }),
           search: async () => {

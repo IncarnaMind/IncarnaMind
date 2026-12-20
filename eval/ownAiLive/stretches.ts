@@ -24,12 +24,16 @@ export interface WireEvent {
   status?: string | null;
   hasInput?: boolean;
   inputBytes?: number;
+  inputText?: string | null;
   promptBytes?: number;
   chars?: number;
   bytes?: number;
   nonEmpty?: boolean;
   stopReason?: string | null;
+  subtype?: string | null;
   isError?: boolean;
+  errorCode?: number | null;
+  errorMessage?: string | null;
   outcome?: string | null;
   optionId?: string | null;
 }
@@ -61,6 +65,7 @@ export interface StretchRow {
     resultBytes?: number;
     wireUpdates?: number;
     inputBytesSeries?: number[];
+    inputText?: string;
     textChunks?: number;
     textChars?: number;
     streamingStyle?: "streamed" | "single-burst";
@@ -330,10 +335,14 @@ export function buildRequestProfile(input: {
   // 2a. Permission asks (matched by JSON-RPC request id).
   const askStarts = new Map<string, WireEvent>();
   const askEndByToolCallId = new Map<string, number>();
+  const askInputByToolCallId = new Map<string, string>();
   let askSeq = 0;
   for (const ev of turnWire) {
     if (ev.kind === "request_permission" && ev.id !== undefined && ev.id !== null) {
       askStarts.set(String(ev.id), ev);
+      if (ev.toolCallId && typeof ev.inputText === "string" && ev.inputText.trim()) {
+        askInputByToolCallId.set(ev.toolCallId, ev.inputText);
+      }
     } else if (ev.kind === "request_permission:response" && ev.id !== undefined && ev.id !== null) {
       const startEv = askStarts.get(String(ev.id));
       if (!startEv) continue;
@@ -368,6 +377,7 @@ export function buildRequestProfile(input: {
     status: string;
     inputBytes: number;
     inputBytesSeries: number[];
+    inputText: string | null;
     updates: number;
   }
   const wireToolsById = new Map<string, WireToolGroup>();
@@ -375,6 +385,8 @@ export function buildRequestProfile(input: {
   for (const ev of turnWire) {
     if (ev.kind !== "tool_call" && ev.kind !== "tool_call_update") continue;
     const id = ev.toolCallId || `anon-${wireToolsOrder.length}`;
+    const evInputText =
+      typeof ev.inputText === "string" && ev.inputText.trim() ? ev.inputText : null;
     let group = wireToolsById.get(id);
     if (!group) {
       group = {
@@ -385,6 +397,7 @@ export function buildRequestProfile(input: {
         status: ev.status ?? "in_progress",
         inputBytes: ev.inputBytes ?? 0,
         inputBytesSeries: ev.hasInput && ev.inputBytes ? [ev.inputBytes] : [],
+        inputText: evInputText,
         updates: 1,
       };
       wireToolsById.set(id, group);
@@ -398,6 +411,9 @@ export function buildRequestProfile(input: {
       if (ev.hasInput && ev.inputBytes) {
         group.inputBytesSeries.push(ev.inputBytes);
         if (ev.inputBytes > group.inputBytes) group.inputBytes = ev.inputBytes;
+      }
+      if (evInputText && (!group.inputText || evInputText.length >= group.inputText.length)) {
+        group.inputText = evInputText;
       }
       group.endMs = clamp(ev.tsMs, group.startMs, promptDoneMs);
       if (ev.status) group.status = ev.status;
@@ -432,6 +448,8 @@ export function buildRequestProfile(input: {
 
     const isWrite = isWriteTool(matchedTrace?.name ?? wt.toolName);
     const displayTool = matchedTrace?.name ?? wt.toolName;
+    const toolInputText = wt.inputText ?? askInputByToolCallId.get(wt.toolCallId) ?? null;
+    const inputDetail = toolInputText ? ` — ${toolInputText}` : "";
     if (matchedTrace) {
       const callToServerMs = Math.max(0, matchedTrace.startMs - effectiveStart);
       const ourHandlingMs = Math.max(0, matchedTrace.durationMs);
@@ -444,7 +462,7 @@ export function buildRequestProfile(input: {
         startMs: effectiveStart,
         endMs: effectiveEnd,
         label: isWrite ? `write into Note (${displayTool})` : `tool #${toolSeq}: ${displayTool}`,
-        detail: `call->srv=${callToServerMs}ms, ours=${ourHandlingMs}ms (${matchedTrace.resultBytes}B), srv->wire=${resultBackMs}ms${wireIn}${refusedNote}`,
+        detail: `call->srv=${callToServerMs}ms, ours=${ourHandlingMs}ms (${matchedTrace.resultBytes}B), srv->wire=${resultBackMs}ms${wireIn}${refusedNote}${inputDetail}`,
         toolCallId: wt.toolCallId,
         meta: {
           toolName: displayTool,
@@ -455,6 +473,7 @@ export function buildRequestProfile(input: {
           resultBytes: matchedTrace.resultBytes,
           wireUpdates: wt.updates,
           inputBytesSeries: wt.inputBytesSeries,
+          ...(toolInputText ? { inputText: toolInputText } : {}),
         },
       });
     } else {
@@ -463,13 +482,14 @@ export function buildRequestProfile(input: {
         startMs: effectiveStart,
         endMs: effectiveEnd,
         label: isWrite ? `write into Note (${displayTool})` : `tool #${toolSeq}: ${displayTool}`,
-        detail: `wire=${effectiveEnd - effectiveStart}ms, updates=${wt.updates}, input=${wt.inputBytes}B (${wt.status})`,
+        detail: `wire=${effectiveEnd - effectiveStart}ms, updates=${wt.updates}, input=${wt.inputBytes}B (${wt.status})${inputDetail}`,
         toolCallId: wt.toolCallId,
         meta: {
           toolName: displayTool,
           ok: wt.status === "completed",
           wireUpdates: wt.updates,
           ...(wt.inputBytesSeries.length > 0 ? { inputBytesSeries: wt.inputBytesSeries } : {}),
+          ...(toolInputText ? { inputText: toolInputText } : {}),
         },
       });
     }
@@ -894,7 +914,7 @@ export function renderPerRequestStretchTablesMarkdown(
     p.stretches.forEach((s, idx) => {
       const pct = p.totalMs > 0 ? ((s.durationMs / p.totalMs) * 100).toFixed(1) : "0.0";
       lines.push(
-        `| ${idx + 1} | ${s.label} | ${fmtSec(s.startOffsetMs)} | ${fmtSec(s.endOffsetMs)} | ${fmtSec(s.durationMs)} | ${pct}% | ${s.detail.replace(/\|/g, "\\|")} |`,
+        `| ${idx + 1} | ${s.label} | ${fmtSec(s.startOffsetMs)} | ${fmtSec(s.endOffsetMs)} | ${fmtSec(s.durationMs)} | ${pct}% | ${s.detail.replace(/\|/g, "\\|").replace(/\r?\n/g, " ")} |`,
       );
     });
     lines.push(

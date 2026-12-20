@@ -48,6 +48,7 @@ import { note, readMind, writeMind } from "../helpers/minds";
 import { docxOf, xlsxOf } from "../helpers/office";
 import { buildPdf } from "../helpers/pdf";
 import { plainDeck } from "../helpers/pptx";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 
 interface Agent {
   callTool(params: { name: string; arguments: Record<string, unknown> }): Promise<unknown>;
@@ -527,8 +528,8 @@ describe("conversationFiles Part 3 (#4392)", () => {
           await writeSourceFile(src, "DocB.md", "Beta content."),
           folderB.id,
         );
-        const tagX = await env.core.createTag({ name: "TagX", description: "" });
-        await env.core.addDocumentTag(docA.id, tagX.id);
+        const tagX = seedTag(env.dataDir, { name: "TagX", description: "" });
+        seedDocumentTag(env.dataDir, docA.id, tagX.id);
 
         // Other Notes across all folders + unfiled + walled.
         const noteA = await env.core.createMind({ title: "NoteA", folderId: folderA.id });

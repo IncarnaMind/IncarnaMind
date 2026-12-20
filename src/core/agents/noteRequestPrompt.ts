@@ -251,7 +251,8 @@ const preloadedHasPassages = (raw: string): boolean => {
 export interface AgentNoteSearchScope {
   folders: readonly { id: string; name: string }[];
   documents: readonly { id: string; name: string }[];
-  tags?: readonly { id: string; name: string }[];
+  /** True when the stored scope also reaches readable Documents not named above. */
+  includesMore?: true;
   folderParts?: AgentNoteFolderParts | null;
   /** True when a meeting Note's Search scope includes live Documents that aren't searched here (#4292). */
   narrowed?: true;
@@ -261,7 +262,6 @@ function scopeLines(scope: AgentNoteSearchScope | null): string[] {
   if (scope === null) return [];
   const items = [
     ...scope.folders.map((each) => `Folder “${each.name}” (folderId: ${each.id})`),
-    ...(scope.tags ?? []).map((each) => `Tag “${each.name}”`),
     ...scope.documents.map((each) => `“${each.name}” (documentId: ${each.id})`),
   ];
   if (items.length === 0) {
@@ -269,8 +269,13 @@ function scopeLines(scope: AgentNoteSearchScope | null): string[] {
       ? ["Part of this note's Search scope wasn't searched here; tell the User."]
       : [];
   }
-  const docsOnly =
-    scope.folders.length === 0 && (scope.tags?.length ?? 0) === 0 && scope.documents.length > 0;
+  if (scope.includesMore) {
+    return [
+      `This note's Search scope includes: ${items.join("; ")}, plus other Documents in this note's scope. Look there first (search defaults to this note's full Search scope) and answer from that scope unless the User asks to look elsewhere.`,
+      ...folderLines(scope.folderParts ?? null),
+    ];
+  }
+  const docsOnly = scope.folders.length === 0 && scope.documents.length > 0;
   const line = docsOnly
     ? `This note's Search scope is narrowed to: ${items.join("; ")}. Look there first (read them directly with read_passages, documentIds and cited: true, no list_minds first) and answer from those Documents unless the User asks to look elsewhere.`
     : `This note's Search scope is narrowed to: ${items.join("; ")}. Look there first and answer from that scope unless the User asks to look elsewhere.`;

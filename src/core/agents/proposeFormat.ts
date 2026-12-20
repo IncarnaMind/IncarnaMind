@@ -90,6 +90,7 @@ export function buildProposeResultBody(params: {
   outline: string[] | undefined;
   outlineLeft: string | undefined;
   nextToCheck: string | null;
+  checkRequiredNow?: boolean;
   unreadDocuments: string | undefined;
   hasNeedsLookCitation: boolean;
   /** In conversation-files mode, prose is written plain without handles so uncited sentences are omitted (#4392). */
@@ -171,7 +172,7 @@ export function buildProposeResultBody(params: {
       ...(written.elsewhere && { elsewhere: t(`agents.propose.elsewhere.${written.elsewhere}`) }),
       ...proposeDoneField(
         params.isConversation,
-        params.nextToCheck,
+        params.checkRequiredNow === false ? null : params.nextToCheck,
         refused.length,
         params.omitUncited ? 0 : written.uncited.length,
         params.hasNeedsLookCitation,

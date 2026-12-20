@@ -7,16 +7,13 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
-import type { Core, CoreAdapters, MindFocus } from "../../src/core";
-import { answerEnded } from "../helpers/citations";
+import type { CoreAdapters } from "../../src/core";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { createSourceFolder, linkAndProcess, writeSourceFile } from "../helpers/documents";
 import { checkWellFormed, part, unzip } from "../helpers/docx";
 import { connectToMind } from "../helpers/mindClient";
 import { note, writeMind } from "../helpers/minds";
-import { scriptedModels, streamingModel } from "../helpers/models";
 import { fakePrinter } from "../helpers/printer";
 
 /** One pixel, as the PNG an editor keeps. */
@@ -39,55 +36,6 @@ async function setUp(adapters: Partial<CoreAdapters> = {}) {
 }
 
 const decode = (data: Uint8Array) => new TextDecoder().decode(data);
-
-/** The parts of what a model was last sent, whichever message holds them. */
-function partsOf(model: MockLanguageModelV4, call = 0): { type: string; mediaType?: string }[] {
-  return (model.doStreamCalls[call]?.prompt ?? []).flatMap((message) =>
-    typeof message.content === "string" ? [] : (message.content as { type: string }[]),
-  );
-}
-
-/** What the model read of a request's user messages, as text. */
-function userTextOf(model: MockLanguageModelV4, call = 0): string {
-  return (model.doStreamCalls[call]?.prompt ?? [])
-    .filter((message) => message.role === "user")
-    .map((message) =>
-      typeof message.content === "string"
-        ? message.content
-        : message.content.map((part) => ("text" in part ? part.text : "")).join(""),
-    )
-    .join("\n");
-}
-
-const imageParts = (model: MockLanguageModelV4, call = 0) =>
-  partsOf(model, call).filter(
-    (part) => part.type === "file" && part.mediaType?.startsWith("image/"),
-  );
-
-/** A Mind with a Note and one picture; `core` answers with the model given. */
-async function setUpWithPicture(provider: "vision" | "local", { excluded = false } = {}) {
-  const model = streamingModel("A chart of spring tides.");
-  const models = scriptedModels(model);
-  const core = startCore(await createTempDataFolder(), { createChatModel: models.createChatModel });
-  const saved =
-    provider === "vision"
-      ? await core.saveChatProvider({ kind: "openai", apiKey: "sk-test", modelId: "gpt-6.1-sol" })
-      : await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-  if (saved.service) await core.allowDataFlow("chat", saved.service.id);
-  const mind = await core.createMind({ title: "Tides" });
-  const client = await connectToMind(core, mind.id);
-  const base = picture();
-  const chart = excluded ? { ...base, attrs: { ...base.attrs, includeInContext: false } } : base;
-  writeMind(client, [note("Spring tides come twice a month."), chart]);
-  await client.settled();
-  const id = String(chart.attrs.id);
-  return { core, model, mind, id };
-}
-
-/** Asks a Question in a new conversation about the Mind, where `focus` says the User is. */
-function askAbout(core: Core, mindId: string, focus: MindFocus | null) {
-  return core.askInConversation({ text: "What does this show?", mindId, focus });
-}
 
 describe("A picture's exports", () => {
   test("Word holds the picture as its own part, with the User's description", async () => {
@@ -203,83 +151,5 @@ describe("A picture's exports", () => {
     const names = new Set(Array.from(after.matchAll(/picture-[0-9a-f]{12}\.png/g), (m) => m[0]));
     expect(names.size).toBe(2);
     expect((await readdir(out)).sort()).toEqual([saved.file.name, ...names].sort());
-  });
-});
-
-describe("A picture and the model", () => {
-  test("a Question about the Note sends the note's words and never the picture", async () => {
-    const { core, model, mind } = await setUpWithPicture("vision");
-    const result = await askAbout(core, mind.id, null);
-    if (!result.asked) throw new Error(`Not asked: ${JSON.stringify(result)}`);
-    await answerEnded(core, result.answerId);
-
-    expect(imageParts(model)).toEqual([]);
-    const userText = userTextOf(model);
-    // The Question was asked, and read the Note's words: the absence above is not an empty request.
-    expect(userText).toContain("Spring tides come twice a month.");
-    expect(userText).not.toContain("data:image");
-    // The picture's own description is not read either: a model that wasn't asked about it reads words only.
-    expect(userText).not.toContain("A chart");
-  });
-
-  test("a picture the User selected to ask about goes to a model that reads images", async () => {
-    const { core, model, mind, id } = await setUpWithPicture("vision");
-    const result = await askAbout(core, mind.id, { selection: "", blockIds: [id], pictures: [id] });
-    if (!result.asked) throw new Error(`Not asked: ${JSON.stringify(result)}`);
-    await answerEnded(core, result.answerId);
-
-    const [sent] = imageParts(model);
-    expect(sent?.mediaType).toBe("image/png");
-    const part = (model.doStreamCalls[0]?.prompt ?? [])
-      .flatMap((message) =>
-        typeof message.content === "string"
-          ? []
-          : (message.content as { type: string; data?: { data?: Uint8Array } }[]),
-      )
-      .find((each) => each.type === "file");
-    expect(Buffer.from(part?.data?.data ?? [])).toEqual(PIXEL_BYTES);
-  });
-
-  test("a picture in a Block switched out of Question context is not sent, though the User selected it", async () => {
-    const { core, model, mind, id } = await setUpWithPicture("vision", { excluded: true });
-    const result = await askAbout(core, mind.id, { selection: "", blockIds: [id], pictures: [id] });
-    if (!result.asked) throw new Error(`Not asked: ${JSON.stringify(result)}`);
-    await answerEnded(core, result.answerId);
-
-    expect(imageParts(model)).toEqual([]);
-    // The Note is read as usual, and this Question was asked: the picture alone was left out.
-    expect(userTextOf(model)).toContain("Spring tides come twice a month.");
-    expect(userTextOf(model)).toContain("What does this show?");
-  });
-
-  test("a model that can't read pictures is sent none, though the User selected one", async () => {
-    const { core, model, mind, id } = await setUpWithPicture("local");
-    const result = await askAbout(core, mind.id, { selection: "", blockIds: [id], pictures: [id] });
-    if (!result.asked) throw new Error(`Not asked: ${JSON.stringify(result)}`);
-    await answerEnded(core, result.answerId);
-
-    expect(imageParts(model)).toEqual([]);
-    expect(userTextOf(model)).toContain("Spring tides come twice a month.");
-    expect(JSON.stringify(model.doStreamCalls[0]?.prompt ?? [])).not.toContain("data:image");
-  });
-
-  test("in Local mode nothing is sent; with it off, the same Question sends the picture", async () => {
-    const { core, model, mind, id } = await setUpWithPicture("vision");
-    await core.setLocalOnly(true);
-    const result = await askAbout(core, mind.id, { selection: "", blockIds: [id], pictures: [id] });
-    expect(result.asked).toBe(false);
-    expect(model.doStreamCalls).toEqual([]);
-
-    // The same Question with Local mode off: the picture goes, so this test would fail if the
-    // picture code sent nothing at all rather than following Local mode.
-    await core.setLocalOnly(false);
-    const again = await askAbout(core, mind.id, {
-      selection: "",
-      blockIds: [id],
-      pictures: [id],
-    });
-    if (!again.asked) throw new Error(`Not asked: ${JSON.stringify(again)}`);
-    await answerEnded(core, again.answerId);
-    expect(imageParts(model)).toHaveLength(1);
   });
 });

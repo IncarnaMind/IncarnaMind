@@ -2,11 +2,11 @@ import { useId } from "react";
 import type { MessageKey } from "../../../shared/i18n";
 import { CHINESE_SCRIPTS, type ChineseScript } from "../../../shared/meetingWords";
 import { useT } from "../i18n";
-import { useSettingsPageOffered } from "../settingsOffered";
 import { useSettingsTarget } from "../settingsTarget";
 import { transcribesHere } from "../speechModelDownload";
 import { useAppStore } from "../store";
 import { useAudioKeptKey, useTranscriptionServicesRead } from "../transcriptionServices";
+import { MeetingTemplatesSettings } from "./MeetingTemplatesSettings";
 import { CalendarSettings } from "./meetings/CalendarSettings";
 import { HelpSettings } from "./meetings/HelpSettings";
 import { MeetingNotesAgentSetting } from "./meetings/MeetingNotesAgentSetting";
@@ -14,7 +14,6 @@ import { MeetingSummarySetting } from "./meetings/MeetingSummarySetting";
 import { downloadSpeechModel, SpeechModelStatus, useSpeechModel } from "./meetings/SpeechModel";
 import { TranscriptionRouteLine } from "./meetings/TranscriptionSettings";
 import { WordsToKnow } from "./meetings/WordsToKnow";
-import { SkillsSettings } from "./SkillsSettings";
 import { PopUpSelect } from "./settings/PopUpButton";
 import {
   SettingsGroup,
@@ -33,14 +32,9 @@ const SPEECH_MODEL_TARGET = ["speech-model"] as const;
 
 export function MeetingsSettings() {
   const t = useT();
-  const skillsPage = useSettingsPageOffered("skills");
-  const templates = useSettingsTarget<HTMLDetailsElement>(
-    ["meeting-templates"],
-    !skillsPage,
-    () => {
-      if (templates.current) templates.current.open = true;
-    },
-  );
+  const templates = useSettingsTarget<HTMLDetailsElement>(["meeting-templates"], true, () => {
+    if (templates.current) templates.current.open = true;
+  });
   const device = useAppStore((state) => state.settings?.device);
   const canRecord = useAppStore((state) => state.settings?.meetingAudio);
   const script = useAppStore((state) => state.settings?.chineseScript);
@@ -203,17 +197,15 @@ export function MeetingsSettings() {
       </SettingsSection>
       <WordsToKnow services={services} />
       <HelpSettings />
-      {!skillsPage && (
-        <details ref={templates}>
-          <summary
-            data-testid="meeting-templates-disclosure"
-            className="cursor-pointer text-ui text-ink"
-          >
-            {t("meetings.settings.templates")}
-          </summary>
-          <SkillsSettings meetingsOnly />
-        </details>
-      )}
+      <details ref={templates}>
+        <summary
+          data-testid="meeting-templates-disclosure"
+          className="cursor-pointer text-ui text-ink"
+        >
+          {t("meetings.settings.templates")}
+        </summary>
+        <MeetingTemplatesSettings />
+      </details>
     </>
   );
 }

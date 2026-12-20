@@ -50,8 +50,7 @@ const { useAppStore } = await import("../../src/renderer/src/store");
 const { commands, offered } = await import("../../src/renderer/src/commands/registry");
 await import("../../src/renderer/src/commands/app");
 const { noModelSetUp } = await import("../../src/renderer/src/noModelSetUp");
-const { pagesOffered, settingsPages } = await import("../../src/renderer/src/settingsPages");
-const { useSettingsPagesOffered } = await import("../../src/renderer/src/settingsOffered");
+const { settingsPages } = await import("../../src/renderer/src/settingsPages");
 // Loaded by path, as the other component tests are: the node typecheck reads no JSX.
 const settingsPath = "../../src/renderer/src/components/SettingsDialog.tsx";
 const { SettingsDialog }: { SettingsDialog: ComponentType } = await import(settingsPath);
@@ -82,13 +81,11 @@ const MODEL = {
   modelId: "claude-haiku-5-5",
   consent: "not-required",
 } as unknown as ChatReadiness;
-const HELD_BACK = ["connectors", "skills"] as const;
 const ALL = [...settingsPages];
 
-const user = (readiness: ChatReadiness | null, connectorsOn = false, language = "en") =>
+const user = (readiness: ChatReadiness | null, language = "en") =>
   useAppStore.setState({
     chatReadiness: readiness,
-    connectorsOn,
     settings: { language, user: {}, device: {} },
   } as never);
 
@@ -141,128 +138,33 @@ describe("the one notion of no model set up", () => {
 });
 
 describe("which Settings pages are listed", () => {
-  test("with no model, no Connectors and no Skills; every other page stays", () => {
-    expect(pagesOffered({ noModel: true, connectorsOn: false })).toEqual([
-      "general",
-      "ai",
-      "meetings",
-      "privacy",
-    ]);
-  });
-
-  test("with a model, every page, as before", () => {
-    expect(pagesOffered({ noModel: false, connectorsOn: false })).toEqual(ALL);
-    expect(pagesOffered({ noModel: false, connectorsOn: true })).toEqual(ALL);
-  });
-
-  test("a Connector that is on keeps its page, with no model, and Skills still go", () => {
-    expect(pagesOffered({ noModel: true, connectorsOn: true })).toEqual([
-      "general",
-      "ai",
-      "meetings",
-      "connectors",
-      "privacy",
-    ]);
-  });
-
-  test("follows the model as it is removed and set up again, and the Connectors as they come and go", async () => {
-    let listed: readonly string[] = [];
-    const Probe = () => {
-      listed = useSettingsPagesOffered();
-      return null;
-    };
-    user(MODEL);
-    await shown(createElement(Probe));
-    expect(listed).toEqual(ALL);
-    await act(async () => user(NO_MODEL));
-    expect(listed).not.toContain("connectors");
-    expect(listed).not.toContain("skills");
-    await act(async () => user(NO_MODEL, true));
-    expect(listed).toContain("connectors");
-    expect(listed).not.toContain("skills");
-    await act(async () => user(NO_MODEL, false));
-    expect(listed).not.toContain("connectors");
-    await act(async () => user(MODEL));
-    expect(listed).toEqual(ALL);
-  });
-
-  test("the dialog's list is the same, in English and Chinese", async () => {
+  test("lists General, AI, Meetings and Privacy, in English and Chinese, with or without a model", async () => {
     for (const language of ["en", "zh-CN"]) {
-      user(NO_MODEL, false, language);
+      user(NO_MODEL, language);
       const container = await shown(createElement(SettingsDialog));
       expect(nav(container), language).toEqual(["general", "ai", "meetings", "privacy"]);
-      await act(async () => user(MODEL, false, language));
+      await act(async () => user(MODEL, language));
       expect(nav(container), language).toEqual(ALL);
       await unmount?.();
       unmount = null;
     }
   });
-});
 
-describe("every route to a page that is held back", () => {
-  test("a link to one by name lands on AI, which exists; with a model it lands where it says", () => {
-    for (const held of HELD_BACK) {
-      user(NO_MODEL);
-      useAppStore.getState().openSettings(held);
-      expect(useAppStore.getState().settingsPage, held).toBe("ai");
-      useAppStore.getState().showSettingsPage(held);
-      expect(useAppStore.getState().settingsPage, held).toBe("ai");
-      user(MODEL);
-      useAppStore.getState().openSettings(held);
-      expect(useAppStore.getState().settingsPage, held).toBe(held);
-    }
-    user(NO_MODEL, true);
-    useAppStore.getState().openSettings("connectors");
-    expect(useAppStore.getState().settingsPage).toBe("connectors");
-    useAppStore.getState().openSettings("skills");
-    expect(useAppStore.getState().settingsPage).toBe("ai");
-  });
-
-  test("the page the User is on stays in the dialog's list until they leave it", async () => {
-    user(MODEL);
-    // Not opened: a dialog shown as a modal needs a browser.
-    useAppStore.setState({ settingsPage: "skills" });
-    const container = await shown(createElement(SettingsDialog));
-    expect(nav(container)).toEqual(ALL);
-    // The last model is removed on Skills: Skills is where they are, so it stays for now.
-    await act(async () => user(NO_MODEL));
-    expect(nav(container)).toEqual(["general", "ai", "meetings", "skills", "privacy"]);
-    // They go to AI: it is gone from the list.
-    await act(async () => useAppStore.getState().showSettingsPage("ai"));
-    expect(nav(container)).toEqual(["general", "ai", "meetings", "privacy"]);
-    // Nothing brings them back to a page that is held back.
-    await act(async () => useAppStore.getState().showSettingsPage("skills"));
-    expect(useAppStore.getState().settingsPage).toBe("ai");
-  });
-
-  test("the last Connector switched off on its own page leaves it listed until they go", async () => {
-    user(NO_MODEL, true);
-    useAppStore.setState({ settingsPage: "connectors" });
-    const container = await shown(createElement(SettingsDialog));
-    expect(nav(container)).toContain("connectors");
-    await act(async () => user(NO_MODEL, false));
-    expect(nav(container)).toContain("connectors");
-    await act(async () => useAppStore.getState().showSettingsPage("privacy"));
-    expect(nav(container)).not.toContain("connectors");
-  });
-
-  test("⌘K offers each page only while it is listed", () => {
+  test("stored or linked connectors and skills pages open General, and ⌘K offers neither", () => {
     const context = { selection: [], focus: null, surface: "mind" } as const;
-    const command = (page: string) => {
-      const found = commands.get(`settings.${page}`);
-      if (!found) throw new Error(`There is no command for Settings › ${page}.`);
-      return found;
-    };
-    user(NO_MODEL);
-    for (const held of HELD_BACK) expect(offered(command(held), context), held).toBe(false);
-    for (const kept of ["ai", "meetings", "privacy"]) {
-      expect(offered(command(kept), context), kept).toBe(true);
+    for (const gone of ["connectors", "skills"] as const) {
+      user(MODEL);
+      useAppStore.getState().openSettings(gone as never);
+      expect(useAppStore.getState().settingsPage, gone).toBe("general");
+      useAppStore.getState().showSettingsPage(gone as never);
+      expect(useAppStore.getState().settingsPage, gone).toBe("general");
+      expect(commands.get(`settings.${gone}`)).toBeUndefined();
     }
-    user(NO_MODEL, true);
-    expect(offered(command("connectors"), context)).toBe(true);
-    expect(offered(command("skills"), context)).toBe(false);
-    user(MODEL);
-    for (const held of HELD_BACK) expect(offered(command(held), context), held).toBe(true);
+    for (const kept of ["ai", "meetings", "privacy"]) {
+      const found = commands.get(`settings.${kept}`);
+      if (!found) throw new Error(`There is no command for Settings › ${kept}.`);
+      expect(offered(found, context), kept).toBe(true);
+    }
   });
 });
 
@@ -309,7 +211,7 @@ describe("Settings › AI leads with Your AI (#3645)", () => {
     listFailed = false,
     availableClients: readonly AgentClient[] = CLIENTS,
   ) => {
-    user(readiness, false, language);
+    user(readiness, language);
     const container = await shown(
       createElement(YourAiSection, {
         settings: failed ? null : settings,

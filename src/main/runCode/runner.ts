@@ -194,7 +194,7 @@ export async function readTables(
   const tables: CodeTable[] = [];
   for (const sheet of sheetsOf(units)) {
     const cut = sheet === null ? workbook.truncated : cutSheets.has(sheet);
-    const read = readRange(sheetRows(units, sheet), WHOLE, TABLE_LIMITS, cut);
+    const read = readRange(sheetRows(units, sheet), WHOLE, TABLE_LIMITS, cut, sheet !== null);
     if (!read || read.rows.length === 0) continue;
     const tableName = sheet === null ? name : `${name}!${sheet}`;
     tables.push({ ...rangeInput(tableName, source, units, sheet, read), file: name, sheet });

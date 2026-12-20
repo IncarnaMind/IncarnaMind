@@ -7,8 +7,11 @@ import { join } from "node:path";
 import { expect, test } from "vitest";
 import { DATABASE_FILE } from "../../src/core";
 import { openDatabase } from "../../src/core/storage";
+import { mindScopeOf } from "../../src/shared/mindScope";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { connectToMind } from "../helpers/mindClient";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 
 const AT = "2026-11-01T09:00:00.000Z";
 const SERVICE = "https://api.anthropic.com";
@@ -25,11 +28,17 @@ test("what an earlier version's sorting stored is kept, and the Library opens wi
   ]);
   if (!filed || !waiting || !failed) throw new Error("Three Documents were not added.");
   const folder = await first.createLibraryGroup({ name: "Property", description: "Leases." });
-  const tag = await first.createTag({
+  const tag = seedTag(dataDir, {
     name: "Harbour lease",
     description: "The harbour's leases.",
   });
-  await first.addTagToDocuments([filed.id], tag.id);
+  seedDocumentTag(dataDir, filed.id, tag.id);
+  const tagScope = { folderIds: [], tagIds: [tag.id], documentIds: [] };
+  const note = await first.createMind({
+    title: "Harbour notes",
+    folderId: folder.id,
+    scope: tagScope,
+  });
   first.close();
 
   const db = openDatabase(join(dataDir, DATABASE_FILE));
@@ -95,6 +104,37 @@ test("what an earlier version's sorting stored is kept, and the Library opens wi
       "INSERT INTO organize_review_tags (id, item_id, tag_id, name, description, created_at, updated_at) VALUES ('t1', 'r1', ?, 'Harbour lease', '', ?, ?)",
       [tag.id, AT, AT],
     );
+    db.run(
+      "INSERT INTO agent_pairings (id, name, folder_ids, client, propose, share_tag_names, created_at, updated_at) VALUES ('p1', 'Earlier agent', '[\"all\"]', 'claude-code', 0, 0, ?, ?)",
+      [AT, AT],
+    );
+    db.run(
+      "INSERT INTO conversations (id, title, auto_title, folder_id, created_at, updated_at, deleted_at) VALUES ('conv-tag-1', 'Lease questions', 'How long is the lease?', ?, ?, ?, NULL)",
+      [folder.id, AT, AT],
+    );
+    const convRow = db.get<{ seq: number }>(
+      "SELECT seq FROM conversations WHERE id = 'conv-tag-1'",
+    );
+    if (convRow) {
+      db.run("INSERT INTO conversations_fts (rowid, text) VALUES (?, ?)", [
+        BigInt(convRow.seq),
+        "Lease questions",
+      ]);
+    }
+    db.run(
+      `INSERT INTO conversation_messages (
+         id, conversation_id, position, kind, text, asked_from_mind_id, folder_asked_in,
+         focus, scope, provider_id, model_id, quotes, created_at, updated_at
+       ) VALUES ('q-tag-1', 'conv-tag-1', 1, 'question', 'How long is the lease?', ?, ?, NULL, ?, NULL, NULL, NULL, ?, ?)`,
+      [note.id, folder.id, JSON.stringify(tagScope), AT, AT],
+    );
+    db.run(
+      `INSERT INTO conversation_messages (
+         id, conversation_id, position, kind, question_id, text, provider_id, model_id,
+         status, citations, figures, analyses, tool_calls, steps, created_at, updated_at
+       ) VALUES ('a-tag-1', 'conv-tag-1', 2, 'answer', 'q-tag-1', 'Five years.', NULL, NULL, 'done', '[]', '[]', '[]', '[]', NULL, ?, ?)`,
+      [AT, AT],
+    );
   } finally {
     db.close();
   }
@@ -119,10 +159,29 @@ test("what an earlier version's sorting stored is kept, and the Library opens wi
   ).toEqual([tag.id]);
   expect((await core.listTags()).map((each) => each.name)).toContain("Harbour lease");
 
+  const minds = await core.listMinds();
+  expect(minds.map((each) => each.title)).toContain("Harbour notes");
+  const openedNote = await connectToMind(core, note.id);
+  expect(mindScopeOf(openedNote.doc)).toEqual(tagScope);
+
+  const conversations = await core.listConversations();
+  expect(conversations.map((each) => each.id)).toContain("conv-tag-1");
+  const conversation = await core.getConversation("conv-tag-1");
+  expect(conversation?.messages).toHaveLength(2);
+  const asked = conversation?.messages[0];
+  expect(asked?.kind).toBe("question");
+  if (asked?.kind === "question") {
+    expect(asked.scope).toEqual(tagScope);
+  }
+
   const flows = (await core.listDataFlows()).map((each) => each.flow.id);
   expect(flows).not.toContain("tagging");
   expect(flows).not.toContain("classification");
   expect(flows).not.toContain("scan-images");
+
+  const pairing = (await core.getAgents()).pairings.find((each) => each.id === "p1");
+  expect(pairing).toMatchObject({ id: "p1", name: "Earlier agent", propose: false });
+  expect("tagNamesNotShared" in (pairing ?? {})).toBe(false);
 
   // A hand filing still works on a Document sorting never finished.
   await core.moveToFolder({ documentIds: [waiting.id], folderId: folder.id });

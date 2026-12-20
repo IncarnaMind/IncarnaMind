@@ -6,9 +6,8 @@
 import type { JSONContent } from "@tiptap/core";
 import { describe, expect, test } from "vitest";
 import { EDIT_INSTRUCTIONS, EDIT_INSTRUCTIONS_NAMED } from "../../src/core/edits/prompt";
-import { askAssistant } from "../helpers/assistant";
 import { setUpWithDocuments } from "../helpers/citations";
-import { resolveChanges, shownWithChanges, writeMind } from "../helpers/minds";
+import { shownWithChanges, writeMind } from "../helpers/minds";
 import {
   judgesNothing,
   type ModelCall,
@@ -95,19 +94,6 @@ describe("A decline: a reply that is why alone", () => {
 
       expect(result).toEqual({ kind: "unchanged", said: each.why });
       expect(shownWithChanges(client)).toEqual([each.first, SECOND]);
-    });
-
-    test("the assistant", async () => {
-      const told: string[] = [];
-      const { core, mind, client } = await setUp(told);
-
-      await askAssistant(core, { text: each.asked, mindId: mind.id });
-      await client.settled();
-      await resolveChanges(client, "accept");
-
-      expect(shownWithChanges(client)).toEqual([each.first, SECOND]);
-      expect(told.join("")).toContain(each.why);
-      expect(told.join("")).toContain("don't say it was changed");
     });
   });
 

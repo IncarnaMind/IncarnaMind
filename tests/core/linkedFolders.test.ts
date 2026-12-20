@@ -40,6 +40,7 @@ import {
 } from "../helpers/documents";
 import { turnOnEmbeddings } from "../helpers/embedding";
 import { buildPdf } from "../helpers/pdf";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 
 watchFoldersForReal();
 
@@ -997,11 +998,12 @@ describe("Moves and renames", { timeout: 30_000 }, () => {
   test("a file moved or renamed is the same Document: its id, Tags and name follow it", async () => {
     const library = await createSourceFolder();
     const original = await writeSourceFile(library, "Papers/old name.md", TIDES);
-    const core = startCore(await createTempDataFolder());
+    const dataDir = await createTempDataFolder();
+    const core = startCore(dataDir);
     const [document] = await linkAndProcess(core, library);
     if (!document) throw new Error("Nothing was linked.");
-    const tag = await core.createTag({ name: "Oceans" });
-    await core.addDocumentTag(document.id, tag.id);
+    const tag = seedTag(dataDir, { name: "Oceans" });
+    seedDocumentTag(dataDir, document.id, tag.id);
     const moves: Document[][] = [];
     core.on("documents.moved", (moved) => moves.push(moved));
 

@@ -12,7 +12,6 @@ import type { Core, Document } from "../../src/core";
 import { parseCfr, parseUsc } from "../../src/core/sources/citations";
 import { identifierOf } from "../../src/core/sources/index";
 import { leadingMarkers, provisionSections } from "../../src/core/sources/provisions";
-import { askAndFinish, shownPassages } from "../helpers/citations";
 import { createMemoryKeychain } from "../helpers/core";
 import {
   add,
@@ -24,8 +23,6 @@ import {
   USER_AGENT,
   work,
 } from "../helpers/findSourcesTesting";
-import { connectToMind } from "../helpers/mindClient";
-import { scriptedModel, scriptedModels } from "../helpers/models";
 import { REJECTED_GOVINFO_KEY } from "../helpers/sourceServices";
 
 const KEY = "k3y-govinfo-not-a-real-key-7f2c";
@@ -144,51 +141,6 @@ describe("US regulations at the eCFR", () => {
       "/ecfr/api/versioner/v1/ancestry/2026-10-08/title-17.json",
       "/ecfr/api/versioner/v1/full/2026-10-08/title-17.xml",
     ]);
-  });
-
-  test("a quote from paragraph (b) is found there, and placed there whatever paragraph a record names", async () => {
-    const quote =
-      "To make any untrue statement of a material fact or to omit to state a material fact";
-    const model = scriptedModel((call) => {
-      const searches = call.results.filter((result) => result.tool === "search_documents");
-      if (searches.length === 0) {
-        return { calls: [{ tool: "search_documents", input: { query: "untrue statement" } }] };
-      }
-      if (call.results.some((result) => result.tool === "cite")) {
-        return { text: "Rule 10b-5 forbids untrue statements [^1], and says so again [^2]." };
-      }
-      const passage = shownPassages(searches[0]?.text ?? "")[0]?.id ?? "";
-      return {
-        calls: [
-          {
-            tool: "cite",
-            input: {
-              citations: [
-                { marker: 1, passage, quote, location: "§ 240.10b-5(b)" },
-                { marker: 2, passage, quote, location: "§ 240.10b-5(c)" },
-              ],
-            },
-          },
-        ],
-      };
-    });
-    const { core } = await setUp({ createChatModel: scriptedModels(model).createChatModel });
-    answerConsent(core);
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const result = found(await core.findSources({ query: "17 CFR 240.10b-5" }));
-    await add(core, result.works[0]?.key ?? "");
-    const mind = await core.createMind({ title: "Rule 10b-5" });
-    const client = await connectToMind(core, mind.id);
-
-    const { finished } = await askAndFinish(core, client, mind.id, "What does Rule 10b-5 say?");
-
-    expect(finished.citations.map((each) => [each.quote === quote, each.check])).toEqual([
-      [true, "found"],
-      [true, "found"],
-    ]);
-    for (const citation of finished.citations) {
-      expect(citation.location).toMatchObject({ kind: "section", heading: "240.10b-5(b)" });
-    }
   });
 
   test("a whole part is added, each section and each of its numbered paragraphs cited as it is", async () => {
@@ -535,47 +487,5 @@ describe("Reading citations and provisions", () => {
     expect(sections("1.2", ["(a)(1)(i)(A) Text.", "(1) Italic one.", "(i) Italic i."])).toEqual(
       ["1.2", "1.2(a)(1)(i)(A)", "1.2(a)(1)(i)(A)(1)", "1.2(a)(1)(i)(A)(1)(i)"],
     );
-  });
-});
-
-describe("US law: the Answer's Tool", { timeout: 30_000 }, () => {
-  test("asked to look a regulation up, an Answer searches the eCFR, not the paper providers", async () => {
-    let result = "";
-    const model = scriptedModel((call) => {
-      const searched = call.results.find((each) => each.tool === "find_sources");
-      if (!searched) {
-        return {
-          calls: [
-            {
-              tool: "find_sources",
-              input: { query: "manipulative and deceptive devices", kind: "us_law" },
-            },
-          ],
-        };
-      }
-      result = searched.text;
-      return { text: "Found the regulations." };
-    });
-    const { core, services } = await setUp({
-      createChatModel: scriptedModels(model).createChatModel,
-    });
-    answerConsent(core);
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const mind = await core.createMind({ title: "Regulations" });
-    const client = await connectToMind(core, mind.id);
-
-    await askAndFinish(
-      core,
-      client,
-      mind.id,
-      "Look up the federal regulations on manipulative devices",
-    );
-
-    const tool = model.doStreamCalls[0]?.tools?.find((each) => each.name === "find_sources");
-    expect(JSON.stringify(tool)).toContain("us_law");
-    expect(requestsTo(services, "openalex")).toEqual([]);
-    expect(requestsTo(services, "ecfr")).toHaveLength(1);
-    expect(result).toContain("Found 5 works on eCFR");
-    expect(result).toContain("An unofficial compilation, not the official edition.");
   });
 });

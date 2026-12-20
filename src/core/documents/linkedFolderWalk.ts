@@ -29,7 +29,7 @@ export async function walkLinkedFolderParts<
     /** The root couldn't be listed: with the system's code, or null when it is gone. */
     onRootUnreachable: (code: string | null) => void;
     /** `part` was looked at: the folders in it that couldn't be listed, itself among them. */
-    onWalked?: (part: string, unreadable: readonly string[]) => void;
+    onWalked?: (part: string, unreadable: readonly { path: string; code: string }[]) => void;
     settling?: (path: string) => boolean;
   },
 ): Promise<void> {
@@ -69,14 +69,13 @@ export async function walkLinkedFolderParts<
       if (!isGone(error)) {
         for (const doc of partKnown) ctx.known.delete(doc.path);
         ctx.onUnreadable(row.id, errorCodeOf(error));
-        ctx.onWalked?.(part, [part]);
         sawUnreadable = true;
         continue;
       }
     }
     if (ctx.isClosed()) return;
     const unreadablePaths = unreadableDirs.map((dir) => dir.path);
-    ctx.onWalked?.(part, unreadablePaths);
+    ctx.onWalked?.(part, unreadableDirs);
     for (const dir of unreadableDirs) {
       ctx.onUnreadable(row.id, dir.code);
       sawUnreadable = true;

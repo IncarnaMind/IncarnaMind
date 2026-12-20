@@ -2304,17 +2304,10 @@
     & .mind-verify,
     & .mind-verify-problem,
     & .mind-references,
-    & .mind-unread,
-    & .answer-error {
+    & .mind-unread {
       margin: 0;
       padding: 4px 8px;
     }
-  }
-  .check-card-title {
-    padding: 6px 8px 4px;
-    font-size: var(--text-small);
-    line-height: 16px;
-    color: var(--color-ink-meta);
   }
   .check-count {
     color: var(--color-ink);
@@ -8162,15 +8155,6 @@
     text-overflow: ellipsis;
     color: var(--color-ink-meta);
   }
-  .change-bar-why {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    padding: 2px 6px 4px;
-    color: var(--color-ink-meta);
-    white-space: normal;
-  }
   .change-bar-drops {
     flex-shrink: 0;
     color: var(--color-warning);
@@ -10405,9 +10389,25 @@
     border: 0;
     border-top: 1px solid var(--color-rule);
   }
+  .selection-types {
+    display: flex;
+    gap: 4px;
+    > button {
+      min-width: 0;
+      flex: 1;
+      gap: 4px;
+      &[aria-expanded="true"] {
+        background: var(--color-press);
+      }
+    }
+    > button + button {
+      flex: 0 0 auto;
+      width: auto;
+    }
+  }
   .selection-formats {
     display: grid;
-    grid-template-columns: repeat(7, 1fr);
+    grid-template-columns: repeat(6, 1fr);
     gap: 2px;
     padding: 2px 4px;
   }
@@ -11035,11 +11035,14 @@
     font-size: var(--text-ui);
     color: var(--color-ink-meta);
   }
+  .suggestion-menu {
+    max-height: min(320px, var(--suggestion-room, 320px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
   /* The "@" picker of Documents in a Note, under its label. */
   .scope-picker {
     width: 300px;
-    max-height: 320px;
-    overflow-y: auto;
   }
   .scope-picker-heading {
     padding: 8px 8px 4px;
@@ -11959,23 +11962,6 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-  }
-  .answer-step {
-    position: relative;
-    display: grid;
-    grid-template-columns: 16px minmax(0, 1fr);
-    column-gap: 10px;
-
-    /* The rule from this step's icon to the next one's. */
-    &:not(:last-child)::before {
-      content: "";
-      position: absolute;
-      top: 22px;
-      bottom: -10px;
-      left: 7.5px;
-      width: 1px;
-      background: var(--color-rule);
-    }
   }
 
   /* The ▾ beside Add to note, as Notion's "Add to page". */

@@ -5,15 +5,23 @@
  */
 import { join } from "node:path";
 import { generateText } from "ai";
-import { describe, expect, onTestFinished, test } from "vitest";
-import { DATABASE_FILE, type UsageDataSender, type UsageEventMessage } from "../../src/core";
+import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
+import {
+  createOllamaModels,
+  DATABASE_FILE,
+  type UsageDataSender,
+  type UsageEventMessage,
+} from "../../src/core";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { openDatabase } from "../../src/core/storage";
 import { answerEnded, shownPassages } from "../helpers/citations";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { type ReportedUsage, scriptedModel } from "../helpers/models";
+import { startOllamaServer } from "../helpers/ollama";
 import { inProcessTranscriber, NO_TRANSCRIPTION_FILES, until } from "../helpers/transcription";
+
+afterEach(() => vi.unstubAllGlobals());
 
 const TUESDAY = "2026-11-10T10:00:00.000Z";
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -199,14 +207,109 @@ describe("model spend weekly report, runSpent and modelShape via call help", () 
     const checkedAnswer = afterCheck.messages.find((each) => each.id === asked1.answerId);
     expect(checkedAnswer?.kind === "answer" && checkedAnswer.citations[0]?.check).toBe("found");
 
-    // Also make one local Ollama call in the same week so route becomes "mixed".
+    // Also make one local Ollama call and one Anthropic call in the same week, plus a plan spend row,
+    // exercising weekFields' multi-provider sort comparator and plan billing route ("subscription_sign_in").
     const ollama = await core.saveChatProvider({ kind: "ollama", modelId: "qwen3.5:4b" });
     const prepared = await core.prepareChatModel({
       providerId: ollama.id,
       modelId: "qwen3.5:4b",
     });
     await generateText({ model: prepared.model, prompt: "Hello", maxRetries: 0 });
+    const anthropic = await core.saveChatProvider({
+      kind: "anthropic",
+      apiKey: "sk-ant-test",
+      modelId: "claude-haiku-5-5",
+    });
+    if (anthropic.service) await core.allowDataFlow("chat", anthropic.service.id);
+    const preparedAnt = await core.prepareChatModel({
+      providerId: anthropic.id,
+      modelId: "claude-haiku-5-5",
+    });
+    await generateText({ model: preparedAnt.model, prompt: "Hello", maxRetries: 0 });
+
+    // Exercise chat.modelShape on both a local preset (`lmstudio` -> listedModels L1069) and local Ollama (`profileFor` L1073).
+    let presetModelsHits = 0;
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (new URL(url).host === "127.0.0.1:1234") {
+        presetModelsHits++;
+        return new Response(
+          JSON.stringify({ data: [{ id: "local-preset-model", max_context_length: 32_768 }] }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return realFetch(input, init);
+    });
+    const savedPreset = await core.saveChatProvider({
+      kind: "openai-compatible",
+      catalogId: "lmstudio",
+      modelId: "local-preset-model",
+    });
+    const ollamaServer = await startOllamaServer({
+      models: [{ name: "qwen3.5:4b", size: 2_500_000_000, capabilities: ["completion", "tools"] }],
+      reply: () => ({ content: "ok" }),
+    });
+    const ollamaWithServer = await core.saveChatProvider({
+      kind: "ollama",
+      baseUrl: ollamaServer.baseUrl,
+      modelId: "qwen3.5:4b",
+    });
+    const dbReset = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      const row = dbReset.get<{ citations: string }>(
+        "SELECT citations FROM conversation_messages WHERE id = ?",
+        [asked1.answerId],
+      );
+      const parsed = JSON.parse(row?.citations ?? "[]") as Record<string, unknown>[];
+      dbReset.run(
+        "UPDATE conversation_messages SET citations = ?, provider_id = ?, model_id = ? WHERE id = ?",
+        [
+          JSON.stringify(parsed.map((each) => ({ ...each, check: "not-checked" }))),
+          savedPreset.id,
+          "local-preset-model",
+          asked1.answerId,
+        ],
+      );
+    } finally {
+      dbReset.close();
+    }
+    const presetEstimate = await core.estimateAnswerCheck({
+      conversationId: asked1.conversation.id,
+      answerId: asked1.answerId,
+    });
+    expect(presetEstimate).not.toBeNull();
+    expect(presetModelsHits).toBeGreaterThan(0);
+
+    const dbOllama = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      dbOllama.run("UPDATE conversation_messages SET provider_id = ?, model_id = ? WHERE id = ?", [
+        ollamaWithServer.id,
+        "qwen3.5:4b",
+        asked1.answerId,
+      ]);
+    } finally {
+      dbOllama.close();
+    }
+    const ollamaEstimate = await core.estimateAnswerCheck({
+      conversationId: asked1.conversation.id,
+      answerId: asked1.answerId,
+    });
+    expect(ollamaEstimate).toMatchObject({ billing: "free" });
     await core.close();
+
+    // Seed a subscription plan spend row in the same week so weekFields exercises billing='plan' too.
+    const dbPlan = openDatabase(join(dataDir, DATABASE_FILE));
+    try {
+      dbPlan.run(
+        `INSERT INTO model_requests
+          (id, provider_id, model_id, flow, billing, status, currency, reserved, cost, input_tokens, output_tokens, created_at, updated_at)
+         VALUES ('plan-row-1', 'plan-p', 'gpt-6.1-sol', 'chat', 'plan', 'settled', NULL, 0, 0, 100, 50, ?, ?)`,
+        [TUESDAY, TUESDAY],
+      );
+    } finally {
+      dbPlan.close();
+    }
 
     // Advance one full week and reopen: modelSpend emits model_spend_week with mixed route and 2 questions.
     clock.advance(WEEK_MS);
@@ -214,6 +317,7 @@ describe("model spend weekly report, runSpent and modelShape via call help", () 
     const core2 = startCore(dataDir, {
       now: clock.now,
       createChatModel: () => model,
+      ollamaModels: createOllamaModels(),
       usageData: nextWeek.sender,
     });
     onTestFinished(() => core2.close());
@@ -226,6 +330,44 @@ describe("model spend weekly report, runSpent and modelShape via call help", () 
         route: "mixed",
         provider_kind: "openai",
         questions: 2,
+      }),
+    ]);
+
+    // A plan-only week reports route "subscription_sign_in" and ranks providers by spend.
+    const planDir = await createTempDataFolder();
+    const planClock = manualClock(TUESDAY);
+    const planInit = fakeSender();
+    const initCore = startCore(planDir, { now: planClock.now, usageData: planInit.sender });
+    await initCore.updatePrivacySettings({ usageData: true });
+    await initCore.close();
+    const planDb = openDatabase(join(planDir, DATABASE_FILE));
+    try {
+      planDb.run(
+        `INSERT INTO chat_providers (id, kind, base_url, catalog_id, endpoint, created_at, updated_at)
+         VALUES ('plan-p', 'chatgpt', NULL, NULL, NULL, ?, ?)`,
+        [TUESDAY, TUESDAY],
+      );
+      planDb.run(
+        `INSERT INTO model_requests
+          (id, provider_id, model_id, flow, billing, status, currency, reserved, cost, input_tokens, output_tokens, created_at, updated_at)
+         VALUES ('plan-only-1', 'plan-p', 'gpt-6.1-sol', 'chat', 'plan', 'settled', NULL, 0, 0, 100, 50, ?, ?)`,
+        [TUESDAY, TUESDAY],
+      );
+    } finally {
+      planDb.close();
+    }
+    planClock.advance(WEEK_MS);
+    const planNext = fakeSender();
+    const planCore = startCore(planDir, { now: planClock.now, usageData: planNext.sender });
+    onTestFinished(() => planCore.close());
+    expect(
+      planNext.sent
+        .filter((each) => each.event === "model_spend_week")
+        .map((each) => each.properties),
+    ).toEqual([
+      expect.objectContaining({
+        route: "subscription_sign_in",
+        provider_kind: "openai",
       }),
     ]);
   });

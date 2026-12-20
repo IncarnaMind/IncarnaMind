@@ -23,6 +23,8 @@ export interface WorkbookCell {
   unsaved: boolean;
   /** The number format the file gives a formula's cell that saved no result (#3412). */
   format?: string;
+  /** What it worked out to when the workbook was read, hidden sheets included, as it shows (#3963). */
+  worked?: string;
   /** The Unit whose text holds it, for its Citation. */
   unit: UnitText | null;
 }
@@ -126,10 +128,6 @@ export function outOfViewSaid(sheet: WorkbookSheet): string[] {
   return said.length > 0 ? [`Out of view in the file but current: ${said.join("; ")}.`] : [];
 }
 
-/** Whether a version's Units are a workbook's rows that keep their formulas (processing version 19 on). */
-export const hasFormulas = (units: readonly UnitText[]): boolean =>
-  units.some((unit) => unit.kind === "rows" && unit.label?.workbook !== undefined);
-
 /** The model of one version of a workbook, from its Units; null when they aren't a workbook's. */
 export function workbookModel(
   documentId: string,
@@ -204,6 +202,7 @@ export function workbookModel(
         formulaCount++;
         const given = unit.label?.saved?.[ref];
         const format = unit.label?.formats?.[ref];
+        const worked = unit.label?.worked?.[ref];
         put(sheet, {
           row,
           column,
@@ -213,6 +212,7 @@ export function workbookModel(
           unsaved: given === undefined,
           unit: given === undefined ? null : unit,
           ...(format !== undefined && { format }),
+          ...(worked !== undefined && { worked }),
         });
       }
     }

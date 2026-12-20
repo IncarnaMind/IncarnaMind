@@ -1,14 +1,21 @@
 export const messages = {
   "object.copy": "Copy",
+  "object.citedIn": "cited in {count} notes",
+  "object.citedIn.one": "cited in 1 note",
+  "object.citedIn.several": "cited in {count} notes",
+  "object.citedIn.several.one": "cited in 1 note",
   "object.deleted": "Moved “{name}” to Recently deleted",
   "object.deleted.documents": "Moved {count} Documents to Recently deleted",
   "object.deleted.items": "Moved {count} items to Recently deleted",
   "object.deleting.count": "Moving {count} items to Recently deleted…",
   "object.deleting.documents": "Moving {count} Documents to Recently deleted…",
   "object.removed.keepsFile": "Removed “{name}” from IncarnaMind. The file stays in “{folder}”.",
+  "object.removed.keepsFile.cited":
+    "Removed “{name}” from IncarnaMind · {cited}. The file stays in “{folder}”.",
   "object.renamed": "Renamed to “{name}”",
   "object.restored": "Restored “{name}”",
   "object.restored.count": "Restored {count} items",
   "object.restoredTo": "Restored “{name}” to {folder}",
   "object.restoring.count": "Restoring {count} items…",
+  "object.withCitedIn": "{said} · {cited}",
 } as const satisfies Record<string, string>;

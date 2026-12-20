@@ -83,8 +83,6 @@ async function connected(
       await bridge.addDocuments([path], { groupId: folder.id });
       const [document] = await bridge.listDocuments();
       if (!document) throw new Error("The report wasn't added.");
-      const tag = await bridge.createTag({ name: "Harbour" });
-      await bridge.addTagToDocuments([document.id], tag.id);
       await bridge.setAgentsEnabled(true);
       const agent = await bridge.connectAgent({
         name: each === "claude-code" ? "Claude Code" : "Claude",
