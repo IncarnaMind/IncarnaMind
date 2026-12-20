@@ -1,13 +1,7 @@
 import { join } from "node:path";
-import { WORKBOOK_CELL_PAGE_CAP } from "../../../src/core/agents/workbookPageSize";
 import type { LiveShape } from "../shapeRegistry";
-import {
-  renderWorkbookCheckMarkdown,
-  runWorkbookCheckCase,
-  type WorkbookCheckReport,
-  type WorkbookCheckRunResult,
-} from "../workbookCheck";
-import { DEFAULT_WORKBOOK_COLS, type WorkbookCellCount } from "../workbookCheckFixtures";
+import type { WorkbookCheckReport, WorkbookCheckRunResult } from "../workbookCheck";
+import type { WorkbookCellCount } from "../workbookCheckFixtures";
 import { judgeWorkbookCell } from "../workbookDryRunJudge.mjs";
 
 export const shape: LiveShape = {
@@ -25,6 +19,15 @@ export const shape: LiveShape = {
     };
   },
   async runDedicated(ctx) {
+    const [
+      { WORKBOOK_CELL_PAGE_CAP },
+      { renderWorkbookCheckMarkdown, runWorkbookCheckCase },
+      { DEFAULT_WORKBOOK_COLS },
+    ] = await Promise.all([
+      import("../../../src/core/agents/workbookPageSize"),
+      import("../workbookCheck"),
+      import("../workbookCheckFixtures"),
+    ]);
     const caps =
       ctx.workbookCaps && ctx.workbookCaps.length > 0
         ? [...ctx.workbookCaps]

@@ -109,6 +109,7 @@ export interface DedicatedShapeContext {
   docPaths: readonly string[];
   tapShim: string;
   wireOut: string;
+  env?: Readonly<Record<string, string>>;
   openHost: (options: OpenHostOptions) => Promise<LiveCoreHost>;
 }
 
