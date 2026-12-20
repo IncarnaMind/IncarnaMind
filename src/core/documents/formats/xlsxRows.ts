@@ -5,9 +5,18 @@
  * (#3963). All of them are read; each is named so the text says what the grid alone doesn't.
  */
 import { parseCellRef } from "../../../shared/units";
-import type { Sheet } from "./grid";
+import type { UnreadParts } from "../../api";
+import { ExtractionError } from "./errors";
+import type { Sheet, Workbook } from "./grid";
 import type { OfficePackage } from "./officePackage";
-import { child, descendants, parseXml, type XmlElement } from "./xml";
+import { child, descendants, elements, parseXml, textOf, type XmlElement } from "./xml";
+import { PartTooLargeError } from "./zip";
+
+/** A sheet part that won't inflate or parse: the file is damaged there, not over a limit. */
+export const brokenPart = (error: unknown) =>
+  error instanceof ExtractionError &&
+  error.reason === "unreadable" &&
+  !(error instanceof PartTooLargeError);
 
 /** What a sheet's rows need beside them to settle which it sets aside (`setAsideRows`). */
 export interface RowFacts {
@@ -67,36 +76,102 @@ export async function tableFilters(pkg: OfficePackage, part: string): Promise<Xm
   return filters;
 }
 
+const isSpace = (code: number) =>
+  code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d || code === 0x0c;
+
+/** Last 512 characters of `tail + chunk`, collapsing trailing whitespace to one space in linear time. */
+function appendTail(tail: string, chunk: string): string {
+  let end = chunk.length;
+  while (end > 0 && isSpace(chunk.charCodeAt(end - 1))) end--;
+  if (end === 0) return tail === "" || tail.endsWith(" ") ? tail : `${tail} `.slice(-512);
+  const hadSpace = end < chunk.length;
+  const kept = chunk.slice(Math.max(0, end - 512), end);
+  const combined = kept.length >= 512 ? kept : tail + kept;
+  const trimmed = hadSpace ? `${combined} ` : combined;
+  return trimmed.slice(-512);
+}
+
+/** Strips trailing whitespace and complete XML comments from `text` in linear time. */
+function stripTrailingComments(text: string): string {
+  let end = text.length;
+  while (end > 0) {
+    while (end > 0 && isSpace(text.charCodeAt(end - 1))) end--;
+    if (end >= 3 && text.startsWith("-->", end - 3)) {
+      const open = text.lastIndexOf("<!--", end - 3);
+      if (open < 0) break;
+      end = open;
+      continue;
+    }
+    break;
+  }
+  return text.slice(0, end);
+}
+
 /**
- * A sheet part's text chunks, passed through, with whether the part ended as a whole worksheet
- * does: a part cut short, as a damaged file's is, ends inside its rows and loses the ones after.
+ * A part's text chunks, passed through, with whether the part ended with its `root` element closed:
+ * a part cut short, as a damaged file's is, ends inside its rows or strings and loses the rest.
  */
-export function watchedChunks(chunks: AsyncIterable<string>): {
+export function watchedChunks(
+  chunks: AsyncIterable<string>,
+  root = "worksheet",
+): {
   chunks: AsyncIterable<string>;
   whole: () => boolean;
 } {
+  const close = new RegExp(`</(?:[\\w.-]+:)?${root}\\s*>$`);
+  const empty = new RegExp(`<(?:[\\w.-]+:)?${root}(?:\\s[^>]*)?/>$`);
   let tail = "";
   return {
     chunks: (async function* () {
       for await (const chunk of chunks) {
-        tail = (tail + chunk).slice(-64);
+        tail = appendTail(tail, chunk);
         yield chunk;
       }
     })(),
-    whole: () => /<\/(?:[\w.-]+:)?worksheet>\s*$/.test(tail),
+    whole: () => {
+      const ended = stripTrailingComments(tail);
+      return close.test(ended) || empty.test(ended);
+    },
   };
 }
 
 /**
- * Where each damaged sheet's rows stop being known: past the last row read, so a formula that
- * reads further names the sheet as not read rather than working with blanks (#3963).
+ * The rows a workbook's formulas can't read: those past a limit, and each damaged sheet's from
+ * the first row not read whole, so a formula that reads them names the sheet as not read rather
+ * than working with blanks (#3963).
  */
-export function damagedCut(
-  sheets: readonly Sheet[],
-  damaged: readonly string[],
-): { sheet: string; from: number }[] {
-  return damaged.flatMap((name) => {
-    const sheet = sheets.find((each) => each.name === name);
-    return sheet ? [{ sheet: name, from: sheet.rowCount + 1 }] : [];
+export function cutRows(
+  rowsCut: readonly { sheet: string; from: number }[],
+  damaged: ReadonlyMap<string, number>,
+): { cut?: { sheet: string; from: number }[] } {
+  const cut = [...rowsCut, ...[...damaged].map(([sheet, from]) => ({ sheet, from }))];
+  return cut.length > 0 ? { cut } : {};
+}
+
+/** The parts of the workbook that weren't read, for the unread list (#740); null when all of it was. */
+export function unreadPartsOf(workbook: Workbook): UnreadParts | null {
+  const { hiddenSheets, rowsCut, sheetsNotRead, damagedSheets = [] } = workbook;
+  return hiddenSheets.length === 0 &&
+    rowsCut.length === 0 &&
+    sheetsNotRead.length === 0 &&
+    damagedSheets.length === 0
+    ? null
+    : { hiddenSheets, rowsCut, sheetsNotRead, ...(damagedSheets.length > 0 && { damagedSheets }) };
+}
+
+/**
+ * Throws as a broken part does where a cell of `row` holds a shared string past those read, from
+ * a string table cut short (#3963): the cell would read as blank, and a count over it be wrong.
+ */
+export function wordsKept(row: XmlElement, shared: readonly string[]): void {
+  const lost = elements(row).some((c) => {
+    if (c.attrs.t !== "s") return false;
+    const v = child(c, "v");
+    if (!v) return false;
+    const raw = textOf(v).trim();
+    if (raw === "") return false;
+    const index = Number(raw);
+    return !Number.isInteger(index) || index < 0 || index >= shared.length;
   });
+  if (lost) throw new ExtractionError("unreadable", "A cell's shared string was cut off.");
 }

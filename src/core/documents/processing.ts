@@ -111,9 +111,12 @@ import type { PictureProblem } from "./web/pictures";
  * Passage's non-overlapping words are also indexed in `passages_own_fts`, see
  * `OWN_INDEX_CURRENT_SINCE`; Passages and Units themselves are unchanged). 36:
  * #3963 (a workbook's rows Units name the rows a filter or a collapsed group hides, and a sheet
- * whose part is missing or broken is named in `unread_parts`).
+ * whose part is missing or broken is named in `unread_parts`). 37: #3963 (a
+ * workbook's formula cells carry the value Excel saved or the one worked out
+ * from its inputs, a sheet whose part ends inside a row is named damaged, and
+ * a damaged sheet is cut after the last row read whole).
  */
-export const PROCESSING_VERSION = 36;
+export const PROCESSING_VERSION = 37;
 
 /**
  * Per kind, the oldest version whose Passages and Units are still what this
@@ -184,7 +187,10 @@ export const PROCESSING_VERSION = 36;
  * collapsed group hides, and a sheet whose part is missing or broken is named as not read whole,
  * where it was left out without a word; one whose part won't inflate keeps the workbook's other
  * sheets, where the whole workbook failed. Their text, Passages and embeddings come out as they
- * were, so a Citation made before still finds its quote (#3963).
+ * were, so a Citation made before still finds its quote (#3963). Version 37 only workbooks': a
+ * formula cell that saved no value carries the one worked out from its inputs, a sheet whose part
+ * ends inside a row is named as not read whole, and a damaged sheet keeps every row read whole
+ * before the damage, formulas with no saved value among them (#3963).
  */
 export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
   pdf: 32,
@@ -192,7 +198,7 @@ export const CURRENT_SINCE: Readonly<Record<DocumentKind, number>> = {
   markdown: 34,
   docx: 27,
   pptx: 27,
-  xlsx: 36,
+  xlsx: 37,
   csv: 34,
   image: 22,
   rtf: 31,

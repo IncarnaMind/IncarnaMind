@@ -62,11 +62,31 @@ export const filtered =
       : placed.replace(/(<worksheet[^>]*>)/, '$1<sheetPr filterMode="1"/>');
   };
 
+/**
+ * A sheet's formulas with no saved result, as a tool that writes formulas without working them
+ * out leaves them (#3963).
+ */
+export const withoutResults: XmlChange = (xml) =>
+  xml.replace(/(<f\b[^>]*\/>|<f\b[^>]*>[^<]*<\/f>)<v>[^<]*<\/v>/g, "$1");
+
+/** A workbook's part with the named sheets hidden. */
+export const sheetsHidden =
+  (names: readonly string[]): XmlChange =>
+  (xml) =>
+    xml.replace(/<sheet ([^>]*?)\/>/g, (sheet, attrs: string) => {
+      const name = /name="([^"]*)"/.exec(attrs)?.[1] ?? "";
+      if (!names.includes(name)) return sheet;
+      return `<sheet ${attrs.replace(/\sstate="[^"]*"/, "")} state="hidden"/>`;
+    });
+
 /** A row of the part broken mid-way, the part still ending as a whole one does. */
 export const brokenRow =
   (row: number): PartChange =>
   (xml) =>
     xml.replace(new RegExp(`(<row [^>]*?r="${row}"[^>]*>)`), "$1<c><v></c>");
+
+/** The part's last row left without its closing tag, the part otherwise whole. */
+export const lastRowUnclosed: PartChange = (xml) => xml.replace(/<\/row>(?![\s\S]*<\/row>)/, "");
 
 /** The part left out, as a copy that lost it. */
 export const gone: PartChange = () => null;

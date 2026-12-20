@@ -9,6 +9,12 @@ export class TooLargeDocumentError extends Error {
   override name = "TooLargeDocumentError";
 }
 
+/** The SHA-256 of `bytes` in hex, as the core's `hashBytes` gives it. */
+export async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /**
  * Reads a Document's whole file from the main process's document protocol.
  * XMLHttpRequest rather than fetch: the protocol is registered with only the
