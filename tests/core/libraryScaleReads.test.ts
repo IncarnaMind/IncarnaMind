@@ -134,3 +134,150 @@ test("an agent lent an example lists 12 Notes with about as many reads as 2", as
   expect(two).toBeGreaterThan(0);
   expect(twelve - two).toBeLessThan(10);
 });
+
+test("check_mind_yourself and report_check avoid scanning passage lengths and re-querying all document names per passage", async () => {
+  const { core } = await startAgentsCore(replyingModel());
+  await core.setAgentsEnabled(true);
+  const folder = await createSourceFolder();
+  const vtt = [
+    "WEBVTT",
+    "",
+    "00:00:01.000 --> 00:00:05.000",
+    "<v Speaker 1>North quay handled 142 ferries in May.",
+    "",
+    "00:00:06.000 --> 00:00:10.000",
+    "<v Speaker 2>South quay handled 88 ferries in May.",
+    "",
+    "00:00:11.000 --> 00:00:15.000",
+    "<v Speaker 1>East quay handled 64 ferries in May.",
+    "",
+  ].join("\n");
+  const paths = [await writeSourceFile(folder, "Harbour call.vtt", vtt)];
+  for (let i = 1; i <= 6; i++) {
+    paths.push(
+      await writeSourceFile(
+        folder,
+        `Quay log ${i}.md`,
+        `# Quay log ${i}\n\nQuay ${i} handled ${10 + i} ferries in May.`,
+      ),
+    );
+  }
+  const addedDocs = await addAndProcess(core, paths);
+  const transcript = addedDocs.find((doc) => doc.kind === "transcript");
+  expect(transcript).toBeDefined();
+  if (!transcript) return;
+  const group = await core.createLibraryGroup({ name: "Harbour", description: "" });
+  await core.moveToFolder({
+    folderId: group.id,
+    documentIds: addedDocs.map((doc) => doc.id),
+  });
+
+  const { launch } = await core.connectAgent({
+    name: "Claude Code",
+    folderIds: [group.id],
+    propose: true,
+  });
+  const agent = await connectLegacyAgent(launch);
+  const created = await agent.callTool({
+    name: "create_mind",
+    arguments: {
+      title: "Harbour check",
+      folderId: group.id,
+      markdown: [
+        "North quay handled 142 ferries in May.",
+        "South quay handled 88 ferries in May.",
+        "East quay handled 64 ferries in May.",
+      ].join("\n\n"),
+    },
+  });
+  expect(created.isError, JSON.stringify(created.content)).not.toBe(true);
+  const mindId = (created.structuredContent as { mindId: string }).mindId;
+
+  const ranSql: string[] = [];
+  const origAll = StatementSync.prototype.all;
+  const origGet = StatementSync.prototype.get;
+  const allSpy = vi.spyOn(StatementSync.prototype, "all").mockImplementation(function (
+    this: StatementSync,
+    ...args: Parameters<typeof origAll>
+  ) {
+    ranSql.push(this.sourceSQL);
+    return origAll.apply(this, args);
+  });
+  const getSpy = vi.spyOn(StatementSync.prototype, "get").mockImplementation(function (
+    this: StatementSync,
+    ...args: Parameters<typeof origGet>
+  ) {
+    ranSql.push(this.sourceSQL);
+    return origGet.apply(this, args);
+  });
+  try {
+    const taskRes = await agent.callTool({
+      name: "check_mind_yourself",
+      arguments: { mindId },
+    });
+    expect(taskRes.isError, JSON.stringify(taskRes.content)).not.toBe(true);
+    for (const query of [
+      "North quay 142 ferries",
+      "South quay 88 ferries",
+      "East quay 64 ferries",
+    ]) {
+      const searchRes = await agent.callTool({
+        name: "search",
+        arguments: { query, cited: true, folderIds: [group.id] },
+      });
+      expect(searchRes.isError, JSON.stringify(searchRes.content)).not.toBe(true);
+    }
+    const taskData = taskRes.structuredContent as {
+      task?: string;
+      sentences?: { n: number }[];
+    };
+    expect(taskData.task).toBeTruthy();
+    const reportRes = await agent.callTool({
+      name: "report_check",
+      arguments: {
+        mindId,
+        task: taskData.task,
+        results: (taskData.sentences ?? []).map((s) => ({
+          n: s.n,
+          verdict: "not found",
+          note: "Test verdict.",
+        })),
+      },
+    });
+    expect(reportRes.isError, JSON.stringify(reportRes.content)).not.toBe(true);
+  } finally {
+    allSpy.mockRestore();
+    getSpy.mockRestore();
+  }
+
+  const lengthScans = ranSql.filter((sql) => sql.includes("sum(length(p.text))"));
+  expect(lengthScans).toEqual([]);
+  const nameListReads = ranSql.filter((sql) =>
+    sql.includes("SELECT id, content_hash, name, title, speakers, not_cited FROM documents"),
+  );
+  expect(nameListReads.length).toBeLessThanOrEqual(1);
+
+  // Verify the document names cache invalidates independently on rename and on speaker updates.
+  await core.renameDocument(transcript.id, "Renamed harbour call.vtt");
+  const afterRename = await agent.callTool({
+    name: "search",
+    arguments: { query: "North quay 142 ferries", cited: true, folderIds: [group.id] },
+  });
+  expect(afterRename.isError).not.toBe(true);
+  expect(JSON.stringify(afterRename.structuredContent ?? afterRename.content)).toContain(
+    "Renamed harbour call",
+  );
+
+  await core.setTranscriptSpeakers({
+    documentId: transcript.id,
+    speakers: { labels: { "Speaker 1": "Captain Lee" }, lines: {} },
+  });
+  const afterSpeakers = await agent.callTool({
+    name: "search",
+    arguments: { query: "North quay 142 ferries", cited: true, folderIds: [group.id] },
+  });
+  expect(afterSpeakers.isError).not.toBe(true);
+  expect(JSON.stringify(afterSpeakers.structuredContent ?? afterSpeakers.content)).toContain(
+    "Captain Lee",
+  );
+});

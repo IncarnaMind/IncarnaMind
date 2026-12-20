@@ -330,4 +330,45 @@ describe("Documents added since a Mind's checks", () => {
       db.close();
     }
   });
+
+  test("resolves scope once per widened flag regardless of how many unsupported checks the Note holds", async () => {
+    const counts: number[] = [];
+    for (const sentenceCount of [2, 12]) {
+      const { core, client, clock, plans, add, mindId, folderId } = await setUp();
+      const lines = Array.from(
+        { length: sentenceCount },
+        (_, index) => `Unverified harbour claim number ${index + 1} has no source.`,
+      );
+      for (const line of lines) plans[line] = { verdict: "unsupported" };
+      writeMind(
+        client,
+        lines.map((line, index) => ({
+          type: "paragraph" as const,
+          attrs: { id: `u-${index}` },
+          content: [text(line)],
+        })),
+      );
+      await client.settled();
+      clock.advance(60_000);
+      await core.checkMind(request(mindId, "all"));
+      clock.advance(60_000);
+      const added = await add(`Added-${sentenceCount}.md`, "# Added\n\nExtra text.\n");
+      await core.moveToFolder({ documentIds: [added.id], folderId });
+
+      const getSpy = vi.spyOn(StatementSync.prototype, "get");
+      const allSpy = vi.spyOn(StatementSync.prototype, "all");
+      try {
+        const result = await core.documentsAddedSinceChecks(mindId);
+        expect(result).toHaveLength(sentenceCount);
+        counts.push(getSpy.mock.calls.length + allSpy.mock.calls.length);
+      } finally {
+        getSpy.mockRestore();
+        allSpy.mockRestore();
+      }
+      core.close();
+    }
+    const [two = 0, twelve = 0] = counts;
+    expect(two).toBeGreaterThan(0);
+    expect(twelve).toBe(two);
+  });
 });

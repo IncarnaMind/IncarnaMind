@@ -123,6 +123,7 @@ import {
   type ClaimCheckRequest,
   createClaimCheck,
 } from "./claimCheck";
+import { searchableIdsOf } from "./claimCheckDocuments";
 import { createFirstReading, type DecisionReader } from "./decisionFirst";
 import { enrichOutsideResult } from "./excludedOutside";
 import { routeCheckContent, withFileChecks } from "./fileChecks";
@@ -1631,9 +1632,7 @@ export function createChecks(given: ChecksOptions) {
     track,
   });
 
-  const searched = (documentIds: readonly string[] | null) =>
-    options.documents.searchableBySize(documentIds).map((each) => each.id);
-
+  const searched = (ids: readonly string[] | null) => searchableIdsOf(options.documents, ids);
   const mindCheck = createMindCheck({
     ...options,
     lifetime: options.closed,
