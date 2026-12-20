@@ -513,26 +513,6 @@ export interface Executor {
   run(request: ExecRequest): Promise<ExecResult>;
 }
 
-/**
- * What Skill scripts run with (see `src/core/skills/scripts.ts`). bash, and
- * Python until `codeRuntime` has IncarnaMind's own installed, come from the
- * User's login-shell PATH; JavaScript runs on the app's own Node.js, so the
- * User needn't install one.
- */
-export interface ScriptRuntimes {
-  /**
-   * The Node.js that runs JavaScript scripts. Defaults to the one running the
-   * core (`process.execPath`) with `ELECTRON_RUN_AS_NODE=1`: in the desktop
-   * app that is Electron's bundled Node, running as plain Node.
-   */
-  node?: { command: string; env?: Readonly<Record<string, string>> };
-  /**
-   * The OS whose interpreters are used: `python` instead of `python3`, and no
-   * shell scripts, on Windows. Defaults to `process.platform`; tests pretend.
-   */
-  platform?: NodeJS.Platform;
-}
-
 /** The built-in embedding model's downloaded files, as the core hands them to an `Embedder`. */
 export interface EmbeddingModelFiles {
   /** The ONNX model, an absolute path. */
@@ -1350,8 +1330,6 @@ export interface CoreAdapters {
    * passes the OS sandbox's where it can start.
    */
   executor?: Executor;
-  /** What Skill scripts run with (see `ScriptRuntimes`); the defaults suit the desktop app. */
-  scriptRuntimes?: ScriptRuntimes;
   /**
    * Runs `run_code` (ADR-0025), on an `executor` at level "os" only: the host copies the
    * Documents, runs the code with IncarnaMind's own Python or bash, and reads back what it left.
@@ -1505,12 +1483,6 @@ export interface CoreAdapters {
    */
   chatGptStore?: { keychain: Keychain; lockFile: string };
   /**
-   * How long a remote Connector's browser sign-in waits for the User.
-   * Defaults to five minutes; tests shorten it.
-   */
-  connectorSignInTimeoutMs?: number;
-  connectorFetch?: typeof fetch;
-  /**
    * Timings tests shorten: how long after a new version of a Document its
    * Folder's Minds are watched for contradictions (#112, 30 seconds), and how
    * long a check of one claim may take, in every flow (3 minutes), as the sort
@@ -1536,16 +1508,6 @@ export interface CoreAdapters {
    * (#3946). Defaults to 15 minutes, as long as one run may; tests shorten it.
    */
   ownAiCheckMs?: number;
-  /**
-   * The Connectors directory's entries, in its JSON form, in place of the
-   * list that ships with the app; tests point an entry at a local stand-in.
-   */
-  connectorDirectory?: unknown;
-  /**
-   * Where the Connectors search asks the MCP Registry. Defaults to the
-   * official one; tests point it at a local stand-in. Consent is still the Registry's.
-   */
-  connectorRegistryUrl?: string;
   /** Where each decision model host's requests go (#1907). Defaults to the hosts'; tests use a local fake. */
   decisionOrigins?: Partial<Record<DecisionHost, string>>;
   /**

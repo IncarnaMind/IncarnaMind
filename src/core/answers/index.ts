@@ -150,7 +150,6 @@ import {
   type ConversationQuestion,
   type CoreEventName,
   type CoreEvents,
-  type Effect,
   type ExternalService,
   type FigureRetry,
   type MarkedCitation,
@@ -165,8 +164,6 @@ import {
   type QuoteRetry,
   type RunEstimate,
   type SearchScope,
-  type SkillAvailability,
-  type SkillScriptRun,
   type ThirdPartyReason,
   type ThirdPartySource,
   type ToolCallApproval,
@@ -191,7 +188,6 @@ import type { WindowedPassage } from "../documents/search";
 import { detectLanguage } from "../documents/textLanguage";
 import { ChatNotReadyError, InvalidInputError, isRecord, NotFoundError } from "../errors";
 import type { createEventHub } from "../events";
-import type { ExecAccess } from "../execution";
 import { LANGUAGES, type Language } from "../language";
 import type { MindContent } from "../mindContent";
 import { plainText } from "../mindText";
@@ -220,16 +216,8 @@ import { currentTask } from "../runs/current";
 import type { GateDecision, RunStep, TokenUsage } from "../runs/engine";
 import type { RepliesOut } from "../runs/replies";
 import { pendingWaits, REPLY_WAIT_LIMIT_MS, waitingOnLimits } from "../runs/requestWait";
-import type { SkillScript, SkillSession } from "../skills";
-import {
-  parseScriptArgs,
-  type ScriptToRun,
-  scriptNotRun,
-  scriptResultText,
-  toldTheModel,
-} from "../skills/scripts";
-import { scriptCallInput, skillTools } from "../skills/tools";
-import { type PaceTimers, realTimers } from "../sources/pace";
+import type { PaceTimers } from "../sources/pace";
+import { realTimers } from "../sources/pace";
 import { inFlow, inStep } from "../timing/flows";
 import {
   ANALYSIS_TOOLS,
@@ -239,7 +227,6 @@ import {
   MIND_TOOLS,
   SKILL_TOOLS,
   type Tool,
-  type ToolCallContext,
   type ToolProvider,
   type ToolProviderKind,
 } from "../tools";
@@ -396,16 +383,12 @@ import {
   type LibraryDocuments,
   type ListedDocuments,
   languageInstruction,
-  loadedSkillText,
   meetingInstructions,
   mindInstructions,
   mindsLine,
   onScreenLine,
   selectedTextBlock,
   signInNeededInstructions,
-  skillInstructions,
-  skillLanguageNote,
-  skillSetsLanguage,
   sourcesInstructions,
   stillReadingNote,
   THIS_DOCUMENT_RULE,
@@ -813,8 +796,6 @@ export interface AnswersOptions {
    * and the model isn't asked.
    */
   liveTextBehind(lines: boolean): string;
-  /** The User's Skills. */
-  skills: AnswerSkills;
   /** The assistant's conversations, which Answers are written into too. */
   conversations: AnswerConversations;
   /**
@@ -853,8 +834,6 @@ export interface AnswersOptions {
   questions?: {
     ask(request: Omit<UserQuestionRequest, "requestId">, signal: AbortSignal): Promise<UserAnswer>;
   };
-  /** Running Skill scripts. */
-  scripts: AnswerScripts;
   /**
    * Hears whether any Answer is being written, each time that changes: from
    * when the first one starts until none is left. Background model work
@@ -893,31 +872,6 @@ export interface AnswerWeb {
     wallId: string | null,
   ): Promise<SavedPage>;
 }
-
-/** What Answers need to run Skill scripts (see ../skills/scripts). */
-export interface AnswerScripts {
-  /** Whether Skill scripts may run: the User's switch in Settings. */
-  enabled(): boolean;
-  /** How long a script may run now, in seconds. */
-  timeoutSeconds(): number;
-  /** Throws, saying why, for a script that can't run here (its kind), before the User is asked. */
-  check(script: string): void;
-  /** What a run of a script of the Skill in `skillDir` can reach: from the Executor's sandbox level. */
-  access(skillDir: string): ExecAccess;
-  /** Runs it; rejects, saying why, when it can't start (e.g. its interpreter isn't installed). */
-  run(request: ScriptToRun): Promise<SkillScriptRun>;
-}
-
-/** What Answers need of Skills (see ../skills). */
-export interface AnswerSkills {
-  /** Whether the Skill named `name` can be forced now. */
-  availability(name: string): SkillAvailability;
-  /** The Skills one Answer may use, with the forced one loaded. Throws if it can't be used. */
-  openSession(forced: string | null): Promise<SkillSession>;
-}
-
-/** The Tool call that shows a forced Skill: loaded by the core, up front. */
-const FORCED_SKILL_CALL = "forced-skill";
 
 /** The one Tool call that sums up an Answer's `calculate` calls: the figures it shows, and those it couldn't. */
 const calculatedCall = (): AnswerToolCall => ({
@@ -1616,7 +1570,7 @@ export function createAnswers(options: AnswersOptions) {
       wallId?: string | null;
     };
   }): void {
-    const { home, answerId, model, context, forcedSkill, help } = input;
+    const { home, answerId, model, context, help } = input;
     const helpDocuments = help ? HELP_DOCUMENTS[help] : undefined;
     const callDocuments: string[] | null = helpDocuments === null ? [] : null;
     const scoped = callDocuments !== null || (input.scoped ?? input.documentIds !== null);
@@ -1862,7 +1816,6 @@ export function createAnswers(options: AnswersOptions) {
       const ids = [...new Set(session.shownPassages().map((each) => each.passageId))];
       return ids.length > 0 ? { readPassages: ids } : {};
     };
-    let skills: SkillSession | null = null;
     const searched = inScope(options.documents, documentIds);
     const inAssistant = !outside && input.assistant !== undefined;
     const mindIn = input.assistant?.focused?.mindId ?? null;
@@ -2272,7 +2225,7 @@ export function createAnswers(options: AnswersOptions) {
       active.delete(answerId);
       writingChanged();
       controller.abort();
-      skills?.release();
+      // No Skill session to release.
       // A Tool call still running when the Answer stopped didn't finish; one still waiting for
       // the User never ran (aborting above withdrew its request).
       for (const call of toolCalls) {
@@ -2452,14 +2405,6 @@ export function createAnswers(options: AnswersOptions) {
     const commandApprovals = new Map<string, Extract<ToolCallToApprove, { tool: "run_command" }>>();
     /** The questions `ask_user` asked, by call, as they stand: for its card while it waits, and once it ends. */
     const userQuestions = new Map<string, UserQuestion>();
-    /** Keeps how a script's run went on its card. */
-    const setScriptRun = (id: string, run: SkillScriptRun) => {
-      const call = toolCalls.find((each) => each.id === id);
-      if (finished || !call) return;
-      call.script = run;
-      writeSoon();
-    };
-
     /**
      * Asks the User about a call that may need it: approvals decide from the
      * call's Effects and the User's policy (see ../approvals). The wait races
@@ -2481,67 +2426,7 @@ export function createAnswers(options: AnswersOptions) {
       return allowed ? null : deniedResult(call);
     };
 
-    /** A Skill script that can't run: its card and the model say why. */
-    const cantRun = (toolCallId: string, error: unknown): never => {
-      const message = messageOf(error);
-      setScriptRun(toolCallId, scriptNotRun(message));
-      throw new Error(toldTheModel(error) ?? message);
-    };
-
-    /** Skill scripts the gate checked and let through, by call: their call runs what was checked. */
-    const allowedScripts = new Map<string, { script: SkillScript; args: string[] }>();
     let commandsOffered: ReturnType<typeof commandTools> | null = null;
-
-    /**
-     * `run_skill_script` at the gate: records its card, which shows the Skill,
-     * the script and the arguments; checks the script (a script file of a
-     * Skill this Answer may use, of a kind that can run here), so one that
-     * can't run is refused without asking; then asks about the call's
-     * `effects`, unless the Skill's scripts always run.
-     */
-    const scriptGate = async (
-      session: SkillSession,
-      { id: toolCallId, input, tainted, thirdParty }: GatedCall,
-      effects: Effect[],
-    ): Promise<string | null> => {
-      const shown = scriptCallInput(input);
-      const card: AnswerToolCall = {
-        id: toolCallId,
-        tool: SKILL_TOOLS.runScript,
-        source: "skill",
-        input: shown,
-        status: "running",
-        resultCount: null,
-      };
-      callStarted(card);
-      let script: SkillScript;
-      let args: string[];
-      try {
-        args = parseScriptArgs(input.args);
-        script = await session.script(shown.skill, shown.script);
-        options.scripts.check(script.path);
-      } catch (error) {
-        return cantRun(toolCallId, error);
-      }
-      const denied = await ask(
-        {
-          ...place,
-          answerId,
-          toolCallId,
-          subject: { kind: "skill-script", skillId: script.skillId },
-          skill: { id: script.skillId, name: script.skillName },
-          tool: SKILL_TOOLS.runScript,
-          script: script.path,
-          args,
-          effects,
-          tainted,
-          ...readReasons(thirdParty),
-        },
-        card,
-      );
-      if (denied === null) allowedScripts.set(toolCallId, { script, args });
-      return denied;
-    };
 
     /**
      * Commands are checked one at a time, each after the User answered the one before, so a call
@@ -2689,8 +2574,6 @@ export function createAnswers(options: AnswersOptions) {
             resultCount: null,
           },
         );
-      } else if (tool.name === SKILL_TOOLS.runScript && skills) {
-        denied = await scriptGate(skills, call, tool.effects(input));
       } else if (tool.name === COMMAND_TOOLS.run && commandsOffered) {
         denied = await commandGate(commandsOffered, call);
       } else if (!tool.effects(input).every(runsByDefault)) {
@@ -2716,76 +2599,6 @@ export function createAnswers(options: AnswersOptions) {
       tool.provider.kind !== "connector" &&
       tool.name !== SKILL_TOOLS.runScript &&
       tool.effects({}).every(runsByDefault);
-
-    /**
-     * `run_skill_script`'s call, once the gate let it through: runs the script
-     * it checked, stopping it if the Answer stops. Its card keeps how the run
-     * went, or why it couldn't run. A script the gate didn't let through never runs.
-     */
-    const runScript = async ({ toolCallId, signal }: ToolCallContext): Promise<string> => {
-      const allowed = allowedScripts.get(toolCallId);
-      allowedScripts.delete(toolCallId);
-      if (!allowed) return cantRun(toolCallId, "The script wasn't allowed to run.");
-      const { script, args } = allowed;
-      // Turned off since the Answer started.
-      if (!options.scripts.enabled()) {
-        return cantRun(
-          toolCallId,
-          "Skill scripts are turned off in Settings, so the script didn't run.",
-        );
-      }
-      const timeoutSeconds = options.scripts.timeoutSeconds();
-      let run: SkillScriptRun;
-      try {
-        run = await options.scripts.run({
-          skillDir: script.skillDir,
-          script: script.path,
-          args,
-          timeoutMs: timeoutSeconds * 1000,
-          signal: AbortSignal.any([signal, controller.signal]),
-          language: options.interfaceLanguage(),
-        });
-      } catch (error) {
-        return cantRun(toolCallId, error);
-      }
-      setScriptRun(toolCallId, run);
-      return scriptResultText(script.path, run, timeoutSeconds);
-    };
-
-    /** Opens the Answer's Skills, loading the forced one, shown as its Tool call; false if it failed. */
-    const openSkills = async (): Promise<boolean> => {
-      if (forcedSkill) {
-        callStarted({
-          id: FORCED_SKILL_CALL,
-          tool: SKILL_TOOLS.use,
-          source: "skill",
-          input: { name: forcedSkill },
-          status: "running",
-          resultCount: null,
-          forced: true,
-        });
-      }
-      try {
-        const session = await options.skills.openSession(forcedSkill);
-        if (finished) {
-          session.release();
-          return false;
-        }
-        skills = session;
-      } catch (error) {
-        if (forcedSkill) callFinished(FORCED_SKILL_CALL, false, null);
-        finish({
-          status: "failed",
-          error: {
-            kind: "unknown",
-            message: error instanceof Error ? error.message : String(error),
-          },
-        });
-        return false;
-      }
-      if (forcedSkill) callFinished(FORCED_SKILL_CALL, true, null);
-      return true;
-    };
 
     let settleMinds = async (_failed: boolean): Promise<void> => undefined;
     const run = async () => {
@@ -3093,7 +2906,6 @@ export function createAnswers(options: AnswersOptions) {
         showPhase();
       }
       sentAt = Date.now();
-      if (!(await openSkills()) || !skills) return;
       const sharedWindow = heard?.screen;
       if (finished) return;
       const usePicture =
@@ -3132,21 +2944,7 @@ export function createAnswers(options: AnswersOptions) {
           }
         }
       }
-      const { listed, forced } = skills;
-      const opened: SkillSession = skills;
-      // The Tools of the providers the core registered (the Connectors that are on), next to
-      // the Documents' and the Skills'. A Connector's Tool asks the User first unless it needn't
-      // (see `gate`).
       const provided: Tool[] = [];
-      // The Question's language stays the Answer's while the Skill it follows names none; a help
-      // button and a check have their own rules for it (#1273).
-      const keepsQuestionsLanguage = !help && input.toolSet !== "check";
-      let skillNamesNoLanguage = false;
-      const followed = <T extends { instructions: string }>(skill: T): T => {
-        skillNamesNoLanguage = !skillSetsLanguage(skill.instructions);
-        return skill;
-      };
-      if (forced) followed(forced);
       let readable: { ids: string[] | null } | undefined;
       const turn = {
         readable: (documentId: string) => {
@@ -3682,24 +3480,7 @@ export function createAnswers(options: AnswersOptions) {
               }),
             ]
           : [];
-      // Scripts can run when a Skill has some, unless the User turned them off.
-      const scripts = !outside && opened.hasScripts && options.scripts.enabled();
-      const fromSkills: Tool[] =
-        listed.length > 0 || (forced && forced.files.length > 1)
-          ? skillTools({
-              loadable: listed.length > 0,
-              useSkill: async (name) =>
-                loadedSkillText(followed(await opened.load(name)), { withFiles: true, scripts }),
-              skill: (name) => opened.skill(name),
-              readSkillFile: (skill, path) => opened.readFile(skill, path),
-              ...(scripts && {
-                scripts: {
-                  access: (skillDir) => options.scripts.access(skillDir),
-                  run: (_input, call) => runScript(call),
-                },
-              }),
-            })
-          : [];
+      const fromSkills: Tool[] = [];
       const watchLoading = async (loaded: () => Promise<boolean | null>) => {
         for (let first = true; !finished && !responded; first = false) {
           const ready = await loaded().catch(() => null);
@@ -4045,7 +3826,6 @@ export function createAnswers(options: AnswersOptions) {
             inAssistant && !help ? SEARCH_SCOPE_RULE : "",
             stillReadingNote(options.documents.reading(documentIds)),
             coverageInstructions(coverage, asked.each, coverageSized),
-            skillInstructions(listed, forced, withSkillTools, scripts),
             connectorTools ? connectorInstructions(fromConnectors, mode === "no-documents") : "",
             sourcesInstructions(sourceTools),
             webInstructions(withWebTools),
@@ -4134,9 +3914,6 @@ export function createAnswers(options: AnswersOptions) {
         ...(help === "question" && { askedLines: helpAskedLines }),
         ...(asksAnew && { asksAnew }),
         ...(input.outputKind && { outputKind: input.outputKind }),
-        ...(keepsQuestionsLanguage && {
-          languageNote: () => (skillNamesNoLanguage ? skillLanguageNote(language) : null),
-        }),
         thirdParty: contextReasons,
         support: startingSupport(prepared.support, supportByModel.get(learntKey)),
         writeThenCite: writeFirst,
@@ -4563,10 +4340,8 @@ export function createAnswers(options: AnswersOptions) {
     const choice = picked && options.providerExists(picked.providerId) ? picked : undefined;
     const readiness = await options.readiness(choice);
     if (!readiness.ready) return { asked: false, reason: "not-ready", readiness };
-    // A forced Skill that is off or gone: say so rather than answer without it.
-    const skillState = forcedSkill ? options.skills.availability(forcedSkill) : "enabled";
-    if (forcedSkill && skillState !== "enabled") {
-      return { asked: false, reason: "skill-unavailable", skill: forcedSkill, state: skillState };
+    if (forcedSkill) {
+      return { asked: false, reason: "skill-unavailable", skill: forcedSkill, state: "removed" };
     }
     return {
       model: { providerId: readiness.provider.id, modelId: readiness.modelId },

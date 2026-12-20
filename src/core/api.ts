@@ -9595,39 +9595,6 @@ export type SkillSaveProblem =
 
 export type SkillSaveResult = { ok: true; skill: Skill } | { ok: false; problem: SkillSaveProblem };
 
-export interface DraftSkillInput {
-  /** Chosen by the caller, so it can stop the request (`cancelSkillDraft`). */
-  requestId: string;
-  /** The Mind the User just worked in. Its own chat model drafts the Skill, else the default. */
-  mindId: string;
-}
-
-/** What drafting a Skill from a Mind did. */
-export type DraftSkillResult =
-  /** The model's draft, for the User to edit before it is saved. */
-  | { kind: "drafted"; draft: SkillDraft }
-  /** Nothing was sent: the Mind has no Notes, Questions or Answers to learn from. */
-  | { kind: "empty" }
-  /** Nothing was sent: the model can't be used now (local mode included), and `readiness` says why. */
-  | { kind: "not-ready"; readiness: Extract<ChatReadiness, { ready: false }> }
-  /** The User stopped it (`cancelSkillDraft`), or declined to send the Mind's text. */
-  | { kind: "cancelled" }
-  /** The model failed, or gave a draft that couldn't be read. */
-  | { kind: "failed"; error: ProviderError };
-
-/** How Skill scripts run. */
-export const SKILL_SCRIPT_LIMITS = {
-  /** How long a script may run when the User hasn't chosen (`DeviceSettings.skillScriptTimeoutSeconds`). */
-  defaultTimeoutSeconds: 60,
-  minTimeoutSeconds: 1,
-  maxTimeoutSeconds: 3600,
-  /** Of each of the standard output and the error output: what the model and the card get. */
-  maxOutputBytes: 20_000,
-  /** Arguments one run may have, and characters in all of them together. */
-  maxArgs: 100,
-  maxArgsChars: 20_000,
-} as const;
-
 /** How big a Skill may be. Checked before anything is imported. */
 export const SKILL_LIMITS = {
   /** All its files together, uncompressed; a zip file itself may be no larger either. */
@@ -9955,7 +9922,6 @@ export interface OllamaPullProgress {
 export const dataKinds = [
   "blocks",
   "passages",
-  "tool-results",
   "tool-arguments",
   "document-text",
   "queries",
@@ -9972,14 +9938,12 @@ export const dataKinds = [
   "web-searches",
   "verified-document",
   "references",
-  "connector-search",
   "meeting-audio",
   "meeting-words",
   "document-names",
   "other-minds",
   "live-transcript",
   "pictures",
-  "skill-files",
   "analysis-results",
   "source-quotes",
   "note-catalogue",
@@ -10038,9 +10002,6 @@ export type DataKind = (typeof dataKinds)[number];
  * - "web-search": what an Answer searches the web for, written by the model
  *   from the Question, to the provider of the model it is asked with, whose
  *   own web search runs it (#128). None in local mode.
- * - "connector-registry": the words the User types in Settings › Connectors'
- *   search, to the official MCP Registry, which finds community Connectors
- *   (#148). Asked the first time they search; none in local mode.
  * - "transcription": a Meeting's audio while it records, other people's
  *   voices included, to the cloud transcription service the User chose in
  *   Settings › Meetings or on the first-meeting sheet (#141), with the
@@ -10062,7 +10023,6 @@ export type DataKind = (typeof dataKinds)[number];
  */
 export const dataFlowIds = [
   "chat",
-  "connectors",
   "embeddings",
   "rerank",
   "suggestions",
@@ -10073,7 +10033,6 @@ export const dataFlowIds = [
   "checks",
   "agents",
   "web-search",
-  "connector-registry",
   "transcription",
   "calendars",
   "decision-checks",
@@ -10243,10 +10202,6 @@ export interface PageSetup {
  * - "copilot-sign-in": signing in with GitHub for Copilot, renewing it, and
  *   reading the account's name and the plan's models; listed once the User
  *   has started signing in.
- * - "remote-connectors": connecting to each remote Connector that is on, and
- *   signing in to it: its server, and the authorization server it names
- *   (discovery, registration, tokens). One entry per server. Tool calls, which
- *   carry the User's content, are the "connectors" data flow.
  * - "usage-data": anonymous product events (src/core/usageEvents.ts), only
  *   while the User agrees, and only from a copy built with an analytics
  *   project (see `PrivacySettings.usageData`).
@@ -10265,7 +10220,6 @@ export const networkTrafficIds = [
   "chatgpt-sign-in",
   "claude-sign-in",
   "copilot-sign-in",
-  "remote-connectors",
   "usage-data",
 ] as const;
 
@@ -10483,357 +10437,6 @@ export interface SaveJevSettingsInput {
   /** Left out: unchanged (at first, `JEV_DEFAULT_REVIEW_BAND`). */
   reviewBand?: JevReviewBand;
 }
-
-// ---------------------------------------------------------------------------
-// Connectors (MCP servers)
-
-/**
- * Where a Connector is:
- * - "off": the User turned it off, so its process isn't running (or, for a
- *   remote one, IncarnaMind isn't connected to it).
- * - "connecting": its process is starting, or IncarnaMind is connecting to it.
- * - "signing-in": remote: the User is signing in to it in their browser.
- * - "needs-sign-in": remote: the server wants a sign-in IncarnaMind doesn't
- *   have on this device: the User hasn't signed in, signed out, or renewing
- *   the sign-in failed (`signIn.expired`). Answers skip its Tools.
- * - "ready": connected; Answers can use its Tools (see `ApprovalPolicy` for which ask first).
- * - "error": it couldn't start or be reached, or it stopped (see `error`).
- * - "paused": remote: its server isn't on this computer, and "Keep everything
- *   on this computer" is on, so IncarnaMind isn't connected to it and Answers
- *   don't use it. It connects again once that is off.
- */
-export type ConnectorState =
-  | "off"
-  | "paused"
-  | "connecting"
-  | "signing-in"
-  | "needs-sign-in"
-  | "ready"
-  | "error";
-
-export type ConnectorErrorKind =
-  /**
-   * Its command, or the runtime the command needs, isn't installed or isn't
-   * on the PATH of the User's login shell (see `command` and `install`).
-   */
-  | "missing-command"
-  /** Its environment variables are kept in the keychain, and can't be read on this device. */
-  | "missing-secrets"
-  /** Its process started but didn't answer in time; or a remote server didn't. */
-  | "timed-out"
-  /** Its process exited, or closed the connection. */
-  | "stopped"
-  /** Remote: its server can't be reached, e.g. no network, or nothing answers at its URL. */
-  | "unreachable"
-  | "key-refused"
-  /** Anything else, e.g. it doesn't speak MCP. */
-  | "failed";
-
-/** Where a remote Connector failed, for the log (see `ConnectorError.step`). */
-export type ConnectorFailureStep = "headers" | "sign-in" | "connect" | "tools" | "call";
-
-export interface ConnectorError {
-  kind: ConnectorErrorKind;
-  /** "missing-command": the command that wasn't found, e.g. "npx". Null otherwise. */
-  command: string | null;
-  /** "missing-command": what to install to get it, when known, e.g. "Node.js". */
-  install: string | null;
-  /** Technical detail in English, e.g. the last lines the process wrote to its error output. */
-  message: string;
-  /** IncarnaMind will start it again by itself shortly, waiting longer after each failure. */
-  retrying: boolean;
-  /** Remote: where it failed: reading its stored headers, signing in, connecting, or listing Tools. */
-  step?: ConnectorFailureStep;
-  /** Remote: the HTTP status the server answered, when one did. */
-  status?: number;
-  /** Remote: the failure's own first line, with every header value and key-like token redacted. */
-  detail?: string;
-}
-
-/** A Tool a Connector offers. */
-export interface ConnectorTool {
-  /** As the Connector names it, e.g. "search_issues". */
-  name: string;
-  /** A display name, when the Connector gives one. */
-  title: string | null;
-  description: string;
-  /**
-   * The Connector says the Tool only reads and changes nothing (its
-   * `readOnlyHint` annotation). That is the Connector's claim, a hint, not
-   * something IncarnaMind can check. Answers call such a Tool without asking
-   * unless the User switched it to "ask"; every other Tool asks first, unless
-   * the User always allows it (see `ApprovalPolicy`).
-   */
-  readOnly: boolean;
-}
-
-interface ConnectorBase {
-  /** A random UUID generated on this device. */
-  id: string;
-  /** Unique among Connectors, ignoring case. Answers see its Tools under this name. */
-  name: string;
-  /** The User turned it on. Off, it isn't running or connected, and Answers don't use it. */
-  enabled: boolean;
-  state: ConnectorState;
-  /** Set when `state` is "error". */
-  error: ConnectorError | null;
-  /** Its Tools, as of when it last connected; null before it has. Null while it is off. */
-  tools: ConnectorTool[] | null;
-  /** ISO 8601, UTC. */
-  createdAt: string;
-  /** ISO 8601, UTC. */
-  updatedAt: string;
-}
-
-/**
- * A local Connector: a program on this computer, started with the User's
- * login-shell environment and spoken to over its standard input and output.
- */
-export interface LocalConnector extends ConnectorBase {
-  transport: "stdio";
-  /** The program to run, e.g. "npx", found on the PATH of the User's login shell. */
-  command: string;
-  args: string[];
-  /**
-   * The names of the environment variables it is started with, e.g. API keys.
-   * Their values are kept in the keychain, never in the database, and never shown.
-   */
-  env: string[];
-}
-
-export type ConnectorSignInErrorKind =
-  /** Another program took the local port the browser comes back to. */
-  | "port-in-use"
-  /** The User didn't finish in the browser within a few minutes. */
-  | "timed-out"
-  /** The User cancelled in IncarnaMind. */
-  | "cancelled"
-  /** The service refused the sign-in, e.g. the User declined in the browser. */
-  | "denied"
-  /**
-   * The service can't register IncarnaMind by itself: the User registers an
-   * OAuth app with it and enters its client ID (`setConnectorClient`).
-   */
-  | "client-id-required"
-  /** This device can't store the sign-in securely (see `getSecretStorage`). */
-  | "secret-storage"
-  /** "Keep everything on this computer" is on and the sign-in's server isn't on this computer: nothing was sent. */
-  | "held-back"
-  | "failed";
-
-export interface ConnectorSignInError {
-  kind: ConnectorSignInErrorKind;
-  /** Technical detail in English. */
-  message: string;
-}
-
-/** A remote Connector's sign-in on this device. Its tokens are kept in the keychain, never the database. */
-export interface RemoteConnectorSignIn {
-  /** Tokens for it are stored on this device. */
-  signedIn: boolean;
-  /** Renewing the last sign-in failed, so its tokens were removed: the User signs in again. */
-  expired: boolean;
-  /**
-   * "Keep everything on this computer" is on, and the server this sign-in is
-   * with isn't on this computer (the MCP server's own is, or the Connector
-   * would be "paused"): it isn't renewed or started, its Tools aren't offered,
-   * and its tokens are kept for when that is off.
-   */
-  heldBack: boolean;
-  /** Why the last browser sign-in didn't work; null once one works or starts again. */
-  error: ConnectorSignInError | null;
-}
-
-/**
- * A remote Connector using Streamable HTTP or older SSE, with device-only
- * header secrets or browser sign-in (OAuth 2.1 with PKCE).
- */
-export interface RemoteConnector extends ConnectorBase {
-  transport: "http";
-  connection?: "http" | "sse";
-  headers?: string[];
-  /** Its MCP endpoint, e.g. "https://mcp.example.com/mcp". */
-  url: string;
-  /**
-   * The client ID of an OAuth app the User registered with the service, for
-   * one that can't register IncarnaMind by itself. Null otherwise.
-   */
-  clientId: string | null;
-  signIn: RemoteConnectorSignIn;
-}
-
-/** An external service the User has connected: an MCP server, local or remote. */
-export type Connector = LocalConnector | RemoteConnector;
-
-export interface AddLocalConnectorInput {
-  /** Trimmed; must not be empty, nor another Connector's name (ignoring case). */
-  name: string;
-  /** The program to run, e.g. "npx", or a full path. */
-  command: string;
-  /** Defaults to none. */
-  args?: string[];
-  /** Environment variables to start it with, e.g. API keys. Their values go to the keychain, never the database. */
-  env?: Record<string, string>;
-}
-
-/** The OAuth app a User registered with a service that can't register IncarnaMind by itself. */
-export interface ConnectorClientInput {
-  clientId: string;
-  /** Only if the service gave the app one. It goes to the keychain, never the database. */
-  clientSecret?: string;
-}
-
-export interface AddRemoteConnectorInput {
-  /** Trimmed; must not be empty, nor another Connector's name (ignoring case). */
-  name: string;
-  /**
-   * Its MCP endpoint: an https URL, or http on this computer (e.g.
-   * "http://127.0.0.1:8000/mcp"). Its sign-in, if any, starts with `signInToConnector`.
-   */
-  url: string;
-  connection?: "http" | "sse";
-  headers?: Record<string, string>;
-  /** Only for a service that can't register IncarnaMind by itself (see `ConnectorClientInput`). */
-  client?: ConnectorClientInput;
-}
-
-/** A local Connector by its command, or a remote one by its `url`. */
-export type AddConnectorInput = AddLocalConnectorInput | AddRemoteConnectorInput;
-
-export type ConnectorSignInResult =
-  | { ok: true; connector: Connector }
-  | { ok: false; error: ConnectorSignInError };
-
-/**
- * One server of an `mcpServers` configuration (from Claude Desktop or
- * Cursor), and what importing it would do:
- * - "add": it is added as a Connector;
- * - "exists": a Connector with its name already exists (or the configuration
- *   lists the name twice), so it is skipped;
- * - "remote": it uses a transport IncarnaMind can't connect to;
- * - "invalid": it has neither a command nor a URL, or its arguments,
- *   environment or URL aren't valid.
- */
-export interface ConnectorImportEntry {
-  name: string;
-  /** A local server's command; null for a remote one. */
-  command: string | null;
-  args: string[];
-  /** The names of its environment variables. Their values go to the keychain. */
-  env: string[];
-  /** A remote server's URL. Absent for a local one. */
-  url?: string;
-  connection?: "http" | "sse";
-  headers?: string[];
-  /** Headers that read a value from the User's environment in the imported file: no value is stored. */
-  placeholders?: { header: string; variable: string }[];
-  action: "add" | "exists" | "remote" | "invalid";
-}
-
-export interface ConnectorImportResult {
-  /** The Connectors added, in the configuration's order. They start right away. */
-  added: Connector[];
-  /** The servers that weren't added, with why. */
-  skipped: ConnectorImportEntry[];
-}
-
-/** Words in each interface language, for data shipped beside the code, such as the Connectors directory. */
-export type LocalizedText = Record<Language, string>;
-
-/**
- * The directory's groups, by use, in the order Settings › Connectors shows
- * them: where the User's files are, financial data, legal research, medicine
- * and research, and work.
- */
-export const connectorDirectoryGroups = [
-  "files",
-  "financial-data",
-  "legal-research",
-  "medicine-and-research",
-  "work",
-] as const;
-export type ConnectorDirectoryGroup = (typeof connectorDirectoryGroups)[number];
-
-/**
- * How a Connector in the directory signs in:
- * - "browser": in the User's browser, IncarnaMind registering itself with the service;
- * - "own-app": in the browser too, but the service registers only the apps it
- *   knows: the User registers an OAuth app with it and enters its client ID
- *   (`ConnectorClientInput`) before signing in;
- * - "none": it needs no sign-in.
- */
-export type ConnectorDirectorySignIn = "browser" | "own-app" | "none";
-
-/**
- * A remote Connector IncarnaMind has reviewed, listed in Settings ›
- * Connectors before the User connects it. The list ships with the app as
- * data (src/core/connectors/directory.json).
- */
-export interface ConnectorDirectoryEntry {
-  /** Stable across versions of the list, e.g. "factset". */
-  id: string;
-  /** The service's name, which the Connector takes when it is added, e.g. "FactSet". */
-  name: string;
-  /** Who runs the server, e.g. "FactSet". */
-  publisher: string;
-  group: ConnectorDirectoryGroup;
-  /** One line on what it reads. */
-  summary: LocalizedText;
-  /**
-   * What the User needs from the service: their own subscription to a
-   * product (`{ product: "FactSet" }`), nothing ("free"), or null when that
-   * depends on their account, e.g. a free tier.
-   */
-  subscription: { product: string } | "free" | null;
-  /** Its MCP endpoint, an https URL. A Connector at this URL is this entry, connected. */
-  url: string;
-  signIn: ConnectorDirectorySignIn;
-  /**
-   * Its Tools as IncarnaMind reviewed them, shown before the User connects
-   * it: each one's name and whether it may change things. Absent when the
-   * service lists them only once signed in; its page then says they appear
-   * once it's connected.
-   */
-  tools?: { title: LocalizedText; changes: boolean }[];
-  /** Listed only in these interface languages, e.g. a service for Chinese Users. Absent: in every language. */
-  languages?: Language[];
-}
-
-/** How a community server from the MCP Registry runs on this computer: its package, through npx or uvx. */
-export interface ConnectorRegistryCommand {
-  command: string;
-  args: string[];
-  /** The environment variables it reads, e.g. an API key, for the User to fill in. */
-  env: string[];
-}
-
-/** A community server found in the official MCP Registry. Not reviewed by IncarnaMind. */
-export interface ConnectorRegistryServer {
-  /** Its name in the Registry, e.g. "io.github.example/zotero-mcp". */
-  id: string;
-  /** Its title, or else its name's last part. */
-  name: string;
-  /** Who published it: its name's namespace, e.g. "io.github.example". */
-  publisher: string;
-  description: string;
-  /** Its MCP endpoint, when it runs remotely at an https URL IncarnaMind can use as it is. */
-  url: string | null;
-  /** How it runs on this computer, when it has a package IncarnaMind can start. */
-  command: ConnectorRegistryCommand | null;
-  /** Its website or repository, to read about it. */
-  link: string | null;
-}
-
-/**
- * A search of the MCP Registry: the servers found, or why nothing was:
- * - "local-mode": Local mode is on, so nothing was sent;
- * - "declined": the User declined sending their search to the Registry;
- * - "unreachable": it couldn't be reached, e.g. no network;
- * - "service-error": it answered with an error, or something IncarnaMind can't read.
- */
-export type ConnectorRegistrySearch =
-  | { outcome: "found"; servers: ConnectorRegistryServer[] }
-  | { outcome: "failed"; reason: "local-mode" | "declined" | "unreachable" | "service-error" };
 
 // ---------------------------------------------------------------------------
 // Approvals (#38)
@@ -15604,74 +15207,6 @@ export interface CoreApi extends VersionsApi {
    */
   getCheckDecision(): Promise<CheckDecisionStatus>;
 
-  /** Connectors that are not deleted, in name order (ignoring case), each with its state. */
-  listConnectors(): Promise<Connector[]>;
-  /**
-   * Adds a Connector, turned on, and starts it: "connectors.changed" events
-   * follow its state. A local one's environment values, and a remote one's
-   * client secret, go to the keychain; if they can't be stored safely,
-   * nothing is added. A remote one that requires a sign-in ends up
-   * "needs-sign-in": nothing opens in the browser until `signInToConnector`.
-   */
-  addConnector(input: AddConnectorInput): Promise<Connector>;
-  /**
-   * Changes a local Connector's name, command, arguments and environment (an
-   * empty `env` keeps the saved values), and starts it again with them. Its
-   * Tools' approvals and its data-flow decision stay.
-   */
-  editConnector(connectorId: string, input: AddLocalConnectorInput): Promise<Connector>;
-  /** Turns a Connector on (starting it) or off (stopping its process, or disconnecting). */
-  setConnectorEnabled(connectorId: string, enabled: boolean): Promise<Connector>;
-  /** Starts a Connector that is on again, e.g. after an error. */
-  restartConnector(connectorId: string): Promise<Connector>;
-  /**
-   * Soft-deletes a Connector: stops it, removes its environment, client
-   * secret and sign-in from the keychain, and forgets the User's consent
-   * decision for it (for a remote one, unless another Connector uses the same server).
-   */
-  deleteConnector(connectorId: string): Promise<void>;
-  /**
-   * Signs in to a remote Connector that is on: discovers its authorization
-   * server, registers IncarnaMind with it if needed, opens the sign-in in the
-   * User's browser and waits for them, a few minutes at most. Its tokens go
-   * to the keychain. Starting again cancels a sign-in still waiting.
-   */
-  signInToConnector(connectorId: string): Promise<ConnectorSignInResult>;
-  /** Stops waiting for a remote Connector's browser sign-in. */
-  cancelConnectorSignIn(connectorId: string): Promise<void>;
-  /** Deletes a remote Connector's tokens from this device and disconnects it. */
-  signOutOfConnector(connectorId: string): Promise<Connector>;
-  /**
-   * Sets the OAuth app a remote Connector signs in with, for a service that
-   * can't register IncarnaMind by itself; null goes back to registering
-   * automatically. Either way it signs out first.
-   */
-  setConnectorClient(connectorId: string, client: ConnectorClientInput | null): Promise<Connector>;
-  /** Replaces device-only header secrets and restarts; an empty map removes them and disconnects. Values are never returned. */
-  setConnectorHeaders(connectorId: string, headers: Record<string, string>): Promise<Connector>;
-  /**
-   * What importing an `mcpServers` configuration (Claude Desktop's or
-   * Cursor's JSON, pasted or read from a file) would add, without adding anything.
-   */
-  previewConnectorImport(json: string): Promise<ConnectorImportEntry[]>;
-  /** Adds every server of an `mcpServers` configuration that the preview marks "add". */
-  importConnectors(json: string): Promise<ConnectorImportResult>;
-  /** The reviewed Connectors of Settings › Connectors' Browse, in the directory's order. Reads nothing from the network. */
-  listConnectorDirectory(): Promise<ConnectorDirectoryEntry[]>;
-  /**
-   * Adds a directory entry as a remote Connector named as the service, and
-   * starts it, as `addConnector` does, with the User's OAuth app for an
-   * "own-app" entry. A Connector already at the entry's URL is returned
-   * instead, turned on.
-   */
-  addConnectorFromDirectory(entryId: string, client?: ConnectorClientInput): Promise<Connector>;
-  /**
-   * Searches the official MCP Registry for community servers matching what
-   * the User typed (two letters or more), asking them the first time
-   * ("connector-registry" flow). Nothing is sent in Local mode.
-   */
-  searchConnectorRegistry(query: string): Promise<ConnectorRegistrySearch>;
-
   /**
    * The User's approval policies, for the approvals page: every Tool always
    * allowed, every Tool switched to "ask", and every Skill whose scripts
@@ -15769,15 +15304,6 @@ export interface CoreApi extends VersionsApi {
    * again with the same preview.
    */
   saveSkillExport(skillId: string): Promise<SavedExport>;
-  /**
-   * The chat model drafts a Skill from what the User just did in a Mind: its
-   * Notes, Questions and Answers, the latest weighing most. Sends on the
-   * "chat" flow once the User allows it to the model's service, and in local
-   * mode only a model on this computer is used. Nothing is saved.
-   */
-  draftSkillFromMind(input: DraftSkillInput): Promise<DraftSkillResult>;
-  /** Stops a `draftSkillFromMind` request. Stopping one that is gone does nothing. */
-  cancelSkillDraft(requestId: string): Promise<void>;
   /**
    * The names of the built-in Skills the User removed, which
    * `restoreBuiltInSkills` would install again. Empty when they are all there.
@@ -16777,12 +16303,6 @@ export interface CoreEvents {
    * the list as `listSkills` now returns it.
    */
   "skills.changed": Skill[];
-  /**
-   * Connectors were added, turned on or off, or deleted, or one's state or
-   * sign-in changed (connecting, signing in, ready, needs sign-in, error):
-   * the list as `listConnectors` now returns it.
-   */
-  "connectors.changed": Connector[];
   /** Approval policies were set or revoked: the list as `listApprovalPolicies` now returns it. */
   "approvals.changed": ApprovalPolicy[];
   /** A Tool call is waiting for the User's approval: its Answer shows an approval card, in every window. */
@@ -17177,8 +16697,6 @@ const methods: Record<CoreApiMethod, true> = {
   setDecisionKey: true,
   removeDecisionKey: true,
   getCheckDecision: true,
-  listConnectors: true,
-  addConnector: true,
   getExamples: true,
   isExampleDocument: true,
   offerExamples: true,
@@ -17189,20 +16707,6 @@ const methods: Record<CoreApiMethod, true> = {
   createExamples: true,
   removeExamples: true,
   restoreExamples: true,
-  editConnector: true,
-  setConnectorEnabled: true,
-  restartConnector: true,
-  deleteConnector: true,
-  signInToConnector: true,
-  cancelConnectorSignIn: true,
-  signOutOfConnector: true,
-  setConnectorClient: true,
-  setConnectorHeaders: true,
-  previewConnectorImport: true,
-  importConnectors: true,
-  listConnectorDirectory: true,
-  addConnectorFromDirectory: true,
-  searchConnectorRegistry: true,
   listApprovalPolicies: true,
   setApprovalPolicy: true,
   revokeApprovalPolicy: true,
@@ -17223,8 +16727,6 @@ const methods: Record<CoreApiMethod, true> = {
   createSkill: true,
   updateSkill: true,
   saveSkillExport: true,
-  draftSkillFromMind: true,
-  cancelSkillDraft: true,
   listRemovedBuiltInSkills: true,
   restoreBuiltInSkills: true,
   previewMindExport: true,

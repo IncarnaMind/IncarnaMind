@@ -2,12 +2,11 @@
 import { figureContextOf, readFigures } from "../../shared/figures";
 import { PDF_BLANK_FIELD, PDF_UNREAD_FIELD } from "../../shared/pdfFormText";
 import { CJK, nameKey } from "../../shared/text";
-import type { AskedTable, CitationSupport, SkillFile, UnreadFile, UnreadReason } from "../api";
+import type { AskedTable, CitationSupport, UnreadFile, UnreadReason } from "../api";
 import { partialUnreadNote } from "../documents/notRead";
 import { detectLanguage } from "../documents/textLanguage";
 import { LANGUAGE_NAMES, type Language } from "../language";
 import { asData, type PromptTag, tagged } from "../promptData";
-import type { LoadedSkill, SkillSummary } from "../skills";
 import { type JudgePart, judgePrompt } from "./judge";
 import { SET_ASIDE_MARK, UNPLACED_MARK } from "./sheetRows";
 
@@ -1221,105 +1220,4 @@ export function searchQueryPrompt(earlier: string, question: string): string {
     "",
     asData(`The Question: ${question}`, ["notebook"]),
   ].join("\n");
-}
-
-/** XML attribute text. */
-const attribute = (text: string) =>
-  text.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-
-/**
- * A Skill's files besides SKILL.md, for the model to read when its
- * instructions point to them, and its scripts to run when `scripts` can.
- */
-function skillFiles(files: readonly SkillFile[], scripts: boolean): string {
-  const others = files.filter((file) => file.path !== "SKILL.md");
-  if (others.length === 0) return "";
-  return [
-    "Its other files, which read_skill_file can read when the instructions point to them:",
-    ...others.map((file) =>
-      !file.script
-        ? `- ${file.path}`
-        : scripts
-          ? `- ${file.path} (a script: run_skill_script runs it when the instructions say to)`
-          : `- ${file.path} (a script: it can't be run here, but it can be read)`,
-    ),
-  ].join("\n");
-}
-
-/** A Skill's instructions, as `use_skill` gives them, or as a forced Skill is loaded up front. */
-export function loadedSkillText(
-  skill: LoadedSkill,
-  { withFiles, scripts = false }: { withFiles: boolean; scripts?: boolean },
-): string {
-  return [
-    `<skill name="${attribute(skill.name)}">`,
-    skill.instructions,
-    "</skill>",
-    ...(withFiles ? [skillFiles(skill.files, scripts)] : []),
-  ]
-    .filter(Boolean)
-    .join("\n");
-}
-
-const NAMES_A_LANGUAGE =
-  /\blanguage\b|English|Chinese|Mandarin|Cantonese|Spanish|French|German|Japanese|Korean|Portuguese|Russian|Arabic|Italian|Hindi|语言|中文|英文|英语|日语|日文|法语|德语|西班牙语|韩语/i;
-
-/** What the built-in Skills say (#892), which is what the note says: no language of their own. */
-const NO_LANGUAGE_OF_ITS_OWN =
-  /\blanguage (?:that |which )?the Question is written in|\bthe Question's language|\blanguage of the (?:Question|report)\b|\b(?:another|other|that) languages?\b/gi;
-
-/** Whether a Skill's instructions name a language to write in other than the Question's, so its choice stands (#1273). */
-export function skillSetsLanguage(instructions: string): boolean {
-  return NAMES_A_LANGUAGE.test(instructions.replace(NO_LANGUAGE_OF_ITS_OWN, ""));
-}
-
-/**
- * Said after a search's Passages while the Answer follows a Skill that names no language: the
- * Skill and the Passages both come after the instructions' own language line, and whatever
- * language they are in must not win over the Question's (#1273). `language` is the line
- * `languageInstruction` made.
- */
-export function skillLanguageNote(language: string): string {
-  return `The Skill's instructions don't change the language of your Answer. ${language.replace(/^- /, "")}`;
-}
-
-const SCRIPTS =
-  "When a Skill's instructions say to run one of its scripts, call run_skill_script with the Skill's name, the script's path and its arguments. The User approves each run first and may deny it: then carry on without it, don't run it again, and say what wasn't done.";
-
-/**
- * What the Answer may do with Skills. The enabled Skills are listed by name
- * and description only, when the model can load them with `use_skill`; a
- * forced Skill's instructions are there in full. `scripts`: the model can run
- * Skills' scripts with `run_skill_script`.
- */
-export function skillInstructions(
-  listed: readonly SkillSummary[],
-  forced: LoadedSkill | null,
-  skillTools: boolean,
-  scripts = false,
-): string {
-  const parts: string[] = [];
-  if (forced) {
-    parts.push(
-      `For this Question the User chose the Skill "${forced.name}": follow its instructions.`,
-      loadedSkillText(forced, { withFiles: skillTools, scripts: skillTools && scripts }),
-    );
-  }
-  if (skillTools && listed.length > 0) {
-    parts.push(
-      [
-        forced
-          ? "Other Skills, each with a name and what it is for:"
-          : "Skills give instructions for particular tasks. Each has a name and what it is for:",
-        "<skills>",
-        ...listed.map(
-          (skill) => `<skill name="${attribute(skill.name)}">${skill.description}</skill>`,
-        ),
-        "</skills>",
-        "When the Question is one a Skill is for, call use_skill with its name before answering, then follow what it loads.",
-      ].join("\n"),
-    );
-  }
-  if (skillTools && scripts) parts.push(SCRIPTS);
-  return parts.join("\n\n");
 }

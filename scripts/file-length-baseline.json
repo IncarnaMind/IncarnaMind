@@ -74,8 +74,6 @@
   "src/core/checkRecord/wallGate.ts": 522,
   "src/core/checkpoints/index.ts": 358,
   "src/core/citedPages.ts": 490,
-  "src/core/connectors/auth.ts": 445,
-  "src/core/connectors/index.ts": 1494,
   "src/core/consent.ts": 412,
   "src/core/conversations/index.ts": 1444,
   "src/core/core.ts": 9678,
