@@ -197,11 +197,12 @@ async function withAgents(
   for (const words of ["What does the log say about the ferry?", "And the market hall?"])
     expect(await askedInNote(window, first, notes[1]?.title ?? "", words)).toMatchObject({
       outcome: "landed",
+      client: "claude-code",
     });
   await setUpCodex(window);
   expect(
     await askedInNote(window, second, notes[2]?.title ?? "", "Sum up the visits for me."),
-  ).toMatchObject({ outcome: "landed" });
+  ).toMatchObject({ outcome: "landed", client: "codex" });
   await waitingChangeAndCanvas(window, citations[0]?.quote ?? "");
   const picture = Array.from(
     noteUpdate([
@@ -402,7 +403,9 @@ test("killed while reading Documents", async () => {
     .poll(
       async () => {
         const documents = await viaCore(window, (core) => core.listDocuments(), null);
-        const reading = documents.filter((d) => !["ready", "failed", "no-text"].includes(d.status));
+        const reading = documents.filter(
+          (d) => !["ready", "failed", "no-text", "unreadable"].includes(d.status),
+        );
         return (
           documents.length - before >= files.length &&
           reading.length > 0 &&
@@ -413,7 +416,7 @@ test("killed while reading Documents", async () => {
     )
     .toBe(true);
   const left = (await viaCore(window, (core) => core.listDocuments(), null)).filter(
-    (d) => !["ready", "failed", "no-text"].includes(d.status),
+    (d) => !["ready", "failed", "no-text", "unreadable"].includes(d.status),
   ).length;
   await forceQuit(app);
   await writeFile(

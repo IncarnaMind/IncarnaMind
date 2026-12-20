@@ -4,6 +4,7 @@ import {
   CLAIM_CHECK_MARK,
   COMMENT_MARK,
   MIND_COMMENTS_FIELD,
+  PROPOSAL_ATTRIBUTE,
 } from "../../src/core/api";
 
 import { KEYED_MARKS, markKeyOf } from "../../src/shared/markKeys";
@@ -52,24 +53,28 @@ function checkOf(check: Extract<Run, { check: unknown }>["check"], documentId: s
   };
 }
 
-function paragraphOf(runs: readonly Run[], comments: Y.Map<unknown>): Y.XmlElement {
+function appendParagraph(
+  blocks: Y.XmlFragment,
+  runs: readonly Run[],
+  comments: Y.Map<unknown>,
+): void {
   const paragraph = new Y.XmlElement("paragraph");
+  blocks.push([paragraph]);
   paragraph.setAttribute("id", crypto.randomUUID());
-  const children: (Y.XmlText | Y.XmlElement)[] = [];
   let text: Y.XmlText | null = null;
   const textRun = () => {
     if (!text) {
       text = new Y.XmlText();
-      children.push(text);
+      paragraph.push([text]);
     }
     return text;
   };
   for (const run of runs) {
     if ("citation" in run) {
       const node = new Y.XmlElement("citation");
+      paragraph.push([node]);
       for (const [key, value] of Object.entries(run.citation))
         node.setAttribute(key, value as string);
-      children.push(node);
       text = null;
     } else if ("check" in run) {
       const at = textRun();
@@ -97,33 +102,30 @@ function paragraphOf(runs: readonly Run[], comments: Y.Map<unknown>): Y.XmlEleme
       at.insert(at.length, run.text);
     }
   }
-  paragraph.insert(0, children);
-  return paragraph;
 }
 
 /** A Note of these Blocks, as one Yjs update in the form the editor stores. */
 export function noteUpdate(blocks: readonly PlannedBlock[]): Uint8Array {
   const doc = new Y.Doc();
   const comments = doc.getMap(MIND_COMMENTS_FIELD);
-  doc.getXmlFragment("blocks").push(
-    blocks.map((block) => {
-      if ("picture" in block) {
-        const picture = new Y.XmlElement("picture");
-        picture.setAttribute("id", crypto.randomUUID());
-        picture.setAttribute("src", block.picture.src);
-        picture.setAttribute("alt", block.picture.alt);
-        return picture;
-      }
-      if ("heading" in block) {
-        const heading = new Y.XmlElement("heading");
-        heading.setAttribute("id", crypto.randomUUID());
-        heading.setAttribute("level", 2 as unknown as string);
-        heading.insert(0, [new Y.XmlText(block.heading)]);
-        return heading;
-      }
-      return paragraphOf(block.runs, comments);
-    }),
-  );
+  const fragment = doc.getXmlFragment("blocks");
+  for (const block of blocks) {
+    if ("picture" in block) {
+      const picture = new Y.XmlElement("picture");
+      fragment.push([picture]);
+      picture.setAttribute("id", crypto.randomUUID());
+      picture.setAttribute("src", block.picture.src);
+      picture.setAttribute("alt", block.picture.alt);
+    } else if ("heading" in block) {
+      const heading = new Y.XmlElement("heading");
+      fragment.push([heading]);
+      heading.setAttribute("id", crypto.randomUUID());
+      heading.setAttribute("level", 2 as unknown as string);
+      heading.insert(0, [new Y.XmlText(block.heading)]);
+    } else {
+      appendParagraph(fragment, block.runs, comments);
+    }
+  }
   return Y.encodeStateAsUpdate(doc);
 }
 
@@ -140,7 +142,23 @@ export interface NoteRead {
 
 const markName = (key: string): string => key.split("--")[0] ?? key;
 
+function readBlockProposal(element: Y.XmlElement, read: NoteRead): void {
+  const proposal = element.getAttribute(PROPOSAL_ATTRIBUTE) as {
+    id?: string;
+    request?: string;
+  } | null;
+  if (proposal && typeof proposal === "object") {
+    read.marks.push({
+      name: "proposalBlock",
+      id: proposal.id ?? "",
+      state: proposal.request ?? null,
+      on: element.nodeName,
+    });
+  }
+}
+
 function readElement(element: Y.XmlElement, read: NoteRead, line: string[]): void {
+  readBlockProposal(element, read);
   for (const child of element.toArray()) {
     if (child instanceof Y.XmlText) {
       for (const op of child.toDelta() as {

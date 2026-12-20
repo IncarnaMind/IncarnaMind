@@ -4,7 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { expect, type Page } from "@playwright/test";
 import { NOT_IN_A_FOLDER_ID } from "../../src/core/api";
-import { openFromAll } from "../all";
+import { openFromAll, searchAll } from "../all";
 import { askInNote, pointAndClick, recordMeeting, stopMeeting } from "../app";
 import { callTool, citeFound, publishCanvas } from "../canvases";
 import { viaCore } from "./layout";
@@ -52,9 +52,15 @@ const turnsOf = (window: Page, mindId: string) =>
     mindId,
   );
 
+/** Opens a Note from All, narrowing by its title so virtualised lists show it at any Library size. */
+export async function openNote(window: Page, title: string): Promise<void> {
+  await searchAll(window, title);
+  await openFromAll(window, title);
+}
+
 /** Asks in the Note's conversation, allows the first request's consent, and waits for its end. */
 export async function askedInNote(window: Page, mindId: string, title: string, words: string) {
-  await openFromAll(window, title);
+  await openNote(window, title);
   const before = await turnsOf(window, mindId);
   await askInNote(window, words);
   const consent = window.getByTestId("consent-dialog");

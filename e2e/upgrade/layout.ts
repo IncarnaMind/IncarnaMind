@@ -3,6 +3,8 @@ import { join } from "node:path";
 import type { ElectronApplication, Page } from "@playwright/test";
 import type { CoreBridge } from "../../src/core/api";
 
+export const DATABASE_FILE = "incarnamind.db";
+
 /**
  * Where an upgrade pass keeps its profiles, their copies and what each held: one folder in the
  * system's temporary folder, which the earlier version's run fills and the newer version's reads.

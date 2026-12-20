@@ -1,7 +1,7 @@
 // Loaded into the app's main process with --require (NODE_OPTIONS): stands in for the system's
 // message box, which no test can read or press, keeping what it would have shown and answering
 // its cancel button.
-const { writeFileSync } = require("node:fs");
+const { renameSync, writeFileSync } = require("node:fs");
 
 if (process.type === "browser") {
   const { dialog } = require("electron");
@@ -9,7 +9,10 @@ if (process.type === "browser") {
   const shown = [];
   const keep = (options) => {
     shown.push(options);
-    if (file) writeFileSync(file, JSON.stringify(shown, null, 1));
+    if (file) {
+      writeFileSync(`${file}.tmp`, JSON.stringify(shown, null, 1));
+      renameSync(`${file}.tmp`, file);
+    }
     return { response: options.cancelId ?? 0, checkboxChecked: false };
   };
   const optionsOf = (args) => args[args.length - 1];

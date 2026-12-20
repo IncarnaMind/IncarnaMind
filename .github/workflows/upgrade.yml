@@ -108,7 +108,7 @@ jobs:
         working-directory: now
         run: npx playwright test -c "$CONFIG" open.upgrade.ts
       - name: Open this build's data with the earlier release
-        if: always()
+        if: success()
         shell: bash
         working-directory: before
         run: npx playwright test -c "$CONFIG" refuse.upgrade.ts
