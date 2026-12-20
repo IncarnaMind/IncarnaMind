@@ -5,9 +5,10 @@ import type {
   FigureCheckAttributes,
 } from "../../src/core/api";
 import { type ClaimCheckNow, claimCheckShown, readClaimCheck } from "../../src/shared/claimChecks";
+import { checkWithParts, partWithResult, pendingPart } from "../../src/shared/claimParts";
 import {
   aggregateFigureStates,
-  beginFigureCheck,
+  emptyFigureFinding,
   readFigureFinding,
   settleFigureCheck,
 } from "../../src/shared/figureChecks";
@@ -179,69 +180,148 @@ for (const context of ["Revenue | FY 2025 | £m", "收入 | 2025年 | 百万元"
   });
 }
 
-test("a selected check preserves sibling evidence and the independent remainder", () => {
-  const sibling = { ...figure("revenue"), kept: true as const };
-  const selected = figure("profit", "contradicted");
-  const previous = check([sibling, selected], basis("unsupported"));
-  const pending = beginFigureCheck(
-    previous,
-    { ...basis(), request: "new" },
-    [sibling, selected],
-    new Set(["profit"]),
-  );
-  expect(pending.figures?.[0]).toEqual(sibling);
-  expect(pending.figures?.[1]).toMatchObject({ id: "profit", request: "new", state: "checking" });
-  expect(pending.figures?.[1]?.kept).toBeUndefined();
-  expect(pending.remainder).toEqual(previous.remainder);
-  const stopped = settleFigureCheck(pending, (child) => ({
-    ...child,
+describe("settleFigureCheck", () => {
+  const stop = (item: ClaimCheckBasis): ClaimCheckBasis => ({
+    ...item,
     state: "not-checked",
     reason: "stopped",
-  }));
-  expect(stopped.figures?.[0]).toEqual(sibling);
-  expect(stopped.figures?.[1]).toMatchObject({ state: "not-checked", reason: "stopped" });
-  expect(stopped.remainder).toEqual(previous.remainder);
-});
+    detail: "Run stopped",
+    checkedAt: "2026-10-29T00:00:00.000Z",
+  });
 
-test("checking one figure of a kept sentence leaves its other figures and prose kept", () => {
-  const first = figure("revenue");
-  const second = figure("profit");
-  const previous = { ...basis("contradicted"), kept: true as const };
-  const pending = beginFigureCheck(
-    previous,
-    { ...basis(), request: "new" },
-    [first, second],
-    new Set(["profit"]),
-  );
-  expect(pending.kept).toBeUndefined();
-  expect(pending.figures?.[0]?.kept).toBe(true);
-  expect(pending.figures?.[1]?.kept).toBeUndefined();
-  expect(pending.remainder?.kept).toBe(true);
-  expect(claimCheckShown(pending, now)).toEqual({ state: "checking" });
-});
+  test("settles a waiting check built without parts and leaves an already-settled one alone", () => {
+    const waiting: ClaimCheckAttributes = { ...basis("checking"), request: "run-2" };
+    expect(settleFigureCheck(waiting, stop)).toMatchObject({
+      request: "run-2",
+      state: "not-checked",
+      reason: "stopped",
+      detail: "Run stopped",
+      checkedAt: "2026-10-29T00:00:00.000Z",
+    });
 
-test("a legacy whole-sentence verdict cannot verify unselected figures or erase an unknown remainder", () => {
-  const first = figure("revenue");
-  const second = figure("profit");
-  const pending = beginFigureCheck(
-    basis(),
-    { ...basis(), request: "new" },
-    [first, second],
-    new Set(["profit"]),
-  );
-  expect(pending.figures?.[0]).toMatchObject({ state: "not-checked", reason: "unread" });
-  expect(pending.remainder).toBeUndefined();
-});
+    const finished = basis("supported");
+    expect(settleFigureCheck(finished, stop)).toEqual(finished);
+  });
 
-test("a full check reopens every child and explicitly checks its qualitative remainder", () => {
-  const first = { ...figure("revenue"), kept: true as const };
-  const pending = beginFigureCheck(
-    check([first], null),
-    { ...basis(), request: "new" },
-    [first],
-    null,
-  );
-  expect(pending.figures?.[0]).toMatchObject({ state: "checking", request: "new" });
-  expect(pending.figures?.[0]?.kept).toBeUndefined();
-  expect(pending.remainder).toMatchObject({ state: "checking", request: "new" });
+  test("without parts, settles only pending children of the same request and keeps siblings and remainder", () => {
+    const sibling = { ...figure("revenue"), kept: true as const };
+    const selected = { ...figure("profit", "checking"), request: "run-2" };
+    const otherRequest = { ...figure("other", "checking"), request: "run-1" };
+    const settledRemainder = basis("unsupported");
+    const waiting: ClaimCheckAttributes = {
+      ...basis("checking"),
+      request: "run-2",
+      figures: [sibling, selected, otherRequest],
+      remainder: settledRemainder,
+    };
+
+    const stopped = settleFigureCheck(waiting, stop);
+    expect(stopped).toMatchObject({ state: "not-checked", reason: "stopped" });
+    expect(stopped.figures?.[0]).toEqual(sibling);
+    expect(stopped.figures?.[1]).toMatchObject({
+      id: "profit",
+      state: "not-checked",
+      reason: "stopped",
+      detail: "Run stopped",
+    });
+    expect(stopped.figures?.[2]).toEqual(otherRequest);
+    expect(stopped.remainder).toEqual(settledRemainder);
+
+    const waitingRemainder: ClaimCheckAttributes = {
+      ...basis("checking"),
+      request: "run-2",
+      figures: [selected],
+      remainder: { ...basis("checking"), id: "sentence:remainder", request: "run-2" },
+    };
+    const stoppedAll = settleFigureCheck(waitingRemainder, stop);
+    expect(stoppedAll.remainder).toMatchObject({
+      id: "sentence:remainder",
+      state: "not-checked",
+      reason: "stopped",
+    });
+
+    const nullRemainder: ClaimCheckAttributes = {
+      ...basis("checking"),
+      request: "run-2",
+      figures: [selected],
+      remainder: null,
+    };
+    expect(settleFigureCheck(nullRemainder, stop).remainder).toBeNull();
+  });
+
+  test("with parts, settles checking parts, figures and remainders while leaving settled parts unchanged", () => {
+    const split = sentence.indexOf("and");
+    const first = { kind: "fact" as const, span: { start: 0, end: split } };
+    const second = { kind: "fact" as const, span: { start: split, end: sentence.length } };
+    const rev = figure("revenue");
+    const prof = figure("profit");
+    const settledPart = partWithResult(first, {
+      verdict: "supported",
+      evidence: null,
+      says: null,
+      unsupported: null,
+      calculation: null,
+      citedCaseUnchecked: false,
+      citedCaseFound: false,
+      versions: [],
+      excluded: [],
+      figures: [
+        {
+          ...emptyFigureFinding(rev),
+          result: {
+            verdict: "supported",
+            kept: true,
+            evidence: null,
+            says: null,
+            unsupported: null,
+            calculation: null,
+            citedCaseUnchecked: false,
+            citedCaseFound: false,
+            versions: [],
+            excluded: [],
+          },
+        },
+      ],
+      remainder: null,
+    });
+    const checkingPart = {
+      ...pendingPart(second),
+      verdict: "checking" as const,
+      figures: [
+        {
+          ...emptyFigureFinding(prof),
+          result: { verdict: "checking" as const, versions: [], excluded: [] },
+        },
+      ],
+      remainder: { verdict: "checking" as const, versions: [], excluded: [] },
+    };
+    const waiting = checkWithParts({ ...basis("checking"), request: "run-2" }, [
+      settledPart,
+      checkingPart,
+    ]);
+
+    const stopped = settleFigureCheck(waiting, stop);
+    expect(stopped.state).toBe("not-checked");
+    expect(stopped.reason).toBe("stopped");
+    expect(stopped.parts?.[0]?.verdict).toBe("supported");
+    expect(stopped.parts?.[0]?.figures?.[0]?.result.kept).toBe(true);
+    expect(stopped.parts?.[1]).toMatchObject({
+      verdict: "not-checked",
+      reason: "stopped",
+      detail: "Run stopped",
+    });
+    expect(stopped.parts?.[1]?.figures?.[0]?.result).toMatchObject({
+      verdict: "not-checked",
+      reason: "stopped",
+      detail: "Run stopped",
+    });
+    expect(stopped.parts?.[1]?.remainder).toMatchObject({
+      verdict: "not-checked",
+      reason: "stopped",
+      detail: "Run stopped",
+    });
+
+    const alreadySettled = checkWithParts(basis("supported"), [settledPart]);
+    expect(settleFigureCheck(alreadySettled, stop)).toBe(alreadySettled);
+  });
 });
