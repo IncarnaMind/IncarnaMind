@@ -222,8 +222,6 @@
   "src/main/platform.ts": 1036,
   "src/main/programMeter.ts": 821,
   "src/main/qwen.ts": 323,
-  "src/main/runCode/runner.ts": 517,
-  "src/main/runCode/tar.ts": 338,
   "src/main/runLeftovers.ts": 740,
   "src/main/sandbox.ts": 539,
   "src/main/singleInstance.ts": 358,

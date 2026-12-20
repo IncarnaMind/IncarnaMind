@@ -1,15 +1,13 @@
 /**
- * Code host startup (`main/runCode/host.ts` `start`), line-based `unitLocation`
- * (`shared/locations.ts`), source-pack `quoteBoxes` and `sameLine` (`shared/citedPage.ts`),
- * slide `coversLocation` / `dedupeCoveredCitations` (`shared/citationStop.ts`),
- * `projectedContent` hard-break and calculated-figure atoms (`shared/inlineText.ts`), and
- * `createMeters` interval lifecycle (`main/programMeter.ts`).
+ * Line-based `unitLocation` (`shared/locations.ts`), source-pack `quoteBoxes` and
+ * `sameLine` (`shared/citedPage.ts`), slide `coversLocation` / `dedupeCoveredCitations`
+ * (`shared/citationStop.ts`), `projectedContent` hard-break and calculated-figure atoms
+ * (`shared/inlineText.ts`), and `createMeters` interval lifecycle (`main/programMeter.ts`).
  */
 import { describe, expect, onTestFinished, test, vi } from "vitest";
-import type { CapturePage, Executor } from "../../src/core";
+import type { CapturePage } from "../../src/core";
 import { createFakeCapture } from "../../src/core/meetings/fakeCapture";
 import { createMeters } from "../../src/main/programMeter";
-import { createCodeHost } from "../../src/main/runCode/host";
 import { answerBlocks, withAnswerChecks } from "../../src/shared/answerBlocks";
 import { projectedContent } from "../../src/shared/inlineText";
 import { connectLegacyAgent, resultText, startAgentsCore } from "../helpers/agents";
@@ -24,39 +22,7 @@ import { para, pptxOf, sp, txBody, xfrm } from "../helpers/pptx";
 import { fakePrinter } from "../helpers/printer";
 import { inProcessTranscriber, NO_TRANSCRIPTION_FILES, until } from "../helpers/transcription";
 
-describe("codeHost startup and programMeter timer lifecycle", () => {
-  test("starts createCodeHost with an OS executor, reports getPythonRuntime and registers python-runtime traffic", async () => {
-    const stubExecutor: Executor = {
-      level: "os",
-      run: async () => {
-        throw new Error("not expected to run");
-      },
-    };
-    const core = startCore(await createTempDataFolder(), {
-      executor: stubExecutor,
-      codeRuntime: createCodeHost({
-        python: {
-          file: "python-runtime-darwin-arm64.tar.zst",
-          python: "3.14.10",
-          platform: "darwin-arm64",
-          url: "https://github.com/IncarnaMind/IncarnaMind/releases/download/v0.1.0/python-runtime-darwin-arm64.tar.zst",
-          sha256: "a".repeat(64),
-          size: 1024,
-          packages: {},
-        },
-        font: null,
-        appVersion: "1.0.0-test",
-      }),
-    });
-    onTestFinished(() => core.close());
-
-    const status = await core.getPythonRuntime();
-    expect(status).not.toBeNull();
-    expect(status?.state).toBe("not-downloaded");
-    const traffic = await core.listNetworkTraffic();
-    expect(traffic.some((each) => each.id === "python-runtime")).toBe(true);
-  });
-
+describe("programMeter timer lifecycle", () => {
   test("starts and clears the polling interval in createMeters when a process is watched and unwatched", async () => {
     const setSpy = vi.spyOn(globalThis, "setInterval");
     const clearSpy = vi.spyOn(globalThis, "clearInterval");

@@ -79,9 +79,6 @@ export const messages = {
   "privacy.traffic.ollama-pull.tip":
     "When you choose a local model, Ollama downloads it from its library.",
   "privacy.traffic.on": "On",
-  "privacy.traffic.python-runtime": "Python download for analyses",
-  "privacy.traffic.python-runtime.tip":
-    "IncarnaMind’s own Python, which analyses of whole files run in, is downloaded once from where this version came from, the first time one runs. None of your files are sent.",
   "privacy.traffic.reranking-model": "Result-ordering model download",
   "privacy.traffic.reranking-model.tip":
     "Downloads the built-in ordering model once, when there are Documents to search, and its GPU version if your computer can use it.",

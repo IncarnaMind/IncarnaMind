@@ -187,8 +187,6 @@ export interface DocumentsCoreApi {
   readableQuote(input: ScannedQuoteInput): Promise<string | null>;
   /** The built-in text recognition model's download state (#397). */
   getTextRecognitionModel(): Promise<EmbeddingModelStatus>;
-  /** `run_code`'s Python, downloaded the first time code needs it (ADR-0025); null: this copy has none. */
-  getPythonRuntime(): Promise<EmbeddingModelStatus | null>;
   /**
    * Downloads the built-in text recognition model, or tries again after a
    * failure; once it is ready, Documents whose scanned pages couldn't be
@@ -626,7 +624,6 @@ export const documentsCoreApiMethods: Record<keyof DocumentsCoreApi, true> = {
   readScannedQuote: true,
   readableQuote: true,
   getTextRecognitionModel: true,
-  getPythonRuntime: true,
   downloadTextRecognitionModel: true,
   previewLinkedFolder: true,
   addLinkedFolder: true,

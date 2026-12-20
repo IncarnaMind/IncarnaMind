@@ -76,9 +76,6 @@ export const messages = {
   "privacy.traffic.ollama-pull": "下载本地模型",
   "privacy.traffic.ollama-pull.tip": "当你选择本地模型时，Ollama 会从它的模型库下载这个模型。",
   "privacy.traffic.on": "开",
-  "privacy.traffic.python-runtime": "下载数据分析用的 Python",
-  "privacy.traffic.python-runtime.tip":
-    "对整个文件运行数据分析时所用的 Python，只在第一次运行时从此版本的发布地址下载一次。你的文件不会发送出去。",
   "privacy.traffic.reranking-model": "下载重排序模型",
   "privacy.traffic.reranking-model.tip":
     "有文档可搜索时下载一次内置排序模型；如果这台电脑能用 GPU，还会下载它的 GPU 版本。",

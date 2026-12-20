@@ -13,8 +13,7 @@ export type EmbeddingModelState = "not-downloaded" | "downloading" | "ready" | "
  * Where the built-in models download from (#1578): Hugging Face, IncarnaMind's copy on
  * ModelScope, hf-mirror.com, IncarnaMind's copy on Cloudflare R2.
  */
-/** "github": the release a build of the app came from, which `run_code`'s Python downloads from (ADR-0025). */
-export type ModelSourceId = "huggingface" | "modelscope" | "hf-mirror" | "r2" | "github";
+export type ModelSourceId = "huggingface" | "modelscope" | "hf-mirror" | "r2";
 
 export interface EmbeddingModelError {
   /**
