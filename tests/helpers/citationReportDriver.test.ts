@@ -84,12 +84,21 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 });
 `;
 
+async function waitForFile(path: string, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (existsSync(path)) return true;
+    await new Promise((done) => setTimeout(done, 25));
+  }
+  return existsSync(path);
+}
+
 async function runDriverTurn(
   workDir: string,
   mode: "throw" | "ok",
 ): Promise<{
   messages: Record<string, unknown>[];
-  closedFile: string;
+  closedBeforeKill: boolean;
   timedOut: boolean;
 }> {
   const stubPath = join(workDir, "stub-mcp.mjs");
@@ -116,6 +125,7 @@ async function runDriverTurn(
   const messages: Record<string, unknown>[] = [];
   let buffer = "";
   let timedOut = false;
+  let closedBeforeKill = false;
 
   try {
     await new Promise<void>((resolveTurn) => {
@@ -149,12 +159,15 @@ async function runDriverTurn(
         })}\n`,
       );
     });
+    if (!timedOut) {
+      closedBeforeKill = await waitForFile(closedFile, 2_000);
+    }
   } finally {
     child.stdin.end();
     child.kill("SIGKILL");
   }
 
-  return { messages, closedFile, timedOut };
+  return { messages, closedBeforeKill, timedOut };
 }
 
 describe("citationReportDriver", () => {
@@ -169,7 +182,7 @@ describe("citationReportDriver", () => {
   it("closes the MCP client and sends an error result when a Tool throws", async () => {
     const dir = await mkdtemp(join(tmpdir(), "citation-driver-test-"));
     tempDirs.push(dir);
-    const { messages, closedFile, timedOut } = await runDriverTurn(dir, "throw");
+    const { messages, closedBeforeKill, timedOut } = await runDriverTurn(dir, "throw");
 
     expect(timedOut).toBe(false);
     const result = messages.find((msg) => msg.type === "result");
@@ -179,13 +192,13 @@ describe("citationReportDriver", () => {
       is_error: true,
     });
     expect(String(result?.result ?? "")).toContain("boom: read_mind failed");
-    await expect.poll(() => existsSync(closedFile), { timeout: 2_000 }).toBe(true);
+    expect(closedBeforeKill).toBe(true);
   });
 
   it("closes the MCP client and sends a success result when Tools succeed", async () => {
     const dir = await mkdtemp(join(tmpdir(), "citation-driver-test-"));
     tempDirs.push(dir);
-    const { messages, closedFile, timedOut } = await runDriverTurn(dir, "ok");
+    const { messages, closedBeforeKill, timedOut } = await runDriverTurn(dir, "ok");
 
     expect(timedOut).toBe(false);
     const result = messages.find((msg) => msg.type === "result");
@@ -195,6 +208,6 @@ describe("citationReportDriver", () => {
       is_error: false,
     });
     expect(String(result?.result ?? "")).toContain("[cite:abc12345]");
-    await expect.poll(() => existsSync(closedFile), { timeout: 2_000 }).toBe(true);
+    expect(closedBeforeKill).toBe(true);
   });
 });
