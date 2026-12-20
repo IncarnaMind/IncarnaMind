@@ -31,8 +31,9 @@ import { pageDate } from "../webPages";
 import { AreaModeContext } from "./areaSelection";
 import { citedPlaceGoneLine } from "./citedPlace";
 import { checksFile, FileCheckButton } from "./FileCheckButton";
-import { viewerMenuTools } from "./narrowToolsMenu";
+import { hasPdfNarrowTools, viewerMenuTools } from "./narrowToolsMenu";
 import { canOpenExternally, useOpenExternally } from "./openExternally";
+import { ViewerFindButton, ViewerFindMenuItem } from "./ViewerFindButton";
 
 /** What every view's toolbar needs from its tab: the Document shown, and whether it is a preview. */
 export interface ViewerFrame {
@@ -87,6 +88,8 @@ interface ViewerHeaderProps {
   placeGone?: boolean;
   /** View-specific tools moved into the `⋯` menu when the toolbar is too narrow to show them. */
   moreTools?: (close: () => void, width: number, hasCheck: boolean) => ReactNode;
+  /** Find in Document (#1464): a button in the toolbar, an item in `⋯` when that folds. */
+  find?: { open: boolean; toggle(): void };
 }
 
 const HeaderControls = createContext<((props: ViewerHeaderProps | null) => void) | null>(null);
@@ -132,6 +135,7 @@ function Toolbar({
   showingCited = false,
   placeGone = false,
   moreTools,
+  find,
 }: ViewerHeaderProps) {
   const t = useT();
   const language = useLanguage();
@@ -230,6 +234,19 @@ function Toolbar({
         document.status !== "no-text",
     );
 
+  const foldedTools = (close: () => void, width: number): ReactNode => {
+    const findItem =
+      find && hasPdfNarrowTools(width, hasCheckPill) ? (
+        <ViewerFindMenuItem onFind={find.toggle} close={close} />
+      ) : null;
+    const own = moreTools?.(close, width, hasCheckPill) ?? null;
+    return findItem || own ? (
+      <>
+        {findItem}
+        {own}
+      </>
+    ) : null;
+  };
   return (
     <>
       <header
@@ -280,8 +297,14 @@ ${sourceOf(document)}`
           ) : null}
         </div>
         <div className="viewer-name-area">{document && <YourNoteLabel item={document} />}</div>
+        {fetchedAt && (
+          <span data-testid="viewer-web-fetched" className="viewer-meta">
+            {t("webPages.fetched", { date: pageDate(fetchedAt, language) })}
+          </span>
+        )}
         <div className="contents" inert={listInPlace}>
           {children}
+          {find && <ViewerFindButton open={find.open} onToggle={find.toggle} />}
         </div>
         {areaMode && (
           <button
@@ -301,11 +324,6 @@ ${sourceOf(document)}`
           >
             <AreaIcon />
           </button>
-        )}
-        {fetchedAt && (
-          <span data-testid="viewer-web-fetched" className="viewer-meta">
-            {t("webPages.fetched", { date: pageDate(fetchedAt, language) })}
-          </span>
         )}
         {document && !viewingOldVersion && (
           <FileCheckButton
@@ -338,7 +356,7 @@ ${sourceOf(document)}`
                 keep,
                 areaActive: areaMode?.active,
                 onToggleArea: areaMode ? () => areaMode.setActive(!areaMode.active) : undefined,
-                extra: !listInPlace ? (moreTools?.(close, width, hasCheckPill) ?? null) : null,
+                extra: listInPlace ? null : foldedTools(close, width),
                 close,
               });
             }}

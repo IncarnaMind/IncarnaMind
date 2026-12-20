@@ -113,6 +113,29 @@ export function scrollToShow(
   return before === fits ? start - held : end - size;
 }
 
+/**
+ * Whether the cells from `top`/`left` to `bottom`/`right` show whole in a grid scrolled as
+ * `view` is, past its `headers` and frozen panes (frozen cells always show).
+ */
+export function cellsInView(
+  view: { scrollTop: number; scrollLeft: number; clientHeight: number; clientWidth: number },
+  cells: { top: number; bottom: number; left: number; right: number },
+  axes: { rows: Axis; columns: Axis },
+  frozen: { rows: number; columns: number },
+  headers: { height: number; width: number },
+): boolean {
+  const { rows, columns } = axes;
+  const down =
+    cells.top <= frozen.rows ||
+    (rows.start(cells.top) - view.scrollTop >= rows.start(frozen.rows + 1) &&
+      rows.start(cells.bottom + 1) - view.scrollTop <= view.clientHeight - headers.height);
+  const across =
+    cells.left < frozen.columns ||
+    (columns.start(cells.left) - view.scrollLeft >= columns.start(frozen.columns) &&
+      columns.start(cells.right + 1) - view.scrollLeft <= view.clientWidth - headers.width);
+  return down && across;
+}
+
 /** Excel's line height for a font size: 11pt text sits in a 15pt (20px) row. */
 export function rowHeightFor(points: number, lines: number): number {
   return Math.round((lines * points * 4 * 15) / (3 * 11));

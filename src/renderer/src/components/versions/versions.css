@@ -29,10 +29,10 @@
     color: var(--color-ink);
   }
 
+  .version-chip:active,
   .version-chip[aria-expanded="true"] {
-    background: var(--color-hover);
+    background: var(--color-press);
     color: var(--color-ink);
-    outline: 2px solid var(--color-accent-wash);
   }
 
   .version-chip:focus-visible {

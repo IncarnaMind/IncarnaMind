@@ -4,6 +4,7 @@ import {
   Axis,
   borderCss,
   cellEdges,
+  cellsInView,
   fontCss,
   fontFamily,
   rowHeightFor,
@@ -140,5 +141,45 @@ describe("a cell's look", () => {
     });
     // Gridlines off.
     expect(cellEdges(at("B2"), at("C2"), at("B3"), false)).toEqual({ right: null, bottom: null });
+  });
+});
+
+describe("Find brings a match's cell into view only when it is out of view (#1464)", () => {
+  // 20px rows and 100px columns; a view 200px high and 448px wide, past 24px and 48px headers.
+  const axes = {
+    rows: new Axis(1, 10_000, 20, new Map()),
+    columns: new Axis(0, 50, 100, new Map()),
+  };
+  const headers = { height: 24, width: 48 };
+  const view = (scrollTop: number, scrollLeft = 0) => ({
+    scrollTop,
+    scrollLeft,
+    clientHeight: 200,
+    clientWidth: 448,
+  });
+  const cell = (row: number, column = 0) => ({
+    top: row,
+    bottom: row,
+    left: column,
+    right: column,
+  });
+  const none = { rows: 0, columns: 0 };
+
+  test("a cell in view whole is left where it is; one cut by an edge or far off is not", () => {
+    expect(cellsInView(view(0), cell(1), axes, none, headers)).toBe(true);
+    expect(cellsInView(view(0), cell(8), axes, none, headers)).toBe(true);
+    expect(cellsInView(view(0), cell(9), axes, none, headers)).toBe(false);
+    expect(cellsInView(view(0), cell(9000), axes, none, headers)).toBe(false);
+    expect(cellsInView(view(10), cell(1), axes, none, headers)).toBe(false);
+    expect(cellsInView(view(0), cell(1, 3), axes, none, headers)).toBe(true);
+    expect(cellsInView(view(0), cell(1, 4), axes, none, headers)).toBe(false);
+    expect(cellsInView(view(0, 400), cell(1, 4), axes, none, headers)).toBe(true);
+  });
+
+  test("frozen rows and columns always show; a cell under them is out of view", () => {
+    const frozen = { rows: 2, columns: 1 };
+    expect(cellsInView(view(5000), cell(2, 0), axes, frozen, headers)).toBe(true);
+    expect(cellsInView(view(20), cell(3, 1), axes, frozen, headers)).toBe(false);
+    expect(cellsInView(view(0), cell(3, 1), axes, frozen, headers)).toBe(true);
   });
 });
