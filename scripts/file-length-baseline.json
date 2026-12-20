@@ -181,7 +181,6 @@
   "src/core/skills/frontmatter.ts": 361,
   "src/core/skills/index.ts": 786,
   "src/core/sources/index.ts": 557,
-  "src/core/storage/migrations.ts": 3809,
   "src/core/suggestions/index.ts": 351,
   "src/core/tags/index.ts": 631,
   "src/core/transcription/channel.ts": 458,

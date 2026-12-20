@@ -1,11 +1,9 @@
-import type { Migration } from "./migrations";
+import type { Migration } from "./types";
 
-export const taskMigrations: readonly Migration[] = [
-  {
-    version: 196,
-    description:
-      "Stop the Tasks an earlier version left unfinished, which nothing runs now (#4689)",
-    sql: `
+export const migration: Migration = {
+  version: 196,
+  description: "Stop the Tasks an earlier version left unfinished, which nothing runs now (#4689)",
+  sql: `
       -- A research or comparison Task left running or paused can never go on: it is stopped,
       -- and the Document versions it kept are released, so the clean-up can forget them. A kind
       -- this version doesn't know is left alone.
@@ -25,5 +23,4 @@ export const taskMigrations: readonly Migration[] = [
         WHERE kind IN ('research', 'comparison')
           AND finished_at IS NULL AND deleted_at IS NULL;
     `,
-  },
-];
+};

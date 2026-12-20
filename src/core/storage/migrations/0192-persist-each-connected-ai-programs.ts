@@ -1,11 +1,10 @@
-import type { Migration } from "./migrations";
+import type { Migration } from "./types";
 
-export const ownAiMigrations: readonly Migration[] = [
-  {
-    version: 192,
-    description:
-      "Persist each connected AI program's last model list, model choice, own mode, and per-conversation chosen mode (#4442)",
-    sql: `
+export const migration: Migration = {
+  version: 192,
+  description:
+    "Persist each connected AI program's last model list, model choice, own mode, and per-conversation chosen mode (#4442)",
+  sql: `
       -- Last model list, chosen/last-ran model, and own mode observed per connected AI pairing
       -- (#4442), so the Note's box shows them before the first request after a restart without
       -- starting any program. Sync-ready: UUID id, ISO 8601 UTC timestamps, soft delete, no FK.
@@ -27,16 +26,4 @@ export const ownAiMigrations: readonly Migration[] = [
       -- other conversations of the same AI program.
       ALTER TABLE own_ai_conversations ADD COLUMN chosen_mode TEXT;
     `,
-  },
-  {
-    version: 193,
-    description:
-      "Persist structured Fix and composed request data on own_ai_turns so Not sent requests resend whole (#822)",
-    sql: "ALTER TABLE own_ai_turns ADD COLUMN request_payload TEXT;",
-  },
-  {
-    version: 194,
-    description: "Keep when a Note conversation request began (#4134)",
-    sql: "ALTER TABLE own_ai_turns ADD COLUMN started_at TEXT;",
-  },
-];
+};
