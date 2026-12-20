@@ -35,6 +35,7 @@ import {
   recordMeeting,
   removeDataFolder,
   savedPath,
+  setGroupBeside,
   setWindowSize,
   stopMeeting,
   useOutputLocation,
@@ -253,7 +254,11 @@ async function verifyCitationOpens(
     await expect
       .soft(window.getByTestId("viewer").first(), `${label}: viewer opens at cited place`)
       .toBeVisible({ timeout: 15_000 });
-    await window.keyboard.press("ControlOrMeta+w").catch(() => undefined);
+    // Close the side viewer group so subsequent parts keep the full Note width.
+    await setGroupBeside(window, false);
+    await expect(window.getByTestId("viewer"))
+      .toHaveCount(0, { timeout: 10_000 })
+      .catch(() => undefined);
     return true;
   }
   await window.keyboard.press("Escape").catch(() => undefined);
@@ -765,7 +770,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
           "part 2 Day report",
         );
         return {
-          happened: `300 paragraphs streamed in 30 writes (${refused} refused for the person's typing and written again); typed in another paragraph and in the Block being written; cancelled composition left nothing; changes ${pending ? `shown as ${cardCount} cards: first accepted, rest rejected` : `applied without cards (${proposed.ok ? "applied" : proposed.text})`}; undo ${undone === before ? "changed nothing" : "took text back"}, redo ${redone === before ? "brought it back" : "did not bring it back"}; tab closed and reopened ${end.fullText === redone ? "kept the text" : "changed the text"}; Citation ${openedCite ? "opened its place" : "did not open"}`,
+          happened: `300 paragraphs streamed in 30 writes (${refused} refused for the person's typing and written again); typed in another paragraph and in the Block being written; cancelled composition left nothing; changes ${pending ? `shown as ${cardCount} cards: first accepted, rest rejected` : `applied without cards (${proposed.ok ? (proposed.value?.status ?? "applied") : proposed.text})`}; undo ${undone === before ? "changed nothing" : "took text back"}, redo ${redone === before ? "brought it back" : "did not bring it back"}; tab closed and reopened ${end.fullText === redone ? "kept the text" : "changed the text"}; Citation ${openedCite ? "opened its place" : "did not open"}`,
           measure: `${end.blocks.length} Blocks, ${end.wordCount} words, ${end.citations.length} Citations`,
         };
       } finally {
@@ -794,7 +799,8 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       const lateId = await idOf(window, LATE_PDF_NAME);
       await openNote(window, "Day report");
       const editor = frontMind(window).getByTestId("mind-editor");
-      const check = window.getByTestId("note-check");
+      const checkBadge = window.getByTestId("note-head-badge");
+      const check = checkBadge.getByTestId("note-check");
       const progress = async () =>
         (await check.textContent())?.match(/([\d,]+) of ([\d,]+)/)?.[0] ?? "no count";
       const startCheck = async () => {
@@ -814,7 +820,7 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       };
       const stopCheck = async () => {
         const at = Date.now();
-        const stop = window.getByTestId("note-check-stop");
+        const stop = checkBadge.getByTestId("note-check-stop");
         if ((await check.getAttribute("data-state")) !== "checking" || (await stop.count()) === 0) {
           return `it had ended by itself (${(await check.getAttribute("title")) ?? "no title"})`;
         }
@@ -940,7 +946,9 @@ async function runDay(conversationFiles: boolean): Promise<void> {
       await window.keyboard.press("Escape");
       await expect(editor).toContainText("Open commitments", { timeout: 60_000 });
       const card = window.getByTestId("applied-change-card");
-      await pointAndClick(window, card.getByTestId("applied-card-undo"));
+      const undoButton = card.getByTestId("applied-card-undo");
+      await expect(undoButton).toBeVisible({ timeout: 20_000 });
+      await pointAndClick(window, undoButton);
       await expect.soft(editor).not.toContainText("Open commitments");
       await expect.soft(editor).toContainText("Meeting notes");
       const saved = await readSavedNoteFingerprint(window, meetingId);
