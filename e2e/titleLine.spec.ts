@@ -57,11 +57,11 @@ for (const language of ["en", "zh-CN"] as const) {
       language === "en"
         ? [
             "Title",
-            "Type / for headings, tables, code and math",
+            "Type / to insert or @ to link a document",
             "Harbour notes",
             "High water at noon.",
           ]
-        : ["标题", "输入“/”插入标题、表格、代码或公式", "港口笔记", "中午涨潮。"];
+        : ["标题", "输入“/”插入内容，或用“@”链接文档", "港口笔记", "中午涨潮。"];
 
     const first = await pressNewMind(window);
     await expect(first).toHaveAttribute("data-placeholder", placeholder);

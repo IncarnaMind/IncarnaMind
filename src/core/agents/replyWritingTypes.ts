@@ -43,6 +43,24 @@ export interface ReplyWritingHears {
   takeReplyWritingFailure?(): string | null;
 }
 
+/**
+ * Whether an active writing should ignore a not-done `tool` progress step because it belongs to
+ * the `start_writing` call that opened it (seen before `begin`, first late `start_writing` notice
+ * before any text, or a repeated update with that same id) rather than a new Tool call (#4392).
+ */
+export function isStartWritingNotice<TTurn extends ReplyWritingTurn>(
+  entry: ActiveReplyWriting<TTurn>,
+  step: { readonly name: string; readonly id?: string },
+): boolean {
+  if (step.id && entry.seenToolIdsAtStart.has(step.id)) return true;
+  if (step.name !== "start_writing" || entry.receivedSaid) return false;
+  if (!step.id) return true;
+  if (entry.lateStartToolId !== null) return false;
+  entry.lateStartToolId = step.id;
+  entry.seenToolIdsAtStart.add(step.id);
+  return true;
+}
+
 export interface ReplyWritingTurn {
   written: string;
   doing: NoteDoing | null;
@@ -103,8 +121,9 @@ export interface ActiveReplyWriting<TTurn extends ReplyWritingTurn> {
   ) => Promise<ReplyWritingLandResult | null>;
   readonly replyBeforeStart: string;
   readonly priorSegments: readonly string[];
-  readonly seenToolIdsAtStart: ReadonlySet<string>;
+  readonly seenToolIdsAtStart: Set<string>;
   readonly seenOwnIdsAtStart: ReadonlySet<string>;
+  lateStartToolId: string | null;
   readonly segment: ReplySegment;
   partId: string | undefined;
   segmentText: string;

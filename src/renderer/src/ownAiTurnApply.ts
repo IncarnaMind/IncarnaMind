@@ -252,6 +252,19 @@ export function patchDiscardedTurn<
   };
 }
 
+/** Whether `current` holds a different live turn that a late start response must not overwrite (#4104). */
+export function isOtherLiveTurn(
+  current: { turnId: string | null; state: string; queued: readonly string[] } | undefined,
+  turnId: string | null,
+): boolean {
+  return (
+    current !== undefined &&
+    current.turnId !== null &&
+    current.turnId !== turnId &&
+    (current.state === "working" || current.queued.length > 0)
+  );
+}
+
 /**
  * Turns a failed `restoreDiscardedInNote` error into Undo's own wording and keep policy (#822):
  * keeps the step for at most one retry so Undo is never stuck behind a persistent storage failure.

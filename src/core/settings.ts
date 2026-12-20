@@ -32,7 +32,6 @@ import {
   type SandboxProblem,
   type Settings,
   type SharePagePreferences,
-  SKILL_SCRIPT_LIMITS,
   TRANSCRIPTION_ROUTES,
   type TranscriptionRoute,
   type UserSettings,
@@ -244,10 +243,7 @@ const isGettingStarted = (value: unknown): value is GettingStarted =>
   );
 
 const isScriptTimeout = (value: unknown): value is number =>
-  typeof value === "number" &&
-  Number.isInteger(value) &&
-  value >= SKILL_SCRIPT_LIMITS.minTimeoutSeconds &&
-  value <= SKILL_SCRIPT_LIMITS.maxTimeoutSeconds;
+  typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 3600;
 
 const deviceScope: Scope<DeviceSettings> = {
   name: "device",
@@ -277,7 +273,7 @@ const deviceScope: Scope<DeviceSettings> = {
     work: [],
     setupFinished: false,
     skillScriptsEnabled: true,
-    skillScriptTimeoutSeconds: SKILL_SCRIPT_LIMITS.defaultTimeoutSeconds,
+    skillScriptTimeoutSeconds: 60,
     suggestionOffers: 0,
     tips: {},
     meetingSystemAudio: true,

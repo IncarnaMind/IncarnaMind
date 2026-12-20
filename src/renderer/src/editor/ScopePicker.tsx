@@ -1,4 +1,3 @@
-import { shift } from "@floating-ui/dom";
 import { type Editor, Extension, type Range } from "@tiptap/core";
 import type { EditorState } from "@tiptap/pm/state";
 import { PluginKey } from "@tiptap/pm/state";
@@ -35,6 +34,7 @@ import { useAppStore } from "../store";
 import { resolveDocPos } from "./docPos";
 import { inNoteText, listenForDocumentPickerKeys, takeTypedTrigger } from "./documentPicker";
 import { asOneStep } from "./editorUndo";
+import { suggestionMenu } from "./suggestionMenu";
 
 const DOCUMENTS_ONLY: readonly ChoiceKind[] = ["document"];
 
@@ -108,7 +108,7 @@ export const ScopePicker = Extension.create({
         // The list reads the Folders, Tags and Documents from the app store itself.
         items: () => [],
         command: ({ editor, range, props: choice }) => addChip(editor, range, choice),
-        floatingUi: { strategy: "fixed", middleware: [shift({ padding: 8 })] },
+        floatingUi: suggestionMenu,
         render: () => {
           let renderer: ReactRenderer<ChoiceListHandle, ScopePickerListProps> | null = null;
           let unmount: (() => void) | null = null;
@@ -286,7 +286,7 @@ export function ScopeChoiceList({
       role="listbox"
       data-testid="scope-picker"
       aria-label={t(kinds ? "scope.picker.documents" : "scope.picker.label")}
-      className="editor-menu scope-picker"
+      className="editor-menu suggestion-menu scope-picker"
     >
       {listed.length === 0 && (
         <p className="scope-picker-empty">

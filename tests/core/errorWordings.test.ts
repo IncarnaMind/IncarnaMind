@@ -29,13 +29,10 @@ const SENTENCES_LEFT: Record<string, number> = {
   "aiUseParse.ts": 5,
   "answers/checks/index.ts": 6,
   "answers/index.ts": 2,
-  "approvals.ts": 9,
   "checkpoints/index.ts": 2,
   "checkpoints/reason.ts": 1,
   "citationStyles/request.ts": 6,
   "citedPages.ts": 1,
-  "connectors/config.ts": 12,
-  "connectors/index.ts": 4,
   "consent.ts": 6,
   "conversations/index.ts": 10,
   "core.ts": 21,
@@ -69,7 +66,6 @@ const SENTENCES_LEFT: Record<string, number> = {
   "referenceRecords/index.ts": 6,
   "scope.ts": 2,
   "settings.ts": 5,
-  "skills/draft.ts": 3,
   "skills/index.ts": 6,
   "sources/index.ts": 8,
   "suggestions/index.ts": 6,
@@ -201,13 +197,6 @@ describe("the errors a User meets in each area", () => {
     await expect(core.importSkill("an-old-preview")).rejects.toMatchObject({
       wording: { key: "error.skill.previewExpired" },
     });
-    await expect(
-      core.setApprovalPolicy({
-        subject: { kind: "skill-script", skillId: "no-such-skill" },
-        policy: "always",
-        riskAccepted: true,
-      }),
-    ).rejects.toMatchObject({ wording: { key: "error.skill.notFound" } });
   });
 
   test("a claim too long to check, and a Checkpoint that is gone, say their wordings", async () => {

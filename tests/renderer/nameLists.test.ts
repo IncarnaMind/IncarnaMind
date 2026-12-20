@@ -54,12 +54,12 @@ describe("The sidebar's status for an add", () => {
   });
 });
 
-describe("The built-in Skills the User removed", () => {
-  const names = ["chronology", "earnings-review"];
+describe("The built-in meeting templates the User removed", () => {
+  const names = ["meeting-board", "meeting-team"];
 
   test("the button that restores them lists their titles", () => {
-    expect(removedBuiltInsLine(names, en, "en")).toBe("Removed: Chronology, Earnings review");
-    expect(removedBuiltInsLine(names, zh, "zh-CN")).toBe("已移除：事件时间线、业绩回顾");
+    expect(removedBuiltInsLine(names, en, "en")).toBe("Removed: Board meeting, Team sync");
+    expect(removedBuiltInsLine(names, zh, "zh-CN")).toBe("已移除：董事会会议、团队例会");
   });
 });
 

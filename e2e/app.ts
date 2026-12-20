@@ -217,13 +217,6 @@ export interface LaunchOptions {
    */
   sources?: string;
   /**
-   * A JSON file of Connectors directory entries in place of the list that
-   * ships with the app, e.g. one served by a local stand-in. A test build honours it.
-   */
-  connectorDirectory?: string;
-  /** Where the Connectors search asks the MCP Registry: a local stand-in. A test build honours it. */
-  connectorRegistry?: string;
-  /**
    * Where the ChatGPT plan signs in and asks: the origin of a local server
    * standing in for OpenAI (tests/helpers/fakeOpenAI.ts). A test build honours it.
    */
@@ -436,8 +429,6 @@ export async function launchApp(
     home,
     referenceLookup,
     sources,
-    connectorDirectory,
-    connectorRegistry,
     chatGpt,
     claude,
     claudeSignInMs,
@@ -510,9 +501,6 @@ export async function launchApp(
     INCARNAMIND_TEST_TESTER_BUILD: usageData?.testerBuild ? "1" : undefined,
     INCARNAMIND_TEST_REFERENCE_LOOKUP: referenceLookup,
     INCARNAMIND_TEST_SOURCES: sources,
-    INCARNAMIND_TEST_CONNECTOR_DIRECTORY: connectorDirectory,
-    // Nowhere, unless a test serves one: a search in a test never reaches the real Registry.
-    INCARNAMIND_TEST_CONNECTOR_REGISTRY: connectorRegistry ?? "http://127.0.0.1:9",
     INCARNAMIND_TEST_CHATGPT: chatGpt,
     INCARNAMIND_TEST_CLAUDE: claude,
     INCARNAMIND_TEST_CLAUDE_SIGN_IN_MS: claudeSignInMs ? String(claudeSignInMs) : undefined,
