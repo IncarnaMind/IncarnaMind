@@ -7,12 +7,7 @@
  */
 import type { LanguageModelV4CallOptions, LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { type LanguageModelMiddleware, wrapLanguageModel } from "ai";
-import type {
-  AnswerPathsOverride,
-  ChatModelFactory,
-  CheckPathsOverride,
-  Core,
-} from "../../src/core";
+import type { AnswerPathsOverride, ChatModelFactory, Core } from "../../src/core";
 import { estimateTokens } from "../../src/core/answers/context";
 import { CITE_RETRY_INSTRUCTIONS } from "../../src/core/answers/prompt";
 import type { ChatModelSpec } from "../../src/core/providers/models";
@@ -335,16 +330,12 @@ export function armSwitch() {
     retrievesFirst: () => current?.paths?.retrievesFirst,
     answersInOneReply: () => current?.paths?.answersInOneReply,
   };
-  const checkPaths: CheckPathsOverride = {
-    quickFirstLook: () => current?.checks?.quickFirstLook,
-  };
   return {
     chatModels:
       (inner: ChatModelFactory): ChatModelFactory =>
       (spec) =>
         wrapLanguageModel({ model: inner(current?.spec?.(spec) ?? spec), middleware }),
     answerPaths,
-    checkPaths,
     notesBeforeSpeakers: () => current?.notes?.beforeSpeakers,
     helpFormJudged: () => current?.helpFormJudged,
     quotesAsGiven: () => current?.quotesAsGiven,

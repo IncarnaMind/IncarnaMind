@@ -33,7 +33,6 @@ export async function readScannedPages(
   scanned: readonly number[],
   reading: PageReading,
   fields: ReadonlyMap<number, { text: string; anchors: Anchor[] }>,
-  keptBreaks: ReadonlyMap<number, ReadonlySet<number>>,
   sayEarly?: (pages: TextUnit[]) => Promise<void>,
 ): Promise<ExtractedText["unread"]> {
   const factory = document.canvasFactory as CanvasFactory;
@@ -45,7 +44,7 @@ export async function readScannedPages(
     ? reading.head
     : undefined;
   const headScans = head ? scanned.filter((number) => number <= head.pages).length : -1;
-  const sayHead = () => head?.read(pages.slice(0, head.pages), keptBreaks, pages.length);
+  const sayHead = () => head?.read();
   reading.progress(0, scanned.length, null);
   if (headScans === 0) sayHead();
   if (sayEarly && scanned.some((number) => !reading.keep.has(number))) {

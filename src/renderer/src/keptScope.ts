@@ -31,3 +31,14 @@ export function useMindScope(doc: Y.Doc | null | undefined): SearchScope | null 
   }, [doc]);
   return scope;
 }
+
+/** Moves keyboard focus to the Note's scope-chip remove control, or its input when none is shown. */
+export function focusNoteScope(mindId: string): void {
+  const box = document.querySelector(
+    `[data-testid="note-ask-box"][data-mind-id="${CSS.escape(mindId)}"]`,
+  );
+  (
+    box?.querySelector<HTMLElement>('[data-testid="note-ask-scope-remove"]') ??
+    box?.querySelector<HTMLElement>('[data-testid="note-ask-input"]')
+  )?.focus();
+}

@@ -594,15 +594,6 @@ export function createRecentlyDeleted(options: {
       purgeExpired(db, now(), documentText);
     },
 
-    /** See `CoreApi.revertDocumentTags`. Returns the Documents whose Tags changed. */
-    revertTags(input: unknown): string[] {
-      const links = parseTagLinkStates(input);
-      return db.transaction(() => {
-        checkLinks(links);
-        return tags.revert(links);
-      });
-    },
-
     /** See `CoreApi.deletePermanently`. Returns the Minds it deleted permanently. */
     deletePermanently(input: unknown): string[] {
       const refs: DeletedRef[] = parseRefs(input, "deletePermanently");

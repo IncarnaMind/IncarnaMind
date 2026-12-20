@@ -9,10 +9,8 @@ import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
 import { sortWordsOf } from "../../src/core/answers/checks/claims";
 import { readRestated } from "../../src/core/answers/checks/explanations";
-import { QUICK_REPLY } from "../../src/core/answers/checks/fastPaths";
 import { readPart, readRecordJudgement } from "../../src/core/answers/checks/recordCites";
 import { readBatchText } from "../../src/core/answers/checks/sentenceBatch";
-import { claimsReply, requestReply } from "../../src/core/answers/claimedChanges";
 import { FIGURES_REPLY } from "../../src/core/answers/figureRetry";
 import {
   byKey,
@@ -47,7 +45,6 @@ type StreamPart =
 
 const CLAIM = "The rent is £5,000 a month.";
 const QUOTE = "The rent is £5,000 per month, paid in advance.";
-const REPLIED = "The rent is £5,000 a month, as the lease says.";
 
 interface Question {
   reply: JudgeReply<unknown>;
@@ -87,7 +84,6 @@ const QUESTIONS: Partial<Record<JudgeQuestion, Question>> = {
     ]),
     unreadable: '{"verdicts":[{"number":1,"verdict":"supported"}]}',
   },
-  "quick-check": { reply: QUICK_REPLY, right: "Yes.", read: "yes", unreadable: "Yes, mostly." },
   "record-cite": {
     reply: lines(readRecordJudgement),
     right: "The Passage states the rent.\nJudgement: supported",
@@ -100,21 +96,6 @@ const QUESTIONS: Partial<Record<JudgeQuestion, Question>> = {
     read: new Map([[1, "claim"]]),
     unreadable: '{"1": "claim", "1": "no"}',
     stream: true,
-  },
-
-  "claimed-changes": {
-    reply: claimsReply(REPLIED, false),
-    right: JSON.stringify({
-      claims: [{ sentence: REPLIED, kind: "changed", about: "mind", backed: false }],
-    }),
-    read: { claims: ["changed"], commands: [], unsure: false },
-    unreadable: JSON.stringify({ verdict: "unbacked" }),
-  },
-  "request-done": {
-    reply: requestReply,
-    right: JSON.stringify({ asks_change: "yes", request: "done" }),
-    read: { asks_change: "yes", request: "done" },
-    unreadable: JSON.stringify({ request: "done" }),
   },
   "unmarked-quotes": {
     reply: CITED_REPLY,
@@ -363,11 +344,12 @@ describe("each question", () => {
 
 describe("the module", () => {
   test("a provider's own refusal is refused, and a right reply from the same provider is read", async () => {
-    expect(await (await ask("quick-check", { text: "Yes." })).judged).toMatchObject({
+    const recordCite = questionNamed("record-cite");
+    expect(await (await ask("record-cite", { text: recordCite.right })).judged).toMatchObject({
       ok: true,
-      value: "yes",
+      value: recordCite.read,
     });
-    expect(await (await ask("quick-check", { text: "", finish: "content-filter" })).judged).toEqual(
+    expect(await (await ask("record-cite", { text: "", finish: "content-filter" })).judged).toEqual(
       {
         ok: false,
         reason: "refused",
@@ -481,10 +463,7 @@ describe("the module", () => {
   });
 
   // protects=a structured reply the provider parses itself is held to the rule a reply read from text is: a key given twice alike is read, one that changes its mind can't be (#2895); fails_when=the provider's parse keeps the last of the two values and the reply is read; no_claim=which provider parses its own replies.
-  test.each([
-    ["claimed-changes", []],
-    ["working-text", ["working", "answer"]],
-  ] as const)(
+  test.each([["working-text", ["working", "answer"]]] as const)(
     "%s: a structured reply the provider parses itself is read once, as a reply read from text is",
     async (question, other) => {
       const { right, read } = questionNamed(question);
@@ -522,7 +501,7 @@ describe("the module", () => {
     const counted: TokenUsage[] = [];
     async function* events() {
       yield "started";
-      await (await ask("quick-check", { text: "Yes." })).judged;
+      await (await ask("removal-asked", { text: questionNamed("removal-asked").right })).judged;
       yield "judged";
       await (await ask("restate", { status: 500 })).judged;
       await (await ask("record-cite", { text: "Judgement: partly", finish: "length" })).judged;
@@ -545,7 +524,7 @@ describe("the module", () => {
         yield "started";
         yield "more";
       } finally {
-        await (await ask("quick-check", { text: "Yes." })).judged;
+        await (await ask("removal-asked", { text: questionNamed("removal-asked").right })).judged;
       }
     }
     for await (const event of countingJudges(events(), (usage) => counted.push(usage))) {

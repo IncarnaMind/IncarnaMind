@@ -30,7 +30,6 @@ import type {
   NoteQuestion,
   NoteTurnEvent,
 } from "../../src/core/api";
-import { antigravityReplyError } from "../../src/main/antigravityAcp";
 import { openAppHost } from "./appHost";
 import {
   type LiveProgramId,
@@ -54,6 +53,7 @@ import {
   type InspectedNote,
   inspectNoteSnapshot,
 } from "./noteInspect";
+import { detectWireProgramError, formatProgramError } from "./programError";
 import {
   type CheckToolCounts,
   type LiveShape,
@@ -110,6 +110,7 @@ interface ProfileArgs {
   firstDraws?: number[];
   firstDrawFirstSessionOnly?: boolean;
   conversationFiles?: boolean;
+  checkAfter?: boolean;
   workbookCols?: number;
   docCounts?: number[];
   questions?: number;
@@ -299,6 +300,8 @@ function parseArgs(argv: readonly string[], registeredShapes: readonly LiveShape
       out.firstDrawFirstSessionOnly = true;
     } else if (arg === "--conversation-files") {
       out.conversationFiles = true;
+    } else if (arg === "--check-after") {
+      out.checkAfter = true;
     } else if (arg === "--cols") {
       const n = Number(next().trim());
       if (!Number.isInteger(n) || n < 1) {
@@ -1452,26 +1455,17 @@ async function runStandaloneRepeat(options: {
         const turnReply = activeTurn.reply;
         activeTurn = null;
 
+        let promptResult: Record<string, unknown> | null = null;
+        let promptRejectError: string | null = null;
+        let promptTimedOut = false;
         if (outcome.status === "resolved") {
-          const result = outcome.value;
-          if (result.stopReason === "cancelled") {
-            errors.push("Standalone turn returned stopReason=cancelled");
-          }
-          if (options.programId === "antigravity" && antigravityReplyError(turnReply)) {
-            errors.push("Antigravity plan-limit");
-          }
-          if (turnReply.trim().length === 0) {
-            errors.push("Standalone turn produced empty reply");
-          }
-          if (testCase.writesNote === true) {
-            summarySucceeded = errors.length === 0;
-          }
+          promptResult = outcome.value;
         } else if (outcome.status === "rejected") {
-          errors.push(
-            outcome.error instanceof Error ? outcome.error.message : String(outcome.error),
-          );
+          promptRejectError =
+            outcome.error instanceof Error ? outcome.error.message : String(outcome.error);
           if (testCase.writesNote === true) summarySucceeded = false;
         } else {
+          promptTimedOut = true;
           errors.push(
             `Timeout after ${Math.round(options.timeoutMs / 1000)}s waiting for session/prompt`,
           );
@@ -1497,6 +1491,23 @@ async function runStandaloneRepeat(options: {
         const turnWire = allWire
           .slice(turnWireStartIdx)
           .filter((ev) => ev.mode === "standalone" && ev.tsMs <= finishedAtMs + 50);
+
+        const wireError = detectWireProgramError({
+          wireEvents: turnWire,
+          reply: turnReply,
+          programId: options.programId,
+          promptResult,
+        });
+        if (wireError) {
+          errors.push(formatProgramError(wireError));
+        } else if (promptRejectError) {
+          errors.push(`program error: ${promptRejectError}`);
+        } else if (!promptTimedOut && errors.length === 0 && turnReply.trim().length === 0) {
+          errors.push("Standalone turn produced empty reply");
+        }
+        if (testCase.writesNote === true) {
+          summarySucceeded = errors.length === 0;
+        }
 
         profiles.push(
           buildRequestProfile({
@@ -1592,6 +1603,7 @@ async function main() {
         "  --first-draw <list> Comma-separated first-draw sentence cap(s) for check-one / check-large (e.g. 3,2,1)",
         "  --first-draw-first-session-only  Limit the small first draw to the first arriving session only (default: off)",
         "  --conversation-files  Mirror reachable Documents and other Notes into library/ instead of reading Tools",
+        "  --check-after       Write request 2's reply into the Note and run the conversation's Check on it",
         "  --docs <n[,n...]>   Document counts for scalable Library shapes (e.g. 200 or 2000,10000)",
         "  --questions <n>     Questions per direction for multi-question shapes (e.g. 5 or 10)",
         "  --out <path>        Output Markdown report file (sibling .json written alongside)",
@@ -1831,6 +1843,9 @@ async function main() {
         ...(args.firstDraws ? { firstDraws: args.firstDraws } : {}),
         ...(args.firstDrawFirstSessionOnly ? { firstDrawFirstSessionOnly: true } : {}),
         ...(args.conversationFiles ? { conversationFiles: true } : {}),
+        ...(args.checkAfter ? { checkAfter: true } : {}),
+        keepData: args.keepData,
+        baseDataDir,
         ...(args.workbookCols !== undefined ? { workbookCols: args.workbookCols } : {}),
         timeoutMs,
         startedAt,

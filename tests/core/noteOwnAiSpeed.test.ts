@@ -653,11 +653,12 @@ describe("Note conversation own-AI speed and landed feedback (#4213)", () => {
       await acceptCurrent();
       await core.askInNote({ mindId, words: "Write create-mind-case into a new note." });
       await waitDone(5);
-      expect(proposeState.created?.done).toBeUndefined();
       if (files) {
+        expect(proposeState.created?.done).toBe(translate("en", "agents.create.done"));
         expect(proposeState.created?.uncited).toEqual([]);
         expect(proposeState.created?.left).toBeUndefined();
       } else {
+        expect(proposeState.created?.done).toBeUndefined();
         expect(
           Array.isArray(proposeState.created?.uncited) ? proposeState.created.uncited.length : 0,
         ).toBeGreaterThan(0);

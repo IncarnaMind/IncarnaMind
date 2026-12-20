@@ -12,9 +12,11 @@ export {
   clearPairingFilesWithRetry,
   conversationFilesCleanup,
 } from "./conversationFilesCleanup";
+export { wholeNoteCheckForTurn } from "./conversationFilesPrompt";
 export {
   type ConversationFilesCleaner,
   type ConversationFilesTurnHooks,
+  cleanConversationText,
   conversationInstructions,
   conversationPrompt,
   previewTurnReply,

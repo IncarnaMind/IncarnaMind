@@ -1,14 +1,5 @@
 import { anchorsOf, parseCellRef, type UnitText } from "./units";
 
-/** Builds a single-cell `rows` Location carrying its 0-based column span. */
-export const cellRowLocation = (sheet: string | null, row: number, column: number) => ({
-  kind: "rows" as const,
-  sheet,
-  from: row,
-  to: row,
-  columns: { from: column, to: column },
-});
-
 /** Parses a stored 0-based `{ from, to }` column span, or returns undefined if absent/invalid. */
 export function parseColumnSpan(value: unknown): { from: number; to: number } | undefined {
   if (typeof value !== "object" || value === null || !("from" in value) || !("to" in value)) {

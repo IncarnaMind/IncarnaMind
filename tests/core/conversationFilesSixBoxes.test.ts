@@ -422,8 +422,8 @@ describe("conversation files six open boxes (#4392)", { timeout: 60_000 }, () =>
 
   it("box 3: warm-lease Tool texts carry incarnamind-library/ because prepare runs before MCP access creation, and emit stale library/ if that order is reversed", async () => {
     let observedInstructions = "";
+    let observedStanding = "";
     let observedTools: { name: string; description?: string; inputSchema?: unknown }[] = [];
-    let observedPrompt = "";
     let searchRefusal = "";
     const convsDir = await createTempDataFolder();
     const occupied = new Set<string>();
@@ -431,8 +431,8 @@ describe("conversation files six open boxes (#4392)", { timeout: 60_000 }, () =>
     const env = await setupCoreEnv(
       async (agent, request) => {
         observedInstructions = agent.getInstructions?.() ?? "";
+        observedStanding = request.instructions;
         observedTools = (await agent.listTools()).tools;
-        observedPrompt = request.prompt;
         const refused = (await agent.callTool({
           name: "search",
           arguments: { query: "berth" },
@@ -481,7 +481,9 @@ describe("conversation files six open boxes (#4392)", { timeout: 60_000 }, () =>
       expect(observedInstructions).toContain(`${fallbackDir}/`);
       expect(observedInstructions).toContain(`${fallbackDir}/${CONVERSATION_INDEX_FILE}`);
       expect(observedInstructions).not.toContain(`\`${CONVERSATION_LIBRARY_DIR}/\``);
-      expect(observedPrompt).toContain(`${fallbackDir}/`);
+      expect(observedStanding).toContain(`${fallbackDir}/`);
+      expect(observedStanding).toContain(`${fallbackDir}/${CONVERSATION_INDEX_FILE}`);
+      expect(observedStanding).not.toContain(`\`${CONVERSATION_LIBRARY_DIR}/\``);
       expect(searchRefusal).toContain(`${fallbackDir}/`);
 
       const proposeTool = observedTools.find((t) => t.name === "propose_changes");

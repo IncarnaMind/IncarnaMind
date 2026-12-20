@@ -51,6 +51,7 @@ import {
 import {
   type CheckAttempt,
   type CheckTarget,
+  checkGrantExtras,
   checkPromptFor,
   failureRank,
   HALTING_FAILURES,
@@ -64,6 +65,7 @@ import {
   SINGLE_RUN_INSTRUCTIONS,
   targetHasLink,
   WHOLE_NOTE_INSTRUCTIONS,
+  widensToAllDocuments,
 } from "./ownRunPrompts";
 
 export { type OwnAiNoteCheck, type OwnAiNoteCheckEnd, ownAiClientOf } from "./ownRunPrompts";
@@ -111,7 +113,7 @@ export interface OwnAiChecksOptions {
     onShareTask?: (task: string) => void,
     requestTrace?: CheckRun["requestTrace"],
     narrow?: CheckRun["narrow"],
-    onShareChanged?: CheckRun["onShareChanged"],
+    extras?: Pick<CheckRun, "onShareChanged" | "allDocuments">,
   ): CheckRunGrant;
   /** Acquires the Note's shared check so a concurrent conversation check draws from the same one (#4057). */
   acquireShare?(mindId: string): NoteCheckShareLease;
@@ -324,8 +326,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
       // Nothing starts with no Document to search: a reply's Check doesn't wait for its Note's
       // Documents being read as the Note's Check does (#3906), and a file's copies are left out
       // of its own check (#4244).
-      const allDocuments = target.kind === "note" && target.narrow?.allDocuments === true;
-      const empty = options.emptyScope(target.scopeMindId, allDocuments, pairing);
+      const empty = options.emptyScope(target.scopeMindId, widensToAllDocuments(target), pairing);
       if (empty) return emptyScopeRefusal(pairing, empty);
       if (options.ensureReachable) {
         try {
@@ -711,7 +712,7 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
               },
               runTrace?.current,
               narrow,
-              (kind) => feedback?.onShareChanged(kind),
+              checkGrantExtras(target, (kind) => feedback?.onShareChanged(kind)),
             );
       runGrants.add(runGrant);
       const endRunGrant = async (): Promise<void> => {
@@ -815,8 +816,8 @@ export function createOwnAiChecks(options: OwnAiChecksOptions) {
   }
 
   return {
-    check(mindId: string, pairingId?: string, again?: boolean): Promise<OwnAiCheckStart> {
-      return startTarget(pressedNote(mindId, again), pairingId).started;
+    check(mindId: string, pairingId?: string, again?: boolean, all?: boolean) {
+      return startTarget(pressedNote(mindId, again, all), pairingId).started;
     },
     checkFromConversation(mindId: string): OwnAiNoteCheck {
       return startTarget(

@@ -25,6 +25,7 @@ import {
   connectOwnAiStandIn,
   launchWithOwnAi,
 } from "./ownAiStandIn";
+import { launchAndSetUp } from "./unreadFilesSetup";
 
 /**
  * Unreadable files in scope (#740, #4670):
@@ -115,14 +116,17 @@ async function startWithOwnAi(
   files: Record<string, string | Uint8Array> = FILES,
 ) {
   await writeFiles(files);
-  const { app, window } = await launchWithOwnAi(dataDir, { home: library });
-  await setWindowSize(app, window, 1440, 900);
-  await dismissChatSetup(window);
-  await connectOwnAiStandIn(window);
-  await setLanguage(window, language);
-  await linkAndWait(window);
-  await newMind(window);
-  return { app, window };
+  return launchAndSetUp(
+    () => launchWithOwnAi(dataDir, { home: library }),
+    async ({ app, window }) => {
+      await setWindowSize(app, window, 1440, 900);
+      await dismissChatSetup(window);
+      await connectOwnAiStandIn(window);
+      await setLanguage(window, language);
+      await linkAndWait(window);
+      await newMind(window);
+    },
+  );
 }
 
 async function expectReasonsInside(
