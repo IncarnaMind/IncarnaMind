@@ -14373,20 +14373,6 @@ export interface CoreApi extends VersionsApi {
   ): Promise<RenamedCheckpoint>;
 
   /**
-   * Asks a Question in the assistant (ADR-0017): adds it to the conversation, or starts
-   * a conversation with it, and the Answer streams into the conversation ("answer.*"
-   * events with its `conversationId`, and each write as "conversation.message"). The
-   * Question records the Mind in focus, which its Answer reads, the selection first; a
-   * new conversation belongs to that Mind's Folder, or to none. When the Question can't be
-   * asked, nothing is kept: no Question, and no conversation. "conversations.changed" follows.
-   */
-  askInConversation(input: AskInConversationInput): Promise<ConversationAskResult>;
-  /**
-   * Writes an Answer of a conversation again, in place, for its Question as it was asked,
-   * reading the Mind it was asked from as that Mind is now.
-   */
-  regenerateConversationAnswer(input: ConversationAnswerInput): Promise<ConversationAskResult>;
-  /**
    * How many Documents a Search scope covers that can be searched now; for a
    * scope of none (null), every Document's. 0: the scope holds none (#748).
    */
@@ -16951,8 +16937,6 @@ const methods: Record<CoreApiMethod, true> = {
   compareCheckpoints: true,
   restoreCheckpoint: true,
   renameCheckpoint: true,
-  askInConversation: true,
-  regenerateConversationAnswer: true,
   countScopeDocuments: true,
   checkReach: true,
   stopConversationAnswer: true,

@@ -3482,11 +3482,6 @@ export function createCore(adapters: CoreAdapters): Core {
   const windows = createWindowPresence(
     [
       {
-        calls: ["askInConversation", "regenerateConversationAnswer"],
-        gone: (clientId) => windowCommands.forget(clientId),
-        reloaded: (clientId) => windowCommands.forget(clientId),
-      },
-      {
         calls: ["holdMindCheck"],
         gone: (clientId) => checks.forgetCheckWindow(clientId),
         reloaded: (clientId) => checks.forgetCheckWindow(clientId),
@@ -7987,13 +7982,6 @@ export function createCore(adapters: CoreAdapters): Core {
     restoreCheckpoint: async (mindId, checkpointId) => checkpoints.restore(mindId, checkpointId),
     renameCheckpoint: async (mindId, checkpointId, name) =>
       checkpoints.rename(mindId, checkpointId, name),
-    askInConversation: async (input) =>
-      answers.askInConversation(conversations.parseQuestion(input)),
-    regenerateConversationAnswer: async (input) => {
-      if (conversations.answer(conversations.questionOf(input).answerId)?.steps?.meetingHelpAgent)
-        throw new InvalidInputError({ key: "error.meeting.callHelpAgentRetry" });
-      return answers.regenerateInConversation(input);
-    },
     countScopeDocuments: async (scope) =>
       documents.searchableCount(scopeDocuments(parseSearchScope(scope)) ?? undefined),
     checkReach: async (mindId) =>
