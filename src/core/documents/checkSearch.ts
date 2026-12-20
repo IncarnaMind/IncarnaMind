@@ -219,9 +219,9 @@ function gatherCandidates(
       onName(r.rowid, r.score);
   }
 
-  // Bound Passage scans by scope for any proper subset of the Library so SQLite filters
-  // before scoring `bm25(passages_fts)`; full-Library calls skip the join and filter in memory.
-  if (scopeOwnerIndices !== null && scopeOwnerIndices.length < cat.docsWithPassagesCount) {
+  // Bound Passage scans by scope for proper subsets up to 75% of the Library so SQLite filters
+  // before scoring `bm25(passages_fts)`; near-full scopes skip the JOIN + `json_each` and filter in memory.
+  if (scopeOwnerIndices !== null && scopeOwnerIndices.length * 4 <= cat.docsWithPassagesCount * 3) {
     let minSeq = Number.MAX_SAFE_INTEGER;
     let maxSeq = -1;
     const ownerIds: string[] = [];

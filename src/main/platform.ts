@@ -101,7 +101,7 @@ import {
 } from "./testOwnAiEnv";
 import { createUtilityProcessTranscriber } from "./transcriber";
 import { createPostHogSender } from "./usageData";
-import { systemUserName } from "./userName";
+import { cachedSystemLanguages, systemUserName } from "./userName";
 
 /**
  * `safeStorage` encrypts with a key held by the OS secret store: the macOS
@@ -1239,7 +1239,7 @@ export async function createElectronAdapters(
           : documentsFolder(() => app.getPath("documents"), homeFolder(), log);
       },
     },
-    systemLanguages: () => app.getPreferredSystemLanguages(),
+    systemLanguages: cachedSystemLanguages(() => app.getPreferredSystemLanguages()),
     systemRegion: () => app.getLocaleCountryCode(),
     // Chromium's network stack follows the system proxy, which is how many Users reach
     // Hugging Face at all (#1578); Node's own fetch doesn't.

@@ -13,7 +13,7 @@ import { isCitationStyleId, withRecentStyle } from "../shared/citationStyles";
 import { citedLocation, parseQuotedWords, quoteNotAtItsPlace } from "../shared/citations";
 import type { DrawnPage } from "../shared/citedPage";
 import { foundElsewhere } from "../shared/claimChecks";
-import { displayName, fileNameOf } from "../shared/documentNames";
+import { displayName } from "../shared/documentNames";
 import {
   chosenExportMarks,
   exportMarksOf,
@@ -134,7 +134,6 @@ import { createAgentSetup } from "./agents/setup";
 import { createSkillFiles, NO_SKILL_FILES } from "./agents/skillFiles";
 import { withTabFences } from "./agents/tabs";
 import { textTitleOf, wordItemOf } from "./agents/wordFiles";
-import type { AgentReach } from "./agents/workings";
 import { createAiOutputs } from "./aiOutputs";
 import { createAiUse } from "./aiUse";
 import { createAiUseStatement } from "./aiUseStatement";
@@ -222,7 +221,6 @@ import {
   type ExportMindOptions,
   type ExternalService,
   type FigureSchedule,
-  type LibrarySource,
   type LinkedFolder,
   type MarkAiTextChoice,
   type Meeting,
@@ -361,7 +359,8 @@ import { createLayouts, parseLayoutChange } from "./layout";
 import { createLeftEmptyNotes } from "./leftEmptyNotes";
 import { createLibrary } from "./library";
 import { createBatches } from "./library/batches";
-import { libraryLists, libraryVersion, removeEmptyFolders } from "./library/lists";
+import { removeEmptyFolders } from "./library/lists";
+import { createLibraryListsCache } from "./library/listsCache";
 import { documentCitedPages } from "./library/pageImages";
 import { keyMarks } from "./markKeys";
 import {
@@ -2117,12 +2116,12 @@ export function createCore(adapters: CoreAdapters): Core {
   // its Documents are in: a Linked folder filed into it whole names the Linked folder.
   const foldersOnDisk = (folderIds: readonly string[]) => {
     const all = folders.list();
+    if (all.length === 0) return [];
     const named = all.filter((folder) => folderIds.includes(folder.id));
-    const filed = new Set(
+    const filed = documents.folderIdsOf(
       folderIds
         .filter((id) => !named.some((folder) => folder.id === id))
-        .flatMap((id) => documents.getMany(library.treeDocumentIds(id)))
-        .map((document) => document.folderId),
+        .flatMap((id) => library.treeDocumentIds(id)),
     );
     return [...named, ...all.filter((folder) => filed.has(folder.id))];
   };
@@ -2741,49 +2740,16 @@ export function createCore(adapters: CoreAdapters): Core {
     );
   }
 
-  const documentVersions = () =>
-    new Map(documents.rows().map((document) => [document.id, document.contentHash]));
-
-  // A walled Folder's Documents, Folders and notes are listed only for a Note inside that wall.
-  const libraryListsOf = (mindId: string | null) => {
-    const ownWall = walledFolder(mindId);
-    const sees = (folderId: string | null) => walledFolderId(folderId) === ownWall;
-    const listedRows = documents.rows({ listed: true });
-    const scoped = scopeDocuments(null, mindId);
-    const scopedSet = scoped === null ? null : new Set(scoped);
-    const seen =
-      scopedSet === null ? listedRows : listedRows.filter((row) => scopedSet.has(row.id));
-    const walls = library.folders().filter((folder) => folder.keepInside).length;
-    return libraryLists({
-      source:
-        ownWall !== null
-          ? {
-              kind: "scope",
-              name: library.folders().find((folder) => folder.id === ownWall)?.name ?? "",
-              more: 0,
-            }
-          : walls > 0
-            ? { kind: "left-out", folders: walls }
-            : { kind: "library" },
-      documents: seen,
-      folders: library.folders().filter((folder) => sees(folder.id)),
-      folderOf: new Map(
-        library
-          .snapshot()
-          .assignments.flatMap(({ documentId, groupId }) =>
-            groupId === null ? [] : [[documentId, groupId] as const],
-          ),
-      ),
-      notes: minds
-        .list()
-        .filter((mind) => mind.id !== mindId && sees(mind.folderId))
-        .map((mind) => ({
-          name: mindName(mind) || translate(settings.get().language, "mind.untitled"),
-          folderId: mind.folderId,
-        })),
+  const { documentVersions, libraryListsOf, userLibraryVersion, agentLibraryLists } =
+    createLibraryListsCache(db, {
+      folders: () => library.folders(),
+      assignments: () => library.snapshot().assignments,
+      minds: () => minds.list(),
+      walledFolder,
+      walledFolderId,
+      scopeDocuments,
+      language: () => settings.get().language,
     });
-  };
-  const userLibraryVersion = (mindId: string | null) => libraryVersion(libraryListsOf(mindId));
   const versionsFor = (mindId: string | null) =>
     versionsWithLibrary(documentVersions(), () => userLibraryVersion(mindId));
 
@@ -2809,58 +2775,6 @@ export function createCore(adapters: CoreAdapters): Core {
     versionsFor,
     scheduleDocuments,
   });
-
-  /**
-   * The Library's lists as an outside agent may count them (#3363): its Documents, its Folders and
-   * the Notes it reaches. A Document is filed under the deepest of its Folders that holds it, as
-   * list_minds lists it there, and a Folder sits under another only when the agent has that one too.
-   */
-  const agentLibraryLists = ({
-    source,
-    documentIds,
-    folderIds,
-    mindIds,
-  }: AgentReach & { source: LibrarySource }) => {
-    const granted = library.folders().filter((folder) => folderIds.includes(folder.id));
-    const parentOf = new Map(library.folders().map((folder) => [folder.id, folder.parentId]));
-    const grantedAbove = (folderId: string | null): string | null => {
-      for (let at = folderId; at !== null; at = parentOf.get(at) ?? null) {
-        if (folderIds.includes(at)) return at;
-      }
-      return null;
-    };
-    const assigned = new Map(
-      library
-        .snapshot()
-        .assignments.flatMap(({ documentId, groupId }) =>
-          groupId === null ? [] : [[documentId, groupId] as const],
-        ),
-    );
-    // A meeting is counted once, as its Note (#2528, #3384).
-    const grantedIds = new Set(documentIds);
-    const listed = documents
-      .rows()
-      .filter((document) => grantedIds.has(document.id) && document.meetingMindId === null);
-    return libraryLists({
-      source,
-      documents: listed,
-      folders: granted.map((folder) => ({ ...folder, parentId: grantedAbove(folder.parentId) })),
-      folderOf: new Map(
-        listed.flatMap(({ id: documentId }) => {
-          const folder = grantedAbove(assigned.get(documentId) ?? null);
-          return folder ? [[documentId, folder] as const] : [];
-        }),
-      ),
-      notes: minds
-        .list()
-        .filter((mind) => mindIds.includes(mind.id))
-        .map((mind) => ({
-          name: mindName(mind) || translate(settings.get().language, "mind.untitled"),
-          folderId:
-            mind.folderId !== null && folderIds.includes(mind.folderId) ? mind.folderId : null,
-        })),
-    });
-  };
   let replyTurns: OwnAiConversations | null = null;
   const replyContent = createReplyContent({
     turn: (turnId) => replyTurns?.turnForCheck(turnId) ?? null,
@@ -6203,28 +6117,15 @@ export function createCore(adapters: CoreAdapters): Core {
         const partial = new Map(
           documents.unreadPartial(documentIds).map((each) => [each.id, each.notRead]),
         );
-        return documents.getMany(documentIds).map((document) => {
+        return documents.named(documentIds).map((document) => {
           const notRead = partial.get(document.id) ?? null;
           return {
-            id: document.id,
-            name: document.name,
-            kind: document.kind,
-            contentHash: document.contentHash,
+            ...document,
             ...(notRead !== null && { notRead }),
           };
         });
       },
-      documentFileNames: (documentIds) => {
-        const files = new Map<string, string>();
-        for (const document of documents.getMany(documentIds)) {
-          if (document.web) continue;
-          const file = fileNameOf(document.path);
-          if (file.length > document.name.length + 1 && file.startsWith(`${document.name}.`)) {
-            files.set(document.id, file);
-          }
-        }
-        return files;
-      },
+      documentFileNames: (documentIds) => documents.fileNames(documentIds),
       unreadPartial: (documentIds) => documents.unreadPartial(documentIds),
       withoutPassages: (documentIds) => documents.withoutPassages(documentIds),
       allWithoutPassages: () => documents.withoutPassages(),

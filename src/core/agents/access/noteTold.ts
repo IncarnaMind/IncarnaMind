@@ -191,7 +191,9 @@ export function createNoteTold(
         return {
           lists: deps.libraryLists({ ...read, source }),
           read,
-          version: checking === null ? null : deps.libraryVersion(checking),
+          get version() {
+            return checking === null ? null : deps.libraryVersion(checking);
+          },
         };
       },
     };

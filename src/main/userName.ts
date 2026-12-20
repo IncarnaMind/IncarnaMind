@@ -36,3 +36,20 @@ export function systemUserName(log: Logger): string {
   known = name;
   return name;
 }
+
+/**
+ * Caches `app.getPreferredSystemLanguages()` briefly so repeated translations on Windows do not
+ * issue a Win32 locale query on every settings read.
+ */
+export function cachedSystemLanguages(
+  read: () => readonly string[],
+  ttlMs = 5_000,
+): () => readonly string[] {
+  let cached: { at: number; value: readonly string[] } | null = null;
+  return () => {
+    const now = Date.now();
+    if (cached && now - cached.at < ttlMs) return cached.value;
+    cached = { at: now, value: read() };
+    return cached.value;
+  };
+}

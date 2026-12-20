@@ -31,10 +31,10 @@ import type {
 } from "../api";
 import { InvalidInputError, isRecord } from "../errors";
 import type { Database } from "../storage";
+import { createEvidenceSnapshotCache } from "./evidenceCache";
 import { PASSAGE_PARAMETERS } from "./passages";
 import type { WindowedPassage } from "./search";
 import type { EvidenceSearchToolOptions, Reranker, SearchToolParameters } from "./searchTool";
-import { isSource } from "./sources";
 import type { TextCopies, TextVersion } from "./textCopies";
 
 const EXCLUDED_DOCUMENTS = 4;
@@ -164,6 +164,7 @@ export function parseCheckedDocument(input: unknown): CheckedDocument {
 
 export function createEvidence(deps: EvidenceDependencies) {
   const { db } = deps;
+  const snapshot = createEvidenceSnapshotCache(db);
 
   /**
    * Every fingerprint of the document being checked: those given, and each
@@ -171,7 +172,9 @@ export function createEvidence(deps: EvidenceDependencies) {
    * ones whose text or Passages are still kept, and those retained.
    */
   const fingerprintsOf = (checked: CheckedDocument): string[] => {
-    const ids = JSON.stringify(checked.documentIds ?? []);
+    const rawIds = checked.documentIds ?? [];
+    if (rawIds.length === 0) return [...new Set(checked.contentHashes ?? [])];
+    const ids = JSON.stringify(rawIds);
     // Passages' two indexes each hold only live or only dropped rows: asked for both at once,
     // SQLite reads every Passage of the Library, seconds of the main process in a large one.
     const known = db.all<{ content_hash: string }>(
@@ -294,66 +297,47 @@ export function createEvidence(deps: EvidenceDependencies) {
       checked: CheckedDocument = {},
     ): EvidenceScope {
       const excluded = new Map<string, EvidenceExclusion>();
+      const snap = snapshot();
       // A file an agent cited by path is evidence for what cites it wherever it is (#3509): what
       // leaves a Document out of the check leaves it out too.
       const among =
         documentIds === null
           ? null
-          : [
-              ...documentIds,
-              ...db
-                .all<{ id: string }>(
-                  "SELECT id FROM documents WHERE cited_by IS NOT NULL AND deleted_at IS NULL",
-                )
-                .map((row) => row.id),
-            ];
-      const scoped = among === null ? "" : `AND ${inList("d.id")}`;
-      const scopeParams = among === null ? [] : [JSON.stringify(among)];
+          : snap.citedByIds.length === 0
+            ? documentIds
+            : [...documentIds, ...snap.citedByIds];
+      const amongSet = among === null ? null : new Set(among);
+      const inScope = (id: string) => amongSet === null || amongSet.has(id);
 
       if (deps.leaveOutOwnFiles()) {
-        const own = db.all<{ id: string }>(
-          `SELECT d.id FROM documents d
-           WHERE d.deleted_at IS NULL AND d.own_file IS NOT NULL AND d.counted_as_evidence = 0
-             AND NOT EXISTS (
-               SELECT 1 FROM document_groups a JOIN library_groups g ON g.id = a.group_id
-               WHERE a.document_id = d.id AND a.deleted_at IS NULL AND g.deleted_at IS NULL
-                 AND g.counts_own_files = 1
-             )
-             ${scoped}`,
-          scopeParams,
-        );
-        for (const row of own) excluded.set(row.id, "own-file");
+        for (const id of snap.ownFileExcluded) {
+          if (inScope(id)) excluded.set(id, "own-file");
+        }
       }
 
-      const workings = db.all<{ id: string }>(
-        `SELECT d.id FROM documents d
-         WHERE d.deleted_at IS NULL AND d.not_cited = 1 AND ${isSource("d")} ${scoped}`,
-        scopeParams,
-      );
-      for (const row of workings) excluded.set(row.id, "own-workings");
+      for (const id of snap.ownWorkings) {
+        if (inScope(id)) excluded.set(id, "own-workings");
+      }
 
       const ownNoteMinds = new Set(checked.ownNoteMindIds ?? []);
       if (mindId !== null) ownNoteMinds.add(mindId);
-      if (ownNoteMinds.size > 0) {
+      if (ownNoteMinds.size > 0 && snap.ownNoteDocs.length > 0) {
         // A copy's own snapshot is left out too, and its source's, all the way up the copy line.
-        const notes = db.all<{ id: string }>(
-          `WITH RECURSIVE line(id) AS (
-             SELECT value FROM json_each(?)
-             UNION
-             SELECT m.duplicated_from_mind_id FROM minds m JOIN line ON m.id = line.id
-             WHERE m.duplicated_from_mind_id IS NOT NULL
-           )
-           SELECT d.id FROM documents d
-           WHERE d.deleted_at IS NULL AND d.your_note_mind_id IN (SELECT id FROM line)
-             ${scoped}`,
-          [JSON.stringify([...ownNoteMinds]), ...scopeParams],
-        );
-        for (const row of notes) excluded.set(row.id, "own-note");
+        const line = new Set(ownNoteMinds);
+        for (const id of line) {
+          const source = snap.duplicatedFrom.get(id);
+          if (source !== undefined && !line.has(source)) line.add(source);
+        }
+        for (const doc of snap.ownNoteDocs) {
+          if (line.has(doc.mindId) && inScope(doc.id)) excluded.set(doc.id, "own-note");
+        }
       }
 
       const fingerprints = fingerprintsOf(checked);
       const checkedIds = checked.documentIds ?? [];
       if (fingerprints.length > 0 || checkedIds.length > 0) {
+        const scoped = among === null ? "" : `AND ${inList("d.id")}`;
+        const scopeParams = among === null ? [] : [JSON.stringify(among)];
         const copies = db.all<{ id: string }>(
           `SELECT d.id FROM documents d
            WHERE d.deleted_at IS NULL AND (${inList("d.content_hash")} OR ${inList("d.id")})

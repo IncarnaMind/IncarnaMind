@@ -32,12 +32,17 @@ export interface LibrarySeen {
   notes: readonly { name: string; folderId: string | null }[];
 }
 
+const versionCache = new WeakMap<LibraryLists, string>();
+
 /**
  * A value that differs whenever any of the lists does, in whatever order their rows come: what a
  * check that counted them rests on.
  */
-export const libraryVersion = ({ documents, folders, notes }: LibraryLists): string =>
-  createHash("sha256")
+export const libraryVersion = (lists: LibraryLists): string => {
+  const cached = versionCache.get(lists);
+  if (cached !== undefined) return cached;
+  const { documents, folders, notes } = lists;
+  const version = createHash("sha256")
     .update(
       JSON.stringify(
         [documents, folders, notes].map(({ rows }) =>
@@ -47,6 +52,9 @@ export const libraryVersion = ({ documents, folders, notes }: LibraryLists): str
     )
     .digest("base64url")
     .slice(0, 22);
+  versionCache.set(lists, version);
+  return version;
+};
 
 export function libraryLists(seen: LibrarySeen): LibraryLists {
   const folderName = new Map(seen.folders.map((folder) => [folder.id, folder.name]));

@@ -1,0 +1,314 @@
+import { StatementSync } from "node:sqlite";
+import { expect, test, vi } from "vitest";
+import { resolveCheckTaskPassages } from "../../src/core/agents/workbookRowPassages";
+import { ALL_SHARED_ID } from "../../src/core/api";
+import { checkKeywordSearch } from "../../src/core/documents/checkSearch";
+import { openDatabase } from "../../src/core/storage";
+import { connectLegacyAgent, startAgentsCore } from "../helpers/agents";
+import { createTempDataFolder, startCore } from "../helpers/core";
+import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
+import { replyingModel } from "../helpers/models";
+
+test("repeated report_check calls reuse cached library lists, search scope, and settings while invalidating on writes", async () => {
+  let systemLanguagesCalls = 0;
+  const { core } = await startAgentsCore(replyingModel(), {
+    systemLanguages: () => {
+      systemLanguagesCalls += 1;
+      return ["en-US"];
+    },
+  });
+  await core.setAgentsEnabled(true);
+  const folder = await createSourceFolder();
+  const paths: string[] = [];
+  for (let i = 1; i <= 10; i++) {
+    paths.push(
+      await writeSourceFile(
+        folder,
+        `Quay log ${i}.md`,
+        `# Quay log ${i}\n\nBerth ${i} handled ${100 + i} vessels during the harbour survey.`,
+      ),
+    );
+  }
+  const docs = await addAndProcess(core, paths);
+  const group = await core.createLibraryGroup({ name: "Harbour", description: "" });
+  await core.moveToFolder({
+    folderId: group.id,
+    documentIds: docs.map((doc) => doc.id),
+  });
+
+  const { launch } = await core.connectAgent({
+    name: "Claude Code",
+    folderIds: [ALL_SHARED_ID],
+    propose: true,
+  });
+  const agent = await connectLegacyAgent(launch);
+  const created = await agent.callTool({
+    name: "create_mind",
+    arguments: {
+      title: "Harbour summary",
+      folderId: group.id,
+      markdown: [
+        "Berth 1 handled 101 vessels during the harbour survey.",
+        "Berth 2 handled 102 vessels during the harbour survey.",
+        "Berth 3 handled 103 vessels during the harbour survey.",
+        "Berth 4 handled 104 vessels during the harbour survey.",
+      ].join("\n\n"),
+    },
+  });
+  expect(created.isError, JSON.stringify(created.content)).not.toBe(true);
+  const mindId = (created.structuredContent as { mindId: string }).mindId;
+
+  const start = await agent.callTool({
+    name: "check_mind_yourself",
+    arguments: { mindId },
+  });
+  expect(start.isError, JSON.stringify(start.content)).not.toBe(true);
+  const task1 = (start.structuredContent as { task: string; sentences: { n: number }[] }).task;
+  const firstBatch = (start.structuredContent as { sentences: { n: number }[] }).sentences;
+  expect(firstBatch.length).toBeGreaterThan(0);
+
+  // Prime any first-call caches before measuring steady-state report_check reads.
+  const firstReport = await agent.callTool({
+    name: "report_check",
+    arguments: {
+      mindId,
+      task: task1,
+      results: firstBatch
+        .slice(0, 1)
+        .map(({ n }) => ({ n, verdict: "not found", reason: "Not in source." })),
+    },
+  });
+  expect(firstReport.isError, JSON.stringify(firstReport.content)).not.toBe(true);
+
+  const ranSql: string[] = [];
+  const origAll = StatementSync.prototype.all;
+  const origGet = StatementSync.prototype.get;
+  const allSpy = vi.spyOn(StatementSync.prototype, "all").mockImplementation(function (
+    this: StatementSync,
+    ...args: Parameters<typeof origAll>
+  ) {
+    ranSql.push(this.sourceSQL);
+    return origAll.apply(this, args);
+  });
+  const getSpy = vi.spyOn(StatementSync.prototype, "get").mockImplementation(function (
+    this: StatementSync,
+    ...args: Parameters<typeof origGet>
+  ) {
+    ranSql.push(this.sourceSQL);
+    return origGet.apply(this, args);
+  });
+
+  try {
+    const secondReport = await agent.callTool({
+      name: "report_check",
+      arguments: {
+        mindId,
+        task: task1,
+        results: firstBatch
+          .slice(1, 2)
+          .map(({ n }) => ({ n, verdict: "not found", reason: "Not in source." })),
+      },
+    });
+    expect(secondReport.isError, JSON.stringify(secondReport.content)).not.toBe(true);
+  } finally {
+    allSpy.mockRestore();
+    getSpy.mockRestore();
+  }
+
+  // With the Library unchanged, steady-state report_check must not rescan document_groups,
+  // re-query user_settings/device_settings on every translation, or re-run json_each on documents.
+  const assignmentScans = ranSql.filter((sql) => /\bFROM\s+document_groups\b/i.test(sql));
+  const settingsScans = ranSql.filter((sql) =>
+    /\bFROM\s+(user_settings|device_settings)\b/i.test(sql),
+  );
+  const scopedDocScans = ranSql.filter(
+    (sql) => /\bFROM\s+documents\b/i.test(sql) && /\bjson_each\b/i.test(sql),
+  );
+  expect(assignmentScans, assignmentScans.join("\n---\n")).toHaveLength(0);
+  expect(settingsScans, settingsScans.join("\n---\n")).toHaveLength(0);
+  expect(scopedDocScans, scopedDocScans.join("\n---\n")).toHaveLength(0);
+
+  // Cache must invalidate immediately when a Document, Folder, or Note changes.
+  const firstDoc = docs[0];
+  expect(firstDoc).toBeDefined();
+  if (!firstDoc) return;
+  const versionBefore = await core.libraryListsVersion(mindId);
+  await core.renameDocument(firstDoc.id, "Renamed quay log 1.md");
+  const versionAfterRename = await core.libraryListsVersion(mindId);
+  expect(versionAfterRename).not.toBe(versionBefore);
+
+  await core.updateLibraryGroup(group.id, { name: "North Harbour", description: "" });
+  const versionAfterFolderRename = await core.libraryListsVersion(mindId);
+  expect(versionAfterFolderRename).not.toBe(versionAfterRename);
+
+  await core.createMind({ title: "Second note", folderId: group.id });
+  const versionAfterMind = await core.libraryListsVersion(mindId);
+  expect(versionAfterMind).not.toBe(versionAfterFolderRename);
+
+  // Calling getSettings repeatedly reads systemLanguages at most once per get(), and settings
+  // updates are reflected immediately.
+  const callsBefore = systemLanguagesCalls;
+  await core.getSettings();
+  expect(systemLanguagesCalls - callsBefore).toBeLessThanOrEqual(1);
+  await core.updateSettings({ user: { language: "zh-CN" } });
+  const updated = await core.getSettings();
+  expect(updated.language).toBe("zh-CN");
+  const callsWhenExplicit = systemLanguagesCalls;
+  await core.getSettings();
+  expect(systemLanguagesCalls).toBe(callsWhenExplicit);
+});
+
+test("checkKeywordSearch skips the passages JOIN for wide scopes while still excluding out-of-scope Documents", async () => {
+  const dir = await createTempDataFolder();
+  const core = startCore(dir);
+  const folder = await createSourceFolder();
+  const paths: string[] = [];
+  for (let i = 1; i <= 6; i++) {
+    paths.push(
+      await writeSourceFile(folder, `Log ${i}.txt`, `Harbour quay cargo report ${i} north berth`),
+    );
+  }
+  const docs = await addAndProcess(core, paths);
+  await core.close();
+
+  const db = openDatabase(`${dir}/incarnamind.db`);
+  try {
+    // 5 of 6 Documents in scope (wide scope): must exclude docs[5] without running JOIN passages.
+    const wideIds = docs.slice(0, 5).map((doc) => doc.id);
+    const sixthDoc = docs[5];
+    expect(sixthDoc).toBeDefined();
+    if (!sixthDoc) return;
+    const excludedSeq = db.get<{ seq: number }>(
+      "SELECT seq FROM passages WHERE document_id = ? AND deleted_at IS NULL",
+      [sixthDoc.id],
+    )?.seq;
+    expect(excludedSeq).toBeDefined();
+
+    const iterSql: string[] = [];
+    const origIterate = StatementSync.prototype.iterate;
+    const iterSpy = vi.spyOn(StatementSync.prototype, "iterate").mockImplementation(function (
+      this: StatementSync,
+      ...args: Parameters<typeof origIterate>
+    ) {
+      iterSql.push(this.sourceSQL);
+      return origIterate.apply(this, args);
+    });
+    let wideHits: number[];
+    try {
+      wideHits = checkKeywordSearch(db, "harbour quay cargo report", 10, wideIds);
+    } finally {
+      iterSpy.mockRestore();
+    }
+    expect(wideHits.length).toBe(5);
+    expect(wideHits).not.toContain(excludedSeq);
+    expect(iterSql.some((sql) => /\bJOIN\s+passages\b/i.test(sql))).toBe(false);
+  } finally {
+    db.close();
+  }
+});
+
+test("resolveCheckTaskPassages yields to the event loop between slow sentence searches", async () => {
+  let timerFiredBefore = -1;
+  let completedSearches = 0;
+  setTimeout(() => {
+    timerFiredBefore = completedSearches;
+  }, 0);
+
+  const sentences = Array.from({ length: 6 }, (_, i) => ({
+    n: i + 1,
+    text: `Sentence ${i + 1} about the north quay cargo tally.`,
+  }));
+
+  await resolveCheckTaskPassages(sentences, {
+    scope: ["doc-1"],
+    frameById: new Map(),
+    search: async () => {
+      // Simulate a 20 ms synchronous SQLite FTS search inside a keyword-only search call.
+      const until = Date.now() + 20;
+      while (Date.now() < until) {
+        // busy wait
+      }
+      completedSearches += 1;
+      return [];
+    },
+    windowFor: () => ({ start: 0, end: 10, location: null }),
+    refreshScope: () => ({
+      inScope: new Set(["doc-1"]),
+      formatWindow: () => ({
+        passageId: "p-1",
+        documentId: "doc-1",
+        document: "Log.txt",
+        location: null,
+        text: "text",
+      }),
+      resolveCited: (list) => list.map((sentence) => ({ sentence, cited: [], cites: [] })),
+    }),
+  });
+
+  // The pending macrotask timer must run before all 6 slow searches finish, proving we yielded.
+  expect(timerFiredBefore).toBeGreaterThanOrEqual(0);
+  expect(timerFiredBefore).toBeLessThan(6);
+});
+
+test("documents.getMany batches lookups instead of querying one row per Document", async () => {
+  const { core } = await startAgentsCore(replyingModel());
+  await core.setAgentsEnabled(true);
+  const folder = await createSourceFolder();
+  const paths: string[] = [];
+  for (let i = 1; i <= 15; i++) {
+    paths.push(await writeSourceFile(folder, `Note ${i}.md`, `# Note ${i}\n\nBody ${i}.`));
+  }
+  const docs = await addAndProcess(core, paths);
+  const group = await core.createLibraryGroup({ name: "Archive", description: "" });
+  await core.moveToFolder({
+    folderId: group.id,
+    documentIds: docs.map((doc) => doc.id),
+  });
+  const { launch } = await core.connectAgent({
+    name: "Claude Code",
+    folderIds: [ALL_SHARED_ID],
+    propose: true,
+  });
+  const agent = await connectLegacyAgent(launch);
+  const created = await agent.callTool({
+    name: "create_mind",
+    arguments: { title: "Overview", folderId: group.id, markdown: "Body 1 is stated." },
+  });
+  const mindId = (created.structuredContent as { mindId: string }).mindId;
+  const getSql: string[] = [];
+  const origGet = StatementSync.prototype.get;
+  const getSpy = vi.spyOn(StatementSync.prototype, "get").mockImplementation(function (
+    this: StatementSync,
+    ...args: Parameters<typeof origGet>
+  ) {
+    getSql.push(this.sourceSQL);
+    return origGet.apply(this, args);
+  });
+  try {
+    // Exercise workWall.searchedScope -> documents.getMany(folderDocIds) during check_mind_yourself.
+    await agent.callTool({ name: "check_mind_yourself", arguments: { mindId } });
+  } finally {
+    getSpy.mockRestore();
+  }
+  const singleDocLookups = getSql.filter((sql) =>
+    /\bFROM\s+documents\s+WHERE\s+id\s*=\s*\?\s+AND\s+deleted_at\s+IS\s+NULL\b/i.test(sql),
+  );
+  expect(singleDocLookups.length).toBeLessThan(5);
+});
+
+test("cachedSystemLanguages reuses the OS language list within its TTL and refreshes afterwards", async () => {
+  const { cachedSystemLanguages } = await import("../../src/main/userName");
+  let reads = 0;
+  let current: readonly string[] = ["en-US"];
+  const read = cachedSystemLanguages(() => {
+    reads += 1;
+    return current;
+  }, 50);
+  expect(read()).toEqual(["en-US"]);
+  expect(read()).toEqual(["en-US"]);
+  expect(reads).toBe(1);
+  current = ["zh-CN"];
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  expect(read()).toEqual(["zh-CN"]);
+  expect(reads).toBe(2);
+});
