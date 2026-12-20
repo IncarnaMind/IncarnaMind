@@ -230,7 +230,9 @@ function sheetGrids(units: readonly UnitText[]): Grid[] {
         })),
       ]),
     );
-    const header = headerRow(cells);
+    let firstRow: number | null = null;
+    for (const row of shown.keys()) if (firstRow === null || row < firstRow) firstRow = row;
+    const header = sheet === null ? firstRow : headerRow(cells);
     const below = [...shown.keys()].filter((row) => header === null || row > header);
     return {
       headings: header === null ? [] : lineOf(header),
