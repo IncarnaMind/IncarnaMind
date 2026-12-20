@@ -18,6 +18,7 @@ import { errorCode } from "./conversationFilesIo";
 import { throwIfSkipped, throwWithLeftBehind } from "./conversationFilesLeft";
 import type { ConversationFilesState, RecordedConversationDir } from "./conversationFilesState";
 import type { ClearOneDeps } from "./conversationFilesStoreOptions";
+import { folderQueueKey } from "./conversationFilesVerify";
 import { CONVERSATION_KEY, conversationOfFolder } from "./conversationsFolder";
 
 export interface RootSweepDeps {
@@ -173,9 +174,10 @@ export async function evictUnrecordedRootFolders(
         });
         return outcome === "removed";
       };
+      const folderKey = folderQueueKey(realChild);
       const didRemove = matchedKey
-        ? await enqueue(matchedKey, () => enqueueFolder(realChild, runWork))
-        : await enqueueFolder(realChild, runWork);
+        ? await enqueue(matchedKey, () => enqueueFolder(folderKey, runWork))
+        : await enqueueFolder(folderKey, runWork);
       if (didRemove) {
         deps.loggedUnverifiedFolders?.delete(`evict-failed:${realChild}`);
         removed += 1;
