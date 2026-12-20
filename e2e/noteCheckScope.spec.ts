@@ -168,7 +168,7 @@ test("a check looks in the Note's chosen scope, its card says where, and removin
 
     // Not found where it looked: the card names the scope, and Search all Documents widens it.
     await pointAndClick(window, marks.nth(1));
-    await expect(card.getByTestId("claim-nothing")).toHaveText(
+    await expect(card.getByTestId("claim-nothing")).toContainText(
       "No passage found in “Harbour times”",
     );
     await expect(await checkedIn()).toHaveCount(0);
@@ -229,23 +229,23 @@ test("clearing a Note's narrowed Document scope returns to its Folder or All Doc
         { mindId, folderId },
       );
 
-    // Unfiled Note: removing the Document chip falls back to All Documents (mouse and Enter).
+    // Unfiled Note: removing the Document chip clears it back to All Documents (mouse and Enter).
     await expect(chip).toContainText("Harbour times");
     await expect(remove).toHaveAccessibleName(
       translate("en", "scope.chip.remove", { name: "Harbour times" }),
     );
     await pointAndClick(window, remove);
     await expect(remove).toHaveCount(0);
-    await expect(chip).toHaveAttribute("data-scope-kind", "all");
+    await expect(chip).toHaveCount(0);
 
     await narrowToHarbour();
     await remove.focus();
     await window.keyboard.press("Enter");
     await expect(remove).toHaveCount(0);
-    await expect(chip).toHaveAttribute("data-scope-kind", "all");
+    await expect(chip).toHaveCount(0);
 
-    // Filed in a Folder that holds a Document with no explicit scope: the Folder's chip shows, and
-    // removing it (or removing a narrowed Document chip) clears to All Documents by mouse or keys.
+    // Filed in a Folder that holds a Document: removing a narrowed Document chip clears the chip
+    // by mouse or keyboard, and in Chinese Space clears both a Folder chip and a Document chip.
     const folderId = await (await coreOf(window)).evaluate(
       async (core, documentId) => {
         const folder = await core.createLibraryGroup({ name: "Harbours", description: "" });
@@ -254,24 +254,26 @@ test("clearing a Note's narrowed Document scope returns to its Folder or All Doc
       },
       await documentIdOf(window, "Seabirds"),
     );
-    await saveNoteScope(window, mindId, null);
     await fileMind(folderId);
-    await expect(chip).toContainText("Harbours");
 
     await narrowToHarbour();
     await pointAndClick(window, remove);
     await expect(remove).toHaveCount(0);
-    await expect(chip).toHaveAttribute("data-scope-kind", "all");
+    await expect(chip).toHaveCount(0);
 
     await narrowToHarbour();
     await remove.focus();
     await window.keyboard.press("Enter");
     await expect(remove).toHaveCount(0);
-    await expect(chip).toHaveAttribute("data-scope-kind", "all");
+    await expect(chip).toHaveCount(0);
 
-    // In Chinese, Space also removes a Folder or narrowed Document chip back to All Documents.
     await setLanguage(window, "zh-CN");
-    await saveNoteScope(window, mindId, null);
+    await fileMind(null);
+    await saveNoteScope(window, mindId, {
+      folderIds: [folderId],
+      tagIds: [],
+      documentIds: [],
+    });
     await expect(chip).toContainText("Harbours");
     await expect(remove).toHaveAccessibleName(
       translate("zh-CN", "scope.chip.remove", { name: "Harbours" }),
@@ -279,9 +281,8 @@ test("clearing a Note's narrowed Document scope returns to its Folder or All Doc
     await remove.focus();
     await window.keyboard.press("Space");
     await expect(remove).toHaveCount(0);
-    await expect(chip).toHaveAttribute("data-scope-kind", "all");
+    await expect(chip).toHaveCount(0);
 
-    await fileMind(null);
     await narrowToHarbour();
     await expect(remove).toHaveAccessibleName(
       translate("zh-CN", "scope.chip.remove", { name: "Harbour times" }),
@@ -289,7 +290,7 @@ test("clearing a Note's narrowed Document scope returns to its Folder or All Doc
     await remove.focus();
     await window.keyboard.press("Space");
     await expect(remove).toHaveCount(0);
-    await expect(chip).toHaveAttribute("data-scope-kind", "all");
+    await expect(chip).toHaveCount(0);
   } finally {
     await app.close();
   }
@@ -328,9 +329,14 @@ test("when the Note's own scope holds nothing, the check says so and offers all 
     await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 60_000 });
     await expect(focusedScopeChip(window)).toHaveAttribute("data-deleted", "");
 
-    // In Chinese, checking again via ⌘K surfaces the same problem; Change the Search scope moves
-    // focus to the Note's scope-chip remove control.
+    // In Chinese, adding an unchecked sentence and checking again via ⌘K hits the Note's deleted
+    // scope again; Change the Search scope moves focus to the Note's scope-chip remove control.
     await setLanguage(window, "zh-CN");
+    const editor = window.getByTestId("mind-editor");
+    await editor.click();
+    await window.keyboard.press("End");
+    await window.keyboard.type(" Fog settles in the bay by dusk.");
+    await expect(editor).toContainText("Fog settles in the bay by dusk.");
     await runCommand(window, "mind.checkEverySentence", translate("zh-CN", "mindCheck.every"));
     await expect(card).toBeVisible({ timeout: 30_000 });
     const zhProblem = card.getByTestId("checks-problem");

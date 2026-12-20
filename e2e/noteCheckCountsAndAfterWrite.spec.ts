@@ -78,20 +78,20 @@ test.afterEach(async () => {
   await removeDataFolder(scenarioDir);
 });
 
-async function launch(language: "en" | "zh-CN") {
+async function launch() {
   const { app, window } = await launchWithOwnAi(dataDir, {
     extraEnv: { INCARNAMIND_STRESS_SCENARIO_DIR: scenarioDir },
   });
   await dismissChatSetup(window);
   await acceptPlainTextKeys(window);
   await connectOwnAiStandIn(window);
-  await setLanguage(window, language);
   await setWindowSize(app, window, 1440, 900);
   return { app, window };
 }
 
 async function expectCheckWritesOff(window: Page, language: "en" | "zh-CN") {
   const settings = await openSettings(window, "ai");
+  await setLanguage(window, language);
   const row = settings.getByTestId("check-writes-settings");
   await expect(row).toContainText(translate(language, "ai.jobs.checkWrites.ownAi"));
   await expect(row.getByTestId("check-writes-switch")).not.toBeChecked();
@@ -105,7 +105,7 @@ for (const language of ["en", "zh-CN"] as const) {
   test(`on a fresh profile no check follows an own-AI write of 22 table cells, Check checks every cell and counts each sentence once at 1,440 and 900 px (${language})`, async () => {
     test.setTimeout(240_000);
     await writeFile(join(sources, "Annual report.md"), REPORT);
-    const { app, window } = await launch(language);
+    const { app, window } = await launch();
     try {
       await expectCheckWritesOff(window, language);
       await addDocuments(window, [join(sources, "Annual report.md")]);

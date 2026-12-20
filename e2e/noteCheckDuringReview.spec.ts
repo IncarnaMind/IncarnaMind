@@ -53,12 +53,12 @@ const TIDES = [
 const NOTES = [
   "Tides rise twice a day along this rocky northern coast in winter.",
   "The harbour office posts the high water times each week on the quay.",
-  "Spring tides happen at new moon and at full moon, when the Sun and Moon pull together.",
+  "Spring tides happen at new moon and at full moon.",
 ];
 
 const REWRITE_CHANGES = [
-  { paragraph: "¶1", text: "Gulls wheel over the quay at dawn." },
-  { paragraph: "¶2", text: "Boats rest on the mud at low water." },
+  { matchText: "Tides rise twice a day", text: "Gulls wheel over the quay at dawn." },
+  { matchText: "The harbour office posts", text: "Boats rest on the mud at low water." },
 ];
 
 let dataDir: string;
@@ -131,28 +131,32 @@ for (const language of ["en", "zh-CN"] as const) {
       const stepFile = join(scenarioDir, "step-review");
       const readyFile = join(scenarioDir, "ready-review");
       await writeFile(stepFile, "0");
-      await writeOwnAiCheckConfig(scenarioDir, { stepFile, readyFile });
-      await checkNote(window);
-      await expect.poll(() => existsSync(readyFile), { timeout: 45_000 }).toBe(true);
-      await expect(noteCheck(window)).toHaveAttribute("data-state", "checking");
+      try {
+        await writeOwnAiCheckConfig(scenarioDir, { stepFile, readyFile });
+        await checkNote(window);
+        await expect.poll(() => existsSync(readyFile), { timeout: 45_000 }).toBe(true);
+        await expect(noteCheck(window)).toHaveAttribute("data-state", "checking");
 
-      // Review the waiting changes while the Check is actively running: stepping to the first
-      // change focuses the editor and keeps the Check running.
-      await pointAndClick(window, editor.locator("ins.proposal-insert").first());
-      await expect(editor).toBeFocused();
-      await expect(footBar).toBeVisible();
-      await expect(noteCheck(window)).toHaveAttribute("data-state", "checking");
+        // Review the waiting changes while the Check is actively running: stepping to the first
+        // change focuses the editor and keeps the Check running.
+        await pointAndClick(window, editor.locator("ins.proposal-insert").first());
+        await expect(editor).toBeFocused();
+        await expect(footBar).toBeVisible();
+        await expect(noteCheck(window)).toHaveAttribute("data-state", "checking");
 
-      // Release the Check: it finishes on paragraph 3 while both waiting changes remain intact.
-      await writeFile(stepFile, "99");
-      await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 60_000 });
-      await expect(window.getByTestId("claim-mark").first()).toHaveAttribute(
-        "data-check",
-        "supported",
-        { timeout: 30_000 },
-      );
-      await expect(editor.locator("ins.proposal-insert")).toHaveCount(2);
-      await expect(footBar).toBeVisible();
+        // Release the Check: it finishes on paragraph 3 while both waiting changes remain intact.
+        await writeFile(stepFile, "99");
+        await expect(window.getByTestId("note-check-stop")).toHaveCount(0, { timeout: 60_000 });
+        await expect(window.getByTestId("claim-mark").first()).toHaveAttribute(
+          "data-check",
+          "supported",
+          { timeout: 30_000 },
+        );
+        await expect(editor.locator("ins.proposal-insert")).toHaveCount(2);
+        await expect(footBar).toBeVisible();
+      } finally {
+        await writeFile(stepFile, "99").catch(() => undefined);
+      }
     } finally {
       await app.close();
     }
@@ -180,42 +184,46 @@ for (const language of ["en", "zh-CN"] as const) {
       const stepFile = join(scenarioDir, "step-bg");
       const readyFile = join(scenarioDir, "ready-bg");
       await writeFile(stepFile, "0");
-      await writeOwnAiCheckConfig(scenarioDir, { stepFile, readyFile });
-      await checkNote(window);
-      await expect.poll(() => existsSync(readyFile), { timeout: 45_000 }).toBe(true);
-      await expect(noteCheck(window)).toHaveAttribute("data-state", "checking");
+      try {
+        await writeOwnAiCheckConfig(scenarioDir, { stepFile, readyFile });
+        await checkNote(window);
+        await expect.poll(() => existsSync(readyFile), { timeout: 45_000 }).toBe(true);
+        await expect(noteCheck(window)).toHaveAttribute("data-state", "checking");
 
-      // Switch back to Harbour notes while Tide summary's Check runs, and review its changes.
-      await pointAndClick(
-        window,
-        window.getByTestId("mind-tab").filter({ hasText: "Harbour notes" }),
-      );
-      await expect(frontMindName(window)).toHaveText("Harbour notes");
-      await expect(window.getByTestId("changes-foot-bar")).toBeVisible();
-      const editor = window.locator('[data-testid="mind-editor"]:visible');
-      await pointAndClick(window, editor.locator("ins.proposal-insert").first());
-      await expect(editor).toBeFocused();
+        // Switch back to Harbour notes while Tide summary's Check runs, and review its changes.
+        await pointAndClick(
+          window,
+          window.getByTestId("mind-tab").filter({ hasText: "Harbour notes" }),
+        );
+        await expect(frontMindName(window)).toHaveText("Harbour notes");
+        await expect(window.getByTestId("changes-foot-bar")).toBeVisible();
+        const editor = window.locator('[data-testid="mind-editor"]:visible');
+        await pointAndClick(window, editor.locator("ins.proposal-insert").first());
+        await expect(editor).toBeFocused();
 
-      // Release Tide summary's Check: once done, Tide summary stays behind Harbour notes (#2572).
-      await writeFile(stepFile, "99");
-      await expect
-        .poll(
-          async () =>
-            window.evaluate(async () => {
-              const running = await (
-                globalThis as unknown as {
-                  incarnamind: { listRunningChecks(): Promise<{ ownAi: unknown[] }> };
-                }
-              ).incarnamind.listRunningChecks();
-              return running.ownAi.length;
-            }),
-          { timeout: 60_000 },
-        )
-        .toBe(0);
-      await expect(frontMindName(window)).toHaveText("Harbour notes");
-      await expect(window.getByTestId("mind-tab").filter({ hasText: "Tide summary" })).toHaveCount(
-        1,
-      );
+        // Release Tide summary's Check: once done, Tide summary stays behind Harbour notes (#2572).
+        await writeFile(stepFile, "99");
+        await expect
+          .poll(
+            async () =>
+              window.evaluate(async () => {
+                const running = await (
+                  globalThis as unknown as {
+                    incarnamind: { listRunningChecks(): Promise<{ ownAi: unknown[] }> };
+                  }
+                ).incarnamind.listRunningChecks();
+                return running.ownAi.length;
+              }),
+            { timeout: 60_000 },
+          )
+          .toBe(0);
+        await expect(frontMindName(window)).toHaveText("Harbour notes");
+        await expect(
+          window.getByTestId("mind-tab").filter({ hasText: "Tide summary" }),
+        ).toHaveCount(1);
+      } finally {
+        await writeFile(stepFile, "99").catch(() => undefined);
+      }
     } finally {
       await app.close();
     }
@@ -256,7 +264,11 @@ test("force-quitting while a Check runs on an AI-written Note keeps the text, le
   await checkNote(window);
   await expect.poll(() => existsSync(readyFile), { timeout: 45_000 }).toBe(true);
   await expect(noteCheck(window)).toHaveAttribute("data-state", "checking");
-  await forceQuit(app);
+  // forceQuit sends SIGKILL synchronously before awaiting Electron's close; releasing the held
+  // stand-in child immediately afterward lets its inherited pipes close cleanly.
+  const quitting = forceQuit(app);
+  await writeFile(stepFile, "99");
+  await quitting;
 
   // Relaunch cleanly: the Note keeps the written text, no sentence is stuck in "checking", and
   // nothing of the applied write waits.
