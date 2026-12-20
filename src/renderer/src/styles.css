@@ -10389,9 +10389,25 @@
     border: 0;
     border-top: 1px solid var(--color-rule);
   }
+  .selection-types {
+    display: flex;
+    gap: 4px;
+    > button {
+      min-width: 0;
+      flex: 1;
+      gap: 4px;
+      &[aria-expanded="true"] {
+        background: var(--color-press);
+      }
+    }
+    > button + button {
+      flex: 0 0 auto;
+      width: auto;
+    }
+  }
   .selection-formats {
     display: grid;
-    grid-template-columns: repeat(7, 1fr);
+    grid-template-columns: repeat(6, 1fr);
     gap: 2px;
     padding: 2px 4px;
   }
@@ -11019,11 +11035,14 @@
     font-size: var(--text-ui);
     color: var(--color-ink-meta);
   }
+  .suggestion-menu {
+    max-height: min(320px, var(--suggestion-room, 320px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
   /* The "@" picker of Documents in a Note, under its label. */
   .scope-picker {
     width: 300px;
-    max-height: 320px;
-    overflow-y: auto;
   }
   .scope-picker-heading {
     padding: 8px 8px 4px;
