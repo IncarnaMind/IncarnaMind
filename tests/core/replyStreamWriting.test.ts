@@ -1900,4 +1900,135 @@ describe("start_writing tool-progress notice ordering (#4392)", () => {
       (await readNoteText(bothLateEnv.core, bothLateMind.id)).blocks.map((b) => b.text),
     ).toEqual([first, second]);
   });
+
+  // protects=a late own-step notice (preview or classified) of start_writing before text never ends the active writing and shares its call id with a subsequent tool notice, while a real command mentioning start_writing or a second distinct start_writing id still ends writing (#4392); fails_when=a late own start_writing notice drops the Note write or a real command/second call fails to end writing
+  it("ignores a late own start_writing notice before text, while real commands and a second id still end writing", async () => {
+    const summary = "Harbour ferries carried 212,000 passengers.";
+    const previewThenToolEnv = await setupEnv(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      structured(
+        await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
+      );
+      request.progress?.({
+        kind: "own",
+        id: "own-sw-1",
+        preview: true,
+        action: { kind: "other", value: "MCP Tool start_writing" },
+        state: "going",
+      });
+      request.progress?.({
+        kind: "own",
+        id: "own-sw-1",
+        preview: true,
+        action: { kind: "other", value: "MCP Tool start_writing" },
+        state: "dropped",
+      });
+      request.progress?.({
+        kind: "tool",
+        name: "start_writing",
+        id: "own-sw-1",
+        input: { mindId, paragraph: "¶0+" },
+      });
+      request.progress?.({ kind: "tool", name: "start_writing", id: "own-sw-1", done: true });
+      request.progress?.({ kind: "said", text: summary });
+      return { kind: "finished", reply: summary };
+    });
+    const previewMind = await previewThenToolEnv.core.createMind({
+      title: "Preview then tool",
+      folderId: previewThenToolEnv.folder.id,
+    });
+    const previewEnd = await previewThenToolEnv.waitEnd(
+      await previewThenToolEnv.core.askInNote({
+        mindId: previewMind.id,
+        pairingId: previewThenToolEnv.pairing.id,
+        words: "Summarise.",
+      }),
+    );
+    expect(previewEnd.state).toBe("landed");
+    expect(previewEnd.reply).toBe("");
+    expect(
+      (await readNoteText(previewThenToolEnv.core, previewMind.id)).blocks.map((b) => b.text),
+    ).toEqual([summary]);
+
+    // A real shell command whose text mentions start_writing must still end writing.
+    for (const command of ["rg start_writing src/", "./start_writing"]) {
+      const replyAfter = "Ran the command instead.";
+      const cmdEnv = await setupEnv(async (agent, request) => {
+        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+        structured(
+          await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
+        );
+        request.progress?.({
+          kind: "own",
+          id: "cmd-1",
+          action: { kind: "command", value: command },
+          state: "going",
+        });
+        request.progress?.({
+          kind: "own",
+          id: "cmd-1",
+          action: { kind: "command", value: command },
+          state: "done",
+        });
+        request.progress?.({ kind: "said", text: replyAfter });
+        return { kind: "finished", reply: replyAfter };
+      });
+      const cmdMind = await cmdEnv.core.createMind({
+        title: `Command ${command}`,
+        folderId: cmdEnv.folder.id,
+      });
+      const cmdEnd = await cmdEnv.waitEnd(
+        await cmdEnv.core.askInNote({
+          mindId: cmdMind.id,
+          pairingId: cmdEnv.pairing.id,
+          words: "Check command.",
+        }),
+      );
+      expect(cmdEnd.state, command).toBe("landed");
+      expect(cmdEnd.reply, command).toBe(replyAfter);
+      expect(
+        (await readNoteText(cmdEnv.core, cmdMind.id)).blocks.map((b) => b.text),
+        command,
+      ).toEqual([]);
+    }
+
+    // A second distinct late start_writing own id before text ends writing rather than chaining.
+    const secondIdReply = "Stopped after second id.";
+    const secondIdEnv = await setupEnv(async (agent, request) => {
+      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      structured(
+        await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
+      );
+      request.progress?.({
+        kind: "own",
+        id: "own-sw-a",
+        action: { kind: "other", value: "start_writing" },
+        state: "going",
+      });
+      request.progress?.({
+        kind: "own",
+        id: "own-sw-b",
+        action: { kind: "other", value: "start_writing" },
+        state: "going",
+      });
+      request.progress?.({ kind: "said", text: secondIdReply });
+      return { kind: "finished", reply: secondIdReply };
+    });
+    const secondIdMind = await secondIdEnv.core.createMind({
+      title: "Second own start_writing id",
+      folderId: secondIdEnv.folder.id,
+    });
+    const secondIdEnd = await secondIdEnv.waitEnd(
+      await secondIdEnv.core.askInNote({
+        mindId: secondIdMind.id,
+        pairingId: secondIdEnv.pairing.id,
+        words: "Two ids.",
+      }),
+    );
+    expect(secondIdEnd.state).toBe("landed");
+    expect(secondIdEnd.reply).toBe(secondIdReply);
+    expect(
+      (await readNoteText(secondIdEnv.core, secondIdMind.id)).blocks.map((b) => b.text),
+    ).toEqual([]);
+  });
 });
