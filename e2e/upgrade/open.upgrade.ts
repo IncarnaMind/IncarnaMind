@@ -14,8 +14,10 @@ import type { Document } from "../../src/core/api";
 import { forceQuit, launchApp } from "../app";
 import { askedInNote, openNote, standIns } from "./agents";
 import {
+  countUnfinishedTaskRuns,
   killDuringMigration,
   killDuringReread,
+  measureMigrationWindow,
   readReadingCounts,
   readSchemaVersion,
   readVersions,
@@ -33,14 +35,17 @@ import {
 } from "./layout";
 import { attachCheckpoints, countsOf, type Manifest, takeManifest } from "./manifest";
 import { copyTree, restore as restoreTo } from "./restore";
+import { migrationKillMoments, seedPendingTaskRuns } from "./walInspect";
 
 const WORK = join(UPGRADE_ROOT, "work");
 const REPORT = join(UPGRADE_ROOT, "upgrade-report.json");
 const SETTLED = ["ready", "failed", "no-text", "unreadable"];
 const NEARLY_FULL_TARGET_BYTES = 8_000_000;
 const NEARLY_FULL_MAX_FREE_BYTES = 12_000_000;
+const MIN_PRECOMMIT_MS = 25;
 
-let cleanEnMigrationMs: number | null = null;
+let cleanEnPreCommitMs: number | null = null;
+let cleanEnSchemaAfter: number | null = null;
 
 async function sizeOf(path: string): Promise<number> {
   let total = 0;
@@ -418,9 +423,11 @@ async function upgradeInPlace(
     topLevelDataBefore,
     schemaBefore: schemaBefore.schemaVersion,
     schemaAfter: schemaAfter.schemaVersion,
+    preCommitWalMs: migrationTiming.preCommitWalMs,
     cleanMigrationMs: migrationTiming.walWindowMs,
     migratedOffThreadMs: migrationTiming.migratedOffThreadMs,
     sawWalBytes: migrationTiming.sawWalBytes,
+    peakUncommittedWalBytes: migrationTiming.peakUncommittedWalBytes,
     countsBefore: countsOf(manifest),
     countsAfter: countsOf(now),
     usableMs: opened.usableMs,
@@ -435,7 +442,14 @@ async function upgradeInPlace(
     citationsOpenedInWindow: shown,
     agents,
   });
-  return { changed, missing, base, agents, migrationTiming };
+  return {
+    changed,
+    missing,
+    base,
+    agents,
+    migrationTiming,
+    schemaAfter: schemaAfter.schemaVersion,
+  };
 }
 
 /** Restores a clean profile, checks it, and returns what was found. */
@@ -453,16 +467,13 @@ test.describe.configure({ mode: "serial" });
 for (const profile of Object.keys(PROFILES) as ProfileName[]) {
   test(`after a clean quit, ${profile}`, async () => {
     test.setTimeout(60 * 60_000);
-    const { changed, missing, base, agents, migrationTiming } = await cleanUpgrade(
+    const { changed, missing, base, agents, migrationTiming, schemaAfter } = await cleanUpgrade(
       profile,
       `clean-${profile}`,
     );
     if (profile === "en") {
-      cleanEnMigrationMs =
-        migrationTiming.walWindowMs ??
-        (migrationTiming.migratedOffThreadMs !== null
-          ? Math.min(migrationTiming.migratedOffThreadMs, 16)
-          : null);
+      cleanEnPreCommitMs = migrationTiming.preCommitWalMs;
+      cleanEnSchemaAfter = schemaAfter;
     }
     await copyTree(base, join(SNAPSHOTS, `migrated-${profile}`));
     expect(changed).toEqual([]);
@@ -546,23 +557,16 @@ test("after the earlier version was killed while reading", async () => {
 test("killed while bringing the data up to date, then opened again", async () => {
   test.setTimeout(60 * 60_000);
   const base = join(WORK, "en");
+  const migrationBase = join(WORK, "en-migration-base");
   const dirs = profileDirs(WORK, "en");
   const manifest = JSON.parse(await readFile(manifestPath("clean-en"), "utf8")) as Manifest;
   const cleanEntry = await readReportEntry("clean-en");
-  const measuredMs =
-    cleanEnMigrationMs ??
-    (typeof cleanEntry?.cleanMigrationMs === "number" ? cleanEntry.cleanMigrationMs : null) ??
-    (typeof cleanEntry?.migratedOffThreadMs === "number"
-      ? Math.min(cleanEntry.migratedOffThreadMs, 16)
-      : null) ??
-    12;
-  const spanMs = Math.max(4, measuredMs);
-  const moments = [
-    { name: "first-wal", delayMs: 0 },
-    { name: "quarter", delayMs: Math.max(1, Math.round(spanMs * 0.25)) },
-    { name: "half", delayMs: Math.max(2, Math.round(spanMs * 0.5)) },
-    { name: "three-quarters", delayMs: Math.max(3, Math.round(spanMs * 0.75)) },
-  ] as const;
+  const targetSchemaVersion =
+    cleanEnSchemaAfter ??
+    (typeof cleanEntry?.schemaAfter === "number" ? cleanEntry.schemaAfter : 0);
+  const cleanPreCommit =
+    cleanEnPreCommitMs ??
+    (typeof cleanEntry?.preCommitWalMs === "number" ? cleanEntry.preCommitWalMs : null);
   const extraEnv = await standInEnv();
   const kills: {
     moment: string;
@@ -576,62 +580,105 @@ test("killed while bringing the data up to date, then opened again", async () =>
     walBytesAfterKill: number;
     interrupted: boolean;
     afterReopen: number;
+    unfinishedRunsAfterReopen: number;
     usableMs: number;
     readyMs: number;
     differences: string[];
     citationsMissing: number;
   }[] = [];
   let lastNow: Manifest | null = null;
+  let spanMs = cleanPreCommit ?? 0;
+  let seededMigrationWork: {
+    table: "runs";
+    rows: number;
+    preCommitWalMs: number;
+    peakUncommittedWalBytes: number;
+    peakWalBytes: number;
+  } | null = null;
 
-  for (const moment of moments) {
-    await restore("clean-en", base);
-    const before = await readSchemaVersion(dirs.data);
-    const stderrLog = join(UPGRADE_ROOT, `kill-migration-${moment.name}.stderr.log`);
-    await rm(stderrLog, { force: true });
-    const kill = await killDuringMigration(
-      dirs.data,
-      dirs.home,
-      extraEnv,
-      moment.delayMs,
-      stderrLog,
-    );
-    const atKill = await readSchemaVersion(dirs.data);
-    const interrupted = atKill.schemaVersion === before.schemaVersion && kill.walBytesAfterKill > 0;
-    const opened = await openAndSettle(dirs.data, dirs.home, `killed-migration-${moment.name}`);
-    let now: Manifest;
-    let missing: string[];
-    try {
-      now = await takeManifest(opened.window);
-      missing = await citationsMissing(opened.window, now);
-    } finally {
-      await opened.app.close().catch(() => undefined);
+  try {
+    await restore("clean-en", migrationBase);
+    if (cleanPreCommit === null || cleanPreCommit < MIN_PRECOMMIT_MS) {
+      const seeded = seedPendingTaskRuns(join(migrationBase, "data"), targetSchemaVersion);
+      if (seeded !== null) {
+        await restoreTo(migrationBase, base);
+        const measureStderr = join(UPGRADE_ROOT, "kill-migration-measure.stderr.log");
+        await rm(measureStderr, { force: true });
+        const measured = await measureMigrationWindow(
+          dirs.data,
+          dirs.home,
+          extraEnv,
+          measureStderr,
+        );
+        seededMigrationWork = {
+          ...seeded,
+          preCommitWalMs: measured.preCommitWalMs,
+          peakUncommittedWalBytes: measured.peakUncommittedWalBytes,
+          peakWalBytes: measured.peakWalBytes,
+        };
+        spanMs = measured.preCommitWalMs;
+      }
     }
-    await attachCheckpoints(now, dirs.data);
-    const changed = differences(manifest, now);
-    const afterReopen = await readSchemaVersion(dirs.data);
-    lastNow = now;
-    kills.push({
-      moment: moment.name,
-      delayMs: moment.delayMs,
-      elapsedAfterFirstWriteMs: kill.elapsedAfterFirstWriteMs,
-      triggeredBy: kill.triggeredBy,
-      before: before.schemaVersion,
-      atKill: atKill.schemaVersion,
-      userVersionAtKill: atKill.userVersion,
-      walBytesAtKill: kill.walBytesAtKill,
-      walBytesAfterKill: kill.walBytesAfterKill,
-      interrupted,
-      afterReopen: afterReopen.schemaVersion,
-      usableMs: opened.usableMs,
-      readyMs: opened.readyMs,
-      differences: changed,
-      citationsMissing: missing.length,
-    });
+
+    const moments = migrationKillMoments(spanMs);
+    for (const moment of moments) {
+      await restoreTo(migrationBase, base);
+      const before = await readSchemaVersion(dirs.data);
+      const stderrLog = join(UPGRADE_ROOT, `kill-migration-${moment.name}.stderr.log`);
+      await rm(stderrLog, { force: true });
+      const kill = await killDuringMigration(
+        dirs.data,
+        dirs.home,
+        extraEnv,
+        moment.delayMs,
+        stderrLog,
+      );
+      const atKill = await readSchemaVersion(dirs.data);
+      const interrupted =
+        atKill.schemaVersion === before.schemaVersion && kill.walBytesAfterKill > 0;
+      const opened = await openAndSettle(dirs.data, dirs.home, `killed-migration-${moment.name}`);
+      let now: Manifest;
+      let missing: string[];
+      try {
+        now = await takeManifest(opened.window);
+        missing = await citationsMissing(opened.window, now);
+      } finally {
+        await opened.app.close().catch(() => undefined);
+      }
+      await attachCheckpoints(now, dirs.data);
+      const changed = differences(manifest, now);
+      const afterReopen = await readSchemaVersion(dirs.data);
+      const unfinishedRunsAfterReopen = seededMigrationWork
+        ? await countUnfinishedTaskRuns(dirs.data)
+        : 0;
+      lastNow = now;
+      kills.push({
+        moment: moment.name,
+        delayMs: moment.delayMs,
+        elapsedAfterFirstWriteMs: kill.elapsedAfterFirstWriteMs,
+        triggeredBy: kill.triggeredBy,
+        before: before.schemaVersion,
+        atKill: atKill.schemaVersion,
+        userVersionAtKill: atKill.userVersion,
+        walBytesAtKill: kill.walBytesAtKill,
+        walBytesAfterKill: kill.walBytesAfterKill,
+        interrupted,
+        afterReopen: afterReopen.schemaVersion,
+        unfinishedRunsAfterReopen,
+        usableMs: opened.usableMs,
+        readyMs: opened.readyMs,
+        differences: changed,
+        citationsMissing: missing.length,
+      });
+    }
+  } finally {
+    await rm(migrationBase, { recursive: true, force: true }).catch(() => undefined);
   }
 
   const interruptedCount = kills.filter((kill) => kill.interrupted).length;
   await report("killed-migration", {
     cleanMigrationSpanMs: spanMs,
+    seededMigrationWork,
     interruptedCount,
     kills,
     countsBefore: countsOf(manifest),
@@ -650,6 +697,7 @@ test("killed while bringing the data up to date, then opened again", async () =>
     expect(kill.afterReopen, `Schema version after reopening ${kill.moment}`).toBeGreaterThan(
       kill.before,
     );
+    expect(kill.unfinishedRunsAfterReopen, `Unfinished runs after ${kill.moment}`).toBe(0);
   }
 });
 

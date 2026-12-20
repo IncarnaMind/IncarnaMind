@@ -5,7 +5,7 @@
  */
 
 import { type ChildProcess, spawnSync } from "node:child_process";
-import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { copyFile, mkdtemp, open, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 import { startLifecycleCopy, waitForHelpersToEnd } from "../lifecycle";
 import { DATABASE_FILE } from "./layout";
 import { type NoteRead, readNote } from "./notes";
+import { inspectWalCommit } from "./walInspect";
 
 const LOG_REL = join("logs", "incarnamind.log");
 
@@ -109,6 +110,24 @@ export async function readReadingCounts(dataDir: string): Promise<ReadingCounts>
   });
 }
 
+/** Counts unfinished `research`/`comparison` rows remaining in `runs` on a closed data folder. */
+export async function countUnfinishedTaskRuns(dataDir: string): Promise<number> {
+  return withDbCopy(dataDir, (db) => {
+    const hasRuns = db
+      .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'runs'")
+      .get() as { ok: number } | undefined;
+    if (!hasRuns) return 0;
+    const row = db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM runs
+         WHERE kind IN ('research', 'comparison')
+           AND finished_at IS NULL AND deleted_at IS NULL`,
+      )
+      .get() as { n: number } | undefined;
+    return Number(row?.n ?? 0);
+  });
+}
+
 /** Sorted top-level entry names inside `dir`. */
 export async function topLevelEntries(dir: string): Promise<string[]> {
   return (await readdir(dir).catch(() => [])).sort();
@@ -119,6 +138,23 @@ function statSafe(path: string) {
     return statSync(path);
   } catch {
     return null;
+  }
+}
+
+/** Reads a file's live byte length via an open handle so Windows NTFS reflects mid-write growth. */
+function liveSizeSafe(path: string): number {
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+  } catch {
+    return 0;
+  }
+  try {
+    return fstatSync(fd).size;
+  } catch {
+    return 0;
+  } finally {
+    closeSync(fd);
   }
 }
 
@@ -144,30 +180,45 @@ export function parseMigratedOffThreadMs(logText: string): number | null {
 }
 
 export interface CleanMigrationTiming {
+  preCommitWalMs: number | null;
   walWindowMs: number | null;
   sawWalBytes: number;
+  peakUncommittedWalBytes: number;
   migratedOffThreadMs: number | null;
 }
 
 /**
- * Watches `incarnamind.db-wal` and `logs/incarnamind.log` during `clean-en` startup so
- * `killed-migration` can spread its later kills across the real time the migration took.
+ * Watches `incarnamind.db-wal` and `logs/incarnamind.log` during `clean-en` startup, stopping the
+ * pre-commit clock at the first committed WAL frame (`dbSize > 0`) so post-commit checkpointing
+ * and later core startup writes never inflate the measured migration window.
  */
 export function watchCleanMigration(dataDir: string) {
   const walPath = join(dataDir, `${DATABASE_FILE}-wal`);
   const logPath = join(dataDir, LOG_REL);
   const logOffset = statSafe(logPath)?.size ?? 0;
   let firstWalAt: number | null = null;
+  let commitAt: number | null = null;
   let doneAt: number | null = null;
+  let checkedFrames = 0;
   let sawWalBytes = 0;
+  let peakUncommittedWalBytes = 0;
 
   const timer = setInterval(() => {
-    const walSize = statSafe(walPath)?.size ?? 0;
-    if (walSize > 0) {
+    const wal = inspectWalCommit(walPath, checkedFrames);
+    if (wal && wal.size > 0) {
       if (firstWalAt === null) firstWalAt = performance.now();
-      if (walSize > sawWalBytes) sawWalBytes = walSize;
+      if (wal.size > sawWalBytes) sawWalBytes = wal.size;
+      if (commitAt === null) {
+        if (wal.committedFrame >= 0) {
+          commitAt = performance.now();
+        } else {
+          if (wal.size > peakUncommittedWalBytes) peakUncommittedWalBytes = wal.size;
+          checkedFrames = wal.frames;
+        }
+      }
     } else if (firstWalAt !== null && doneAt === null) {
       doneAt = performance.now();
+      if (commitAt === null) commitAt = doneAt;
       clearInterval(timer);
     }
   }, 1);
@@ -178,14 +229,105 @@ export function watchCleanMigration(dataDir: string) {
       const appended = await readAppendedText(logPath, logOffset);
       const migratedOffThreadMs = parseMigratedOffThreadMs(appended);
       return {
+        preCommitWalMs:
+          firstWalAt !== null && commitAt !== null
+            ? Math.max(0, Math.round(commitAt - firstWalAt))
+            : null,
         walWindowMs:
           firstWalAt !== null && doneAt !== null
             ? Math.max(1, Math.round(doneAt - firstWalAt))
             : null,
         sawWalBytes,
+        peakUncommittedWalBytes,
         migratedOffThreadMs,
       };
     },
+  };
+}
+
+export interface MigrationWindowMeasurement {
+  preCommitWalMs: number;
+  peakUncommittedWalBytes: number;
+  peakWalBytes: number;
+  committedFrame: number;
+}
+
+/**
+ * Measures the exact pre-commit WAL span (`firstWalAt` -> first WAL frame with `dbSize > 0`) on a
+ * disposable restored copy so `killed-migration` spreads its kills strictly inside the real
+ * uncommitted write window on this machine.
+ */
+export async function measureMigrationWindow(
+  dataDir: string,
+  home: string,
+  extraEnv: Record<string, string>,
+  stderrLogPath: string,
+): Promise<MigrationWindowMeasurement> {
+  const walPath = join(dataDir, `${DATABASE_FILE}-wal`);
+  const shmPath = join(dataDir, `${DATABASE_FILE}-shm`);
+  const copy = startLifecycleCopy(dataDir, home, [], extraEnv, stderrLogPath);
+  const deadline = performance.now() + 90_000;
+  let firstWalAt: number | null = null;
+  let commitAt: number | null = null;
+  let checkedFrames = 0;
+  let peakUncommittedWalBytes = 0;
+  let peakWalBytes = 0;
+  let committedFrame = -1;
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tick = () => {
+        if (copy.exitCode !== null || copy.signalCode !== null) {
+          reject(
+            new Error(
+              `App exited before migration window finished (code=${copy.exitCode}, signal=${copy.signalCode}).`,
+            ),
+          );
+          return;
+        }
+        if (performance.now() > deadline) {
+          reject(new Error("Timed out measuring pre-commit migration WAL window."));
+          return;
+        }
+        const wal = inspectWalCommit(walPath, checkedFrames);
+        if (wal && wal.size > 0) {
+          if (firstWalAt === null) firstWalAt = performance.now();
+          if (wal.size > peakWalBytes) peakWalBytes = wal.size;
+          if (wal.committedFrame >= 0) {
+            commitAt = performance.now();
+            committedFrame = wal.committedFrame;
+            copy.kill("SIGKILL");
+            resolve();
+            return;
+          }
+          if (wal.size > peakUncommittedWalBytes) peakUncommittedWalBytes = wal.size;
+          checkedFrames = wal.frames;
+        } else if (firstWalAt !== null) {
+          commitAt = performance.now();
+          copy.kill("SIGKILL");
+          resolve();
+          return;
+        }
+        if (firstWalAt !== null || existsSync(shmPath)) setImmediate(tick);
+        else setTimeout(tick, 2);
+      };
+      setTimeout(tick, 2);
+    });
+  } catch (error) {
+    await killTree(copy, dataDir);
+    const stderr = (await readFile(stderrLogPath, "utf8").catch(() => "")).slice(-1_500);
+    throw new Error(`${String(error)}${stderr ? `\nstderr:\n${stderr}` : ""}`);
+  }
+
+  await killTree(copy, dataDir);
+  return {
+    preCommitWalMs:
+      firstWalAt !== null && commitAt !== null
+        ? Math.max(0, Math.round((commitAt - firstWalAt) * 10) / 10)
+        : 0,
+    peakUncommittedWalBytes,
+    peakWalBytes,
+    committedFrame,
   };
 }
 
@@ -240,8 +382,9 @@ export async function killDuringMigration(
 ): Promise<MigrationKillObservation> {
   const dbPath = join(dataDir, DATABASE_FILE);
   const walPath = join(dataDir, `${DATABASE_FILE}-wal`);
+  const shmPath = join(dataDir, `${DATABASE_FILE}-shm`);
   const dbBefore = statSafe(dbPath);
-  const walBefore = statSafe(walPath)?.size ?? 0;
+  const walBefore = liveSizeSafe(walPath);
   const copy = startLifecycleCopy(dataDir, home, [], extraEnv, stderrLogPath);
   const deadline = performance.now() + 90_000;
   let firstWriteAt: number | null = null;
@@ -264,7 +407,7 @@ export async function killDuringMigration(
           reject(new Error("Timed out waiting for migration write to incarnamind.db / -wal."));
           return;
         }
-        const walNow = statSafe(walPath)?.size ?? 0;
+        const walNow = liveSizeSafe(walPath);
         const dbNow = statSafe(dbPath);
         if (firstWriteAt === null) {
           if (walNow > walBefore) {
@@ -289,9 +432,10 @@ export async function killDuringMigration(
             return;
           }
         }
-        setImmediate(tick);
+        if (firstWriteAt !== null || existsSync(shmPath)) setImmediate(tick);
+        else setTimeout(tick, 2);
       };
-      setImmediate(tick);
+      setTimeout(tick, 2);
     });
   } catch (error) {
     await killTree(copy, dataDir);
