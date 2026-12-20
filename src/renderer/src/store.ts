@@ -375,6 +375,7 @@ export interface AppState extends LayoutSlice {
    * there (#2270 reads it when a Citation's page opens).
    */
   openDocument(location: DocumentLocation, how?: OpenDocumentHow): Promise<WindowLayout | null>;
+  saveSettings(patch: SettingsPatch): Promise<void>;
   updateSettings(patch: SettingsPatch): Promise<void>;
   /** Changes pane widths on screen only, e.g. while dragging a divider. */
   previewLayout(layout: Partial<DeviceSettings>): void;
@@ -1791,10 +1792,8 @@ export const useAppStore = create<AppState>()((set, get) => {
       set({ settingsOpen: false, settingsAt: null });
     },
 
-    updateSettings: (patch) =>
-      attempt(async () => {
-        set({ settings: await core.updateSettings(patch) });
-      }),
+    saveSettings: async (patch) => set({ settings: await core.updateSettings(patch) }),
+    updateSettings: (patch) => attempt(() => get().saveSettings(patch)),
 
     previewLayout(layout) {
       const { settings } = get();

@@ -7,6 +7,7 @@ import { useModelNames } from "../../modelNames";
 import { useAppStore } from "../../store";
 import { PopUpSelect } from "../settings/PopUpButton";
 import { SettingsRow } from "../settings/SettingsGroup";
+import { SettingSaveProblem, useSettingSave } from "../settings/useSettingSave";
 import { buttonStyle } from "../ui";
 
 /**
@@ -38,7 +39,7 @@ export function MeetingNotesAgentSetting() {
   const selected = useAppStore((state) => state.settings?.device.meetingNotesAgentId);
   const chatModel = useAppStore((state) => state.settings?.user?.chatModel ?? null);
   const chatReadiness = useAppStore((state) => state.chatReadiness);
-  const update = useAppStore((state) => state.updateSettings);
+  const { failed, save } = useSettingSave();
   const openSettings = useAppStore((state) => state.openSettings);
   if (!selected && !pairings?.length) return null;
   const activeModel =
@@ -68,7 +69,7 @@ export function MeetingNotesAgentSetting() {
             data-testid="meeting-notes-agent"
             value={effectiveValue}
             onChange={(event) =>
-              void update({ device: { meetingNotesAgentId: event.target.value || null } })
+              void save({ device: { meetingNotesAgentId: event.target.value || null } })
             }
           >
             {hasAppModel && <option value="">{appModelLabel}</option>}
@@ -105,6 +106,8 @@ export function MeetingNotesAgentSetting() {
           )}
         </>
       }
-    />
+    >
+      <SettingSaveProblem failed={failed} />
+    </SettingsRow>
   );
 }

@@ -79,7 +79,7 @@ export function TranscriptionSetUp({
 }) {
   const t = useT();
   const language = useLanguage();
-  const updateSettings = useAppStore((state) => state.updateSettings);
+  const saveSettings = useAppStore((state) => state.saveSettings);
   const name = t(ROUTE_LABELS[service.route]);
   const consent = (typed: string) => {
     const shown = asTyped(service, typed);
@@ -110,7 +110,7 @@ export function TranscriptionSetUp({
         choosing={{
           consent,
           choose: async () => {
-            await updateSettings({ device: { transcriptionRoute: service.route } });
+            await saveSettings({ device: { transcriptionRoute: service.route } });
             return useAppStore.getState().settings?.device.transcriptionRoute === service.route;
           },
         }}

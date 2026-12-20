@@ -1,4 +1,10 @@
-import { type KeyboardEvent, type Ref, type SelectHTMLAttributes, useId } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type Ref,
+  type SelectHTMLAttributes,
+  useId,
+} from "react";
 import { CheckLineIcon, ChevronUpDownLineIcon } from "../icons";
 import { menuFrameClass, menuItemClass } from "../ui";
 import { usePopoverMenu } from "../usePopoverMenu";
@@ -115,6 +121,7 @@ export function SettingsPopUpRow<Value extends string>({
   onChange,
   testId,
   buttonTestId,
+  children,
 }: {
   label: string;
   tip?: string;
@@ -124,6 +131,7 @@ export function SettingsPopUpRow<Value extends string>({
   onChange(value: Value): void;
   testId?: string;
   buttonTestId?: string;
+  children?: ReactNode;
 }) {
   const labelId = useId();
   return (
@@ -142,7 +150,9 @@ export function SettingsPopUpRow<Value extends string>({
           testId={buttonTestId}
         />
       }
-    />
+    >
+      {children}
+    </SettingsRow>
   );
 }
 

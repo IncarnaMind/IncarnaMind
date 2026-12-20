@@ -19,6 +19,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "../settings/SettingsGroup";
+import { SettingSaveProblem, useSettingSave } from "../settings/useSettingSave";
 import { rowActionButtonClass } from "../sidebarRows";
 import { UndoLineAt } from "../UndoLine";
 import { buttonStyle, hintClass, rowFieldClass } from "../ui";
@@ -105,6 +106,7 @@ export function WordsToKnow({ services }: { services: ServicesView }) {
   const t = useT();
   const waiting = useWordsWaiting(services);
   const words = useAppStore((state) => state.settings?.user.meetingWords);
+  const { failed, save } = useSettingSave();
   const [draft, setDraft] = useState("");
   const [problem, setProblem] = useState<Problem | null>(null);
   const fieldId = useId();
@@ -130,9 +132,7 @@ export function WordsToKnow({ services }: { services: ServicesView }) {
       return;
     }
     setProblem(null);
-    await saveWords([word, ...words]);
-    // A word that wasn't saved (the failure is reported) stays typed, to try again.
-    if (wordsNow()[0] === word) setDraft("");
+    if (await save({ user: { meetingWords: [word, ...words] } })) setDraft("");
   };
 
   const rename = async (from: string, to: string) => {
@@ -144,7 +144,7 @@ export function WordsToKnow({ services }: { services: ServicesView }) {
     setProblem(null);
     const swap = (list: readonly string[], a: string, b: string) =>
       list.map((each) => (each === a ? b : each));
-    await saveWords(swap(words, from, to));
+    if (!(await save({ user: { meetingWords: swap(words, from, to) } }))) return;
     useUndo.getState().push({
       said: (say, cut) => say("meetings.words.renamed", { from: cut(from), to: cut(to) }),
       undo: () => saveWords(swap(wordsNow(), to, from)),
@@ -156,7 +156,7 @@ export function WordsToKnow({ services }: { services: ServicesView }) {
   const remove = async (word: string) => {
     const at = words.indexOf(word);
     setProblem(null);
-    await saveWords(words.filter((each) => each !== word));
+    if (!(await save({ user: { meetingWords: words.filter((each) => each !== word) } }))) return;
     // The focus stays in the list, on the word that took its place, rather than going to the page.
     requestAnimationFrame(() => {
       const rows = section.current?.querySelectorAll<HTMLElement>(
@@ -232,6 +232,7 @@ export function WordsToKnow({ services }: { services: ServicesView }) {
                 : t(problem.key, { word: problem.word })}
             </p>
           )}
+          <SettingSaveProblem failed={failed} />
         </SettingsRow>
       </SettingsGroup>
       {words.length > 0 && (

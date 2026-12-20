@@ -7,6 +7,7 @@ import { useAppStore } from "../../store";
 import { DetailsLine } from "../DetailsLine";
 import { Switch } from "../Switch";
 import { SettingsRow } from "../settings/SettingsGroup";
+import { SettingSaveProblem, useSettingSave } from "../settings/useSettingSave";
 import { UndoLineAt } from "../UndoLine";
 import { noticeClass } from "../ui";
 
@@ -21,6 +22,7 @@ export function LocalOnlyRow() {
   const localOnly = useAppStore((state) => state.embedding?.localOnly);
   const readiness = useAppStore((state) => state.chatReadiness);
   const [busy, setBusy] = useState(false);
+  const { failed, run } = useSettingSave();
   const field = useRef<HTMLInputElement>(null);
   const chatService = readiness && "provider" in readiness ? readiness.provider.service : null;
   // Showing the dialog moves the focus after this runs, as for the author name.
@@ -36,10 +38,10 @@ export function LocalOnlyRow() {
     if (busy) return;
     setBusy(true);
     try {
-      await core.setLocalOnly(enabled);
-      await localModeChosen(!enabled, LOCAL_MODE_UNDO_PLACE);
-    } catch (failure) {
-      useAppStore.getState().reportError(failure);
+      await run(async () => {
+        await core.setLocalOnly(enabled);
+        await localModeChosen(!enabled, LOCAL_MODE_UNDO_PLACE);
+      });
     } finally {
       setBusy(false);
     }
@@ -75,6 +77,7 @@ export function LocalOnlyRow() {
         />
       }
     >
+      <SettingSaveProblem failed={failed} />
       {localOnly && chatService && (
         <p className={noticeClass}>
           {t("embeddingProviders.localOnly.cloudChat", { service: chatService.name })}
