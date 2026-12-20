@@ -1,3 +1,4 @@
+import { DOMParser } from "linkedom";
 import { afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { Core, LayoutChange, WindowLayout } from "../../src/core";
 import type { CommandId } from "../../src/shared/commands";
@@ -11,6 +12,7 @@ import { createTempDataFolder, startCore } from "../helpers/core";
  */
 
 let core: Core | null = null;
+let holdChange: (() => Promise<void>) | null = null;
 const running = () => {
   if (!core) throw new Error("No core is running.");
   return core;
@@ -22,7 +24,14 @@ const bridge = new Proxy(
       name === "getLayout"
         ? (windowId: string) => running().getLayout(windowId)
         : name === "changeLayout"
-          ? (windowId: string, change: LayoutChange) => running().changeLayout(windowId, change)
+          ? async (windowId: string, change: LayoutChange) => {
+              if (holdChange) {
+                const wait = holdChange;
+                holdChange = null;
+                await wait();
+              }
+              return running().changeLayout(windowId, change);
+            }
           : () => () => undefined,
   },
 );
@@ -53,6 +62,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   slice.useCardWidth.setState({ width: null });
+  holdChange = null;
   core = null;
 });
 
@@ -198,6 +208,71 @@ describe("Go to Tab", () => {
     expect(say("tab.showLast", "en")).toBe("Go to Last Tab");
     expect(say("tab.show3", "zh-CN")).toBe("转到第 3 个标签页");
     expect(say("tab.showLast", "zh-CN")).toBe("转到最后一个标签页");
+  });
+
+  test("⌘2 updates the focused group and keyboard tab focus before core.changeLayout resolves (#1741)", async () => {
+    const win = await fiveTabs();
+    await win.splitWith("Zeta", "Eta");
+    const first = win.layout().groups[0];
+    const second = win.layout().groups[1];
+    if (!first?.activeTabId || !second?.activeTabId) throw new Error("Expected two groups.");
+
+    const doc = new DOMParser().parseFromString(
+      "<html><body></body></html>",
+      "text/html",
+    ) as unknown as Document;
+    let active: Element | null = doc.body;
+    Object.defineProperty(doc, "activeElement", { get: () => active, configurable: true });
+    const makeTab = (id: string) => {
+      const button = doc.createElement("button");
+      button.setAttribute("data-tab-id", id);
+      button.focus = () => {
+        active = button;
+      };
+      return button;
+    };
+    const tab1 = makeTab(first.activeTabId);
+    const tab2 = makeTab(second.activeTabId);
+    doc.body.append(tab1, tab2);
+
+    const prevDocument = globalThis.document;
+    const prevCss = globalThis.CSS;
+    const prevRaf = globalThis.requestAnimationFrame;
+    Object.assign(globalThis, {
+      document: doc,
+      CSS: { escape: (value: string) => value },
+      requestAnimationFrame: () => 0,
+    });
+    try {
+      await registry.commands.run("group.focus1", NOWHERE);
+      expect(win.focusedIndex()).toBe(0);
+      expect(doc.activeElement).toBe(tab1);
+
+      let releaseFocus!: () => void;
+      holdChange = () =>
+        new Promise<void>((resolve) => {
+          releaseFocus = resolve;
+        });
+
+      const focusing = registry.commands.run("group.focus2", NOWHERE);
+      // Before core.changeLayout responds, both focusedGroupId and keyboard focus are on group 2.
+      expect(win.focusedIndex()).toBe(1);
+      expect(doc.activeElement).toBe(tab2);
+
+      // An immediate split copies group 2's shown tab (Eta), never group 1's (Epsilon).
+      const splitting = registry.commands.run("tab.split", NOWHERE);
+      releaseFocus();
+      await Promise.all([focusing, splitting]);
+
+      expect(win.layout().groups).toHaveLength(3);
+      expect(win.shownIn(2)).toBe("Eta");
+    } finally {
+      Object.assign(globalThis, {
+        document: prevDocument,
+        CSS: prevCss,
+        requestAnimationFrame: prevRaf,
+      });
+    }
   });
 
   test("by the keys: the keymap takes ⌃3 (Alt+3) and shows the third tab, and leaves ⌃7 (Alt+7) alone with five tabs", async () => {

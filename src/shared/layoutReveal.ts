@@ -44,11 +44,16 @@ export function findOpenTab(
 }
 
 /**
- * The next layout when `change` only reveals a tab that is already open (`show`, or an in-place
- * `open` of a single-tab item such as Library or Home with no `behind` or `place`), or null when
- * the change creates, moves, or updates a tab or is already shown.
+ * The next layout when `change` only reveals a tab or focuses a group that is already open
+ * (`focus`, `show`, or an in-place `open` of a single-tab item such as Library or Home with no
+ * `behind` or `place`), or null when the change creates, moves, or updates a tab or is a no-op.
  */
 export function revealExistingTab(layout: WindowLayout, change: LayoutChange): WindowLayout | null {
+  if (change.type === "focus") {
+    const group = layout.groups.find((each) => each.id === change.groupId);
+    if (!group || layout.focusedGroupId === group.id) return null;
+    return { ...layout, focusedGroupId: group.id };
+  }
   let target: { group: LayoutGroup; tab: LayoutTab; focus: boolean } | null = null;
   if (change.type === "show") {
     for (const group of layout.groups) {

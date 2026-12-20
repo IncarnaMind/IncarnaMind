@@ -28,7 +28,7 @@ export async function splitToTheRight(tabId?: string): Promise<void> {
   focusTab(activeTabOf(focusedGroupOf(next))?.id);
 }
 
-/** ⌘1–⌘3: the keyboard's focus to a group's shown tab. */
+/** ⌘1–⌘3: the keyboard's focus to a group's shown tab, at once before the layout save returns (#1741). */
 export async function focusGroup(number: number): Promise<void> {
   const store = useAppStore.getState();
   const group = store.layout?.groups[number - 1];
@@ -36,8 +36,9 @@ export async function focusGroup(number: number): Promise<void> {
     store.showTabNotice({ kind: "noGroup", group: number, shortcut: shortcutLabel("tab.split") });
     return;
   }
-  const next = await store.changeLayout({ type: "focus", groupId: group.id });
-  if (next) focusTab(group.activeTabId);
+  const saving = store.changeLayout({ type: "focus", groupId: group.id });
+  focusTab(group.activeTabId);
+  await saving;
 }
 
 /** Moves a tab to the group on its left or right, or into a new group on the right. */
