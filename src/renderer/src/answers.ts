@@ -10,7 +10,6 @@ import type {
 import { core } from "./core";
 import { errorMessage } from "./errors";
 import { translateNow } from "./i18n";
-import { useAppStore } from "./store";
 
 /** Why asking a Question didn't go ahead, shown with it until the next try. */
 export type AskBlock =
@@ -33,12 +32,6 @@ interface AnswersState {
   /** The models a Question's picker offers; null until first asked for. */
   models: ChatModelGroup[] | null;
 
-  /** Asks a Question; an Answer the User edited comes back as changes over their version. */
-  ask(mindId: string, questionId: string): Promise<AskResult | null>;
-  /** Writes an Answer again; one the User edited comes back as changes over their version. */
-  regenerate(mindId: string, answerId: string, questionId: string): Promise<void>;
-  stop(mindId: string, answerId: string): void;
-  dismiss(questionId: string): void;
   /** Loads the picker's models, unless they are loaded already. */
   loadModels(): void;
 }
@@ -77,37 +70,6 @@ export const useAnswers = create<AnswersState>()((set, get) => ({
   writing: new Set(),
   phases: {},
   models: null,
-
-  async ask(mindId, questionId) {
-    try {
-      const result = await core.askQuestion({ mindId, questionId });
-      settleAsk(questionId, result);
-      return result;
-    } catch (error) {
-      settleAsk(questionId, null, error);
-      return null;
-    }
-  },
-
-  async regenerate(mindId, answerId, questionId) {
-    try {
-      settleAsk(questionId, await core.regenerateAnswer({ mindId, answerId }));
-    } catch (error) {
-      // E.g. its Question was deleted: there may be no Question to show this, so the app does.
-      settleAsk(questionId, null);
-      useAppStore.getState().reportError(error);
-    }
-  },
-
-  stop(mindId, answerId) {
-    core.stopAnswer({ mindId, answerId }).catch((error: unknown) => {
-      useAppStore.getState().reportError(error);
-    });
-  },
-
-  dismiss(questionId) {
-    settleAsk(questionId, null);
-  },
 
   loadModels() {
     if (get().models) return;

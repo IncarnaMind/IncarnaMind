@@ -1,13 +1,7 @@
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Fragment, Slice } from "@tiptap/pm/model";
 import { withMissingMarkers } from "../../core/answers/markerPlacement";
-import type {
-  Citation,
-  CitationAttributes,
-  ComparisonCellRef,
-  ComparisonFillMode,
-  SignOffNow,
-} from "../../core/api";
+import type { Citation, CitationAttributes, ComparisonCellRef, SignOffNow } from "../../core/api";
 import {
   gateCitation,
   isWallBlocked,
@@ -34,9 +28,8 @@ import { writeClipboardHtml } from "./clipboard";
 import type { ComparisonCellHandle, ComparisonCellTarget } from "./comparisonCellHandle";
 import { comparisonCellKey, comparisonCellRef } from "./comparisonCellHandle";
 import { useComparisonCells } from "./comparisonCellState";
-import type { ComparisonHandle } from "./comparisonColumnState";
-import { type ComparisonRefillStart, refillComparison } from "./comparisonRefill";
 import { comparisonCellSelection } from "./comparisonSelection";
+import type { ComparisonTableHandle } from "./comparisonTableState";
 import { core } from "./core";
 import { comparisonCellInRow, comparisonTableIn } from "./editor/comparisonCommands";
 import { reportCopyNotice, sourceContext, takeCopyNotice } from "./editor/copyCitations";
@@ -103,7 +96,7 @@ export function comparisonCellText(cell: ProseMirrorNode): string {
 }
 
 function cellSignOff(
-  handle: ComparisonHandle,
+  handle: ComparisonTableHandle,
   location: ComparisonCellLocation,
   personId: string | null,
 ): SignOffNow | null {
@@ -130,16 +123,8 @@ export function startComparisonCellEdit(handle: ComparisonCellHandle, first?: st
   return true;
 }
 
-export function refillComparisonCells(
-  handle: ComparisonCellHandle,
-  mode: ComparisonFillMode = "refill",
-  fallbackToCurrent = true,
-): ComparisonRefillStart {
-  return refillComparison(handle, mode, comparisonCellsSelected(handle, fallbackToCurrent));
-}
-
 function doneComparisonCells(
-  handle: ComparisonHandle,
+  handle: ComparisonTableHandle,
   selected: readonly ComparisonCellRef[],
 ): ComparisonCellLocation[] {
   return selected.flatMap((target) => {
@@ -150,7 +135,7 @@ function doneComparisonCells(
 
 /** Whether the User's own mark stands on every one of the cells with an Answer. */
 export function comparisonCellsAllReviewed(
-  handle: ComparisonHandle,
+  handle: ComparisonTableHandle,
   selected: readonly ComparisonCellRef[],
 ): boolean {
   const targets = doneComparisonCells(handle, selected);
@@ -166,7 +151,7 @@ export function comparisonCellsAllReviewed(
  * own mark stands on every one, takes it off. Other people's marks stay as they are.
  */
 export function toggleComparisonCellsReviewed(
-  handle: ComparisonHandle,
+  handle: ComparisonTableHandle,
   selected: readonly ComparisonCellRef[],
   signer: Signer | null = currentSigner(),
 ): boolean {

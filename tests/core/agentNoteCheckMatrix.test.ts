@@ -320,7 +320,6 @@ function directAccess({
     propose,
   };
   const deps: AgentAccessDeps = {
-    sorting: { list: vi.fn(), submit: vi.fn() },
     admit: () => pairingInfo,
     reachOf: () => pairingInfo,
     folders: () => [
@@ -386,7 +385,6 @@ function directAccess({
       throw new Error("unused");
     },
     notesWrittenSince: () => 0,
-    answer: async () => ({ asked: false, reason: "not-ready" }),
     checkNote: () => {
       throw new Error("unused");
     },

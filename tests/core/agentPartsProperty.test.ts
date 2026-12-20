@@ -30,7 +30,7 @@ import type { CitationSource } from "../../src/core/documents/index";
 import { buildPassages } from "../../src/core/documents/passages";
 import type { WindowedPassage } from "../../src/core/documents/search";
 import { type MessageKey, translate } from "../../src/shared/i18n";
-import { accessAnswering } from "../helpers/fakeAgentAccess";
+import { agentAccessWith } from "../helpers/fakeAgentAccess";
 import { random } from "../helpers/random";
 
 /** How many runs, and the first one's seed: PARTS_RUNS=5000 PARTS_SEED=100000 runs 5,000 others. */
@@ -263,47 +263,44 @@ function library(seed: number, setting: Setting) {
   /** The app, as it starts: no plan, follow or handle from before it. */
   const connect = () => {
     const passageCites = createPassageCiteRegistry();
-    const access = accessAnswering(
-      { asked: false, reason: "not-ready" },
-      {
-        folders: () => [{ id: "coast", name: "Coast", parentId: null, keepInside: false }],
-        documentsIn: (folderIds) =>
-          folderIds.includes("coast")
-            ? [...held.values()].filter((each) => each.inFolder).map((each) => each.id)
-            : [],
-        documentsNamed: (ids) =>
-          ids.flatMap((id) => {
-            const document = held.get(id);
-            return document ? [{ id, name: document.name, kind: document.kind }] : [];
-          }),
-        passageCites,
-        passage: live,
-        citationSource: (passageId): CitationSource | null => {
-          const record = issued(passageId);
-          if (!record) return null;
-          const { document } = record;
-          return {
-            passageId,
-            text: "",
-            pageFrom: null,
-            pageTo: null,
-            documentId: document.id,
-            documentName: document.name,
-            documentKind: document.kind,
-            contentHash: `v${record.version}`,
-            documentDeleted: false,
-            notCited: false,
-            citedBy: null,
-            yourNoteAt: null,
-          };
-        },
-        passagesBetween: (documentId, from, to) => {
-          const document = held.get(documentId);
-          return document ? passagesOf(document).slice(from, to + 1) : [];
-        },
-        partBound: () => setting.bound,
+    const access = agentAccessWith({
+      folders: () => [{ id: "coast", name: "Coast", parentId: null, keepInside: false }],
+      documentsIn: (folderIds) =>
+        folderIds.includes("coast")
+          ? [...held.values()].filter((each) => each.inFolder).map((each) => each.id)
+          : [],
+      documentsNamed: (ids) =>
+        ids.flatMap((id) => {
+          const document = held.get(id);
+          return document ? [{ id, name: document.name, kind: document.kind }] : [];
+        }),
+      passageCites,
+      passage: live,
+      citationSource: (passageId): CitationSource | null => {
+        const record = issued(passageId);
+        if (!record) return null;
+        const { document } = record;
+        return {
+          passageId,
+          text: "",
+          pageFrom: null,
+          pageTo: null,
+          documentId: document.id,
+          documentName: document.name,
+          documentKind: document.kind,
+          contentHash: `v${record.version}`,
+          documentDeleted: false,
+          notCited: false,
+          citedBy: null,
+          yourNoteAt: null,
+        };
       },
-    );
+      passagesBetween: (documentId, from, to) => {
+        const document = held.get(documentId);
+        return document ? passagesOf(document).slice(from, to + 1) : [];
+      },
+      partBound: () => setting.bound,
+    });
     return { access, passageCites };
   };
   return { rand, held, connect, change, passagesOf };

@@ -82,11 +82,6 @@ const SETTINGS: Readonly<Record<string, Setting>> = {
     read: (now) => now.device.motion,
     patch: (value) => ({ device: { motion: oneOf("motion", MOTION_PREFERENCES, value) } }),
   },
-  taskNotifications: switchOf(
-    "taskNotifications",
-    (now) => now.user.taskNotifications,
-    (on) => ({ user: { taskNotifications: on } }),
-  ),
   authorName: {
     takes: "the name the User's edits go under in a Word file, or none for the computer's own",
     read: (now) => now.user.authorName ?? "none",

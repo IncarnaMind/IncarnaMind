@@ -80,14 +80,18 @@ const transcriptName = (library: ScopeLibrary, document: Document): string | nul
   return note && library.t ? transcriptInNote(note, null, library.t) : null;
 };
 
-/** A Folder, Tag or Document the "@" picker offers for a Question's Search scope. */
+/** What the "@" picker offers. A scope an earlier version saved may also name a Tag. */
+export const CHOICE_KINDS = ["folder", "document"] as const satisfies readonly ScopeKind[];
+export type ChoiceKind = (typeof CHOICE_KINDS)[number];
+
+/** A Folder or Document the "@" picker offers for a Question's Search scope. */
 export interface ScopeChoice {
   /**
-   * For a Folder or Tag: how many Documents it holds that can be searched (0: it is empty, and a
+   * For a Folder: how many Documents it holds that can be searched (0: it is empty, and a
    * search limited to it finds nothing). Undefined for a Document.
    */
   count?: number;
-  kind: ScopeKind;
+  kind: ChoiceKind;
   id: string;
   name: string;
   /** A Folder's parent Folders' names, outermost first: where it is. Empty otherwise. */
@@ -204,7 +208,7 @@ export function scopeCounts(library: ScopeLibrary): Map<string, number> {
   return counts;
 }
 
-/** Every Folder, Tag and Document, in the sidebar's order: Folders as a tree, depth first. */
+/** Every Folder and Document, in the sidebar's order: Folders as a tree, depth first. */
 function everything(library: ScopeLibrary): ScopeChoice[] {
   const counts = scopeCounts(library);
   const groups = library.groups ?? [];
@@ -251,16 +255,6 @@ function everything(library: ScopeLibrary): ScopeChoice[] {
           count: counts.get(folder.id) ?? 0,
         }),
       ),
-    ...library.tags.map(
-      (tag): ScopeChoice => ({
-        kind: "tag",
-        id: tag.id,
-        name: tag.name,
-        path: [],
-        documentKind: null,
-        count: counts.get(tag.id) ?? 0,
-      }),
-    ),
     ...library.documents.flatMap((document): ScopeChoice[] => {
       const name = isListedDocument(document) ? document.name : transcriptName(library, document);
       return name === null
@@ -281,7 +275,7 @@ function everything(library: ScopeLibrary): ScopeChoice[] {
 }
 
 /**
- * What the picker offers for `query` (typed after the "@"): the Folders, Tags
+ * What the picker offers for `query` (typed after the "@"): the Folders
  * and Documents whose names match it, a Chinese name by its pinyin too (the
  * matcher ⌘K uses), those starting a word first, grouped in that order. Those
  * already in the scope aren't offered again.
@@ -296,7 +290,7 @@ export function scopeChoices(
     SCOPE_KINDS.flatMap((kind) => scopeIds(scope, kind).map((id) => `${kind}:${id}`)),
   );
   const all = everything(library).filter((choice) => !chosen.has(`${choice.kind}:${choice.id}`));
-  return SCOPE_KINDS.flatMap((kind) => {
+  return CHOICE_KINDS.flatMap((kind) => {
     const ofKind = all.filter((choice) => choice.kind === kind);
     const matching =
       words.length === 0

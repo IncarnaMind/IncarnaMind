@@ -7,7 +7,6 @@ import {
   citationNumberAt,
   joinerFor,
   nextWord,
-  sentencesIn,
   suggestionPlace,
 } from "../../src/renderer/src/editor/suggestionPlace";
 import { calculatedFigureNode } from "../../src/shared/calculatedFigures";
@@ -153,12 +152,5 @@ describe("the words of a suggestion", () => {
     expect(nextWord(" They come at new moon.")).toBe(" They");
     expect(nextWord(" moon.")).toBe(" moon.");
     expect(nextWord("这时太阳和月亮的引力叠加在一起。")).toBe("这时");
-  });
-
-  test("sentences are counted in English and Chinese, the one being written too", () => {
-    expect(sentencesIn("One. Two! Three")).toBe(3);
-    expect(sentencesIn("One. Two!")).toBe(2);
-    expect(sentencesIn("第一句。第二句？第三")).toBe(3);
-    expect(sentencesIn("Version 2.5 is out")).toBe(1);
   });
 });

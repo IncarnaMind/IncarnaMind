@@ -15,7 +15,6 @@ import {
   skippedNamesLine,
 } from "../../src/renderer/src/fileNoticeLines";
 import { removedBuiltInsLine } from "../../src/renderer/src/skillText";
-import { hiddenTagsLine, tagMarksLine } from "../../src/renderer/src/tagEditing";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 
 /*
@@ -29,28 +28,6 @@ const sayIn =
     translate(language, key, params);
 const en = sayIn("en");
 const zh = sayIn("zh-CN");
-
-const chip = (name: string) => ({ tag: { name } });
-
-describe("The Tags a Document's row names", () => {
-  const chips = [chip("Q3"), chip("合同"), chip("Board")];
-
-  test("its row lists them", () => {
-    expect(tagMarksLine(en, "en", chips)).toBe("Tags: Q3, 合同, Board");
-    expect(tagMarksLine(zh, "zh-CN", chips)).toBe("标签：Q3、合同、Board");
-  });
-
-  test("one Tag has nothing to join", () => {
-    expect(tagMarksLine(en, "en", [chip("Q3")])).toBe("Tags: Q3");
-    expect(tagMarksLine(zh, "zh-CN", [chip("Q3")])).toBe("标签：Q3");
-  });
-
-  test('the "+N" names the Tags it hides', () => {
-    const hidden = chips.slice(1);
-    expect(hiddenTagsLine(en, "en", hidden)).toBe("2 more: 合同, Board");
-    expect(hiddenTagsLine(zh, "zh-CN", hidden)).toBe("另有 2 个：合同、Board");
-  });
-});
 
 describe("The sidebar's status for an add", () => {
   test("names the files it skipped", () => {

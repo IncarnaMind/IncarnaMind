@@ -1368,13 +1368,6 @@ export function checkedSentence(input: {
   return { kind: "to-check", fresh: true, why: "none" };
 }
 
-/** How many of these sentences a check still has to make: the one count (#1909). */
-export function toCheckCount(sentences: Iterable<CheckedSentence>): number {
-  let count = 0;
-  for (const sentence of sentences) if (sentence.kind === "to-check") count++;
-  return count;
-}
-
 /**
  * A sentence's check as a record lists it: the counts' keys (`needsRecheck` is a Document or the
  * scope that changed), and "changed" once its words were edited. Null while it is still checking,

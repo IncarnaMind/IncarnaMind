@@ -37,8 +37,8 @@ import {
  * One-click help during a call on the User's own AI stand-in and the fake capture and transcriber
  * every smoke test gets (#4256): the floating panel above the meeting with the ask bar and the
  * latest suggestion, the shortcuts held only while a meeting records, and the level bars. Built-in
- * model cases live in `meetingInAppModel.spec.ts` and old assistant panel cases in
- * `meetingOldPanel.spec.ts`. Set INCARNAMIND_SCREENSHOTS to a folder to also save screenshots.
+ * model cases live in `meetingInAppModel.spec.ts`. Set INCARNAMIND_SCREENSHOTS to a folder to also
+ * save screenshots.
  */
 const SCREENSHOTS = process.env.INCARNAMIND_SCREENSHOTS;
 async function shot(page: Page | Locator, name: string): Promise<void> {

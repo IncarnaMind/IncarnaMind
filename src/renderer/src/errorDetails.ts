@@ -66,7 +66,6 @@ const NOUNS: readonly (readonly [RegExp, MessageKey])[] = [
   [/Connector/, "error.doing.noun.connectors"],
   [/Skill/, "error.doing.noun.skills"],
   [/Meeting|Memo|Transcript/, "error.doing.noun.meetings"],
-  [/Task|Research/, "error.doing.noun.tasks"],
   [/Checkpoint/, "error.doing.noun.checkpoints"],
   [/Annotation/, "error.doing.noun.highlights"],
   [/Citation/, "error.doing.noun.citations"],

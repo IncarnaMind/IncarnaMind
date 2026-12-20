@@ -22,7 +22,6 @@ const makeItem = (name: string, index: number): AllItem => ({
   folderId: null,
   linkedFolderId: null,
   placeId: null,
-  tagIds: [],
   madeBy: null,
   added: true,
   contentHash: `h-${index}`,

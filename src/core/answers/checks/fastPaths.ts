@@ -27,7 +27,7 @@ import type { PreparedChatModel } from "../../providers/chat";
 import { recordCiteSpans } from "../../recordCites/parser";
 import { inStep } from "../../timing/flows";
 import { answerTemperature } from "../engine";
-import { type JudgePart, judge, judgePrompt, lines } from "../judge";
+import { type JudgePart, judge, lines } from "../judge";
 
 const NUMBER_WORDS = [...UNITS.keys(), ...TENS.keys(), ...SCALES.keys(), "hundred"];
 const ORDINALS =
@@ -101,9 +101,6 @@ function quickCheckParts(asked: QuickCheck): JudgePart[] {
     "Does the quote, read in its Passage, state everything the sentence says? Reply yes or no.",
   ];
 }
-
-export const quickCheckPrompt = (asked: QuickCheck): string =>
-  judgePrompt(quickCheckParts(asked), QUICK_TAGS);
 
 /** The quick model's word, yes or no, alone but for a stop after it. */
 export const QUICK_REPLY = lines((reply): "yes" | "no" | null => {

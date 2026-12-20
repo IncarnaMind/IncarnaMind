@@ -72,6 +72,7 @@ import { findInDrawing, pictureParts, rangesByKey } from "./slides/pieces";
 import { SlideCanvas } from "./slides/SlideCanvas";
 import { SlideEditor } from "./slides/SlideEditor";
 import { useDocumentFile, useVersionContentHash } from "./useDocumentFile";
+import { useDomFind } from "./useDomFind";
 import { ViewerHeader } from "./ViewerHeader";
 
 interface Loaded {
@@ -266,6 +267,7 @@ function Slides({
   // As over words, no Ask with no AI of the User's to take it (#3764).
   const noAi = useNoAiConnected();
   const scroller = useRef<HTMLDivElement>(null);
+  const find = useDomFind({ scroller, root: scroller });
   const [selectedShape, setSelectedShape] = useState<SelectedDeckShape | null>(null);
   const [clearSelectionTick, setClearSelectionTick] = useState(0);
   const [shortenTrigger, setShortenTrigger] = useState<DeckAskTrigger | null>(null);
@@ -665,6 +667,7 @@ function Slides({
           )
         }
         placeGone={citedPlaceGone(target, slides.length)}
+        find={find}
       />
       <QuoteStepsLine stepper={stepper} />
       {editing ? <DeckLines editing={editing} /> : waitingLine}
@@ -680,7 +683,8 @@ function Slides({
       <QuoteStepContext.Provider value={step}>
         <div className="flex min-h-0 flex-1">
           {outlineOpen && <OutlinePanel entries={outline} current={current} onGo={goTo} />}
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+            {find.bar}
             <div
               ref={scroller}
               data-testid="viewer-slides"

@@ -94,7 +94,7 @@ async function documentMenuCommand(window: Page, name: string, command: string):
 }
 
 async function startWithADocument(language: "en" | "zh-CN" = "en") {
-  const running = await launchApp(dataDir, { assistantPanel: true });
+  const running = await launchApp(dataDir);
   const { window } = running;
   await dismissChatSetup(window);
   await writeFile(join(sources, "Tides.txt"), "Neap tides are the smallest of the month.\n");
@@ -173,7 +173,7 @@ test("a line already showing follows a switch of language, in its words and its 
 });
 
 test("⌘N twice in a row makes two Minds with no line, and ⌘Z takes neither back: Delete does", async () => {
-  const { window } = await launchApp(dataDir, { assistantPanel: true });
+  const { window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await window.keyboard.press("ControlOrMeta+n");
   await window.keyboard.press("ControlOrMeta+n");
@@ -187,7 +187,7 @@ test("⌘N twice in a row makes two Minds with no line, and ⌘Z takes neither b
 });
 
 test("a Mind made, then written in, goes to Recently deleted with its text when deleted, and ⌘Z brings it back with it", async () => {
-  const { window } = await launchApp(dataDir, { assistantPanel: true });
+  const { window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await newMind(window);
   await renameInTab(window, "Ferries");
@@ -222,7 +222,7 @@ async function typedWordIsOneStep(window: Page, field: Locator, before: string):
 }
 
 test("typing in a multi-line field is one step: a form in a dialog, and a form in a page", async () => {
-  const { window } = await launchApp(dataDir, { assistantPanel: true });
+  const { window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await writeFile(join(sources, "Tides.txt"), "Neap tides are the smallest of the month.\n");
   await addDocuments(window, [join(sources, "Tides.txt")]);
@@ -246,7 +246,7 @@ test("typing in a multi-line field is one step: a form in a dialog, and a form i
 // protects=one Undo takes back a whole word typed while a menu's closing copy is still fading, which
 // leaves the page mid-word; fails_when=that copy's removal ends the typing run (#1140).
 test("typing while a closed menu is still fading is one step, though its copy would leave mid-word", async () => {
-  const { window } = await launchApp(dataDir, { assistantPanel: true });
+  const { window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await setMotionSpeed(window, 0.2);
   await window.getByTestId("plus-menu").click();
@@ -265,7 +265,7 @@ test("typing while a closed menu is still fading is one step, though its copy wo
 });
 
 test("Chinese typed by an input method into a multi-line field is one step too", async () => {
-  const { window } = await launchApp(dataDir, { assistantPanel: true });
+  const { window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   await window.getByTestId("plus-menu").click();
   await window.getByTestId("plus-more").click();
@@ -308,7 +308,7 @@ async function linkPapers(window: Page, app: ElectronApplication) {
 }
 
 test("pausing a Linked folder: ⌘Z sets it back as it was, ⇧⌘Z does it again, with the line in English and Chinese", async () => {
-  const { app, window } = await launchApp(dataDir, { assistantPanel: true });
+  const { app, window } = await launchApp(dataDir);
   await dismissChatSetup(window);
   const { row, linked } = await linkPapers(window, app);
 
@@ -342,14 +342,14 @@ test("pausing a Linked folder: ⌘Z sets it back as it was, ⇧⌘Z does it agai
 });
 
 test("quitting between the change and its Undo leaves the change made, and ⌘Z in the next launch takes back nothing", async () => {
-  const first = await launchApp(dataDir, { assistantPanel: true });
+  const first = await launchApp(dataDir);
   await dismissChatSetup(first.window);
   const { row } = await linkPapers(first.window, first.app);
   await (await openLinkedFolderMenu(row)).getByTestId("linkedFolder.pause").click();
   await expect(undoMessage(first.window)).toHaveText("Paused reading in “Papers”");
   await first.app.close();
 
-  const { window } = await launchApp(dataDir, { assistantPanel: true });
+  const { window } = await launchApp(dataDir);
   await showSourceLocations(window);
   await expect
     .poll(() => read(window, async (core) => (await core.listLinkedFolders())[0]?.status))

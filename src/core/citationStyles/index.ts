@@ -303,5 +303,3 @@ export function createCitationStyles(options: CitationStylesOptions) {
     },
   };
 }
-
-export type CitationStyles = ReturnType<typeof createCitationStyles>;

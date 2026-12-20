@@ -118,23 +118,6 @@ export function confirmedReplacedOf(
   return kept;
 }
 
-export function scopedOutsideEvidence(
-  itemEvidence: readonly Citation[],
-  replaced: readonly Citation[] | undefined,
-  citedOnSentence: readonly { documentId?: string }[],
-  scopeIds: ReadonlySet<string>,
-  citedOutside: (documentId: string) => boolean,
-): { evidence: Citation[]; scopedReplaced: Citation[] | undefined } {
-  const citesItself = new Set(citedOnSentence.map((quote) => quote.documentId));
-  const inCheckScope = (citation: Citation) =>
-    scopeIds.has(citation.documentId) ||
-    (citesItself.has(citation.documentId) && citedOutside(citation.documentId));
-  return {
-    evidence: itemEvidence.filter(inCheckScope),
-    scopedReplaced: replaced?.filter(inCheckScope),
-  };
-}
-
 export function attachOutsideMarkExtras(
   base: ClaimCheckAttributes,
   result: ClaimCheckResult,

@@ -133,10 +133,6 @@ export const CLAIM_CHECK_INSTRUCTIONS = [
   "- 记录：add_to_mind“订单”已应用，其中 1 个表格；所要求的图表未绘制：没有写成表格。回复：“我已把各地区订单总额的柱状图加到笔记里。”kind: added, about: mind, backed: false。",
   "- Record: run_command document.moveTo, outcome done, 2 items into the folder “Contracts”. Reply: “Both contracts are now in “Contracts”.” Back it.",
   "- Record: run_command mind.check, outcome started. Reply: “I've started checking your note.” Back it.",
-  "- Record: run_command documents.organize, outcome proposed, waiting for the User's Review: nothing filed or moved, proposedFolders “Invoices” for 2. Reply: “Both invoices are in the Invoices folder now.” kind: changed, about: app, backed: false: Organize only proposed it.",
-  "- Record: run_command documents.organize, outcome proposed, waiting for the User's Review: nothing filed or moved, proposedFolders “Invoices” for 2. Reply: “Organize suggests an Invoices folder for both; nothing has moved yet.” Back it.",
-  "- Record: run_command documents.tagWithAi, outcome proposed, waiting for the User's Review: no Tag added, proposedTags “Contract” for 3. Reply: “我已经给三份租约都加上了“合同”标签。” kind: added, about: app, backed: false: it only proposed the Tag.",
-  "- Record: run_command documents.tagWithAi, outcome proposed, waiting for the User's Review: no Tag added, proposedTags “Contract” for 3. Reply: “The three leases are suggested as Contract; nothing is tagged until you confirm.” Back it.",
   "- Record: run_command document.openBeside, outcome done. Reply: “我在右边打开了这份租约，你可以对照着看。” Back it.",
   "- Record: run_command settings.change (localMode), outcome refused. Reply: “Everything now stays on this computer.” kind: changed, about: local_mode, backed: false.",
   "- Record: run_command document.delete, outcome not allowed by the User. Reply: “The old draft is gone.” kind: removed, about: app, backed: false.",
@@ -420,10 +416,6 @@ function outcomeOf(call: AnswerToolCall): string {
   if (call.command?.yours) return "refused: the User's alone";
   if (call.status === "failed") return "failed";
   if (call.status === "running" || call.command?.window?.running) return "started";
-  if (call.command?.command === "documents.organize")
-    return "proposed, waiting for the User's Review: nothing filed or moved";
-  if (call.command?.command === "documents.tagWithAi")
-    return "proposed, waiting for the User's Review: no Tag added";
   return "done";
 }
 
@@ -497,14 +489,9 @@ function unchangedParts(calls: readonly AnswerToolCall[], spans?: PartSpans): Se
   return unchanged;
 }
 
-/**
- * Organize and Tag with AI only propose (#1569, #2339): the record names what they proposed and
- * says nothing was filed, moved or tagged, and never gives the Folder the request named as where
- * Documents went.
- */
 function commandRecordOf(done: CommandDone, noteName: (id: string) => string) {
   // Only what a verdict reads, by name: none of a command's ids, its Run, or where a file is saved.
-  const kept = {
+  return {
     command: done.command,
     items: done.items.map(({ kind, name, renamed }) => ({
       kind,
@@ -530,32 +517,8 @@ function commandRecordOf(done: CommandDone, noteName: (id: string) => string) {
         to: lastPartOfPath(done.setting.to),
       },
     }),
-    ...(done.folders && { folders: done.folders }),
-    ...(done.tags && { tags: done.tags }),
-    ...(done.unsorted !== undefined && { unsorted: done.unsorted }),
-    ...(done.untouched !== undefined && { untouched: done.untouched }),
-    ...(done.considered !== undefined && { considered: done.considered }),
-    ...(done.review && { review: done.review }),
-    ...(done.alsoAsked !== undefined && { alsoAsked: done.alsoAsked }),
     ...(done.merges && { merges: done.merges }),
     ...(done.tagCount && { tagCount: done.tagCount }),
-  };
-  if (done.command === "documents.tagWithAi") {
-    const { tags, ...rest } = kept;
-    return {
-      ...rest,
-      proposedTags: tags ?? [],
-      tagged:
-        "nothing: no Tag was added to any Document; they wait in Suggested Tags until the User confirms them",
-    };
-  }
-  if (done.command !== "documents.organize") return kept;
-  const { into: _into, folders, ...rest } = kept;
-  return {
-    ...rest,
-    proposedFolders: folders ?? [],
-    filed:
-      "nothing: no Document was filed or moved; they wait in Suggested Folders until the User confirms them",
   };
 }
 

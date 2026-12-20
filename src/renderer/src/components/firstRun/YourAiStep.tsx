@@ -14,7 +14,7 @@ import { useT } from "../../i18n";
 import { useAppStore } from "../../store";
 import { setupProblem } from "../agents/agentWords";
 import { AgentSecretNotice, connectManyAgents, useSecretStorage } from "../agents/connectShared";
-import { ChevronDownLineIcon } from "../icons";
+import { ChevronDownLineIcon, ChevronRightLineIcon, MoreLineIcon } from "../icons";
 import { ProblemMark } from "../ProblemLine";
 import { ReadProblem } from "../ReadProblem";
 import { buttonStyle, dialogTextClass } from "../ui";
@@ -25,6 +25,7 @@ import { YourAiAfter } from "./YourAiAfter";
 import { YourAiConsent } from "./YourAiConsent";
 import { firstTicked, foundApps, notConnected, shownApps } from "./yourAiList";
 import {
+  appChoiceClass,
   type Choice,
   ConnectSpacer,
   type Done,
@@ -422,7 +423,7 @@ function FoundList({
                     data-testid="setup-apps-more"
                     aria-expanded={false}
                     onClick={() => setOpen(true)}
-                    className="flex min-w-0 flex-1 items-center gap-3 rounded-sm text-left text-ui text-ink-secondary hover:text-ink"
+                    className={`${appChoiceClass} text-left text-ui text-ink-secondary hover:text-ink`}
                   >
                     <span
                       aria-hidden="true"
@@ -442,15 +443,16 @@ function FoundList({
                   type="button"
                   data-testid="setup-another-app"
                   onClick={onAnother}
-                  className="flex min-w-0 flex-1 items-center gap-3 rounded-sm text-left text-ui text-ink-secondary hover:text-ink"
+                  className={`${appChoiceClass} text-left text-ui text-ink-secondary hover:text-ink`}
                 >
                   <span
                     aria-hidden="true"
                     className="inline-flex size-7 shrink-0 items-center justify-center rounded-md bg-chip text-ui leading-none text-ink-secondary"
                   >
-                    …
+                    <MoreLineIcon />
                   </span>
                   <span className="min-w-0 flex-1">{t("setupPage.ai.another")}</span>
+                  <ChevronRightLineIcon aria-hidden="true" className="shrink-0" />
                 </button>
               </li>
             </ul>

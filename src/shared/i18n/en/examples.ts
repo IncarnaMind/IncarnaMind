@@ -10,5 +10,5 @@ export const messages = {
   "examples.group.reports": "Reports",
   "examples.line": "An example.",
   "examples.line.add": "Add your own files",
-  "examples.line.credit": "An example with one figure that doesn’t match its source.",
+  "examples.line.credit": "Show the figure that doesn’t match",
 } as const satisfies Record<string, string>;

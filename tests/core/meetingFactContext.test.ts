@@ -277,7 +277,6 @@ test.each(["notes", "sections", "memo"] as const)(
       },
     });
     await core.updateSettings({ device: { meetingNoticeAccepted: true } });
-    await core.saveLibrarySettings({ ...(await core.getLibrary()).settings, automatic: false });
     await core.setOutputLocation(join(dataDir, "Documents", "IncarnaMind"));
     await core.saveChatProvider({ kind: "ollama", modelId: "context-test" });
     const meeting = mode === "memo" ? await core.recordMemo() : await core.createMeeting();

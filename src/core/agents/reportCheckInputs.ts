@@ -148,12 +148,6 @@ export function rawReportCites(given: unknown): ReportCiteInput[] {
   return out;
 }
 
-export function rawReportStrings(given: unknown): string[] {
-  return (Array.isArray(given) ? given : []).filter(
-    (cite): cite is string => typeof cite === "string" && cite.trim() !== "",
-  );
-}
-
 const foundCitationsOf = (item: ReportCiteOutcome): readonly Citation[] =>
   item.kind === "found" ? (item.citations ?? [item.citation]) : [];
 

@@ -1063,5 +1063,3 @@ export function createAnnotations(db: Database, now: () => string, citer: Annota
     },
   };
 }
-
-export type Annotations = ReturnType<typeof createAnnotations>;

@@ -3,7 +3,6 @@ export const messages = {
   "noteColumn.analysis.stillStarting": "Python is still starting",
   "noteColumn.changed.one": "Changed 1 paragraph",
   "noteColumn.changed.other": "Changed {count} paragraphs",
-  "noteColumn.citation": "Citation {number}",
   "noteColumn.close": "Hide conversation",
   "noteColumn.command.closed": "Didn’t run a command: IncarnaMind closed before you answered",
   "noteColumn.command.closedWith": "Not run, IncarnaMind closed before you answered: {purpose}",

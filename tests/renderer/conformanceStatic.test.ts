@@ -133,10 +133,6 @@ describe("a label that says Back to", () => {
     "comparison.back": "the comparison table's Expand",
     // A link in an exported HTML file, from a footnote back to its text: the file has no Mind.
     "export.html.back": "a footnote's link back in an exported file",
-    // A composer chip's ×: the Search scope goes back, in place, to the one it narrowed; no
-    // screen or Mind is left.
-    "composer.scope.back": "a narrowed Search scope back to the one it narrowed",
-    "composer.scope.backAll": "a narrowed Search scope back to All Documents",
     // An older version opens read-only in the same tab, and this returns to the current version
     // in place without leaving the tab (#4171).
     "versions.bar.back": "an older version shown in place returning to the current version",

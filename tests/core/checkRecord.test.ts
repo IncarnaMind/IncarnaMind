@@ -77,7 +77,7 @@ import { fileCitation, filesFolderOf, ownAiWithFiles } from "../helpers/conversa
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { parseCsv, recordRows } from "../helpers/csv";
 import { addAndProcess, linkAndProcess, writeSourceFile } from "../helpers/documents";
-import { accessAnswering } from "../helpers/fakeAgentAccess";
+import { agentAccessWith } from "../helpers/fakeAgentAccess";
 import { connectToMind } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
 import { buildPdf } from "../helpers/pdf";
@@ -7641,7 +7641,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
     },
   );
 
-  // protects=Rule 2 (#4050): every Tool declared "records" in AGENT_TOOL_DISCLOSURE records its disclosed Document ids (all 23 Tools, plus live meeting opening prompt and second-order check reasons); fails_when=any declared "records" Tool omits disclosed Document ids, fails to flip unknown, or is omitted from this coverage check.
+  // protects=Rule 2 (#4050): every Tool declared "records" in AGENT_TOOL_DISCLOSURE records its disclosed Document ids (each of them, plus live meeting opening prompt and second-order check reasons); fails_when=any declared "records" Tool omits disclosed Document ids, fails to flip unknown, or is omitted from this coverage check.
   test("every declared Tool records disclosed Documents in a conversation session, including live meetings and second-order check reasons (#4050)", async () => {
     const testedTools = new Set<AgentToolName>();
     const passageB = {
@@ -7659,7 +7659,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       windowTo: 36,
       text: "Private harbour logged 991 sailings.",
     };
-    const makeConvAccess = (overrides: Parameters<typeof accessAnswering>[1] = {}) => {
+    const makeConvAccess = (overrides: Parameters<typeof agentAccessWith>[0] = {}) => {
       const sessions = createConversationSessions();
       sessions.begin("conv-1", false);
       const shares = new Map<string, CheckShare>();
@@ -7693,8 +7693,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         createdAt: "2026-10-01T00:00:00.000Z",
         propose: true,
       });
-      const access = accessAnswering(
-        { asked: false, reason: "not-ready" },
+      const access = agentAccessWith(
         {
           admit: baseAdmit,
           reachOf: baseAdmit,
@@ -7728,33 +7727,6 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       );
       return { access, reads: () => sessions.reads("conv-1") };
     };
-
-    // 1. list_sorting records listed Document ids.
-    {
-      const { access, reads } = makeConvAccess({
-        sorting: {
-          list: () => ({
-            documents: [
-              {
-                id: "doc-b",
-                name: "Ledger B",
-                kind: "pdf",
-                folderId: "coast",
-                text: "991",
-                version: "v1",
-              },
-            ],
-            total: 1,
-            folders: [],
-            tags: [],
-            next: null,
-          }),
-          submit: () => ({ taken: { waiting: 0 }, documentIds: [] }),
-        },
-      });
-      await access.listSorting();
-      expect(reads()).toEqual(["doc-b"]);
-    }
 
     // 2. list_minds records documentList and unread Document ids.
     {
@@ -8086,7 +8058,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
 
     // 8. hand_over_file records claim backing Documents AND flips unknown when claim readSetUnknown is true.
     {
-      const baseHandOver: Parameters<typeof accessAnswering>[1] = {
+      const baseHandOver: Parameters<typeof agentAccessWith>[0] = {
         readNamed: async () => ({
           kind: "read",
           path: "/conv/file.pdf",
@@ -8206,63 +8178,9 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(savedWord.reads()).toEqual(expect.arrayContaining(["doc-handed", "doc-b"]));
     }
 
-    // 9. ask records uncited outcome.read Documents, not just outcome.citations.
+    // 9. Second-order check_mind: records full readDocumentIds of shown reasons AND flips unknown on readSetUnknown.
     {
-      const sessions = createConversationSessions();
-      sessions.begin("conv-ask", false);
-      const grant: ConversationRun = {
-        kind: "conversation",
-        tools: CONVERSATION_TOOLS,
-        front: { mindId: "mind-1", selection: null, words: "ask", folder: null },
-        noteDocumentsRead: (ids) => sessions.noteRead("conv-ask", ids),
-        markReadsUnknown: () => sessions.markUnknown("conv-ask"),
-        sessionReads: () => sessions.reads("conv-ask"),
-      };
-      const access = accessAnswering(
-        {
-          asked: true,
-          status: "done",
-          markdown: "Port A logged 412 sailings [^1].",
-          citations: [
-            {
-              marker: 1,
-              passageId: "p-a",
-              documentId: "doc-a",
-              documentName: "Open A",
-              contentHash: "hash-a",
-              pageFrom: 1,
-              pageTo: 1,
-              location: null,
-              quote: "412 sailings",
-              check: "found",
-              checkReason: null,
-            },
-          ],
-          read: ["doc-a", "doc-b"],
-          error: null,
-          service: null,
-        },
-        {
-          documentsIn: () => ["doc-a", "doc-b"],
-          citations: {
-            find: () => null,
-            near: () => [],
-            mint: (pairingId, c) => ({ pairingId, token: "aaaaaaaa", ...c }),
-            documentsOf: () => new Set(),
-          },
-          record: (activity) => {
-            if (activity.outcome === "done" && activity.tool) testedTools.add(activity.tool);
-          },
-        },
-        grant,
-      );
-      await access.ask({ question: "How many sailings?" });
-      expect(sessions.reads("conv-ask")).toEqual(expect.arrayContaining(["doc-a", "doc-b"]));
-    }
-
-    // 10. Second-order check_mind: records full readDocumentIds of shown reasons AND flips unknown on readSetUnknown.
-    {
-      const baseNote: Parameters<typeof accessAnswering>[1] = {
+      const baseNote: Parameters<typeof agentAccessWith>[0] = {
         minds: () => [
           {
             id: "mind-1",
@@ -8388,7 +8306,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(secondUnknown.reads()).toBeNull();
     }
 
-    // 11. Live meeting opening prompt records Transcript documentId, or marks session unknown if unconfirmed speech has no documentId.
+    // 10. Live meeting opening prompt records Transcript documentId, or marks session unknown if unconfirmed speech has no documentId.
     {
       const runMeetingCase = async (liveMeeting: {
         transcript: string | null;
@@ -8494,7 +8412,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       location: null,
       quote: "412 sailings",
     };
-    const citeDeps: Partial<Parameters<typeof accessAnswering>[1]> = {
+    const citeDeps: Partial<Parameters<typeof agentAccessWith>[0]> = {
       citations: {
         find: (_p, tok) => (tok === "bbbbbbbb" ? keptCiteB : tok === "aaaaaaaa" ? keptCiteA : null),
         near: () => [],
@@ -8516,7 +8434,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       }),
     };
 
-    // 12. search records returned Passage Document ids.
+    // 11. search records returned Passage Document ids.
     {
       const { access, reads } = makeConvAccess({
         search: async () => [passageB],
@@ -8525,7 +8443,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(reads()).toEqual(["doc-b"]);
     }
 
-    // 13. read_passages records read Document ids.
+    // 12. read_passages records read Document ids.
     {
       const { access, reads } = makeConvAccess({
         passagesBetween: (id, from, to) =>
@@ -8535,7 +8453,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(reads()).toEqual(["doc-b"]);
     }
 
-    // 14. cite records cited Passage Document ids.
+    // 13. cite records cited Passage Document ids.
     {
       const { access, reads } = makeConvAccess({
         ...citeDeps,
@@ -8560,7 +8478,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(reads()).toEqual(["doc-b"]);
     }
 
-    // 15. show_citation records shown Citation Document ids.
+    // 14. show_citation records shown Citation Document ids.
     {
       const { access, reads } = makeConvAccess({
         ...citeDeps,
@@ -8570,7 +8488,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(reads()).toEqual(["doc-b"]);
     }
 
-    // 16. check_mind_yourself records partial-read Document ids disclosed on the check page.
+    // 15. check_mind_yourself records partial-read Document ids disclosed on the check page.
     {
       const { access, reads } = makeConvAccess({
         minds: () => [
@@ -8597,7 +8515,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(reads()).toEqual(["doc-b"]);
     }
 
-    // 17. report_check records resolved Citation Document ids.
+    // 16. report_check records resolved Citation Document ids.
     {
       const { access, reads } = makeConvAccess({
         ...citeDeps,
@@ -8666,7 +8584,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(reads()).toEqual(["doc-b"]);
     }
 
-    // 18. run_analysis records Document ids of analysed file rows AND library: "documents" reads.
+    // 17. run_analysis records Document ids of analysed file rows AND library: "documents" reads.
     {
       const sheetLoc = { kind: "sheet" as const, sheet: "Ledger", rowFrom: 1, rowTo: 2 };
       const { access, reads } = makeConvAccess({
@@ -8737,7 +8655,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(libAnalysis.reads()).toEqual(expect.arrayContaining(["doc-a", "doc-b"]));
     }
 
-    // 19. publish_canvas records cited Document ids.
+    // 18. publish_canvas records cited Document ids.
     {
       const { access, reads } = makeConvAccess({
         ...citeDeps,
@@ -8774,7 +8692,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
       expect(reads()).toEqual(["doc-b"]);
     }
 
-    // 20. update_canvas records cited Document ids.
+    // 19. update_canvas records cited Document ids.
     {
       const existingCanvas = {
         id: "canvas-upd",
@@ -9793,7 +9711,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
 
   // protects=T3+S1+S2 (#4050): phrase search records non-matching partial-read and unread Documents; read_passages parts records unread, since, gone, partial-read, reread, and alone Documents; read_passages refusals (unread single/parts and changed) record named Document ids; read_request records deleted Documents in req.named even when lookingNow drops them; fails_when=any of these named-only disclosures is omitted from session reads.
   test("records named-only disclosures in phrase search, read_passages parts and refusals, and deleted targets in read_request (#4050)", async () => {
-    const makeConvAccess = (overrides: Parameters<typeof accessAnswering>[1] = {}) => {
+    const makeConvAccess = (overrides: Parameters<typeof agentAccessWith>[0] = {}) => {
       const sessions = createConversationSessions();
       sessions.begin("conv-t3", false);
       const grant: ConversationRun = {
@@ -9811,8 +9729,7 @@ describe("Per-sentence check record across outside and app checks (#3973)", () =
         createdAt: "2026-10-01T00:00:00.000Z",
         propose: true,
       });
-      const access = accessAnswering(
-        { asked: false, reason: "not-ready" },
+      const access = agentAccessWith(
         {
           admit: baseAdmit,
           reachOf: baseAdmit,

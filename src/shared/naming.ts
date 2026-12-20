@@ -9,9 +9,6 @@ const MIN_CLAUSE = 16;
 
 const trailingMarks = /[\s.,;:!?…。，；：！？、\-–—]+$/u;
 
-/** `text` without the marks a sentence ends with, so a name taken from a sentence ends on its words. */
-export const withoutTrailingMarks = (text: string): string => text.replace(trailingMarks, "");
-
 /** Where the text's words begin and end, in any language (Chinese and Japanese included). */
 const words = new Intl.Segmenter(undefined, { granularity: "word" });
 
@@ -95,15 +92,6 @@ export function cutTitle(raw: string): string {
     }
   }
   return withoutDanglingEnd(characters.slice(0, end).join(""));
-}
-
-/**
- * `cutTitle` for a name made from words that are not written out under it, such as a Question,
- * ended with "…" when it left words out, so it doesn't read as a whole one (#3487).
- */
-export function cutTitleShown(raw: string): string {
-  const cut = cutTitle(raw);
-  return cut !== "" && cut !== withoutTrailingMarks(firstLineOf(raw)) ? `${cut}…` : cut;
 }
 
 /**

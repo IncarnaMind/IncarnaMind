@@ -248,7 +248,9 @@ export function SetupChoice({
       data-testid={testId}
       data-value={value}
       className={`flex min-w-0 cursor-pointer rounded-lg shadow-[inset_0_0_0_1px_var(--color-rule-strong)] hover:bg-hover has-[input:checked]:shadow-[inset_0_0_0_2px_var(--color-ink)] ${
-        icon ? "items-center gap-3 px-3.5 py-3" : "items-start gap-2.5 px-3 py-[11px]"
+        icon
+          ? "items-center gap-3 px-3.5 py-4 has-checked:bg-frame [@media(max-height:620px)]:py-3"
+          : "items-start gap-2.5 px-3 py-[11px]"
       }`}
     >
       <input
@@ -262,14 +264,20 @@ export function SetupChoice({
       {icon && (
         <span
           aria-hidden="true"
-          className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg bg-chip text-ink-secondary"
+          className={`inline-flex size-9 shrink-0 items-center justify-center rounded-lg ${checked ? "bg-ink text-on-primary" : "bg-chip text-ink-secondary"}`}
         >
           {icon}
         </span>
       )}
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="text-ui text-ink">{title}</span>
-        {line && <span className="text-ui leading-5 text-ink-secondary">{line}</span>}
+        {line && (
+          <span
+            className={`text-ink-secondary ${icon ? "mt-0.5 text-small leading-[18px]" : "text-ui leading-5"}`}
+          >
+            {line}
+          </span>
+        )}
       </span>
     </label>
   );

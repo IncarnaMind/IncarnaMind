@@ -9,7 +9,6 @@ export const messages = {
   "canvas.link": "This Canvas links to {site}.",
   "canvas.link.dismiss": "Dismiss",
   "canvas.link.open": "Open in Browser",
-  "canvas.more": "More for {title}",
   "canvas.stopped.again": "Show Again",
   "canvas.stopped.crashed": "This Canvas stopped working.",
   "canvas.stopped.memory": "This Canvas stopped: it used more memory than a Canvas may.",

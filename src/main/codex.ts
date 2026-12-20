@@ -417,18 +417,6 @@ export async function codexAuthState(
 }
 
 /**
- * Whether Codex still has active sign-in or custom-provider credentials right now, without
- * re-running `--version`.
- */
-export async function codexStillSignedIn(
-  path: string,
-  onEnvKey?: (key: string) => void,
-): Promise<boolean> {
-  const state = await codexAuthState(path, onEnvKey);
-  return state === "account" || state === "custom-provider";
-}
-
-/**
  * Whether Codex can run a check here, including a custom provider's readiness.
  */
 export async function codexStatus(

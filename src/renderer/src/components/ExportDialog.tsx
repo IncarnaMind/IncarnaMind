@@ -24,11 +24,12 @@ import { shortcutLabel } from "../commands/keymap";
 import { core } from "../core";
 import { errorMessage } from "../errors";
 import { commentsHint, fileCommentsHint } from "../exportChecks";
-import { EXPORT_OPTIONS_FORMATS, exportPreferences, FORMAT_LABELS } from "../exports";
+import { exportPreferences } from "../exports";
 import { useT } from "../i18n";
 import { chooseOutputLocation, outputFolderLabel } from "../outputFiles";
 import { useAppStore } from "../store";
 import { CitationPlaceRow } from "./CitationPlace";
+import { ExportSheetBody, FormatField, SelectArrow } from "./ExportSheet";
 import { ChevronDownLineIcon, CloseLineIcon } from "./icons";
 import { MarkAiTextRow } from "./MarkAiText";
 import { ProblemLine } from "./ProblemLine";
@@ -40,7 +41,6 @@ import {
   dialogTitleClass,
   hintClass,
   primaryButtonClass,
-  ruledListClass,
   tabSheetClass,
 } from "./ui";
 import { useModal } from "./useModal";
@@ -215,7 +215,7 @@ function TheirChangesRow({
           <option value="shown">{t("export.theirChanges.shown")}</option>
           <option value="accepted">{t("export.theirChanges.accepted")}</option>
         </select>
-        <ChevronDownLineIcon className="pointer-events-none absolute top-2.5 right-2.5 text-ink-meta" />
+        <SelectArrow />
       </span>
     </div>
   );
@@ -284,7 +284,7 @@ function MarksRows({
                 </option>
               ))}
             </select>
-            <ChevronDownLineIcon className="pointer-events-none absolute top-2.5 right-2.5 text-ink-meta" />
+            <SelectArrow />
           </span>
         </div>
         <span id={`${id}-hint`} className={hintClass}>
@@ -575,53 +575,38 @@ function ExportOptionsForm({ mind, onDone }: { mind: Mind; onDone(): void }) {
         </button>
       </header>
 
-      <div
-        data-testid="export-options-body"
-        className={`mx-6 min-h-0 overflow-y-auto ${ruledListClass}`}
-      >
-        <div className={rowClass}>
-          <label htmlFor={formatId} className="text-ui text-ink">
-            {t("export.format")}
-          </label>
-          <span className="relative flex shrink-0">
-            <select
+      <ExportSheetBody testId="export-options-body">
+        <div>
+          <div className={rowClass}>
+            <label htmlFor={formatId} className="text-ui text-ink">
+              {t("export.format")}
+            </label>
+            <FormatField
               id={formatId}
-              data-testid="export-format"
-              value={format}
-              onChange={(event) =>
-                setDraft({ ...draft, format: event.target.value as ExportFormat })
-              }
-              className="h-8 w-52 max-w-full appearance-none rounded-sm border border-rule-strong bg-sheet pr-8 pl-2.5 text-ui text-ink focus:border-accent"
-            >
-              {EXPORT_OPTIONS_FORMATS.map((each) => (
-                <option key={each} value={each}>
-                  {t(FORMAT_LABELS[each])}
-                </option>
-              ))}
-            </select>
-            <ChevronDownLineIcon className="pointer-events-none absolute top-2.5 right-2.5 text-ink-meta" />
-          </span>
-        </div>
+              format={format}
+              onChange={(format) => setDraft({ ...draft, format })}
+            />
+          </div>
 
-        <div className="flex flex-col py-3 text-ui leading-5 text-ink-meta">
-          <p data-testid="export-format-note">{t(FORMAT_NOTES[format])}</p>
-          {format === "docx" && (
-            <p data-testid="export-pending-note">{t("export.options.docx.pending")}</p>
+          <div className="flex flex-col gap-1 pb-3 text-small leading-[18px] text-ink-secondary">
+            <p data-testid="export-format-note">{t(FORMAT_NOTES[format])}</p>
+            {format === "docx" && (
+              <p data-testid="export-pending-note">{t("export.options.docx.pending")}</p>
+            )}
+          </div>
+          {emptyPack && (
+            <p data-testid="export-pack-empty" className={`-mt-1 pb-2 ${hintClass}`}>
+              {t("export.pack.empty")}
+            </p>
+          )}
+          {(counts?.hiddenColumns ?? 0) > 0 && (
+            <p data-testid="export-hidden-columns" className={`-mt-1 pb-2 ${hintClass}`}>
+              {(counts?.hiddenColumns ?? 0) === 1
+                ? t("export.hiddenColumns.one")
+                : t("export.hiddenColumns.other", { count: counts?.hiddenColumns ?? 0 })}
+            </p>
           )}
         </div>
-        {emptyPack && (
-          <p data-testid="export-pack-empty" className={`-mt-1 pb-2 ${hintClass}`}>
-            {t("export.pack.empty")}
-          </p>
-        )}
-        {(counts?.hiddenColumns ?? 0) > 0 && (
-          <p data-testid="export-hidden-columns" className={`-mt-1 pb-2 ${hintClass}`}>
-            {(counts?.hiddenColumns ?? 0) === 1
-              ? t("export.hiddenColumns.one")
-              : t("export.hiddenColumns.other", { count: counts?.hiddenColumns ?? 0 })}
-          </p>
-        )}
-
         {hasQuestionsOption(format) && (counts?.questions ?? 0) > 0 && (
           <div>
             <div className={rowClass}>
@@ -701,7 +686,7 @@ function ExportOptionsForm({ mind, onDone }: { mind: Mind; onDone(): void }) {
 
         <CitationStyleRow mindId={mind.id} />
         <SaveToRow />
-      </div>
+      </ExportSheetBody>
 
       {problem && (
         <ProblemLine testId="export-problem" className="mx-6 mt-3 shrink-0">

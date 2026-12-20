@@ -176,7 +176,7 @@ const {
 } = await import("../../src/renderer/src/oldConversationSheet");
 const { openOrigin } = await import("../../src/renderer/src/editor/originActions");
 await import("../../src/renderer/src/findingKinds");
-const { askGroup, findings } = await import("../../src/renderer/src/palette");
+const { findings } = await import("../../src/renderer/src/palette");
 const { useAppStore } = await import("../../src/renderer/src/store");
 
 const t = (key: Parameters<typeof translate>[1], params?: Parameters<typeof translate>[2]) =>
@@ -230,7 +230,7 @@ describe("read-only sheet for old assistant conversations (#4273)", () => {
     expect(useOldConversationSheet.getState().openId).toBeNull();
   });
 
-  test("the palette lists old conversations for every profile, while never offering Ask", () => {
+  test("the palette lists old conversations for every profile", () => {
     // Profile with no model in the app.
     useAppStore.setState({ chatReadiness: { ready: false, reason: "no-provider" } });
     const withoutModel = findings(t);
@@ -238,7 +238,6 @@ describe("read-only sheet for old assistant conversations (#4273)", () => {
       .find(({ kind }) => kind.kind === "conversation")
       ?.objects.map((each) => each.name);
     expect(namesWithout).toEqual(["North pier schedule", "Ferry tariffs"]);
-    expect(askGroup("north pier", "New chat", t)).toEqual([]);
 
     // Profile with a model in the app.
     useAppStore.setState({
@@ -254,7 +253,6 @@ describe("read-only sheet for old assistant conversations (#4273)", () => {
       .find(({ kind }) => kind.kind === "conversation")
       ?.objects.map((each) => each.name);
     expect(namesWith).toEqual(["North pier schedule", "Ferry tariffs"]);
-    expect(askGroup("north pier", "New chat", t)).toEqual([]);
   });
 
   test("openOrigin opens the conversation in the read-only sheet at the linked Answer", async () => {

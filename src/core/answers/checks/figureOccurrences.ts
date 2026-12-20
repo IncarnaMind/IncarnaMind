@@ -1238,13 +1238,6 @@ function inChart(element: Y.XmlElement): FigureOccurrence[] {
   });
 }
 
-/**
- * Whether these figures are a table's cell's, however deep in it (a list or a quote there too):
- * a whole-sentence check of such a cell read it without its row and column (#1459).
- */
-export const inTableCell = (figures: readonly FigureOccurrence[] | undefined): boolean =>
-  figures?.some((figure) => figure.table !== undefined) ?? false;
-
 const LEAF_NON_TABLE_BLOCKS: ReadonlySet<string> = new Set([
   "paragraph",
   "heading",

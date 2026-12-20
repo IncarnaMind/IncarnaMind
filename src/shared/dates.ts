@@ -118,21 +118,6 @@ export function formatShortDate(
   return format(moment, language, options, { day: "numeric", month: "short" }, true);
 }
 
-/** A day with its weekday: "Friday 9 Oct", "10月9日星期五"; with the year when it isn't this one. */
-export function formatWeekdayDate(
-  moment: Moment,
-  language: Language,
-  options: DateOptions = {},
-): string {
-  return format(
-    moment,
-    language,
-    options,
-    { weekday: "long", day: "numeric", month: "short" },
-    true,
-  );
-}
-
 /** "Monday 12 October", "10月12日 星期一": a day named in full; with the year when it isn't this one. */
 export function formatLongDay(
   moment: Moment,

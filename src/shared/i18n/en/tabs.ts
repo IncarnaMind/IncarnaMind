@@ -33,7 +33,6 @@ export const messages = {
   "tabs.preview": "{title} · Preview: the next one you open replaces it. Double-click to keep.",
   "tabs.recordingTime": "{status} {time}",
   "tabs.resize": "Resize the groups: ← and → move it; double-click makes them equal",
-  "tabs.split": "Split to the right ({shortcut})",
   "tabs.tabMenu": "More for {title}",
   "tabs.unpin": "Unpin {title}",
   "tabs.writing": "An Answer is being written",

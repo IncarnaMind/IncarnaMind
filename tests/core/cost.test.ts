@@ -3,13 +3,7 @@ import { join } from "node:path";
 import { APICallError, generateText, streamText } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
-import type {
-  ChatProvider,
-  Core,
-  MonthlyCap,
-  SaveChatProviderInput,
-  TaskKind,
-} from "../../src/core";
+import type { ChatProvider, Core, MonthlyCap, SaveChatProviderInput } from "../../src/core";
 import { createAiSdkChatModel, InvalidInputError } from "../../src/core";
 import { DATABASE_FILE } from "../../src/core/core";
 import { costOf, inCurrency, promptTokensOf, rateAt } from "../../src/core/cost/price";
@@ -103,14 +97,12 @@ async function cloudCore(
     modelId: HAIKU,
   },
   dataDir?: string,
-  taskKinds?: TaskKind[],
 ) {
   const folder = dataDir ?? (await createTempDataFolder());
   const clock = manualClock("2026-10-12T09:00:00.000Z");
   const core = startCore(folder, {
     createChatModel: () => model,
     now: clock.now,
-    ...(taskKinds && { taskKinds }),
   });
   // An Ollama cloud model's service is known only once it is asked with: allow it then.
   core.on("consent.requested", (asked) => void core.respondToConsent(asked.requestId, true));
@@ -647,45 +639,6 @@ describe("Spending shows what was spent, and what is set aside apart (#891)", ()
     expect(summary.setAside).toEqual([
       { currency: "USD", amount: expect.closeTo(rows(dataDir)[0]?.reserved ?? 0, 12) },
     ]);
-  });
-
-  test("a Task's cost so far leaves out what an open request reserves", async () => {
-    let gate: Promise<void> | undefined;
-    let release = () => {};
-    let core: Core | undefined;
-    const kind: TaskKind = {
-      kind: "test-model",
-      async run() {
-        if (!core) throw new Error("The core isn't started.");
-        await request(core);
-        gate = new Promise<void>((resolve) => {
-          release = resolve;
-        });
-        await request(core, 100_000);
-        return { status: "done" };
-      },
-    };
-    const started = await cloudCore(
-      reportingModel(counts, () => gate),
-      undefined,
-      undefined,
-      [kind],
-    );
-    core = started.core;
-    try {
-      const task = core.startTask("test-model", null, {});
-      await expect
-        .poll(() => rows(started.dataDir).map((row) => row.status))
-        .toEqual(["settled", "reserved"]);
-      const [first] = rows(started.dataDir);
-
-      const running = (await core.listTasks()).find((each) => each.id === task.id);
-
-      expect(running?.cost?.amount).toBeCloseTo(first?.cost ?? 0, 12);
-      expect(running?.cost?.amount).toBeLessThan((rows(started.dataDir)[1]?.reserved ?? 0) / 10);
-    } finally {
-      release();
-    }
   });
 });
 

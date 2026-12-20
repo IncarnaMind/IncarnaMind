@@ -37,7 +37,6 @@ import {
 } from "../../src/shared/proposals";
 import { askAssistant, changesIn, mindCalls } from "../helpers/assistant";
 import { answerEnded, setUpWithDocuments } from "../helpers/citations";
-import { fillEnded } from "../helpers/comparisons";
 import { wholeParagraph } from "../helpers/editing";
 import type { MindClient } from "../helpers/mindClient";
 import { heading, note, question, readMind, writeMind } from "../helpers/minds";
@@ -377,30 +376,6 @@ const WRITERS: Writer[] = [
         request: "agent-request",
         checkpoints,
       };
-    },
-  },
-  {
-    name: "Compare Documents",
-    origin: { source: "comparison-table", modelId: "local-model" },
-    applies: false,
-    removes: false,
-    async write(language) {
-      const set = await noteOf(
-        modelOf({ answer: () => "NOT_FOUND" }),
-        [WORDS[language].before],
-        [TIDES],
-      );
-      const checkpoints = await checkpointsOf(set.core, set.mind.id);
-      const result = await set.core.compareDocuments({
-        mindId: set.mind.id,
-        documentIds: set.documents.map((document) => document.id),
-        questions: [{ text: "When are spring tides?" }],
-      });
-      if (!result.started) throw new Error(`Not started: ${JSON.stringify(result)}`);
-      await fillEnded(set.core, result.tableId);
-      await set.client.settled();
-      const request = pendingProposals(set.client.blocks)[0]?.request ?? "";
-      return { core: set.core, mindId: set.mind.id, client: set.client, request, checkpoints };
     },
   },
   {

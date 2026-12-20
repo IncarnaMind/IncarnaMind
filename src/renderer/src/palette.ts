@@ -25,7 +25,6 @@ import { isListedMind } from "../../shared/listedMinds";
 import { formatLocation } from "../../shared/locations";
 import { mindName } from "../../shared/naming";
 import { useAnnotations } from "./annotations";
-import { focusComposer } from "./commands/assistant";
 import { placeAt } from "./commands/edit";
 import { citationHandle, noteHandle, paletteOpen } from "./commands/handles";
 import { placeHere } from "./commands/here";
@@ -39,7 +38,6 @@ import {
   labelOf,
 } from "./commands/registry";
 import { paletteFocusOf } from "./commands/targets";
-import { useComposer } from "./composer";
 import { conversationLabel, openConversation } from "./conversations";
 import { figureHandle } from "./editor/figureHandle";
 import { noteShowing } from "./editor/noteKeymap";
@@ -49,12 +47,10 @@ import { currentTabOf } from "./layoutSlice";
 import { matchName, type NameMatch, queryWords } from "./matcher";
 import { isListedDocument, noteOf, transcriptInNote } from "./meetingTranscript";
 import type { ObjectRef, Translate } from "./objects";
-import { hiddenForOwnAiNow } from "./ownAiPanel";
 import { useSelection } from "./selection";
 import { refKey } from "./selectionModel";
 import { moveFromPalette } from "./sidebarMoves";
 import { useAppStore } from "./store";
-import { taskAt } from "./taskFocus";
 import { openTranscriptOfNote } from "./transcripts";
 import { viewerTabOf } from "./viewerTab";
 
@@ -91,7 +87,6 @@ function acting(
     ...on,
     ...(textSelected() && { textSelected: true }),
     place: placeAt(active),
-    task: taskAt(active),
     here: {
       "mind.moveTo": moveTo,
       "document.moveTo": moveTo,
@@ -207,8 +202,7 @@ export type PaletteItem =
       meta: string;
       excerpt: string;
       highlights: TextRange[];
-    }
-  | { kind: "ask"; key: string; text: string; name: string; meta: string };
+    };
 
 export interface PaletteGroup {
   /** A registered kind's group, or the palette's own: recent, actions, notes, documentText, conversationText, ask. */
@@ -585,46 +579,17 @@ export function conversationTextGroup(found: readonly ConversationMatch[]): Pale
 }
 
 /**
- * The typed words as a Question, in the assistant's open conversation. None for a User with only
- * their own AI: a Note's own input is the one place to ask, and ⌘K only finds (#3764).
- */
-export function askGroup(text: string, conversation: string, t: Translate): PaletteGroup[] {
-  if (hiddenForOwnAiNow()) return [];
-  return [
-    {
-      id: "ask",
-      items: [
-        {
-          kind: "ask",
-          key: "ask",
-          text,
-          name: t("palette.askRow", { text }),
-          meta: t("palette.ask.in", { conversation }),
-        },
-      ],
-    },
-  ];
-}
-
-/**
- * The row Enter acts on: the one chosen with the arrows or the pointer, else the
- * first that isn't the Ask row. While the words inside are still being searched
- * for, neither rows from an earlier query nor the Ask row are chosen as the
- * target: Enter must not open a stale hit while results for the current query
- * are still coming.
+ * The row Enter acts on: the one chosen with the arrows or the pointer, else the first. While
+ * the words inside are still being searched for, a row from an earlier query is never the
+ * target: Enter must not open a stale hit while results for the current query are still coming.
  */
 export function activeOf(
   items: readonly PaletteItem[],
   chosen: string | null,
-  searching: boolean,
   isStale?: (item: PaletteItem) => boolean,
 ): PaletteItem | undefined {
   const fresh = (item: PaletteItem) => !isStale?.(item);
-  return (
-    items.find((item) => item.key === chosen && fresh(item)) ??
-    items.find((item) => item.kind !== "ask" && fresh(item)) ??
-    (searching ? undefined : items.find(fresh))
-  );
+  return items.find((item) => item.key === chosen && fresh(item)) ?? items.find(fresh);
 }
 
 /** Whether Enter opens this item in a preview tab that the next Document replaces. */
@@ -687,10 +652,6 @@ export async function runItem(
       return;
     case "said":
       await openConversation(item.conversationId, item.answerId ?? undefined);
-      return;
-    case "ask":
-      focusComposer();
-      useComposer.getState().requestAsk(item.text);
       return;
   }
 }

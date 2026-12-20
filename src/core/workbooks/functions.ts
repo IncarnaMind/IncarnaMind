@@ -1770,5 +1770,3 @@ const FUNCTIONS: ReadonlyMap<string, WorkbookFunction> = new Map<string, Workboo
 export function workbookFunction(name: string): WorkbookFunction | null {
   return FUNCTIONS.get(name) ?? null;
 }
-
-export const SUPPORTED_FUNCTIONS: readonly string[] = [...FUNCTIONS.keys()];

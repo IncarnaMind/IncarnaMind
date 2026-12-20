@@ -4,7 +4,7 @@
  * iCloud drives) without turning unreadable folders into false deletions (#4407).
  */
 import type { Dirent, Stats } from "node:fs";
-import { lstat, readdir } from "node:fs/promises";
+import { lstat, opendir, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { errorCodeOf, isGone, isInside, relativePath } from "./files";
 
@@ -45,7 +45,10 @@ const fileSignature = (info: Stats) => `f:${info.size}:${info.mtimeMs}`;
 async function probeRoot(root: string): Promise<Stats | "gone" | { unreadable: string }> {
   try {
     const info = await lstat(root);
-    return info.isDirectory() ? info : "gone";
+    if (!info.isDirectory()) return "gone";
+    // Its permissions, or the system's privacy settings, can close it and leave its times alone.
+    await (await opendir(root)).close();
+    return info;
   } catch (error) {
     return isGone(error) ? "gone" : { unreadable: errorCodeOf(error) };
   }
@@ -324,26 +327,4 @@ export function diffTreeSnapshots(
     if (!after.has(path) && !skipped(path)) changed.push(path);
   }
   return changed;
-}
-
-/**
- * Self-throttling delay until the next safety-net sweep, scaled from measured cost so total CPU
- * stays inside one budget regardless of folder size or count.
- */
-export function nextSweepDelayMs(
-  costMs: number,
-  {
-    minMs,
-    idleMs,
-    maxMs,
-    idleStreak,
-    budget = 0.002,
-  }: { minMs: number; idleMs: number; maxMs: number; idleStreak: number; budget?: number },
-): number {
-  const safeCost = Math.max(0, costMs);
-  if (idleStreak <= 0) {
-    return Math.min(maxMs, Math.max(minMs, Math.round(safeCost / Math.max(budget * 5, 0.01))));
-  }
-  const backedOff = Math.min(idleMs, minMs * 2 ** Math.min(idleStreak, 4));
-  return Math.min(maxMs, Math.max(backedOff, Math.round(safeCost / budget)));
 }

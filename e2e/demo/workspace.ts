@@ -12,7 +12,7 @@ import * as Y from "yjs";
 import type { CoreBridge } from "../../src/core/api";
 import { isTraced, mindNode } from "../app";
 import { type DemoLanguage, writeTermSheets } from "./documents";
-import { type ResearchFiles, writeResearchFiles } from "./research";
+import { writeResearchFiles } from "./research";
 import type { Block, DemoScript } from "./script";
 
 /** The model the recording is made with. */
@@ -67,8 +67,7 @@ export async function connectClaude(window: Page): Promise<void> {
 
 /**
  * Makes Claude Sonnet 5.5 the model of every step that picks its own cheaper one otherwise: the
- * calls that don't write the Answer, and tagging and Organize. Organize stays a thing the User
- * starts, so it is on screen when it runs.
+ * calls that don't write the Answer.
  */
 export async function chooseSonnetEverywhere(window: Page): Promise<void> {
   await window.evaluate(async (modelId) => {
@@ -77,12 +76,6 @@ export async function chooseSonnetEverywhere(window: Page): Promise<void> {
     if (!provider) throw new Error("No chat provider is saved.");
     const choice = { providerId: provider.id, modelId };
     await bridge.updateSettings({ user: { quickTasksModel: choice } });
-    const { settings } = await bridge.getLibrary();
-    await bridge.saveLibrarySettings({
-      ...settings,
-      classifier: { kind: "chat", choice },
-      automatic: false,
-    });
   }, MODEL);
 }
 
@@ -110,12 +103,6 @@ const blockElement = (block: Block) =>
 export interface Workspace {
   /** The Mind of the draft. */
   paperId: string;
-  /** Where the lenders' new Documents are, on disk. */
-  lendersPath: string;
-  /** Every Document the Library holds: the shipped credit pair, the term sheets and the research files. */
-  documentCount: number;
-  /** The workbook, the interview guide and the background deck, and their names in the Library. */
-  research: ResearchFiles;
 }
 
 /**
@@ -186,8 +173,7 @@ export async function buildWorkspace(
   // The workbook and the interview guide are filed in the review's Folder before the first
   // frame: the paper's scope is that Folder, so the Analysis reads the workbook and the call
   // help reads the guide. The term sheets are filed in Contracts for the same reason: the
-  // comparison reads that Folder, and Organize's own suggestions must not decide its Documents.
-  // The deck is still Organize's to sort on camera.
+  // comparison reads that Folder.
   const filed = await window.evaluate(
     async ({ review, contracts }) => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
@@ -257,7 +243,7 @@ export async function buildWorkspace(
       change: Array.from(Y.encodeStateAsUpdate(options)),
     },
   );
-  return { paperId, lendersPath, documentCount, research };
+  return { paperId };
 }
 
 /**

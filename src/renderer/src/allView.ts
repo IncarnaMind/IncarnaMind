@@ -32,10 +32,10 @@ function save(saved: Saved): void {
 
 interface AllView extends Saved {
   filter: AllFilter;
+  batchIds: ReadonlySet<string> | null;
   search: string;
   folderIds: ReadonlySet<string>;
   kinds: ReadonlySet<AllKind>;
-  tagIds: ReadonlySet<string>;
   /** Recently deleted's rows, shown under its line at the foot. */
   deletedOpen: boolean;
   /** Asks the search field for the focus: `/`, or ⌘K's Search All. */
@@ -44,8 +44,6 @@ interface AllView extends Saved {
   setSort(sort: AllSort): void;
   toggleFolder(folderId: string): void;
   toggleKind(kind: AllKind): void;
-  toggleTag(tagId: string): void;
-  setTags(tagIds: Iterable<string>): void;
   clearFilters(): void;
 }
 
@@ -61,10 +59,10 @@ const toggled = <T>(set: ReadonlySet<T>, value: T): ReadonlySet<T> => {
 export const useAllView = create<AllView>()((set, get) => ({
   ...read(),
   filter: "all",
+  batchIds: null,
   search: "",
   folderIds: NONE,
   kinds: NONE,
-  tagIds: NONE,
   deletedOpen: false,
   searchAsked: 0,
   setShown: (shown) => {
@@ -77,30 +75,17 @@ export const useAllView = create<AllView>()((set, get) => ({
   },
   toggleFolder: (folderId) => set({ folderIds: toggled(get().folderIds, folderId) }),
   toggleKind: (kind) => set({ kinds: toggled(get().kinds, kind) }),
-  toggleTag: (tagId) => set({ tagIds: toggled(get().tagIds, tagId) }),
-  setTags: (tagIds) => set({ tagIds: new Set(tagIds) }),
-  clearFilters: () => set({ folderIds: NONE, kinds: NONE, tagIds: NONE }),
+  clearFilters: () => set({ folderIds: NONE, kinds: NONE, batchIds: null }),
 }));
 
 /** All, showing one Folder (a Folder's Open, Home's Folder cards) or everything (null). */
 export function showAllOf(folderId: string | null): void {
   useAllView.setState({
     filter: "all",
+    batchIds: null,
     search: "",
     folderIds: folderId === null ? NONE : new Set([folderId]),
     kinds: NONE,
-    tagIds: NONE,
-  });
-}
-
-/** All, showing only the Documents with this Tag: the Tags window's count, whose number is what shows. */
-export function showTagged(tagId: string): void {
-  useAllView.setState({
-    filter: "all",
-    search: "",
-    folderIds: NONE,
-    kinds: NONE,
-    tagIds: new Set([tagId]),
   });
 }
 

@@ -7,10 +7,7 @@ import {
   importWordFile,
   launchApp,
   motionSettled,
-  placeAssistant,
   removeDataFolder,
-  saveProvider,
-  setLanguage,
   setWindowSize,
 } from "./app";
 
@@ -85,47 +82,8 @@ const layoutOf = (frame: Locator) =>
     };
   });
 
-for (const language of ["en", "zh-CN"] as const) {
-  test(`a résumé laid out in tables fits its column, docked and floating, at 1,440, 1,100 and 900 px (${language})`, async () => {
-    test.setTimeout(120_000);
-    const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
-    await dismissChatSetup(window);
-    // With no model and no AI there is no assistant (#3767).
-    await saveProvider(window, { kind: "ollama", modelId: "fake-model" });
-    await setLanguage(window, language);
-    await setWindowSize(app, window, 1440, 900);
-    await importWordFile(app, window, files, "résumé.docx", cvFile());
-    const frame = frameOf(window);
-    await expect(frame.locator("table")).toHaveCount(11);
-
-    for (const [width, height] of [
-      [1440, 900],
-      [1100, 720],
-      [900, 760],
-    ] as const) {
-      for (const dock of ["right", "float"] as const) {
-        await setWindowSize(app, window, width, height);
-        await placeAssistant(window, { dock, folded: false });
-        await motionSettled(window);
-        // No cell's text past the column on either side, and no table's frame can scroll.
-        await expect
-          .poll(() => layoutOf(frame), { message: `${width}px, ${dock}` })
-          .toMatchObject({ scrolls: 0 });
-        const layout = await layoutOf(frame);
-        expect(layout.pastRight, `${width}px, ${dock}`).toBeLessThanOrEqual(1);
-        expect(layout.pastLeft, `${width}px, ${dock}`).toBeLessThanOrEqual(1);
-        expect(layout.bodyPx).toBeGreaterThanOrEqual(11);
-        // At 1,440 the page zooms so the widest table fits whole; narrower, tables wrap their cells.
-        if (width === 1440) expect(layout.widest).toBeLessThanOrEqual(layout.columnRight + 1);
-        await shot(window, `word-fit-${language}-${width}-${dock}`);
-      }
-    }
-    await app.close();
-  });
-}
-
 test("End in a table's line and a sideways swipe leave every row's start in place", async () => {
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 900, 760);
   await importWordFile(app, window, files, "résumé.docx", cvFile());
@@ -154,7 +112,7 @@ test("End in a table's line and a sideways swipe leave every row's start in plac
 });
 
 test("a table of twelve figures a row that can't fit scrolls in its frame, its cut edge faded and its scrollbar shown", async () => {
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
   await importWordFile(app, window, files, "billings.docx", cvFile({ figures: true }));
@@ -189,7 +147,7 @@ test("a table of twelve figures a row that can't fit scrolls in its frame, its c
 });
 
 test("a résumé with a 12 pt body whose tables keep to the text's width looks as before at 1,440 px", async () => {
-  const { app, window } = await launchApp(dataDir, { home, assistantPanel: true });
+  const { app, window } = await launchApp(dataDir, { home });
   await dismissChatSetup(window);
   await setWindowSize(app, window, 1440, 900);
   const tableTwips = 9000;

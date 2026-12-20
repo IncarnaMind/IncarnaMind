@@ -207,7 +207,7 @@ describe("every kind of object", () => {
   });
 
   test("shows its menu in the order of rule 5, with a rule between groups", async () => {
-    expect(COMMAND_GROUPS).toEqual(["open", "main", "move", "tags", "edit", "file", "danger"]);
+    expect(COMMAND_GROUPS).toEqual(["open", "main", "move", "edit", "file", "danger"]);
     const { useAppStore } = await import("../../src/renderer/src/store");
     try {
       for (const kind of menuKinds()) {
@@ -237,18 +237,12 @@ describe("every command", () => {
   });
 
   test("that deletes what rule 4 names asks nothing: it moves to Recently deleted", () => {
-    const names = ["mind", "conversation", "document", "folder", "tag", "canvas"];
+    const names = ["mind", "conversation", "document", "folder", "canvas"];
     const deletes = commands
       .all()
       .filter((command) => names.includes(command.id.split(".")[0] ?? ""));
     expect(deletes.map((command) => command.id)).toEqual(
-      expect.arrayContaining([
-        "mind.delete",
-        "document.delete",
-        "folder.delete",
-        "tag.delete",
-        "canvas.delete",
-      ]),
+      expect.arrayContaining(["mind.delete", "document.delete", "folder.delete", "canvas.delete"]),
     );
     for (const command of deletes.filter((each) => each.id.endsWith(".delete"))) {
       expect(command.reversible, command.id).toBe(true);

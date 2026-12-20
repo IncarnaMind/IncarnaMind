@@ -89,8 +89,8 @@ async function press(core: Core, meeting: Meeting, kind: MeetingHelpKind = "answ
   return { result, answer };
 }
 
-async function askInNote(core: Core, mindId: string, text: string) {
-  const result = await core.askInConversation({ conversationId: null, mindId, text });
+async function askInCall(core: Core, meeting: Meeting, text: string) {
+  const result = await core.askMeetingQuestion({ meetingId: meeting.id, text });
   if (!result.asked) throw new Error(`Not asked: ${JSON.stringify(result)}`);
   expect((await answerEnded(core, result.answerId)).event).toBe("finished");
   const { messages } = await core.getConversation(result.conversation.id);
@@ -409,9 +409,9 @@ describe("Live-call help reads what was just said (#462)", { timeout: 60_000 }, 
     record(5 * SECOND, ["system", "microphone"]);
     await until(core, meeting.id, (t) => t.lines >= 4);
 
-    const { answer } = await askInNote(
+    const { answer } = await askInCall(
       core,
-      meeting.mindId,
+      meeting,
       "What did they ask about European data storage and backups?",
     );
     expectFourNamedTurns(calls[0]?.prompt ?? "");

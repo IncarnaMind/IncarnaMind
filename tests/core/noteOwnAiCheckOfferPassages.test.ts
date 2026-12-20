@@ -835,7 +835,6 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
 
     const makeAccess = (search: AgentAccessDeps["search"]) => {
       const deps: AgentAccessDeps = {
-        sorting: { list: vi.fn(), submit: vi.fn() },
         admit: () => {
           admitCalls += 1;
           if (revokeOnSecondAdmit && admitCalls >= 2) {
@@ -904,7 +903,6 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
           throw new Error("unused");
         },
         notesWrittenSince: () => 0,
-        answer: async () => ({ asked: false, reason: "not-ready" }),
         checkNote: () => {
           throw new Error("unused");
         },

@@ -11,7 +11,6 @@ export const messages = {
   "canvas.link": "这个页面链接到 {site}。",
   "canvas.link.dismiss": "关闭",
   "canvas.link.open": "在浏览器中打开",
-  "canvas.more": "“{title}”的更多操作",
   "canvas.stopped.again": "重新显示",
   "canvas.stopped.crashed": "这个页面已停止运行。",
   "canvas.stopped.memory": "这个页面已停止：占用的内存超过了页面的上限。",

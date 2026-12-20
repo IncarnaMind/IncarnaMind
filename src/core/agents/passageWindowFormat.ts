@@ -91,13 +91,7 @@ export interface PassageReading {
 export interface PassageWindowFormatterDeps {
   passageReading(passage: WindowedPassage, window: { start: number; end: number }): PassageReading;
   notCited(passageId: string): boolean;
-  indexPassage(
-    pairingId: string,
-    passageId: string,
-    contentHash: string,
-    text: string,
-    place: PassagePlace,
-  ): ReturnType<PassageCiteRegistry["indexPassage"]>;
+  indexPassage: PassageCiteRegistry["indexPassage"];
   placeOf(passage: WindowedPassage): PassagePlace;
   bestSentence(text: string, terms: readonly string[]): string | null;
   citeSentence(passage: WindowedPassage, sentence: string | null): Citation | null;
@@ -135,6 +129,7 @@ export function formatAgentPassageWindow(
       passage.contentHash,
       passage.text,
       deps.placeOf(passage),
+      passage.documentKind,
     );
     textShown = formatCitedWindow(passage.text, window.start, window.end, indexed, true);
     if (timedShown !== undefined) {

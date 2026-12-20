@@ -69,18 +69,14 @@ test("live Transcript style and layout per arriving line stays O(1) from 100 to 
     await expect(findBar.getByTestId("transcript-find-count")).toContainText("1 of 1");
     await expect
       .poll(() =>
-        window.evaluate(
-          () => globalThis.CSS?.highlights?.get("transcript-find-current")?.size ?? 0,
-        ),
+        window.evaluate(() => globalThis.CSS?.highlights?.get("viewer-find-current")?.size ?? 0),
       )
       .toBe(1);
     await findInput.fill("turn 150 discussing");
     await expect(findBar.getByTestId("transcript-find-count")).toContainText("1 of 1");
     await expect
       .poll(() =>
-        window.evaluate(
-          () => globalThis.CSS?.highlights?.get("transcript-find-current")?.size ?? 0,
-        ),
+        window.evaluate(() => globalThis.CSS?.highlights?.get("viewer-find-current")?.size ?? 0),
       )
       .toBe(1);
     await window.keyboard.press("Escape");

@@ -25,9 +25,8 @@ import { type ModelCall, scriptedModel } from "../helpers/models";
  * scopes that name it.
  */
 
-/** An assignment as a change carries it: its own fields, without its Document or tagging row. */
-const fieldsOf = ({ documentId: _id, tagging: _tagging, ...fields }: DocumentGroupAssignment) =>
-  fields;
+/** An assignment as a change carries it: its own fields, without its Document. */
+const fieldsOf = ({ documentId: _id, ...fields }: DocumentGroupAssignment) => fields;
 
 const FILES = [
   { name: "Harbour.txt", contents: "Harbour tides rise twice a day along the quay.\n" },
@@ -135,9 +134,7 @@ describe("A Mind in a Folder", () => {
     expect(move.conversations).toEqual([]);
     expect(moon.from).toBe(research.id);
     expect(moon.change.before.assignment).toEqual(fieldsOf(filed));
-    expect(moon.change.before.tagging).toBeNull();
     expect(moon.change.after.assignment).toMatchObject({ groupId: finance.id, source: "user" });
-    expect(moon.change.after.tagging).toBeNull();
     expect(harbour.from).toBeNull();
     expect(harbour.change.before.assignment).toBeNull();
     expect((await core.listMinds())[0]?.folderId).toBe(finance.id);

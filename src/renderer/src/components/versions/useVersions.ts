@@ -77,8 +77,6 @@ export const useVersionView = create<VersionViewStore>()((set) => ({
     }),
 }));
 
-export const targetKey = (target: VersionTarget): string => `${target.kind}:${target.id}`;
-
 /** Loads and stays subscribed to the unified version list for a Note, Canvas, or Document. */
 export function useItemVersions(target: VersionTarget | null): {
   list: ItemVersionList | null;

@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useState } from "react";
 import type { LanguagePreference } from "../../../core/language";
 import type { MessageKey } from "../../../shared/i18n";
+import { settingsPageIcons } from "../commands/commandIcons";
 import { core, files } from "../core";
 import { useT } from "../i18n";
 import { useSettingsPagesOffered } from "../settingsOffered";
@@ -15,6 +16,7 @@ import { EvidenceSettings } from "./EvidenceSettings";
 import { CloseLineIcon } from "./icons";
 import { MeetingsSettings } from "./MeetingsSettings";
 import { MotionRow } from "./MotionSettings";
+import { NotificationSettings } from "./NotificationSettings";
 import { OutputLocationSettings } from "./OutputLocationSettings";
 import { PanelBoundary } from "./PanelBoundary";
 import { PrivacySettings } from "./PrivacySettings";
@@ -25,7 +27,6 @@ import { SuggestionSettings } from "./SuggestionSettings";
 import { MovedToAi } from "./settings/MovedToAi";
 import { SettingsPopUpRow } from "./settings/PopUpButton";
 import { SettingsGroup, SettingsRowAction, SettingsSection } from "./settings/SettingsGroup";
-import { TaskNotificationSettings } from "./TaskNotificationSettings";
 import { dialogFrameClass, navRowClass } from "./ui";
 import { useBackdropClose, useModal } from "./useModal";
 
@@ -83,20 +84,24 @@ export function SettingsDialog() {
               {t("settings.title")}
             </h2>
           </div>
-          {listed.map((each) => (
-            <button
-              key={each}
-              type="button"
-              data-testid={`settings-nav-${each}`}
-              aria-current={page === each ? "page" : undefined}
-              onClick={() => {
-                if (each !== page) showPage(each);
-              }}
-              className={navRowClass(page === each)}
-            >
-              {t(settingsPageLabels[each])}
-            </button>
-          ))}
+          {listed.map((each) => {
+            const Icon = settingsPageIcons[each];
+            return (
+              <button
+                key={each}
+                type="button"
+                data-testid={`settings-nav-${each}`}
+                aria-current={page === each ? "page" : undefined}
+                onClick={() => {
+                  if (each !== page) showPage(each);
+                }}
+                className={navRowClass(page === each)}
+              >
+                <Icon aria-hidden="true" className="shrink-0" />
+                {t(settingsPageLabels[each])}
+              </button>
+            );
+          })}
         </nav>
         <section
           aria-labelledby="settings-page-title"
@@ -158,7 +163,7 @@ function PageContent({ page }: { page: SettingsPage }) {
           <InterfaceSettings />
           <SpendingCapMoved />
           <BackgroundSettings />
-          <TaskNotificationSettings />
+          <NotificationSettings />
           <SuggestionSettings />
           <SavedWebPagesSettings />
           <EvidenceSettings />

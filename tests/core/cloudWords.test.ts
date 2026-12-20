@@ -1129,7 +1129,6 @@ const SOURCES = [
 
 const LINES = [
   "consent.data.meeting-words",
-  "meetings.route.waysNote",
   "meetings.route.cloudLine",
   "meetings.route.consent",
   "privacy.meetings.words",

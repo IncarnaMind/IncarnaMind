@@ -30,8 +30,6 @@ const documentOf = (linkedFolderId: string, name: string): Document => ({
   convertedFrom: null,
   folderId: null,
   tags: [],
-  tagging: "pending",
-  taggingError: null,
   creationDate: null,
   modifiedAt: null,
   fileCreatedAt: null,

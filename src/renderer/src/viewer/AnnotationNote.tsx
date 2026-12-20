@@ -12,12 +12,12 @@ import { citedSpeakers } from "../../../shared/citations";
 import { formatLocation } from "../../../shared/locations";
 import { addAnnotationToNote, deleteAnnotation, editAnnotation } from "../annotationActions";
 import { useAnnotationDrafts } from "../annotationDrafts";
-import { AddToMindPicker } from "../components/assistant/AddToMindPicker";
 import { TypingTextarea } from "../components/TypingTextarea";
 import { Popover } from "../editor/Popover";
 import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { addsWithoutAsking } from "../viewer/selectionActions";
+import { AddToMindPicker } from "./AddToMindPicker";
 
 const anchorOf = (element: HTMLElement): VirtualElement => ({
   getBoundingClientRect: () => element.getBoundingClientRect(),

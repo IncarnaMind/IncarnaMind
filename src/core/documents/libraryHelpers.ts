@@ -85,6 +85,32 @@ export const fileMetadataChanged = (
   row.file_number !== (identity?.number ?? null) ||
   row.file_created_ns !== (identity?.createdNs ?? null);
 
+/**
+ * Whether a file's modified time moved from the one the app knew: a Citation's card says the day
+ * its Document changed from it, so the window hears of the move. A time first learnt, as for a
+ * Document an older version of the app added, isn't a move.
+ */
+export const fileTimeMoved = (
+  row: { file_mtime_ms: number | null },
+  file: { mtimeMs: number },
+): boolean => row.file_mtime_ms !== null && row.file_mtime_ms !== file.mtimeMs;
+
+/** What one pass over the Linked folders looks at. */
+export interface PassRequest {
+  /** Every Linked folder, whole, and every single file. */
+  all: boolean;
+  /** These Linked folders, whole. */
+  folders: Set<string>;
+  /** These paths, and everything below them. */
+  paths: Set<string>;
+}
+
+export const emptyRequest = (): PassRequest => ({
+  all: false,
+  folders: new Set(),
+  paths: new Set(),
+});
+
 /** Where a Document's file belongs (`documents.source_kind`). */
 export type SourceKind = "linked-folder" | "data-folder" | "file";
 

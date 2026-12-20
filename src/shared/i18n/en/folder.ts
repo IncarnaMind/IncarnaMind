@@ -3,7 +3,6 @@ export const messages = {
   "folder.bound.mark": "Linked folder: {path}",
   "folder.bound.promise":
     "Never moved or deleted; changes only if you edit or confirm AI edits, and you can put it back.",
-  "folder.count": "{count} Folders",
   "folder.delete": "Delete",
   "folder.editDescription": "Edit description…",
   "folder.fileAsFolder": "File as one Folder",
@@ -33,7 +32,6 @@ export const messages = {
   "folder.refuse.inside": "A Folder can’t go inside itself or one of its sub-Folders",
   "folder.rename": "Rename",
   "folder.renameLabel": "New name for {name}",
-  "folder.tagWithAi": "Tag with AI",
   "folder.topLevel": "Top level",
   "folder.untitled": "Untitled Folder",
   "folder.untitled.numbered": "Untitled Folder {number}",

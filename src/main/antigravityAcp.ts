@@ -50,6 +50,13 @@ export function classifyAntigravityError(error: unknown): OwnAiFailure {
   return "service";
 }
 
+// agy 1.6.1 reports an exhausted plan as one text message followed by end_turn.
+export function antigravityReplyError(reply: string): { message: string } | undefined {
+  const warning =
+    /^⚠ Individual quota reached\. Please upgrade your subscription to increase your limits\.(?: Resets in (?:\d+h)?(?:\d+m)?\d+s\.)?$/;
+  return warning.test(reply.trim()) ? { message: reply } : undefined;
+}
+
 async function prepareAntigravityRun(run: AcpConversationRun): Promise<AcpPreparedRun> {
   if (!isAbsolute(run.path)) {
     return { kind: "failed", reason: "missing" };
@@ -84,6 +91,7 @@ export const ANTIGRAVITY_ACP_PROGRAM: AcpProgram = {
     actsUsesLaunchFlag: true,
   },
   classifyError: classifyAntigravityError,
+  replyError: antigravityReplyError,
   prepareRun: prepareAntigravityRun,
 };
 

@@ -70,10 +70,6 @@ export const messages = {
     "为文档撰写附引用的摘要，章节依文档类型而定：论文看论点，合同看条款。",
   "skills.builtIn.summarise-document.short": "按文档类型分章节撰写摘要。",
   "skills.builtIn.summarise-document.title": "文档摘要",
-  "skills.chip.disabled": "{name} 已关闭",
-  "skills.chip.label": "技能：{name}",
-  "skills.chip.remove": "这个问题不使用 {name}",
-  "skills.chip.removed": "{name} 已移除",
   "skills.edit.cancel": "取消",
   "skills.edit.close": "关闭",
   "skills.edit.drafted": "根据这篇笔记生成的草稿",
@@ -159,7 +155,4 @@ export const messages = {
   "skills.settings.yours.empty": "还没有技能。可生成、自己写或导入。",
   "skills.size.kb": "{size} KB",
   "skills.size.mb": "{size} MB",
-  "skills.unavailable.disabled": "这个问题使用技能“{name}”，但它已关闭",
-  "skills.unavailable.drop": "不使用它，直接提问",
-  "skills.unavailable.removed": "这个问题使用技能“{name}”，但它已移除",
 } satisfies Record<keyof typeof english, string>;

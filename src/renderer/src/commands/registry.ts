@@ -28,7 +28,7 @@ export const SURFACES = [
 export type Surface = (typeof SURFACES)[number];
 
 /** The menus' order of commands (docs/agents/interaction.md, rule 5). */
-export const COMMAND_GROUPS = ["open", "main", "move", "tags", "edit", "file", "danger"] as const;
+export const COMMAND_GROUPS = ["open", "main", "move", "edit", "file", "danger"] as const;
 export type CommandGroup = (typeof COMMAND_GROUPS)[number];
 
 export interface Shortcut {
@@ -70,12 +70,6 @@ export interface CommandContext {
   selection: readonly ObjectRef[];
   focus: ObjectRef | null;
   surface: Surface;
-  /**
-   * The Task whose block or row held the focus when this context was made;
-   * null when none did. ⌘K's field holds the focus once the palette is open,
-   * so a command chosen there acts on this Task rather than on another.
-   */
-  task?: string | null;
   /**
    * Where ⌘Z would act when ⌘K opened: the note's own history, a field's, or
    * the app's changes (null). ⌘K holds the focus in its field, so Undo reads

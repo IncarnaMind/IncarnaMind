@@ -30,13 +30,13 @@ export const quoteTone = (citation: ViewerCitation | undefined): QuoteTone =>
         : "found";
 
 /**
- * The check mark to show beside a quote: only when the Citation's check and number are known. A
+ * A contradiction carries its mark even when opened from an unnumbered Check card quote. A
  * Citation that can't be checked shows one only for a scan's unsure word, which asks for a look
  * at the page (#535).
  */
 export interface QuoteMark {
   tone: QuoteTone;
-  number: number;
+  number?: number;
   /** Where the Citation points, e.g. "slide 4" (ADR-0011): shown after the number. */
   label?: string;
   /** Shown after the number in place of `label`, which the tooltip then holds, e.g. a row's name. */
@@ -49,7 +49,8 @@ export interface QuoteMark {
 }
 
 export function quoteMarkOf(citation: ViewerCitation | undefined): QuoteMark | null {
-  if (citation?.number === undefined) return null;
+  if (!citation || (citation.number === undefined && citation.check !== "contradicted"))
+    return null;
   if (citation.check === "checking") return null;
   if (citation.check === "cant-check" && citation.checkReason !== "unsure-word") return null;
   return {
@@ -140,9 +141,12 @@ export function CitationMark({
     } as const
   )[mark.tone];
   const said = mark.changed ? "changed" : word;
+  const unnumbered = mark.changed ? "changed.quote" : "contradicted.quote";
+  const key = mark.number === undefined ? unnumbered : said;
+  const number = mark.number ?? "";
   const label = mark.label
-    ? t(`viewer.mark.${said}.at`, { number: mark.number, location: mark.label })
-    : t(`viewer.mark.${said}`, { number: mark.number });
+    ? t(`viewer.mark.${key}.at`, { number, location: mark.label })
+    : t(`viewer.mark.${key}`, { number });
 
   // The widths come from copies that are never shown, so they stay the same whether the label
   // shows or not: the mark's own width changes with it, and a room just short of the full width
@@ -179,7 +183,7 @@ export function CitationMark({
       className={`quote-mark quote-mark--${mark.tone} quote-mark--copy`}
     >
       <Icon className="size-[11px] shrink-0" />
-      <span>{mark.number}</span>
+      {mark.number !== undefined && <span>{mark.number}</span>}
       {withLabel && mark.label && <span className="quote-mark-label">{shown}</span>}
     </span>
   );
@@ -197,7 +201,9 @@ export function CitationMark({
         style={style}
       >
         <Icon className="size-[11px] shrink-0" />
-        <span data-testid="viewer-quote-mark-number">{mark.number}</span>
+        {mark.number !== undefined && (
+          <span data-testid="viewer-quote-mark-number">{mark.number}</span>
+        )}
         {mark.label && (
           <span
             data-testid="viewer-quote-mark-label"
