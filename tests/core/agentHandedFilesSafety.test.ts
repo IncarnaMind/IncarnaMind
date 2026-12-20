@@ -48,6 +48,7 @@ import { editMind, readMind } from "../helpers/minds";
 import { type ModelCall, scriptedModel } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 import { plainDeck } from "../helpers/pptx";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 import { paragraph, wordFile } from "../helpers/word";
 
 // Each file the core opens to read, and each it writes whole (by its rename into place), by its
@@ -676,11 +677,11 @@ describe("a file an outside agent hands over, where a call meets a change", () =
     await waiting.held.at;
     const document = (await core.listDocuments()).find((each) => each.name === "Harbour review");
     if (!document) throw new Error("The deck isn't in the Library.");
-    const tag = await core.createTag({ name: "Quay works" });
+    const tag = seedTag(dataDir, { name: "Quay works" });
     const deleting = holdNext(next.list, join(dataDir, "Handed files"));
     await waiting.refuse();
     await deleting.at;
-    await core.addDocumentTag(document.id, tag.id);
+    seedDocumentTag(dataDir, document.id, tag.id);
     deleting.open();
     expect(refusal(await asked)).toBe(en("agents.handOver.notFound"));
     const kept = (await core.listDocuments()).find((each) => each.id === document.id);
@@ -1087,14 +1088,14 @@ describe("a file an outside agent hands over, where a call meets a change", () =
   // protects=a hand-over refused after the User tagged its Document while the check ran keeps the Document with the Tag, its version and its check Note, and nothing is deleted for good (#3751); fails_when=the take-back deletes the tagged Document because its bytes, name and Folder are as the call left them
   it("keeps a Document the User tagged while a refused hand-over's check ran", async () => {
     const waiting = await waitingHandOver();
-    const { core, path } = waiting;
+    const { core, path, dataDir } = waiting;
     await writeFile(path, DECK);
     const asked = waiting.handOver();
     await waiting.held.at;
     const document = (await core.listDocuments()).find((each) => each.name === "Harbour review");
     if (!document) throw new Error("The deck isn't in the Library.");
-    const tag = await core.createTag({ name: "Quay works" });
-    await core.addDocumentTag(document.id, tag.id);
+    const tag = seedTag(dataDir, { name: "Quay works" });
+    seedDocumentTag(dataDir, document.id, tag.id);
     await waiting.refuse();
     expect(refusal(await asked)).toBe(en("agents.handOver.notFound"));
     await waiting.keptAll(document.id, document.contentHash, 1);

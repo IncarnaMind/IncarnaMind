@@ -11,6 +11,7 @@ import { mindScopeOf } from "../../src/shared/mindScope";
 import { createTempDataFolder, queryDatabase, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 
 const AT = "2026-11-01T09:00:00.000Z";
 const SERVICE = "https://api.anthropic.com";
@@ -27,11 +28,11 @@ test("what an earlier version's sorting stored is kept, and the Library opens wi
   ]);
   if (!filed || !waiting || !failed) throw new Error("Three Documents were not added.");
   const folder = await first.createLibraryGroup({ name: "Property", description: "Leases." });
-  const tag = await first.createTag({
+  const tag = seedTag(dataDir, {
     name: "Harbour lease",
     description: "The harbour's leases.",
   });
-  await first.addTagToDocuments([filed.id], tag.id);
+  seedDocumentTag(dataDir, filed.id, tag.id);
   const tagScope = { folderIds: [], tagIds: [tag.id], documentIds: [] };
   const note = await first.createMind({
     title: "Harbour notes",

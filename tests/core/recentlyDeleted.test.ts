@@ -22,7 +22,7 @@ import { createControlledEmbedder, turnOnEmbeddings } from "../helpers/embedding
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
 import { buildPdf } from "../helpers/pdf";
-import { tagNamed } from "../helpers/tags";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -96,7 +96,7 @@ describe("Restoring what was deleted", { timeout: 30_000 }, () => {
 
   test("a Document added on its own comes back with its text, vectors, Tags and Folder, and its file isn't touched", async () => {
     const embedder = createControlledEmbedder();
-    const { core, clock } = await start({ embedder });
+    const { core, clock, dataDir } = await start({ embedder });
     await turnOnEmbeddings(core);
     const path = await writeSourceFile(
       await createSourceFolder(),
@@ -105,8 +105,8 @@ describe("Restoring what was deleted", { timeout: 30_000 }, () => {
     );
     const [document] = await addAndProcess(core, [path]);
     if (!document) throw new Error("Nothing was added.");
-    const paper = await tagNamed(core, "Paper");
-    await core.addDocumentTag(document.id, paper.id);
+    const paper = seedTag(dataDir, { name: "Paper", colour: "purple" });
+    seedDocumentTag(dataDir, document.id, paper.id);
     const ocean = await core.createLibraryGroup({ name: "Ocean", description: "The sea." });
     await core.assignDocumentGroup(document.id, ocean.id);
     const before = { ...(await documentOf(core, document.id)), updatedAt: "" };
@@ -289,20 +289,16 @@ describe("Restoring what was deleted", { timeout: 30_000 }, () => {
   });
 
   test("a Tag comes back with its links", async () => {
-    const { core, clock } = await start();
+    const { core, clock, dataDir } = await start();
     const a = await addText(core, "A.txt", "Notes about the first harbour.");
     const b = await addText(core, "B.txt", "Notes about the second harbour.");
-    const paper = await tagNamed(core, "Paper");
-    const report = await tagNamed(core, "Report");
-    await core.addTagToDocuments([a.id, b.id], paper.id);
-    await core.addDocumentTag(a.id, report.id);
-    const before = {
-      tags: withoutTimes(await core.listTags()),
-      documents: await core.listDocuments(),
-    };
-
+    const report = seedTag(dataDir, { name: "Report", colour: "blue" });
+    seedDocumentTag(dataDir, a.id, report.id);
     clock.advance(1000);
-    await core.deleteTag(paper.id);
+    const deletedAt = clock.now().toISOString();
+    const paper = seedTag(dataDir, { name: "Paper", colour: "purple", deletedAt });
+    seedDocumentTag(dataDir, a.id, paper.id, { deletedAt });
+    seedDocumentTag(dataDir, b.id, paper.id, { deletedAt });
     expect((await documentOf(core, a.id))?.tags.map((link) => link.tagId)).toEqual([report.id]);
 
     const tagsChanged = nextEvent(core, "tags.changed");
@@ -312,20 +308,21 @@ describe("Restoring what was deleted", { timeout: 30_000 }, () => {
 
     expect(ids(await tagsChanged)).toContain(paper.id);
     expect(ids(byId(await tagged))).toEqual(ids(byId([a, b])));
-    expect(withoutTimes(await core.listTags())).toEqual(before.tags);
-    expect((await core.listDocuments()).map((each) => each.tags)).toEqual(
-      before.documents.map((each) => each.tags),
-    );
+    expect((await documentOf(core, a.id))?.tags.map((link) => link.tagId)).toEqual([
+      paper.id,
+      report.id,
+    ]);
+    expect((await documentOf(core, b.id))?.tags.map((link) => link.tagId)).toEqual([paper.id]);
   });
 
   test("restoring is all or none, and says why it can't in plain words, as a wording for either language", async () => {
-    const { core, clock } = await start();
+    const { core, clock, dataDir } = await start();
     const mind = await core.createMind({ title: "Tides" });
-    const paper = await tagNamed(core, "Paper");
     clock.advance(1000);
     await core.deleteMind(mind.id);
-    await core.deleteTag(paper.id);
-    await core.createTag({ name: "paper" });
+    const deletedAt = clock.now().toISOString();
+    const paper = seedTag(dataDir, { name: "Paper", colour: "purple", deletedAt });
+    seedTag(dataDir, { name: "paper", colour: "blue", at: deletedAt });
 
     const both = [
       { kind: "mind", id: mind.id },
@@ -347,95 +344,22 @@ describe("Restoring what was deleted", { timeout: 30_000 }, () => {
       wording: { key: "error.restore.unknown" },
     });
   });
-
-  test("a kind's Tag waits under its kind's name in the interface's language, and that name in either language is taken", async () => {
-    const { core, clock } = await start();
-    const paper = await tagNamed(core, "Paper");
-    clock.advance(1000);
-    await core.deleteTag(paper.id);
-    const listed = async () =>
-      (await core.listDeleted()).filter((each) => each.kind === "tag").map((each) => each.name);
-    expect(await listed()).toEqual(["Paper"]);
-    await core.updateSettings({ user: { language: "zh-CN" } });
-    expect(await listed()).toEqual(["论文"]);
-
-    // Its English name, taken while it was away: it can't come back beside it.
-    const named = await core.createTag({ name: "Paper" });
-    await expect(core.restore([{ kind: "tag", id: paper.id }])).rejects.toMatchObject({
-      wording: { key: "error.restore.tagNameTaken", values: { name: "论文" } },
-    });
-
-    // The other way round: with the kind's Tag back, a Tag of its English name can't come back.
-    clock.advance(1000);
-    await core.deleteTag(named.id);
-    await core.restore([{ kind: "tag", id: paper.id }]);
-    await expect(core.restore([{ kind: "tag", id: named.id }])).rejects.toMatchObject({
-      wording: { key: "error.restore.tagNameTaken", values: { name: "Paper" } },
-    });
-    expect(
-      (await core.listTags()).filter((tag) => tag.kind === "paper").map((tag) => tag.name),
-    ).toEqual(["论文"]);
-  });
-});
-
-describe("Moving back and untagging", { timeout: 30_000 }, () => {
-  test("a merge and a Document deleted after it come back together, whatever the order", async () => {
-    const { core, clock } = await start();
-    const kept = await addText(core, "Kept.txt", "Notes kept for later.");
-    const report = await tagNamed(core, "Report");
-    const findings = await core.createTag({ name: "Findings" });
-    await core.addDocumentTag(kept.id, report.id);
-    const before = (await core.listDocuments()).map((each) => [each.id, each.tags]);
-
-    clock.advance(1000);
-    const merge = await core.mergeTags(report.id, findings.id);
-    clock.advance(1000);
-    await core.deleteDocument(kept.id);
-    clock.advance(1000);
-    await core.restore([merge.merged, { kind: "document", id: kept.id }]);
-
-    expect((await core.listDocuments()).map((each) => [each.id, each.tags])).toEqual(before);
-  });
-
-  test("a merge leaves deleted Documents as they were, so it can be undone and they restored", async () => {
-    const { core, clock } = await start();
-    const kept = await addText(core, "Kept.txt", "Notes kept for later.");
-    const removed = await addText(core, "Removed.txt", "Notes about removal, kept.");
-    const carried = await addText(core, "Carried.txt", "Notes carried away.");
-    const report = await tagNamed(core, "Report");
-    const findings = await core.createTag({ name: "Findings" });
-    await core.addTagToDocuments([kept.id, removed.id, carried.id], report.id);
-    await core.removeDocumentTag(removed.id, report.id);
-    const before = (await core.listDocuments()).map((each) => [each.id, each.tags]);
-    clock.advance(1000);
-    await core.deleteDocument(removed.id);
-    await core.deleteDocument(carried.id);
-
-    clock.advance(1000);
-    const merge = await core.mergeTags(report.id, findings.id);
-    expect(merge.merged.links?.map((link) => link.documentId)).toEqual([kept.id]);
-    clock.advance(1000);
-    await core.restore([
-      merge.merged,
-      { kind: "document", id: removed.id },
-      { kind: "document", id: carried.id },
-    ]);
-
-    expect((await core.listDocuments()).map((each) => [each.id, each.tags])).toEqual(before);
-  });
 });
 
 describe("Recently deleted", { timeout: 30_000 }, () => {
   test("lists only the last 30 days' deletions, newest first", async () => {
-    const { core, clock } = await start();
+    const { core, clock, dataDir } = await start();
     const old = await core.createMind({ title: "Old" });
     await core.deleteMind(old.id);
     clock.advance(20 * DAY);
     const recent = await core.createMind({ title: "Recent" });
     await core.deleteMind(recent.id);
-    const tag = await tagNamed(core, "Slides");
     clock.advance(DAY);
-    await core.deleteTag(tag.id);
+    const tag = seedTag(dataDir, {
+      name: "Slides",
+      colour: "yellow",
+      deletedAt: clock.now().toISOString(),
+    });
     expect(ids(await core.listDeleted())).toEqual([tag.id, recent.id, old.id]);
 
     clock.advance(10 * DAY);

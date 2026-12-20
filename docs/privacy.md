@@ -128,7 +128,7 @@ For a reviewer: each file in `src/core` and `src/main` that can send to the netw
 | `src/core/connectors/` | Remote Connectors, their sign-in and the MCP Registry | Connectors, Connector search, Remote Connectors |
 | `src/core/agents/` | A socket on this computer that the agents you connect reach; no network | Your AI agents |
 | `src/main/claudeCodeInstaller.ts` | Downloads Anthropic's official installer script over HTTPS (following redirects manually and verifying every hop stays on `https://*.claude.ai`) only on an explicit Install Claude Code press, runs it into the user folder (refusing root on macOS and Linux), and hands sign-in to `claude auth login` in your browser (`src/core/agents/installClaudeCode.ts`) | Install Claude Code |
-| `src/core/documents/web/`, `src/core/tools/web/` | The sites of web pages you add, and of pages a web search reads | Web pages |
+| `src/core/documents/web/` | The sites of web pages you add | Web pages |
 | `src/core/sources/`, `src/core/referenceRecords/lookup.ts`, `src/core/referenceChecks/` | Source providers; Crossref and arXiv | Find sources, Reference look-up, Reference check |
 | `src/core/core.ts`, `src/core/adapters.ts` | Hand the adapters above their `fetch`, and name what the host gives the core; send nothing themselves | |
 

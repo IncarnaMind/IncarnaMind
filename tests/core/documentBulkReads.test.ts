@@ -19,6 +19,7 @@ import { connectToMind } from "../helpers/mindClient";
 import { writeMind } from "../helpers/minds";
 import { scriptedModel, scriptedModels } from "../helpers/models";
 import { fakePrinter } from "../helpers/printer";
+import { seedDocumentTag, seedTag } from "../helpers/tags";
 import { transcribingCore, until } from "../helpers/transcription";
 
 const NOW = "2026-12-15T09:00:00.000Z";
@@ -118,14 +119,13 @@ describe("bulk Document side-table reads and check-record scale (#4411, #462)", 
       await core.assignDocumentGroup(taggedDoc.id, folder.id);
       await core.assignDocumentGroup(importedDoc.id, folder.id);
 
-      const tagB = await core.createTag({ name: "Beta" });
-      const tagA = await core.createTag({ name: "Alpha" });
-      const tagDeleted = await core.createTag({ name: "DeletedTag" });
-      await core.addDocumentTag(taggedDoc.id, tagB.id);
-      await core.addDocumentTag(taggedDoc.id, tagA.id);
-      await core.addDocumentTag(taggedDoc.id, tagDeleted.id);
-      await core.addDocumentTag(importedDoc.id, tagA.id);
-      await core.deleteTag(tagDeleted.id);
+      const tagB = seedTag(dataDir, { name: "Beta" });
+      const tagA = seedTag(dataDir, { name: "Alpha" });
+      const tagDeleted = seedTag(dataDir, { name: "DeletedTag", deletedAt: NOW });
+      seedDocumentTag(dataDir, taggedDoc.id, tagB.id);
+      seedDocumentTag(dataDir, taggedDoc.id, tagA.id);
+      seedDocumentTag(dataDir, taggedDoc.id, tagDeleted.id, { deletedAt: NOW });
+      seedDocumentTag(dataDir, importedDoc.id, tagA.id);
 
       const importedMindOlder = await core.createMind({ title: "Older Import" });
       const importedMindNewer = await core.createMind({ title: "Newer Import" });

@@ -15,7 +15,7 @@ import { createServer, type IncomingMessage, request, type ServerResponse } from
 import { connect, type Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import type { Logger } from "../core";
-import { publicAddresses, type Resolve } from "../core/tools/web/addresses";
+import { publicAddresses, type Resolve } from "../core/documents/web/addresses";
 
 const LOCAL_NAME = /^(?:localhost|.+\.localhost|.+\.local|.+\.internal|.+\.home\.arpa)$/i;
 

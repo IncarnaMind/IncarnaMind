@@ -3,9 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { isRecord } from "../../src/core/errors";
 import * as catalog from "../../src/core/providers/catalog";
 import { createAiSdkChatModel } from "../../src/core/providers/models";
-import { searchWeb } from "../../src/core/providers/webSearch";
 import { createAiSdkRunEngine } from "../../src/core/runs/aiSdkEngine";
-import { searchesTheWeb } from "../../src/shared/webSearch";
 
 const schema = {
   type: "object" as const,
@@ -272,25 +270,6 @@ test("the check's forced first cite goes through the Run engine", async () => {
     provider: policy,
   });
 });
-
-// protects=OpenRouter searches once even on models refusing forced Tools, preserving strict routing; fails_when=search depends on a model Tool choice or silently downgrades privacy; no_claim=live search quality.
-test.each(["anthropic/claude-haiku-5.5", "anthropic/claude-sonnet-5.5", "openai/gpt-6-luna"])(
-  "OpenRouter gateway search returns sources (%s)",
-  async (id) => {
-    const { sent, lookups } = server();
-    expect(searchesTheWeb("openrouter")).toBe(true);
-    expect(
-      await searchWeb(makeModel(id), "openrouter", "river", new AbortController().signal),
-    ).toEqual([{ url: "https://example.com/river", title: "River", age: null }]);
-    expect(sent[0]).toMatchObject({
-      provider: { data_collection: "deny", require_parameters: true },
-      plugins: [{ id: "web", engine: "exa", max_results: 10 }],
-    });
-    expect(sent[0]?.tools).toBeUndefined();
-    expect(sent[0]?.tool_choice).toBeUndefined();
-    expect(lookups).toEqual([]);
-  },
-);
 
 test.each(["auto", "none"] as const)(
   "%s keeps strict routing without an endpoint lookup",

@@ -278,7 +278,6 @@ describe("which wall a thing is behind", () => {
     expect(wall.walledDocument("o1")).toBeNull();
     expect(wall.walledFolderName("a1")).toBe("Client A");
     expect(sorted(wall.walledDocuments())).toEqual(["a1", "a2", "b1", "written"]);
-    expect(sorted(wall.filedInWall("clientA"))).toEqual(["a1", "a2"]);
   });
 });
 

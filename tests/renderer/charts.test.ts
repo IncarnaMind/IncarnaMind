@@ -10,8 +10,8 @@ import { NodeSelection } from "@tiptap/pm/state";
 import { parseHTML } from "linkedom";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { CHART_NODE, CITATION_NODE, type Citation } from "../../src/core";
+import { chartOfTable as coreChartOfTable } from "../../src/core/agents/tableCharts";
 import { PROPOSAL_DELETE_MARK, PROPOSAL_INSERT_MARK } from "../../src/core/api";
-import { chartOfTable as coreChartOfTable } from "../../src/core/tools/minds/charts";
 import {
   changeChart,
   chartOfSelection,

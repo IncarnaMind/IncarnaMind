@@ -248,8 +248,6 @@ describe("The lines about meetings an earlier version filed apart", () => {
     expect(
       translate("zh-CN", "meetings.joined.transcript", { meeting: "周会", folder: "Vault" }),
     ).toBe("“周会”的转写稿已移到“Vault”，与笔记放在一起");
-    expect(translate("en", "error.transcript.tagWithNote")).toBe("Tag the meeting’s note instead.");
-    expect(translate("zh-CN", "error.transcript.tagWithNote")).toBe("请改为给会议的笔记加标签。");
     // The Library's search lists meetings under Notes, as the sidebar does.
     expect(translate("en", "sidebar.notes")).toBe("Notes");
     expect(translate("zh-CN", "sidebar.notes")).toBe("笔记");
