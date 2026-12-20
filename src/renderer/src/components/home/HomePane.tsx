@@ -32,6 +32,7 @@ export function HomePane() {
   const agents = useConnectedAgentsRead(null);
   // Nothing of their own yet: Home's next step is adding files, or asking about them (#3767).
   const starting = next?.kind === "add" || next?.kind === "ask";
+  const empty = next?.kind === "add";
   const scroller = useRef<HTMLDivElement>(null);
   const focusedOnOpen = useRef(false);
   useLayoutEffect(() => {
@@ -63,9 +64,11 @@ export function HomePane() {
         onScroll={(event) => useHomeView.setState({ scrollTop: event.currentTarget.scrollTop })}
         className="@container/home min-h-0 flex-1 overflow-y-auto"
       >
-        <div className="mx-auto w-full max-w-[760px] px-6 pt-10 pb-24 @max-[760px]/home:px-4 @max-[760px]/home:pt-8">
+        <div
+          className={`mx-auto w-full max-w-[760px] px-6 pb-24 @max-[760px]/home:px-4 ${empty ? "pt-[clamp(2rem,30vh-8rem,16rem)]" : "pt-10 @max-[760px]/home:pt-8"}`}
+        >
           <HomeHeader now={now} />
-          <HomeAsk starting={starting} empty={next?.kind === "add"} />
+          <HomeAsk starting={starting} empty={empty} />
           {/* Adding files is the buttons above, and asking is their input or its line, unless a
               model in IncarnaMind is the way to ask (#3791). */}
           {next && next.kind !== "add" && next.kind !== "ask" && (

@@ -5,9 +5,10 @@ import { useConnectedAgentsRead, useReadAgentsToAsk } from "../askYourAi";
 import { shownClaims } from "../editor/claimChecks";
 import { scrollMindTo } from "../editor/reviewPick";
 import { showClaimCard } from "../editor/showClaimCard";
-import { useGap, useT } from "../i18n";
+import { useT } from "../i18n";
 import { useAppStore } from "../store";
 import { useAddYourDocuments } from "./AddYourDocuments";
+import { FilePlusIcon, FindSourcesLineIcon } from "./icons";
 import { noAiFor, useNoAiDecision } from "./NoAiLine";
 import { ProblemLine } from "./ProblemLine";
 
@@ -19,7 +20,6 @@ import { ProblemLine } from "./ProblemLine";
  */
 export function ExampleLine({ place, editor }: { place: string; editor: Editor }) {
   const t = useT();
-  const gap = useGap();
   const addMenu = useAddYourDocuments("example-add");
   const mismatch = (current: Editor) =>
     shownClaims(current.state).find((claim) => claim.shown.state === "contradicted");
@@ -44,21 +44,20 @@ export function ExampleLine({ place, editor }: { place: string; editor: Editor }
   useEffect(() => {
     if (unseen) updateGettingStarted({ seen: true });
   }, [unseen, updateGettingStarted]);
-  const said = t("examples.line");
   const link =
-    "rounded-sm text-accent-strong underline-offset-2 hover:underline focus-visible:outline-offset-0";
+    "inline-flex items-center gap-1.5 rounded-sm text-left text-accent-strong underline-offset-2 hover:underline focus-visible:outline-offset-0";
   return (
     <>
-      <p data-testid="example-line">
-        {said}
-        {gap(said, t(hasCheck ? "examples.line.credit" : "examples.line.add"))}
+      <p data-testid="example-line" className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span>{t("examples.line")}</span>
         {hasCheck && (
           <button
             type="button"
             data-testid="example-show-mismatch"
-            className={`${link} me-3`}
+            className={link}
             onClick={reveal}
           >
+            <FindSourcesLineIcon aria-hidden="true" className="shrink-0" />
             {t("examples.line.credit")}
           </button>
         )}
@@ -68,6 +67,7 @@ export function ExampleLine({ place, editor }: { place: string; editor: Editor }
           data-testid="example-add-own"
           className={link}
         >
+          <FilePlusIcon aria-hidden="true" className="shrink-0" />
           {t("examples.line.add")}
         </button>
       </p>

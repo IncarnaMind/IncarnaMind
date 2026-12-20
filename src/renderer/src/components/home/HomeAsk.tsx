@@ -25,7 +25,7 @@ import { askInNote } from "../../ownAiInNote";
 import { runsInBackground } from "../../ownAiPanel";
 import { useAppStore } from "../../store";
 import { AskScopeChips, useResolvedScopeItems } from "../AskScopeChips";
-import { AskArrowIcon } from "../icons";
+import { AskArrowIcon, FilePlusIcon, FolderLineIcon, MindLineIcon } from "../icons";
 import { NewMenu } from "../NewMenu";
 import { NoAiLine } from "../NoAiLine";
 import { ProblemLine, ProblemMark } from "../ProblemLine";
@@ -189,7 +189,7 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
     </div>
   );
   return (
-    <section data-testid="home-ask" className="mb-8 flex flex-col gap-3">
+    <section data-testid="home-ask" className={`mb-8 flex flex-col ${empty ? "gap-4" : "gap-3"}`}>
       {agent && (
         <div
           data-testid="home-ask-box"
@@ -212,7 +212,7 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
                 setRefused(false);
               }}
               onKeyDown={onKeyDown}
-              className="max-h-40 min-h-7 flex-1 resize-none bg-transparent py-1 text-ui text-ink outline-none [field-sizing:content] placeholder:text-ink-placeholder"
+              className="max-h-40 min-h-8 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-ui text-ink outline-none [field-sizing:content] placeholder:text-ink-meta"
             />
             <button
               type="button"
@@ -268,6 +268,7 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
           onClick={() => void pickDocuments()}
           className={buttonStyle(noAi && empty ? "primary" : "secondary")}
         >
+          <FilePlusIcon aria-hidden="true" className="@max-[540px]/home:hidden" />
           {t("startGuide.documents.addFiles")}
         </button>
         <button
@@ -276,6 +277,7 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
           onClick={() => void addLinkedFolder()}
           className={buttonStyle("secondary")}
         >
+          <FolderLineIcon aria-hidden="true" className="@max-[540px]/home:hidden" />
           {t("startGuide.documents.linkFolder")}
         </button>
         <span className="flex">
@@ -286,6 +288,7 @@ export function HomeAsk({ starting, empty }: { starting: boolean; empty: boolean
             onClick={() => void commands.run("mind.new").catch(useAppStore.getState().reportError)}
             className={`${buttonStyle("secondary")} rounded-r-none`}
           >
+            <MindLineIcon aria-hidden="true" className="@max-[540px]/home:hidden" />
             {t("menu.newMind")}
           </button>
           <NewMenu place="home" />
