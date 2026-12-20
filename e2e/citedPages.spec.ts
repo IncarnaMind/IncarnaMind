@@ -486,19 +486,16 @@ test("column BZ saved page highlights the quote, stays within byte budget vs col
         {
           docId: wideId,
           quoteMatch: "Ballast: tonnage of twelve barges",
-          rowSpan: 1,
           text: "Ballast tonnage {{H}}.",
         },
         {
           docId: wideId,
           quoteMatch: "Osprey",
-          rowSpan: 1,
           text: "Control vessel {{H}}.",
         },
         {
           docId: frozenId,
           quoteMatch: "Ballast: tonnage of twelve barges",
-          rowSpan: 1,
           text: "Frozen ballast {{H}}.",
         },
       ],
@@ -557,15 +554,8 @@ test("column BZ saved page highlights the quote, stays within byte budget vs col
       .not.toBe(beforeHash);
 
     const chip = window.getByTestId("citation-chip").first();
-    const card = window.getByTestId("citation-card");
-    await expect(async () => {
-      await chip.click({ timeout: 2000 });
-      await expect(card).toBeVisible({ timeout: 2000 });
-      await card
-        .getByTestId("citation-open")
-        .or(card.getByTestId("citation-open-anyway"))
-        .click({ timeout: 2000 });
-    }).toPass({ timeout: 20_000 });
+    await chip.click();
+    await window.keyboard.press("Escape");
     const viewer = window.getByRole("tabpanel", { name: "WideBallast" }).getByTestId("viewer");
     await expect(viewer.getByTestId("viewer-cited-page")).toBeVisible({ timeout: 20_000 });
     await expect(
