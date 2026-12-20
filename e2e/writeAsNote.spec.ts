@@ -22,7 +22,7 @@ import {
   setLanguage,
   useOutputLocation as setOutputLocation,
   setWindowSize,
-  slideSelect,
+  wordsBox,
 } from "./app";
 import {
   askNoteOwnAi,
@@ -96,6 +96,22 @@ async function exampleTaken(window: Page) {
   };
 }
 
+/** Drags across words of a PDF page's text layer once layout motion has settled. */
+async function dragPdfWords(window: Page, pageNumber: number, words: string): Promise<void> {
+  const page = window.getByTestId("viewer").locator(`[data-page-number="${pageNumber}"]`);
+  const layer = page.locator(".textLayer");
+  await expect(page).toHaveAttribute("data-drawn", "true");
+  await expect(layer).toContainText(words);
+  await motionSettled(window);
+  const { start, end } = await wordsBox(layer, words);
+  await window.mouse.move(start.x - 8, start.y, { steps: 4 });
+  await window.mouse.move(start.x + 1, start.y, { steps: 2 });
+  await window.mouse.down();
+  await window.mouse.move(end.x + 2, end.y, { steps: 12 });
+  await window.mouse.up();
+  await expect(window.getByTestId("viewer-selection-menu")).toBeVisible();
+}
+
 for (const language of LANGUAGES) {
   const w = WORDS[language];
 
@@ -117,16 +133,10 @@ for (const language of LANGUAGES) {
         await addDocuments(window, [tidesPath]);
         const tidesId = await documentIdOf(window, "Tides");
         await openDocumentAt(window, { documentId: tidesId });
-        const page1 = window.getByTestId("viewer").locator('[data-page-number="1"] .textLayer');
-        await expect(page1).toContainText("The Moon raises two bulges");
 
         // Selecting words in the Document with only the example Mind open asks which Note instead
         // of writing into the example, and the picker never lists the example Mind.
-        await slideSelect(window, page1, "The Moon raises", {
-          line: page1,
-          words: "two bulges",
-        });
-        await expect(window.getByTestId("viewer-selection-menu")).toBeVisible();
+        await dragPdfWords(window, 1, "The Moon raises two bulges");
         const addButton = window.getByTestId("viewer-selection-add");
         await expect(addButton).toHaveText(w.plain);
         await expect(addButton).toHaveAttribute("aria-haspopup", "dialog");
@@ -148,12 +158,7 @@ for (const language of LANGUAGES) {
         await nameMind(window, w.note);
         const ownId = await frontMind(window).getAttribute("data-mind-id");
         await openDocumentAt(window, { documentId: tidesId });
-        await expect(page1).toContainText("The Moon raises two bulges");
-        await slideSelect(window, page1, "The Moon raises", {
-          line: page1,
-          words: "two bulges",
-        });
-        await expect(window.getByTestId("viewer-selection-menu")).toBeVisible();
+        await dragPdfWords(window, 1, "The Moon raises two bulges");
         if (width >= 1600) {
           await expect(addButton).not.toHaveAttribute("aria-haspopup", "dialog");
           await pointAndClick(window, addButton);

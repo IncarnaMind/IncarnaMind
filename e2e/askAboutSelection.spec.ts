@@ -13,6 +13,7 @@ import {
   documentIdOf,
   expectReadyDocuments,
   launchApp,
+  motionSettled,
   newMind,
   openDocumentAt,
   paletteFound,
@@ -115,6 +116,7 @@ async function paperBesideMind({ ownAi = false, name = "Rate cuts", width = 1440
 async function select(window: Page, layer: ReturnType<Page["locator"]>, words: string) {
   const all = words.split(" ");
   await layer.getByText(all.slice(0, 2).join(" ")).first().scrollIntoViewIfNeeded();
+  await motionSettled(window);
   await slideSelect(window, layer, all.slice(0, 2).join(" "), {
     line: layer,
     words: all.slice(-2).join(" "),
