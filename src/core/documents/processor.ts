@@ -14,7 +14,7 @@
  * worker fails alone.
  *
  * Every scan's first pages are read before any scan's later ones (#2308): a scan that has
- * said its first pages (`onHead`) gives way, stopping to wait behind the others, while a scan
+ * finished its first pages (`head`) gives way, stopping to wait behind the others, while a scan
  * whose first pages are unread waits; it reads on from where it was in its next turn.
  */
 import type { Worker } from "node:worker_threads";
@@ -23,7 +23,6 @@ import type { LogFields, PagePicture, PictureRead, RecognizedLine } from "../ada
 import type { DocumentKind } from "../api";
 import { closeWorkerThread } from "../workerClose";
 import type {
-  DocumentHead,
   KeywordsJob,
   MetadataJob,
   MetadataResult,
@@ -63,8 +62,6 @@ export interface ProcessorHandlers {
    * nothing, though its worker may still be stopping, and may still finish (`onResult`).
    */
   onWaiting(job: ProcessingJob): void;
-  /** A job read the first pages of the version it reads (`ScanJob.head`). */
-  onHead(job: ProcessingJob, head: DocumentHead): void;
   /** A job's version as it can be used while its scanned pages are read (#3289). */
   onEarly(job: ProcessingJob, result: ProcessingResult): void;
   onResult(job: ProcessingJob, result: ProcessingResult): void;
@@ -316,7 +313,6 @@ export function createProcessor(
         return run.cancelled || call(() => handlers.onEarly(job, response.early));
       if ("head" in response) {
         run.headRead = true;
-        call(() => handlers.onHead(job, response.head));
         if (run.lane === "scan") {
           giveWay();
           schedulePump();

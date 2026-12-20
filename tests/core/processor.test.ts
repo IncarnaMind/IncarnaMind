@@ -12,7 +12,6 @@ const handlersWith = (
 ): ProcessorHandlers => ({
   onStart: () => undefined,
   onWaiting() {},
-  onHead() {},
   onEarly() {},
   onResult() {},
   onMetadata() {},
