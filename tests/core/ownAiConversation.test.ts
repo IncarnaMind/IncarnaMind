@@ -3902,44 +3902,58 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   it("keeps a running tool call on the line when thinking or compacted arrives during it (#4046)", async () => {
     const held = gate();
     const afterThinking = gate();
-    const afterCompacted = gate();
+    const sendCompacting = gate();
+    const sendCompacted = gate();
     const finishHeld = gate();
+    const finishTurn = gate();
     const run = runner(async (agent, request) => {
       const publishing = agent.callTool({ name: "publish_canvas", arguments: PAGE });
       await held.at;
       request.progress?.({ kind: "thinking" });
-      await pause(250);
       afterThinking.reached();
+      await sendCompacting.shut;
       request.progress?.({ kind: "compacting" });
-      await pause(250);
+      await sendCompacted.shut;
       request.progress?.({ kind: "compacted" });
-      await pause(250);
-      afterCompacted.reached();
       await finishHeld.shut;
       held.open();
       await publishing;
-      await pause(250);
+      await finishTurn.shut;
       return { kind: "finished", reply: "Published." };
     });
     const { core, mindId, turns, ended } = await written(run.adapter, { held });
+    const latestWorking = () => turns.filter((turn) => turn.state === "working").at(-1);
     await core.askInNote({ mindId, words: "publish" });
     await afterThinking.at;
-    expect(turns.filter((turn) => turn.state === "working").at(-1)?.doing).toMatchObject({
-      kind: "call",
-      tool: "publish_canvas",
-      summary: PAGE.title,
-    });
-    await afterCompacted.at;
-    expect(turns.filter((turn) => turn.state === "working").at(-1)?.doing).toMatchObject({
-      kind: "call",
-      tool: "publish_canvas",
-      summary: PAGE.title,
-    });
+    await expect
+      .poll(() => latestWorking()?.doing)
+      .toMatchObject({
+        kind: "call",
+        tool: "publish_canvas",
+        summary: PAGE.title,
+      });
+    expect(
+      turns
+        .filter((turn) => turn.state === "working")
+        .some((turn) => turn.doing?.kind === "thinking"),
+    ).toBe(false);
+
+    sendCompacting.open();
+    await expect.poll(() => latestWorking()?.doing).toEqual({ kind: "compacting" });
+    sendCompacted.open();
+    await expect
+      .poll(() => latestWorking()?.doing)
+      .toMatchObject({
+        kind: "call",
+        tool: "publish_canvas",
+        summary: PAGE.title,
+      });
+
     finishHeld.open();
+    await expect.poll(() => latestWorking()?.doing).toEqual({ kind: "thinking" });
+    finishTurn.open();
     await ended(1);
-    expect(turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
-      kind: "thinking",
-    });
+    expect(latestWorking()?.doing).toEqual({ kind: "thinking" });
   });
 
   // protects=a going "other" own step (ToolSearch) never hides an earlier running command (#4046); fails_when=ToolSearch blanks out a still-running command behind null doing
@@ -3960,7 +3974,6 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         state: "going",
       });
       await agent.callTool({ name: "list_minds", arguments: {} });
-      await pause(250);
       afterToolSearch.reached();
       await releaseToolSearch.shut;
       return { kind: "finished", reply: "Done 1." };
@@ -3968,10 +3981,12 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
     const env1 = await written(run1.adapter);
     await env1.core.askInNote({ mindId: env1.mindId, words: "run tests" });
     await afterToolSearch.at;
-    expect(env1.turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
-      kind: "own",
-      action: { kind: "command", value: "npm test" },
-    });
+    await expect
+      .poll(() => env1.turns.filter((turn) => turn.state === "working").at(-1)?.doing)
+      .toEqual({
+        kind: "own",
+        action: { kind: "command", value: "npm test" },
+      });
     releaseToolSearch.open();
     await env1.ended(1);
   });
@@ -3979,7 +3994,10 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
   // protects=denying or withdrawing a permission card recomputes doing immediately off the denied action (#4046); fails_when=a denied or withdrawn action remains on the live line
   it("recomputes doing when a permission card is denied or withdrawn (#4046)", async () => {
     const deniedObserved = gate();
+    const startWithdraw = gate();
+    const abortWithdraw = gate();
     const withdrawnObserved = gate();
+    const finishTurn = gate();
     const run2 = runner(async (_agent, request) => {
       const ask1 = request.own?.ask(
         {
@@ -3996,8 +4014,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         state: "going",
       });
       await ask1;
-      await pause(250);
       deniedObserved.reached();
+      await startWithdraw.shut;
 
       const withdraw = new AbortController();
       const ask2 = request.own?.ask(
@@ -4014,36 +4032,38 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         action: { kind: "command", value: "curl example.com" },
         state: "going",
       });
-      await pause(50);
+      await abortWithdraw.shut;
       withdraw.abort();
       await ask2?.catch(() => undefined);
-      await pause(250);
       withdrawnObserved.reached();
+      await finishTurn.shut;
       return { kind: "finished", reply: "Done 2." };
     });
     const env2 = await written(run2.adapter);
+    const latestWorking = () => env2.turns.filter((turn) => turn.state === "working").at(-1);
     const start2 = await env2.core.askInNote({ mindId: env2.mindId, words: "clean up" });
-    await expect
-      .poll(() => env2.turns.filter((turn) => turn.state === "working").at(-1)?.questions.length)
-      .toBe(1);
-    const q = env2.turns.filter((turn) => turn.state === "working").at(-1)?.questions[0];
+    await expect.poll(() => latestWorking()?.questions.length).toBe(1);
+    const q = latestWorking()?.questions[0];
     if (!q) throw new Error("Expected question");
     await env2.core.answerInNote(convOf(start2), q.id, "deny");
     await deniedObserved.at;
-    expect(env2.turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
-      kind: "thinking",
-    });
+    await expect.poll(() => latestWorking()?.doing).toEqual({ kind: "thinking" });
+
+    startWithdraw.open();
+    await expect.poll(() => latestWorking()?.questions.length).toBe(1);
+    abortWithdraw.open();
     await withdrawnObserved.at;
-    expect(env2.turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
-      kind: "thinking",
-    });
+    await expect.poll(() => latestWorking()?.doing).toEqual({ kind: "thinking" });
+    finishTurn.open();
     await env2.ended(1);
   });
 
   // protects=late tool done and own done/failed/refused events never overwrite Writing reply (said) or Background (#4046); fails_when=a late completion clobbers said or background back to thinking
   it("does not overwrite said or background when a late tool or own completion arrives (#4046)", async () => {
     const afterSaidDone = gate();
+    const startBg = gate();
     const afterBgDone = gate();
+    const finishTurn = gate();
     const run3 = runner(async (_agent, request) => {
       request.progress?.({
         kind: "own",
@@ -4059,8 +4079,8 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         action: { kind: "command", value: "sleep 1" },
         state: "done",
       });
-      await pause(250);
       afterSaidDone.reached();
+      await startBg.shut;
 
       request.progress?.({
         kind: "own",
@@ -4075,22 +4095,21 @@ describe("a request at a Note's foot, on the User's own Claude Code (#3627)", ()
         action: { kind: "command", value: "sleep 2", background: true },
         state: "done",
       });
-      await pause(250);
       afterBgDone.reached();
+      await finishTurn.shut;
       return { kind: "finished", reply: "Done 3." };
     });
     const env3 = await written(run3.adapter);
+    const latestWorking = () => env3.turns.filter((turn) => turn.state === "working").at(-1);
     await env3.core.askInNote({ mindId: env3.mindId, words: "answer" });
     await afterSaidDone.at;
-    expect(env3.turns.filter((turn) => turn.state === "working").at(-1)?.doing).toEqual({
-      kind: "said",
-      text: "",
-    });
+    await expect.poll(() => latestWorking()?.doing).toEqual({ kind: "said", text: "" });
+    startBg.open();
     await afterBgDone.at;
-    expect(env3.turns.filter((turn) => turn.state === "working").at(-1)?.doing).toMatchObject({
-      kind: "background",
-      reply: "Running in background.",
-    });
+    await expect
+      .poll(() => latestWorking()?.doing)
+      .toMatchObject({ kind: "background", reply: "Running in background." });
+    finishTurn.open();
     await env3.ended(1);
   });
 

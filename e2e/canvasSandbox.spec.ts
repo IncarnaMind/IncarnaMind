@@ -206,6 +206,16 @@ body { background: url("${web}/background.png"); font-family: Probe; }
     caches: typeof caches,
     ownScript: window.ownScript === true,
   });
+  const settled = (id) => {
+    const img = document.getElementById(id);
+    return img.complete
+      ? Promise.resolve()
+      : new Promise((done) => {
+          img.addEventListener("load", done, { once: true });
+          img.addEventListener("error", done, { once: true });
+        });
+  };
+  await Promise.all([settled("own"), settled("other")]);
   r.pictures = JSON.stringify([document.getElementById("own").naturalWidth, document.getElementById("other").naturalWidth]);
   window.probes = r;
 })();

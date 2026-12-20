@@ -14,7 +14,7 @@ import {
   symlink,
   utimes,
 } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
   type Core,
@@ -25,9 +25,10 @@ import {
   NotFoundError,
   type WatchListener,
 } from "../../src/core";
+import { isInside } from "../../src/core/documents/files";
 import { suggestLayout } from "../../src/core/documents/library";
 import { createFakeEmbedder } from "../../src/core/embedding/fake";
-import { createTempDataFolder, startCore, watchFoldersForReal } from "../helpers/core";
+import { createTempDataFolder, startCore } from "../helpers/core";
 import {
   addAndProcess,
   createSourceFolder,
@@ -42,7 +43,29 @@ import { turnOnEmbeddings } from "../helpers/embedding";
 import { buildPdf } from "../helpers/pdf";
 import { seedDocumentTag, seedTag } from "../helpers/tags";
 
-watchFoldersForReal();
+/** A folder watcher the test drives directly so live-watch cases never wait on OS watcher timing (#1741). */
+function scriptedWatcher() {
+  const active = new Set<{ root: string; recursive: boolean; listener: WatchListener }>();
+  return {
+    watch: (root: string, listener: WatchListener, options?: { recursive?: boolean }) => {
+      const entry = { root, recursive: options?.recursive ?? true, listener };
+      active.add(entry);
+      return {
+        close: () => {
+          active.delete(entry);
+        },
+      };
+    },
+    changed: (...paths: string[]) => {
+      for (const entry of [...active]) {
+        const covered = paths.filter((path) =>
+          entry.recursive ? isInside(entry.root, path) : dirname(path) === entry.root,
+        );
+        if (covered.length > 0) entry.listener.onChange(covered);
+      }
+    },
+  };
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -707,12 +730,16 @@ describe("While the app runs, a Linked folder is watched", { timeout: 30_000 }, 
     const library = await createSourceFolder();
     const tides = await writeSourceFile(library, "tides.md", TIDES);
     const rivers = await writeSourceFile(library, "Sub/rivers.md", RIVERS);
-    const core = startCore(await createTempDataFolder());
+    const watcher = scriptedWatcher();
+    const core = startCore(await createTempDataFolder(), {
+      linkedFolders: { watch: watcher.watch },
+    });
     const linked = await linkAndProcess(core, library);
     const before = { tides: documentAt(linked, tides), rivers: documentAt(linked, rivers) };
 
     // New.
     const neap = await writeSourceFile(library, "Sub/neap.md", NEAP);
+    watcher.changed(neap);
     await waitForDocuments(core, (documents) => {
       expect(documentAt(documents, neap)).toMatchObject({
         status: "ready",
@@ -722,6 +749,7 @@ describe("While the app runs, a Linked folder is watched", { timeout: 30_000 }, 
     // Edited: a new version, processed, replaces the old one in search.
     const edited = `${TIDES}Perigean spring tides are the highest.\n`;
     await writeSourceFile(library, "tides.md", edited);
+    watcher.changed(tides);
     await waitForDocuments(core, (documents) => {
       expect(documentAt(documents, tides)).toMatchObject({
         id: before.tides.id,
@@ -732,6 +760,7 @@ describe("While the app runs, a Linked folder is watched", { timeout: 30_000 }, 
     expect(await core.searchPassages("Perigean", { mode: "keyword" })).toHaveLength(1);
     // Deleted: missing, kept, left out of new searches.
     await rm(rivers);
+    watcher.changed(rivers);
     const afterDelete = await waitForDocuments(core, (documents) => {
       expect(documentAt(documents, rivers).fileStatus).toBe("missing");
     });
@@ -749,6 +778,7 @@ describe("While the app runs, a Linked folder is watched", { timeout: 30_000 }, 
     await expect(core.openDocumentFile(before.rivers.id)).rejects.toThrow(NotFoundError);
     // Back with the same content: not missing any more.
     await writeSourceFile(library, "Sub/rivers.md", RIVERS);
+    watcher.changed(rivers);
     await waitForDocuments(core, (documents) => {
       expect(documentAt(documents, rivers)).toMatchObject({
         id: before.rivers.id,
@@ -790,7 +820,10 @@ describe("While the app runs, files added on their own are watched", { timeout: 
     const downloads = await createSourceFolder();
     const desk = await createSourceFolder();
     const notes = await writeSourceFile(downloads, "notes.md", TIDES);
-    const core = startCore(await createTempDataFolder());
+    const watcher = scriptedWatcher();
+    const core = startCore(await createTempDataFolder(), {
+      linkedFolders: { watch: watcher.watch },
+    });
     const [added] = await addAndProcess(core, [
       notes,
       await writeSourceFile(desk, "desk.md", NEAP),
@@ -802,6 +835,7 @@ describe("While the app runs, files added on their own are watched", { timeout: 
     // Edited: a new version, processed, without a reconcile being asked for.
     const edited = `${TIDES}Perigean spring tides are the highest.\n`;
     await writeSourceFile(downloads, "notes.md", edited);
+    watcher.changed(notes);
     await waitForDocuments(core, (documents) => {
       expect(current(documents)).toMatchObject({ status: "ready", contentHash: sha256(edited) });
     });
@@ -810,6 +844,7 @@ describe("While the app runs, files added on their own are watched", { timeout: 
     // Renamed where it is: the same Document, its name following the file's.
     const renamed = join(downloads, "tide notes.md");
     await rename(notes, renamed);
+    watcher.changed(notes, renamed);
     await waitForDocuments(core, (documents) => {
       expect(current(documents)).toMatchObject({
         path: renamed,
@@ -822,6 +857,7 @@ describe("While the app runs, files added on their own are watched", { timeout: 
     // Moved to the folder of another file added on its own: followed there.
     const moved = join(desk, "tide notes.md");
     await rename(renamed, moved);
+    watcher.changed(renamed, moved);
     await waitForDocuments(core, (documents) => {
       expect(current(documents)).toMatchObject({ path: moved, fileStatus: "available" });
     });
@@ -831,6 +867,7 @@ describe("While the app runs, files added on their own are watched", { timeout: 
     const unrelated = await writeSourceFile(desk, "unrelated.md", RIVERS);
     // Deleted: missing, kept, and left out of new searches.
     await rm(moved);
+    watcher.changed(unrelated, moved);
     await waitForDocuments(core, (documents) => {
       expect(current(documents)).toMatchObject({ fileStatus: "missing", status: "ready" });
     });
@@ -999,7 +1036,8 @@ describe("Moves and renames", { timeout: 30_000 }, () => {
     const library = await createSourceFolder();
     const original = await writeSourceFile(library, "Papers/old name.md", TIDES);
     const dataDir = await createTempDataFolder();
-    const core = startCore(dataDir);
+    const watcher = scriptedWatcher();
+    const core = startCore(dataDir, { linkedFolders: { watch: watcher.watch } });
     const [document] = await linkAndProcess(core, library);
     if (!document) throw new Error("Nothing was linked.");
     const tag = seedTag(dataDir, { name: "Oceans" });
@@ -1010,6 +1048,7 @@ describe("Moves and renames", { timeout: 30_000 }, () => {
     const moved = join(library, "Archive", "new name.md");
     await mkdir(join(library, "Archive"));
     await rename(original, moved);
+    watcher.changed(original, moved);
 
     const after = await waitForDocuments(core, (documents) => {
       expect(documents).toEqual([expect.objectContaining({ id: document.id, path: moved })]);
@@ -1043,6 +1082,7 @@ describe("Moves and renames", { timeout: 30_000 }, () => {
     await core.renameDocument(document.id, "Tide notes");
     const renamed = join(library, "Archive", "renamed again.md");
     await rename(moved, renamed);
+    watcher.changed(moved, renamed);
     await waitForDocuments(core, (documents) => {
       expect(documents).toEqual([
         expect.objectContaining({ id: document.id, path: renamed, name: "Tide notes" }),
@@ -1074,19 +1114,25 @@ describe("Moves and renames", { timeout: 30_000 }, () => {
   test("a file added on its own and moved into a Linked folder is the same Document", async () => {
     const library = await createSourceFolder();
     const downloads = await createSourceFolder();
-    const core = startCore(await createTempDataFolder());
+    const watcher = scriptedWatcher();
+    const core = startCore(await createTempDataFolder(), {
+      linkedFolders: { watch: watcher.watch },
+    });
     await linkAndProcess(core, library);
     const [single] = await addAndProcess(core, [
       await writeSourceFile(downloads, "paper.md", NEAP),
     ]);
 
-    await rename(join(downloads, "paper.md"), join(library, "paper.md"));
+    const from = join(downloads, "paper.md");
+    const to = join(library, "paper.md");
+    await rename(from, to);
+    watcher.changed(from, to);
 
     await waitForDocuments(core, (documents) => {
       expect(documents).toEqual([
         expect.objectContaining({
           id: single?.id,
-          path: join(library, "paper.md"),
+          path: to,
           linkedFolderId: expect.any(String),
         }),
       ]);
@@ -1174,12 +1220,16 @@ describe("Files that can't be read now", { timeout: 30_000 }, () => {
       await writeSourceFile(library, "open.md", TIDES);
       const locked = await writeSourceFile(library, "locked.md", NEAP);
       await chmod(locked, 0o000);
-      const core = startCore(await createTempDataFolder());
+      const watcher = scriptedWatcher();
+      const core = startCore(await createTempDataFolder(), {
+        linkedFolders: { watch: watcher.watch },
+      });
 
       const documents = await linkAndProcess(core, library);
       expect(pathsOf(documents)).toEqual([join(library, "open.md")]);
 
       await chmod(locked, 0o644);
+      watcher.changed(locked);
       await waitForDocuments(core, (listed) => {
         expect(documentAt(listed, locked).status).toBe("ready");
       });
