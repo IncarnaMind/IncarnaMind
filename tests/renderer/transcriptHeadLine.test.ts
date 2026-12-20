@@ -432,4 +432,29 @@ describe("The line at the head of a Meeting's Transcript (#1031)", () => {
     expect(text?.contains(head())).toBe(false);
     expect(head()?.textContent).toBe(WHOLE);
   });
+
+  // protects=when Stop saves the final VTT and announces transcript.state === "saved" before the Document's contentHash is re-indexed, both TranscriptView and MeetingTranscriptView reload the saved file right away so muted-gap marks written on Stop show without waiting for re-indexing (#1741); fails_when=the open view keeps the pre-save VTT while contentHash and line count are unchanged; no_claim=how documents.checkNow updates contentHash afterwards.
+  test.each(["tab", "page"] as const)(
+    "reloads the saved VTT when transcript state becomes saved before contentHash updates (%s)",
+    async (view) => {
+      const withMutedGap = [TWO_LINES, "NOTE gap 00:00:04.000 to 00:00:06.000 muted", ""].join(
+        "\n",
+      );
+      const recording = meetingOf("recording", "live", true, 2);
+      await setMeeting(recording);
+      await show(view, view === "page" ? recording : null);
+      expect(
+        container.querySelectorAll('[data-testid="transcript-gap"][data-reason="muted"]'),
+      ).toHaveLength(0);
+
+      // Stop writes the final VTT with the muted gap and emits state === "saved" before contentHash changes.
+      file = withMutedGap;
+      const saved = meetingOf("stopped", "saved", true, 2);
+      await setMeeting(saved);
+      if (view === "page") await show(view, saved);
+      expect(
+        container.querySelectorAll('[data-testid="transcript-gap"][data-reason="muted"]'),
+      ).toHaveLength(1);
+    },
+  );
 });

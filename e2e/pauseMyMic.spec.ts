@@ -314,7 +314,9 @@ test("Pause my mic: the Transcript sheet's button, ⌘K and the shortcut pause a
   expect(stretches.length).toBeGreaterThanOrEqual(3);
   // A stretch under a second is in the file but not listed, as every gap is.
   expect(listedGaps(stretches).length).toBeGreaterThanOrEqual(1);
-  expect((await marksOf(transcript)).length).toBe(listedGaps(stretches).length);
+  await expect
+    .poll(async () => (await marksOf(transcript)).length)
+    .toBe(listedGaps(stretches).length);
   for (const { fromMs, toMs } of stretches) {
     expect(
       cues.filter((cue) => cue.speaker === "Me" && cue.endMs > fromMs && cue.startMs < toMs),

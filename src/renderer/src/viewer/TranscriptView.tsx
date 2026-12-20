@@ -84,7 +84,7 @@ export function TranscriptView({ document, target }: { document: Document; targe
   );
   const { loaded, reload } = useTranscriptFile(
     document.id,
-    `${document.contentHash}:${meeting?.transcript?.lines ?? 0}`,
+    `${document.contentHash}:${meeting?.transcript?.lines ?? 0}:${meeting?.transcript?.state ?? ""}:${meeting?.microphonePausedAtMs ?? ""}`,
   );
   return (
     <FileStates
@@ -140,7 +140,7 @@ export function MeetingTranscriptView({
   const documentId = meeting.transcript?.documentId ?? null;
   const { loaded, reload } = useTranscriptFile(
     document ? document.id : null,
-    `${document?.contentHash ?? ""}:${meeting.transcript?.lines ?? 0}`,
+    `${document?.contentHash ?? ""}:${meeting.transcript?.lines ?? 0}:${meeting.transcript?.state ?? ""}:${meeting.microphonePausedAtMs ?? ""}`,
   );
   const content = (transcript: Transcript) => (
     <TranscriptContent
