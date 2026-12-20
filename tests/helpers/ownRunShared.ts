@@ -22,8 +22,10 @@ export type RunEnd = Awaited<ReturnType<OwnAiRunner["run"]>>;
 
 export interface Given {
   task?: string;
+  how?: string;
+  more?: string;
   sentences?: { n: number; text: string; passages?: string[]; cited?: string[] }[];
-  passages?: { ref: string; passageId: string; text: string }[];
+  passages?: { ref: string; passageId: string; text?: string; held?: true }[];
   left?: number;
   next?: string | null;
   marked?: number;
@@ -38,6 +40,19 @@ export const LOG = Array.from(
 );
 export const STATIONS = LOG.slice(0, 40);
 
+const sessionTexts = new WeakMap<Agent, Map<string, string[]>>();
+const historyOfGiven = new WeakMap<Given, ReadonlyMap<string, readonly string[]>>();
+
+/** Texts of `passage`, or every earlier text this `agent` session received for `passage.passageId`. */
+export function passageTextsOf(
+  given: Given,
+  passage: { passageId: string; text?: string } | undefined,
+): readonly string[] {
+  if (!passage) return [];
+  if (passage.text !== undefined) return [passage.text];
+  return historyOfGiven.get(given)?.get(passage.passageId) ?? [];
+}
+
 /** A call's result as the agent reads it, and its size in bytes. */
 export async function called(agent: Agent, name: string, args: Record<string, unknown>) {
   const result = (await agent.callTool({ name, arguments: args })) as {
@@ -46,11 +61,23 @@ export async function called(agent: Agent, name: string, args: Record<string, un
     content?: { text?: string }[];
   };
   const text = result.content?.[0]?.text ?? "";
+  const given = (result.structuredContent ?? {}) as Given;
+  let held = sessionTexts.get(agent);
+  if (!held) {
+    held = new Map();
+    sessionTexts.set(agent, held);
+  }
+  for (const each of given.passages ?? []) {
+    if (each.text === undefined) continue;
+    const known = held.get(each.passageId) ?? [];
+    if (!known.includes(each.text)) held.set(each.passageId, [...known, each.text]);
+  }
+  historyOfGiven.set(given, held);
   return {
     refused: result.isError === true,
     text,
     bytes: Buffer.byteLength(text),
-    given: (result.structuredContent ?? {}) as Given,
+    given,
   };
 }
 
@@ -70,10 +97,13 @@ export const mindIdOf = (request: RunRequest) =>
 
 /** Each of a draw's sentences judged supported by the quote of its own Passage that holds it. */
 export function supportedFrom(given: Given) {
-  const passages = new Map((given.passages ?? []).map((each) => [each.ref, each.text]));
+  const passages = new Map(
+    (given.passages ?? []).map((each) => [each.ref, passageTextsOf(given, each)]),
+  );
   return (given.sentences ?? []).map((sentence) => {
     const cites = (sentence.passages ?? [])
-      .map((ref) => citeOf(passages.get(ref) ?? "", sentence.text))
+      .flatMap((ref) => passages.get(ref) ?? [])
+      .map((text) => citeOf(text, sentence.text))
       .filter((cite): cite is string => cite !== null)
       .slice(0, 1);
     return { n: sentence.n, verdict: cites.length > 0 ? "supported" : "not found", cites };

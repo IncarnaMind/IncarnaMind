@@ -71,7 +71,7 @@
       "unreported": [],
       "next": "#0c5b67fdb434297d (718)",
       "task": "<task2>",
-      "how": "#7f1b0c940366d138 (16747)",
+      "how": "#823752a8ad9be3fb (16942)",
       "sentences": [
         {
           "n": 4,
@@ -188,7 +188,7 @@
           "documentId": "<id2>",
           "document": "Harbour",
           "location": "line 3",
-          "text": "#18726d37e338a59e (1428)"
+          "held": true
         },
         {
           "ref": "<ref2>",
@@ -196,7 +196,7 @@
           "documentId": "<id2>",
           "document": "Harbour",
           "location": "line 29",
-          "text": "#3f31bae8dd2550ed (1444)"
+          "held": true
         },
         {
           "ref": "<ref3>",
@@ -602,7 +602,7 @@
       "unreported": [],
       "next": "#9e9b93436a428ab4 (741)",
       "task": "<task3>",
-      "how": "#7f1b0c940366d138 (16747)",
+      "how": "#823752a8ad9be3fb (16942)",
       "sentences": [
         {
           "n": 14,
@@ -634,7 +634,7 @@
           "documentId": "<id4>",
           "document": "潮汐",
           "location": "line 3",
-          "text": "<cite67> 大潮每月出现两次，在新月和满月的时候。\n<cite68> 小潮的潮差最小，约为一米。\n<cite69> 港口的潮位站建于1953年。\n<cite70> 潮汐是由月球和太阳的引力\n<cite71> 共同作用形成的。"
+          "held": true
         },
         {
           "ref": "<ref2>",
@@ -642,7 +642,7 @@
           "documentId": "<id2>",
           "document": "Harbour",
           "location": "line 50",
-          "text": "#7ea0d7f243cd7cef (1444)"
+          "held": true
         },
         {
           "ref": "<ref3>",
@@ -650,7 +650,7 @@
           "documentId": "<id2>",
           "document": "Harbour",
           "location": "line 1",
-          "text": "#18726d37e338a59e (1428)"
+          "held": true
         }
       ],
       "left": 0

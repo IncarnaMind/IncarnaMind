@@ -9,6 +9,7 @@ import {
   type ResultBound,
   resultSize,
 } from "../resultBound";
+import { notePassageMeta } from "../sessionPassages";
 import type { AccessStage2 } from "./base";
 import { PART_BATCH, PIECE } from "./constants";
 import type { AdmittedPairing } from "./noteTypes";
@@ -62,8 +63,14 @@ export function createReadPartOf(
           : passage.passageId;
     const widest = widestSaid(...ANY_STATE);
     const room = jsonSize({ state: widest });
-    const entryOf = (passage: WindowedPassage, window: { start: number; end: number }) =>
-      readEntry(pairing, passage, window, cited);
+    const entryOf = (passage: WindowedPassage, window: { start: number; end: number }) => {
+      const entry = readEntry(pairing, passage, window, cited);
+      notePassageMeta(entry, {
+        contentHash: passage.contentHash,
+        whole: cited && window.start === 0 && window.end === passage.text.length,
+      });
+      return entry;
+    };
     const fits = (cost: { tokens: number; bytes: number }) =>
       size.tokens + cost.tokens <= limit.tokens && size.bytes + cost.bytes <= limit.bytes;
     const notRead = partialFor([documentId])[0]?.notRead ?? null;

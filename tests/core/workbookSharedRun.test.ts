@@ -34,7 +34,7 @@ interface WorkbookGiven {
     passages?: string[];
     cited?: string[];
   }[];
-  passages?: { ref: string; passageId: string; text: string }[];
+  passages?: { ref: string; passageId: string; text?: string; held?: true }[];
   sheets?: string[];
   sheetsNext?: number;
   how?: string;
@@ -102,6 +102,21 @@ async function setUpSharedWorkbook(options: {
   return { core, client, mindId, docs: addedDocs, folder, ends, progress, ended };
 }
 
+/** Maps each page Passage ref to its text, resolving held Passages from this session's cache. */
+function passagesFor(given: WorkbookGiven, seen: Map<string, string>): Map<string, string> {
+  const passages = new Map<string, string>();
+  for (const p of given.passages ?? []) {
+    if (p.text !== undefined) {
+      seen.set(p.passageId, p.text);
+      passages.set(p.ref, p.text);
+    } else if (p.held) {
+      const heldText = seen.get(p.passageId);
+      if (heldText !== undefined) passages.set(p.ref, heldText);
+    }
+  }
+  return passages;
+}
+
 /** Finds a Passage Citation for a workbook cell using its row label or value, or falls back to nothing to check for label cells. */
 function judgeCell(
   sentence: NonNullable<WorkbookGiven["sentences"]>[number],
@@ -148,10 +163,11 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
 
     const run = runner(async (agent, request): Promise<RunEnd> => {
       const mindId = mindIdOf(request);
+      const seenPassages = new Map<string, string>();
       let { given } = await callWorkbookTool(agent, "check_mind_yourself", { mindId });
       while ((given.sentences ?? []).length > 0 && given.task) {
         drawnCells.push((given.sentences ?? []).map((s) => s.cell ?? s.text));
-        const passages = new Map((given.passages ?? []).map((p) => [p.ref, p.text]));
+        const passages = passagesFor(given, seenPassages);
         const rep = await callWorkbookTool(agent, "report_check", {
           mindId,
           task: given.task,
@@ -256,9 +272,10 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
 
       let given = first.given;
       let isFirst = true;
+      const seenPassages = new Map<string, string>();
       while ((given.sentences ?? []).length > 0 && given.task) {
         drawnAll.push(...(given.sentences ?? []));
-        const passages = new Map((given.passages ?? []).map((p) => [p.ref, p.text]));
+        const passages = passagesFor(given, seenPassages);
         const rep = await callWorkbookTool(agent, "report_check", {
           mindId,
           task: given.task,
@@ -659,6 +676,7 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
     const ownAi = runner(async (agent, request): Promise<RunEnd> => {
       const idx = nextRunIdx++;
       const mindId = mindIdOf(request);
+      const seenPassages = new Map<string, string>();
       if (idx === 1) await runADrew.promise;
       if (idx >= 2) await bothDrew.promise;
       let cur = (await callWorkbookTool(agent, "check_mind_yourself", { mindId })).given;
@@ -680,7 +698,7 @@ describe("workbook per-cell checks across shared parallel own-AI runs (#3920 × 
           expect(part.refused).toBe(false);
           offset = part.given.sheetsNext;
         }
-        const passages = new Map((cur.passages ?? []).map((p) => [p.ref, p.text]));
+        const passages = passagesFor(cur, seenPassages);
         const rep = await callWorkbookTool(agent, "report_check", {
           mindId,
           task: cur.task,

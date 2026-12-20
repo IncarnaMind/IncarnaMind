@@ -7,6 +7,31 @@ import type { ReportCiteOutcome } from "./reportCiteOutcome";
 
 export type ReportCiteInput = string | { readonly file: string; readonly quote: string };
 
+/** Deduplicated structural frame shared by sentences in a check response (#3973). */
+export const checkFrameSchema = z.object({
+  id: z.number(),
+  heading: z.string().optional().describe("Enclosing Note heading(s) above these sentences."),
+  above: z
+    .string()
+    .optional()
+    .describe("Opening or lead-in lines from the Note framing these sentences."),
+  table: z.string().optional().describe("Non-heading caption of the table."),
+  headers: z.string().optional().describe("Table column header row."),
+  rowLine: z.string().optional().describe("Full table row containing the cell."),
+});
+
+/** Extra fields on a Check page's Passage entry: page `ref`, optional `text`, and `held` flag (#4036). */
+export const checkPassageFields = {
+  ref: z.string(),
+  text: z.string().optional(),
+  held: z
+    .literal(true)
+    .optional()
+    .describe(
+      "True when this session was already handed this Passage in full; call read_passages with its passageId and cited: true if it is no longer in front of you.",
+    ),
+};
+
 const buildReportCheckInputSchema = (
   withFileQuotes: boolean,
   libraryDir = CONVERSATION_LIBRARY_DIR,

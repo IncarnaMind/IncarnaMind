@@ -8,6 +8,7 @@ import {
   type PassageCiteRegistry,
   type PassagePlace,
 } from "./passageCites";
+import { notePassageMeta } from "./sessionPassages";
 
 export const PASSAGE_CHARS = 1200;
 
@@ -137,7 +138,7 @@ export function formatAgentPassageWindow(
     }
   }
   if (reading.sheetRows) textShown = reading.sheetRows(textShown, window.start, focus);
-  return {
+  const result: AgentPassage = {
     passageId: passage.passageId,
     documentId: passage.documentId,
     document: passage.documentName,
@@ -145,6 +146,11 @@ export function formatAgentPassageWindow(
     location: foundLocation !== undefined ? foundLocation : reading.location,
     text: textShown,
   };
+  notePassageMeta(result, {
+    contentHash: passage.contentHash,
+    whole: cited && window.start === 0 && window.end === passage.text.length,
+  });
+  return result;
 }
 
 /** Formats a Passage as a search result around `quote` or the best matching sentence. */

@@ -274,8 +274,8 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
         expect(offerP.documentId).toBe(sealedP.documentId);
         expect(offerP.document).toBe(sealedP.document);
         expect(offerP.location).toBe(sealedP.location);
-        expect(stripHandleIds(offerP.text)).toBe(stripHandleIds(sealedP.text));
-        expect(offerP.text).toMatch(/\[:[^\]]+\]/);
+        expect(stripHandleIds(offerP.text ?? "")).toBe(stripHandleIds(sealedP.text ?? ""));
+        expect(offerP.text ?? "").toMatch(/\[:[^\]]+\]/);
       }
 
       const convRun = runs.find((r) => !r.prompt.includes("The User pressed Check"));
@@ -323,10 +323,10 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
         expect(s2.passages?.length).toBeGreaterThan(0);
 
         const headcountPassage = (offerTask.passages ?? []).find((p) =>
-          p.text.includes("610 staff"),
+          p.text?.includes("610 staff"),
         );
         expect(headcountPassage).toBeDefined();
-        const handle2 = headcountPassage?.text.match(/\[:[A-Za-z0-9_.:-]+\]/)?.[0];
+        const handle2 = headcountPassage?.text?.match(/\[:[A-Za-z0-9_.:-]+\]/)?.[0];
         expect(handle2).toBeTruthy();
 
         const reported = structured<Record<string, unknown>>(
@@ -463,7 +463,7 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
     );
     expect(offerPassages.some((p) => p.documentId === docAnnual.id)).toBe(true);
     expect(offerPassages.some((p) => p.documentId === docRestatement.id)).toBe(true);
-    expect(offerPassages.some((p) => p.text.includes("$39.0 million"))).toBe(true);
+    expect(offerPassages.some((p) => p.text?.includes("$39.0 million"))).toBe(true);
 
     // Session disclosure from the preloaded offer must carry into MIND_CHECK_READ_FIELD for the uncited contradicting doc.
     await mindClient.settled();
@@ -670,7 +670,7 @@ describe("Preloaded conversation Check offer with Passages (#4213)", () => {
         const p1 = offer.passages?.[0];
         if (!s1 || !p1) throw new Error("Expected cited sentence and passage in offer");
         const citeToken = s1.cited?.[0];
-        const sentenceHandle = p1.text.match(/\[:[A-Za-z0-9_.:-]+\]/)?.[0];
+        const sentenceHandle = p1.text?.match(/\[:[A-Za-z0-9_.:-]+\]/)?.[0];
         expect(citeToken).toBeTruthy();
         expect(sentenceHandle).toBeTruthy();
 

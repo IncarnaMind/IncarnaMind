@@ -7,6 +7,7 @@ import type { JudgingRules } from "../ownCheck";
 import type { RunCallDeclaredScope, RunCallRead } from "../readCoverage";
 import type { ResultBound } from "../resultBound";
 import type { ReadCursor } from "../runCallTypes";
+import type { HeldPassageIdentity } from "../sessionPassages";
 import type { AgentToldCitations } from "./readTypes";
 
 export interface AgentMindList {
@@ -227,6 +228,8 @@ export interface Done<T> {
   saved?: AgentSavedFile;
   /** A check's rules this result gave, or its rules alone with no sentence beside them (#3948). */
   rules?: RulesDeliveryOutcome<JudgingRules>;
+  /** Full Passages delivered by this call, recorded per Check session only when intact (#4036). */
+  heldPassages?: readonly HeldPassageIdentity[];
   /** The file it handed over to the Library, for the step a Note's conversation shows (#3653). */
   handed?: AgentHandedFileInfo;
   /** Bounded Document names and total count for a multi-Document read step (#3977). */

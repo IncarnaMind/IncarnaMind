@@ -45,6 +45,27 @@ interface PageSnapshot {
   sentenceCount: number;
 }
 
+/** Resolves each page Passage ref to the full texts already handed to this session (#4036). */
+function resolveHeldPassages(
+  passages: readonly { ref: string; passageId?: string; text?: string; held?: true }[] | undefined,
+  seen: Map<string, string[]>,
+): Map<string, string[]> {
+  const byRef = new Map<string, string[]>();
+  for (const p of passages ?? []) {
+    if (p.text !== undefined) {
+      if (p.passageId) {
+        const list = seen.get(p.passageId) ?? [];
+        list.push(p.text);
+        seen.set(p.passageId, list);
+      }
+      byRef.set(p.ref, [p.text]);
+    } else if (p.held && p.passageId) {
+      byRef.set(p.ref, [...(seen.get(p.passageId) ?? [])]);
+    }
+  }
+  return byRef;
+}
+
 function buildFourColumnWorkbook(rows: number): { xlsx: Uint8Array; ledger: string } {
   const wb = new WorkbookBuilder();
   wb.sheet("Cover_Units")
@@ -539,16 +560,18 @@ describe("workbook typed-cell page sizing (#4232)", () => {
         column?: string;
         passages?: string[];
       }[];
-      passages?: { ref: string; passageId?: string; text: string }[];
+      passages?: { ref: string; passageId?: string; text?: string; held?: true }[];
     }
-    const draws: ColDraw[] = [];
+    const draws: { draw: ColDraw; byRef: Map<string, string[]> }[] = [];
     const { adapter: ownAi } = runner(async (agent, request) => {
       const mindId = mindIdOf(request);
+      const seen = new Map<string, string[]>();
       let draw = (await called(agent, "check_mind_yourself", { mindId })).given as ColDraw;
       let guard = 0;
       while (draw.task && draw.sentences && draw.sentences.length > 0 && guard < 120) {
         guard += 1;
-        draws.push(JSON.parse(JSON.stringify(draw)) as ColDraw);
+        const snapshot = JSON.parse(JSON.stringify(draw)) as ColDraw;
+        draws.push({ draw: snapshot, byRef: resolveHeldPassages(snapshot.passages, seen) });
         const results = draw.sentences.map((s) =>
           s.cell
             ? { n: s.n, verdict: "not found", cites: [] }
@@ -588,7 +611,7 @@ describe("workbook typed-cell page sizing (#4232)", () => {
 
     const cellHeld = new Map<string, boolean>();
     const pages: PageSnapshot[] = [];
-    for (const draw of draws) {
+    for (const { draw, byRef } of draws) {
       const bytes = Buffer.byteLength(JSON.stringify(draw), "utf8");
       expect(bytes).toBeLessThanOrEqual(RESULT_BYTES);
       const pids = (draw.passages ?? []).map((p) => p.passageId).filter(Boolean);
@@ -599,20 +622,21 @@ describe("workbook typed-cell page sizing (#4232)", () => {
         hasSheets: false,
         sentenceCount: (draw.sentences ?? []).length,
       });
-      const byRef = new Map((draw.passages ?? []).map((p) => [p.ref, p.text]));
       for (const s of draw.sentences ?? []) {
         if (!s.cell) continue;
         const row = s.row ?? "";
         const fig = s.text;
         const escapedFig = fig.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         const figRe = new RegExp(`(?<![\\d.,])${escapedFig}(?!\\d)`);
-        const held = (s.passages ?? []).some((ref) => {
-          const text = stripCiteMarkers(byRef.get(ref) ?? "");
-          if (!row) return false;
-          return text
-            .split(/\r?\n/)
-            .some((line) => line.includes(row) && figRe.test(line.slice(line.indexOf(row))));
-        });
+        const held = (s.passages ?? []).some((ref) =>
+          (byRef.get(ref) ?? []).some((raw) => {
+            const text = stripCiteMarkers(raw);
+            if (!row) return false;
+            return text
+              .split(/\r?\n/)
+              .some((line) => line.includes(row) && figRe.test(line.slice(line.indexOf(row))));
+          }),
+        );
         cellHeld.set(s.cell, Boolean(cellHeld.get(s.cell)) || held);
       }
     }
@@ -738,16 +762,24 @@ describe("workbook typed-cell page sizing (#4232)", () => {
     interface DisagreeDraw {
       task?: string;
       sentences?: { n: number; text: string; cell?: string; row?: string; passages?: string[] }[];
-      passages?: { ref: string; passageId?: string; document?: string; text: string }[];
+      passages?: {
+        ref: string;
+        passageId?: string;
+        document?: string;
+        text?: string;
+        held?: true;
+      }[];
     }
-    const draws: DisagreeDraw[] = [];
+    const draws: { draw: DisagreeDraw; byRef: Map<string, string[]> }[] = [];
     const { adapter: ownAi } = runner(async (agent, request) => {
       const mindId = mindIdOf(request);
+      const seen = new Map<string, string[]>();
       let draw = (await called(agent, "check_mind_yourself", { mindId })).given as DisagreeDraw;
       let guard = 0;
       while (draw.task && draw.sentences && draw.sentences.length > 0 && guard < 40) {
         guard += 1;
-        draws.push(JSON.parse(JSON.stringify(draw)) as DisagreeDraw);
+        const snapshot = JSON.parse(JSON.stringify(draw)) as DisagreeDraw;
+        draws.push({ draw: snapshot, byRef: resolveHeldPassages(snapshot.passages, seen) });
         const results = draw.sentences.map((s) =>
           s.cell
             ? { n: s.n, verdict: "not found", cites: [] }
@@ -788,14 +820,15 @@ describe("workbook typed-cell page sizing (#4232)", () => {
 
     let truthShown = 0;
     let restatedShown = 0;
-    for (const draw of draws) {
-      const byRef = new Map((draw.passages ?? []).map((p) => [p.ref, p]));
+    for (const { draw, byRef } of draws) {
       for (const s of draw.sentences ?? []) {
         if (!s.cell?.startsWith("Schedule!B")) continue;
         const row = s.row ?? "";
         const fig = s.text;
         const alt = String(1000 + Number(fig));
-        const texts = (s.passages ?? []).map((ref) => stripCiteMarkers(byRef.get(ref)?.text ?? ""));
+        const texts = (s.passages ?? []).flatMap((ref) =>
+          (byRef.get(ref) ?? []).map((raw) => stripCiteMarkers(raw)),
+        );
         const hasLine = (target: string) =>
           texts.some((t) =>
             t
@@ -879,16 +912,18 @@ describe("workbook typed-cell page sizing (#4232)", () => {
       interface CorrDraw {
         task?: string;
         sentences?: { n: number; text: string; cell?: string; row?: string; passages?: string[] }[];
-        passages?: { ref: string; passageId?: string; text: string }[];
+        passages?: { ref: string; passageId?: string; text?: string; held?: true }[];
       }
-      const draws: CorrDraw[] = [];
+      const draws: { draw: CorrDraw; byRef: Map<string, string[]> }[] = [];
       const { adapter: ownAi } = runner(async (agent, request) => {
         const mindId = mindIdOf(request);
+        const seen = new Map<string, string[]>();
         let draw = (await called(agent, "check_mind_yourself", { mindId })).given as CorrDraw;
         let guard = 0;
         while (draw.task && draw.sentences && draw.sentences.length > 0 && guard < 80) {
           guard += 1;
-          draws.push(JSON.parse(JSON.stringify(draw)) as CorrDraw);
+          const snapshot = JSON.parse(JSON.stringify(draw)) as CorrDraw;
+          draws.push({ draw: snapshot, byRef: resolveHeldPassages(snapshot.passages, seen) });
           const results = draw.sentences.map((s) =>
             s.cell
               ? { n: s.n, verdict: "not found", cites: [] }
@@ -932,17 +967,18 @@ describe("workbook typed-cell page sizing (#4232)", () => {
 
       let truthShown = 0;
       let correctionShown = 0;
-      for (const draw of draws) {
+      for (const { draw, byRef } of draws) {
         expect(Buffer.byteLength(JSON.stringify(draw), "utf8")).toBeLessThanOrEqual(RESULT_BYTES);
         const pids = (draw.passages ?? []).map((p) => p.passageId).filter(Boolean);
         expect(new Set(pids).size).toBe(pids.length);
-        const byRef = new Map((draw.passages ?? []).map((p) => [p.ref, p.text]));
         for (const s of draw.sentences ?? []) {
           if (!s.cell?.startsWith("Schedule!B")) continue;
           const row = s.row ?? "";
           const fig = s.text;
           const corr = String(1000 + Number(fig));
-          const texts = (s.passages ?? []).map((ref) => stripCiteMarkers(byRef.get(ref) ?? ""));
+          const texts = (s.passages ?? []).flatMap((ref) =>
+            (byRef.get(ref) ?? []).map((raw) => stripCiteMarkers(raw)),
+          );
           const hasLine = (target: string) =>
             texts.some((t) =>
               t
@@ -1511,23 +1547,27 @@ describe("workbook typed-cell page sizing (#4232)", () => {
           { modelSetUp: false },
         );
         const sources = await createSourceFolder();
-        const label = (i: number) => `ท่าเรือ T${String(i).padStart(3, "0")}`;
+        const label = (i: number) =>
+          i === 3 ? "สถานี K003" : `ท่าเรือ T${String(i).padStart(3, "0")}`;
         const sent = (i: number, fig: number) =>
-          `${label(i)} มีรายได้ที่ตรวจสอบแล้ว ${fig} ล้านดอลลาร์สหรัฐ ครอบคลุมการดำเนินงานท่าเทียบเรือชายฝั่งและปริมาณการขนถ่ายสินค้า `;
-        const mkDoc = (tag: string, fig: number) =>
-          `# ${tag}\n\n${Array.from({ length: 120 }, () => sent(1, fig)).join("")}\n`;
+          i === 3
+            ? `${label(i)} รายงานผลประกอบการประจำปี ${fig} ล้านบาท สำหรับคลังสินค้าและศูนย์กระจายสินค้าระหว่างประเทศ `
+            : `${label(i)} มีรายได้ที่ตรวจสอบแล้ว ${fig} ล้านดอลลาร์สหรัฐ ครอบคลุมการดำเนินงานท่าเทียบเรือชายฝั่งและปริมาณการขนถ่ายสินค้า `;
+        const mkDoc = (tag: string, target: number, fig: number) =>
+          `# ${tag}\n\n${Array.from({ length: 120 }, () => sent(target, fig)).join("")}\n`;
         const wb = new WorkbookBuilder();
         // Single numeric column so Schedule!B2 is a 1-cell row: splitFirstWorkbookRow is false
         // and only allowDropRequired=false on pass 1 can trigger the full-bound retry.
-        // Row 3 repeats label(1) so Draw 2 (!sentSheets) isolates fitWith's notice byte count,
-        // and Row 4 (label(2)) has no omitted Passages so it carries no notice.
+        // Row 3 has its own four unseen Thai Passages (label(3)) so Draw 2 (!sentSheets) still
+        // isolates fitWith's notice byte count even when earlier Passages are held (#4036), and
+        // Row 4 (label(2)) has no omitted Passages so it carries no notice.
         wb.sheet("Schedule")
           .text("A1", "ท่าเรือ")
           .text("B1", "Revenue")
           .text("A2", label(1))
           .number("B2", 42)
-          .text("A3", label(1))
-          .number("B3", 42)
+          .text("A3", label(3))
+          .number("B3", 79)
           .text("A4", label(2))
           .number("B4", 43);
         for (let c = 1; c <= 4; c += 1) {
@@ -1541,16 +1581,20 @@ describe("workbook typed-cell page sizing (#4232)", () => {
           }
         }
         const paths = await Promise.all([
-          writeSourceFile(sources, "Doc1.md", mkDoc("Doc 1", 42)),
-          writeSourceFile(sources, "Doc2.md", mkDoc("Doc 2", 55)),
-          writeSourceFile(sources, "Doc3.md", mkDoc("Doc 3", 68)),
-          writeSourceFile(sources, "Doc4.md", mkDoc("Doc 4", 42)),
+          writeSourceFile(sources, "Doc1.md", mkDoc("Doc 1", 1, 42)),
+          writeSourceFile(sources, "Doc2.md", mkDoc("Doc 2", 1, 55)),
+          writeSourceFile(sources, "Doc3.md", mkDoc("Doc 3", 1, 68)),
+          writeSourceFile(sources, "Doc4.md", mkDoc("Doc 4", 1, 42)),
+          writeSourceFile(sources, "Doc5.md", mkDoc("Doc 5", 3, 79)),
+          writeSourceFile(sources, "Doc6.md", mkDoc("Doc 6", 3, 83)),
+          writeSourceFile(sources, "Doc7.md", mkDoc("Doc 7", 3, 91)),
+          writeSourceFile(sources, "Doc8.md", mkDoc("Doc 8", 3, 79)),
           writeSourceFile(sources, "Schedule.xlsx", wb.xlsx()),
         ]);
         const docs = await addAndProcess(core, paths);
         const folder = await core.createLibraryGroup({ name: "ThaiRetry", description: "" });
         for (const d of docs) await core.assignDocumentGroup(d.id, folder.id);
-        const wbDoc = docs[4];
+        const wbDoc = docs[8];
         if (!wbDoc) throw new Error("Missing workbook");
         await core.setAgentsEnabled(true);
         await core.connectAgent({

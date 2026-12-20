@@ -363,6 +363,7 @@ import {
 } from "./resultBound";
 import * as revise from "./reviseProposal";
 import type { partReadCursor, ReadCursor } from "./runCallTypes";
+import { heldPassagesField, sessionPassagesOf, withReadHeldPassages } from "./sessionPassages";
 import { sessionReadsOf } from "./sessionReads";
 import {
   addCoveredRange,
@@ -573,6 +574,7 @@ export function createAgentAccess(
   ]);
 
   const sessionReads = sessionReadsOf(grant);
+  const sessionPassages = sessionPassagesOf(grant);
 
   const noteSessionRead = sessionReads.note;
 
@@ -834,7 +836,7 @@ export function createAgentAccess(
       }
       throw error;
     }
-    const commitDone = (done: Done<T>) => {
+    const commitDone = (done: Done<T>, intact: boolean) => {
       const uniqueDocIds = [...new Set(done.documentIds)];
       recordToolDisclosure(
         tool,
@@ -848,6 +850,7 @@ export function createAgentAccess(
         { noteRead: noteSessionRead, markUnknown: markSessionUnknown },
       );
       rulesTracker.commit(done.rules);
+      sessionPassages.remember(done.heldPassages, intact);
       return uniqueDocIds;
     };
     if (silentPreload) {
@@ -878,7 +881,7 @@ export function createAgentAccess(
       const bounded = RAW_BEFORE_TELL.has(tool)
         ? done.result
         : (fitResult(done.result as object, done.bound) as T);
-      const uniqueDocIds = commitDone(done);
+      const uniqueDocIds = commitDone(done, bounded === done.result);
       if (done.failed) grant?.requestTrace?.()?.failTool?.(tool);
       record(
         done.failed ? "failed" : "done",
@@ -2222,6 +2225,8 @@ export function createAgentAccess(
   const {
     withPassages,
     fitted,
+    howWithNotes,
+    inheritedSheetsOf,
     shareOf,
     omittedSheetLines,
     withSheetNotes,
@@ -2581,21 +2586,12 @@ export function createAgentAccess(
           drawBound,
         );
         const finalFacts = factsNow();
-        const inherited =
-          !sentSheets && sheetsKey !== null
-            ? (() => {
-                const req = buildRequiredFor(finalSentences);
-                return req
-                  ? {
-                      sheetsKey,
-                      framingSheets: req.framingSheets,
-                      plan: req.plan,
-                      requiredEnd: req.requiredEnd,
-                      totalEntries: req.totalEntries,
-                    }
-                  : undefined;
-              })()
-            : undefined;
+        const inherited = inheritedSheetsOf(
+          sentSheets,
+          sheetsKey,
+          buildRequiredFor,
+          finalSentences,
+        );
         const givenHow = conversation.givenHow;
         const makeOffer = (
           sentences: AgentCheckSentence[],
@@ -2738,7 +2734,11 @@ export function createAgentAccess(
               sentences,
               passages,
               left: share.left + (drawn.value.sentences.length - sentences.length),
-              how: evidenceOmitted ? `${how}\n${WORKBOOK_EVIDENCE_OMITTED_NOTE}` : how,
+              how: howWithNotes(
+                how,
+                passages,
+                evidenceOmitted ? WORKBOOK_EVIDENCE_OMITTED_NOTE : undefined,
+              ),
               ...sheetsPart,
             }),
           frameById,
@@ -2757,6 +2757,7 @@ export function createAgentAccess(
             ),
           (value) => resultFitsBound(value, within),
           allowDropRequired,
+          sessionPassages.isHeld,
         );
       const sheetNotes = sentSheets
         ? omittedSheetLines(
@@ -2814,6 +2815,11 @@ export function createAgentAccess(
       }
       if (fit.sentences.length > 0) {
         shareChanged("drawn");
+        const finalHow = howWithNotes(
+          how,
+          fit.passages,
+          fit.evidenceOmitted ? WORKBOOK_EVIDENCE_OMITTED_NOTE : undefined,
+        );
         const references = referencesBeside(
           deps.claimReferences,
           share,
@@ -2827,25 +2833,11 @@ export function createAgentAccess(
               ...(asked && { references: asked }),
               passages: fit.passages,
               left: share.left,
-              how,
+              how: finalHow,
             }),
           bound,
         );
-        const inherited =
-          !sentSheets && sheetsKey !== null
-            ? (() => {
-                const req = buildRequiredFor(fit.sentences);
-                return req
-                  ? {
-                      sheetsKey,
-                      framingSheets: req.framingSheets,
-                      plan: req.plan,
-                      requiredEnd: req.requiredEnd,
-                      totalEntries: req.totalEntries,
-                    }
-                  : undefined;
-              })()
-            : undefined;
+        const inherited = inheritedSheetsOf(sentSheets, sheetsKey, buildRequiredFor, fit.sentences);
         return {
           ok: true,
           value: {
@@ -2854,7 +2846,7 @@ export function createAgentAccess(
             sentences: fit.sentences,
             ...(references && { references }),
             passages: fit.passages,
-            how: fit.evidenceOmitted ? `${how}\n${WORKBOOK_EVIDENCE_OMITTED_NOTE}` : how,
+            how: finalHow,
             ...(buttonTooLongVerdicts.length > 0 && {
               tooLongVerdicts: buttonTooLongVerdicts,
             }),
@@ -3782,8 +3774,13 @@ export function createAgentAccess(
       run: (pairing: AdmittedPairing) => Done<T> | Promise<Done<T>>,
       failedSummary?: () => string,
     ) =>
-      call<T>("read_passages", "", [READ_DOCUMENTS], run, failedSummary, (pairing) =>
-        readStarting(pairing, input),
+      call<T>(
+        "read_passages",
+        "",
+        [READ_DOCUMENTS],
+        async (pairing) => withReadHeldPassages(await run(pairing), input?.cited === true),
+        failedSummary,
+        (pairing) => readStarting(pairing, input),
       ),
   };
 
@@ -6453,6 +6450,7 @@ export function createAgentAccess(
                   checkNotReadIds.length > 0 && { disclosedDocumentIds: checkNotReadIds }),
                 effects: isConversation ? effects : [...effects, READ_DOCUMENTS],
                 rules: { mindId: mind.id, sent },
+                ...heldPassagesField(sentences.length > 0, passages),
                 ...(silentPreload && { bound: DEFAULT_RESULT_BOUND }),
                 ...(tooLongVerdicts &&
                   tooLongVerdicts.length > 0 && {
@@ -7596,6 +7594,7 @@ export function createAgentAccess(
               sent: given,
               ...((checkEnds || checkStopsReadOnly) && { ended: true }),
             },
+            ...heldPassagesField(!end && next !== null && share !== undefined, next?.passages),
             count: Math.max(0, marked - endedUnkept),
             documentIds: [
               ...new Set([

@@ -15,12 +15,19 @@ import { fitCheckTaskPassages } from "../fitWorkbookPassages";
 import { RULES_GIVEN } from "../ownCheck";
 import { resolveCitedForTask } from "../preloadCheckPassages";
 import { fitWhile as fitWhileBound, type ResultBound, resultSize } from "../resultBound";
+import { checkHowWithNotes } from "../sessionPassages";
 import type { SheetFramingPlan } from "../sheetParts";
 import { resolveCheckTaskPassages, type WorkbookSentencePassages } from "../workbookRowPassages";
 import type { AccessStage3 } from "./base";
 import type { createCallFormat } from "./callFormat";
 import type { createCheckTargets } from "./checkTargets";
-import type { AgentCheckTask, DrawnPart } from "./checkTypes";
+import type {
+  AgentCheckPassage,
+  AgentCheckSentence,
+  AgentCheckTask,
+  DrawnPart,
+  DrawnTask,
+} from "./checkTypes";
 import type { createCitationCore } from "./citationCore";
 import type { AdmittedPairing } from "./noteTypes";
 import type { createAccessScope } from "./scope";
@@ -99,7 +106,8 @@ export function createCheckSheets(
     alone,
     fits = resultFits,
     allowDropRequired = true,
-  ) => fitCheckTaskPassages(found, build, frameById, alone, fits, allowDropRequired);
+    isHeld,
+  ) => fitCheckTaskPassages(found, build, frameById, alone, fits, allowDropRequired, isHeld);
   const shareOf = (
     hears: CallHears | null,
     mindId: string,
@@ -209,10 +217,37 @@ export function createCheckSheets(
       },
     };
   };
+  const inheritedSheetsOf = (
+    sentSheets: readonly string[] | undefined,
+    sheetsKey: string | null,
+    buildRequiredFor: (
+      sentences: readonly AgentCheckSentence[],
+    ) => Omit<NonNullable<DrawnTask["inheritedSheets"]>, "sheetsKey"> | null | undefined,
+    sentences: readonly AgentCheckSentence[],
+  ): DrawnTask["inheritedSheets"] => {
+    if (sentSheets || sheetsKey === null) return undefined;
+    const req = buildRequiredFor(sentences);
+    return req
+      ? {
+          sheetsKey,
+          framingSheets: req.framingSheets,
+          plan: req.plan,
+          requiredEnd: req.requiredEnd,
+          totalEntries: req.totalEntries,
+        }
+      : undefined;
+  };
+  const howWithNotes = (
+    how: string,
+    passages: readonly AgentCheckPassage[],
+    omittedNote?: string,
+  ) => checkHowWithNotes(how, passages, omittedNote);
   return {
     citedResolverFor,
     withPassages,
     fitted,
+    howWithNotes,
+    inheritedSheetsOf,
     shareOf,
     omittedSheetLines,
     withSheetNotes,

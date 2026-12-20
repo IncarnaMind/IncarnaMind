@@ -224,13 +224,26 @@ async function checked(files: { file: string; body: string }[], cited: Cited[]) 
   };
   const run = runner(async (agent, request) => {
     const mindId = mindIdOf(request);
+    const seen = new Map<string, string[]>();
     let given = (await call(agent, "check_mind_yourself", { mindId })).given as Given;
     while ((given.sentences ?? []).length > 0 && given.task) {
-      const passages = new Map((given.passages ?? []).map((each) => [each.ref, each.text]));
+      const passages = new Map<string, string[]>();
+      for (const each of given.passages ?? []) {
+        if (each.text !== undefined) {
+          const list = seen.get(each.passageId) ?? [];
+          list.push(each.text);
+          seen.set(each.passageId, list);
+          passages.set(each.ref, [each.text]);
+        } else if (each.held) {
+          passages.set(each.ref, [...(seen.get(each.passageId) ?? [])]);
+        }
+      }
       const results = (given.sentences ?? []).map((sentence) => {
         const own = cited.find((each) => each.note === sentence.text);
+        const needle = own?.select.slice(0, 12) ?? sentence.text;
         const shown = (sentence.passages ?? [])
-          .map((ref) => citeOf(passages.get(ref) ?? "", own?.select.slice(0, 12) ?? sentence.text))
+          .flatMap((ref) => passages.get(ref) ?? [])
+          .map((text) => citeOf(text, needle))
           .filter((cite): cite is string => cite !== null)
           .slice(0, 1);
         const cites = [...(sentence.cited ?? []), ...shown];

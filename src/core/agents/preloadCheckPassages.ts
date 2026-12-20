@@ -5,6 +5,7 @@ import type {
   AgentCheckSentence,
   AgentPassage,
 } from "./access";
+import { asHeldCheckPassage, withCheckRef } from "./sessionPassages";
 import { sameFirstWorkbookRow } from "./workbookPageSize";
 
 export interface CitedSentencePassages {
@@ -25,7 +26,8 @@ export interface CitedPassageResolver<P> {
   mintCiteToken(passage: P, quote: string): string | null;
 }
 
-const passageKey = (passage: AgentPassage) => `${passage.passageId}\u0000${passage.text}`;
+const passageKey = (passage: AgentPassage) =>
+  `${passage.passageId}\u0000${passage.text}\u0000${passage.timedText ?? ""}`;
 
 export const searchTextForSentence = (
   sentence: AgentCheckSentence,
@@ -67,19 +69,27 @@ export function resolveCitedForTask<P>(
 function assignPassageRefs(
   read: readonly AgentPassage[],
   refs: ReadonlyMap<string, string>,
+  isHeld?: (passage: AgentPassage) => boolean,
 ): {
-  added: AgentCheckPassage[];
+  added: { key: string; entry: AgentCheckPassage }[];
   named: string[];
   refOf: Map<AgentPassage, string>;
 } {
-  const added: AgentCheckPassage[] = [];
+  const added: { key: string; entry: AgentCheckPassage }[] = [];
+  const addedKeys = new Map<string, string>();
   const named: string[] = [];
   const refOf = new Map<AgentPassage, string>();
   for (const passage of read) {
     const key = passageKey(passage);
-    const known = refs.get(key) ?? added.find((each) => passageKey(each) === key)?.ref;
+    const known = refs.get(key) ?? addedKeys.get(key);
     const ref = known ?? `P${refs.size + added.length + 1}`;
-    if (!known) added.push({ ref, ...passage });
+    if (!known) {
+      const entry = isHeld?.(passage)
+        ? asHeldCheckPassage(ref, passage)
+        : withCheckRef(ref, passage);
+      added.push({ key, entry });
+      addedKeys.set(key, ref);
+    }
     if (!named.includes(ref)) named.push(ref);
     refOf.set(passage, ref);
   }
@@ -120,6 +130,7 @@ export function fitCheckPassages(
   frameById: ReadonlyMap<number, AgentCheckFrame>,
   alone: (sentence: AgentCheckSentence, frames: AgentCheckFrame[]) => boolean,
   fits: (value: object) => boolean,
+  isHeld?: (passage: AgentPassage) => boolean,
 ): {
   sentences: AgentCheckSentence[];
   passages: AgentCheckPassage[];
@@ -135,7 +146,8 @@ export function fitCheckPassages(
   const tooLong: number[] = [];
   let consumed = 0;
   for (const { sentence, passages: read, cites } of found) {
-    const { added, named, refOf } = assignPassageRefs(read, refs);
+    const { added, named, refOf } = assignPassageRefs(read, refs, isHeld);
+    const addedEntries = () => added.map((each) => each.entry);
     const nextFrame =
       sentence.frame !== undefined && !sentFrames.has(sentence.frame)
         ? frameById.get(sentence.frame)
@@ -144,19 +156,19 @@ export function fitCheckPassages(
     let given = sentenceWithPassageRefs(sentence, named, cites, refOf);
     if (
       sentences.length > 0 &&
-      !fits(build([...sentences, given], [...passages, ...added], withFrame))
+      !fits(build([...sentences, given], [...passages, ...addedEntries()], withFrame))
     ) {
       if (sameFirstWorkbookRow(sentences, sentence)) {
         while (
           added.length > 0 &&
-          !fits(build([...sentences, given], [...passages, ...added], withFrame))
+          !fits(build([...sentences, given], [...passages, ...addedEntries()], withFrame))
         ) {
           const dropped = added.pop();
-          if (dropped) named.splice(named.indexOf(dropped.ref), 1);
+          if (dropped) named.splice(named.indexOf(dropped.entry.ref), 1);
           given = sentenceWithPassageRefs(sentence, named, cites, refOf);
         }
       }
-      if (!fits(build([...sentences, given], [...passages, ...added], withFrame))) break;
+      if (!fits(build([...sentences, given], [...passages, ...addedEntries()], withFrame))) break;
     }
     if (sentences.length === 0) {
       if (!alone({ ...sentence, passages: [] }, nextFrame ? [nextFrame] : [])) {
@@ -165,12 +177,12 @@ export function fitCheckPassages(
         continue;
       }
       // A sentence too long alone with its Passages is shown fewer, for its run to read (#3946).
-      while (added.length > 0 && !fits(build([given], added, withFrame))) {
+      while (added.length > 0 && !fits(build([given], addedEntries(), withFrame))) {
         const dropped = added.pop();
-        if (dropped) named.splice(named.indexOf(dropped.ref), 1);
+        if (dropped) named.splice(named.indexOf(dropped.entry.ref), 1);
         given = sentenceWithPassageRefs(sentence, named, cites, refOf);
       }
-      if (!fits(build([given], added, withFrame))) break;
+      if (!fits(build([given], addedEntries(), withFrame))) break;
     }
     sentences.push(given);
     consumed += 1;
@@ -179,8 +191,8 @@ export function fitCheckPassages(
       frames.push(nextFrame);
     }
     for (const each of added) {
-      refs.set(passageKey(each), each.ref);
-      passages.push(each);
+      refs.set(each.key, each.entry.ref);
+      passages.push(each.entry);
     }
   }
   return { sentences, passages, tooLong, consumed, ...(frames.length > 0 && { frames }) };
@@ -200,8 +212,8 @@ export function packOfferPassages(entries: readonly SentencePassages[]): {
   for (const { sentence, passages: read, cites } of entries) {
     const { added, named, refOf } = assignPassageRefs(read, refs);
     for (const each of added) {
-      refs.set(passageKey(each), each.ref);
-      passages.push(each);
+      refs.set(each.key, each.entry.ref);
+      passages.push(each.entry);
     }
     sentences.push(sentenceWithPassageRefs(sentence, named, cites, refOf));
   }

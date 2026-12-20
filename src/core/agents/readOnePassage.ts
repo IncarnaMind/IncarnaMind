@@ -23,6 +23,7 @@ import type { PassageReading } from "./passageWindowFormat";
 import type { RunCallRead } from "./readCoverage";
 import { AgentRefusedError, NotReachedError, whole } from "./refusals";
 import { type ResultBound, resultFits as resultFitsBound } from "./resultBound";
+import { notePassageMeta } from "./sessionPassages";
 
 /** Specific Passages read across more than one Document (`read_passages` with `passageIds`, #3989). */
 export interface AgentReadManyPassagesResult {
@@ -136,12 +137,14 @@ export function createReadOnePassage(tools: PassageReadTools) {
       }
     }
     if (reading.sheetRows) textShown = reading.sheetRows(textShown, 0);
-    return {
+    const entry: AgentReadResult["passages"][number] = {
       passageId: each.passageId,
       location: reading.location,
       ...(timedShown !== undefined && { timedText: timedShown }),
       text: textShown,
     };
+    notePassageMeta(entry, { contentHash: each.contentHash, whole: cited });
+    return entry;
   };
 
   const readSinglePassage = (

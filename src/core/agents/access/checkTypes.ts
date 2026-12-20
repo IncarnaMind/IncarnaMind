@@ -129,8 +129,12 @@ export interface AgentCheckSentence {
 }
 
 /** A Passage given with a check's sentences, named once by its `ref` for all of them. */
-export interface AgentCheckPassage extends AgentPassage {
+export interface AgentCheckPassage extends Omit<AgentPassage, "text"> {
   ref: string;
+  /** Omitted when `held` is true: this session already received this Passage in full (#4036). */
+  text?: string;
+  /** True when this session was already handed this Passage in full earlier (#4036). */
+  held?: true;
 }
 
 /** A Note's sentences that hold no result yet, for the agent to judge with its own model (#3342). */

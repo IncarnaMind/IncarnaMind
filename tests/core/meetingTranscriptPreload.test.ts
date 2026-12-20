@@ -757,7 +757,7 @@ describe("preloaded meeting Transcript on Write notes (#4213)", { timeout: 60_00
         proposedStatus = proposed.status;
         const sentence = seen.check?.sentences[0];
         const passage = seen.check?.passages?.[0];
-        const passageHandle = passage ? /\[:[^\]]+\]/.exec(passage.text)?.[0] : null;
+        const passageHandle = passage?.text ? /\[:[^\]]+\]/.exec(passage.text)?.[0] : null;
         const cite = folder ? await fileCitation(folder, sentence?.text ?? "") : passageHandle;
         expect(sentence).toBeDefined();
         expect(cite).toBeTruthy();

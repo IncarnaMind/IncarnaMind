@@ -11,6 +11,7 @@ import type {
   AgentPassage,
 } from "./access";
 import { fitCheckPassages } from "./preloadCheckPassages";
+import { asHeldCheckPassage, withCheckRef } from "./sessionPassages";
 import { withPassageRefs } from "./workbookCellCover";
 import { hasWorkbookCells, sameFirstWorkbookRow } from "./workbookPageSize";
 import type { PassageWindowSpan, WorkbookSentencePassages } from "./workbookRowPassages";
@@ -53,7 +54,10 @@ export function fitWorkbookCheckPassages(
   alone: (sentence: AgentCheckSentence, frames: AgentCheckFrame[]) => boolean,
   fits: (value: object) => boolean,
   allowDropRequired = true,
+  isHeld?: (passage: AgentPassage) => boolean,
 ): FitCheckResult {
+  const checkEntry = (ref: string, passage: AgentPassage) =>
+    isHeld?.(passage) ? asHeldCheckPassage(ref, passage) : withCheckRef(ref, passage);
   const byPassageId = new Map<string, PlacedPassage>();
   let passages: AgentCheckPassage[] = [];
   const sentences: AgentCheckSentence[] = [];
@@ -94,10 +98,10 @@ export function fitWorkbookCheckPassages(
           const nextEnd = Math.max(curEnd, span.end);
           if (nextStart < curStart || nextEnd > curEnd) {
             const prev = candidatePassages[existing.index];
-            candidatePassages[existing.index] = {
-              ref: existing.ref,
-              ...existing.format(nextStart, nextEnd),
-            };
+            candidatePassages[existing.index] = checkEntry(
+              existing.ref,
+              existing.format(nextStart, nextEnd),
+            );
             if (prevExp) {
               prevExp.start = nextStart;
               prevExp.end = nextEnd;
@@ -131,10 +135,7 @@ export function fitWorkbookCheckPassages(
         ) {
           const nextStart = Math.min(pending.span.start, span.start);
           const nextEnd = Math.max(pending.span.end, span.end);
-          const widened: AgentCheckPassage = {
-            ref: pending.ref,
-            ...pending.span.format(nextStart, nextEnd),
-          };
+          const widened = checkEntry(pending.ref, pending.span.format(nextStart, nextEnd));
           candidatePassages[passages.length + pending.at] = widened;
           const slot = added[pending.at];
           if (slot) {
@@ -147,7 +148,7 @@ export function fitWorkbookCheckPassages(
       }
 
       const ref = `P${passages.length + added.length + 1}`;
-      const entry: AgentCheckPassage = { ref, ...passage };
+      const entry = checkEntry(ref, passage);
       const at = added.length;
       added.push({ entry, span, required: isRequired });
       addedById.set(passage.passageId, { at, ref, span });
@@ -284,7 +285,7 @@ export function fitWorkbookCheckPassages(
         index: baseLen + i,
         ref: item.entry.ref,
         start: item.span?.start ?? 0,
-        end: item.span?.end ?? item.entry.text.length,
+        end: item.span?.end ?? item.entry.text?.length ?? 0,
         required: item.required,
         format: item.span?.format,
       });
@@ -315,8 +316,9 @@ export function fitCheckTaskPassages(
   alone: (sentence: AgentCheckSentence, frames: AgentCheckFrame[]) => boolean,
   fits: (value: object) => boolean,
   allowDropRequired = true,
+  isHeld?: (passage: AgentPassage) => boolean,
 ): FitCheckResult {
   return hasWorkbookCells(found.map((each) => each.sentence))
-    ? fitWorkbookCheckPassages(found, build, frameById, alone, fits, allowDropRequired)
-    : fitCheckPassages(found, build, frameById, alone, fits);
+    ? fitWorkbookCheckPassages(found, build, frameById, alone, fits, allowDropRequired, isHeld)
+    : fitCheckPassages(found, build, frameById, alone, fits, isHeld);
 }

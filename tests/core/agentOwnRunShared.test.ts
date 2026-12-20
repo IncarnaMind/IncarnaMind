@@ -14,6 +14,7 @@ import {
   citeOf,
   type Given,
   judging,
+  passageTextsOf,
   runner,
   STATIONS,
   written,
@@ -147,8 +148,11 @@ describe("a long Note checked on the User's own Claude Code (#3946)", () => {
     expect(seen.map((given) => given.sentences?.length)).toEqual([3, 2]);
     for (const given of seen) {
       for (const sentence of given.sentences ?? []) {
-        const texts = (sentence.passages ?? []).map(
-          (ref) => given.passages?.find((each) => each.ref === ref)?.text ?? "",
+        const texts = (sentence.passages ?? []).flatMap((ref) =>
+          passageTextsOf(
+            given,
+            given.passages?.find((each) => each.ref === ref),
+          ),
         );
         expect(texts.some((text) => citeOf(text, sentence.text) !== null)).toBe(true);
       }

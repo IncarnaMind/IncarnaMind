@@ -584,10 +584,21 @@ describe("what a report lands stays as it was (#3948)", () => {
         return result.given;
       };
       let given = await take("check_mind_yourself", { mindId });
+      const seen = new Map<string, string[]>();
       let reports = 0;
       while ((given.sentences ?? []).length > 0 && given.task && reports < 10) {
         reports += 1;
-        const passages = new Map((given.passages ?? []).map((each) => [each.ref, each.text]));
+        const passages = new Map<string, string[]>();
+        for (const each of given.passages ?? []) {
+          if (each.text !== undefined) {
+            const list = seen.get(each.passageId) ?? [];
+            list.push(each.text);
+            seen.set(each.passageId, list);
+            passages.set(each.ref, [each.text]);
+          } else if (each.held) {
+            passages.set(each.ref, [...(seen.get(each.passageId) ?? [])]);
+          }
+        }
         const sentences = given.sentences ?? [];
         const results = sentences.flatMap((sentence, index) => {
           if (!leftOut && index === sentences.length - 1) {
@@ -595,7 +606,8 @@ describe("what a report lands stays as it was (#3948)", () => {
             return [];
           }
           const cites = (sentence.passages ?? [])
-            .map((ref) => citeOf(passages.get(ref) ?? "", sentence.text))
+            .flatMap((ref) => passages.get(ref) ?? [])
+            .map((text) => citeOf(text, sentence.text))
             .filter((cite): cite is string => cite !== null)
             .slice(0, 1);
           return [

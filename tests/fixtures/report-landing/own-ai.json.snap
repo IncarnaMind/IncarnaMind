@@ -56,7 +56,7 @@
       ],
       "next": "#d102835338607340 (1100)",
       "task": "<task2>",
-      "how": "#ceae367901beb04d (16742)",
+      "how": "#cc2b874be6468198 (16937)",
       "sentences": [
         {
           "n": 4,
@@ -87,7 +87,7 @@
           "documentId": "<id2>",
           "document": "Stations",
           "location": "§ Stations",
-          "text": "<cite1> # Stations\n\n\n\n<cite2> Station 1 logged 11 high tides in March.\n\n<cite3> Station 2 logged 12 high tides in March.\n\n<cite4> Station 3 logged 13 high tides in March.\n\n<cite5> Station 4 logged 14 high tides in March.\n\n<cite6> Station 5 logged 15 high tides in March.\n\n<cite7> Station 6 logged 16 high tides in March."
+          "held": true
         }
       ],
       "left": 0

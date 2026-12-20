@@ -51,7 +51,12 @@ import {
 import { readMindSchemas } from "./mcpReadMind";
 import { boundAnswer, type OversizedResult, refused } from "./mcpResults";
 import { startWritingToolConfig } from "./mcpStartWriting";
-import { reportCheckInputSchema, reportCheckInputSchemaForFiles } from "./reportCheckInputs";
+import {
+  checkFrameSchema as checkFrame,
+  checkPassageFields,
+  reportCheckInputSchema,
+  reportCheckInputSchemaForFiles,
+} from "./reportCheckInputs";
 import { DEFAULT_RESULT_BOUND, type ResultBound } from "./resultBound";
 import { assertToolDeclared } from "./toolDisclosure";
 
@@ -129,19 +134,6 @@ const passageOut = z.object({
   timedText,
 });
 
-/** Deduplicated structural frame shared by sentences in a check response (#3973). */
-const checkFrame = z.object({
-  id: z.number(),
-  heading: z.string().optional().describe("Enclosing Note heading(s) above these sentences."),
-  above: z
-    .string()
-    .optional()
-    .describe("Opening or lead-in lines from the Note framing these sentences."),
-  table: z.string().optional().describe("Non-heading caption of the table."),
-  headers: z.string().optional().describe("Table column header row."),
-  rowLine: z.string().optional().describe("Full table row containing the cell."),
-});
-
 /** A sentence for a check to judge, and in a check IncarnaMind started, its Passages (#3946). */
 const checkSentence = z.object({
   n: z.number(),
@@ -165,7 +157,7 @@ const checkSentence = z.object({
     .describe("The [cite:…] of each quote it cites, to give in report_check's cites as it is."),
 });
 
-const checkPassage = passageOut.extend({ ref: z.string() });
+const checkPassage = passageOut.extend(checkPassageFields);
 const referenceBlocks = z
   .array(z.object({ b: z.number(), text: z.string() }))
   .optional()
