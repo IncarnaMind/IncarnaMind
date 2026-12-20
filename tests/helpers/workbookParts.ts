@@ -79,6 +79,93 @@ export const sheetsHidden =
       return `<sheet ${attrs.replace(/\sstate="[^"]*"/, "")} state="hidden"/>`;
     });
 
+/** A workbook's part with the named sheets shown (visible). */
+export const sheetsShown =
+  (names: readonly string[]): XmlChange =>
+  (xml) =>
+    xml.replace(/<sheet ([^>]*?)\/>/g, (sheet, attrs: string) => {
+      const name = /name="([^"]*)"/.exec(attrs)?.[1] ?? "";
+      if (!names.includes(name)) return sheet;
+      return `<sheet ${attrs.replace(/\sstate="[^"]*"/, "")} state="visible"/>`;
+    });
+
+/** `bytes` with a new sheet added (visible by default, or hidden when `hidden` is true). */
+export function withAddedSheet(
+  bytes: Buffer,
+  name: string,
+  rows: readonly (readonly (string | number)[])[],
+  { hidden = false }: { hidden?: boolean } = {},
+): Buffer {
+  const entries = readZip(bytes, { maxBytes: 64 * 1024 * 1024, maxFiles: 1000 });
+  const sheetNumbers = entries
+    .map((entry) => /^xl\/worksheets\/sheet(\d+)\.xml$/.exec(entry.name)?.[1])
+    .filter((value): value is string => value !== undefined)
+    .map(Number);
+  const nextSheet = (sheetNumbers.length > 0 ? Math.max(...sheetNumbers) : 0) + 1;
+  const partName = `xl/worksheets/sheet${nextSheet}.xml`;
+  const workbookEntry = entries.find((entry) => entry.name === "xl/workbook.xml");
+  const relsEntry = entries.find((entry) => entry.name === "xl/_rels/workbook.xml.rels");
+  if (!workbookEntry || !relsEntry) throw new Error("Workbook parts missing.");
+  const workbookXml = workbookEntry.data.toString("utf8");
+  const relsXml = relsEntry.data.toString("utf8");
+  const sheetIds = [...workbookXml.matchAll(/sheetId="(\d+)"/g)].map((m) => Number(m[1]));
+  const nextSheetId = (sheetIds.length > 0 ? Math.max(...sheetIds) : 0) + 1;
+  const rIds = [...relsXml.matchAll(/Id="rId(\d+)"/g)].map((m) => Number(m[1]));
+  const nextRId = `rId${(rIds.length > 0 ? Math.max(...rIds) : 0) + 1}`;
+  const state = hidden ? "hidden" : "visible";
+  const sheetXml = gridOf(rows)(
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><dimension ref="A1:A1"/><sheetData/></worksheet>',
+  );
+  if (sheetXml === null) throw new Error("Could not build sheet XML.");
+  const out: ZipInput[] = entries
+    .filter((entry) => entry.kind === "file")
+    .map((entry) => {
+      if (entry.name === "xl/workbook.xml") {
+        return {
+          name: entry.name,
+          data: workbookXml.replace(
+            "</sheets>",
+            `<sheet name="${escapedXml(name)}" sheetId="${nextSheetId}" state="${state}" r:id="${nextRId}"/></sheets>`,
+          ),
+        };
+      }
+      if (entry.name === "xl/_rels/workbook.xml.rels") {
+        return {
+          name: entry.name,
+          data: relsXml.replace(
+            "</Relationships>",
+            `<Relationship Id="${nextRId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${nextSheet}.xml"/></Relationships>`,
+          ),
+        };
+      }
+      if (entry.name === "[Content_Types].xml") {
+        return {
+          name: entry.name,
+          data: entry.data
+            .toString("utf8")
+            .replace(
+              "</Types>",
+              `<Override PartName="/${partName}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`,
+            ),
+        };
+      }
+      return { name: entry.name, data: entry.data };
+    });
+  out.push({ name: partName, data: sheetXml });
+  return buildZip(out);
+}
+
+/** `bytes` with the named sheet removed from `xl/workbook.xml`. */
+export function withoutSheet(bytes: Buffer, name: string): Buffer {
+  return withParts(bytes, {
+    "xl/workbook.xml": (xml) =>
+      xml.replace(
+        new RegExp(`<sheet [^>]*name="${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"[^>]*\\/>`),
+        "",
+      ),
+  });
+}
+
 /** A row of the part broken mid-way, the part still ending as a whole one does. */
 export const brokenRow =
   (row: number): PartChange =>
