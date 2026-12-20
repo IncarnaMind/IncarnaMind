@@ -2929,9 +2929,7 @@ export function createCore(adapters: CoreAdapters): Core {
     createCheck: (documentId, contentHash) => fileChecks.create(documentId, contentHash).targetId,
     document: (documentId) => documents.get(documentId),
     onStatus: (listener) => events.on("document.status", listener),
-    readText: (documentId) => documents.readText(documentId),
-    readUnits: (documentId) => documents.readUnits(documentId),
-    readScanned: (documentId) => documents.readScannedText(documentId),
+    readUnitsInPages: (documentId, pace) => documents.readUnitsInPages(documentId, pace),
     ...createFileShapes({
       document: (documentId) => documents.get(documentId),
       filePath: (documentId) => documents.filePath(documentId),
