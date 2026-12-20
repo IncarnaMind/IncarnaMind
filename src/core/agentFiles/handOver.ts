@@ -104,7 +104,11 @@ export interface HandOverDeps {
   rename(documentId: string, name: string): void;
   assign(documentId: string, folderId: string): void;
   /** The version's check, kept with it, not in a Note (#4170). */
-  makeCheck(input: { documentId: string; allSheets?: boolean }): Promise<FileCheckMade>;
+  makeCheck(input: {
+    documentId: string;
+    contentHash?: string;
+    allSheets?: boolean;
+  }): Promise<FileCheckMade>;
   checkUnasked(mindId: string, options: UnaskedOptions): Promise<UnaskedCheck>;
   mindTitle(mindId: string): string;
   /**
@@ -1143,6 +1147,7 @@ export function createHandOver(deps: HandOverDeps) {
     requireReach(input, file);
     const made = await deps.makeCheck({
       documentId,
+      contentHash,
       ...(file.kind === "xlsx" && { allSheets: true }),
     });
     if (deps.signal.aborted) throw new Error("Closed.");

@@ -146,9 +146,6 @@ function within(check: CheckScope, reach: ReadonlySet<string>): CheckScope {
   return { ...check, scope: { ...check.scope, documentIds } };
 }
 
-/** How many times a Document whose kept text changed while it was read is read again (#4392). */
-const READS_OF_A_CHANGING_DOCUMENT = 3;
-
 const pagesOf = (units: readonly UnitText[]): DocumentPage[] =>
   units.map((unit) => ({
     page: unit.page ?? 1,
@@ -168,6 +165,15 @@ const scannedOf = (units: readonly UnitText[]): ScannedText["pages"] =>
       anchors: unit.anchors ?? [],
       unsure: unsureSpansIn(unit),
     }));
+
+/** What `makeCheck` needs to build a version's check document (#4170, #4392). */
+export interface MakeFileCheckInput {
+  documentId: string;
+  contentHash?: string;
+  sheet?: string;
+  range?: string;
+  allSheets?: boolean;
+}
 
 /** What a check started with nothing asked did: its claims checked, or why it didn't run. */
 export type UnaskedCheck =
@@ -774,18 +780,21 @@ export function createVerify(options: VerifyOptions) {
 
   async function readUnits(
     documentId: string,
+    expectedHash: string,
   ): Promise<{ contentHash: string; units: UnitText[] } | null> {
+    if (options.document(documentId).contentHash !== expectedHash) return null;
     const pace: UnitsReadPace = {
       yieldNow: createSliceYielder(0),
       ...(options.lifetime && { stopped: () => options.lifetime?.aborted === true }),
     };
-    for (let attempt = 0; attempt < READS_OF_A_CHANGING_DOCUMENT; attempt += 1) {
-      const read = await options.readUnitsInPages(documentId, pace);
-      if (read.kind === "read") return read;
-      if (read.kind === "stopped") return null;
+    const read = await options.readUnitsInPages(documentId, pace);
+    if (read.kind === "stopped") return null;
+    if (read.kind === "changed") {
+      // Throw NotFoundError when the Document was deleted mid-read; stop without retrying on a version change.
       options.document(documentId);
+      return null;
     }
-    return null;
+    return read.contentHash === expectedHash ? read : null;
   }
 
   /**
@@ -796,13 +805,14 @@ export function createVerify(options: VerifyOptions) {
    */
   async function makeWorkbookCheck(
     document: Document,
+    expectedHash: string,
     asked: { sheet: unknown; range: unknown; allSheets: boolean },
   ): Promise<FileCheckMade> {
     if (!(await textRead(document.id))) {
       const now = options.document(document.id);
       return { ok: false, reason: now.status === "no-text" ? "no-text" : "unreadable" };
     }
-    const read = await readUnits(document.id);
+    const read = await readUnits(document.id, expectedHash);
     if (!read) return { ok: false, reason: "unreadable" };
     const { name } = options.document(document.id);
     const { contentHash, units } = read;
@@ -829,7 +839,10 @@ export function createVerify(options: VerifyOptions) {
       const formulas = await checkFormulas(model, sheet, range);
       checked.push({ sheet, formulas, table: sheetTable(sheet, range, formulas.worked) });
     }
-    const targetId = options.createCheck(document.id, contentHash);
+    if (options.document(document.id).contentHash !== expectedHash) {
+      return { ok: false, reason: "unreadable" };
+    }
+    const targetId = options.createCheck(document.id, expectedHash);
     content.edit(targetId, (blocks) => {
       const doc = blocks.doc;
       if (!doc) return;
@@ -1033,22 +1046,23 @@ export function createVerify(options: VerifyOptions) {
    * A file read as pages or slides, each block of its check recording the page it is on. A Word
    * file is read as the Library reads it, its sections its pages.
    */
-  async function makePagesCheck(document: Document): Promise<FileCheckMade> {
+  async function makePagesCheck(document: Document, expectedHash: string): Promise<FileCheckMade> {
     if (!(await textRead(document.id))) {
       const now = options.document(document.id);
       if (now.status === "no-text") return { ok: false, reason: "no-text" };
       const locked = now.failure?.reason === "password-protected";
       return { ok: false, reason: locked ? "password-protected" : "unreadable" };
     }
-    const { name, kind, contentHash: initialHash } = options.document(document.id);
+    const current = options.document(document.id);
+    if (current.contentHash !== expectedHash) return { ok: false, reason: "unreadable" };
+    const { name, kind } = current;
     // A Markdown file keeps its own shape: its headings are headings, not "#" in a paragraph (#2771).
     const markdown = kind === "markdown";
     const slides = markdown ? null : await options.readSlides(document.id);
     // A Word file keeps its headings, lists and tables, as its import did (#110); it has no pages.
     const word = markdown || slides ? null : await options.readWordBlocks(document.id);
-    const read = slides || word ? null : await readUnits(document.id);
+    const read = slides || word ? null : await readUnits(document.id, expectedHash);
     if (!slides && !word && !read) return { ok: false, reason: "unreadable" };
-    const contentHash = read?.contentHash ?? initialHash;
     const pages = read ? pagesOf(read.units) : [];
     const found = markdown
       ? []
@@ -1064,8 +1078,11 @@ export function createVerify(options: VerifyOptions) {
     if (markdown) {
       if (!pages.some((each) => each.text.trim() !== "")) return { ok: false, reason: "no-text" };
     } else if (found.length === 0) return { ok: false, reason: "no-text" };
+    if (options.document(document.id).contentHash !== expectedHash) {
+      return { ok: false, reason: "unreadable" };
+    }
 
-    const targetId = options.createCheck(document.id, contentHash);
+    const targetId = options.createCheck(document.id, expectedHash);
     content.edit(targetId, (blocks) => {
       const doc = blocks.doc;
       if (!doc) return;
@@ -1099,7 +1116,7 @@ export function createVerify(options: VerifyOptions) {
       if (word) {
         startWordImport(
           doc,
-          { name, sha256: contentHash, size: word.size, part: word.part, documentId: document.id },
+          { name, sha256: expectedHash, size: word.size, part: word.part, documentId: document.id },
           "someone-else",
           word.structure.report,
           elements.length,
@@ -1164,15 +1181,12 @@ export function createVerify(options: VerifyOptions) {
      * The check document of the Document's version now, its lines written in (#4170): a workbook
      * a sheet at a time, every other file read as pages.
      */
-    async makeCheck(input: {
-      documentId: string;
-      sheet?: string;
-      range?: string;
-      allSheets?: boolean;
-    }): Promise<FileCheckMade> {
+    async makeCheck(input: MakeFileCheckInput): Promise<FileCheckMade> {
       const document = options.document(input.documentId);
-      if (document.kind !== "xlsx") return makePagesCheck(document);
-      return makeWorkbookCheck(document, {
+      const expectedHash = input.contentHash ?? document.contentHash;
+      if (document.contentHash !== expectedHash) return { ok: false, reason: "unreadable" };
+      if (document.kind !== "xlsx") return makePagesCheck(document, expectedHash);
+      return makeWorkbookCheck(document, expectedHash, {
         sheet: input.sheet,
         range: input.range,
         allSheets: input.allSheets === true,
