@@ -1758,6 +1758,8 @@ export function createLibrary(options: LibraryOptions) {
           }
         });
         stopWatcher(row.id);
+        access.forget(row.id);
+        unreadableLog.clear(row.id);
         onlineOnly.delete(row.id);
         unsupported.delete(row.id);
         for (const file of unreadable) if (ownsPath(row, file)) unreadable.delete(file);

@@ -223,7 +223,7 @@ export interface WalkResult {
  * any depth, from their metadata. Ignored names and symbolic links (which
  * could loop) are skipped; a folder that can't be listed is recorded in
  * `unreadableDirs` so callers never mark its Documents missing.
- * Rejects only if `start` itself can't be read, e.g. it is gone or unreadable.
+ * Rejects only if `start` itself can't be checked, or if `start` is `options.root` and can't be listed.
  */
 export async function walk(start: string, options: WalkOptions): Promise<WalkResult> {
   const result: WalkResult = { files: [], unsupported: [], folders: [], unreadableDirs: [] };
@@ -249,7 +249,7 @@ export async function walk(start: string, options: WalkOptions): Promise<WalkRes
       try {
         entries = await readdir(path);
       } catch (error) {
-        if (path === start) throw error;
+        if (path === options.root) throw error;
         if (!isGone(error)) result.unreadableDirs.push({ path, code: errorCodeOf(error) });
         return;
       }

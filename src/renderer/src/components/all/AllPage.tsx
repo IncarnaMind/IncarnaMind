@@ -185,7 +185,7 @@ export function AllPage() {
   const noAccess =
     shownLinked?.status === "unavailable" && shownLinked.noAccess
       ? { linked: shownLinked, name: linkedShown?.name ?? folder?.name ?? "" }
-      : items.length === 0 && refused
+      : view.folderIds.size === 0 && items.length === 0 && refused
         ? { linked: refused, name: folderName(refused.path) }
         : null;
   const extraFilter = view.filter !== "all" || view.search.trim() !== "" || view.kinds.size > 0;
@@ -231,14 +231,17 @@ export function AllPage() {
         <UnreadFilesLine files={unread} testId="all-unread" className="mb-3" />
         {findingSources && <FindSourcesPanel />}
         <ReferenceImportPanel />
-        {noAccess && shown.length === 0 ? null : shown.length === 0 &&
+        {noAccess &&
+        shown.length === 0 &&
+        !extraFilter &&
+        view.batchIds === null ? null : shown.length === 0 &&
           !extraFilter &&
           emptyLinked !== null ? (
           <LinkedFolderEmptyNotice
             state={emptyLinked}
             name={linkedShown?.name ?? folder?.name ?? ""}
           />
-        ) : items.length === 0 ? (
+        ) : items.length === 0 && !extraFilter && view.batchIds === null ? (
           <AllEmpty />
         ) : shown.length === 0 ? (
           <div data-testid="all-no-matches" className="flex flex-col items-center gap-2 py-16">

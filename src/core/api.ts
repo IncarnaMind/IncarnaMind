@@ -6163,8 +6163,8 @@ export interface LinkedFolder {
   status: LinkedFolderStatus;
   /** While it is "unavailable" because IncarnaMind isn't allowed to read it: why. */
   noAccess?: LinkedFolderNoAccess;
-  /** Folders inside it IncarnaMind isn't allowed to read: the first's path in it, and how many. */
-  unreadableFolders?: { first: string; count: number };
+  /** Folders inside it that couldn't be listed: the first's path in it, how many, and their error codes. */
+  unreadableFolders?: { first: string; count: number; codes: string[] };
   layout: LinkedFolderLayout;
   progress: {
     /** Supported files in it that are or will be Documents (missing ones and online-only files not counted). */
