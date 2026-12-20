@@ -1,9 +1,8 @@
 import { useRef, useState } from "react";
 import type { OutputSettings } from "../../core/api";
 import type { MessageKey, MessageParams } from "../../shared/i18n";
-import { saveFailureReason } from "../../shared/systemReasons";
 import { core, files } from "./core";
-import { errorMessage } from "./errors";
+import { saveErrorMessage } from "./errors";
 import { defaultFolderLabelKey } from "./fileInfo";
 import { folderName } from "./linkedFolders";
 import { useAppStore } from "./store";
@@ -56,9 +55,7 @@ export function savedFileFailure(
   failed: "export.failed.open" | "export.failed.show",
   t: Translate,
 ): string {
-  const message = errorMessage(failure, t);
-  const reason = saveFailureReason(message);
-  return t(failed, { reason: reason ? t(reason.key, reason.values) : message });
+  return t(failed, { reason: saveErrorMessage(failure, t) });
 }
 
 /**

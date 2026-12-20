@@ -22,7 +22,7 @@ import {
 } from "../../shared/exportOptions";
 import type { MessageKey } from "../../shared/i18n";
 import { core, files } from "./core";
-import { describeError, errorMessage } from "./errors";
+import { describeError, saveErrorMessage } from "./errors";
 import * as exportChecks from "./exportChecks";
 import { ownMindsOf } from "./home";
 import { translateNow } from "./i18n";
@@ -404,10 +404,21 @@ export async function answerCitationPlace(
 }
 
 /** What a failed export says: a PDF that couldn't be laid out is tried again, anything else says why. */
-function failedResult(mindId: string, format: ExportKind, failure: unknown): ExportResult {
+function failedResult(
+  mindId: string,
+  format: ExportKind,
+  failure: unknown,
+  tableId?: string,
+): ExportResult {
   return describeError(failure).wording?.key === "error.pdf.notLaidOut"
     ? { mindId, state: "not-laid-out", format }
-    : { mindId, state: "failed", format, message: errorMessage(failure, translateNow) };
+    : {
+        mindId,
+        state: "failed",
+        format,
+        ...(tableId && { tableId }),
+        message: saveErrorMessage(failure, translateNow),
+      };
 }
 
 const NO_CHECKS: SentenceChecksExported = {
@@ -436,7 +447,9 @@ function savedResult(
         "failures" in saved
           ? saved.failures.map(({ format, message, wording }) => ({
               format,
-              reason: wording ? translateNow(wording.key, wording.values) : message,
+              reason: wording
+                ? translateNow(wording.key, wording.values)
+                : saveErrorMessage(message, translateNow),
             }))
           : [],
       folder: saved.file.folder,
@@ -564,13 +577,7 @@ export async function exportComparison(
     );
     settle(saved && { ...saved, tableId });
   } catch (failure) {
-    settle({
-      mindId,
-      state: "failed",
-      format: COMPARISON_EXCEL,
-      tableId,
-      message: errorMessage(failure, translateNow),
-    });
+    settle(failedResult(mindId, COMPARISON_EXCEL, failure, tableId));
   }
 }
 
@@ -602,13 +609,7 @@ export async function exportComparisonCsv(
     );
     settle(saved && { ...saved, tableId });
   } catch (failure) {
-    settle({
-      mindId,
-      state: "failed",
-      format: COMPARISON_CSV,
-      tableId,
-      message: errorMessage(failure, translateNow),
-    });
+    settle(failedResult(mindId, COMPARISON_CSV, failure, tableId));
   }
 }
 
@@ -625,12 +626,7 @@ export async function exportFigureSchedule(
     }
     settle(savedResult(mindId, FIGURE_SCHEDULE_EXCEL, await core.saveFigureScheduleExport(mindId)));
   } catch (error) {
-    settle({
-      mindId,
-      format: FIGURE_SCHEDULE_EXCEL,
-      state: "failed",
-      message: errorMessage(error, translateNow),
-    });
+    settle(failedResult(mindId, FIGURE_SCHEDULE_EXCEL, error));
   }
 }
 

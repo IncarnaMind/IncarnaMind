@@ -1,7 +1,6 @@
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { chosenParts } from "../../../shared/exportOptions";
 import { nameInLine } from "../../../shared/naming";
-import { saveFailureReason } from "../../../shared/systemReasons";
 import { core, files } from "../core";
 import { useDismissOnEscape } from "../escapeDismiss";
 import {
@@ -326,7 +325,7 @@ function ResultBody({
             )}
             {result.failures.map(({ format, reason }) => (
               <ProblemLine key={format} role="status" testId={`export-failed-${format}`}>
-                {t(`checkRecord.failed.${format}`, { reason: reasonOf(reason, t) })}
+                {t(`checkRecord.failed.${format}`, { reason })}
               </ProblemLine>
             ))}
             {error && <ProblemLine testId="export-problem">{error}</ProblemLine>}
@@ -345,7 +344,7 @@ function ResultBody({
               reason:
                 result.state === "not-allowed"
                   ? t("export.failed.notAllowed", { folder: result.folder })
-                  : reasonOf(result.message, t),
+                  : result.message,
             })}
           </ProblemLine>
         )}
@@ -611,10 +610,4 @@ function FilePart({ children, testId }: { children: ReactNode; testId?: string }
       <span data-testid={testId}>{children}</span>
     </span>
   );
-}
-
-/** Why a file couldn't be written or opened, in a few words: ours when we know, else the system's. */
-function reasonOf(message: string, t: ReturnType<typeof useT>): string {
-  const reason = saveFailureReason(message);
-  return reason ? t(reason.key, reason.values) : message;
 }
