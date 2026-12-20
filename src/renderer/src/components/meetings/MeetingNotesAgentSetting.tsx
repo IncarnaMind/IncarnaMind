@@ -107,7 +107,7 @@ export function MeetingNotesAgentSetting() {
         </>
       }
     >
-      <SettingSaveProblem failed={failed} />
+      <SettingSaveProblem failed={failed} setting={t("meetings.notesAgent.setting")} />
     </SettingsRow>
   );
 }

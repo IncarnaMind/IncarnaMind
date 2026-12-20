@@ -1,12 +1,31 @@
 import { DOMParser } from "linkedom";
 import { act, createElement } from "react";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import type { PrivacySettings, Settings } from "../../src/core/api";
+import type { OpenAtLogin, OutputSettings, PrivacySettings, Settings } from "../../src/core/api";
+import { SecretsFileDamagedError, TranslatableError } from "../../src/core/errors";
+import { errorForWindow } from "../../src/shared/errorWording";
 import { translate } from "../../src/shared/i18n";
+
+const DB_PATH = "/tmp/incarnamind-test/incarnamind.db";
+const SECRETS_PATH = "/tmp/incarnamind-test/secrets.json.tmp";
+
+const readonlyWithPath = (path = DB_PATH) => {
+  const raw = Object.assign(new Error("attempt to write a readonly database"), { path });
+  return new Error(
+    `Error invoking remote method 'core:updateSettings': ${String(errorForWindow(raw))}`,
+  );
+};
 
 let updateSettings = vi.fn<(patch: unknown) => Promise<Settings>>();
 let updatePrivacySettings = vi.fn<(patch: unknown) => Promise<PrivacySettings>>();
+let resetUsageInstallId = vi.fn<() => Promise<void>>();
+let getPrivacySettings = vi.fn<() => Promise<PrivacySettings>>();
 let setLocalOnly = vi.fn<(enabled: boolean) => Promise<void>>();
+let getOpenAtLogin = vi.fn<() => Promise<OpenAtLogin>>();
+let setOpenAtLogin = vi.fn<(on: boolean) => Promise<OpenAtLogin>>();
+let getOutputSettings = vi.fn<() => Promise<OutputSettings>>();
+let setLinkedFolderWriting = vi.fn<(id: string, allowed: boolean) => Promise<OutputSettings>>();
+let setTranscriptionKey = vi.fn<(...args: unknown[]) => Promise<unknown>>();
 let root: { render(node: unknown): void; unmount(): void } | undefined;
 let container: HTMLElement;
 
@@ -74,9 +93,15 @@ beforeAll(() => {
     {
       updateSettings: (patch: unknown) => updateSettings(patch),
       updatePrivacySettings: (patch: unknown) => updatePrivacySettings(patch),
+      resetUsageInstallId: () => resetUsageInstallId(),
       setLocalOnly: (enabled: boolean) => setLocalOnly(enabled),
-      getOpenAtLogin: async () => ({ supported: false, on: false, needsApproval: false }),
-      getPrivacySettings: async () => basePrivacy,
+      getOpenAtLogin: () => getOpenAtLogin(),
+      setOpenAtLogin: (on: boolean) => setOpenAtLogin(on),
+      getPrivacySettings: () => getPrivacySettings(),
+      getOutputSettings: () => getOutputSettings(),
+      setLinkedFolderWriting: (id: string, allowed: boolean) => setLinkedFolderWriting(id, allowed),
+      setTranscriptionKey: (...args: unknown[]) => setTranscriptionKey(...args),
+      getSecretStorage: async () => ({ protection: "os", plainTextAccepted: false, canSave: true }),
       listRegisteredDataFlows: async () => [],
       listNetworkTraffic: async () => [
         {
@@ -126,7 +151,14 @@ afterEach(async () => {
   container?.remove();
   updateSettings = vi.fn();
   updatePrivacySettings = vi.fn();
+  resetUsageInstallId = vi.fn();
+  getPrivacySettings = vi.fn(async () => basePrivacy);
   setLocalOnly = vi.fn();
+  getOpenAtLogin = vi.fn(async () => ({ supported: false, on: false, needsApproval: false }));
+  setOpenAtLogin = vi.fn();
+  getOutputSettings = vi.fn();
+  setLinkedFolderWriting = vi.fn();
+  setTranscriptionKey = vi.fn(async () => []);
   vi.restoreAllMocks();
   const { useNotices } = await import("../../src/renderer/src/notices");
   useNotices.setState({ errors: [], confirmation: null });
@@ -149,28 +181,42 @@ async function mount(element: ReturnType<typeof createElement>, language: "en" |
 }
 
 describe("Settings save failures show in place (#2008)", () => {
-  test("a switch setting whose save fails shows plain words in place without a corner toast, and clears on retry", async () => {
+  test("a switch setting whose save fails names the setting and failing path without a corner toast, keeps its old state, and clears on retry", async () => {
     const { SavedWebPagesSettings } = await import(
       "../../src/renderer/src/components/SavedWebPagesSettings"
     );
-    updateSettings.mockRejectedValueOnce(
-      new Error("SQLITE_READONLY: attempt to write a readonly database"),
-    );
+    updateSettings.mockRejectedValueOnce(readonlyWithPath());
     const { useNotices } = await mount(createElement(SavedWebPagesSettings), "en");
 
     const toggle = container.querySelector<HTMLButtonElement>(
       '[data-testid="keep-web-page-look-switch"]',
     );
     expect(toggle).not.toBeNull();
+    expect(toggle?.getAttribute("aria-checked")).toBe("true");
     await act(async () => {
       toggle?.click();
       await Promise.resolve();
     });
 
     const alert = container.querySelector('[role="alert"]');
-    expect(alert?.textContent).toBe(translate("en", "error.system.notAllowed"));
+    expect(alert?.textContent).toBe(
+      `Couldn’t save “Keep pages as they look”: IncarnaMind isn’t allowed to change ${DB_PATH}.`,
+    );
     expect(alert?.textContent).not.toMatch(/SQLITE|readonly/i);
+    expect(toggle?.getAttribute("aria-checked")).toBe("true");
     expect(useNotices.getState().errors).toEqual([]);
+
+    // Without a path on the error, the line names the setting only and never guesses a folder.
+    updateSettings.mockRejectedValueOnce(
+      new Error("SQLITE_READONLY: attempt to write a readonly database"),
+    );
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "Couldn’t save “Keep pages as they look”. IncarnaMind isn’t allowed to change that file or folder.",
+    );
 
     const saved = baseSettings("en");
     saved.user.keepWebPageLook = false;
@@ -182,11 +228,11 @@ describe("Settings save failures show in place (#2008)", () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
-  test("Your name shows save failures in place in Chinese and reverts the unsaved draft", async () => {
+  test("Your name shows save failures in place in Chinese with the setting name and path, and reverts the unsaved draft", async () => {
     const { AuthorNameSettings } = await import(
       "../../src/renderer/src/components/AuthorNameSettings"
     );
-    updateSettings.mockRejectedValueOnce(new Error("attempt to write a readonly database"));
+    updateSettings.mockRejectedValueOnce(readonlyWithPath());
     const { useNotices } = await mount(createElement(AuthorNameSettings), "zh-CN");
 
     const input = container.querySelector<HTMLInputElement>('[data-testid="author-name"]');
@@ -209,14 +255,14 @@ describe("Settings save failures show in place (#2008)", () => {
     });
 
     const alert = container.querySelector('[role="alert"]');
-    expect(alert?.textContent).toBe(translate("zh-CN", "error.system.notAllowed"));
+    expect(alert?.textContent).toBe(`未能保存“你的名字”：IncarnaMind 没有权限修改 ${DB_PATH}。`);
     expect(input?.value).toBe("Alex Chen");
     expect(useNotices.getState().errors).toEqual([]);
   });
 
-  test("Appearance shows save failures in place and reverts the page theme", async () => {
+  test("Appearance shows save failures in place naming Appearance and the path, and reverts the page theme", async () => {
     const { AppearanceRow } = await import("../../src/renderer/src/components/AppearanceSettings");
-    updateSettings.mockRejectedValueOnce(new Error("attempt to write a readonly database"));
+    updateSettings.mockRejectedValueOnce(readonlyWithPath());
     const { useNotices } = await mount(createElement(AppearanceRow), "en");
 
     const trigger = container.querySelector<HTMLButtonElement>('[data-testid="appearance-choice"]');
@@ -235,15 +281,18 @@ describe("Settings save failures show in place (#2008)", () => {
 
     expect(document.documentElement.dataset.theme).toBe("light");
     const alert = container.querySelector('[role="alert"]');
-    expect(alert?.textContent).toBe(translate("en", "error.system.notAllowed"));
+    expect(alert?.textContent).toBe(
+      `Couldn’t save “Appearance”: IncarnaMind isn’t allowed to change ${DB_PATH}.`,
+    );
     expect(useNotices.getState().errors).toEqual([]);
   });
 
-  test("Privacy switches show save failures in place on the row that failed without a corner toast", async () => {
+  test("Privacy switches and Reset install ID show save failures naming the setting and path, and revert the switch", async () => {
     const { PrivacySettings: PrivacySettingsView } = await import(
       "../../src/renderer/src/components/PrivacySettings"
     );
-    updatePrivacySettings.mockRejectedValueOnce(new Error("attempt to write a readonly database"));
+    getPrivacySettings = vi.fn(async () => basePrivacy);
+    updatePrivacySettings.mockRejectedValueOnce(readonlyWithPath());
     const { useNotices } = await mount(createElement(PrivacySettingsView), "en");
 
     const toggle = container.querySelector<HTMLButtonElement>(
@@ -255,10 +304,26 @@ describe("Settings save failures show in place (#2008)", () => {
       await Promise.resolve();
     });
 
-    const row = container.querySelector('[data-traffic-id="update-check"]');
-    const alert = row?.querySelector('[role="alert"]');
-    expect(alert?.textContent).toBe(translate("en", "error.system.notAllowed"));
+    const updateRow = container.querySelector('[data-traffic-id="update-check"]');
+    expect(updateRow?.querySelector('[role="alert"]')?.textContent).toBe(
+      `Couldn’t save “Update checks”: IncarnaMind isn’t allowed to change ${DB_PATH}.`,
+    );
     expect(toggle?.getAttribute("aria-checked")).toBe("true");
+
+    resetUsageInstallId.mockRejectedValueOnce(readonlyWithPath());
+    const resetButton = container.querySelector<HTMLButtonElement>(
+      '[data-testid="usage-data-reset-id"]',
+    );
+    expect(resetButton).not.toBeNull();
+    await act(async () => {
+      resetButton?.click();
+      await Promise.resolve();
+    });
+
+    const usageRow = container.querySelector('[data-traffic-id="usage-data"]');
+    expect(usageRow?.querySelector('[role="alert"]')?.textContent).toBe(
+      `Couldn’t save “Usage data”: IncarnaMind isn’t allowed to change ${DB_PATH}.`,
+    );
     expect(useNotices.getState().errors).toEqual([]);
   });
 
@@ -303,7 +368,7 @@ describe("Settings save failures show in place (#2008)", () => {
           roles: null,
           onSave: save,
         }),
-        createElement(SettingSaveProblem, { failed }),
+        createElement(SettingSaveProblem, { failed, setting: "Answers" }),
       );
     }
 
@@ -332,7 +397,7 @@ describe("Settings save failures show in place (#2008)", () => {
     });
 
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      translate("en", "error.system.notAllowed"),
+      "Couldn’t save “Answers”. IncarnaMind isn’t allowed to change that file or folder.",
     );
     expect(select?.value).toBe("p1\nm1");
     expect(useNotices.getState().errors).toEqual([]);
@@ -378,11 +443,13 @@ describe("Settings save failures show in place (#2008)", () => {
     expect(useNotices.getState().errors).toEqual([]);
   });
 
-  test("LocalOnlyRow shows save failures in place without a corner toast (B4)", async () => {
+  test("LocalOnlyRow names the setting and real secrets path on failure, and keeps its old state (B4)", async () => {
     const { LocalOnlyRow } = await import(
       "../../src/renderer/src/components/providers/LocalOnlySetting"
     );
-    setLocalOnly.mockRejectedValueOnce(new Error("attempt to write a readonly database"));
+    setLocalOnly.mockRejectedValueOnce(
+      new Error(`EACCES: permission denied, open '${SECRETS_PATH}'`),
+    );
 
     const { useAppStore, useNotices } = await mount(createElement(LocalOnlyRow), "en");
     await act(async () => {
@@ -398,9 +465,140 @@ describe("Settings save failures show in place (#2008)", () => {
     });
 
     expect(container.querySelector('[role="alert"]')?.textContent).toBe(
-      translate("en", "error.system.notAllowed"),
+      `Couldn’t save “Keep everything on this computer”: IncarnaMind isn’t allowed to change ${SECRETS_PATH}.`,
     );
+    expect(toggle?.getAttribute("aria-checked")).toBe("false");
     expect(useNotices.getState().errors).toEqual([]);
+
+    setLocalOnly.mockRejectedValueOnce(
+      new SecretsFileDamagedError("/tmp/incarnamind-test/secrets.json"),
+    );
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(
+      "Couldn’t save “Keep everything on this computer”: /tmp/incarnamind-test/secrets.json is damaged.",
+    );
+  });
+
+  test("Open at login keeps its own file-specific wording and names the setting on an unworded failure", async () => {
+    const { BackgroundSettings } = await import(
+      "../../src/renderer/src/components/BackgroundSettings"
+    );
+    getOpenAtLogin = vi.fn(async () => ({ supported: true, on: false, needsApproval: false }));
+    setOpenAtLogin.mockRejectedValueOnce(
+      new TranslatableError({
+        key: "error.openAtLogin.notWritten",
+        values: { path: "/tmp/incarnamind-test/login-item.json" },
+      }),
+    );
+
+    await mount(createElement(BackgroundSettings), "en");
+    const toggle = container.querySelector<HTMLButtonElement>(
+      '[data-testid="open-at-login-switch"]',
+    );
+    expect(toggle).not.toBeNull();
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="open-at-login-problem"]')?.textContent).toBe(
+      "Couldn’t change /tmp/incarnamind-test/login-item.json, which opens IncarnaMind at login. Check its permissions or remove it.",
+    );
+    expect(toggle?.getAttribute("aria-checked")).toBe("false");
+
+    setOpenAtLogin.mockRejectedValueOnce(
+      new Error("EACCES: permission denied, open '/tmp/autostart.desktop'"),
+    );
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('[data-testid="open-at-login-problem"]')?.textContent).toBe(
+      "Couldn’t save “Open at login”: IncarnaMind isn’t allowed to change /tmp/autostart.desktop.",
+    );
+  });
+
+  test("TranscriptionSetUp names Meeting transcription and the real path when saving the chosen route fails", async () => {
+    const { TranscriptionSetUp } = await import(
+      "../../src/renderer/src/components/meetings/TranscriptionSetUp"
+    );
+    updateSettings.mockRejectedValueOnce(readonlyWithPath());
+    const service = {
+      route: "soniox",
+      key: "own",
+      hasKey: false,
+      keyChecked: false,
+      keyUrl: null,
+      liveSpeakers: true,
+      recipient: "Soniox",
+      dataUse: null,
+      perHour: { amount: 0, currency: "USD" },
+      wordsCost: null,
+      missingLanguages: [],
+      languages: [],
+    } as never;
+
+    await mount(createElement(TranscriptionSetUp, { service, onDone: () => undefined }), "en");
+    const input = container.querySelector<HTMLInputElement>(
+      '[data-testid="transcription-key-input"]',
+    );
+    const valueSetter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    await act(async () => {
+      if (input) {
+        valueSetter?.call(input, "soniox-valid-key");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    const form = container.querySelector("form");
+    await act(async () => {
+      form?.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector('[data-testid="transcription-key-problem"]')?.textContent).toBe(
+      `Couldn’t save “Meeting transcription”: IncarnaMind isn’t allowed to change ${DB_PATH}.`,
+    );
+  });
+
+  test("OutputLocationSettings names the setting and failing path when Linked folder writing fails to save", async () => {
+    const { OutputLocationSettings } = await import(
+      "../../src/renderer/src/components/OutputLocationSettings"
+    );
+    getOutputSettings = vi.fn(async () => ({
+      location: "/tmp/exports",
+      suggested: "/tmp/exports",
+      linkedFolders: [
+        {
+          linkedFolderId: "lf-1",
+          path: "/tmp/Cases",
+          allowed: false,
+          decidedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    }));
+    setLinkedFolderWriting.mockRejectedValueOnce(readonlyWithPath());
+
+    await mount(createElement(OutputLocationSettings), "en");
+    const toggle = container.querySelector<HTMLButtonElement>(
+      '[data-testid="linked-folder-writing-switch"]',
+    );
+    expect(toggle).not.toBeNull();
+    await act(async () => {
+      toggle?.click();
+      await Promise.resolve();
+    });
+
+    const row = container.querySelector('[data-testid="linked-folder-writing-row"]');
+    expect(row?.querySelector('[role="alert"]')?.textContent).toBe(
+      `Couldn’t save “New files in Linked folders”: IncarnaMind isn’t allowed to change ${DB_PATH}.`,
+    );
+    expect(toggle?.getAttribute("aria-checked")).toBe("false");
   });
 
   test("a stale rejection never reverts a newer edit or replaces a newer save state", async () => {

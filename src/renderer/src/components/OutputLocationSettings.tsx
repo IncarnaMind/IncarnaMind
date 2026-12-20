@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { OutputSettings } from "../../../core/api";
 import { core } from "../core";
-import { errorMessage } from "../errors";
+import { errorMessage, settingSaveMessage } from "../errors";
 import { translateNow, useT } from "../i18n";
 import { folderName } from "../linkedFolders";
 import { chooseOutputLocation } from "../outputFiles";
@@ -28,7 +28,9 @@ export function OutputLocationSettings() {
   const t = useT();
   const titleId = useId();
   const [settings, setSettings] = useState<OutputSettings | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [loadProblem, setLoadProblem] = useState<string | null>(null);
+  const [saveProblem, setSaveProblem] = useState<{ error: unknown; setting: string } | null>(null);
+  const [rowProblem, setRowProblem] = useState<{ id: string; error: unknown } | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -37,7 +39,7 @@ export function OutputLocationSettings() {
         if (current) setSettings(loaded);
       },
       (failure: unknown) => {
-        if (current) setProblem(errorMessage(failure, translateNow));
+        if (current) setLoadProblem(errorMessage(failure, translateNow));
       },
     );
     const stop = core.on("outputSettings.changed", setSettings);
@@ -52,18 +54,33 @@ export function OutputLocationSettings() {
     changeButton.current?.focus({ preventScroll: true }),
   );
 
-  const change = async (action: () => Promise<OutputSettings | null>) => {
-    setProblem(null);
+  const changeLocation = async () => {
+    setLoadProblem(null);
+    setSaveProblem(null);
     try {
-      const updated = await action();
+      const updated = await chooseOutputLocation();
       if (updated) setSettings(updated);
     } catch (failure) {
-      setProblem(errorMessage(failure, t));
+      setSaveProblem({ error: failure, setting: t("outputLocation.title") });
+    }
+  };
+
+  const changeLinked = async (linkedFolderId: string, allowed: boolean) => {
+    setRowProblem(null);
+    try {
+      setSettings(await core.setLinkedFolderWriting(linkedFolderId, allowed));
+    } catch (failure) {
+      setRowProblem({ id: linkedFolderId, error: failure });
     }
   };
 
   if (!settings) return null;
   const { location, linkedFolders } = settings;
+  const problemText = saveProblem
+    ? settingSaveMessage(saveProblem.error, saveProblem.setting, t)
+    : loadProblem
+      ? t("outputLocation.failed", { reason: loadProblem })
+      : null;
 
   return (
     <section ref={section} data-testid="output-location-settings" className="flex flex-col gap-6">
@@ -72,14 +89,14 @@ export function OutputLocationSettings() {
         titleId={titleId}
         tip={t("outputLocation.body.tip")}
         help={
-          (!location || problem) && (
+          (!location || problemText) && (
             <>
               {!location && (
                 <span data-testid="output-location-default">{t("outputLocation.default")}</span>
               )}
-              {problem && (
+              {problemText && (
                 <ProblemLine testId="output-location-problem" className="mt-1">
-                  {t("outputLocation.failed", { reason: problem })}
+                  {problemText}
                 </ProblemLine>
               )}
             </>
@@ -101,7 +118,7 @@ export function OutputLocationSettings() {
                 type="button"
                 data-testid="output-location-change"
                 aria-describedby={titleId}
-                onClick={() => void change(chooseOutputLocation)}
+                onClick={() => void changeLocation()}
                 className={buttonStyle("secondary", "sm")}
               >
                 {t("outputLocation.change")}
@@ -130,12 +147,16 @@ export function OutputLocationSettings() {
                     ariaLabel={t("outputLocation.linked.allow", { name: folderName(each.path) })}
                     testId="linked-folder-writing-switch"
                     checked={each.allowed}
-                    onChange={(allowed) =>
-                      void change(() => core.setLinkedFolderWriting(each.linkedFolderId, allowed))
-                    }
+                    onChange={(allowed) => void changeLinked(each.linkedFolderId, allowed)}
                   />
                 }
-              />
+              >
+                {rowProblem?.id === each.linkedFolderId && (
+                  <ProblemLine testId="setting-save-problem">
+                    {settingSaveMessage(rowProblem.error, t("outputLocation.linked.title"), t)}
+                  </ProblemLine>
+                )}
+              </SettingsRow>
             ))}
           </SettingsGroup>
         </SettingsSection>

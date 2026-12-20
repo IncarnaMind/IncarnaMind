@@ -7,5 +7,6 @@ export const messages = {
   "modelSource.huggingface": "Hugging Face",
   "modelSource.label": "Download source:",
   "modelSource.modelscope": "ModelScope",
+  "modelSource.setting": "Download source",
   "modelSource.tryAgain": "Try again",
 } as const satisfies Record<string, string>;

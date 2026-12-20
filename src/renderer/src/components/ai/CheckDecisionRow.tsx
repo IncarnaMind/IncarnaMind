@@ -77,7 +77,7 @@ export function CheckDecisionRow({ id, status }: { id: string; status: CheckDeci
         />
       }
     >
-      <SettingSaveProblem failed={failed} />
+      <SettingSaveProblem failed={failed} setting={t("ai.jobs.checks")} />
     </SettingsRow>
   );
 }

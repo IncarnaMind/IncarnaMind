@@ -232,7 +232,7 @@ export function WordsToKnow({ services }: { services: ServicesView }) {
                 : t(problem.key, { word: problem.word })}
             </p>
           )}
-          <SettingSaveProblem failed={failed} />
+          <SettingSaveProblem failed={failed} setting={t("meetings.words.title")} />
         </SettingsRow>
       </SettingsGroup>
       {words.length > 0 && (

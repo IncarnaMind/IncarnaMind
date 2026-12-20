@@ -244,7 +244,7 @@ export function MeetingSummarySetting() {
           </div>
         </div>
       )}
-      <SettingSaveProblem failed={failed} />
+      <SettingSaveProblem failed={failed} setting={t("meetings.summary.setting")} />
     </SettingsRow>
   );
 }

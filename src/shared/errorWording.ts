@@ -8,13 +8,34 @@ import { en } from "./i18n/en";
 import type { MessageKey } from "./i18n/types";
 
 const TAG = "\n⁣wording:";
+const PATH_TAG = "\n⁣path:";
 
-/** The error to throw to the window: one with a wording carries it in its message, any other is as it was. */
+const nonEmptyPath = (value: unknown): string | null =>
+  typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+
+/** The real file or folder path the error itself carries (`dest`, `path`, or `file`); null when absent. */
+export function errorPathOf(error: unknown): string | null {
+  if (!isRecord(error)) return null;
+  return nonEmptyPath(error.dest) ?? nonEmptyPath(error.path) ?? nonEmptyPath(error.file);
+}
+
+/**
+ * The error to throw to the window: one with a wording or a real file path carries it after its
+ * sentence as a tagged line; any other is returned as it was.
+ */
 export function errorForWindow(error: unknown): unknown {
-  if (!(error instanceof TranslatableError) || !error.wording) return error;
-  const told = new Error(`${error.message}${TAG}${JSON.stringify(error.wording)}`);
-  told.name = error.name;
-  if (error.stack) told.stack = error.stack;
+  const wording = error instanceof TranslatableError ? error.wording : null;
+  const path = error instanceof Error ? errorPathOf(error) : null;
+  if (!wording && !path) return error;
+  const base = error instanceof Error ? error.message : String(error);
+  const suffix =
+    (path ? `${PATH_TAG}${JSON.stringify(path)}` : "") +
+    (wording ? `${TAG}${JSON.stringify(wording)}` : "");
+  const told = new Error(`${base}${suffix}`);
+  if (error instanceof Error) {
+    told.name = error.name;
+    if (error.stack) told.stack = error.stack;
+  }
   return told;
 }
 
@@ -23,6 +44,19 @@ export function takeWording(text: string): { sentence: string; wording: ErrorWor
   const at = text.lastIndexOf(TAG);
   if (at < 0) return { sentence: text, wording: null };
   return { sentence: text.slice(0, at), wording: wordingOf(text.slice(at + TAG.length)) };
+}
+
+/** Takes a carried file or folder path off an error's text. */
+export function takePath(text: string): { sentence: string; path: string | null } {
+  const at = text.lastIndexOf(PATH_TAG);
+  if (at < 0) return { sentence: text, path: null };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text.slice(at + PATH_TAG.length));
+  } catch {
+    parsed = null;
+  }
+  return { sentence: text.slice(0, at), path: nonEmptyPath(parsed) };
 }
 
 export function wordingOf(json: string): ErrorWording | null {

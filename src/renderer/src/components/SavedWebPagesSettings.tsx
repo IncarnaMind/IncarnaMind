@@ -18,7 +18,7 @@ export function SavedWebPagesSettings() {
       on={on}
       onChange={(next) => void save({ user: { keepWebPageLook: next } })}
     >
-      <SettingSaveProblem failed={failed} />
+      <SettingSaveProblem failed={failed} setting={t("web.settings.keepLook")} />
     </SwitchSetting>
   );
 }

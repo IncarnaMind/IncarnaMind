@@ -77,7 +77,7 @@ export function LocalOnlyRow() {
         />
       }
     >
-      <SettingSaveProblem failed={failed} />
+      <SettingSaveProblem failed={failed} setting={t("embeddingProviders.localOnly.label")} />
       {localOnly && chatService && (
         <p className={noticeClass}>
           {t("embeddingProviders.localOnly.cloudChat", { service: chatService.name })}
