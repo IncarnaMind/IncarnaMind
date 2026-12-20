@@ -102,6 +102,7 @@ import { pickUniquePairingName, renameCustomPairing } from "./customAcpCore";
 import { createHandOverTurns } from "./handedFiles";
 import { trimIncompleteCitationTail } from "./inlineCitations";
 import type { AgentChallengeSession, OpenedAgentConnection, ServedConnection } from "./mcp";
+import { oversizedResultLogger } from "./mcpResults";
 import { createPassageCiteRegistry } from "./passageCites";
 import { prepareCheckTaskOn, prepareMeetingTranscriptOn } from "./preloadMeetingTranscript";
 import { createAgentRequests, type KeptRequest } from "./requests";
@@ -1186,18 +1187,9 @@ export function createAgents(options: AgentsOptions) {
             if (hostedStandingRefused) return;
             notifyConnected(pairingId);
           },
-          toolsListed: (grant, outcome) => {
-            grants.get(grant)?.markToolsListed(outcome);
-          },
+          toolsListed: (grant, outcome) => grants.get(grant)?.markToolsListed(outcome),
           reportError: options.reportError,
-          oversized: (tool, size, error) =>
-            options.log.warn("agents.resultOverBound", {
-              tool,
-              ...size,
-              ...(error !== undefined && {
-                error: error instanceof Error ? error.message : String(error),
-              }),
-            }),
+          oversized: oversizedResultLogger(options.log),
         }),
       (error: unknown) => {
         options.reportError(error);

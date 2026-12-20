@@ -451,9 +451,6 @@ import {
   rowsWithoutFiguresOf,
   type SheetFramingInput,
   type SheetFramingPlan,
-  type SheetLineEntry,
-  sheetEntryKeys,
-  sheetNameOfCellRef,
 } from "./sheetParts";
 import {
   MAX_SHORT_HANDLE_SENTENCES,
@@ -476,6 +473,7 @@ import {
   WORKBOOK_EVIDENCE_OMITTED_NOTE,
 } from "./workbookPageSize";
 import { resolveCheckTaskPassages, type WorkbookSentencePassages } from "./workbookRowPassages";
+import { createWorkbookSheetTracker, prioritySheetsFor } from "./workbookSheetReuse";
 import {
   type AgentAnalysed,
   type AgentReach,
@@ -6305,16 +6303,7 @@ export function createAgentAccess(
     },
     forTask: (_connection, task) => fallbackSheetDeliveries.get(task),
   };
-  /** Framing entry keys already delivered to this connection under `lastSheetsKey` (#3974). */
-  let deliveredEntryKeys = new Set<string>();
-  const prioritySheetsFor = (items: readonly { cell?: string }[]): string[] => {
-    const names: string[] = [];
-    for (const item of items) {
-      const name = sheetNameOfCellRef(item.cell);
-      if (name && !names.includes(name)) names.push(name);
-    }
-    return names;
-  };
+  const workbookSheets = createWorkbookSheetTracker(sheetDelivery, connection);
   /**
    * A line for each sheet whose rows past the cap are left to read with `sheetsFrom`, within a
    * quarter of the bound: past that, one line names how many more and where they start (#3974).
@@ -6389,54 +6378,6 @@ export function createAgentAccess(
   });
   const planOfDelivery = (delivery: SheetDeliveryRecord): SheetFramingPlan | undefined =>
     delivery.plan as SheetFramingPlan | undefined;
-  const recordDeliveredEntries = (
-    sheetsKey: string,
-    entries: readonly SheetLineEntry[],
-    start: number,
-    end: number,
-  ) => {
-    if (sheetsKey === "") return;
-    if (sheetsKey !== lastSheetsKey) {
-      lastSheetsKey = sheetsKey;
-      deliveredEntryKeys = new Set();
-    }
-    const keys = sheetEntryKeys(entries);
-    for (let i = Math.max(0, start); i < Math.min(end, keys.length); i++) {
-      const key = keys[i];
-      if (key !== undefined) deliveredEntryKeys.add(key);
-    }
-  };
-  const recordSheetDelivery = (
-    mindId: string,
-    task: string,
-    pairingId: string,
-    framingSheets: readonly string[],
-    plan: SheetFramingPlan | undefined,
-    totalEntries: number,
-    deliveredEnd: number,
-    usedFraming: boolean,
-    sheetsKey = "",
-  ) => {
-    const requiredEnd = plan ? plan.autoEnd : totalEntries;
-    const covered: [number, number][] = deliveredEnd > 0 ? [[0, deliveredEnd]] : [];
-    const entries = plan ? plan.entries : flattenFramingSheets(framingSheets);
-    if (sheetsKey !== "") {
-      recordDeliveredEntries(sheetsKey, entries, 0, usedFraming ? deliveredEnd : entries.length);
-    }
-    sheetDelivery.record({
-      mindId,
-      task,
-      connection,
-      pairingId,
-      framingSheets,
-      plan,
-      sheetsKey,
-      requiredEnd,
-      totalEntries,
-      covered,
-      stale: false,
-    });
-  };
   /**
    * The bound a result's sentences are fitted to beside a workbook's sheets (#3974): sheets taking
    * at most half of what `fixed` leaves go whole beside them; larger ones leave the sentences half
@@ -6869,50 +6810,10 @@ export function createAgentAccess(
   }) =>
     each.id ??
     `${each.cell ?? ""}\u0000${each.row ?? ""}\u0000${each.column ?? ""}\u0000${each.n}\u0000${each.text}`;
-  /** The workbook `sheets` text this connection last received, so unchanged sheets aren't resent. */
-  let lastSheetsKey: string | null = null;
-
   const rowsAsked = (
     sheets: readonly string[] | undefined,
     sheetFraming: readonly SheetFramingInput[] | undefined,
   ): boolean => (sheets?.length ?? 0) > 0 && rowsWithoutFiguresOf(sheetFraming).listed.length > 0;
-  const buildRequiredForOf = (
-    sheets: readonly string[] | undefined,
-    framingSheets: readonly string[] | undefined,
-    sheetFraming: readonly SheetFramingInput[] | undefined,
-  ) => {
-    const buildRequiredFor = (sentencesToCheck: readonly { cell?: string }[]) => {
-      if (!sheets || sheets.length === 0) return null;
-      const priorities = prioritySheetsFor(sentencesToCheck);
-      const orderedFraming = orderFramingSheets(framingSheets ?? sheets, priorities);
-      if (sheetFraming && sheetFraming.length > 0) {
-        const plan = buildSheetFramingPlan(sheetFraming, priorities);
-        return {
-          framingSheets: orderedFraming,
-          plan,
-          required: plan.entries.slice(0, plan.autoEnd),
-          requiredEnd: plan.autoEnd,
-          totalEntries: plan.entries.length,
-        };
-      }
-      const entries = flattenFramingSheets(orderedFraming);
-      return {
-        framingSheets: orderedFraming,
-        plan: undefined,
-        required: entries,
-        requiredEnd: entries.length,
-        totalEntries: entries.length,
-      };
-    };
-    const sheetsKey = sheets && sheets.length > 0 ? JSON.stringify(sheets) : null;
-    const isCoveredUnderLastKey = (sentencesToCheck: readonly { cell?: string }[]): boolean => {
-      if (sheetsKey === null || sheetsKey !== lastSheetsKey) return false;
-      const req = buildRequiredFor(sentencesToCheck);
-      if (!req || req.required.length === 0) return true;
-      return sheetEntryKeys(req.required).every((key) => deliveredEntryKeys.has(key));
-    };
-    return { sheetsKey, buildRequiredFor, isCoveredUnderLastKey };
-  };
   /**
    * The next sentences of a check IncarnaMind started, drawn from what its runs share (#3946), with
    * their Passages; a draw too long for the shared bound (#3941) keeps what fits and gives back the
@@ -7008,11 +6909,8 @@ export function createAgentAccess(
         const { pageCap, isWorkbookPage } = pageCapFor(allPending);
         const { sheets, framingSheets, sheetFraming, frames } = peeked.value;
         const frameById = new Map((frames ?? []).map((each) => [each.id, each]));
-        const { sheetsKey, buildRequiredFor, isCoveredUnderLastKey } = buildRequiredForOf(
-          sheets,
-          framingSheets,
-          sheetFraming,
-        );
+        const { sheetsKey, buildRequiredFor, isCoveredUnderLastKey } =
+          workbookSheets.buildRequiredForOf(sheets, framingSheets, sheetFraming);
         const sentSheets =
           sheets &&
           sheets.length > 0 &&
@@ -7364,11 +7262,8 @@ export function createAgentAccess(
       if (!sheets || sheets.length === 0) {
         fallbackNonWorkbookTasks.add(task);
       }
-      const { sheetsKey, buildRequiredFor, isCoveredUnderLastKey } = buildRequiredForOf(
-        sheets,
-        framingSheets,
-        sheetFraming,
-      );
+      const { sheetsKey, buildRequiredFor, isCoveredUnderLastKey } =
+        workbookSheets.buildRequiredForOf(sheets, framingSheets, sheetFraming);
       const sentSheets =
         sheets &&
         sheets.length > 0 &&
@@ -7652,11 +7547,8 @@ export function createAgentAccess(
     const handedOn = (page: AgentCheckTask) =>
       around(page, way === "handed" ? factsOf(page.sentences) : undefined);
     const title = clipLabel(mindName(mind));
-    const { sheetsKey, buildRequiredFor, isCoveredUnderLastKey } = buildRequiredForOf(
-      sheets,
-      framingSheets,
-      sheetFraming,
-    );
+    const { sheetsKey, buildRequiredFor, isCoveredUnderLastKey } =
+      workbookSheets.buildRequiredForOf(sheets, framingSheets, sheetFraming);
     const includeUnchangedSheets = way !== "handed";
     /**
      * A direct task's result with its workbook's sheets in what is left of the bound, the rest
@@ -7674,21 +7566,7 @@ export function createAgentAccess(
       }
       if (!sendSheets && sheetsKey !== null) {
         const req = buildRequiredFor(listed);
-        if (req) {
-          sheetDelivery.record({
-            mindId: mind.id,
-            task,
-            connection,
-            pairingId: pairing.id,
-            framingSheets: req.framingSheets,
-            plan: req.plan,
-            sheetsKey,
-            requiredEnd: req.requiredEnd,
-            totalEntries: req.totalEntries,
-            covered: req.requiredEnd > 0 ? [[0, req.requiredEnd]] : [],
-            stale: false,
-          });
-        }
+        if (req) workbookSheets.recordInherited(mind.id, task, pairing.id, { sheetsKey, ...req });
         return build(undefined, undefined, []);
       }
       const priorities = prioritySheetsFor(listed);
@@ -7708,7 +7586,7 @@ export function createAgentAccess(
         maxTokens: bound.tokens,
         maxBytes: bound.bytes,
       });
-      recordSheetDelivery(
+      workbookSheets.recordDelivery(
         mind.id,
         task,
         pairing.id,
@@ -8081,7 +7959,7 @@ export function createAgentAccess(
         maxTokens: bound.tokens,
         maxBytes: bound.bytes,
       });
-      recordSheetDelivery(
+      workbookSheets.recordDelivery(
         mindId,
         task,
         pairingId,
@@ -8103,19 +7981,7 @@ export function createAgentAccess(
       });
     }
     if (inheritedSheets) {
-      sheetDelivery.record({
-        mindId,
-        task,
-        connection,
-        pairingId,
-        framingSheets: inheritedSheets.framingSheets,
-        plan: inheritedSheets.plan,
-        sheetsKey: inheritedSheets.sheetsKey,
-        requiredEnd: inheritedSheets.requiredEnd,
-        totalEntries: inheritedSheets.totalEntries,
-        covered: inheritedSheets.requiredEnd > 0 ? [[0, inheritedSheets.requiredEnd]] : [],
-        stale: false,
-      });
+      workbookSheets.recordInherited(mindId, task, pairingId, inheritedSheets);
     }
     return build({ ...head, sentences, ...(passages !== undefined && { passages }), left });
   };
@@ -14284,17 +14150,15 @@ export function createAgentAccess(
             });
             if (packed.deliveredEnd > sheetsFrom) {
               addCoveredRange(activeDelivery.covered, sheetsFrom, packed.deliveredEnd);
-              if (activeDelivery.sheetsKey !== "" && activeDelivery.sheetsKey === lastSheetsKey) {
-                const deliveryEntries = deliveryPlan
-                  ? deliveryPlan.entries
-                  : flattenFramingSheets(activeDelivery.framingSheets);
-                recordDeliveredEntries(
-                  activeDelivery.sheetsKey,
-                  deliveryEntries,
-                  sheetsFrom,
-                  packed.deliveredEnd,
-                );
-              }
+              const deliveryEntries = deliveryPlan
+                ? deliveryPlan.entries
+                : flattenFramingSheets(activeDelivery.framingSheets);
+              workbookSheets.recordContinuation(
+                activeDelivery.sheetsKey,
+                deliveryEntries,
+                sheetsFrom,
+                packed.deliveredEnd,
+              );
             }
             return {
               result: buildPart(packed.sheets, packed.sheetsNext),
