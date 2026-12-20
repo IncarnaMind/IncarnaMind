@@ -49,6 +49,13 @@ interface Kept {
 
 const kept = new Map<string, Kept>();
 const keyOf = (tabId: string, mindId: string) => `${tabId}\n${mindId}`;
+const endListeners = new Set<(tabId: string, mindId: string) => void>();
+
+/** Runs when a tab's copy ends (tab closed or Note deleted), so resources tied to the tab end too. */
+export function onTabCopyEnd(listener: (tabId: string, mindId: string) => void): () => void {
+  endListeners.add(listener);
+  return () => endListeners.delete(listener);
+}
 
 /** The tab's copy of the Note once its state has arrived: an editor shown again draws it at once. */
 export const tabCopyNow = (tabId: string, mindId: string): TabCopy | null =>
@@ -183,6 +190,7 @@ function endAppRedoOnNewStep(history: Y.UndoManager): void {
 function end(entry: Kept): void {
   if (kept.get(keyOf(entry.tabId, entry.mindId)) !== entry) return;
   kept.delete(keyOf(entry.tabId, entry.mindId));
+  for (const listener of [...endListeners]) listener(entry.tabId, entry.mindId);
   entry.endHistory();
   entry.close();
 }

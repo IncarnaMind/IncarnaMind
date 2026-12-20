@@ -32,9 +32,28 @@ export const PATCHED_DESTROY = `${LIBRARY_DESTROY}\t\teditor?.reactRenderers?.de
 export const LIBRARY_PLACEHOLDER = "\t\tif (!props.editor.contentComponent) return {\n";
 export const PATCHED_PLACEHOLDER = "\t\tif (false) return {\n";
 
+export const LIBRARY_MOUNT_ELEMENT = "\t\t\teditor.setOptions({ element });\n";
+export const PATCHED_MOUNT_ELEMENT = "\t\t\teditor.options.element = element;\n";
+
+export const LIBRARY_MOBILE_ENTER = "\t\t\teditor.registerPlugin(new ";
+export const PATCHED_MOBILE_ENTER =
+  "\t\t\tif (!mobileEnterPluginKey.get(editor.state)) editor.registerPlugin(new ";
+
+export const LIBRARY_UNMOUNT_CLEANUP =
+  "\t\tif (!editor.isDestroyed) {\n\t\t\teditor.unregisterPlugin(mobileEnterPluginKey);\n\t\t\teditor.view.setProps({ nodeViews: {} });\n\t\t}\n";
+export const PATCHED_UNMOUNT_CLEANUP =
+  "\t\tif (!editor.isDestroyed && !editor.keepAlive) {\n\t\t\teditor.unregisterPlugin(mobileEnterPluginKey);\n\t\t\teditor.view.setProps({ nodeViews: {} });\n\t\t}\n";
+
+export const LIBRARY_UNMOUNT_ELEMENT = "\t\t\teditor.setOptions({ element: newElement });\n";
+export const PATCHED_UNMOUNT_ELEMENT = "\t\t\teditor.options.element = newElement;\n";
+
 const REPLACEMENTS = [
   [LIBRARY_PLACEHOLDER, PATCHED_PLACEHOLDER],
+  [LIBRARY_MOUNT_ELEMENT, PATCHED_MOUNT_ELEMENT],
   [LIBRARY_INIT, PATCHED_INIT],
+  [LIBRARY_MOBILE_ENTER, PATCHED_MOBILE_ENTER],
+  [LIBRARY_UNMOUNT_CLEANUP, PATCHED_UNMOUNT_CLEANUP],
+  [LIBRARY_UNMOUNT_ELEMENT, PATCHED_UNMOUNT_ELEMENT],
   [LIBRARY_REGISTER, PATCHED_REGISTER],
   [LIBRARY_DESTROY, PATCHED_DESTROY],
 ];
