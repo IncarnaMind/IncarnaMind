@@ -21,16 +21,3 @@ export type TagColour = (typeof TAG_COLOURS)[number];
 
 export const isTagColour = (value: unknown): value is TagColour =>
   typeof value === "string" && (TAG_COLOURS as readonly string[]).includes(value);
-
-/**
- * The colour a new Tag gets: the one fewest live Tags have, the earlier in
- * the palette on a tie, so Tags made one after another differ.
- */
-export function nextTagColour(used: readonly string[]): TagColour {
-  const counts = new Map<string, number>();
-  for (const colour of used) counts.set(colour, (counts.get(colour) ?? 0) + 1);
-  let best: TagColour = TAG_COLOURS[0];
-  for (const colour of TAG_COLOURS)
-    if ((counts.get(colour) ?? 0) < (counts.get(best) ?? 0)) best = colour;
-  return best;
-}

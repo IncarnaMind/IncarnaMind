@@ -14,8 +14,8 @@
  */
 import { isIP, type LookupFunction } from "node:net";
 import type { Agent, buildConnector, fetch as UndiciFetch } from "undici";
-import { WebPageError } from "../../documents/web/errors";
-import type { PageFetch, PageRequest } from "../../documents/web/fetch";
+import { WebPageError } from "./errors";
+import type { PageFetch, PageRequest } from "./fetch";
 import {
   NotPublicError,
   publicAddresses,

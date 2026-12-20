@@ -5,8 +5,6 @@
  * heading row ("| --- | :-: |") gives each column's alignment.
  */
 
-import { linkSources, type NamedSource } from "./namedSources";
-
 /** How a column's text is aligned; null: as the text flows. */
 export type TableAlign = "left" | "center" | "right" | null;
 
@@ -83,36 +81,6 @@ export function rowCells(line: string, columns: number): { cells: string[]; extr
   const cells = Array.from({ length: columns }, (_, column) => texts[column] ?? "");
   if (extras.length > 0) cells[columns - 1] = [cells[columns - 1], ...extras].join(" | ");
   return { cells, extra: extras.length };
-}
-
-/**
- * The pipe tables of Markdown, with each row's bracketed sources linked
- * (`linkSources`), and how many of them were left as text and how many
- * extra cells rows have (`rowCells`).
- */
-export function linkTableSources(
-  markdown: string,
-  link: (source: NamedSource) => string | null,
-): { markdown: string; unlinked: number; extraCells: number } {
-  const lines = markdown.split("\n");
-  let unlinked = 0;
-  let extraCells = 0;
-  for (let at = 0; at < lines.length; at++) {
-    const align = tableStart(lines, at);
-    if (!align) continue;
-    let row = at;
-    for (; row < lines.length; row++) {
-      const line = lines[row] ?? "";
-      if (row === at + 1) continue;
-      if (row > at + 1 && (line.trim() === "" || !hasTablePipe(line))) break;
-      extraCells += rowCells(line, align.length).extra;
-      const linked = linkSources(line, link);
-      lines[row] = linked.text;
-      unlinked += linked.unlinked;
-    }
-    at = row - 1;
-  }
-  return { markdown: lines.join("\n"), unlinked, extraCells };
 }
 
 /** Each column's alignment, when `text` is a table's delimiter row ("|:--|--:|"); otherwise null. */

@@ -15,7 +15,7 @@ import { inertBrackets } from "../../shared/inertBrackets";
 import type { NodeJSON } from "../answers/blocks";
 import { BLOCK_ID_ATTRIBUTE, PICTURE_NODE } from "../api";
 import type { Language } from "../language";
-import { chartAsked, chartOfTable } from "../tools/minds/charts";
+import { chartAsked, chartOfTable } from "./tableCharts";
 import {
   HELD_PICTURE,
   HOLDING_PICTURES,
