@@ -2193,7 +2193,7 @@ describe("report_check cache invalidation (#4232)", () => {
       transaction: db.transaction.bind(db),
       close: db.close.bind(db),
       run: (sql, params) => {
-        if (sql.startsWith("UPDATE file_checks SET doc")) nestedUpdateCount += 1;
+        if (sql.startsWith("INSERT INTO file_check_updates")) nestedUpdateCount += 1;
         return origRunForCount(sql, params);
       },
     };
@@ -2270,7 +2270,7 @@ describe("report_check cache invalidation (#4232)", () => {
       transaction: db.transaction.bind(db),
       close: db.close.bind(db),
       run: (sql, params) => {
-        if (failUpdate && sql.startsWith("UPDATE file_checks SET doc")) {
+        if (failUpdate && sql.startsWith("INSERT INTO file_check_updates")) {
           throw new Error("save-boom");
         }
         return origRun(sql, params);

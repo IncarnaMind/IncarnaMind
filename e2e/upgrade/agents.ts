@@ -8,7 +8,7 @@ import { openFromAll, searchAll } from "../all";
 import { askInNote, pointAndClick, recordMeeting, stopMeeting } from "../app";
 import { callTool, citeFound, publishCanvas } from "../canvases";
 import { viaCore } from "./layout";
-import { noteUpdate } from "./notes";
+import { noteUpdate, readNote } from "./notes";
 
 /** The stand-ins for the person's Claude Code and Codex, in `bin`, and the file that sets what they do. */
 export async function standIns(bin: string) {
@@ -172,6 +172,142 @@ export async function waitingChangeAndCanvas(window: Page, quote: string): Promi
     await agent.close();
   }
   return mindId;
+}
+
+/** Saves a real file check with marks on `checkedDocumentId` using an MCP agent. */
+export async function seedSavedFileCheck(
+  window: Page,
+  checkedDocumentId: string,
+  quote: string,
+): Promise<string> {
+  const { targetId, pairingId, launch } = await viaCore(
+    window,
+    async (core, documentId) => {
+      const connected = await core.connectAgent({
+        name: "Upgrade check seeder",
+        folderIds: ["all"],
+        propose: false,
+      });
+      const started = await core.checkItem({
+        item: { kind: "file", documentId },
+        pairingId: connected.pairing.id,
+      });
+      if (started.kind === "refused") {
+        throw new Error(`File check refused: ${JSON.stringify(started)}`);
+      }
+      await core.askAgent({
+        pairingId: connected.pairing.id,
+        mindId: started.targetId,
+        ask: { kind: "check" },
+      });
+      return {
+        targetId: started.targetId,
+        pairingId: connected.pairing.id,
+        launch: connected.launch,
+      };
+    },
+    checkedDocumentId,
+  );
+  const agent = new Client({ name: "upgrade-check-seeder", version: "1.0.0" });
+  await agent.connect(new StdioClientTransport({ ...launch, stderr: "pipe" }));
+  try {
+    const cite = await citeFound(agent, quote, quote);
+    expect(cite).not.toBe("");
+    const drawn = await callTool<{
+      task?: string;
+      sentences?: { n: number; text: string }[];
+    }>(agent, "check_mind_yourself", { mindId: targetId });
+    const [first, second] = drawn.sentences ?? [];
+    if (!drawn.task || !first || !second) {
+      throw new Error(`Expected >= 2 sentences in file check, got ${JSON.stringify(drawn)}`);
+    }
+    const reported = await callTool<{ marked?: number }>(agent, "report_check", {
+      mindId: targetId,
+      task: drawn.task,
+      results: [
+        { n: first.n, verdict: "supported", cites: [cite] },
+        { n: second.n, verdict: "not found" },
+      ],
+    });
+    expect(reported.marked).toBe(2);
+  } finally {
+    await agent.close();
+    await viaCore(window, (core, id) => core.disconnectAgent(id), pairingId).catch(() => undefined);
+  }
+  return targetId;
+}
+
+/** Appends one new mark onto an existing saved file check after upgrade and verifies all marks remain. */
+export async function appendFileCheckMark(
+  window: Page,
+  documentId: string,
+  targetId: string,
+): Promise<{ beforeMarks: number; afterMarks: number }> {
+  const beforeState = await viaCore(
+    window,
+    async (core, id) => {
+      const doc = await core.readCheckDoc({ kind: "file", documentId: id });
+      return doc ? Array.from(doc.state) : null;
+    },
+    documentId,
+  );
+  if (!beforeState) throw new Error(`Missing upgraded file check for ${documentId}`);
+  const beforeMarks = readNote(new Uint8Array(beforeState)).marks.filter(
+    (m) => m.name === "claimCheck",
+  ).length;
+
+  const { pairingId, launch } = await viaCore(
+    window,
+    async (core, target) => {
+      const connected = await core.connectAgent({
+        name: "Upgrade check verifier",
+        folderIds: ["all"],
+        propose: false,
+      });
+      await core.askAgent({
+        pairingId: connected.pairing.id,
+        mindId: target,
+        ask: { kind: "check" },
+      });
+      return { pairingId: connected.pairing.id, launch: connected.launch };
+    },
+    targetId,
+  );
+  const agent = new Client({ name: "upgrade-check-verifier", version: "1.0.0" });
+  await agent.connect(new StdioClientTransport({ ...launch, stderr: "pipe" }));
+  try {
+    const drawn = await callTool<{
+      task?: string;
+      sentences?: { n: number; text: string }[];
+    }>(agent, "check_mind_yourself", { mindId: targetId });
+    const [next] = drawn.sentences ?? [];
+    if (!drawn.task || !next) {
+      throw new Error(`Expected unchecked sentence after upgrade, got ${JSON.stringify(drawn)}`);
+    }
+    const reported = await callTool<{ marked?: number }>(agent, "report_check", {
+      mindId: targetId,
+      task: drawn.task,
+      results: [{ n: next.n, verdict: "not found" }],
+    });
+    expect(reported.marked).toBe(1);
+  } finally {
+    await agent.close();
+    await viaCore(window, (core, id) => core.disconnectAgent(id), pairingId).catch(() => undefined);
+  }
+
+  const afterState = await viaCore(
+    window,
+    async (core, id) => {
+      const doc = await core.readCheckDoc({ kind: "file", documentId: id });
+      return doc ? Array.from(doc.state) : null;
+    },
+    documentId,
+  );
+  if (!afterState) throw new Error(`Missing file check after append for ${documentId}`);
+  const afterMarks = readNote(new Uint8Array(afterState)).marks.filter(
+    (m) => m.name === "claimCheck",
+  ).length;
+  return { beforeMarks, afterMarks };
 }
 
 /** Three Meetings: the first keeps its audio, the second has its speakers named. */

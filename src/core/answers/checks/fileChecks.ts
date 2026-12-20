@@ -9,6 +9,8 @@ import { type CheckedItemVersion, MIND_CONTENT_FIELD, MIND_SETTINGS_FIELD } from
 import { NotFoundError } from "../../errors";
 import type { MindContent } from "../../mindContent";
 import type { Database } from "../../storage/database";
+import { createYjsUpdateStore } from "../../storage/yjsUpdates";
+import { createFileCheckDocs, EMPTY_CHECK_DOC, KEPT_CHECK_DOCS } from "./fileCheckDocs";
 
 export const FILE_CHECK_PREFIX = "file:";
 
@@ -59,9 +61,6 @@ export const checkedVersionOf = (check: FileCheck): CheckedItemVersion =>
     ? { kind: "canvas", canvasId: check.itemId, version: Number(check.version) }
     : { kind: "file", documentId: check.itemId, contentHash: check.version };
 
-/** How many check documents stay decoded in memory between reads. */
-const KEPT_DOCS = 16;
-
 export interface FileChecksOptions {
   db: Database;
   now(): string;
@@ -74,13 +73,17 @@ export type FileChecks = ReturnType<typeof createFileChecks>;
 
 export function createFileChecks(options: FileChecksOptions) {
   const { db } = options;
-  const docs = new Map<string, Y.Doc>();
+  const updateStore = createYjsUpdateStore({
+    db,
+    table: { table: "file_check_updates", ownerColumn: "check_id" },
+    newId: options.newId,
+  });
   const meta = new Map<string, FileCheck>();
 
   const keepMeta = (check: FileCheck): FileCheck => {
     meta.delete(check.id);
     meta.set(check.id, check);
-    while (meta.size > KEPT_DOCS * 4) {
+    while (meta.size > KEPT_CHECK_DOCS * 4) {
       const oldest = meta.keys().next().value;
       if (oldest === undefined) break;
       meta.delete(oldest);
@@ -105,118 +108,28 @@ export function createFileChecks(options: FileChecksOptions) {
     return found;
   };
 
-  const batches = new Map<
-    string,
-    { depth: number; dirty: { check: FileCheck; doc: Y.Doc } | null }
-  >();
-
-  const evictDocs = () => {
-    for (const [id, old] of docs) {
-      if (docs.size <= KEPT_DOCS) break;
-      if (batches.has(id)) continue;
-      old.destroy();
-      docs.delete(id);
-    }
-  };
-
-  const loaded = (check: FileCheck): Y.Doc => {
-    const kept = docs.get(check.id);
-    if (kept) {
-      docs.delete(check.id);
-      docs.set(check.id, kept);
-      return kept;
-    }
-    const row = db.get<{ doc: Uint8Array }>("SELECT doc FROM file_checks WHERE id = ?", [check.id]);
-    const doc = new Y.Doc();
-    if (row && row.doc.byteLength > 0) Y.applyUpdate(doc, row.doc);
-    docs.set(check.id, doc);
-    evictDocs();
-    return doc;
-  };
-
-  const save = (check: FileCheck, doc: Y.Doc) => {
-    const alive = db.get<{ id: string }>(
-      "SELECT id FROM file_checks WHERE id = ? AND deleted_at IS NULL",
-      [check.id],
-    );
-    if (!alive) {
-      meta.delete(check.id);
-      return;
-    }
-    const at = options.now();
-    db.run("UPDATE file_checks SET doc = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL", [
-      Y.encodeStateAsUpdate(doc),
-      at,
-      check.id,
-    ]);
-    const updated = keepMeta({ ...check, updatedAt: at });
-    options.changed?.(updated);
-  };
-
-  /** Runs `change` on the check's document and keeps what it changed. */
-  const edit = <T>(targetId: string, change: (doc: Y.Doc) => T): T => {
-    const check = required(targetId);
-    const doc = loaded(check);
-    let changed = false;
-    const mark = () => {
-      changed = true;
-    };
-    doc.on("update", mark);
-    try {
-      const result = doc.transact(() => change(doc));
-      if (changed) {
-        const open = batches.get(check.id);
-        if (open) open.dirty = { check, doc };
-        else save(check, doc);
-      }
-      return result;
-    } finally {
-      doc.off("update", mark);
-    }
-  };
-
-  /** Runs `run` and writes the check's document once at the end when any edit changed it (#4232). */
-  const batch = <T>(targetId: string, run: () => T): T => {
-    const id = fileCheckIdOf(targetId);
-    if (id === null) return run();
-    const existing = batches.get(id);
-    const entry = existing ?? { depth: 0, dirty: null };
-    entry.depth += 1;
-    if (!existing) batches.set(id, entry);
-    let out: { value: T } | undefined;
-    let bodyError: unknown;
-    try {
-      out = { value: run() };
-    } catch (error) {
-      bodyError = error;
-    }
-    entry.depth -= 1;
-    let saveError: unknown;
-    let saveFailed = false;
-    if (entry.depth === 0) {
-      batches.delete(id);
-      try {
-        if (entry.dirty) save(entry.dirty.check, entry.dirty.doc);
-      } catch (error) {
-        saveFailed = true;
-        saveError = error;
-      } finally {
-        evictDocs();
-      }
-    }
-    if (!out) throw bodyError;
-    if (saveFailed) throw saveError;
-    return out.value;
-  };
+  const docs = createFileCheckDocs<FileCheck>({
+    db,
+    updateStore,
+    now: options.now,
+    required,
+    idOf: fileCheckIdOf,
+    onSaved(check, at) {
+      options.changed?.(keepMeta({ ...check, updatedAt: at }));
+    },
+    onGone(checkId) {
+      meta.delete(checkId);
+    },
+  });
 
   const content: CheckContent = {
-    read: (targetId, look) => look(loaded(required(targetId)).getXmlFragment(MIND_CONTENT_FIELD)),
+    read: (targetId, look) => look(docs.docOf(targetId).getXmlFragment(MIND_CONTENT_FIELD)),
     edit: (targetId, change) =>
-      edit(targetId, (doc) => change(doc.getXmlFragment(MIND_CONTENT_FIELD))),
-    readSettings: (targetId, look) => look(loaded(required(targetId)).getMap(MIND_SETTINGS_FIELD)),
+      docs.edit(targetId, (doc) => change(doc.getXmlFragment(MIND_CONTENT_FIELD))),
+    readSettings: (targetId, look) => look(docs.docOf(targetId).getMap(MIND_SETTINGS_FIELD)),
     editSettings: (targetId, change) =>
-      edit(targetId, (doc) => change(doc.getMap(MIND_SETTINGS_FIELD))),
-    batch,
+      docs.edit(targetId, (doc) => change(doc.getMap(MIND_SETTINGS_FIELD))),
+    batch: docs.batch,
   };
 
   return {
@@ -256,6 +169,12 @@ export function createFileChecks(options: FileChecksOptions) {
       const at = options.now();
       const id = options.newId();
       db.transaction(() => {
+        const replaced = db.all<{ id: string }>(
+          `SELECT id FROM file_checks
+           WHERE item_kind = ? AND item_id = ? AND version = ? AND deleted_at IS NULL`,
+          [kind, itemId, version],
+        );
+        for (const old of replaced) updateStore.softDelete(old.id, at);
         db.run(
           `UPDATE file_checks SET deleted_at = ?, updated_at = ?
            WHERE item_kind = ? AND item_id = ? AND version = ? AND deleted_at IS NULL`,
@@ -264,16 +183,13 @@ export function createFileChecks(options: FileChecksOptions) {
         db.run(
           `INSERT INTO file_checks (id, item_kind, item_id, version, doc, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [id, kind, itemId, version, Y.encodeStateAsUpdate(new Y.Doc()), at, at],
+          [id, kind, itemId, version, EMPTY_CHECK_DOC, at, at],
         );
       });
       for (const [keptId, kept] of meta) {
         if (kept.kind === kind && kept.itemId === itemId && kept.version === version) {
-          const open = batches.get(keptId);
-          if (open) open.dirty = null;
           meta.delete(keptId);
-          docs.get(keptId)?.destroy();
-          docs.delete(keptId);
+          docs.drop(keptId);
         }
       }
       return keepMeta(
@@ -290,7 +206,7 @@ export function createFileChecks(options: FileChecksOptions) {
 
     /** The whole document of a check, encoded as one update. */
     state(targetId: string): Uint8Array {
-      return Y.encodeStateAsUpdate(loaded(required(targetId)));
+      return Y.encodeStateAsUpdate(docs.docOf(targetId));
     },
 
     /** Takes back a check that never got its lines, so none stays half made. */
@@ -298,22 +214,21 @@ export function createFileChecks(options: FileChecksOptions) {
       const check = this.ofTarget(targetId);
       if (!check) return;
       const at = options.now();
-      db.run("UPDATE file_checks SET deleted_at = ?, updated_at = ? WHERE id = ?", [
-        at,
-        at,
-        check.id,
-      ]);
-      const open = batches.get(check.id);
-      if (open) open.dirty = null;
+      db.transaction(() => {
+        updateStore.softDelete(check.id, at);
+        db.run("UPDATE file_checks SET deleted_at = ?, updated_at = ? WHERE id = ?", [
+          at,
+          at,
+          check.id,
+        ]);
+      });
       meta.delete(check.id);
-      docs.get(check.id)?.destroy();
-      docs.delete(check.id);
+      docs.drop(check.id);
     },
 
     close(): void {
       meta.clear();
-      for (const doc of docs.values()) doc.destroy();
-      docs.clear();
+      docs.close();
     },
   };
 }
