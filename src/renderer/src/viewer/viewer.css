@@ -18,11 +18,11 @@
     right: 16px;
     z-index: 30;
   }
-  ::highlight(transcript-find) {
+  ::highlight(viewer-find) {
     background-color: var(--color-find);
     color: inherit;
   }
-  ::highlight(transcript-find-current) {
+  ::highlight(viewer-find-current) {
     background-color: var(--color-find-current);
     color: inherit;
   }
