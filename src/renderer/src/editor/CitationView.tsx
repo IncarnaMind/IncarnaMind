@@ -81,7 +81,7 @@ import { pageDate } from "../webPages";
 import { CardKeyHint } from "./CardKeyHint";
 import { CheckTheRest } from "./CheckTheRest";
 import { CitationGroupCard } from "./CitationGroupCard";
-import { ChangedWords, CitationQuotedWords } from "./CitationQuotedWords";
+import { ChangedWords, CitationQuotedWords, StandsAlone } from "./CitationQuotedWords";
 import { CitationRunPager, focusRunStep } from "./CitationRunPager";
 import { cameBack, enterCard, goingElsewhere, isSpaceKey, returnAtEnds } from "./cardFocus";
 import { citationCardActions } from "./citationCardActions";
@@ -624,6 +624,8 @@ export function CitationView({
         ? updateSentence
         : null,
     keepOld: recheckAsked && lookedAt ? keepOldVersion : null,
+    alone:
+      recheckAsked && citationUpdate.citationStandsAlone(editor, mindId, citationAt, wordsChanged),
     pageChecked: pageCheck,
     useDocumentWording,
   };
@@ -1080,6 +1082,7 @@ export function CitationView({
                 onOpen={openFromCard}
                 onUpdate={choices.update}
                 onKeep={choices.keepOld}
+                alone={choices.alone}
                 onPageChecked={choices.pageChecked}
                 onUseDocumentWording={choices.useDocumentWording}
                 otherCall={otherCall}
@@ -1130,6 +1133,7 @@ function CitationCard({
   onOpen,
   onUpdate,
   onKeep,
+  alone,
   onPageChecked,
   onUseDocumentWording,
   otherCall,
@@ -1166,6 +1170,8 @@ function CitationCard({
   /** Null where it isn't offered; with either, the card offers them in place of Open. */
   onUpdate: (() => void) | null;
   onKeep: (() => void) | null;
+  /** Its paragraph holds no sentence to update, said in place of Update the sentence. */
+  alone: boolean;
   /** Matches the page: null where the User can't check it, such as an Answer in the assistant (#535). */
   onPageChecked: (() => void) | null;
   /** Use the Document's wording: null where the quote differs in more than its marks, or can't be changed. */
@@ -1404,6 +1410,7 @@ function CitationCard({
               )}
             </>
           )}
+          {alone && <StandsAlone />}
         </div>
       )}
       {attributes.verdict && (
