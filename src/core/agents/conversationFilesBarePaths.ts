@@ -97,8 +97,9 @@ function matchesAnyRoot(
   allowFileUrlSlash: boolean,
 ): boolean {
   const full = foldFileKey(safeDecode(rawCandidate).replaceAll("\\", "/"));
+  // Trim any trailing incomplete `%` or multi-byte UTF-8 `%XX%YY` sequence before prefix-matching.
   const prefix = foldFileKey(
-    safeDecode(rawCandidate.replace(/%[0-9a-fA-F]?$/, "")).replaceAll("\\", "/"),
+    safeDecode(rawCandidate.replace(/(?:%[0-9a-fA-F]{0,2})+$/, "")).replaceAll("\\", "/"),
   );
   for (const root of libraryRoots) {
     const forms = allowFileUrlSlash && WINDOWS_DRIVE.test(root) ? [root, `/${root}`] : [root];
@@ -170,8 +171,10 @@ export function couldExtendBarePath(
   record(findRootPrefixHoldback(line, libraryRoots));
 
   const libLower = resolver.libraryDir.toLowerCase();
-  const libSeg = findLastLibrarySegment(line, 0, line.length, resolver.libraryDir);
-  if (libSeg !== -1) {
+  let libSearchTo = line.length;
+  while (libSearchTo > 0) {
+    const libSeg = findLastLibrarySegment(line, 0, libSearchTo, resolver.libraryDir);
+    if (libSeg === -1) break;
     const prev = libSeg > 0 ? line[libSeg - 1] : undefined;
     if (prev === "/" || prev === "\\") {
       if (libSeg >= 2 && line[libSeg - 2] === "." && isPathBoundaryChar(line[libSeg - 3])) {
@@ -180,12 +183,13 @@ export function couldExtendBarePath(
     } else if (isPathBoundaryChar(prev)) {
       record(libSeg);
     }
+    libSearchTo = libSeg;
   }
 
-  const tailToken = /([A-Za-z0-9_./\\:-]+)$/.exec(line);
-  if (tailToken?.[1]) {
-    const token = tailToken[1].toLowerCase();
-    const tokenStart = line.length - token.length;
+  let tokenStart = line.length;
+  while (tokenStart > 0 && !isPathBoundaryChar(line[tokenStart - 1])) tokenStart -= 1;
+  if (tokenStart < line.length) {
+    const token = line.slice(tokenStart).toLowerCase();
     const stripped = token.replace(/^\.[\\/]/, "");
     if (
       "file://".startsWith(token) ||
@@ -218,9 +222,15 @@ export function sanitizeBarePaths(
     const nl = segment.lastIndexOf("\n", tokenStart);
     if (nl + 1 > lineStart) lineStart = nl + 1;
     const searchFrom = Math.max(pos, lineStart);
-    const libPos = findLastLibrarySegment(segment, searchFrom, tokenStart, resolver.libraryDir);
-    if (libPos === -1) continue;
-    const found = findBarePathStart(segment, searchFrom, libPos, tokenEnd, resolver);
+    let found: { readonly start: number; readonly hit: ConversationFileLookup } | null = null;
+    let segSearchTo = tokenStart;
+    while (segSearchTo > searchFrom) {
+      const libPos = findLastLibrarySegment(segment, searchFrom, segSearchTo, resolver.libraryDir);
+      if (libPos === -1) break;
+      found = findBarePathStart(segment, searchFrom, libPos, tokenEnd, resolver);
+      if (found) break;
+      segSearchTo = libPos;
+    }
     if (!found) continue;
     // While streaming, hold a bare path at the buffer edge so a split `#L…` or `:line` stays attached.
     if (atEndOfStream && PENDING_LINE_SUFFIX.test(segment.slice(tokenEnd))) {

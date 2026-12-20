@@ -10,6 +10,41 @@ import { type ConversationFileLookup, foldFileKey } from "./conversationFilesPat
 
 export { type ConversationFilesReplyResolver, type ParsedLibraryTarget, parseLibraryTarget };
 
+export interface ConversationFilesLookupSource {
+  libraryDir(conversationId: string): string | null;
+  roots?(conversationId: string): readonly string[];
+  lookup(
+    conversationId: string,
+    rawPath: string,
+    options?: { readonly allowRelative?: boolean; readonly includeHistorical?: boolean },
+  ): ConversationFileLookup | null;
+}
+
+export function replyFileResolver(
+  files: ConversationFilesLookupSource | undefined,
+  conversationId: string | undefined,
+): ConversationFilesReplyResolver | undefined {
+  if (!files || !conversationId) return undefined;
+  const libraryDir = files.libraryDir(conversationId);
+  if (!libraryDir) return undefined;
+  const roots = files.roots?.(conversationId);
+  return {
+    libraryDir,
+    ...(roots && roots.length > 0 && { roots }),
+    lookup: (rawPath) =>
+      files.lookup(conversationId, rawPath, { allowRelative: true, includeHistorical: true }),
+  };
+}
+
+export const cleanConversationText = (
+  files: ConversationFilesLookupSource | undefined,
+  conversationId: string,
+): ((raw: string, landed: boolean) => string) | undefined => {
+  if (!files) return undefined;
+  return (raw: string, landed: boolean): string =>
+    sanitizeLibraryLinksInReply(raw, landed, replyFileResolver(files, conversationId));
+};
+
 const MAX_LINK_SPAN = 1024;
 
 function isPathOrCopyFileName(

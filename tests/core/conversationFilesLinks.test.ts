@@ -6,6 +6,7 @@ import type { OwnAiRunner } from "../../src/core/adapters";
 import { lookupConversationFile } from "../../src/core/agents/conversationFilesPaths";
 import { planConversationFiles } from "../../src/core/agents/conversationFilesPlan";
 import { stripRawHandlesFromReply } from "../../src/core/agents/conversationFilesPrompt";
+import { cleanConversationText } from "../../src/core/agents/conversationFilesReply";
 import { nextCleanDelta } from "../../src/core/agents/replyWritingTypes";
 import { ALL_SHARED_ID, type NoteDraftEvent, type NoteTurnEvent } from "../../src/core/api";
 import { createConversationFilesStore } from "../../src/main/conversationFiles";
@@ -28,6 +29,7 @@ function fixtureResolver() {
     folders: [
       { id: "f-ops", name: "Operations", parentId: null },
       { id: "f-hash", name: "Folder #1", parentId: null },
+      { id: "f-lib", name: "Library", parentId: null },
       { id: "f-zh", name: "市政报告", parentId: null },
     ],
     documents: [
@@ -68,6 +70,15 @@ function fixtureResolver() {
         size: 14_000,
       },
       {
+        id: "doc-nested-lib",
+        name: "Handbook.pdf",
+        kind: "pdf",
+        folderId: "f-lib",
+        contentHash: "h-lib",
+        contentKey: "k-lib",
+        size: 10_000,
+      },
+      {
         id: "doc-zh",
         name: "2026年市政运营评估报告.pdf",
         kind: "pdf",
@@ -104,6 +115,9 @@ function fixtureResolver() {
   const csharpEntry = plan.entries.find(
     (e) => e.kind === "document" && e.documentId === "doc-csharp",
   );
+  const nestedLibEntry = plan.entries.find(
+    (e) => e.kind === "document" && e.documentId === "doc-nested-lib",
+  );
   const zhEntry = plan.entries.find((e) => e.kind === "document" && e.documentId === "doc-zh");
   const noteEntry = plan.entries.find((e) => e.kind === "note" && e.mindId === "note-board");
   const zhNoteEntry = plan.entries.find((e) => e.kind === "note" && e.mindId === "note-zh");
@@ -112,6 +126,7 @@ function fixtureResolver() {
     !dupEntry ||
     !hashEntry ||
     !csharpEntry ||
+    !nestedLibEntry ||
     !zhEntry ||
     !noteEntry ||
     !zhNoteEntry
@@ -135,6 +150,7 @@ function fixtureResolver() {
     dupEntry,
     hashEntry,
     csharpEntry,
+    nestedLibEntry,
     zhEntry,
     noteEntry,
     zhNoteEntry,
@@ -287,7 +303,8 @@ describe("sanitizing mirrored library links and paths in replies (#4392)", () =>
   });
 
   it("sanitizes Documents and Folders with # in their name, embedded paths in link text, and autolinks", () => {
-    const { convRoot, resolver, muniEntry, hashEntry, csharpEntry } = fixtureResolver();
+    const { convRoot, plan, resolver, muniEntry, hashEntry, csharpEntry, nestedLibEntry } =
+      fixtureResolver();
     const encodedRoot = "/Users/tester/App%20Support/conversations/conv-1";
     const hashFileUrl = `file://${encodedRoot}/${hashEntry.fullRelPath}#L10-L12`;
 
@@ -310,6 +327,52 @@ describe("sanitizing mirrored library links and paths in replies (#4392)", () =>
     expect(stripRawHandlesFromReply(`See ${csharpEntry.fullRelPath}#L3.`, true, resolver)).toBe(
       "See C# Guide.pdf.",
     );
+
+    // file:// URL with trailing :N line suffix and Folder named "Library" (`library/Library/...`).
+    expect(
+      stripRawHandlesFromReply(
+        `See [review](file://${encodedRoot}/${muniEntry.fullRelPath}:12) and ${nestedLibEntry.fullRelPath}.`,
+        true,
+        resolver,
+      ),
+    ).toBe("See review and Handbook.pdf.");
+
+    // Incomplete multi-byte UTF-8 percent sequence in a Chinese conversation root stays held.
+    const zhRoot = "/Users/张/conversations/conv-1";
+    const zhRootResolver = {
+      libraryDir: plan.libraryDir,
+      roots: [zhRoot],
+      lookup: (rawPath: string) =>
+        lookupConversationFile(plan, rawPath, { roots: [zhRoot], allowRelative: true }),
+    };
+    const zhRootUrl = `See file:///Users/${encodeURIComponent("张")}/conversations/conv-1/${muniEntry.fullRelPath}.`;
+    let prevZhRoot = "";
+    for (let i = 1; i <= zhRootUrl.length; i += 1) {
+      const preview = stripRawHandlesFromReply(zhRootUrl.slice(0, i), false, zhRootResolver);
+      expect(preview).not.toContain("file://");
+      expect(preview.startsWith(prevZhRoot)).toBe(true);
+      prevZhRoot = preview;
+    }
+    expect(stripRawHandlesFromReply(zhRootUrl, true, zhRootResolver)).toBe(
+      "See Municipal Operations Review 2026.pdf.",
+    );
+
+    // cleanConversationText preserves minted Note Citations for propose_changes and is off when files are off.
+    expect(cleanConversationText(undefined, "conv-1")).toBeUndefined();
+    const cleanWriting = cleanConversationText(
+      {
+        libraryDir: () => plan.libraryDir,
+        roots: () => [convRoot],
+        lookup: (_cid, rawPath) => resolver.lookup(rawPath),
+      },
+      "conv-1",
+    );
+    expect(
+      cleanWriting?.(
+        `Summary [cite:abcd1234] from [review](file://${encodedRoot}/${muniEntry.fullRelPath}#L5).`,
+        true,
+      ),
+    ).toBe("Summary [cite:abcd1234] from review.");
 
     // Link text containing an embedded library/ path plus extra words.
     expect(
@@ -519,7 +582,8 @@ describe("sanitizing mirrored library links and paths in replies (#4392)", () =>
             "Key finding in ",
             "file",
             `://${dir}/${rel}#L1-L2 and `,
-            "[cite:abcd1234].",
+            "li",
+            `${rel.slice(2)}.`,
             " After.",
           ];
           let acc = "";
@@ -640,14 +704,15 @@ describe("sanitizing mirrored library links and paths in replies (#4392)", () =>
         .filter((e): e is Extract<NoteDraftEvent, { kind: "delta" }> => e.kind === "delta")
         .flatMap((e) => e.parts.map((p) => p.textDelta ?? ""))
         .join("");
-      expect(streamedDraftText).toBe("Key finding in Municipal-Review and. After.");
+      expect(streamedDraftText).toBe(
+        "Key finding in Municipal-Review and Municipal-Review. After.",
+      );
       expect(streamedDraftText).not.toContain("file://");
       expect(streamedDraftText).not.toContain("library/");
-      expect(streamedDraftText).not.toContain("[cite:");
 
       await client.settled();
       const noteText = readMind(client).textContent;
-      expect(noteText).toContain("Key finding in Municipal-Review and. After.");
+      expect(noteText).toContain("Key finding in Municipal-Review and Municipal-Review. After.");
       expect(noteText).not.toContain("file://");
       expect(noteText).not.toContain("library/");
       for (const snap of liveNoteSnapshots) {

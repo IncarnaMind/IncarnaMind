@@ -49,6 +49,21 @@ function normalizeFileUrl(url: string): string {
   return /^\/[A-Za-z]:[/\\]/.test(decoded) ? decoded.slice(1) : decoded;
 }
 
+function stripTrailingColonLine(
+  path: string,
+  lineFrom: number | undefined,
+  lineTo: number | undefined,
+): { readonly path: string; readonly lineFrom?: number; readonly lineTo?: number } {
+  if (lineFrom !== undefined) return { path, lineFrom, ...(lineTo !== undefined && { lineTo }) };
+  const colon = TRAILING_COLON_LINE.exec(path);
+  if (!colon || colon.index <= 2) return { path };
+  return {
+    path: path.slice(0, colon.index),
+    lineFrom: Number(colon[1]),
+    ...(colon[2] && { lineTo: Number(colon[2]) }),
+  };
+}
+
 /**
  * Parses a Markdown link destination or bare path into a file path plus any `#L…` / `:line` range.
  * Non-`file:` URLs (such as `https://` or `mailto:`) return null.
@@ -76,34 +91,27 @@ export function parseLibraryTarget(rawTarget: string): ParsedLibraryTarget | nul
   if (target === "") return null;
 
   if (FILE_SCHEME.test(target)) {
-    const path = normalizeFileUrl(target);
+    const stripped = stripTrailingColonLine(normalizeFileUrl(target), lineFrom, lineTo);
     const withoutFragment = rawWithoutFragment ? normalizeFileUrl(rawWithoutFragment) : undefined;
     return {
-      path,
-      ...(withoutFragment && withoutFragment !== path && { withoutFragment }),
-      ...(lineFrom !== undefined && { lineFrom }),
-      ...(lineTo !== undefined && { lineTo }),
+      path: stripped.path,
+      ...(withoutFragment && withoutFragment !== stripped.path && { withoutFragment }),
+      ...(stripped.lineFrom !== undefined && { lineFrom: stripped.lineFrom }),
+      ...(stripped.lineTo !== undefined && { lineTo: stripped.lineTo }),
     };
   }
 
   if (OTHER_SCHEME.test(target) && !WINDOWS_DRIVE.test(target)) return null;
 
-  if (lineFrom === undefined) {
-    const colon = TRAILING_COLON_LINE.exec(target);
-    if (colon && colon.index > 2) {
-      lineFrom = Number(colon[1]);
-      if (colon[2]) lineTo = Number(colon[2]);
-      target = target.slice(0, colon.index);
-    }
-  }
-  const decoded = safeDecode(target);
+  const stripped = stripTrailingColonLine(target, lineFrom, lineTo);
+  const decoded = safeDecode(stripped.path);
   const decodedWithoutFragment = rawWithoutFragment ? safeDecode(rawWithoutFragment) : undefined;
   return {
-    path: target,
-    ...(decoded !== target && { decodedPath: decoded }),
+    path: stripped.path,
+    ...(decoded !== stripped.path && { decodedPath: decoded }),
     ...(decodedWithoutFragment && { withoutFragment: decodedWithoutFragment }),
-    ...(lineFrom !== undefined && { lineFrom }),
-    ...(lineTo !== undefined && { lineTo }),
+    ...(stripped.lineFrom !== undefined && { lineFrom: stripped.lineFrom }),
+    ...(stripped.lineTo !== undefined && { lineTo: stripped.lineTo }),
   };
 }
 

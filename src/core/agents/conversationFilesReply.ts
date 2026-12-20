@@ -1,7 +1,7 @@
 import type { Logger } from "../adapters";
 import type { Citation, NoteCitation, NoteTurnReading, SearchScope } from "../api";
 import type { AgentNoteFolderParts } from "./access";
-import type { ConversationFilesReplyResolver } from "./conversationFilesLinks";
+import { cleanConversationText, replyFileResolver } from "./conversationFilesLinks";
 import type { ConversationPlaceLookup } from "./conversationFilesLook";
 import type { ConversationFileLookup } from "./conversationFilesPlan";
 import {
@@ -160,29 +160,7 @@ export interface TurnReplySources {
   ): NoteCitation[];
 }
 
-export function replyFileResolver(
-  files: ConversationFilesTurnHooks | undefined,
-  conversationId: string | undefined,
-): ConversationFilesReplyResolver | undefined {
-  if (!files || !conversationId) return undefined;
-  const libraryDir = files.libraryDir(conversationId);
-  if (!libraryDir) return undefined;
-  const roots = files.roots?.(conversationId);
-  return {
-    libraryDir,
-    ...(roots && roots.length > 0 && { roots }),
-    lookup: (rawPath) =>
-      files.lookup(conversationId, rawPath, { allowRelative: true, includeHistorical: true }),
-  };
-}
-
-export const cleanConversationText = (
-  files: ConversationFilesTurnHooks | undefined,
-  conversationId: string,
-) => {
-  return (raw: string, landed: boolean): string =>
-    stripRawHandlesFromReply(raw, landed, replyFileResolver(files, conversationId));
-};
+export { cleanConversationText, replyFileResolver };
 
 export function resolveTurnReply(
   sources: TurnReplySources,
