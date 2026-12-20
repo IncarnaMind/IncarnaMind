@@ -2,7 +2,7 @@
   "src/core/adapters.ts": 802,
   "src/core/agentFiles/handOver.ts": 1135,
   "src/core/agentFiles/index.ts": 441,
-  "src/core/agents/access.ts": 14712,
+  "src/core/agents/access.ts": 7988,
   "src/core/agents/ask.ts": 778,
   "src/core/agents/canvases.ts": 373,
   "src/core/agents/clientDefinitions.ts": 496,
