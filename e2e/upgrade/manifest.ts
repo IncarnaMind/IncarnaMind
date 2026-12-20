@@ -40,6 +40,8 @@ export interface Manifest {
   conversations: {
     mindId: string;
     conversationId: string;
+    pairingId: string;
+    client: string | null;
     turns: { request: string; reply: string; outcome: string; client: string | null }[];
   }[];
   skills: string[];
@@ -90,7 +92,7 @@ export async function takeManifest(window: Page): Promise<Manifest> {
           core.getSettings(),
           core.getLibrary(),
           core.listMeetings(),
-          core.listNoteConversations(),
+          core.noteConversations(),
         ]);
       const notes = [];
       for (const mind of minds) {
@@ -107,10 +109,12 @@ export async function takeManifest(window: Page): Promise<Manifest> {
       }
       const turns = [];
       for (const conversation of conversations) {
-        const held = await core.noteTurnsForMind(conversation.mindId);
+        const held = await core.noteConversation(conversation.id);
         turns.push({
-          mindId: conversation.mindId,
-          conversationId: conversation.conversationId,
+          mindId: conversation.notes[0]?.mindId ?? "",
+          conversationId: conversation.id,
+          pairingId: conversation.pairingId,
+          client: conversation.client ?? null,
           turns: held.map((turn) => ({
             request: turn.request,
             reply: turn.reply,
