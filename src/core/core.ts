@@ -269,6 +269,7 @@ import { createCheckRecord } from "./checkRecord";
 import { markReadSet } from "./checkRecord/markReadSet";
 import { createWallGate, NO_READING_REASONS, withheldDocumentLabel } from "./checkRecord/wallGate";
 import { createCitationStyles } from "./citationStyles";
+import { createCitedIn } from "./citedIn";
 import { type CitedPages, type CitedPlace, createCitedPages } from "./citedPages";
 import { createConnectors } from "./connectors";
 import { connectorDirectory } from "./connectors/directory";
@@ -513,7 +514,7 @@ import { createTimings } from "./timing/timings";
 import { createPublicFetch } from "./documents/web/fetcher";
 import { createCloudTranscription } from "./transcription/cloud/routes";
 import { createTranscriptionModel, KEEPS_UP, QWEN3_ASR_0_6B } from "./transcription/model";
-import { createSpeakerModel } from "./transcription/speakerModel";
+import { createSpeakerModel, speakerThreads } from "./transcription/speakerModel";
 import { transcriptionSpeeds } from "./transcription/speeds";
 import { inToldSpelling, wordsInToldSpelling } from "./transcription/spelling";
 import { createUnsavedChanges, unsavedReason } from "./unsavedChanges";
@@ -1159,6 +1160,9 @@ export function createCore(adapters: CoreAdapters): Core {
     }
   };
   let noteReadAgain: ((mindId: string) => void) | undefined;
+  const citedIn = createCitedIn(db, content, (notes) =>
+    events.emit("citations.changed", { notes }),
+  );
   const mindIndex = createMindIndex({
     db,
     now,
@@ -1168,6 +1172,7 @@ export function createCore(adapters: CoreAdapters): Core {
         noteReadAgain?.(mindId);
       } finally {
         reframed.keep(mindId);
+        citedIn.read(mindId);
       }
     },
     reportError: (error) => console.error(error),
@@ -2839,7 +2844,6 @@ export function createCore(adapters: CoreAdapters): Core {
     const scopedSet = scoped === null ? null : new Set(scoped);
     const seen =
       scopedSet === null ? listedRows : listedRows.filter((row) => scopedSet.has(row.id));
-    const docTags = tags.linksByDocument();
     const walls = library.folders().filter((folder) => folder.keepInside).length;
     return libraryLists({
       source:
@@ -2852,7 +2856,7 @@ export function createCore(adapters: CoreAdapters): Core {
           : walls > 0
             ? { kind: "left-out", folders: walls }
             : { kind: "library" },
-      documents: seen.map((row) => ({ ...row, tags: docTags.get(row.id) ?? [] })),
+      documents: seen,
       folders: library.folders().filter((folder) => sees(folder.id)),
       folderOf: new Map(
         library
@@ -2861,7 +2865,6 @@ export function createCore(adapters: CoreAdapters): Core {
             groupId === null ? [] : [[documentId, groupId] as const],
           ),
       ),
-      tagNames: new Map(tags.list().map((tag) => [tag.id, tag.name])),
       notes: minds
         .list()
         .filter((mind) => mind.id !== mindId && sees(mind.folderId))
@@ -2926,11 +2929,9 @@ export function createCore(adapters: CoreAdapters): Core {
     );
     // A meeting is counted once, as its Note (#2528, #3384).
     const grantedIds = new Set(documentIds);
-    const docTags = tags.linksByDocument();
     const listed = documents
       .rows()
-      .filter((document) => grantedIds.has(document.id) && document.meetingMindId === null)
-      .map((document) => ({ ...document, tags: docTags.get(document.id) ?? [] }));
+      .filter((document) => grantedIds.has(document.id) && document.meetingMindId === null);
     return libraryLists({
       source,
       documents: listed,
@@ -2941,7 +2942,6 @@ export function createCore(adapters: CoreAdapters): Core {
           return folder ? [[documentId, folder] as const] : [];
         }),
       ),
-      tagNames: new Map(tags.list().map((tag) => [tag.id, tag.name])),
       notes: minds
         .list()
         .filter((mind) => mindIds.includes(mind.id))
@@ -4052,6 +4052,7 @@ export function createCore(adapters: CoreAdapters): Core {
     forgotten: (ids) => {
       layouts.forgetClosed(ids);
       aiUse.forget(ids);
+      citedIn.forget(ids);
     },
     foldersRestored: (folderIds) => {
       const live = library.folders();
@@ -4568,12 +4569,19 @@ export function createCore(adapters: CoreAdapters): Core {
       return transcriptionModel.vadFile();
     },
   });
+  let recording = false;
   const speakerModel =
     adapters.speakerSeparator &&
     createSpeakerModel({
       dataDir,
       sources: modelSources,
       ...(adapters.speakerModelSource && { source: adapters.speakerModelSource }),
+      threads: () =>
+        speakerThreads({
+          cores: adapters.cores,
+          recording,
+          onBattery: adapters.onBattery?.(),
+        }),
       log: adapters.log ?? silentLogger,
     });
   const speakerPass =
@@ -4736,7 +4744,6 @@ export function createCore(adapters: CoreAdapters): Core {
   transcripts?.dropPurged();
   // Meetings (#135): while audio is being captured, background model work holds back.
   let reviewMeetingChanged = () => {};
-  let recording = false;
   let readingHeld = adapters.readingHeldUntil !== undefined;
   if (adapters.readingHeldUntil) {
     documents.hold(true);
@@ -7055,7 +7062,6 @@ export function createCore(adapters: CoreAdapters): Core {
       readMindScope: (mindId) => content.readSettings(mindId, mindScopeIn),
       agents,
       library,
-      tags: () => tags.list(),
       documents: (ids) => documents.getMany(ids),
     }),
     noteFolderParts: (pairingId, mindId, startedVersion, deliveryVerified) =>
@@ -7423,6 +7429,7 @@ export function createCore(adapters: CoreAdapters): Core {
     log: adapters.log ?? silentLogger,
   });
   mindIndex.start();
+  citedIn.start();
   leftEmptyNotes.purge();
 
   // Async on purpose: the renderer reaches these over IPC, and a future hosted core may be remote.
@@ -7543,6 +7550,7 @@ export function createCore(adapters: CoreAdapters): Core {
       });
     },
     listMinds: async () => listedMinds(),
+    listCitedIn: async () => citedIn.list(),
     renameMind: async (mindId, title) => {
       const mind = minds.rename(mindId, title);
       mindsChanged();
@@ -9887,6 +9895,7 @@ export function createCore(adapters: CoreAdapters): Core {
       checkpoints.close();
       aiUse.close();
       mindIndex.close();
+      citedIn.close();
       reframed.close();
       events.clear();
       content.closeAll();

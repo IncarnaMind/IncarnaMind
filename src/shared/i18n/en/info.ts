@@ -1,6 +1,9 @@
 export const messages = {
   "info.added": "Added",
   "info.address": "Address",
+  "info.citedIn": "Cited in",
+  "info.citedIn.notes.one": "1 note",
+  "info.citedIn.notes.other": "{count} notes",
   "info.computerDate": "{date} {whose}",
   "info.convertedFrom": "Converted from",
   "info.copied": "Copied",

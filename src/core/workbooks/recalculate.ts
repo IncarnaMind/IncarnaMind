@@ -40,6 +40,7 @@ import {
   isError,
   isMatrix,
   isReference,
+  joinPair,
   type Matrix,
   matrix,
   NAME,
@@ -48,7 +49,6 @@ import {
   Refusal,
   type Scalar,
   toNumber,
-  toText,
   VALUE,
   type Value,
 } from "./values";
@@ -400,13 +400,7 @@ function argument(node: FormulaNode, context: Evaluation): Arg {
 }
 
 function arithmetic(operator: string, a: Scalar, b: Scalar): Scalar {
-  if (operator === "&") {
-    const left = toText(a);
-    const right = toText(b);
-    if (isError(left)) return left;
-    if (isError(right)) return right;
-    return left + right;
-  }
+  if (operator === "&") return joinPair(a, b);
   if (["=", "<>", "<", ">", "<=", ">="].includes(operator)) {
     if (isError(a)) return a;
     if (isError(b)) return b;
@@ -638,7 +632,7 @@ class Pace {
   async step(): Promise<void> {
     if ((++this.count & 15) !== 0) return;
     const now = performance.now();
-    if (now - this.sliceStart < SLICE_MS) return;
+    if (now - this.sliceStart < SLICE_MS && !this.signal?.aborted) return;
     await yieldNow();
     if (this.signal?.aborted) throw abortError();
     if (performance.now() - this.started > MAX_RUN_MS) this.stopped = true;

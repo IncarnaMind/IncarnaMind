@@ -9,11 +9,34 @@ import { handlePictureResizeKey, isResizablePicture } from "./pictureResize";
 
 const openNotes = new Set<Editor>();
 
-export function noteHolding(blockId: string): Editor | null {
+export function noteHolding(blockId: string, mindId?: string): Editor | null {
   for (const editor of openNotes) {
-    if (!editor.isDestroyed && findBlock(editor.state.doc, blockId)) return editor;
+    if (editor.isDestroyed) continue;
+    if (
+      mindId !== undefined &&
+      editor.view.dom.closest("[data-mind-id]")?.getAttribute("data-mind-id") !== mindId
+    )
+      continue;
+    if (findBlock(editor.state.doc, blockId)) return editor;
   }
   return null;
+}
+
+/** Resolves with the open note that holds the Block, once its Mind shows; null if it doesn't. */
+export function noteShowing(
+  blockId: string,
+  mindId?: string,
+  timeoutMs = 5_000,
+): Promise<Editor | null> {
+  const until = performance.now() + timeoutMs;
+  return new Promise((resolve) => {
+    const look = () => {
+      const editor = noteHolding(blockId, mindId);
+      if (editor || performance.now() > until) resolve(editor);
+      else requestAnimationFrame(look);
+    };
+    look();
+  });
 }
 
 /** The note the element is in, whose own undo ⌘Z reaches there. */

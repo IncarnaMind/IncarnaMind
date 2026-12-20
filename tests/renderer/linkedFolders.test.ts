@@ -7,6 +7,7 @@ import {
   formatDuration,
   linkedFolderRowState,
   rowStateLabel,
+  unreadableFoldersMessageKey,
 } from "../../src/renderer/src/linkedFolders";
 import { formatBytes } from "../../src/shared/bytes";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
@@ -88,6 +89,36 @@ describe("a Linked folder's row state", () => {
       expect(rowStateLabel(state, zh, "zh-CN")?.short).toBe("无权访问");
     }
     expect(linkedFolderRowState(folder({ status: "unavailable" }), true).kind).toBe("unavailable");
+  });
+
+  // protects=subfolder listing failures say "isn't allowed to read" only for EACCES and EPERM, and use can't-read wording for other errors such as EIO in both English and Chinese; fails_when=an I/O error is shown as "not allowed to read"
+  test("unreadable subfolder wording says not allowed only for EACCES and EPERM", () => {
+    for (const code of ["EACCES", "EPERM"]) {
+      const oneKey = unreadableFoldersMessageKey({ first: "Taxes", count: 1, codes: [code] });
+      expect(en(oneKey, { folder: "Taxes", count: "1" })).toBe(
+        "IncarnaMind isn’t allowed to read “Taxes” in this folder.",
+      );
+      expect(zh(oneKey, { folder: "Taxes", count: "1" })).toBe(
+        "IncarnaMind 无权读取其中的“Taxes”。",
+      );
+    }
+    const ioOne = unreadableFoldersMessageKey({ first: "Taxes", count: 1, codes: ["EIO"] });
+    expect(en(ioOne, { folder: "Taxes", count: "1" })).toBe(
+      "IncarnaMind couldn’t read “Taxes” in this folder.",
+    );
+    expect(zh(ioOne, { folder: "Taxes", count: "1" })).toBe("IncarnaMind 无法读取其中的“Taxes”。");
+
+    const ioMany = unreadableFoldersMessageKey({
+      first: "Accounts/Bank",
+      count: 2,
+      codes: ["EACCES", "EIO"],
+    });
+    expect(en(ioMany, { folder: "Accounts/Bank", count: "2" })).toBe(
+      "IncarnaMind couldn’t read 2 folders in this folder, “Accounts/Bank” among them.",
+    );
+    expect(zh(ioMany, { folder: "Accounts/Bank", count: "2" })).toBe(
+      "IncarnaMind 无法读取其中的 2 个文件夹，包括“Accounts/Bank”。",
+    );
   });
 
   test("online-only files show once everything else is indexed, ahead of an empty folder", () => {

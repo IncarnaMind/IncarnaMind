@@ -189,6 +189,20 @@ describe("prepareChatModel, Ollama errors, stream errors and loaded check", () =
       name: ChatNotReadyError.name,
       readiness: expect.objectContaining({ reason: "api-key-unreadable" }),
     });
+
+    // Keychain becomes unreadable while consent is granted -> prepareModel re-reads key at L1525 and throws api-key-unreadable.
+    unreadable = false;
+    if (cloud.service) await coreUnreadable.revokeConsent("chat", cloud.service.id);
+    coreUnreadable.on("consent.requested", (asked) => {
+      unreadable = true;
+      void coreUnreadable.respondToConsent(asked.requestId, true);
+    });
+    await expect(
+      coreUnreadable.prepareChatModel({ providerId: cloud.id, modelId: "claude-haiku-5-5" }),
+    ).rejects.toMatchObject({
+      name: ChatNotReadyError.name,
+      readiness: expect.objectContaining({ reason: "api-key-unreadable" }),
+    });
   });
 
   test("checks Ollama /api/ps loaded status, strips reasoning parts, shapes nested errors and flags stream rate limits", async () => {

@@ -443,7 +443,7 @@ export function createAgentServer(
       title: "Search Documents",
       description:
         "Search Documents; returns Passages (passageId, Location, text). Pass `cited: true` for Notes, replies or report_check to get `[:…]` sentence handles directly (skip `cite`). Page 2 for more. A result's `more`: its Document's other matching Passages (read_passages with its documentId). Same facts from many Documents: one call with `phrases`, never a search each.",
-      inputSchema: z.object({
+      inputSchema: z.strictObject({
         query: z.string().optional().describe("Words to look for."),
         phrases: z
           .array(z.string())
@@ -696,7 +696,7 @@ export function createAgentServer(
       title: "List Notes",
       description:
         "List shared Folders with their Documents and Notes (newest first). What is in no Folder is one entry with an empty name.",
-      inputSchema: z.object({ after: z.string().optional() }),
+      inputSchema: z.strictObject({ after: z.string().optional() }),
       outputSchema: z.object({
         folders: z.array(
           z.object({
@@ -1082,7 +1082,7 @@ export function createAgentServer(
     "run_analysis",
     {
       title: "Run code over a file or the Library's lists",
-      description: `Run Python in IncarnaMind, on this computer, for a figure no Passage states: a total, average or count over a whole sheet or CSV file, or a count of the Documents, Folders or Notes you may read. An input is {name, documentId} of the file, or {name, passageId} of a Passage of it (either reads the whole sheet, row 1 its headings), or {name, library}: "documents" (name, kind: ${Object.keys(DOCUMENT_KINDS).join("/")}, folder, folder_path, tags), "folders" (name, inside, path, documents) or "notes" (name, folder, folder_path), rows you never see. The code reads inputs["name"], a pandas DataFrame, and gives each figure with result("name", value). Returns the run's id, to name in report_check.`,
+      description: `Run Python in IncarnaMind, on this computer, for a figure no Passage states: a total, average or count over a whole sheet or CSV file, or a count of the Documents, Folders or Notes you may read. An input is {name, documentId} of the file, or {name, passageId} of a Passage of it (either reads the whole sheet, row 1 its headings), or {name, library}: "documents" (name, kind: ${Object.keys(DOCUMENT_KINDS).join("/")}, folder, folder_path), "folders" (name, inside, path, documents) or "notes" (name, folder, folder_path), rows you never see. The code reads inputs["name"], a pandas DataFrame, and gives each figure with result("name", value). Returns the run's id, to name in report_check.`,
       inputSchema: z.object({
         title: z.string().optional(),
         inputs: z

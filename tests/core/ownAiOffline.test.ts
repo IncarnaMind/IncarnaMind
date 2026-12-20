@@ -12,7 +12,7 @@ import { failureProblemText } from "../../src/renderer/src/components/noteAsk/no
 import { sendsAgain } from "../../src/renderer/src/components/noteAsk/sendsAgain";
 import { type MessageKey, type MessageParams, translate } from "../../src/shared/i18n";
 import { buildAgentShim } from "../helpers/agents";
-import { LOG, runner, written } from "../helpers/ownRunShared";
+import { gate, LOG, runner, written } from "../helpers/ownRunShared";
 
 const en = (key: MessageKey, params?: MessageParams) => translate("en", key, params);
 const zh = (key: MessageKey, params?: MessageParams) => translate("zh-CN", key, params);
@@ -80,6 +80,73 @@ describe("a request that fails while the computer is offline", () => {
         "Claude Code couldn’t connect. Check your internet connection.",
       );
       expect(zh(key, { agent: "Claude Code" })).toBe("Claude Code 无法连接。请检查网络连接。");
+    }
+  });
+
+  // protects=pressing Stop on a turn while offline never reads the graceful Stop's "other" failure as offline even when endedTurnOutcome falls back to answeredOf; fails_when=a stopped turn while offline ends with problem "offline" ("Codex couldn't connect")
+  it("leaves a graceful Stop out of the offline reading when endedTurnOutcome falls back to answeredOf", async () => {
+    // 1. Normal graceful Stop returning failed "other" while offline ends as stopped, not offline.
+    {
+      const startedRun = gate();
+      const run = runner(async (_agent, request) => {
+        startedRun.open();
+        await new Promise<void>((resolve) => {
+          if (request.signal.aborted) resolve();
+          else request.signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+        return { kind: "failed", reason: "other" };
+      });
+      const started = await written({ ...run.adapter, online: () => false }, LOG.slice(0, 2));
+      try {
+        const turns: NoteTurnEvent[] = [];
+        started.core.on("agents.noteTurn", (turn) => turns.push(turn));
+        const asked = await started.core.askInNote({
+          mindId: started.mindId,
+          words: "what do the stations log?",
+        });
+        if (asked.kind !== "started") throw new Error("Expected started turn.");
+        await startedRun.shut;
+        await started.core.stopInNote(asked.conversationId);
+        await expect
+          .poll(() => turns.find((turn) => turn.state !== "working"), { timeout: 30_000 })
+          .toMatchObject({ state: "stopped", problem: null });
+      } finally {
+        started.core.close();
+      }
+    }
+
+    // 2. When endedTurnOutcome falls back to answeredOf after Stop while offline, "other" is never
+    //    read as "offline" ("Codex couldn't connect").
+    {
+      const startedRun = gate();
+      const run = runner(async (_agent, request) => {
+        startedRun.open();
+        await new Promise<void>((resolve) => {
+          if (request.signal.aborted) resolve();
+          else request.signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+        return { kind: "finished", reply: "", backgroundStopped: true, endedBy: "other" };
+      });
+      const started = await written({ ...run.adapter, online: () => false }, LOG.slice(0, 2));
+      try {
+        const turns: NoteTurnEvent[] = [];
+        started.core.on("agents.noteTurn", (turn) => turns.push(turn));
+        const asked = await started.core.askInNote({
+          mindId: started.mindId,
+          words: "what do the stations log?",
+        });
+        if (asked.kind !== "started") throw new Error("Expected started turn.");
+        await startedRun.shut;
+        await started.core.stopInNote(asked.conversationId);
+        await expect
+          .poll(() => turns.find((turn) => turn.state !== "working"), { timeout: 30_000 })
+          .toBeDefined();
+        const ended = turns.find((turn) => turn.state !== "working");
+        expect(ended?.problem).not.toBe("offline");
+        expect(ended?.problem).toBe("failed");
+      } finally {
+        started.core.close();
+      }
     }
   });
 });

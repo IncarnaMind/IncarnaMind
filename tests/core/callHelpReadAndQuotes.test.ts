@@ -327,4 +327,59 @@ describe("Call help: read_document, kept Citation ids, and quoted words", {
     expect(byMarker(5)?.quotedWords).toEqual({ name: "Annual Site Safety Report: 2026" });
     core.close();
   });
+
+  test("nearestPlace picks the closer of two cited Passages and offers documentWording when quotation marks differ", async () => {
+    const quote = "the vendor’s “soft weight” rule applies to 4 orders";
+    const model = scriptedModel((call) => {
+      const searches = call.results.filter((r) => r.tool === "search_documents");
+      if (searches.length < 2) {
+        return {
+          calls: [
+            {
+              tool: "search_documents",
+              input: {
+                query: searches.length === 0 ? "harbour mooring rules" : "soft weight rule",
+              },
+            },
+          ],
+        };
+      }
+      if (!call.results.some((r) => r.tool === "cite")) {
+        const all = searches.flatMap((s) => shownPassages(s.text));
+        const unrelated = all.find((p) => p.text.includes("Harbour mooring"));
+        const close = all.find((p) => p.text.includes("soft weight"));
+        return {
+          calls: [
+            {
+              tool: "cite",
+              input: {
+                citations: [
+                  { marker: 1, passage: unrelated?.id, quote: "Harbour mooring rules apply." },
+                  { marker: 2, passage: close?.id, quote },
+                ],
+              },
+            },
+          ],
+        };
+      }
+      return {
+        text: "The policy says “the vendor’s ‘soft weight’ rule applies to 4 orders” [^1][^2].",
+      };
+    });
+    const { core, meeting } = await setUp(model, [
+      { name: "Mooring.md", contents: "Harbour mooring rules apply.\n" },
+      {
+        name: "Policy.md",
+        contents: "# Policy\n\nSection 4: the vendor’s “soft weight” rule applies to 4 orders.\n",
+      },
+    ]);
+
+    const answer = await askInCall(core, meeting.id, "What rule applies to orders?");
+    const c2 = answer.citations.find((c) => c.marker === 2);
+    expect(c2).toMatchObject({ check: "not-found", checkReason: "quoted-words-not-on-pages" });
+    expect(c2?.quotedWords).toMatchObject({
+      documentWording: "the vendor’s “soft weight” rule applies to 4 orders",
+    });
+    core.close();
+  });
 });

@@ -1443,6 +1443,10 @@ export interface CoreAdapters {
    * out with `scansAtOnce` (src/core/documents/processor.ts). Absent: one.
    */
   scansAtOnce?: number;
+  /** Logical CPU cores on this computer. Absent: background work assumes a small machine. */
+  cores?: number;
+  /** Whether this computer is running on battery power right now. Absent: assumed plugged in. */
+  onBattery?: () => boolean;
   /**
    * Test-only (#3906): Documents wait to be read until this settles, as they wait while a meeting
    * is recorded, so a smoke test can press Check while the Documents are still being read.

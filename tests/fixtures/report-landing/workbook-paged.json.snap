@@ -6,7 +6,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task1>",
-      "how": "#bc88acb668e39a32 (17324)",
+      "how": "#b3d3ef23fbdcf8c6 (17307)",
       "sentences": [
         {
           "n": 1,
@@ -280,7 +280,7 @@
       "unreported": [],
       "next": "#9a2a1030f41bc98f (586)",
       "task": "<task2>",
-      "how": "#3585e83dfff4b6a6 (17403)",
+      "how": "#ef238b135cfa802a (17386)",
       "sentences": [
         {
           "n": 1,
@@ -664,7 +664,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task2>",
-      "how": "#ff742a7d58245475 (17911)",
+      "how": "#cb5a7b0240ad6e24 (17894)",
       "sentences": [
         {
           "n": 1,
@@ -1067,7 +1067,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task3>",
-      "how": "#f65bd2153e2d6198 (17889)",
+      "how": "#02719ba63344dce1 (17872)",
       "sentences": [
         {
           "n": 1,
@@ -1284,7 +1284,7 @@
       "unreported": [],
       "next": "#7586a4a91066bf42 (605)",
       "task": "<task4>",
-      "how": "#3585e83dfff4b6a6 (17403)",
+      "how": "#ef238b135cfa802a (17386)",
       "sentences": [
         {
           "n": 1,
@@ -1667,7 +1667,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task4>",
-      "how": "#6e632880948eb728 (17930)",
+      "how": "#5b994f72c6ab1d11 (17913)",
       "sentences": [
         {
           "n": 1,
@@ -1864,7 +1864,7 @@
       "unreported": [],
       "next": "#3e909a96fcfd223f (627)",
       "task": "<task5>",
-      "how": "#3585e83dfff4b6a6 (17403)",
+      "how": "#ef238b135cfa802a (17386)",
       "sentences": [
         {
           "n": 1,
@@ -2270,7 +2270,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task5>",
-      "how": "#8433f77d198ae93e (17952)",
+      "how": "#eceedb04b1d06ad7 (17935)",
       "sentences": [
         {
           "n": 1,
@@ -2467,7 +2467,7 @@
       "unreported": [],
       "next": "#dd4449433ee2f2a9 (649)",
       "task": "<task6>",
-      "how": "#33b556f8ff95ef4b (17403)",
+      "how": "#ef238b135cfa802a (17386)",
       "sentences": [
         {
           "n": 1,
@@ -2633,9 +2633,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#bc0e009fbc5c24fd (6368)"
+        "#e4f429ebf531b12a (6475)"
       ],
-      "sheetsNext": 61,
+      "sheetsNext": 62,
       "more": "71 of 94 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -2896,7 +2896,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task6>",
-      "how": "#a7ee0550c4c3dd8f (17974)",
+      "how": "#ee7d0ff24c437b9f (17957)",
       "sentences": [
         {
           "n": 1,
@@ -3093,7 +3093,7 @@
       "unreported": [],
       "next": "#aefd5675ee5f8f27 (671)",
       "task": "<task7>",
-      "how": "#33b556f8ff95ef4b (17403)",
+      "how": "#69fb1bcde0eeee15 (17386)",
       "sentences": [
         {
           "n": 1,
@@ -3545,7 +3545,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task7>",
-      "how": "#5970ff9a4c650ccb (17996)",
+      "how": "#5fef909d1b55734c (17979)",
       "sentences": [
         {
           "n": 1,
@@ -3742,7 +3742,7 @@
       "unreported": [],
       "next": "#a0ca298e196d5b28 (694)",
       "task": "<task8>",
-      "how": "#cc87050da176f38f (17403)",
+      "how": "#d8bfe034776f4fac (17386)",
       "sentences": [
         {
           "n": 1,
@@ -4210,7 +4210,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task8>",
-      "how": "#3885eb8a86864b47 (18019)",
+      "how": "#01a0eb42bd119b76 (18002)",
       "sentences": [
         {
           "n": 1,
@@ -4407,7 +4407,7 @@
       "unreported": [],
       "next": "#18f960e0eeb218fa (716)",
       "task": "<task9>",
-      "how": "#3585e83dfff4b6a6 (17403)",
+      "how": "#d8bfe034776f4fac (17386)",
       "sentences": [
         {
           "n": 1,
@@ -4566,9 +4566,9 @@
       ],
       "sheets": [
         "Rows without figures: PL!4, PL!5, PL!6, PL!7, PL!8, PL!9, PL!10, PL!11, PL!12, PL!13, PL!14, PL!15, PL!16, PL!17, PL!18, PL!19, PL!20, PL!21, PL!22, PL!23 and 141 more. In report_check rows, give the figures each applies to: {\"PL!4\": \"all\", \"Sheet!9\": [\"Sheet!4\", \"Sheet!5\"]}. \"all\": its sheet's figures. Left out: every figure.",
-        "#e4f429ebf531b12a (6475)"
+        "#92a6aad4538f92fd (6582)"
       ],
-      "sheetsNext": 62,
+      "sheetsNext": 63,
       "more": "3 of 25 sentences remain: report these with report_check, whose result gives the next."
     }
   },
@@ -4898,7 +4898,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task9>",
-      "how": "#be34d205dd8ac15a (18041)",
+      "how": "#392efd2d906cdb6d (18024)",
       "sentences": [
         {
           "n": 1,
@@ -5095,7 +5095,7 @@
       "unreported": [],
       "next": "#4b1abc564d493fd8 (737)",
       "task": "<task10>",
-      "how": "#0d526812fb901004 (17404)",
+      "how": "#c21faa0f034b6ada (17387)",
       "sentences": [
         {
           "n": 1,
@@ -5469,7 +5469,7 @@
       "mindId": "<id1>",
       "title": "Checking: paged",
       "task": "<task10>",
-      "how": "#991e22e6d2509f36 (18063)",
+      "how": "#bd22fcd3b8c07379 (18046)",
       "sentences": [
         {
           "n": 1,

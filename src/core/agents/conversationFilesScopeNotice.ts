@@ -35,7 +35,6 @@ export function describeConversationScope(
   scope: SearchScope,
   walledFolderId: string | null,
   deps: Pick<AgentAccessDeps, "language" | "folders" | "liveDocuments">,
-  tagName?: (id: string) => string | null,
 ): ConversationScopeNotice {
   const language: "en" | "zh-CN" = deps.language() === "zh-CN" ? "zh-CN" : "en";
   if (!hasSearchScope(scope)) return { kind: "all", language };
@@ -44,7 +43,9 @@ export function describeConversationScope(
   const total = scope.folderIds.length + scope.tagIds.length + scope.documentIds.length;
   const isWalled = walledFolderId !== null && total === 1 && scope.folderIds[0] === walledFolderId;
   let label: string;
-  if (total === 1) {
+  if (scope.tagIds.length > 0) {
+    label = language === "zh-CN" ? "这篇笔记的搜索范围" : "this note’s Search scope";
+  } else if (total === 1) {
     if (scope.folderIds[0]) {
       const name = folderById.get(scope.folderIds[0]);
       label =
@@ -55,8 +56,8 @@ export function describeConversationScope(
           : name
             ? `Folder “${name}”`
             : "Deleted Folder";
-    } else if (scope.documentIds[0]) {
-      const name = docById.get(scope.documentIds[0]);
+    } else {
+      const name = scope.documentIds[0] ? docById.get(scope.documentIds[0]) : undefined;
       label =
         language === "zh-CN"
           ? name
@@ -65,18 +66,8 @@ export function describeConversationScope(
           : name
             ? `Document “${name}”`
             : "Deleted Document";
-    } else {
-      const name = scope.tagIds[0] ? (tagName?.(scope.tagIds[0]) ?? null) : null;
-      label =
-        language === "zh-CN"
-          ? name
-            ? `标签“${name}”`
-            : "已删除的标签"
-          : name
-            ? `Tag “${name}”`
-            : "Deleted Tag";
     }
-  } else if (scope.folderIds.length === 0 && scope.tagIds.length === 0) {
+  } else if (scope.folderIds.length === 0) {
     label =
       language === "zh-CN"
         ? `${scope.documentIds.length} 个文档`

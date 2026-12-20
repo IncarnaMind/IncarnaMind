@@ -3522,6 +3522,7 @@ export function createDocuments(options: DocumentsOptions) {
       kind: "web" | "transcript" = "web",
     ): Document {
       insertSnapshot(id, name, file, record, kind, null);
+      library.documentsChanged(null);
       announce(id);
       process(id, kind === "transcript");
       const row = find(id);

@@ -28,7 +28,6 @@ import { MAX_NOTE_ASK_CHARS } from "../../src/shared/noteAsk";
 import { createTempDataFolder, startCore } from "../helpers/core";
 import { addAndProcess, createSourceFolder, writeSourceFile } from "../helpers/documents";
 import { createFixQuoteDocument, writeFixQuoteMarks } from "../helpers/fixQuoteMarks";
-import { seedDocumentTag, seedTag } from "../helpers/tags";
 
 const utf8 = new TextEncoder();
 
@@ -258,7 +257,7 @@ async function buildBoundaryFixAll(
   return padded;
 }
 
-/** Creates a Mind with ~105 kB of Tag Search scope so a <=20,000-char CJK typed request reaches 160,000 B. */
+/** Creates a Mind with ~105 kB of Document Search scope so a <=20,000-char CJK typed request reaches 160,000 B. */
 async function createWideScopedMind(
   core: Core,
   dataDir: string,
@@ -266,24 +265,29 @@ async function createWideScopedMind(
   pairingId: string,
   prefix: string,
 ) {
-  const [doc] = await addAndProcess(core, [
-    await writeSourceFile(dataDir, `${prefix}-source.txt`, "Audited quarterly report."),
-  ]);
-  if (!doc) throw new Error("Expected Document");
-  await core.moveToFolder({ documentIds: [doc.id], mindIds: [], folderId });
-  const tagIds: string[] = [];
-  for (let i = 0; i < 360; i += 1) {
-    const tag = seedTag(dataDir, {
-      name: `${prefix}${String(i).padStart(3, "0")}${"标".repeat(90)}`,
-    });
-    seedDocumentTag(dataDir, doc.id, tag.id);
-    tagIds.push(tag.id);
+  const paths = await Promise.all(
+    Array.from({ length: 75 }, (_, i) =>
+      writeSourceFile(
+        dataDir,
+        `${prefix}-source-${String(i).padStart(3, "0")}.txt`,
+        "Audited quarterly report.",
+      ),
+    ),
+  );
+  const wideFolder = await core.createLibraryGroup({ name: `${prefix}-wide`, description: "" });
+  const { documents: docs } = await core.addDocuments(paths);
+  const documentIds = docs.map((doc) => doc.id);
+  await core.moveToFolder({ documentIds, mindIds: [], folderId: wideFolder.id });
+  for (let i = 0; i < docs.length; i += 1) {
+    const doc = docs[i];
+    if (!doc) continue;
+    await core.renameDocument(doc.id, `${prefix}${String(i).padStart(3, "0")}${"文".repeat(480)}`);
   }
   await core.updateAgent(pairingId, { folderIds: [ALL_SHARED_ID] });
   return core.createMind({
     title: `${prefix} Wide Scope Note`,
     folderId,
-    scope: { folderIds: [], tagIds, documentIds: [] },
+    scope: { folderIds: [], tagIds: [], documentIds },
   });
 }
 
@@ -1024,7 +1028,7 @@ describe("Resending stored Fix/composed requests and oversized held/carried turn
       await resendStoredTurn(core, mind.id, firstA.conversationId, compTurn, pairing.id);
       expect(prompts.at(-1)).toContain("COMP-HEAD-");
 
-      // Held typed request (<= 20,000 CJK chars + Tag Search scope).
+      // Held typed request (<= 20,000 CJK chars + Document Search scope).
       const scopedMind = await createWideScopedMind(core, dataDir, folder.id, pairing.id, "held");
       const { bytesOff: scopedOff, bytesOn: scopedOn } = await measureAntigravityProbe(
         core,

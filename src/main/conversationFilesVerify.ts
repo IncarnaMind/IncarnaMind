@@ -35,12 +35,17 @@ export function createKeyedQueue() {
   };
 }
 
+/** Normalizes a resolved folder path into a queue key (case-folded on Windows). */
+export function folderQueueKey(resolvedPath: string): string {
+  return process.platform === "win32" ? resolvedPath.toLowerCase() : resolvedPath;
+}
+
 /** Resolves a stable canonical folder key even before the leaf directory is created (#4392). */
 export async function canonicalFolderKey(folder: string): Promise<string> {
   const existing = await realpath(folder).catch(() => null);
-  if (existing) return existing;
+  if (existing) return folderQueueKey(existing);
   const parent = await realpath(dirname(folder)).catch(() => null);
-  return parent ? join(parent, basename(folder)) : folder;
+  return folderQueueKey(parent ? join(parent, basename(folder)) : folder);
 }
 
 /** Re-marks `pendingClear` after a folder-removal failure if the subfolder still exists (#4392). */
