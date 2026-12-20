@@ -50,12 +50,9 @@ import {
   type LargeLibraryRequestSpec,
 } from "./largeLibraryFixtures";
 import {
-  detectWireProgramError,
   extractOpenedDocumentsFromSteps,
   extractOpenedLargeLibraryDocs,
   findReplyLeaks,
-  formatProgramError,
-  formatWireErrorObject,
   type LargeLibraryRequestScore,
   type ReplyLeakReport,
   scoreLargeLibraryReply,
@@ -66,6 +63,7 @@ import {
   countReadableSentences,
   inspectNoteSnapshot,
 } from "./noteInspect";
+import { detectWireProgramError, formatProgramError, formatWireErrorObject } from "./programError";
 import type { OpenHostOptions } from "./shapeRegistry";
 import {
   buildRequestProfile,
@@ -979,8 +977,10 @@ async function executeStandaloneTurn(options: {
             const entry = pending.get(String(parsed.id));
             if (entry) {
               pending.delete(String(parsed.id));
-              if (parsed.error) entry.reject(new Error(formatWireErrorObject(parsed.error)));
-              else entry.resolve((parsed.result ?? {}) as Record<string, unknown>);
+              if (parsed.error) {
+                const msg = formatWireErrorObject(parsed.error) || JSON.stringify(parsed.error);
+                entry.reject(new Error(msg));
+              } else entry.resolve((parsed.result ?? {}) as Record<string, unknown>);
             }
           }
         } catch {

@@ -1,12 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { LARGE_LIBRARY_REQUESTS } from "../../eval/ownAiLive/largeLibraryFixtures";
 import {
-  detectReplyFormError,
-  detectWireProgramError,
   extractOpenedLargeLibraryDocs,
   findNearWrongFigures,
   findReplyLeaks,
-  formatProgramError,
   hasNumericFact,
   mentionsDocumentName,
   parseChineseNumber,
@@ -19,7 +16,7 @@ const reqById = (id: (typeof LARGE_LIBRARY_REQUESTS)[number]["id"]) => {
   return found;
 };
 
-describe("largeLibrary scoring, Chinese numerals, leaks, and error handling (#4392)", () => {
+describe("largeLibrary scoring, Chinese numerals, and reply leaks (#4392)", () => {
   it("parses standard and colloquial Chinese numerals accurately", () => {
     expect(parseChineseNumber("一千二百四十")).toBe(1240);
     expect(parseChineseNumber("一千二百四")).toBe(1240);
@@ -270,50 +267,5 @@ describe("largeLibrary scoring, Chinese numerals, leaks, and error handling (#43
       "Kestrel Tidal Barrier 2025 Final Commissioning Report.md",
       "光刻车间洁净室风量验收报告.md",
     ]);
-  });
-
-  it("detects wire errors, non-end_turn stopReasons, and reply-form errors", () => {
-    const rpcErr = detectWireProgramError({
-      wireEvents: [
-        {
-          tsMs: 100,
-          kind: "response:session/prompt",
-          isError: true,
-          errorMessage: "Quota exceeded",
-        },
-      ],
-      reply: "",
-    });
-    expect(rpcErr).toEqual({ source: "wire-frame", message: "Quota exceeded" });
-    if (!rpcErr) throw new Error("Expected wire-frame error");
-    expect(formatProgramError(rpcErr)).toBe("program error: Quota exceeded");
-
-    const stopErr = detectWireProgramError({
-      wireEvents: [
-        { tsMs: 100, kind: "response:session/prompt", stopReason: "error", isError: false },
-      ],
-      reply: "the file or media data is empty",
-    });
-    expect(stopErr).toEqual({
-      source: "stop-reason",
-      stopReason: "error",
-      message: "the file or media data is empty",
-    });
-    if (!stopErr) throw new Error("Expected stop-reason error");
-    expect(formatProgramError(stopErr)).toBe(
-      "program error (error): the file or media data is empty",
-    );
-
-    const formErr = detectReplyFormError("Error: Upstream model service unavailable");
-    expect(formErr).toEqual({
-      source: "reply-form",
-      message: "Error: Upstream model service unavailable",
-    });
-
-    const normalReply = detectWireProgramError({
-      wireEvents: [{ tsMs: 100, kind: "response:session/prompt", stopReason: "end_turn" }],
-      reply: "The approved flood-gate peak discharge capacity was 1,240 cubic metres per second.",
-    });
-    expect(normalReply).toBeNull();
   });
 });

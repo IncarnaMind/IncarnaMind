@@ -31,7 +31,6 @@ import type {
   NoteTurnEvent,
 } from "../../src/core/api";
 import { openAppHost } from "./appHost";
-import { detectWireProgramError, formatProgramError } from "./everydayScoring";
 import {
   type LiveProgramId,
   type LiveShapeCase,
@@ -54,6 +53,7 @@ import {
   type InspectedNote,
   inspectNoteSnapshot,
 } from "./noteInspect";
+import { detectWireProgramError, formatProgramError } from "./programError";
 import {
   type CheckToolCounts,
   type LiveShape,
