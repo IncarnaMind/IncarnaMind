@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import type { CoreBridge } from "../../src/core/api";
-import { pagesOffered, settingsPages } from "../../src/renderer/src/settingsPages";
+import { settingsPages } from "../../src/renderer/src/settingsPages";
 import type { TestHooks } from "../../src/shared/testHooks";
 import {
   askNoteOwnAi,
@@ -695,15 +695,8 @@ test("A3 a working session: a Linked folder, own-AI replies with Citations, the 
       );
       await window.waitForTimeout(500);
       const settings = window.getByTestId("settings");
-      // Each page Settings lists: Connectors and Skills only once a model is set up (#3537).
-      const listed = await settings
-        .locator('[data-testid^="settings-nav-"]')
-        .evaluateAll((all) =>
-          all.map((each) => (each.getAttribute("data-testid") ?? "").replace("settings-nav-", "")),
-        );
-      for (const page of pagesOffered({ noModel: true, connectorsOn: false }).filter((each) =>
-        listed.includes(each),
-      )) {
+      // Each page Settings lists.
+      for (const page of settingsPages) {
         await click(window, settings.getByTestId(`settings-nav-${page}`));
         await window.waitForTimeout(600);
         await shot(window, `A45-zh-settings-${page}`);

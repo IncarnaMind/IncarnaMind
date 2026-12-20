@@ -101,8 +101,8 @@ vi.mock("../../src/renderer/src/components/meetings/MeetingFoot", () => ({
 vi.mock("../../src/renderer/src/components/MeetingInMind", () => ({
   MeetingInMind: () => null,
 }));
-vi.mock("../../src/renderer/src/components/MakeSkillCard", () => ({
-  MakeSkillCard: () => null,
+vi.mock("../../src/renderer/src/components/SaveMeetingTemplateCard", () => ({
+  SaveMeetingTemplateCard: () => null,
 }));
 vi.mock("../../src/renderer/src/components/ExampleLine", () => ({
   ExampleLine: () => null,

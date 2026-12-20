@@ -127,16 +127,12 @@ describe("the meeting commands", () => {
     const note = vi.spyOn(notes, "noteOf").mockReturnValueOnce(pending.promise);
     const open = vi.spyOn(stores.useAppStore.getState(), "openMind").mockImplementation(() => {});
     try {
-      expect(offered(command("skill.fromMind"), ctx)).toBe(true);
       const first = commands.run("meeting.saveTemplate", ctx);
-      const draftCommands = ["meeting.saveTemplate", "skill.fromMind"] as const;
-      const offeredWhileOpening = draftCommands.map((id) => offered(command(id), ctx));
-      await commands.run("skill.fromMind", ctx);
+      const offeredWhileOpening = offered(command("meeting.saveTemplate"), ctx);
       pending.resolve(null);
       await expect(first).rejects.toThrow(en("meetings.mark.noNote"));
-      expect(offeredWhileOpening).toEqual([false, false]);
+      expect(offeredWhileOpening).toBe(false);
       expect(offered(command("meeting.saveTemplate"), ctx)).toBe(true);
-      expect(offered(command("skill.fromMind"), ctx)).toBe(true);
       expect(open).toHaveBeenCalledTimes(1);
       expect(note).toHaveBeenCalledTimes(1);
     } finally {

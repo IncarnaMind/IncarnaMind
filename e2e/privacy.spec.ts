@@ -104,10 +104,9 @@ test("the Privacy page lists external data flows and the update check, and offer
   await expect(updates).toHaveAttribute("data-enabled", "false");
   await expect(privacy.locator('[data-traffic-id="ollama-pull"]')).toContainText("Ollama");
 
-  // Skill scripts are their own matter.
-  await expect(privacy.getByTestId("skill-scripts-note")).toContainText(
-    "unless you set it to Always allow",
-  );
+  // No Approvals section and no Skill scripts note: nothing can create or run them.
+  await expect(privacy.getByTestId("approvals-settings")).toHaveCount(0);
+  await expect(privacy.getByTestId("skill-scripts-note")).toHaveCount(0);
 
   // A copy built without a crash-report address doesn't offer crash reports.
   await expect(privacy.getByTestId("crash-reports")).toHaveCount(0);

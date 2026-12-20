@@ -324,7 +324,6 @@ test("a right-click opens the menu the ⋯ button opens, for a Mind, a Document,
   expect(await menuCommands(await openMoreMenu(window, mindActions))).toEqual([
     "mind.checkContradictions",
     "mind.useAsSource",
-    "skill.fromMind",
     "folder.newWith",
   ]);
   await screenshot(window, "menu-mind-more");

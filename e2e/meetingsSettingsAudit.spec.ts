@@ -216,8 +216,6 @@ test("settings: Privacy and Meetings rows, summary consent before save, and unav
     const localMovedRow = privacy.getByTestId("local-mode-moved");
     const localValEnOff = await localMovedRow.getByTestId("local-mode-moved-value").count();
     await expect(localMovedRow).not.toContainText("Moved to Settings");
-    const approvalsEn = privacy.getByTestId("approvals-settings");
-    await expect(approvalsEn.getByTestId("approvals-none")).toHaveText("None changed");
     const meetingsPrivacyEn = privacy.getByTestId("meetings-privacy-note");
     await meetingsPrivacyEn.scrollIntoViewIfNeeded();
     await expect(meetingsPrivacyEn).toContainText("newly confirmed transcript lines");
@@ -232,7 +230,6 @@ test("settings: Privacy and Meetings rows, summary consent before save, and unav
     const privacyZh = await showSettingsPage(window, "privacy");
     await expect(privacyZh.getByTestId("data-flows-none")).toBeVisible();
     await expect(privacyZh.getByTestId("local-mode-moved")).not.toContainText("已移到");
-    await expect(privacyZh.getByTestId("approvals-none")).toHaveText("尚未更改");
     await shot(window, "privacy-zh-dark-900");
     const noneTextZh = (await privacyZh.getByTestId("data-flows-none").textContent()) ?? "";
     const meetingsPrivacyZh = privacyZh.getByTestId("meetings-privacy-note");
