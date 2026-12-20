@@ -608,7 +608,7 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     const secret = "SECRET_CANARY_PAYLOAD_999";
     const huge = `${secret} ${"x".repeat(RESULT_BYTES + 2_000)}`;
     const narrow = { tokens: 120, bytes: 480 };
-    const logged: { tool: string; size: Measured }[] = [];
+    const logged: { tool: string; size: Measured; error?: unknown }[] = [];
     const access = {
       resultBound: narrow,
       readRequest: async () => ({ mindId: null, title: "", request: huge }),
@@ -629,9 +629,17 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         next: null,
         left: `${secret} ${"y".repeat(2_000)}`,
       }),
+      checkMindYourself: async () => ({
+        mindId: "22222222-2222-2222-2222-222222222222",
+        title: "Note",
+        task: "task-unfit-rules",
+        how: `${secret} ${"r".repeat(600)}`,
+        sentences: [],
+        more: "Part 1 of 2 of the rules.",
+      }),
     } as unknown as AgentAccess;
-    const { server } = createAgentServer(access, "0.0.0", false, (tool, size) => {
-      logged.push({ tool, size });
+    const { server } = createAgentServer(access, "0.0.0", false, (tool, size, error) => {
+      logged.push({ tool, size, ...(error !== undefined && { error }) });
     });
     const toServer = new PassThrough();
     const toClient = new PassThrough();
@@ -665,7 +673,12 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     expect(writeOut.mindId).toBe("mind-committed-1");
     expect(writeOut.status).toBe("applied");
     expect(writeOut.left).toContain("Shortened");
-    expect(logged).toHaveLength(3);
+    const unfitRes = await client.callTool({
+      name: "check_mind_yourself",
+      arguments: { mindId: "22222222-2222-2222-2222-222222222222" },
+    });
+    expect((unfitRes as { isError?: boolean }).isError).toBe(true);
+    expect(logged).toHaveLength(4);
     expect(logged[0]?.tool).toBe("read_request");
     expect(logged[0]?.size.bytes).toBeGreaterThan(RESULT_BYTES);
     expect(logged[1]?.tool).toBe("list_minds");
@@ -673,6 +686,12 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
     expect(logged[1]?.size.bytes).toBeLessThan(RESULT_BYTES);
     expect(logged[2]?.tool).toBe("propose_changes");
     expect(logged[2]?.size.bytes).toBeGreaterThan(narrow.bytes);
+    expect(logged[3]?.tool).toBe("check_mind_yourself");
+    expect(logged[3]?.size.bytes).toBeGreaterThan(narrow.bytes);
+    expect(logged[3]?.error).toBeInstanceOf(Error);
+    expect(logged[3]?.error instanceof Error ? logged[3].error.message : "").toContain(
+      "480 bytes whole",
+    );
     expect(JSON.stringify(logged)).not.toContain(secret);
     await client.close();
   });
@@ -3258,11 +3277,18 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         arguments: { mindId: bNote.mindId },
       });
       expectWithinBound(res, `boundary:${len}`);
-      const page = structured<{ sentences: { n: number; text: string }[]; more?: string }>(res);
-      // A sentence too long to come beside the rules comes on the next call, after them (#3948).
+      const page = structured<{
+        task: string;
+        sentences: { n: number; text: string }[];
+        more?: string;
+      }>(res);
+      // A sentence too long to come beside the rules comes on the next call, after them (#3948, #4339).
       const alone = page.sentences.length === 0 && page.more?.includes("too long to come with");
       const next = alone
-        ? await agent.callTool({ name: "check_mind_yourself", arguments: { mindId: bNote.mindId } })
+        ? await agent.callTool({
+            name: "check_mind_yourself",
+            arguments: { mindId: bNote.mindId, task: page.task },
+          })
         : res;
       if (alone) expectWithinBound(next, `boundary:${len}:next`);
       const given = structured<{ sentences: { n: number; text: string }[] }>(next);
@@ -3772,6 +3798,23 @@ describe("every Tool's result fits what each agent's app keeps (#3941)", () => {
         bound,
       ),
     ).toThrow("doesn't fit its bound of 10000 bytes whole");
+
+    // #4339 item 1: task and more share how's whole-or-refuse contract so a tight bound (1,700 B)
+    // throws instead of stubbing task/more to "…" around a whole how.
+    const tight = { tokens: 8_000, bytes: 1_700 };
+    const partNearBound = {
+      mindId: "22222222-2222-2222-2222-222222222222",
+      title: "Short note",
+      task: "33333333-3333-3333-3333-333333333333",
+      how: "R".repeat(1_420),
+      sentences: [],
+      more: "Part 1 of 12 of the rules to judge the note’s sentences by. Call check_mind_yourself with this task for the next part before judging.",
+    };
+    expect(resultFits({ how: partNearBound.how }, tight)).toBe(true);
+    expect(resultFits(partNearBound, tight)).toBe(false);
+    expect(() => ensureResultFits(partNearBound, tight)).toThrow(
+      "doesn't fit its bound of 1700 bytes whole",
+    );
   });
 
   it("keeps sheetsNext and puts the cut notice in more or next when a check result with sheets is cut (#3974)", () => {

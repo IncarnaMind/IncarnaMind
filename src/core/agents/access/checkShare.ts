@@ -10,6 +10,7 @@ import {
   rowsWithoutFiguresOf,
   type SheetFramingInput,
 } from "../sheetParts";
+import { prioritySheetsFor } from "../workbookSheetReuse";
 import type { AccessStage3 } from "./base";
 import type { createCheckFacts } from "./checkFacts";
 import type { createCheckSheets } from "./checkSheets";
@@ -23,9 +24,9 @@ export function createCheckShare(
   checkSheetsMod: ReturnType<typeof createCheckSheets>,
   checkFactsMod: ReturnType<typeof createCheckFacts>,
 ) {
-  const { bound, connection, deps, sheetDelivery, t, tasksGiven } = base;
+  const { bound, deps, t, tasksGiven, workbookSheets } = base;
   const { citeLines } = readPartsMod;
-  const { omittedSheetLines, prioritySheetsFor, recordSheetDelivery } = checkSheetsMod;
+  const { omittedSheetLines } = checkSheetsMod;
   const { heldIn, numberRuns, resultsNow, sentenceIdOf, sentencesNow, standsAmong } = checkFactsMod;
   /**
    * The standing results and live sentence total for a conversation check's share, read from the
@@ -196,7 +197,7 @@ export function createCheckShare(
         maxTokens: bound.tokens,
         maxBytes: bound.bytes,
       });
-      recordSheetDelivery(
+      workbookSheets.recordDelivery(
         mindId,
         task,
         pairingId,
@@ -218,19 +219,7 @@ export function createCheckShare(
       });
     }
     if (inheritedSheets) {
-      sheetDelivery.record({
-        mindId,
-        task,
-        connection,
-        pairingId,
-        framingSheets: inheritedSheets.framingSheets,
-        plan: inheritedSheets.plan,
-        sheetsKey: inheritedSheets.sheetsKey,
-        requiredEnd: inheritedSheets.requiredEnd,
-        totalEntries: inheritedSheets.totalEntries,
-        covered: inheritedSheets.requiredEnd > 0 ? [[0, inheritedSheets.requiredEnd]] : [],
-        stale: false,
-      });
+      workbookSheets.recordInherited(mindId, task, pairingId, inheritedSheets);
     }
     return build({ ...head, sentences, ...(passages !== undefined && { passages }), left });
   };

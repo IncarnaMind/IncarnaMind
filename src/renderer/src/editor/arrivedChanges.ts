@@ -37,6 +37,7 @@ import {
 import { nameOlderCitations } from "../../../shared/signOffs";
 import { setTextOrigin } from "../../../shared/textOrigins";
 import type { ChangePlace } from "./appliedEditLine";
+import { planBlockProposal } from "./blockProposalParts";
 import {
   type BlockPlace,
   type PendingProposal,
@@ -78,7 +79,13 @@ interface Beside {
 
 // By Block and place in its text, which hold through the rewrite, as positions don't.
 type Planned =
-  | { kind: "added"; block: BlockAnchor }
+  | {
+      kind: "added";
+      block: BlockAnchor;
+      removed: Fragment;
+      proposalId?: string;
+      replaced?: true;
+    }
   | {
       kind: "removed";
       removed: Fragment;
@@ -180,26 +187,12 @@ export function planChanges(
       (proposal) => requests.has(proposal.request) && (!accepted || accepted.has(proposal.id)),
     )
     .flatMap((proposal: PendingProposal): Planned[] => {
-      if (proposal.block === "insert") {
-        const block = anchorOf(doc.nodeAt(proposal.from));
-        return block ? [{ kind: "added", block }] : [];
-      }
-      if (proposal.block === "delete") {
-        const node = doc.nodeAt(proposal.from);
-        const beside = besideStaying(doc, proposal.from, requests, accepted);
-        if (beside === undefined) {
-          console.warn(
-            `The applied line can't place Block ${proposal.id} of request ${proposal.request}, taken out with everything beside it: it won't count there.`,
-          );
-          return [];
-        }
-        return [
-          {
-            kind: "removed",
-            removed: node ? Fragment.from(asItWas(node)) : Fragment.empty,
-            beside,
-          },
-        ];
+      if (proposal.block !== null) {
+        return planBlockProposal(doc, proposal, {
+          clean: asItWas,
+          anchorOf,
+          besideOf: (pos) => besideStaying(doc, pos, requests, accepted),
+        });
       }
       const removed: ProseMirrorNode[] = [];
       const added = { from: -1, to: -1 };
@@ -255,8 +248,10 @@ export function anchorChanges(state: EditorState, planned: readonly Planned[]): 
         {
           from: relative(found.pos),
           to: relative(found.pos + found.node.nodeSize - 1),
-          removed: Fragment.empty,
+          removed: change.removed,
           block: "added",
+          ...(change.proposalId !== undefined && { proposalId: change.proposalId }),
+          ...(change.replaced && { replaced: true as const }),
         },
       ];
     }

@@ -118,7 +118,7 @@ export const messages = {
   "editor.picture.tooManyPixels": "这张图片的像素太多，无法添加。请换一张更小的图片。",
   "editor.picture.unreadable": "无法读取这张图片。请改用 PNG 或 JPEG 文件。",
   "editor.picture.widthLabel": "宽度",
-  "editor.placeholder": "输入“/”插入标题、表格、代码或公式",
+  "editor.placeholder": "输入“/”插入内容，或用“@”链接文档",
   "editor.replace.all": "全部替换",
   "editor.replace.label": "在笔记中搜索和替换",
   "editor.replace.one": "替换",

@@ -4,7 +4,7 @@ import { isRecord, MindReadOnlyError } from "../../errors";
 import type { CallHears } from "../askedChecks";
 import type { RunCallRead } from "../readCoverage";
 import { AgentRefusedError, StoppedCall, stoppedRunKey } from "../refusals";
-import { ensureResultFits, type ResultBound, safeSlice } from "../resultBound";
+import { ensureResultFits, type ResultBound, ResultBoundError, safeSlice } from "../resultBound";
 import type { AccessStage1 } from "./base";
 import { LOCATION_CHARS } from "./constants";
 import { holdsMore } from "./reach";
@@ -48,8 +48,17 @@ export function createCallFormat(base: AccessStage1) {
       where: t(whereKey),
     });
   };
-  const fitResult = <R extends object>(result: R, largest: ResultBound = bound): R =>
-    ensureResultFits(result, largest, describeCut);
+  const fitResult = <R extends object>(result: R, largest: ResultBound = bound): R => {
+    try {
+      return ensureResultFits(result, largest, describeCut);
+    } catch (error) {
+      if (error instanceof ResultBoundError) {
+        deps.reportError(error);
+        throw new AgentRefusedError("invalid", t("agents.check.rulesTooLarge"));
+      }
+      throw error;
+    }
+  };
   const unreadNoteWarning = (
     hears: { coverageStatus?(): { read: number; total: number } | null } | null,
   ): string | undefined => {

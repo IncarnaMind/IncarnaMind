@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   type ChatModelChoice,
   type ChatProvider,
@@ -28,17 +29,12 @@ import { scriptedModel, scriptedModels } from "../helpers/models";
  * A model picked in a Note's composer is for that Note only, and new Notes follow the Answers
  * default (#2836). Before, a pick was also kept as the device's "last pick", which every Note with
  * no usable pick of its own followed; at the upgrade, each Note it answered keeps it as its own.
- * Every test reads the model a request is sent with, from the model factory: Make this a Skill
- * drafts on the Note's model (`modelInUse` in the core), and an Answer on the model it is asked
+ * Every test reads the model a request is sent with, from the model factory: Check's claim
+ * finder uses the Note's model (`modelInUse` in the core), and an Answer on the model it is asked
  * with.
  */
 
-const DRAFT_REPLY = [
-  "NAME: supplier-contract-review",
-  "WHEN: Reviews a supplier contract and cites each finding.",
-  "STEPS:",
-  "1. Note the parties and the term.",
-].join("\n");
+const SORT_REPLY = "1: claim";
 
 const LOCAL = "local-model";
 const LUNA = "gpt-6-luna";
@@ -48,7 +44,7 @@ async function setUp() {
   const dataDir = await createTempDataFolder();
   const keychain = createMemoryKeychain();
   const models = scriptedModels(
-    scriptedModel(() => ({ text: "Noted." }), { generate: () => ({ text: DRAFT_REPLY }) }),
+    scriptedModel(() => ({ text: "Noted." }), { generate: () => ({ text: SORT_REPLY }) }),
   );
   const events: { event: string; fields: unknown }[] = [];
   const log: Logger = {
@@ -59,6 +55,14 @@ async function setUp() {
   const start = () =>
     startCore(dataDir, { keychain, createChatModel: models.createChatModel, log });
   const core = start();
+  const docPath = join(await createTempDataFolder(), "supply.txt");
+  await writeFile(docPath, "The supply agreement came in on Monday.");
+  const added = await core.addDocuments([docPath]);
+  const docId = added.documents[0]?.id ?? "";
+  await vi.waitFor(async () => {
+    const doc = (await core.listDocuments()).find((each) => each.id === docId);
+    expect(doc?.status).toBe("ready");
+  });
   // The Answers default is on this computer: nothing asks to send to it.
   const local = await core.saveChatProvider({ kind: "ollama", modelId: LOCAL });
   const openai = await saveProviderUnasked(core, {
@@ -104,17 +108,31 @@ async function noteWith(core: Core, title: string, pick: ChatModelChoice | null 
 const ownModel = async (core: Core, mindId: string) =>
   mindModelOf((await connectToMind(core, mindId)).doc);
 
+const allowedServices = new WeakMap<Core, Set<string>>();
+
 const allow = async (core: Core, provider: ChatProvider) => {
-  if (provider.service) await core.allowDataFlow("chat", provider.service.id);
+  if (!provider.service) return;
+  let set = allowedServices.get(core);
+  if (!set) {
+    set = new Set<string>();
+    allowedServices.set(core, set);
+    core.on("consent.requested", (request) => {
+      if (set?.has(request.flow.service.id)) {
+        void core.respondToConsent(request.requestId, true);
+      }
+    });
+  }
+  set.add(provider.service.id);
+  await core.allowDataFlow("checks", provider.service.id).catch(() => undefined);
 };
 
 /**
- * Asks for a Skill drafted from the Note, which goes to the model the Note is asked with: what the
+ * Finds claims in the Note, which goes to the model the Note is asked with: what the
  * core answered, and the model the request went to (null: nothing was sent).
  */
 async function draftFrom(core: Core, models: Models, mindId: string) {
   const before = models.specs.length;
-  const result = await core.draftSkillFromMind({ requestId: randomUUID(), mindId });
+  const result = await core.findMindClaims({ requestId: randomUUID(), mindId, mode: "all" });
   const spec = models.specs.slice(before).at(-1);
   return { result, sentTo: spec ? { kind: spec.kind, modelId: spec.modelId } : null };
 }
@@ -232,10 +250,7 @@ async function goesNowhereElse(
 
   await core.setLocalOnly(true);
   const local = await draftFrom(core, models, mindId);
-  expect(local.result).toMatchObject({
-    kind: "not-ready",
-    readiness: { reason: "local-mode", provider: { id: openai.id }, modelId: LUNA },
-  });
+  expect(local.result).toEqual({ kind: "local-mode" });
   expect(local.sentTo).toBeNull();
   await core.setLocalOnly(false);
 

@@ -15,7 +15,7 @@ import { fitCheckTaskPassages } from "../fitWorkbookPassages";
 import { RULES_GIVEN } from "../ownCheck";
 import { resolveCitedForTask } from "../preloadCheckPassages";
 import { fitWhile as fitWhileBound, type ResultBound, resultSize } from "../resultBound";
-import { flattenFramingSheets, type SheetFramingPlan, sheetNameOfCellRef } from "../sheetParts";
+import type { SheetFramingPlan } from "../sheetParts";
 import { resolveCheckTaskPassages, type WorkbookSentencePassages } from "../workbookRowPassages";
 import type { AccessStage3 } from "./base";
 import type { createCallFormat } from "./callFormat";
@@ -36,15 +36,12 @@ export function createCheckSheets(
     asResult,
     batchWindowFor,
     bound,
-    connection,
     deps,
     formatPassageWindow,
     grant,
     pairingId,
-    recordDeliveredEntries,
     refs,
     resultFits,
-    sheetDelivery,
     t,
   } = base;
   const { clipLabel } = callFormatMod;
@@ -113,14 +110,6 @@ export function createCheckSheets(
       : grant?.kind === "conversation"
         ? hears?.checkShare?.(mindId, create)
         : undefined;
-  const prioritySheetsFor = (items: readonly { cell?: string }[]): string[] => {
-    const names: string[] = [];
-    for (const item of items) {
-      const name = sheetNameOfCellRef(item.cell);
-      if (name && !names.includes(name)) names.push(name);
-    }
-    return names;
-  };
   /**
    * A line for each sheet whose rows past the cap are left to read with `sheetsFrom`, within a
    * quarter of the bound: past that, one line names how many more and where they start (#3974).
@@ -194,37 +183,6 @@ export function createCheckSheets(
   });
   const planOfDelivery = (delivery: SheetDeliveryRecord): SheetFramingPlan | undefined =>
     delivery.plan as SheetFramingPlan | undefined;
-  const recordSheetDelivery = (
-    mindId: string,
-    task: string,
-    pairingId: string,
-    framingSheets: readonly string[],
-    plan: SheetFramingPlan | undefined,
-    totalEntries: number,
-    deliveredEnd: number,
-    usedFraming: boolean,
-    sheetsKey = "",
-  ) => {
-    const requiredEnd = plan ? plan.autoEnd : totalEntries;
-    const covered: [number, number][] = deliveredEnd > 0 ? [[0, deliveredEnd]] : [];
-    const entries = plan ? plan.entries : flattenFramingSheets(framingSheets);
-    if (sheetsKey !== "") {
-      recordDeliveredEntries(sheetsKey, entries, 0, usedFraming ? deliveredEnd : entries.length);
-    }
-    sheetDelivery.record({
-      mindId,
-      task,
-      connection,
-      pairingId,
-      framingSheets,
-      plan,
-      sheetsKey,
-      requiredEnd,
-      totalEntries,
-      covered,
-      stale: false,
-    });
-  };
   /**
    * The bound a result's sentences are fitted to beside a workbook's sheets (#3974): sheets taking
    * at most half of what `fixed` leaves go whole beside them; larger ones leave the sentences half
@@ -256,13 +214,11 @@ export function createCheckSheets(
     withPassages,
     fitted,
     shareOf,
-    prioritySheetsFor,
     omittedSheetLines,
     withSheetNotes,
     notReadOfCheck,
     drawnTask,
     planOfDelivery,
-    recordSheetDelivery,
     sentencesBesideSheets,
   };
 }

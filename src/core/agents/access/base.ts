@@ -20,7 +20,7 @@ import type { ReplyWritingLandControl } from "../replyWritingTypes";
 import type { JsonSize, ResultBound } from "../resultBound";
 import type { partReadCursor } from "../runCallTypes";
 import type { sessionReadsOf } from "../sessionReads";
-import type { SheetLineEntry } from "../sheetParts";
+import type { createWorkbookSheetTracker } from "../workbookSheetReuse";
 import type { createWorkOut } from "../workings";
 import type { AgentAccessDeps } from "./deps";
 import type { AdmittedPairing, AgentProposeInput, Done } from "./noteTypes";
@@ -101,19 +101,13 @@ export interface AccessStage3 extends AccessStage2 {
   readonly asResult: ReturnType<typeof createPassageWindowFormatter>["asResult"];
   readonly batchWindowFor: ReturnType<typeof createPassageWindowFormatter>["batchWindowFor"];
   readonly heldTasks: Map<string, string>;
-  readonly rulesOnlyTasks: Map<string, string>;
   readonly lastDirectTaskByMind: Map<string, string>;
   readonly connection: string;
   readonly sheetDelivery: SheetDeliveryStore;
+  readonly workbookSheets: ReturnType<typeof createWorkbookSheetTracker>;
   readonly refs: ReturnType<typeof directLookups>;
   readonly tasksGiven: string[];
   readonly holdsSaid: WeakMap<object, { language: Language; text: string }>;
-  readonly recordDeliveredEntries: (
-    sheetsKey: string,
-    entries: readonly SheetLineEntry[],
-    start: number,
-    end: number,
-  ) => void;
   readonly directKey: (pairingId: string, mindId: string) => string;
   readonly checkRunIds: Map<string, string>;
   readonly checkRuns: Map<string, { scope: string; going: boolean }>;

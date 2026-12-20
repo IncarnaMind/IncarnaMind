@@ -29,7 +29,7 @@ import { makeCanvasCheck, parseCanvasPage } from "./canvasCheck";
 import { optionalText, parseItem, parseModel } from "./checkItemInput";
 import type { FileChecks } from "./fileChecks";
 import type { ConversationChecks, OwnAiNoteCheckStart } from "./itemTypes";
-import type { FileCheckRequest } from "./verify";
+import type { FileCheckRequest, MakeFileCheckInput } from "./verify";
 
 /** What the marks of a check's document count. */
 export interface CheckMarks {
@@ -43,7 +43,7 @@ export interface CheckMarks {
 export interface CheckItemsOptions {
   fileChecks: Pick<FileChecks, "find" | "ofTarget" | "state" | "create" | "content">;
   document(documentId: string): Document;
-  makeCheck(input: { documentId: string; allSheets?: boolean }): Promise<FileCheckMade>;
+  makeCheck(input: MakeFileCheckInput): Promise<FileCheckMade>;
   /** A Canvas's title and newest version; null once it is removed. */
   canvas(canvasId: string): { title: string; version: number } | null;
   /** The file's check, one press, on IncarnaMind's own model. */
@@ -123,6 +123,7 @@ export function createCheckItems(options: CheckItemsOptions) {
         pending = options
           .makeCheck({
             documentId: document.id,
+            contentHash: hash,
             ...(document.kind === "xlsx" && { allSheets: true }),
           })
           .finally(() => {
