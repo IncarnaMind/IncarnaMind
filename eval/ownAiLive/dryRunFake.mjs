@@ -495,6 +495,38 @@ function makeDryRunHelpers() {
         sessionUpdate: "agent_message_chunk",
         content: { type: "text", text },
       }),
+    reportFileAction: (sessionId, kind, filePath, isClaudeCli = false) => {
+      const toolCallId = `file-${nextReqId++}`;
+      if (isClaudeCli) {
+        const name = kind === "edit" ? "Edit" : "Read";
+        sendAcp({
+          type: "assistant",
+          message: {
+            content: [{ type: "tool_use", id: toolCallId, name, input: { file_path: filePath } }],
+          },
+        });
+        sendAcp({
+          type: "user",
+          message: {
+            content: [{ type: "tool_result", tool_use_id: toolCallId, content: "ok" }],
+          },
+        });
+        return;
+      }
+      sendUpdate(sessionId, {
+        sessionUpdate: "tool_call",
+        toolCallId,
+        title: `${kind === "edit" ? "Edit" : "Read"} ${filePath}`,
+        kind,
+        status: "in_progress",
+        rawInput: { path: filePath },
+      });
+      sendUpdate(sessionId, {
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "completed",
+      });
+    },
   };
 }
 

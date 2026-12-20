@@ -48,6 +48,7 @@ describe("live-profile self-registering shapes (#4321)", () => {
       "long-meeting-notes",
       "update-citation",
       "cross-lang",
+      "everyday",
     ]);
     expect(shapes.filter((each) => each.defaultIncluded).map((each) => each.name)).toEqual([
       "question",
@@ -60,7 +61,7 @@ describe("live-profile self-registering shapes (#4321)", () => {
 
   it("keeps profile.ts, fixtures.ts and the dry-run fake free of per-shape branches and lists", () => {
     const perShapeNames =
-      /"(?:question|summary|check|scoped|check-one|check-large|check-conflict|check-disagree-rank|check-references|workbook-check|check-scanned|meeting-templates|long-meeting-notes|update-citation|cross-lang)"/;
+      /"(?:question|summary|check|scoped|check-one|check-large|check-conflict|check-disagree-rank|check-references|workbook-check|check-scanned|meeting-templates|long-meeting-notes|update-citation|cross-lang|everyday)"/;
     for (const rel of [
       "eval/ownAiLive/profile.ts",
       "eval/ownAiLive/fixtures.ts",
@@ -76,10 +77,13 @@ describe("live-profile self-registering shapes (#4321)", () => {
     const help = runProfile(["--help"]);
     expect(help.status).toBe(0);
     expect(help.stdout).toContain(
-      "question,summary,check,scoped,check-one,check-large,check-conflict,check-disagree-rank,check-references,workbook-check,check-scanned,meeting-templates,long-meeting-notes,update-citation,cross-lang",
+      "question,summary,check,scoped,check-one,check-large,check-conflict,check-disagree-rank,check-references,workbook-check,check-scanned,meeting-templates,long-meeting-notes,update-citation,cross-lang,everyday",
     );
     expect(help.stdout).toContain("(default: question,summary,check)");
     expect(help.stdout).toContain("--cols <n>");
+    expect(help.stdout).toContain("--docs-dir <dir>");
+    expect(help.stdout).toContain("--docs-folder-name <name>");
+    expect(help.stdout).toContain("--replies <file>");
 
     const bad = runProfile(["--program", "antigravity", "--shapes", "check", "--dry-run"]);
     expect(bad.status).not.toBe(0);
