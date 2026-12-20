@@ -12,6 +12,12 @@ import {
   type PendingTurnEnd,
   reconcileAndClearLandings,
 } from "./replyWritingDrain";
+import {
+  isNoteWriteTool,
+  keepOpenOnOtherTool,
+  shouldEndOnOwnProgress,
+  shouldEndOnToolProgress,
+} from "./replyWritingOpen";
 import { finalizeWritingTurn } from "./replyWritingReply";
 import {
   appendProseSegment,
@@ -27,8 +33,6 @@ import {
   emptyReplyWritingState,
   type InFlightLanding,
   isCleanWritingFinish,
-  isOwnStartWritingNotice,
-  isStartWritingNotice,
   type ReplySegment,
   type ReplyWritingHears,
   type ReplyWritingStart,
@@ -198,7 +202,15 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
       unshared: deps.unshared,
       ...(deps.isLost && { isLost: deps.isLost }),
       signal: deps.signal,
-      startActive: () => startActiveFor(of),
+      startActive: () => {
+        if (
+          tool !== undefined &&
+          !isNoteWriteTool(tool) &&
+          keepOpenOnOtherTool(active, of, stateOf)
+        )
+          return;
+        startActiveFor(of);
+      },
       discardAll: () => clearActive(true),
       reconcileAndClear,
       t: deps.t,
@@ -245,23 +257,11 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
     },
 
     onToolProgress(of: TTurn, step: Extract<OwnAiProgress, { kind: "tool" }>): void {
-      if (!deps.enabled || step.done) return;
-      const state = stateOf(of);
-      if (step.id) state.seenToolIds.add(step.id);
-      if (!active || active.of !== of) return;
-      if (isStartWritingNotice(active, step)) return;
-      startActiveFor(of);
+      if (deps.enabled && shouldEndOnToolProgress(active, of, stateOf, step)) startActiveFor(of);
     },
 
     onOwnProgress(of: TTurn, step: Extract<OwnAiProgress, { kind: "own" }>): void {
-      if (!deps.enabled) return;
-      const state = stateOf(of);
-      const startsNew = step.preview ? step.state !== "dropped" : step.state === "going";
-      if (!startsNew) return;
-      if (step.id) state.seenOwnIds.add(step.id);
-      if (!active || active.of !== of) return;
-      if (isOwnStartWritingNotice(active, step)) return;
-      startActiveFor(of);
+      if (deps.enabled && shouldEndOnOwnProgress(active, of, stateOf, step)) startActiveFor(of);
     },
 
     async finishOnTurnEnd(of: TTurn, end: OwnAiEnd, abortedOrLost: boolean): Promise<void> {
@@ -299,6 +299,7 @@ export function createReplyWritingController<TTurn extends ReplyWritingTurn>(dep
     activeLandingTurn: (): TTurn | null => landingFor,
     discardAll,
     isActive: (of: TTurn): boolean => active !== null && active.of === of,
+    isDrawing: (of: TTurn): boolean => active !== null && active.of === of && active.started,
     hasActiveOrPending: (of: TTurn): boolean =>
       (active !== null && active.of === of) || (byTurn.get(of)?.inFlight.size ?? 0) > 0,
     finalizeTurn: (

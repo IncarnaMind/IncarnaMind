@@ -262,7 +262,7 @@ describe("Never-settling editor core reconcile limit and delete-Note-during-hand
           arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
         }),
       );
-      request.progress?.({ kind: "said", text: writing });
+      request.progress?.({ kind: "said", text: `${writing}\n` });
       readyForTool.reached();
       await readyForTool.shut;
 
@@ -430,7 +430,10 @@ describe("Never-settling editor core reconcile limit and delete-Note-during-hand
             arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
           }),
         );
-        request.progress?.({ kind: "said", text: writing });
+        request.progress?.({
+          kind: "said",
+          text: waitPoint === "pre-tool" ? `${writing}\n` : writing,
+        });
         if (waitPoint === "pre-tool") {
           const res = await agent.callTool({
             name: "read_mind",

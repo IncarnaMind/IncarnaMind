@@ -654,6 +654,7 @@ describe("sanitizing mirrored library links and paths in replies (#4392)", () =>
             arguments: { mindId, paragraph: "¶0+" },
           });
           const chunks = [
+            "## Findings\n\n",
             "Key finding in ",
             "file",
             `://${dir}/${rel}#L1-L2 and `,
@@ -780,7 +781,7 @@ describe("sanitizing mirrored library links and paths in replies (#4392)", () =>
         .flatMap((e) => e.parts.map((p) => p.textDelta ?? ""))
         .join("");
       expect(streamedDraftText).toBe(
-        "Key finding in Municipal-Review and Municipal-Review. After.",
+        "## Findings\n\nKey finding in Municipal-Review and Municipal-Review. After.",
       );
       expect(streamedDraftText).not.toContain("file://");
       expect(streamedDraftText).not.toContain("library/");

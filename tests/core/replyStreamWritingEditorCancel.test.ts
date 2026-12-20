@@ -290,7 +290,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
             arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
           }),
         );
-        request.progress?.({ kind: "said", text: firstWriting });
+        request.progress?.({ kind: "said", text: `${firstWriting}\n` });
         const afterFirst = structured<{ markdown: string; version: string }>(
           await agent.callTool({
             name: "read_mind",
@@ -388,7 +388,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
             arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
           }),
         );
-        request.progress?.({ kind: "said", text: writing });
+        request.progress?.({ kind: "said", text: `${writing}\n` });
         readyForTool.reached();
         await readyForTool.shut;
 
@@ -493,7 +493,7 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
             arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
           }),
         );
-        request.progress?.({ kind: "said", text: writing });
+        request.progress?.({ kind: "said", text: `${writing}\n` });
         readyForTool.reached();
         await readyForTool.shut;
 
@@ -916,7 +916,10 @@ describe("start_writing editor-cancel reconciliation (#4392, #4431 item 6)", () 
               arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
             }),
           );
-          request.progress?.({ kind: "said", text: writing });
+          request.progress?.({
+            kind: "said",
+            text: waitPoint === "pre-tool" ? `${writing}\n` : writing,
+          });
 
           if (waitPoint === "pre-tool") {
             const res = await agent.callTool({
