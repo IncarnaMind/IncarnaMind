@@ -419,7 +419,7 @@ describe("Follow-ups from the review of #4426 (Part of #4392)", { timeout: 60_00
             arguments: { mindId, paragraph: "¶0+" },
           }),
         );
-        request.progress?.({ kind: "said", text: "Held paragraph for the user to copy." });
+        request.progress?.({ kind: "said", text: "Held paragraph for the user to copy.\n" });
         readyForFirstCall.reached();
         await firstCallGo.shut;
         firstRefusalText = refusal(
@@ -524,7 +524,7 @@ describe("Follow-ups from the review of #4426 (Part of #4392)", { timeout: 60_00
               arguments: { mindId, paragraph: "¶0+" },
             }),
           );
-          request.progress?.({ kind: "said", text: "Held paragraph before stop." });
+          request.progress?.({ kind: "said", text: "Held paragraph before stop.\n" });
           refusal(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
           toolSettled.reached();
           await finishAct.shut;
@@ -788,7 +788,7 @@ describe("Follow-ups from the review of #4426 (Part of #4392)", { timeout: 60_00
           arguments: { mindId, paragraph: "¶1+", version: read.version },
         }),
       );
-      request.progress?.({ kind: "said", text: sc.writing });
+      request.progress?.({ kind: "said", text: `${sc.writing}\n` });
       structured(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
       for (const part of sc.postSaid) {
         request.progress?.({ kind: "said", text: part });

@@ -187,7 +187,7 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
           arguments: { mindId, paragraph: "¶1+", version: read.version },
         }),
       );
-      request.progress?.({ kind: "said", text: "Unplaced paragraph body." });
+      request.progress?.({ kind: "said", text: "Unplaced paragraph body.\n" });
       midStream.reached();
       await bumped.shut;
       // Calling another tool flushes the writing mid-turn and tells the AI it was not placed.
@@ -280,7 +280,7 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
           arguments: { mindId: otherMindId, paragraph: "¶0+" },
         }),
       );
-      request.progress?.({ kind: "said", text: "Text for deleted note." });
+      request.progress?.({ kind: "said", text: "Text for deleted note.\n" });
       midOther.reached();
       await deletedOther.shut;
       otherToolRefusal = refusal(
@@ -496,7 +496,7 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
               arguments: { mindId, paragraph: "¶0+" },
             }),
           );
-          request.progress?.({ kind: "said", text: tc.written });
+          request.progress?.({ kind: "said", text: `${tc.written}\n` });
           await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } });
           if (tc.postSaid) request.progress?.({ kind: "said", text: tc.postSaid });
           return { kind: "finished", reply: tc.finalReply };
@@ -534,7 +534,7 @@ describe("Live reply-stream writing follow-ups (#4392)", { timeout: 60_000 }, ()
               arguments: { mindId, paragraph: "¶1+", version: read.version },
             }),
           );
-          request.progress?.({ kind: "said", text: "First writing kept in reply." });
+          request.progress?.({ kind: "said", text: "First writing kept in reply.\n" });
           midFirst.reached();
           await noteEdited.shut;
           // Flushing via read_mind lands Writing #1 against a changed Note -> fallback reply saved

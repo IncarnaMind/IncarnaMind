@@ -968,7 +968,7 @@ describe("rollback keeps User typing when editor never settles (#4392 comment 77
           arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
         }),
       );
-      request.progress?.({ kind: "said", text: firstWriting });
+      request.progress?.({ kind: "said", text: `${firstWriting}\n` });
       readyForSecond.reached();
       await readyForSecond.shut;
 

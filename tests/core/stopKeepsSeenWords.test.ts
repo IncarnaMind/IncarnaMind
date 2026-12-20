@@ -191,7 +191,7 @@ describe("Stop keeps what the User has already seen (#4392)", () => {
       const midStream = gate();
       const notice = translate("en", "agents.propose.replyFallbackOther");
       const prose = "Checking the harbour log first.";
-      const streamedBeforeStop = "First sentence streamed before Stop.";
+      const streamedBeforeStop = "First sentence\nstreamed before Stop.";
       const extraAfterStop = "Extra sentence emitted after Stop.";
 
       const env = await setupEnv(
@@ -204,7 +204,7 @@ describe("Stop keeps what the User has already seen (#4392)", () => {
               arguments: { mindId, paragraph: "¶0+" },
             }),
           );
-          request.progress?.({ kind: "said", text: "First sentence ", delta: "First sentence " });
+          request.progress?.({ kind: "said", text: "First sentence\n", delta: "First sentence\n" });
           request.progress?.({
             kind: "said",
             text: streamedBeforeStop,
@@ -282,7 +282,7 @@ describe("Stop keeps what the User has already seen (#4392)", () => {
         structured(
           await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
         );
-        request.progress?.({ kind: "said", text: firstWriting });
+        request.progress?.({ kind: "said", text: `${firstWriting}\n` });
         // read_mind flushes writing #1 into the Note before starting writing #2.
         const read = structured<{ version: string }>(
           await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
@@ -448,7 +448,7 @@ describe("Stop keeps what the User has already seen (#4392)", () => {
                   arguments: { mindId, paragraph: "¶0+" },
                 }),
               );
-              request.progress?.({ kind: "said", text: landedParagraph });
+              request.progress?.({ kind: "said", text: `${landedParagraph}\n` });
               structured(
                 await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
               );

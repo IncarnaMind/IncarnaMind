@@ -2974,7 +2974,7 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           otherGoing = true;
         }
       }
-      if (drafts.hasActiveFor(conversation.id, front.mindId) || replyWriting.isActive(of)) {
+      if (drafts.hasActiveFor(conversation.id, front.mindId) || replyWriting.isDrawing(of)) {
         return { kind: "writing", tool: "propose_changes", text: "" };
       }
       return (

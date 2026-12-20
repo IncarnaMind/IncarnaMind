@@ -268,7 +268,7 @@ describe("Follow-ups from the review of #4418 (Part of #4392)", { timeout: 60_00
           arguments: { mindId, paragraph: "¶1+", version: read.version },
         }),
       );
-      request.progress?.({ kind: "said", text: writing });
+      request.progress?.({ kind: "said", text: callToolBeforeClosing ? `${writing}\n` : writing });
       if (callToolBeforeClosing) {
         structured(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
       }
@@ -445,7 +445,7 @@ describe("Follow-ups from the review of #4418 (Part of #4392)", { timeout: 60_00
               arguments: { mindId, paragraph: "¶0+" },
             }),
           );
-          request.progress?.({ kind: "said", text: "Held paragraph." });
+          request.progress?.({ kind: "said", text: "Held paragraph.\n" });
           readyToCallTool.reached();
           await callToolGo.shut;
           try {
@@ -654,7 +654,8 @@ describe("Follow-ups from the review of #4418 (Part of #4392)", { timeout: 60_00
 
     // 3c. True continuation without delta appends only its tail.
     {
-      const extended = `${first65} continued tail.`;
+      const firstLine = `${first65}\n\n`;
+      const extended = `${firstLine}continued tail.`;
       const env = await setupEnv(async (agent, request) => {
         const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
         structured(
@@ -663,7 +664,7 @@ describe("Follow-ups from the review of #4418 (Part of #4392)", { timeout: 60_00
             arguments: { mindId, paragraph: "¶0+" },
           }),
         );
-        request.progress?.({ kind: "said", text: first65 });
+        request.progress?.({ kind: "said", text: firstLine });
         request.progress?.({ kind: "said", text: extended });
         return { kind: "finished", reply: extended };
       });
@@ -677,9 +678,9 @@ describe("Follow-ups from the review of #4418 (Part of #4392)", { timeout: 60_00
       );
       expect(end.state).toBe("landed");
       expect(end.reply).toBe("");
-      expect(await readNoteTextblocks(env.core, mind.id)).toEqual([extended]);
+      expect(await readNoteTextblocks(env.core, mind.id)).toEqual([first65, "continued tail."]);
       const deltas = env.drafts.filter((d) => d.kind === "delta").map((d) => d.parts[0]?.textDelta);
-      expect(deltas).toEqual([first65, " continued tail."]);
+      expect(deltas).toEqual([firstLine, "continued tail."]);
     }
 
     // 3d. Flat per-snapshot work on 30,000-character writings (count prefix comparisons, no wall-clock timing)
