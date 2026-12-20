@@ -417,12 +417,8 @@ describe("An earlier call dated before the live one", { timeout: 240_000 }, () =
           modelId: "local-model",
         });
         await core.updateSettings({ user: { chatModel: { providerId, modelId: "local-model" } } });
-        const recording = (await core.listMeetings()).find(
-          (meeting) => meeting.id === opened.meeting?.id,
-        );
-        if (!recording) throw new Error("The live call is gone.");
-        const asked = await core.askInConversation({
-          mindId: recording.mindId,
+        const asked = await core.askMeetingQuestion({
+          meetingId: opened.meeting.id,
           text: each.lastTime,
         });
         if (!asked.asked) throw new Error(`Not asked: ${JSON.stringify(asked)}`);

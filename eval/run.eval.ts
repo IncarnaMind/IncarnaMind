@@ -32,14 +32,11 @@ import {
   type CitationRun,
   checkQuestionIds,
   evalOllamaModels,
-  questionsToAsk,
-  runCitations,
-  summariseGroup,
 } from "./lib/citations";
 import { commitOf } from "./lib/commit";
 import { type EvalConfig, readConfig } from "./lib/config";
 import { cloudEmbeddingProvider, createWorkerEmbedder } from "./lib/embedder";
-import { type EvalQuestion, FORMATS_SET, isGating, loadEvaluationSet } from "./lib/evaluationSet";
+import { FORMATS_SET, isGating, loadEvaluationSet } from "./lib/evaluationSet";
 import { type FormatsReport, formatOf, summariseFormats } from "./lib/formats";
 import { type Library, openLibrary } from "./lib/library";
 import { createLog, type Log } from "./lib/log";
@@ -190,27 +187,12 @@ async function retrieve(
 }
 
 /**
- * Why a set's Questions aren't asked: no chat model, or none of them among
- * INCARNAMIND_EVAL_QUESTIONS. Null when some are asked.
- */
-function notAsked(config: EvalConfig, questions: readonly EvalQuestion[]): string | null {
-  if (!config.chat) {
-    return "no chat model was given. Set INCARNAMIND_EVAL_CHAT_KIND, INCARNAMIND_EVAL_CHAT_MODEL and INCARNAMIND_EVAL_CHAT_KEY (eval/README.md).";
-  }
-  if (questionsToAsk(questions, config.questionIds).length === 0) {
-    return "none of the Questions INCARNAMIND_EVAL_QUESTIONS names is in this set.";
-  }
-  return null;
-}
-
-/**
- * Turns embeddings off in a library before its Answers are asked, so they
- * search as Users' do by default: keyword search, reranked. The vectors made
- * for the hybrid and vector modes stay, unused.
+ * Turns embeddings off in a library before the search Tool runs, so it searches as Users' do by
+ * default: keyword search, reranked. The vectors made for the hybrid and vector modes stay, unused.
  */
 async function searchAsByDefault(library: Library, log: Log): Promise<void> {
   await library.core.saveEmbeddingProvider({ kind: "off" });
-  log("Embeddings off for the Answers, as by default: keyword search, reranked");
+  log("Embeddings off for the search Tool, as by default: keyword search, reranked");
 }
 
 /**
@@ -257,22 +239,9 @@ async function runFormats(config: EvalConfig, log: Log): Promise<FormatsReport> 
         onCpu: config.rerankOnCpu,
       },
     );
-    const skipped = notAsked(config, set.questions);
-    if (config.chat && !skipped) await searchAsByDefault(library, log);
-    const citations: CitationRun | { skipped: string } =
-      config.chat && !skipped
-        ? {
-            ...(await runCitations(
-              library,
-              set.questions,
-              config.chat,
-              { ...config, maxRounds: 1 },
-              log,
-              "Unit",
-            )),
-            failures: [],
-          }
-        : { skipped: skipped ?? "" };
+    const citations: CitationRun | { skipped: string } = {
+      skipped: "built-in Answers were removed (#4689).",
+    };
     return {
       source: set.source,
       documents: set.documents.map(({ key, path, kind }) => {
@@ -286,10 +255,7 @@ async function runFormats(config: EvalConfig, log: Log): Promise<FormatsReport> 
       }),
       retrieval,
       formats: summariseFormats(set, retrieval, citations),
-      crossLingualCitations:
-        "skipped" in citations
-          ? null
-          : summariseGroup(citations.answers.filter((answer) => answer.crossLingual)),
+      crossLingualCitations: null,
       citations,
     };
   } finally {
@@ -405,16 +371,11 @@ test("retrieval and Citation evaluation", async () => {
       }
     }
 
-    const skipped = notAsked(config, set.questions);
-    const citations: CitationRun | { skipped: string } =
-      config.chat && !skipped
-        ? await runCitations(builtIn, set.questions, config.chat, config, log)
-        : { skipped: skipped ?? "" };
+    const citations: CitationRun | { skipped: string } = {
+      skipped: "built-in Answers were removed (#4689).",
+    };
 
-    const failures = [
-      ...retrievalFailures(runs[0]?.summary[TOOL_MODE]),
-      ...("skipped" in citations ? [] : citations.failures),
-    ];
+    const failures = [...retrievalFailures(runs[0]?.summary[TOOL_MODE])];
     const cpu = cpus();
     const gating = set.questions.filter(isGating);
     report = {

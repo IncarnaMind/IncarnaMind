@@ -8,42 +8,25 @@
  * normalisation, to tell the check's misses (the quote is on the cited
  * pages) from wrong pages and from quotes that aren't in the Document.
  */
-import { randomUUID } from "node:crypto";
-import { getSchema } from "@tiptap/core";
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
-import * as Y from "yjs";
 import {
-  ANSWER_BLOCK,
-  type AnswerFinished,
   type AnswerUsage,
-  BLOCK_ID_ATTRIBUTE,
-  CALCULATED_FIGURE_NODE,
-  CITATION_NODE,
   type CitationAttributes,
   type CitationCheck,
   type CitationCheckReason,
   type CitationSupport,
-  type Core,
   createOllamaModels,
-  MIND_CONTENT_FIELD,
   type OllamaModels,
   type ProviderError,
-  QUESTION_BLOCK,
   type QuoteRetry,
   type RejectedRecord,
 } from "../../src/core";
 import { outputTokensFor } from "../../src/core/providers/ollamaModels";
-import { noteExtensions } from "../../src/renderer/src/editor/noteSchema";
-import { figureShownText } from "../../src/shared/calculatedFigures";
 import { SIMPLIFIED } from "../../src/shared/hanVariants";
 import { normaliseText } from "../../src/shared/text";
-import { type ChatSettings, chatProviderOf, type EvalConfig } from "./config";
-import { type EvalLanguage, type EvalQuestion, isGating } from "./evaluationSet";
-import { type ExpectedCounts, expectedCounts, type HandedSummary, summariseHanded } from "./handed";
-import type { Library } from "./library";
-import type { Log } from "./log";
-import { type AnswerTiming, median, summariseTiming, type TimingSummary, timingOf } from "./timing";
+import type { ChatSettings } from "./config";
+import type { EvalLanguage, EvalQuestion } from "./evaluationSet";
+import { type ExpectedCounts, type HandedSummary, summariseHanded } from "./handed";
+import { type AnswerTiming, median, summariseTiming, type TimingSummary } from "./timing";
 
 /** The v1 design's targets, per language, over at least `EvalConfig.minCitations` Citations. */
 export const CITATION_TARGETS = {
@@ -249,9 +232,6 @@ export interface CitationRun {
   failures: string[];
 }
 
-/** The schema of the renderer's editor, to read Answers the way it shows them. */
-const mindSchema = getSchema(noteExtensions());
-
 /** Stands for a Citation in an Answer's text while it is split into sentences (a private-use character). */
 const MARK = "\uE000";
 const HAS_WORD = /[\p{L}\p{N}]/u;
@@ -290,52 +270,6 @@ export function sentencesOf<T>(
     carried = [];
   }
   return sentences;
-}
-
-/** An inline node other than text or a Citation, as the editor shows it: a Calculated figure's result. */
-const inlineText = (node: ProseMirrorNode): string =>
-  node.type.name === CALCULATED_FIGURE_NODE ? figureShownText(node.attrs) : " ";
-
-/** The Answer's sentences, with the Citations anchored in each. Headings and code are left out. */
-function answerSentences(
-  answer: ProseMirrorNode,
-  language: string,
-): { text: string; citations: CitationAttributes[] }[] {
-  const sentences: { text: string; citations: CitationAttributes[] }[] = [];
-  answer.descendants((node) => {
-    if (!node.isTextblock) return true;
-    if (node.type.name === "heading" || node.type.name === "codeBlock") return false;
-    let text = "";
-    const citations: CitationAttributes[] = [];
-    node.forEach((child) => {
-      if (child.isText) text += child.text ?? "";
-      else if (child.type.name === CITATION_NODE) {
-        text += MARK;
-        citations.push(child.attrs as CitationAttributes);
-      } else text += inlineText(child);
-    });
-    sentences.push(...sentencesOf(text, citations, language));
-    return false;
-  });
-  return sentences;
-}
-
-/** The Answer's text as the editor shows it: a paragraph per block, a Citation as its marker, in order. */
-function answerText(answer: ProseMirrorNode): string {
-  const blocks: string[] = [];
-  let marker = 0;
-  answer.descendants((node) => {
-    if (!node.isTextblock) return true;
-    let text = "";
-    node.forEach((child) => {
-      if (child.isText) text += child.text ?? "";
-      else if (child.type.name === CITATION_NODE) text += `[^${++marker}]`;
-      else text += inlineText(child);
-    });
-    blocks.push(text.trim());
-    return false;
-  });
-  return blocks.filter(Boolean).join("\n\n");
 }
 
 /** An f-ligature's letters: "ffi", "ffl", "ff", "fi" or "fl". */
@@ -534,179 +468,6 @@ export function evalOllamaModels(
   };
 }
 
-/** Writes a Question into the Mind, as the editor would store it, through the public interface. */
-async function writeQuestion(
-  core: Core,
-  mindId: string,
-  id: string,
-  text: string,
-  paragraphs: readonly string[],
-): Promise<void> {
-  const doc = new Y.Doc();
-  Y.applyUpdate(doc, (await core.openMind(mindId)).state);
-  const before = Y.encodeStateVector(doc);
-  const above = paragraphs.map((words) => {
-    const paragraph = new Y.XmlElement("paragraph");
-    paragraph.setAttribute(BLOCK_ID_ATTRIBUTE, randomUUID());
-    paragraph.insert(0, [new Y.XmlText(words)]);
-    return paragraph;
-  });
-  const question = new Y.XmlElement(QUESTION_BLOCK);
-  question.setAttribute(BLOCK_ID_ATTRIBUTE, id);
-  question.insert(0, [new Y.XmlText(text)]);
-  doc.getXmlFragment(MIND_CONTENT_FIELD).push([...above, question]);
-  await core.applyMindUpdate(mindId, Y.encodeStateAsUpdate(doc, before));
-  doc.destroy();
-}
-
-/** The Answer as the editor reads it from the Mind. */
-async function readAnswer(
-  core: Core,
-  mindId: string,
-  answerId: string,
-): Promise<ProseMirrorNode | null> {
-  const doc = new Y.Doc();
-  Y.applyUpdate(doc, (await core.openMind(mindId)).state);
-  const root = yXmlFragmentToProseMirrorRootNode(
-    doc.getXmlFragment(MIND_CONTENT_FIELD),
-    mindSchema,
-  );
-  doc.destroy();
-  let found: ProseMirrorNode | null = null;
-  root.forEach((block) => {
-    if (block.type.name === ANSWER_BLOCK && block.attrs[BLOCK_ID_ATTRIBUTE] === answerId) {
-      found = block;
-    }
-  });
-  return found;
-}
-
-type Ending = { finished: AnswerFinished } | { failed: ProviderError };
-
-/** Asks one Question in a new Mind, under the User's `paragraphs`, and reads its Answer back. */
-export async function askOne(
-  library: Library,
-  question: EvalQuestion,
-  round: number,
-  timeoutMs: number,
-  paragraphs: readonly string[] = [],
-): Promise<AnswerRecord> {
-  const { core } = library;
-  const started = Date.now();
-  const mind = await core.createMind({ title: `Evaluation ${question.id}, round ${round}` });
-  const questionId = randomUUID();
-  await writeQuestion(core, mind.id, questionId, question.question, paragraphs);
-
-  const searches: string[] = [];
-  const ended = new Promise<Ending>((resolve) => {
-    const stops = [
-      core.on("answer.finished", (event) => {
-        if (event.mindId !== mind.id) return;
-        for (const stop of stops) stop();
-        resolve({ finished: event });
-      }),
-      core.on("answer.failed", (event) => {
-        if (event.mindId !== mind.id) return;
-        for (const stop of stops) stop();
-        resolve({ failed: event.error });
-      }),
-      core.on("answer.toolCallStarted", (event) => {
-        const query = event.call.input.query;
-        if (event.mindId === mind.id && typeof query === "string") searches.push(query);
-      }),
-    ];
-  });
-  library.timings?.begin();
-  const askedAt = performance.now();
-  const asked = await core.askQuestion({ mindId: mind.id, questionId });
-  if (!asked.asked) {
-    throw new Error(`${question.id} couldn't be asked: ${JSON.stringify(asked)}`);
-  }
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    void core.stopAnswer({ mindId: mind.id, answerId: asked.answerId });
-  }, timeoutMs);
-  const ending = await ended;
-  clearTimeout(timer);
-  const totalMs = performance.now() - askedAt;
-  const recording = library.timings?.end();
-
-  const answer = await readAnswer(core, mind.id, asked.answerId);
-  await core.closeMind(mind.id);
-  const sentences = answer ? answerSentences(answer, question.language) : [];
-  const citations = sentences.flatMap((sentence, sentenceIndex) =>
-    sentence.citations.map((citation): CitationRecord => {
-      const pages = citation.documentId ? library.pageTexts(citation.documentId) : [];
-      const checked = {
-        quote: citation.quote ?? "",
-        pageFrom: citation.pageFrom ?? null,
-        pageTo: citation.pageTo ?? null,
-        check: citation.check,
-        checkReason: citation.checkReason ?? null,
-      };
-      return {
-        sentence: sentence.text,
-        sentenceIndex,
-        documentName: citation.documentName ?? "",
-        ...checked,
-        outcome: outcomeOf(checked, pages),
-        passagePages: citation.passageId ? library.passagePages(citation.passageId) : null,
-        quoteOn: quotePages(checked.quote, pages),
-        passageId: citation.passageId ?? null,
-        documentId: citation.documentId ?? null,
-      };
-    }),
-  );
-  const finished = "finished" in ending ? ending.finished : null;
-  const text = answer ? answerText(answer) : "";
-  return {
-    questionId: question.id,
-    language: question.language,
-    crossLingual: question.crossLingual,
-    ...(question.paraphrase && { paraphrase: true }),
-    round,
-    question: question.question,
-    status: timedOut ? "timed-out" : (finished?.status ?? "failed"),
-    error: "failed" in ending ? ending.failed : null,
-    citationSupport: finished?.citationSupport ?? null,
-    searches,
-    droppedMarkers: finished?.droppedMarkers ?? 0,
-    droppedRecords: finished?.droppedRecords ?? 0,
-    rejectedRecords: finished?.rejectedRecords ?? [],
-    quoteRetry: finished?.quoteRetry ?? null,
-    citedAfterChecking: finished?.citedAfterChecking ?? null,
-    usage: finished?.usage ?? null,
-    ...(recording && {
-      timing: timingOf(recording, totalMs, text),
-      expected: expectedCounts(
-        question,
-        (key) => library.documents.get(key),
-        recording.handed,
-        citations,
-      ),
-    }),
-    mindId: mind.id,
-    figures: (finished?.figures ?? []).map(({ marker, label, shown }) => ({
-      marker,
-      label,
-      shown,
-    })),
-    text,
-    sentences: sentences.map((sentence) => ({
-      text: sentence.text,
-      cited: sentence.citations.length > 0,
-    })),
-    citations,
-    seconds: (Date.now() - started) / 1000,
-  };
-}
-
-const groupOf = (
-  answer: Pick<AnswerRecord, "crossLingual" | "paraphrase" | "language">,
-): CitationGroup =>
-  answer.crossLingual ? "crossLingual" : answer.paraphrase ? "paraphrase" : answer.language;
-
 const share = (part: number, whole: number) => (whole > 0 ? part / whole : null);
 
 /** The tokens a group of Answers used, and how much of the input was served from the provider's cache. */
@@ -784,36 +545,6 @@ export function summariseGroup(answers: readonly AnswerRecord[]): GroupSummary {
   };
 }
 
-const percent = (value: number | null) => (value === null ? "–" : `${(value * 100).toFixed(1)}%`);
-
-/** Why a gating run misses the targets, per language. */
-function citationFailures(
-  summary: Record<CitationGroup, GroupSummary>,
-  minCitations: number,
-): string[] {
-  const failures: string[] = [];
-  for (const [group, label] of [
-    ["en", "English"],
-    ["zh", "Chinese"],
-  ] as const) {
-    const { citations, foundShare, falseNotFoundShare } = summary[group];
-    if (citations < minCitations) {
-      failures.push(`Citations, ${label}: only ${citations}, needs at least ${minCitations}.`);
-    }
-    if (foundShare === null || foundShare < CITATION_TARGETS.found) {
-      failures.push(
-        `Citations, ${label}: ${percent(foundShare)} show "Quote found", target ${percent(CITATION_TARGETS.found)}.`,
-      );
-    }
-    if (falseNotFoundShare === null || falseNotFoundShare > CITATION_TARGETS.falseNotFound) {
-      failures.push(
-        `Citations, ${label}: ${percent(falseNotFoundShare)} false "not found", target at most ${percent(CITATION_TARGETS.falseNotFound)}.`,
-      );
-    }
-  }
-  return failures;
-}
-
 /**
  * The Questions to ask: those `ids` names (INCARNAMIND_EVAL_QUESTIONS), in
  * the set's order, or all of them when `ids` is null.
@@ -836,112 +567,5 @@ export function checkQuestionIds(
     throw new Error(
       `INCARNAMIND_EVAL_QUESTIONS names Questions that aren't in the evaluation sets this run asks from: ${unknown.join(", ")}.`,
     );
-  }
-}
-
-/**
- * Sets up the chat model on the library's core and asks the evaluation's
- * Questions: every Question once, then more rounds of the gating Questions in
- * a language with too few Citations, up to `maxRounds`. With `questionIds`,
- * only those Questions, each once: a short check, which never gates.
- */
-export async function runCitations(
-  library: Library,
-  questions: readonly EvalQuestion[],
-  chat: ChatSettings,
-  config: Pick<EvalConfig, "minCitations" | "maxRounds" | "answerTimeoutMs"> &
-    Partial<Pick<EvalConfig, "questionIds" | "rerankDepth" | "maxPassages">>,
-  log: Log,
-  /** What the set's pages are, in the log: "p." for PDFs, "Unit" for any format. */
-  unit: "p." | "Unit" = "p.",
-): Promise<CitationRun> {
-  const subset = config.questionIds ?? null;
-  const asked = questionsToAsk(questions, subset);
-  // More rounds only gather Citations for the gating targets, which a subset doesn't meet.
-  const maxRounds = subset ? 1 : config.maxRounds;
-  const { core } = library;
-  // Setting the variables is the consent to send Questions and Passages to the chat
-  // model. Automatic tagging would send Document excerpts as well, so it is declined.
-  const stopConsent = core.on("consent.requested", (request) => {
-    core
-      .respondToConsent(request.requestId, request.flow.id === "chat")
-      .catch((error: unknown) => console.error(error));
-  });
-  try {
-    const provider = await core.saveChatProvider(chatProviderOf(chat));
-    const model = `${chat.kind}/${chat.modelId}`;
-    const searchOverrides = [
-      ...(config.rerankDepth != null
-        ? [config.rerankDepth === "off" ? "reranking off" : `rerank depth ${config.rerankDepth}`]
-        : []),
-      ...(config.maxPassages != null ? [`${config.maxPassages} Passages a search`] : []),
-    ];
-    // A run that changes the search Tool is a comparison, not the gate.
-    const gating = provider.service !== null && subset === null && searchOverrides.length === 0;
-    const overrides = [
-      ...searchOverrides,
-      ...(chat.numCtx !== null ? [`num_ctx ${chat.numCtx}`] : []),
-      ...(chat.citing !== null ? [`citing mode "${chat.citing}"`] : []),
-    ];
-    const where = provider.service ? `, sent to ${provider.service.name}` : " (local, not gating)";
-    log(
-      `Asking with ${model}${where}${overrides.length > 0 ? `, ${overrides.join(", ")}` : ""}${subset ? `; asking only ${asked.map((question) => question.id).join(", ")}, once each (not gating)` : ""}`,
-    );
-
-    const answers: AnswerRecord[] = [];
-    const citationsIn = (group: CitationGroup) =>
-      answers
-        .filter((answer) => groupOf(answer) === group)
-        .reduce((sum, answer) => sum + answer.citations.length, 0);
-    let rounds = 0;
-    for (let round = 1; round <= maxRounds; round++) {
-      const asking =
-        round === 1
-          ? asked
-          : asked.filter(
-              (question) =>
-                isGating(question) && citationsIn(question.language) < config.minCitations,
-            );
-      if (asking.length === 0) break;
-      rounds = round;
-      for (const question of asking) {
-        const answer = await askOne(library, question, round, config.answerTimeoutMs);
-        answers.push(answer);
-        const found = answer.citations.filter((citation) => citation.outcome === "found").length;
-        const retry = answer.quoteRetry;
-        log(
-          `${question.id} (round ${round}): ${answer.status}, ${answer.citationSupport ?? "unknown"}, ${answer.citations.length} Citations, ${found} found, ${answer.seconds.toFixed(0)} s${retry ? `; quotes asked again: ${retry.recovered} of ${retry.records} recovered in ${(retry.durationMs / 1000).toFixed(1)} s` : ""}`,
-        );
-        // Why, as it happens, so a run stopped before its report still says.
-        if (answer.citations.length === 0) log(`  no Citation: ${uncitedLine(answer)}`);
-        else if (answer.rejectedRecords.length > 0) {
-          log(`  records rejected: ${rejectedLine(answer.rejectedRecords)}`);
-        }
-        for (const citation of answer.citations) {
-          if (citation.outcome !== "found") log(`  ${citationLine(citation, unit)}`);
-        }
-      }
-    }
-
-    const summary: Record<CitationGroup, GroupSummary> = {
-      en: summariseGroup(answers.filter((answer) => groupOf(answer) === "en")),
-      zh: summariseGroup(answers.filter((answer) => groupOf(answer) === "zh")),
-      crossLingual: summariseGroup(answers.filter((answer) => groupOf(answer) === "crossLingual")),
-      paraphrase: summariseGroup(answers.filter((answer) => groupOf(answer) === "paraphrase")),
-    };
-    return {
-      model,
-      service: provider.service?.name ?? null,
-      gating,
-      subset: subset ? asked.map((question) => question.id) : null,
-      overrides,
-      minCitations: config.minCitations,
-      rounds,
-      answers,
-      summary,
-      failures: gating ? citationFailures(summary, config.minCitations) : [],
-    };
-  } finally {
-    stopConsent();
   }
 }

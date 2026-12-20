@@ -253,10 +253,8 @@ function item(
       try {
         library.timings?.begin();
         if (kind === null) {
-          const live = (await core.listMeetings()).find((each) => each.id === meeting.id);
-          if (!live) throw new Error("The live call is gone.");
           answer = await asked(core, () =>
-            core.askInConversation({ mindId: live.mindId, text: each.lastTime }),
+            core.askMeetingQuestion({ meetingId: meeting.id, text: each.lastTime }),
           );
         } else {
           answer = await asked(core, () => core.askMeetingHelp({ meetingId: meeting.id, kind }));

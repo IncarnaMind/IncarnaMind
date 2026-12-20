@@ -11,21 +11,11 @@
  * (./answerRules): the premise flagged first, the newer Document leading.
  */
 
-import {
-  type AnswerRecord,
-  type CitationRun,
-  type GroupSummary,
-  runCitations,
-  summariseGroup,
-} from "../../lib/citations";
-import type { ChatSettings, EvalConfig } from "../../lib/config";
-import { declines } from "../../lib/declines";
+import { type AnswerRecord, type CitationRun, type GroupSummary, summariseGroup } from "../../lib/citations";
 import type { EvalLanguage, EvalQuestion } from "../../lib/evaluationSet";
-import type { Library } from "../../lib/library";
-import type { Log } from "../../lib/log";
 import { flagsPremise, newerLeads, opening } from "./answerRules";
 import { type Manifest, siblingsOf, withTranslations } from "./manifest";
-import { DIFFICULTIES, type Difficulty, type HardQuestion } from "./questions";
+import type { Difficulty, HardQuestion } from "./questions";
 
 export interface DifficultyCitations extends GroupSummary {
   /** Answers with a "found" Citation of a Document the Question needs. */
@@ -168,46 +158,4 @@ export function summariseDifficulty(
     newerLeads: leading,
     namesOlder,
   };
-}
-
-/** Asks every Question once and scores the Answers per difficulty. Never gating. */
-export async function runHardCitations(
-  library: Library,
-  questions: readonly HardQuestion[],
-  chat: ChatSettings,
-  config: Pick<EvalConfig, "answerTimeoutMs"> &
-    Partial<Pick<EvalConfig, "rerankDepth" | "maxPassages">>,
-  manifest: Pick<Manifest, "documents">,
-  log: Log,
-): Promise<HardCitations> {
-  const run = await runCitations(
-    library,
-    questions.map(asEvalQuestion),
-    chat,
-    { ...config, minCitations: 1, maxRounds: 1 },
-    log,
-  );
-  const byId = new Map(questions.map((question) => [question.id, question]));
-  run.answers = run.answers.map((answer) =>
-    byId.get(answer.questionId)?.difficulty === "unanswerable"
-      ? { ...answer, declines: declines(answer.text) }
-      : answer,
-  );
-  const documentName = (key: string) => library.documents.get(key)?.name;
-  const byDifficulty: HardCitations["byDifficulty"] = {};
-  for (const difficulty of DIFFICULTIES) {
-    const answers = run.answers.filter(
-      (answer) => byId.get(answer.questionId)?.difficulty === difficulty,
-    );
-    if (answers.length > 0) {
-      byDifficulty[difficulty] = summariseDifficulty(answers, byId, documentName, manifest);
-    }
-  }
-  const rules = run.answers.flatMap((answer) => {
-    const question = byId.get(answer.questionId);
-    const rule = question ? answerRuleResult(answer, question, documentName, manifest) : null;
-    return rule ? [rule] : [];
-  });
-  // The hard tier never gates: the gating set's targets don't apply.
-  return { run: { ...run, gating: false, failures: [] }, byDifficulty, rules };
 }

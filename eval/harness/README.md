@@ -63,7 +63,7 @@ On an OpenAI model, also name the judge: `INCARNAMIND_EVAL_JUDGE_KIND`, `_MODEL`
 
 | Variable | Default | |
 |---|---|---|
-| `INCARNAMIND_EVAL_HARNESS` | all three | Harnesses separated by commas: `incarnamind`, `claude-code`, `codex`. |
+| `INCARNAMIND_EVAL_HARNESS` | both | Harnesses separated by commas: `claude-code`, `codex`. |
 | `INCARNAMIND_EVAL_HARNESS_REQUESTS` | all 30 | Request ids separated by commas. |
 | `INCARNAMIND_EVAL_HARNESS_RUNS` | `2` | Runs of each request per harness. |
 | `INCARNAMIND_EVAL_HARNESS_SEED` | `1208` | The seed of the order the runs go in. |
