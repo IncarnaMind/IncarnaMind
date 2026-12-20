@@ -5,14 +5,14 @@
  * made before the server hears a request.
  */
 import { describe, expect, onTestFinished, test } from "vitest";
-import { WebPageError } from "../../src/core/documents/web/errors";
-import { fetchPage } from "../../src/core/documents/web/fetch";
 import {
   isPublicAddress,
   publicOnlyLookup,
   type Resolve,
-} from "../../src/core/tools/web/addresses";
-import { createPublicFetch, MAX_REDIRECTS } from "../../src/core/tools/web/fetcher";
+} from "../../src/core/documents/web/addresses";
+import { WebPageError } from "../../src/core/documents/web/errors";
+import { fetchPage } from "../../src/core/documents/web/fetch";
+import { createPublicFetch, MAX_REDIRECTS } from "../../src/core/documents/web/fetcher";
 import { connectorTo, PUBLIC_ADDRESS as PUBLIC_V4, startWeb } from "../helpers/web";
 
 const PUBLIC_V6 = "2606:4700:4700::1111";

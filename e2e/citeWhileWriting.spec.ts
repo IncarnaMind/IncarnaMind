@@ -232,11 +232,10 @@ test('Link a Document in the "/" menu, and "@", put in a chip that opens its Doc
     await dismissChatSetup(window);
     await assertNoBuiltInChatModel(window);
     await setWindowSize(app, window, 1600, 760);
-    // A Folder and a Tag: a Note's "@" still offers Documents alone.
+    // A Folder: a Note's "@" still offers Documents alone.
     await window.evaluate(async () => {
       const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
       await bridge.createLibraryGroup({ name: "Thesis", description: "" });
-      await bridge.createTag({ name: "Review" });
     });
     await addDocuments(window, [join(sources, "Harbour times.txt")]);
     await newMind(window);

@@ -47,10 +47,10 @@
  *   reply says a calculation or a search ran that the record doesn't show;
  *   and the app's line saying none ran stands only under a reply that does.
  */
-import { changeLogOf } from "../../src/core/answers/claimedChanges";
 import { COVERED_AT_ONCE } from "../../src/core/answers/coverage";
 import { toolTextIn } from "../../src/core/answers/toolText";
 import type {
+  AnswerToolCall,
   AskedQuote,
   ClaimedChange,
   ConversationAnswer,
@@ -540,6 +540,18 @@ const OUTSIDE_TOOLS: Record<"sources" | "web", readonly string[]> = {
   sources: [SOURCE_TOOLS.find],
   web: [WEB_TOOLS.search, WEB_TOOLS.read],
 };
+
+function changeLogOf(calls: readonly AnswerToolCall[]) {
+  const made = new Set<string>();
+  const changed = new Set<string>();
+  for (const call of calls) {
+    const change = call.mindChange;
+    if (call.source !== "minds" || !change) continue;
+    if (change.created) made.add(change.mindId);
+    if (change.proposals > 0 || change.revised) changed.add(change.mindId);
+  }
+  return { made, changed };
+}
 
 /** The ways one request failed its guards; none when it passed. */
 export function requestFailures(outcome: RequestOutcome): RequestFailure[] {

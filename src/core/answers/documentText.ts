@@ -12,7 +12,6 @@ import { estimateTokens } from "./context";
 import type { SizedDocument } from "./coverage";
 
 export const UP_FRONT_TOKEN_LIMIT = 6_000;
-export const OPENING_TOKEN_LIMIT = 3_000;
 /** Summing a large scope's sizes takes long (half a second at 300k Passages), and its text wouldn't fit. */
 export const SMALL_SCOPE_DOCUMENTS = 12;
 
@@ -50,22 +49,6 @@ export function withoutOverlap(
     previous = passage;
     if (start < passage.text.length)
       kept.push(start === 0 ? passage : { ...passage, text: passage.text.slice(start) });
-  }
-  return kept;
-}
-
-/** The opening Passages, without their overlap, that fit in `tokens`, in reading order. */
-export function openingWithin(
-  passages: readonly WindowedPassage[],
-  tokens: number,
-): WindowedPassage[] {
-  const kept: WindowedPassage[] = [];
-  let left = tokens;
-  for (const passage of withoutOverlap(passages)) {
-    const cost = estimateTokens(passage.text);
-    if (cost > left) break;
-    kept.push(passage);
-    left -= cost;
   }
   return kept;
 }

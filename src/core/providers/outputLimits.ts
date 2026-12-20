@@ -32,9 +32,6 @@ export const OUTPUT_LIMITS = {
   "meeting-summary": { most: 4_096 },
   "search-query": { most: 256 },
   "find-claims": { most: 4_000 },
-  "claimed-changes": { most: 2_048 },
-  // One word, after the thinking of a model that thinks first, as "quick-check" has room for.
-  "request-done": { most: 2_048 },
   // A record for each sentence it cites: a Meeting's notes ask for dozens at once (#2306).
   "unmarked-quotes": { most: 8_000, each: 150 },
   "quote-retry": { most: 600, each: 100 },
@@ -50,14 +47,10 @@ export const OUTPUT_LIMITS = {
   // aside beside the batches still to come under the Answer's limit or the monthly cap, a batch has
   // this and an equal part of what those limits leave (#2962).
   "sentence-batch-records": { most: 2_400, each: 300 },
-  "web-search": { most: 2_048 },
   suggestion: { most: 400 },
   "skill-draft": { most: 900 },
   edit: { most: 16_000 },
   "connection-test": { most: 64 },
-  // A yes or a no, after the thinking of a model that thinks first: DeepSeek V4.1 Flash, thinking,
-  // wrote up to 748 tokens before its word in 80 replies, and one in five passed 64 (#2817).
-  "quick-check": { most: 2_048 },
   // One word for each part of a step's text: whether it is the Answer's or the model's working (#2371).
   "working-text": { most: 256 },
   // A yes or a no: whether a request asks to take text out (#2333).

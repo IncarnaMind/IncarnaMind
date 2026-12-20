@@ -4,7 +4,6 @@ import { type ElectronApplication, expect, type Locator, type Page, test } from 
 import type { CoreBridge } from "../src/core/api";
 import {
   documentsInAll,
-  expectDocumentAdded,
   expectDocumentCount,
   expectDocumentStatus,
   expectNoteCount,
@@ -238,53 +237,6 @@ test("removing the examples deletes the example Mind, its Documents and the copi
   });
   await expectNoteCount(again.window, 1);
   await again.app.close();
-});
-
-test("with no model and no AI connected, the footer never asks for a model to tag, even once a Document of the User's own carries a Tag (#1942, #3767)", async () => {
-  const own = join(sources, "Harbour notes.md");
-  await writeFile(own, "# Harbour notes\n\nThe harbour master publishes the tide tables.\n");
-  const { app, window } = await launchApp(dataDir, { examples: true });
-  await openExample(window);
-  await assertNoBuiltInChatModel(window);
-  await leaveFirstOpen(window);
-  const notice = window.getByTestId("sidebar-footer").getByTestId("tagging-waiting");
-
-  // No Document is tagged by itself (#4169): no model is asked for.
-  await expectDocumentAdded(window, "Northwind Retail", { timeout: 30_000 });
-  await expect(notice).toHaveCount(0);
-
-  await window.getByTestId("add-documents-input").setInputFiles([own]);
-  await expectDocumentAdded(window, "Harbour notes");
-  await expect(notice).toHaveCount(0);
-
-  // A Tag of the User's own: the notice comes.
-  await window.evaluate(async () => {
-    const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-    const [document] = (await bridge.listDocuments()).filter(
-      (each) => each.name === "Harbour notes",
-    );
-    const tag = await bridge.createTag({ name: "Harbour", description: "" });
-    if (document) await bridge.addTagToDocuments([document.id], tag.id);
-  });
-  await expect
-    .poll(() =>
-      window.evaluate(async () => {
-        const bridge = (globalThis as unknown as { incarnamind: CoreBridge }).incarnamind;
-        const tags = await bridge.listTags();
-        return tags.some((each) => each.name === "Harbour");
-      }),
-    )
-    .toBe(true);
-  // No model to tag is chosen here, so nothing asks for one (#3767).
-  const footer = window.getByTestId("sidebar-footer");
-  await expect(footer).toBeVisible();
-  await expect(notice).toHaveCount(0);
-  await expect(footer).not.toContainText("Tags need an AI model");
-  await setLanguage(window, "zh-CN");
-  await expect(footer).toBeVisible();
-  await expect(notice).toHaveCount(0);
-  await expect(footer).not.toContainText("打标签需要 AI 模型");
-  await app.close();
 });
 
 test("an empty Mind of one's own shows no start guide once the example was seen, and its own Question counts as one asked", async () => {

@@ -4,8 +4,8 @@
  * does (#436), and put it right after that table, in the same change. Every
  * value keeps its cell's Citation.
  */
-import type { AnalysisCell } from "../../../shared/analysis";
-import type { AnalysisTableMatch } from "../../../shared/analysisTables";
+import type { AnalysisCell } from "../../shared/analysis";
+import type { AnalysisTableMatch } from "../../shared/analysisTables";
 import {
   CHART_KINDS,
   type ChartKind,
@@ -13,14 +13,12 @@ import {
   gridOfTable,
   kindFits,
   withAnalysisValues,
-} from "../../../shared/charts";
-import { FIGURE_MARKER, numberBefore, type PlacedFigure } from "../../../shared/figureMarkers";
-import { translate } from "../../../shared/i18n";
-import { delimiterRow } from "../../../shared/markdownTables";
-import type { NodeJSON } from "../../answers/blocks";
-import { CHART_NODE, type ChartProblem } from "../../api";
-import { isRecord } from "../../errors";
-import type { Language } from "../../language";
+} from "../../shared/charts";
+import { translate } from "../../shared/i18n";
+import type { NodeJSON } from "../answers/blocks";
+import { CHART_NODE, type ChartProblem } from "../api";
+import { isRecord } from "../errors";
+import type { Language } from "../language";
 
 export interface ChartAsked {
   /** Null: the kind the chart Block starts with. */
@@ -31,31 +29,6 @@ export interface ChartAsked {
   /** Rows of the table not to draw, by their first cell: which they are is the model's to say (#3466). */
   leftOut?: readonly string[];
 }
-
-export const chartProperty = {
-  chart: {
-    type: "object",
-    description:
-      "Only if the User asks for one: drawn from content's last table, right after it. Give it before content; for a table already in the Note, with content empty.",
-    properties: {
-      kind: {
-        type: "string",
-        enum: [...CHART_KINDS],
-      },
-      title: {
-        type: "string",
-        description: "A short title in the User's words and language.",
-      },
-      leaveOut: {
-        type: "array",
-        items: { type: "string" },
-        description: "Rows not to draw, e.g. a total.",
-      },
-    },
-    required: ["title"],
-    additionalProperties: false,
-  },
-};
 
 const isKind = (value: unknown): value is ChartKind =>
   (CHART_KINDS as readonly unknown[]).includes(value);
@@ -72,41 +45,6 @@ export function chartAsked(value: unknown): ChartAsked | null {
     title: typeof value.title === "string" ? value.title.trim() : "",
     ...(leftOut.length > 0 && { leftOut }),
   };
-}
-
-/**
- * Which slots of the last table in `markdown` hold a figure from calculate, by row and column on
- * its grid, the heading row 0: each of its markers ("[=2]") is one `figureOf` recorded, with no
- * other number written beside it.
- */
-export function calculatedCells(
-  markdown: string,
-  figureOf: (marker: number) => PlacedFigure | null,
-): (row: number, column: number) => boolean {
-  let table: string[] = [];
-  let open: string[] = [];
-  for (const line of markdown.split("\n")) {
-    if (line.trim().startsWith("|")) open.push(line.trim());
-    else if (open.length > 0) {
-      table = open;
-      open = [];
-    }
-  }
-  if (open.length > 0) table = open;
-  const rows = table
-    .filter((line) => delimiterRow(line) === null)
-    .map((line) => line.replace(/^\|/, "").replace(/\|$/, "").split("|"));
-  const calculated = (cell: string): boolean => {
-    const markers = [...cell.matchAll(FIGURE_MARKER)];
-    return (
-      markers.length > 0 &&
-      markers.every((match) => {
-        const figure = figureOf(Number(match[1]));
-        return figure !== null && numberBefore(cell.slice(0, match.index), figure)?.same !== false;
-      })
-    );
-  };
-  return (row, column) => calculated(rows[row]?.[column] ?? "");
 }
 
 /**
