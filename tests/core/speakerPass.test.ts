@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from "vitest";
 import type { Core, SpeakerSeparator } from "../../src/core";
 import { type Cue, readVtt } from "../../src/core/documents/formats/vtt";
 import { labelled, speakerLabels } from "../../src/core/meetings/speakerPass";
+import { speakerThreads } from "../../src/core/transcription/speakerModel";
 import { lineKey, partsOf, speakerOf, splitsHold } from "../../src/shared/speakers";
 import { createTempDataFolder } from "../helpers/core";
 import {
@@ -640,5 +641,94 @@ describe("The speaker pass after the call (#138)", { timeout: 60_000 }, () => {
     expect(later.requests).toHaveLength(0);
     expect(new Set(kept.map((cue) => cue.speaker))).toEqual(new Set(["Me", "Them"]));
     third.core.close();
+  });
+
+  // protects=the speaker pass uses 4 threads only on an 8+-core computer that is neither recording nor on battery, and 2 everywhere else (#687); fails_when=a smaller computer, a battery-powered one or a queued pass during another recording uses 4 threads, or an idle plugged-in 8+-core computer stays at 2.
+  test("speakerThreads uses 4 threads only on 8+ cores when not recording or on battery", () => {
+    expect(speakerThreads({})).toBe(2);
+    expect(speakerThreads({ cores: 1 })).toBe(2);
+    expect(speakerThreads({ cores: 4 })).toBe(2);
+    expect(speakerThreads({ cores: 7 })).toBe(2);
+    expect(speakerThreads({ cores: 8 })).toBe(4);
+    expect(speakerThreads({ cores: 12 })).toBe(4);
+    expect(speakerThreads({ cores: 8, onBattery: false, recording: false })).toBe(4);
+    expect(speakerThreads({ cores: 12, onBattery: true })).toBe(2);
+    expect(speakerThreads({ cores: 12, recording: true })).toBe(2);
+    expect(speakerThreads({ cores: 12, recording: true, onBattery: true })).toBe(2);
+  });
+
+  test("the speaker pass chooses 4 threads on 8+ cores plugged in, and 2 on fewer cores, on battery, or while another Meeting records", async () => {
+    const fast = fakeSeparator();
+    const plugged = await recordedCall(await createTempDataFolder(), {
+      speakerSeparator: fast.separator,
+      adapters: { cores: 8, onBattery: () => false },
+    });
+    await toldCues(plugged.core, plugged.meeting.id);
+    expect(fast.requests).toHaveLength(1);
+    expect(fast.requests[0]?.model.threads).toBe(4);
+    plugged.core.close();
+
+    const small = fakeSeparator();
+    const fourCore = await recordedCall(await createTempDataFolder(), {
+      speakerSeparator: small.separator,
+      adapters: { cores: 4, onBattery: () => false },
+    });
+    await toldCues(fourCore.core, fourCore.meeting.id);
+    expect(small.requests[0]?.model.threads).toBe(2);
+    fourCore.core.close();
+
+    let battery = true;
+    const portable = fakeSeparator();
+    const unplugged = await recordedCall(await createTempDataFolder(), {
+      speakerSeparator: portable.separator,
+      adapters: { cores: 12, onBattery: () => battery },
+    });
+    await toldCues(unplugged.core, unplugged.meeting.id);
+    expect(portable.requests[0]?.model.threads).toBe(2);
+    unplugged.core.close();
+
+    // A queued pass that starts while another Meeting is recording stays at 2 threads.
+    const firstPass = Promise.withResolvers<void>();
+    let calls = 0;
+    const seenThreads: number[] = [];
+    const queuedSeparator: SpeakerSeparator = {
+      async separate(request) {
+        calls++;
+        seenThreads.push(request.model.threads);
+        if (calls === 1) await firstPass.promise;
+        return request.parts.map((part, index) => ({
+          startMs: part.offsetMs,
+          endMs: part.offsetMs + 10_000,
+          voice: index % 2,
+        }));
+      },
+    };
+    battery = false;
+    const shared = await transcribingCore(await createTempDataFolder(), {
+      speakerSeparator: queuedSeparator,
+      adapters: { cores: 12, onBattery: () => battery },
+    });
+    const first = await shared.core.createMeeting();
+    await shared.core.startMeeting({ meetingId: first.id, systemAudio: true });
+    shared.record(25 * SECOND);
+    await until(shared.core, first.id, (transcript) => transcript.lines >= 8);
+    await shared.core.stopMeeting(first.id);
+    await vi.waitFor(() => expect(seenThreads).toHaveLength(1));
+    expect(seenThreads[0]).toBe(4);
+
+    const second = await shared.core.createMeeting();
+    await shared.core.startMeeting({ meetingId: second.id, systemAudio: true });
+    shared.record(25 * SECOND);
+    await until(shared.core, second.id, (transcript) => transcript.lines >= 8);
+    await shared.core.stopMeeting(second.id);
+    await until(shared.core, second.id, (transcript) => transcript.state === "saved");
+
+    const third = await shared.core.createMeeting();
+    await shared.core.startMeeting({ meetingId: third.id, systemAudio: true });
+    firstPass.resolve();
+    await toldCues(shared.core, second.id);
+    expect(seenThreads).toEqual([4, 2]);
+    await shared.core.stopMeeting(third.id);
+    shared.core.close();
   });
 });

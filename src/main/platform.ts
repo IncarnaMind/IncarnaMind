@@ -1185,6 +1185,7 @@ export async function createElectronAdapters(
     process.env,
     log,
   );
+  const deckFiles = createHostDeckFiles();
   return {
     requestTraces: createRequestTraceStore(dataDir, log, (wake) => powerMonitor.on("resume", wake)),
     ...(connectorDirectory !== undefined && { connectorDirectory }),
@@ -1373,6 +1374,8 @@ export async function createElectronAdapters(
     }),
     scansAtOnce:
       testScansAtOnce > 0 ? testScansAtOnce : scansAtOnce(availableParallelism(), totalmem()),
+    cores: availableParallelism(),
+    onBattery: () => powerMonitor.isOnBatteryPower() === true,
     // The fake models have no files to download.
     ...(fakeEmbedder && {
       embeddingModelSource: testModelDownloads?.source ?? {
@@ -1384,9 +1387,6 @@ export async function createElectronAdapters(
     ...(fakeRecognizer && {
       textRecognitionModelSource: { baseUrl: "http://localhost/", files: [] },
     }),
-    ...(() => {
-      const deckFiles = createHostDeckFiles();
-      return deckFiles ? { deckFiles } : {};
-    })(),
+    ...(deckFiles && { deckFiles }),
   };
 }

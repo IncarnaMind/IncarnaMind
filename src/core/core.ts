@@ -523,7 +523,7 @@ import { createWebSearch, WEB_SEARCH_SENDS } from "./tools/web";
 import { createPublicFetch } from "./tools/web/fetcher";
 import { createCloudTranscription } from "./transcription/cloud/routes";
 import { createTranscriptionModel, KEEPS_UP, QWEN3_ASR_0_6B } from "./transcription/model";
-import { createSpeakerModel } from "./transcription/speakerModel";
+import { createSpeakerModel, speakerThreads } from "./transcription/speakerModel";
 import { transcriptionSpeeds } from "./transcription/speeds";
 import { inToldSpelling, wordsInToldSpelling } from "./transcription/spelling";
 import { createUnsavedChanges, unsavedReason } from "./unsavedChanges";
@@ -4931,12 +4931,19 @@ export function createCore(adapters: CoreAdapters): Core {
       return transcriptionModel.vadFile();
     },
   });
+  let recording = false;
   const speakerModel =
     adapters.speakerSeparator &&
     createSpeakerModel({
       dataDir,
       sources: modelSources,
       ...(adapters.speakerModelSource && { source: adapters.speakerModelSource }),
+      threads: () =>
+        speakerThreads({
+          cores: adapters.cores,
+          recording,
+          onBattery: adapters.onBattery?.(),
+        }),
       log: adapters.log ?? silentLogger,
     });
   const speakerPass =
@@ -5099,7 +5106,6 @@ export function createCore(adapters: CoreAdapters): Core {
   transcripts?.dropPurged();
   // Meetings (#135): while audio is being captured, background model work holds back.
   let reviewMeetingChanged = () => {};
-  let recording = false;
   let readingHeld = adapters.readingHeldUntil !== undefined;
   if (adapters.readingHeldUntil) {
     documents.hold(true);
