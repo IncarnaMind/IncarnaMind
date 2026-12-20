@@ -1,4 +1,6 @@
 export const messages = {
+  "agents.create.done":
+    "The new note is written. If nothing else was asked, reply with one sentence of what was written and where, naming the note by its title.",
   "agents.create.emptyText": "Give the note’s text.",
   "agents.create.folder": "Give folderId: one of the Folders list_minds lists.",
   "agents.create.text": "the text",

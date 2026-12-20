@@ -367,7 +367,7 @@ describe("conversationFilesPlan & store (#4392)", () => {
       LANGUAGE_NAMES.en,
       false,
       true,
-      true,
+      false,
       undefined,
       null,
     );
@@ -396,7 +396,7 @@ describe("conversationFilesPlan & store (#4392)", () => {
       LANGUAGE_NAMES["zh-CN"],
       false,
       true,
-      true,
+      false,
       undefined,
       null,
     );
@@ -419,8 +419,11 @@ describe("conversationFilesPlan & store (#4392)", () => {
       expect(text).not.toMatch(/SKILL\.md|installed skill/i);
     }
 
+    expect(enAfter).toBe(zhAfter);
     expect(enAfter).toContain("library/INDEX.txt");
-    expect(zhAfter).toContain("library/INDEX.txt");
+    expect(promptEnAfter).toBe(
+      "In their note “Q3 Summary” (mindId: mind-1), the User's request: Summarize the folder.\nThis note is empty.",
+    );
     expect(withheldConversationToolLine("search")).toContain("library/INDEX.txt");
     expect(withheldConversationToolLine("propose_changes")).toBeNull();
     expect(stripRawHandlesFromReply("Revenue was $48.2M [:1.2ab] [cite:abcd1234].", true)).toBe(
@@ -429,11 +432,13 @@ describe("conversationFilesPlan & store (#4392)", () => {
 
     const bytes = (s: string) => Buffer.byteLength(s, "utf8");
     console.log(
-      `[bench:bytes] standingEN=${bytes(enBefore)}->${bytes(enAfter)} standingZH=${bytes(zhBefore)}->${bytes(zhAfter)} server=${bytes(SERVER_INSTRUCTIONS)}->${bytes(CONVERSATION_FILES_SERVER_INSTRUCTIONS)} promptEN=${bytes(promptEnBefore)}->${bytes(promptEnAfter)} promptZH=${bytes(promptZhBefore)}->${bytes(promptZhAfter)}`,
+      `[bench:bytes] standingEN=${bytes(enBefore)}->${bytes(enAfter)} standingZH=${bytes(zhBefore)}->${bytes(zhAfter)} server=${bytes(SERVER_INSTRUCTIONS)}->${bytes(CONVERSATION_FILES_SERVER_INSTRUCTIONS)} promptEN=${bytes(promptEnBefore)}->${bytes(promptEnAfter)} promptZH=${bytes(promptZhBefore)}->${bytes(promptZhAfter)} plainCombinedEN=${bytes(`${enAfter}\n${promptEnAfter}`)} plainCombinedZH=${bytes(`${zhAfter}\n${promptZhAfter}`)}`,
     );
     expect(bytes(enAfter)).toBeLessThan(bytes(enBefore));
     expect(bytes(zhAfter)).toBeLessThan(bytes(zhBefore));
     expect(bytes(CONVERSATION_FILES_SERVER_INSTRUCTIONS)).toBeLessThan(bytes(SERVER_INSTRUCTIONS));
+    expect(bytes(`${enAfter}\n${promptEnAfter}`)).toBeLessThan(1_200);
+    expect(bytes(`${zhAfter}\n${promptZhAfter}`)).toBeLessThan(1_200);
   });
 
   it("enables conversationFiles only when --conversation-files or INCARNAMIND_CONVERSATION_FILES=1 is set", () => {
