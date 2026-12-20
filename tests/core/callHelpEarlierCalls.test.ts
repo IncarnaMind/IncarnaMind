@@ -9,7 +9,6 @@
  */
 import { describe, expect, test, vi } from "vitest";
 import type { ConversationAnswer, Core } from "../../src/core";
-import { sentenceBatchInstructions } from "../../src/core/answers/checks/sentenceBatch";
 import type { Language } from "../../src/core/language";
 import { formatFullDateTime } from "../../src/shared/dates";
 import { quoteState } from "../../src/shared/helpQuotes";
@@ -590,125 +589,6 @@ for (const language of ["en", "zh-CN"] as const) {
         expect(transcriptPassages(each, setup.earlierName).filter(isEarlier)).toEqual([]);
       }
     });
-
-    test("a typed Question with words selected in the earlier call's Transcript: those words and every Passage of it the search finds are marked as the earlier call's", async () => {
-      const setup = await setUp(language);
-      const { core, calls, live } = setup;
-      const said = EARLIER_SAID[language];
-      const earlierId = (await core.listMeetings()).find((each) => each.status === "stopped")
-        ?.transcript?.documentId;
-      const found = await core.findPassages({ text: said.line, mindId: null, scope: null });
-      const passage = found.find((each) => each.documentId === earlierId);
-      if (!passage) throw new Error("The earlier call's line isn't found.");
-      const selected = await core.citePassage({ passageId: passage.passageId, text: said.line });
-      if (!selected) throw new Error("The earlier call's line can't be selected.");
-      const isEarlier = (shown: { lines: string[] }) =>
-        shown.lines.some((line) => setup.earlierText.includes(line));
-      const earlierMarks = ` call="earlier" note="${setup.earlierNote}" started="${setup.earlierStart}"`;
-      const thisMarks = ` call="this" started="${setup.liveStart}"`;
-
-      const from = calls.length;
-      const asked = await core.askInConversation({
-        mindId: live.mindId,
-        text: language === "en" ? "What did they say about this?" : "他们对这个说了什么？",
-        quotes: [
-          {
-            documentId: selected.documentId,
-            documentName: selected.documentName,
-            quote: selected.quote,
-            pageFrom: selected.pageFrom,
-            pageTo: selected.pageTo,
-            location: selected.location,
-            check: selected.check,
-          },
-        ],
-      });
-      if (!asked.asked) throw new Error("Not asked.");
-      await answerEnded(core, asked.answerId);
-      const sent = calls.slice(from).map(sentBy);
-
-      const shown = sent.flatMap((each) => transcriptPassages(each, setup.earlierName));
-      expect(shown.filter(isEarlier).length).toBeGreaterThan(1);
-      for (const each of shown) {
-        expect(each.attributes).toContain(isEarlier(each) ? earlierMarks : thisMarks);
-      }
-    });
-
-    test("a typed Question asked before the call's first line, whose search finds this call's lines once they are heard: those are marked as this call's", async () => {
-      let reached = () => {};
-      const paused = new Promise<void>((resolve) => {
-        reached = resolve;
-      });
-      let release = () => {};
-      const heldUntil = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      const setup = await folderCore(language, {
-        model: (calls) =>
-          scriptedModel((call) => {
-            calls.push(call);
-            if (
-              call.tools.includes("search_documents") &&
-              !call.results.some((result) => result.tool === "search_documents")
-            ) {
-              return {
-                calls: [
-                  {
-                    tool: "search_documents",
-                    input: { query: LINES[language].query },
-                    streamInput: true,
-                  },
-                ],
-                pause: { after: 1, until: heldUntil, reached },
-              };
-            }
-            return { text: "They said so." };
-          }),
-      });
-      const { core, calls, dataDir, clock } = setup;
-      const earlier = await setup.call();
-      await stoppedMeeting(core, dataDir, earlier.meeting.id);
-      clock.advance(3 * HOUR);
-      await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-      const live = await core.createMeeting({ folderId: setup.folder.id });
-      await core.startMeeting({ meetingId: live.id, systemAudio: true });
-      await until(core, live.id, (transcript) => transcript.state === "live");
-
-      const asked = await core.askInConversation({
-        mindId: live.mindId,
-        text: language === "en" ? "What have they said so far?" : "他们目前说了什么？",
-      });
-      if (!asked.asked) throw new Error("Not asked.");
-      // Listened before anyone spoke; the lines land while the model is still writing its search.
-      await paused;
-      setup.record(9 * SECOND);
-      const heard = await until(core, live.id, (transcript) => transcript.lines >= 8);
-      await setup.read(live.id, heard.documentId);
-      release();
-      await answerEnded(core, asked.answerId);
-
-      const meetings = await core.listMeetings();
-      const startOf = (meetingId: string) =>
-        formatFullDateTime(meetings.find((each) => each.id === meetingId)?.startedAt ?? "", "en");
-      const liveName =
-        (await core.listDocuments()).find((each) => each.id === heard.documentId)?.name ?? "";
-      const liveText = await textOf(core, heard.documentId ?? "");
-      const earlierText = await textOf(
-        core,
-        meetings.find((each) => each.id === earlier.meeting.id)?.transcript?.documentId ?? "",
-      );
-      const thisCallOnly = (shown: { lines: string[] }) =>
-        shown.lines.every((line) => liveText.includes(line) && !earlierText.includes(line));
-      const found = calls
-        .flatMap((call) => call.results)
-        .filter((result) => result.tool === "search_documents")
-        .flatMap((result) => transcriptPassages(result.text, liveName))
-        .filter(thisCallOnly);
-      expect(found.length).toBeGreaterThan(0);
-      for (const each of found) {
-        expect(each.attributes).toContain(` call="this" started="${startOf(live.id)}"`);
-      }
-    });
   });
 
   describe(`${language}: a Folder with no other call`, { timeout: 180_000 }, () => {
@@ -961,31 +841,6 @@ for (const language of ["en", "zh-CN"] as const) {
       };
     };
 
-    const pressedWithNoteQuestion = async ({
-      typedJudged = false,
-    }: {
-      typedJudged?: boolean;
-    } = {}) => {
-      let typedIds: { conversationId: string; answerId: string } | null = null;
-      const setup = await pressedThenStopped({
-        beforeNote: async ({ core, live, judging }) => {
-          judging.now = typedJudged;
-          judging.supported = typedJudged;
-          const asked = await core.askInConversation({
-            mindId: live.mindId,
-            text: language === "en" ? "What did they say last time?" : "上次他们说了什么？",
-          });
-          if (!asked.asked) throw new Error("Not asked.");
-          await answerEnded(core, asked.answerId);
-          judging.now = false;
-          judging.supported = false;
-          typedIds = { conversationId: asked.conversation.id, answerId: asked.answerId };
-        },
-      });
-      if (!typedIds) throw new Error("The typed Question wasn't asked.");
-      return { ...setup, typedIds };
-    };
-
     /**
      * Check again on the press's reply sends none of the earlier call's line and passes nothing: its
      * Citation of that call, stored before the reason was, reads not checked for another call.
@@ -1013,28 +868,6 @@ for (const language of ["en", "zh-CN"] as const) {
           expect(citation.quotedWordsFound ?? []).toEqual([]);
         }
       }
-    });
-
-    // protects=#3005's rule, broken by #3090: a press reads no other call, so the Citation of the earlier call its reply keeps reads not checked, for another call, from the cite to the stored reply, and never shows ✓; a typed Question, which may read earlier calls, keeps the found quote its check passed; fails_when=the press's Citation reads found or draws ✓ at any write, or the typed Question's loses its found check; no_claim=the card's words, which the spec reads.
-    test("a press's Citation of the earlier call reads not checked, for another call, at every write and never ✓; a typed Question's keeps its found quote", async () => {
-      const { pressWrites, typedIds, answerOf } = await pressedWithNoteQuestion({
-        typedJudged: true,
-      });
-
-      const cited = pressWrites.filter((each) => each.citations.length > 0);
-      expect(cited.length).toBeGreaterThan(0);
-      for (const write of cited) {
-        for (const citation of write.citations) {
-          expect(citation.check === "checking" || citation.checkReason === "other-call").toBe(true);
-          expect(quoteState(citation, write.status)).not.toBe("found");
-          expect(citation.quotedWordsFound ?? []).toEqual([]);
-        }
-      }
-      const typed = await answerOf(typedIds);
-      expect(typed.citations.map(({ check, checkReason }) => [check, checkReason])).toEqual([
-        ["found", null],
-      ]);
-      expect(quoteState(typed.citations[0], typed.status)).toBe("found");
     });
 
     const NOT_ON_PAGES = ["not-found", "quoted-words-not-on-pages"];
@@ -1128,20 +961,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await checkedWithoutIt(setup);
     });
 
-    test("after the call stops, Check again and its estimate read the Folder without the earlier call's Transcript, though it holds the sentence's words; a typed Question's Answer still reads it", async () => {
-      const setup = await pressedWithNoteQuestion();
-      const { core, said, batches, pressIds, typedIds } = setup;
-
-      // The estimate reads the scope Check again reads: for the press, the earlier call is out of
-      // it, so there is nothing to judge; the typed Question's Answer still has it.
-      expect(await core.estimateAnswerCheck(pressIds)).toBeNull();
-      expect(await core.estimateAnswerCheck(typedIds)).not.toBeNull();
-
-      await checkedWithoutIt(setup);
-      await core.checkAnswerAgain(typedIds);
-      expect(batches.some((batch) => batch.prompt.includes(said.line))).toBe(true);
-    });
-
     test("with its Note deleted too, the press's reply is still checked again without the earlier call's Transcript, and its estimate counts the same scope", async () => {
       const setup = await pressedThenStopped();
       const { core, live, pressIds } = setup;
@@ -1226,24 +1045,6 @@ for (const language of ["en", "zh-CN"] as const) {
       await stopping;
       await vi.waitFor(async () => expect((await turnOf(core, ids)).answer.status).toBe("stopped"));
       expect((await turnOf(core, ids)).answer.steps?.pressed).toBe("say");
-    });
-
-    test("a Question typed after Stop with a button's words is not a press: Check again reads the earlier call's Transcript", async () => {
-      const setup = await pressedThenStopped();
-      const { core, said, batches, judging, live } = setup;
-      const asked = await core.askInConversation({
-        mindId: live.mindId,
-        text: translate(language, helpLabel("say")),
-      });
-      if (!asked.asked) throw new Error("Not asked.");
-      await answerEnded(core, asked.answerId);
-      const ids = { conversationId: asked.conversation.id, answerId: asked.answerId };
-      const { answer } = await turnOf(core, ids);
-
-      expect(answer.steps?.pressed).toBeUndefined();
-      judging.now = true;
-      await core.checkAnswerAgain(ids);
-      expect(batches.some((batch) => batch.prompt.includes(said.line))).toBe(true);
     });
   });
 
@@ -1484,123 +1285,3 @@ describe("Another call elsewhere in the Library", { timeout: 180_000 }, () => {
     }
   });
 });
-
-describe.each(["en", "zh-CN"] as const)(
-  "%s: the sentence check is told whose call a quote is from (#3005)",
-  (language) => {
-    const said = EARLIER_SAID[language];
-    const MARKED = /call="earlier" note="[^"]+" started="[^"]+"/;
-
-    /**
-     * An earlier call, then a live one on the same day; a Question typed in the live call's Note,
-     * whose reply says the earlier call's line again, cited to it, and whose sentences are judged
-     * supported. The sentence batches the check sent are kept; the call stops after, as an Answer's
-     * check may be asked again then.
-     */
-    const typedInTheCall = async (
-      asks: "call" | "ordinary",
-      judgedNow = true,
-      supported = true,
-    ) => {
-      const batches: GenerateCall[] = [];
-      const checks: ModelCall[] = [];
-      const judging = { now: judgedNow, supported };
-      const setup = await folderCore(language, {
-        model: (calls) =>
-          citingModel(
-            calls,
-            batches,
-            { sentence: said.sentence, line: said.line, query: said.sentence },
-            judging,
-            {},
-            checks,
-          ),
-      });
-      const { core, dataDir, clock } = setup;
-      const earlier = await setup.call();
-      await stoppedMeeting(core, dataDir, earlier.meeting.id);
-      clock.advance(3 * HOUR);
-      const saved = await core.saveChatProvider({
-        kind: "anthropic",
-        apiKey: "sk-ant-test",
-        modelId: "claude-haiku-5-5",
-      });
-      if (saved.service) {
-        core.on("consent.requested", (request) => {
-          void core.respondToConsent(request.requestId, true);
-        });
-        await core.allowDataFlow("chat", saved.service.id);
-      }
-      const { meeting: live, heard } = await setup.call();
-      await setup.read(live.id, heard.documentId);
-      const mindId = asks === "call" ? live.mindId : (await core.createMind({ title: "Plain" })).id;
-      const asked = await core.askInConversation({
-        mindId,
-        text: language === "en" ? "What did they say last time?" : "上次他们说了什么？",
-      });
-      if (!asked.asked) throw new Error("Not asked.");
-      await answerEnded(core, asked.answerId);
-      const ids = { conversationId: asked.conversation.id, answerId: asked.answerId };
-      return { core, batches, checks, judging, live, ids };
-    };
-
-    // protects=the sentence check's request marks a Transcript Passage as an earlier call's, with its Note and start, and its instructions tell the model what the marks mean, for a Question typed in a call (#3005 part 3); fails_when=the check is sent the earlier call's line as it was sent before, named only as a Transcript of the day; no_claim=how a real model reads the marks (tests/live/checkKnowsTheCall.live.test.ts).
-    test("a Question typed in the call: its quote's Passage is marked as the earlier call's, and the instructions say what that means", async () => {
-      const { batches } = await typedInTheCall("call");
-
-      const about = batches.filter((batch) => batch.prompt.includes(said.line));
-      expect(about.length).toBeGreaterThan(0);
-      for (const batch of about) {
-        expect(batch.prompt).toMatch(MARKED);
-        // A batch holding the Answer's uncited sentences says how to read them (#3410).
-        const uncited = batch.prompt.includes('uncited="true"');
-        expect(batch.system).toBe(sentenceBatchInstructions(language, true, uncited));
-      }
-    });
-
-    // protects=an Answer asked in a Note that holds no call is checked as it was, byte for byte: no mark, and the instructions without the lines on calls; fails_when=a Transcript's Passage cited from an ordinary Note is marked, or its check's instructions change; no_claim=none.
-    test("a Question typed in a Note with no call: the check's request carries no mark and its instructions are as they were", async () => {
-      const { batches } = await typedInTheCall("ordinary");
-
-      const about = batches.filter((batch) => batch.prompt.includes(said.line));
-      expect(about.length).toBeGreaterThan(0);
-      for (const batch of about) {
-        expect(batch.prompt).not.toMatch(/call="/);
-        const uncited = batch.prompt.includes('uncited="true"');
-        expect(batch.system).toBe(sentenceBatchInstructions(language, false, uncited));
-      }
-    });
-
-    // protects=the look in the Answer's scope, which a sentence its batch reads Unsupported takes (#3020), is told the same: its Run's instructions say what the marks mean and the Passages it finds of the earlier call are marked; an Answer asked in a Note with no call is looked at as it was; fails_when=the look finds the earlier call's line unmarked and may give a sentence about this call a green check from it; no_claim=how a real model reads the marks.
-    test("the look in the Answer's scope: its Run is told what the marks mean and sees the earlier call's Passage marked", async () => {
-      const { checks } = await typedInTheCall("call", true, false);
-
-      expect(checks.length).toBeGreaterThan(0);
-      for (const run of checks) expect(run.system).toContain('call="earlier"');
-      const seen = checks.flatMap((run) => run.results.map((result) => result.text)).join("\n");
-      expect(seen).toMatch(MARKED);
-
-      const plain = await typedInTheCall("ordinary", true, false);
-      expect(plain.checks.length).toBeGreaterThan(0);
-      for (const run of plain.checks) expect(run.system).not.toContain('call="earlier"');
-      expect(
-        plain.checks.flatMap((run) => run.results.map((result) => result.text)).join("\n"),
-      ).not.toMatch(/call="/);
-    });
-
-    // protects=Check again on a Question typed in the call, after the call has stopped, marks the quote's Passage the same way; fails_when=the later check is sent the Passage unmarked; no_claim=none.
-    test("Check again, after the call stops: the quote's Passage is still marked", async () => {
-      const { core, batches, judging, live, ids } = await typedInTheCall("call", false);
-      await core.stopMeeting(live.id);
-      await until(core, live.id, (transcript) => transcript.state === "saved");
-      judging.now = true;
-      const before = batches.length;
-
-      await core.checkAnswerAgain(ids);
-
-      const later = batches.slice(before).filter((batch) => batch.prompt.includes(said.line));
-      expect(later.length).toBeGreaterThan(0);
-      for (const batch of later) expect(batch.prompt).toMatch(MARKED);
-    });
-  },
-);

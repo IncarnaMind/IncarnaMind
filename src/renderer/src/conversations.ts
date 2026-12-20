@@ -1,10 +1,8 @@
 import { create } from "zustand";
 import type {
   AskedQuote,
-  ChatModelChoice,
   Conversation,
   ConversationAnswer,
-  ConversationAskResult,
   ConversationMessage,
   ConversationQuestion,
   Money,
@@ -13,19 +11,12 @@ import type {
 } from "../../core/api";
 import { conversationModelOf } from "../../shared/mindModel";
 import { conversationName } from "../../shared/naming";
-import { settleAsk, useAnswers } from "./answers";
-import { applyNotAsked, applyWhatWasAsked, expectRestart, sawRestart } from "./askedChanges";
-import { watchCommands } from "./assistantCommands";
-import { watchMindsMadeBy } from "./assistantMinds";
-import { offeredCommands } from "./assistantWindow";
-import { clientId } from "./clientId";
+import { useAnswers } from "./answers";
 import { forgetConversationPick, showConversationModel } from "./conversationModel";
 import { core } from "./core";
-import { documentsOnScreen } from "./documentsOnScreen";
 import { describeError } from "./errors";
 import { translateNow } from "./i18n";
-import { currentTabOf, WINDOW_ID } from "./layoutSlice";
-import { useNotices } from "./notices";
+import { WINDOW_ID } from "./layoutSlice";
 import { openOldConversation } from "./oldConversationSheet";
 import { useAppStore } from "./store";
 import { useUndo } from "./undo";
@@ -218,79 +209,6 @@ export async function openConversation(
   return openOldConversation(conversationId, answerId, conversationById(conversationId));
 }
 
-function sayLeftOut(result: ConversationAskResult): void {
-  if (!result.asked || !result.leftOut?.length) return;
-  for (const quote of result.leftOut) {
-    const k = useAppStore.getState().documents.some((d) => d.id === quote.documentId)
-      ? "assistant.quote.leftOut"
-      : "assistant.quote.leftOut.deleted";
-    useNotices.getState().showError(new Error(translateNow(k, { document: quote.documentName })));
-  }
-}
-
-/**
- * Writes an Answer of the open conversation again; why it couldn't be is kept under its id.
- * `clearScope`: from every Document, its Question's Search scope taken off (#748). `model`:
- * with this model, which the Question then keeps (#1848).
- */
-export async function regenerateAnswer(
-  answerId: string,
-  { clearScope = false, model }: { clearScope?: boolean; model?: ChatModelChoice } = {},
-): Promise<void> {
-  const conversationId = useConversations.getState().openId;
-  if (!conversationId) return;
-  const { layout, libraryFolderId } = useAppStore.getState();
-  const folderInFrontId = currentTabOf(layout)?.item.kind === "library" ? libraryFolderId : null;
-  settleAsk(answerId, null);
-  expectRestart(answerId);
-  try {
-    const askedFromItem = currentTabOf(useAppStore.getState().layout)?.item ?? null;
-    watchMindsMadeBy(answerId, askedFromItem);
-    await applyWhatWasAsked(answerId, {
-      keepWritten: clearScope,
-      askedFromItem,
-    });
-    watchCommands(answerId);
-    const result = await core.regenerateConversationAnswer({
-      conversationId,
-      answerId,
-      ...(clearScope && { clearScope }),
-      ...(model && { model }),
-      onScreen: documentsOnScreen(),
-      ...(folderInFrontId !== null && { folderInFrontId }),
-      commands: offeredCommands(askedFrom(answerId)),
-      clientId,
-    });
-    // A core that refuses to start (no model, or a forced Skill off) writes nothing, so nothing
-    // of the Answer is on its way; its asked changes wait, and the Note's count must say so (#1325).
-    if (result.asked) sawRestart(answerId);
-    else applyNotAsked(answerId);
-    settleAsk(answerId, result);
-    sayLeftOut(result);
-  } catch (error) {
-    applyNotAsked(answerId);
-    settleAsk(answerId, null, error);
-  }
-}
-
-/** The Note the Question of an Answer of the open conversation was asked from, while it is there. */
-function askedFrom(answerId: string): string | null {
-  const { messages } = useConversations.getState();
-  const answer = messages.find((message) => message.id === answerId);
-  const question =
-    answer?.kind === "answer"
-      ? messages.find((message) => message.id === answer.questionId)
-      : undefined;
-  const from = question?.kind === "question" ? question.askedFrom : null;
-  return from && !from.deleted ? from.mindId : null;
-}
-
-/** Stops an Answer of the open conversation being written, keeping what it has. */
-export function stopAnswer(answerId: string): void {
-  const conversationId = useConversations.getState().openId;
-  if (conversationId) core.stopConversationAnswer({ conversationId, answerId }).catch(report);
-}
-
 /** What judging the rest of an Answer's sentences costs, past its checking limit (#2311). */
 export function estimateCheckTheRest(answer: {
   id: string;
@@ -349,17 +267,6 @@ export const answerBeingWritten = (): string | null =>
 export function useAnswerBeingWritten(): string | null {
   const writing = useAnswers((state) => state.writing);
   return useConversations((state) => writingIn(state, writing));
-}
-
-/**
- * Stop, in the composer and on the Answer on its way: stops the open
- * conversation's Answer being written, keeping what it has; one whose
- * Question is still on its way stops as soon as it starts.
- */
-export function stopWriting(): void {
-  const answerId = answerBeingWritten();
-  if (answerId) stopAnswer(answerId);
-  else if (answerId === "") useConversations.setState({ stopWanted: true });
 }
 
 /**

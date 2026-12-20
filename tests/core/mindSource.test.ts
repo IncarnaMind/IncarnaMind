@@ -8,15 +8,13 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import type { Core, Document } from "../../src/core";
 import { claimSpans } from "../../src/renderer/src/editor/claimChecks";
-import { citationNode } from "../../src/shared/blockJson";
 import { citationSource, citationState, newVersionCitation } from "../../src/shared/citations";
 import { translate } from "../../src/shared/i18n";
 import { checkReply } from "../helpers/checks";
-import { answerEnded, citationsIn, setUpWithDocuments } from "../helpers/citations";
 import { createTempDataFolder, manualClock, startCore } from "../helpers/core";
 import { addAndProcess, waitForProcessing, writeSourceFile } from "../helpers/documents";
 import { connectToMind } from "../helpers/mindClient";
-import { editMind, heading, note, question, readMind, writeMind } from "../helpers/minds";
+import { editMind, heading, note, readMind, writeMind } from "../helpers/minds";
 import { scriptedModel, scriptedModels } from "../helpers/models";
 
 const CLAIM = "Harbours publish the times of high water every week.";
@@ -192,74 +190,6 @@ describe("Using a Mind as a source", () => {
     expect(mark?.check.excluded).toContainEqual(
       expect.objectContaining({ documentId: document.id, reason: "own-note" }),
     );
-  });
-
-  test("a new Citation of an old version's passage keeps that version's date", async () => {
-    const clock = manualClock("2026-10-12T10:00:00.000Z");
-    const model = scriptedModel((call) => {
-      if (call.results.some((result) => result.tool === "cite")) {
-        return { text: "It says so [^1]." };
-      }
-      return {
-        calls: [
-          {
-            tool: "cite",
-            input: { citations: [{ marker: 1, passage: "C1", quote: CLAIM }] },
-          },
-        ],
-      };
-    });
-    const { core, mind, client } = await setUpWithDocuments(model, [], { now: clock.now });
-    const source = await mindWith(core, "Field visit", CLAIM);
-    const saved = await core.saveMindAsSource(source.mind.id);
-    const document = await ready(core, saved.id);
-    const [passage] = await core.searchPassages("Harbours publish high water", {
-      documentIds: [document.id],
-    });
-    if (!passage) throw new Error("The snapshot has no Passage to cite.");
-
-    // The Mind changes, so the new version no longer holds the old words.
-    editMind(source.client, (blocks) =>
-      blocks.map((block, at) => (at === 1 ? note("The tide table is checked each week.") : block)),
-    );
-    await source.client.settled();
-    clock.advance(2 * 24 * 60 * 60 * 1000);
-    await core.updateMindSourceSnapshot(source.mind.id);
-    const updated = await ready(core, document.id);
-    expect(updated.contentHash).not.toBe(document.contentHash);
-
-    // The Mind's Citation quotes the old version; the Answer keeps it as its own.
-    writeMind(client, [
-      {
-        type: "paragraph",
-        attrs: { id: "one" },
-        content: [
-          { type: "text", text: "It says so " },
-          citationNode({
-            passageId: passage.passageId,
-            documentId: document.id,
-            documentName: "Field visit",
-            contentHash: document.contentHash,
-            pageFrom: passage.pageFrom,
-            pageTo: passage.pageTo,
-            location: null,
-            quote: CLAIM,
-            check: "found",
-            checkReason: null,
-          }),
-        ],
-      },
-    ]);
-    await client.settled();
-    const asked = question("What does the note say?");
-    editMind(client, (blocks) => [...blocks, asked]);
-    await client.settled();
-    const result = await core.askQuestion({ mindId: mind.id, questionId: asked.attrs.id });
-    if (!result.asked) throw new Error("The Question wasn't asked.");
-    const { answerId } = result;
-    await answerEnded(core, answerId);
-    const cited = citationsIn(client, answerId).find((citation) => citation.yourNoteAt);
-    expect(cited?.yourNoteAt).toBe("2026-10-12T10:00:00.000Z");
   });
 
   test("a check finds support in another Mind's note and never in its own", async () => {

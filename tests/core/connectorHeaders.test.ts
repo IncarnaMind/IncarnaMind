@@ -1,7 +1,5 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
-import { createScrubber } from "../../src/main/crashScrubber";
-import { askAndFinish } from "../helpers/citations";
 import { waitForState } from "../helpers/connectors";
 import {
   createMemoryKeychain,
@@ -10,8 +8,6 @@ import {
   startCore,
 } from "../helpers/core";
 import { startHeaderMcp } from "../helpers/headerMcp";
-import { connectToMind } from "../helpers/mindClient";
-import { scriptedModel, scriptedModels } from "../helpers/models";
 
 const planted = () => `test-${randomUUID()}`;
 
@@ -25,107 +21,6 @@ async function setup(options: Parameters<typeof startHeaderMcp>[0] = {}) {
 }
 
 describe("Remote Connector keys and older connections", () => {
-  test.each([false, true])(
-    "one planted value stays out of preview, bridge events, logs, usage, exports, crash reports and all sync metadata (structured: %s)",
-    async (structured) => {
-      const secret = structured ? `${planted()}"\\` : planted();
-      const forms = [secret, JSON.stringify(secret).slice(1, -1), encodeURIComponent(secret)];
-      const hasSecret = (value: unknown): boolean => {
-        if (typeof value === "string") return forms.some((form) => value.includes(form));
-        if (value instanceof Error) return hasSecret([value.message, value.stack, value.cause]);
-        if (Array.isArray(value)) return value.some(hasSecret);
-        if (value !== null && typeof value === "object") {
-          return Object.entries(value).some(([name, item]) => hasSecret(name) || hasSecret(item));
-        }
-        return false;
-      };
-      for (const form of forms) {
-        expect(hasSecret({ value: form })).toBe(true);
-        expect(hasSecret({ [form]: 0 })).toBe(true);
-        expect(hasSecret(new Error(form))).toBe(true);
-      }
-      const server = await startHeaderMcp({
-        header: "X-Key",
-        value: secret,
-        echo: `${"x".repeat(19_970)}${secret}`,
-        structured,
-      });
-      onTestFinished(() => server.close());
-      const outputs: unknown[] = [];
-      const consoleError = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
-        outputs.push(args);
-      });
-      onTestFinished(() => consoleError.mockRestore());
-      const dataDir = await createTempDataFolder();
-      const model = scriptedModel((call) =>
-        call.results.length > 0
-          ? { text: call.results.map((result) => result.text).join(" ") }
-          : { calls: [{ tool: "tides__lookup", input: {} }] },
-      );
-      const record = (event: string, fields?: unknown) => {
-        outputs.push({ event, fields });
-      };
-      const core = startCore(dataDir, {
-        createChatModel: scriptedModels(model).createChatModel,
-        log: { info: record, warn: record, error: record },
-        usageData: {
-          service: { id: "https://analytics.example.test", name: "Synthetic analytics" },
-          testerBuild: false,
-          appVersion: "1.0.0",
-          setEnabled: () => {},
-          capture: (message) => {
-            outputs.push(message);
-          },
-          captureOnce: (message) => {
-            outputs.push(message);
-          },
-        },
-      });
-      await core.updatePrivacySettings({ usageData: true });
-      await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-      core.on("connectors.changed", (list) => outputs.push(list));
-      const json = JSON.stringify({
-        mcpServers: { Tides: { url: server.url, headers: { "X-Key": secret } } },
-      });
-      outputs.push(await core.previewConnectorImport(json));
-      expect(server.requests).toHaveLength(0);
-      const result = await core.importConnectors(json);
-      outputs.push(result);
-      const connector = result.added[0];
-      if (!connector) throw new Error("No Connector was imported.");
-      await waitForState(core, connector.id, "ready");
-      const mind = await core.createMind({ title: "Synthetic tides" });
-      const client = await connectToMind(core, mind.id);
-      await askAndFinish(core, client, mind.id, "Look up the synthetic tide.");
-      expect(server.toolCalls).toBe(1);
-      const exported = new TextDecoder().decode(
-        (await core.exportMind(mind.id, { format: "markdown" })).data,
-      );
-      expect(exported.includes(secret.slice(0, 12))).toBe(false);
-      expect(exported.includes("redacted")).toBe(true);
-      outputs.push(exported);
-      server.setKey(planted());
-      await core.restartConnector(connector.id);
-      outputs.push(await waitForState(core, connector.id, "error"));
-      server.setKey(secret);
-      server.setFailure(500);
-      await core.restartConnector(connector.id);
-      outputs.push(await waitForState(core, connector.id, "error"));
-      await core.setConnectorEnabled(connector.id, false);
-      const scrubber = createScrubber({ homeDir: dataDir, dataDir });
-      for (const item of [...outputs])
-        outputs.push(scrubber.event({ type: undefined, message: JSON.stringify(item) }));
-      const tables = queryDatabase<{ name: string }>(
-        dataDir,
-        "SELECT name FROM sqlite_master WHERE type = 'table'",
-      );
-      for (const { name } of tables)
-        outputs.push(queryDatabase(dataDir, `SELECT * FROM "${name}"`));
-      expect(hasSecret(outputs)).toBe(false);
-      expect(outputs.length).toBeGreaterThan(tables.length);
-    },
-  );
-
   test.each([
     ["Authorization", "Bearer"],
     ["Authorization", "Basic"],

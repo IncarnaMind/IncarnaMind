@@ -4,7 +4,6 @@ import { describe, expect, test, vi } from "vitest";
 import type { CitationAttributes, Core, CoreAdapters, Document } from "../../src/core";
 import { citationState } from "../../src/shared/citations";
 import { translate } from "../../src/shared/i18n";
-import { answerEnded } from "../helpers/citations";
 import {
   createTempDataFolder,
   manualClock,
@@ -22,7 +21,6 @@ import {
 import { createControlledEmbedder, turnOnEmbeddings } from "../helpers/embedding";
 import { connectToMind } from "../helpers/mindClient";
 import { note, readMind, writeMind } from "../helpers/minds";
-import { scriptedModel, scriptedModels } from "../helpers/models";
 import { buildPdf } from "../helpers/pdf";
 import { tagNamed } from "../helpers/tags";
 
@@ -531,36 +529,6 @@ describe("Recently deleted", { timeout: 30_000 }, () => {
 });
 
 describe("Recently deleted keeps the Folder an item was in (#2238)", { timeout: 30_000 }, () => {
-  test("a Document, Note and conversation keep the Folder deleted after them", async () => {
-    const model = scriptedModel(() => ({ text: "Twice a day." }));
-    const { core, clock } = await start({
-      createChatModel: scriptedModels(model).createChatModel,
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const archive = await core.createLibraryGroup({ name: "Archive", description: "" });
-    const leases = await addText(core, "Leases.txt", "The leases of the harbour.");
-    await core.assignDocumentGroup(leases.id, archive.id);
-    const plan = await core.createMind({ title: "Plan", folderId: archive.id });
-    const asked = await core.askInConversation({ text: "How often are high tides?" });
-    if (!asked.asked) throw new Error("The Question wasn't asked.");
-    await answerEnded(core, asked.answerId);
-    await core.moveToFolder({ conversationIds: [asked.conversation.id], folderId: archive.id });
-
-    clock.advance(1000);
-    await core.deleteDocuments([leases.id]);
-    await core.deleteMind(plan.id);
-    await core.deleteConversation(asked.conversation.id);
-    clock.advance(1000);
-    expect((await core.deleteLibraryGroup(archive.id)).assignments).toEqual([]);
-
-    expect((await core.listDeleted()).map(({ kind, groupId }) => [kind, groupId])).toEqual([
-      ["folder", null],
-      ["mind", archive.id],
-      ["conversation", archive.id],
-      ["document", archive.id],
-    ]);
-  });
-
   test("restoring the Folder first puts the Document back in it; restoring the Document alone puts it in no Folder", async () => {
     const { core, clock } = await start();
     const archive = await core.createLibraryGroup({ name: "Archive", description: "" });
@@ -631,39 +599,6 @@ describe("Recently deleted keeps the Folder an item was in (#2238)", { timeout: 
     await core.restore([{ kind: "folder", id: archive.id }]);
     await core.restore([{ kind: "document", id: leases.id }]);
     expect(await assignmentOf(core, leases.id)).toMatchObject({ groupId: archive.id });
-  });
-
-  test("Undo of restoring one alone, a Document, Note or conversation, keeps its Folder and its 30 days", async () => {
-    const model = scriptedModel(() => ({ text: "Twice a day." }));
-    const { core, clock } = await start({
-      createChatModel: scriptedModels(model).createChatModel,
-    });
-    await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-    const archive = await core.createLibraryGroup({ name: "Archive", description: "" });
-    const leases = await addText(core, "Leases.txt", "The leases of the harbour.");
-    await core.assignDocumentGroup(leases.id, archive.id);
-    const plan = await core.createMind({ title: "Plan", folderId: archive.id });
-    const asked = await core.askInConversation({ text: "How often are high tides?" });
-    if (!asked.asked) throw new Error("The Question wasn't asked.");
-    await answerEnded(core, asked.answerId);
-    await core.moveToFolder({ conversationIds: [asked.conversation.id], folderId: archive.id });
-    clock.advance(1000);
-    await core.deleteDocuments([leases.id]);
-    await core.deleteMind(plan.id);
-    await core.deleteConversation(asked.conversation.id);
-    clock.advance(1000);
-    await core.deleteLibraryGroup(archive.id);
-    const deleted = (await core.listDeleted()).filter((each) => each.kind !== "folder");
-    expect(deleted.map((each) => each.groupId)).toEqual([archive.id, archive.id, archive.id]);
-
-    for (const item of deleted) {
-      await core.restore([{ kind: item.kind, id: item.id }]);
-      await core.deleteAgain([{ kind: item.kind, id: item.id, deletedAt: item.deletedAt }]);
-      expect((await core.listDeleted()).find((each) => each.id === item.id)).toMatchObject({
-        groupId: archive.id,
-        deletedAt: item.deletedAt,
-      });
-    }
   });
 
   test("a Folder deleted in the same moment as a Document, after it, is still the Folder it was in", async () => {

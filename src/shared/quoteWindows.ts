@@ -89,6 +89,18 @@ export function* findQuoteInWindows(
   return null;
 }
 
+/** Whether `quote`, found at `found` in `text`, is found in no other place, a window at a time. */
+export function* foundOnce(
+  text: string,
+  quote: string,
+  found: readonly TextRange[],
+  options: Pick<MatchOptions, "lostLigatures" | "numbers">,
+): Steps<boolean> {
+  const first = found[0]?.start;
+  const acceptMatch = (ranges: readonly TextRange[]) => ranges[0]?.start !== first;
+  return (yield* findQuoteInWindows(text, quote, { ...options, acceptMatch })) === null;
+}
+
 /**
  * `findQuote(text, quote, options)`, a window at a time for a text too long to be `searchedWhole`,
  * never all of it at once (#4595); first `near`, for a caller to whom any place of the quote is as

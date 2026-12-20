@@ -523,7 +523,7 @@ import { createWebSearch, WEB_SEARCH_SENDS } from "./tools/web";
 import { createPublicFetch } from "./tools/web/fetcher";
 import { createCloudTranscription } from "./transcription/cloud/routes";
 import { createTranscriptionModel, KEEPS_UP, QWEN3_ASR_0_6B } from "./transcription/model";
-import { createSpeakerModel } from "./transcription/speakerModel";
+import { createSpeakerModel, speakerThreads } from "./transcription/speakerModel";
 import { transcriptionSpeeds } from "./transcription/speeds";
 import { inToldSpelling, wordsInToldSpelling } from "./transcription/spelling";
 import { createUnsavedChanges, unsavedReason } from "./unsavedChanges";
@@ -3482,11 +3482,6 @@ export function createCore(adapters: CoreAdapters): Core {
   const windows = createWindowPresence(
     [
       {
-        calls: ["askInConversation", "regenerateConversationAnswer"],
-        gone: (clientId) => windowCommands.forget(clientId),
-        reloaded: (clientId) => windowCommands.forget(clientId),
-      },
-      {
         calls: ["holdMindCheck"],
         gone: (clientId) => checks.forgetCheckWindow(clientId),
         reloaded: (clientId) => checks.forgetCheckWindow(clientId),
@@ -4936,12 +4931,19 @@ export function createCore(adapters: CoreAdapters): Core {
       return transcriptionModel.vadFile();
     },
   });
+  let recording = false;
   const speakerModel =
     adapters.speakerSeparator &&
     createSpeakerModel({
       dataDir,
       sources: modelSources,
       ...(adapters.speakerModelSource && { source: adapters.speakerModelSource }),
+      threads: () =>
+        speakerThreads({
+          cores: adapters.cores,
+          recording,
+          onBattery: adapters.onBattery?.(),
+        }),
       log: adapters.log ?? silentLogger,
     });
   const speakerPass =
@@ -5104,7 +5106,6 @@ export function createCore(adapters: CoreAdapters): Core {
   transcripts?.dropPurged();
   // Meetings (#135): while audio is being captured, background model work holds back.
   let reviewMeetingChanged = () => {};
-  let recording = false;
   let readingHeld = adapters.readingHeldUntil !== undefined;
   if (adapters.readingHeldUntil) {
     documents.hold(true);
@@ -7987,13 +7988,6 @@ export function createCore(adapters: CoreAdapters): Core {
     restoreCheckpoint: async (mindId, checkpointId) => checkpoints.restore(mindId, checkpointId),
     renameCheckpoint: async (mindId, checkpointId, name) =>
       checkpoints.rename(mindId, checkpointId, name),
-    askInConversation: async (input) =>
-      answers.askInConversation(conversations.parseQuestion(input)),
-    regenerateConversationAnswer: async (input) => {
-      if (conversations.answer(conversations.questionOf(input).answerId)?.steps?.meetingHelpAgent)
-        throw new InvalidInputError({ key: "error.meeting.callHelpAgentRetry" });
-      return answers.regenerateInConversation(input);
-    },
     countScopeDocuments: async (scope) =>
       documents.searchableCount(scopeDocuments(parseSearchScope(scope)) ?? undefined),
     checkReach: async (mindId) =>
@@ -8733,10 +8727,6 @@ export function createCore(adapters: CoreAdapters): Core {
       return meter.estimate(metered, items, searches, each);
     },
 
-    askQuestion: async (input) => answers.ask(input),
-    regenerateAnswer: async (input) =>
-      answers.regenerate(input, (mindId) => checkpoints.save(mindId, "regenerate")),
-    stopAnswer: async (input) => answers.stop(input),
     suggestNext: (request) => inFlow("suggestion", () => suggestions.suggest(request)),
     cancelSuggestion: async (requestId) => suggestions.cancel(requestId),
     acceptSuggestion: async (input) => suggestions.accept(input),

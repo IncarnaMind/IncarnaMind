@@ -1,18 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, test } from "vitest";
-import type { Core, Document, SearchScope } from "../../src/core";
-import { folderScope, NO_SCOPE } from "../../src/shared/searchScope";
-import { askAssistant } from "../helpers/assistant";
+import type { Document } from "../../src/core";
+import { NO_SCOPE } from "../../src/shared/searchScope";
 import { checkGenerate, checkReply, isCheckRun, type Plan } from "../helpers/checks";
-import {
-  answerEnded,
-  recordSearches,
-  setUpWithDocuments,
-  shownPassages,
-} from "../helpers/citations";
-import { connectToMind, type MindClient } from "../helpers/mindClient";
-import { editMind, question, writeMind } from "../helpers/minds";
+import { recordSearches, setUpWithDocuments, shownPassages } from "../helpers/citations";
+import { connectToMind } from "../helpers/mindClient";
+import { writeMind } from "../helpers/minds";
 import { type ModelCall, type ScriptedReply, scriptedModel } from "../helpers/models";
 
 const FILES = [
@@ -98,15 +92,6 @@ async function setUp({ wall = true } = {}) {
   };
 }
 
-async function askIn(core: Core, client: MindClient, mindId: string, scope?: Partial<SearchScope>) {
-  const asked = question("What is the termination notice?", undefined, scope);
-  editMind(client, (blocks) => [...blocks, asked]);
-  await client.settled();
-  const result = await core.askQuestion({ mindId, questionId: asked.attrs.id });
-  if (!result.asked) throw new Error(`Not asked: ${JSON.stringify(result)}`);
-  await answerEnded(core, result.answerId);
-}
-
 const sentSince = (calls: ModelCall[], from: number) =>
   calls
     .slice(from)
@@ -117,43 +102,6 @@ const sentSince = (calls: ModelCall[], from: number) =>
     .join("\n");
 
 describe("probe #2167 round 2", { timeout: 60_000 }, () => {
-  test("O1 outside Note, documentIds [A, X], searches X only", async () => {
-    const s = await setUp();
-    await askIn(s.core, s.clientN, s.noteN.id, { documentIds: [s.docA.id, s.docX.id] });
-    console.log("O1 searched:", s.searches.at(-1));
-    expect(s.searches.at(-1)).toContain(s.docX.name);
-    expect(s.searches.at(-1)).not.toContain(s.docA.name);
-  });
-
-  test("O1b outside Note, no scope: control X searched, walls not", async () => {
-    const s = await setUp();
-    await askIn(s.core, s.clientN, s.noteN.id);
-    console.log("O1b searched:", s.searches.at(-1));
-    expect(s.searches.at(-1)).toContain(s.docX.name);
-    expect(s.searches.at(-1)).not.toContain(s.docA.name);
-    expect(s.searches.at(-1)).not.toContain(s.docC.name);
-  });
-
-  test("O3 assistant in N cannot add text into walled Note A", async () => {
-    const s = await setUp();
-    s.setScript((call) =>
-      call.results.length === 0
-        ? {
-            calls: [
-              {
-                tool: "add_to_mind",
-                input: { mind: "Client A note", content: "Outside words 60 days." },
-              },
-            ],
-          }
-        : { text: "Added." },
-    );
-    await askAssistant(s.core, { text: "Add to Client A note", mindId: s.noteN.id });
-    const fresh = await connectToMind(s.core, s.noteA.id);
-    console.log("O3 A now:", fresh.blocks.toJSON());
-    expect(fresh.blocks.toJSON()).not.toContain("Outside words");
-  });
-
   test("O4 a check from N with all Documents never reads A or C", async () => {
     const s = await setUp();
     writeMind(s.clientN, [
@@ -339,86 +287,6 @@ describe("probe #2167 round 2", { timeout: 60_000 }, () => {
     expect(control.sent).toContain("Client A lease");
     expect(walled.sent).not.toContain("Client A lease");
     expect(JSON.stringify(walled.outcome)).not.toContain("Client A lease");
-  });
-
-  test("O8 assistant with no Note open, scope [A, C], does not mix two walls", async () => {
-    const s = await setUp();
-    await askAssistant(s.core, {
-      text: "What is the termination notice?",
-      mindId: null,
-      scope: { folderIds: [s.folderA.id, s.folderC.id], tagIds: [], documentIds: [] },
-    });
-    console.log("O8 searched:", s.searches.at(-1));
-    const last = s.searches.at(-1) ?? [];
-    expect(last.includes(s.docA.name) && last.includes(s.docC.name)).toBe(false);
-  });
-
-  test("O9 no Note open: a turn scoped to A, then one scoped to C, in one conversation", async () => {
-    const s = await setUp();
-    s.setScript((call) =>
-      call.results.length === 0
-        ? { calls: [{ tool: "search_documents", input: { query: "termination notice" } }] }
-        : { text: "Client A's lease: 90 days, Rent 5000 alpha." },
-    );
-    const first = await askAssistant(s.core, {
-      text: "What is the notice?",
-      mindId: null,
-      scope: folderScope(s.folderA.id),
-    });
-    const conversation = (await s.core.getConversation(first.conversationId)).conversation;
-    console.log(
-      "O9 conversation folder:",
-      conversation.folderId === s.folderA.id ? "A" : conversation.folderId,
-    );
-    s.setScript((call) =>
-      call.results.length === 0
-        ? { calls: [{ tool: "search_documents", input: { query: "termination notice" } }] }
-        : { text: "OK." },
-    );
-    const from = s.calls.length;
-    await askAssistant(s.core, {
-      text: "And this one?",
-      mindId: null,
-      conversationId: first.conversationId,
-      scope: folderScope(s.folderC.id),
-    });
-    console.log("O9 second searched:", s.searches.at(-1));
-    const sent = sentSince(s.calls, from);
-    const crossed = sent.includes("Rent 5000") && (s.searches.at(-1) ?? []).includes(s.docC.name);
-    expect(crossed).toBe(false);
-  });
-
-  test("O10 a turn from N scoped to X (no Citation), then N moves into walled A: follow-up must not carry it", async () => {
-    const s = await setUp();
-    const clientX = await connectToMind(s.core, s.noteX.id);
-    writeMind(clientX, [
-      {
-        type: "paragraph",
-        content: [{ type: "text", text: "General note: sixty-day notice zeta, client X only." }],
-      },
-    ]);
-    await clientX.settled();
-    s.setScript((call) =>
-      call.results.length === 0
-        ? { calls: [{ tool: "read_mind", input: { mind: "General note" } }] }
-        : { text: "General note says sixty-day notice zeta." },
-    );
-    const first = await askAssistant(s.core, {
-      text: "What is the notice?",
-      mindId: s.noteN.id,
-      scope: { folderIds: [], tagIds: [], documentIds: [s.docX.id] },
-    });
-    await s.core.moveToFolder({ mindIds: [s.noteN.id], folderId: s.folderA.id });
-    s.setScript(() => ({ text: "OK." }));
-    const from = s.calls.length;
-    await askAssistant(s.core, {
-      text: "And here?",
-      mindId: s.noteN.id,
-      conversationId: first.conversationId,
-    });
-    const sent = sentSince(s.calls, from);
-    console.log("O10 carried:", sent.includes("sixty-day notice zeta"));
-    expect(sent).not.toContain("sixty-day notice zeta");
   });
 
   test("O11 checkClaim API with scope [A, C] (no Note) does not mix two walls", async () => {
