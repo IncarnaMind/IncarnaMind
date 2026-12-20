@@ -347,7 +347,7 @@ function readProposalsIn(doc: ProseMirrorNode): PendingProposal[] {
         );
       }
       proposal.blockEnd = lineAfter(doc, node, pos);
-      if (node.isBlock) proposal.block = attribute.kind;
+      if (node.isBlock && proposal.block !== "insert") proposal.block = attribute.kind;
       noteCitations(node, attribute.request, attribute.kind, attribute.id);
       // A whole Block's words are its own: nothing inside it is another Proposal.
       return false;

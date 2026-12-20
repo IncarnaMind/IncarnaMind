@@ -105,12 +105,7 @@ export function PrivacySettings() {
     refreshTraffic();
   };
 
-  const inUse =
-    flows?.filter(
-      (flow) =>
-        flow.services.length > 0 && flow.id !== "connectors" && flow.id !== "connector-registry",
-    ) ?? [];
-  const visibleTraffic = traffic?.filter((item) => item.id !== "remote-connectors") ?? null;
+  const inUse = flows?.filter((flow) => flow.services.length > 0) ?? [];
 
   return (
     <div data-testid="privacy-settings" className="flex flex-col gap-6">
@@ -146,9 +141,9 @@ export function PrivacySettings() {
       />
 
       <SettingsSection title={t("privacy.traffic.title")} testId="network-traffic">
-        {visibleTraffic && visibleTraffic.length > 0 && (
+        {traffic && traffic.length > 0 && (
           <SettingsGroup role="list">
-            {visibleTraffic.map((item) =>
+            {traffic.map((item) =>
               item.id === "usage-data" && choices ? (
                 <UsageDataItem
                   key={`${item.id} ${item.service.id}`}
