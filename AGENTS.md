@@ -4,7 +4,7 @@ Rules for everyone who changes this repository, people and coding agents alike. 
 
 ## Words and decisions
 
-- Use the words in [`CONTEXT.md`](CONTEXT.md) (a Passage, not a chunk; a Connector, not a plugin), in code, strings, tests and issues.
+- Use the words in [`CONTEXT.md`](CONTEXT.md) (a Passage, not a chunk; a Linked folder, not a sync folder), in code, strings, tests and issues.
 - Decisions that are hard to reverse are ADRs in [`docs/adr/`](docs/adr/). Read the ones your change touches, and say so in the pull request when a change goes against one.
 
 ## Agent skills
