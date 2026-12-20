@@ -338,6 +338,7 @@ ${sourceOf(document)}`
           <ObjectMenu
             target={{ kind: "document", id: document.id }}
             label={t("documents.more", { name: displayName(document) })}
+            {...(tabId && { tabId })}
             here={{
               ...(onRetry && { "document.retry": onRetry }),
               "document.rename": rename.start,
