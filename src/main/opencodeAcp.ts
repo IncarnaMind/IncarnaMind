@@ -81,8 +81,6 @@ function classifyOpenCodeError(error: unknown): OwnAiFailure {
 export interface OpenCodeConversation extends AcpConversationRun {
   /** Override per-run `tool_output` limits (`OPENCODE_TOOL_OUTPUT` by default; `null` omits it). */
   toolOutput?: Readonly<{ max_bytes: number; max_lines: number }> | null;
-  /** True when conversation-files mode exposes `start_writing` (#4392). */
-  filesMode?: boolean;
   /**
    * Optional cached permission inspector (so `debug agents --standalone` runs once when a
    * conversation opens or resumes rather than before every turn). Receives the merged
@@ -106,14 +104,7 @@ export function bindOpenCodeTurnCallbacks(
   "onInitialized" | "onOurToolCompleted" | "inspectMode"
 > {
   const inheritedConfigContent = environment.OPENCODE_CONFIG_CONTENT ?? "";
-  const precheck = mergeOpenCodeConfig(
-    environment.OPENCODE_CONFIG_CONTENT,
-    SERVER,
-    undefined,
-    undefined,
-    undefined,
-    run.filesMode === true,
-  );
+  const precheck = mergeOpenCodeConfig(environment.OPENCODE_CONFIG_CONTENT, SERVER);
   const inspectConfigContent = precheck.kind === "ok" ? precheck.content : "";
   let reportedAtInit = "";
   let droppedToDefault = false;
@@ -158,14 +149,7 @@ async function prepareOpenCodeRun(
   environment: Readonly<Record<string, string | undefined>>,
 ): Promise<AcpPreparedRun> {
   // Validate inherited OPENCODE_CONFIG_CONTENT before touching disk or spawning any OpenCode process.
-  const precheck = mergeOpenCodeConfig(
-    environment.OPENCODE_CONFIG_CONTENT,
-    SERVER,
-    undefined,
-    undefined,
-    undefined,
-    run.filesMode === true,
-  );
+  const precheck = mergeOpenCodeConfig(environment.OPENCODE_CONFIG_CONTENT, SERVER);
   if (precheck.kind === "invalid") {
     console.warn("OpenCode couldn't start because OPENCODE_CONFIG_CONTENT isn't valid JSON.");
     return { kind: "failed", reason: "bad-config" };
@@ -214,7 +198,6 @@ async function prepareOpenCodeRun(
       instructionsFile,
       mcpServer,
       toolOutput,
-      run.filesMode === true,
     );
     if (mergedConfig.kind === "invalid") {
       await cleanup();

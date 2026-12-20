@@ -598,8 +598,8 @@ describe("per-stretch ACP request profiler (#4213)", () => {
     expect(unfinishedProfile.resultOnScreenMs).toBeNull();
   });
 
-  // protects=eval profiler classifies reply-stream text after an accepted start_writing as a Note write stretch, reports first drawn words (firstDraftMs) and post-turn accept-proposal, and leaves refused start_writing replies as plain text (#4392); fails_when=start_writing writes report 0 writes, omit first drawn words, or misclassify refused calls
-  it("reports start_writing reply streaming as a Note write with first drawn words and post-turn accept", () => {
+  // protects=eval profiler classifies reply-stream text covering firstDraftMs as a Note write stretch, reports first drawn words (firstDraftMs) and post-turn accept-proposal, and leaves plain replies without firstDraftMs as text (#4392); fails_when=marker writes report 0 writes, omit first drawn words, or misclassify plain replies
+  it("reports marker reply streaming as a Note write with first drawn words and post-turn accept", () => {
     const t0 = 1_700_000_000_000;
     const wire: WireEvent[] = [
       { tsMs: t0 + 100, direction: "client->agent", kind: "request:session/prompt", id: 1 },
@@ -617,21 +617,6 @@ describe("per-stretch ACP request profiler (#4213)", () => {
         direction: "agent->client",
         kind: "tool_call_update",
         toolCallId: "tc-read",
-        status: "completed",
-      },
-      {
-        tsMs: t0 + 3000,
-        direction: "agent->client",
-        kind: "tool_call",
-        toolCallId: "tc-start",
-        name: "mcp_incarnamind_note_start_writing",
-        status: "in_progress",
-      },
-      {
-        tsMs: t0 + 3050,
-        direction: "agent->client",
-        kind: "tool_call_update",
-        toolCallId: "tc-start",
         status: "completed",
       },
       { tsMs: t0 + 5000, direction: "agent->client", kind: "agent_message_chunk", chars: 1200 },
@@ -657,18 +642,6 @@ describe("per-stretch ACP request profiler (#4213)", () => {
         elapsedMs: 2040,
         event: "tool.end",
         data: { id: 1, name: "read_mind", ok: true, durationMs: 30, resultBytes: 420 },
-      },
-      {
-        at: new Date(t0 + 3010).toISOString(),
-        elapsedMs: 3010,
-        event: "tool.start",
-        data: { id: 2, name: "start_writing" },
-      },
-      {
-        at: new Date(t0 + 3035).toISOString(),
-        elapsedMs: 3035,
-        event: "tool.end",
-        data: { id: 2, name: "start_writing", ok: true, durationMs: 25, resultBytes: 140 },
       },
     ];
 
@@ -700,7 +673,7 @@ describe("per-stretch ACP request profiler (#4213)", () => {
     expect(profile.totals.textChunks).toBe(1);
     expect(profile.totals.textChars).toBe(28);
     const writeStretch = profile.stretches.find((s) => s.kind === "write");
-    expect(writeStretch?.label).toBe("write into Note (start_writing)");
+    expect(writeStretch?.label).toBe("write into Note (reply)");
     expect(writeStretch?.detail).toContain("first-drawn=+5.02s");
     expect(writeStretch?.detail).toContain("chunks=3, chars=5400");
     const endStretch = profile.stretches.find((s) => s.kind === "end");
@@ -722,33 +695,18 @@ describe("per-stretch ACP request profiler (#4213)", () => {
     expect(md).toContain("| 20.00 |");
     expect(md).toContain("| yes | none |");
 
-    // A refused start_writing call must not classify the subsequent apology text as a Note write.
-    const refusedProfile = buildRequestProfile({
+    // A plain reply with no live draft must not be classified as a Note write.
+    const plainProfile = buildRequestProfile({
       repeat: 1,
       mode: "note",
       lang: "en",
       shape: "req-1",
-      label: "refused start_writing",
+      label: "plain reply",
       startedAtMs: t0,
       finishedAtMs: t0 + 6000,
       firstWordsMs: 5000,
       wireEvents: [
         { tsMs: t0 + 100, direction: "client->agent", kind: "request:session/prompt", id: 1 },
-        {
-          tsMs: t0 + 2000,
-          direction: "agent->client",
-          kind: "tool_call",
-          toolCallId: "tc-start-bad",
-          name: "mcp_incarnamind_note_start_writing",
-          status: "in_progress",
-        },
-        {
-          tsMs: t0 + 2050,
-          direction: "agent->client",
-          kind: "tool_call_update",
-          toolCallId: "tc-start-bad",
-          status: "completed",
-        },
         { tsMs: t0 + 5000, direction: "agent->client", kind: "agent_message_chunk", chars: 60 },
         {
           tsMs: t0 + 5100,
@@ -758,26 +716,13 @@ describe("per-stretch ACP request profiler (#4213)", () => {
           stopReason: "end_turn",
         },
       ],
-      traceEvents: [
-        {
-          at: new Date(t0 + 2010).toISOString(),
-          elapsedMs: 2010,
-          event: "tool.start",
-          data: { id: 1, name: "start_writing" },
-        },
-        {
-          at: new Date(t0 + 2040).toISOString(),
-          elapsedMs: 2040,
-          event: "tool.end",
-          data: { id: 1, name: "start_writing", ok: false, durationMs: 30, resultBytes: 120 },
-        },
-      ],
+      traceEvents: [],
       noteSummary: "—",
       checkCounts: null,
       errors: [],
     });
-    expect(refusedProfile.totals.writes).toBe(0);
-    expect(refusedProfile.firstDraftMs).toBeNull();
-    expect(refusedProfile.totals.textChunks).toBe(1);
+    expect(plainProfile.totals.writes).toBe(0);
+    expect(plainProfile.firstDraftMs).toBeNull();
+    expect(plainProfile.totals.textChunks).toBe(1);
   });
 });

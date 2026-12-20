@@ -230,7 +230,7 @@ export const shape: LiveShape = {
         }
       }
       const noteEmpty =
-        /^This note is empty(?:\.|(?: except for its title)? \(if writing into it, call (?:start_writing or )?propose_changes with ¶0\+ directly)/m.test(
+        /^This note is empty(?:\.|(?: except for its title)? \(if writing into it, call propose_changes with ¶0\+ directly)/m.test(
           promptText,
         );
       const readNote = noteEmpty

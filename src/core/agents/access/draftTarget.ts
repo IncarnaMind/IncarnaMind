@@ -24,7 +24,7 @@ export function createDraftTarget(
   const { mindInScope, namingOf, versionKey, wrote } = notePagingMod;
   const { namedWords, reachesIn } = noteToldMod;
   return {
-    draftTarget(mindId, front, version) {
+    draftTarget(mindId, front, version, versionlessInsert = false) {
       let pairing: AdmittedPairing;
       let mind: Mind;
       try {
@@ -101,7 +101,7 @@ export function createDraftTarget(
           }
           return askedChangeApplies(frontForNote, placed, note) ? "apply" : "waiting";
         },
-        resolveAnchor: createDraftAnchorResolver(versionState, emptyNote),
+        resolveAnchor: createDraftAnchorResolver(versionState, emptyNote, versionlessInsert),
       };
     },
   };

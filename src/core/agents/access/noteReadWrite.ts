@@ -5,18 +5,8 @@ import { isKnownKind } from "../../mindAccess";
 import { citationOf } from "../citationAttributes";
 import { citeTag } from "../citations";
 import { fittedNamedPage, namedNumbersIn, resolveReadBoundary } from "../namedNotePlaces";
-import {
-  advanceReplyWritingTarget,
-  assertNotFirstWaiting,
-  isFirstWriteAddOnly,
-  parseInsertionPlace,
-  placeChanges,
-} from "../noteWritePlace";
-import { invalidNoteWrite } from "../noteWriteRefusal";
-import { resolveBuiltOnTold } from "../noteWriteVersion";
 import { namedNote, settledOf } from "../proposals";
 import { AgentRefusedError, text, whole } from "../refusals";
-import { assertUpdateCitationScope } from "../updateCitationGuard";
 import type { AccessStage4 } from "./base";
 import type { createCallFormat } from "./callFormat";
 import type { createCheckTargets } from "./checkTargets";
@@ -35,13 +25,12 @@ export function createNoteReadWrite(
   notePagingMod: ReturnType<typeof createNotePaging>,
   noteToldMod: ReturnType<typeof createNoteTold>,
   checkTargetsMod: ReturnType<typeof createCheckTargets>,
-): Pick<AgentAccess, "readMind" | "startWriting"> & ThisType<AgentAccess> {
-  const { call, conversationFiles, deps, grant, internalProposeInputs, ownPending, t } = base;
-  const { assertEditableMind, clipLabel, label } = callFormatMod;
+): Pick<AgentAccess, "readMind" | "landReplyWriting"> & ThisType<AgentAccess> {
+  const { call, conversationFiles, deps, internalProposeInputs, t } = base;
+  const { clipLabel, label } = callFormatMod;
   const { scopeOf } = scopeMod;
   const { mint } = citationCoreMod;
-  const { fittedPage, keptLine, mindInScope, namedPagingHost, namingOf, versionKey, wrote } =
-    notePagingMod;
+  const { fittedPage, keptLine, namedPagingHost, namingOf, versionKey, wrote } = notePagingMod;
   const { namedWords, reachesIn, told } = noteToldMod;
   const { checkTargetInScope, libraryVersionOf } = checkTargetsMod;
   return {
@@ -157,111 +146,14 @@ export function createNoteReadWrite(
         };
       });
     },
-    startWriting(input) {
-      const mindId = typeof input?.mindId === "string" ? input.mindId : "";
-      const effects: Effect[] = [{ action: "read", scope: { kind: "mind", mindId } }];
-      const known = deps.minds().find((mind) => mind.id === mindId);
-      const named = known ? mindName(known) : "";
-      return call("start_writing", named, effects, async (admitted) => {
-        if (!conversationFiles || grant?.kind !== "conversation") {
-          throw new AgentRefusedError("invalid", t("agents.problem.runNoPath"));
-        }
-        if (!admitted.propose) {
-          throw new AgentRefusedError("read-only", t("agents.problem.read-only"));
-        }
-        const mind = mindInScope(admitted, text(input?.mindId, "mindId", 200));
-        assertEditableMind(mind.id);
-        const rawVersion = input?.version;
-        if (rawVersion !== undefined && typeof rawVersion !== "string") {
-          throw invalidNoteWrite(t, "reread", "agents.propose.version");
-        }
-        const version = typeof rawVersion === "string" ? rawVersion.trim() : "";
-        if (version.length > 100) {
-          throw invalidNoteWrite(t, "reread", "agents.propose.version");
-        }
-        const inScope = new Set(scopeOf(admitted, undefined));
-        const own = wrote(admitted, mind.id);
-        const madeFor = grant.front.mindId === mind.id ? { ...grant.front } : null;
-        const reviseTarget = madeFor?.reviseProposal ?? null;
-        const naming = namingOf(own, mind.id, reviseTarget);
-        const asked = parseInsertionPlace(input?.paragraph, t, () =>
-          deps.mindBlocks(
-            mind.id,
-            (blocks) =>
-              namedNote(blocks, namedWords(admitted, inScope, []), naming).paragraphs.at(-1)
-                ?.name ?? null,
-          ),
-        );
-        assertUpdateCitationScope(grant, mind.id, t);
-        const lastLanded = grant.replyWritingLanded?.(mind.id);
-        if (
-          version === "" &&
-          !isFirstWriteAddOnly([asked]) &&
-          !lastLanded?.acceptedFromVersions.has("")
-        ) {
-          throw invalidNoteWrite(t, "reread", "agents.propose.version");
-        }
-        const key = versionKey(admitted, mind.id);
-        const reaches = reachesIn(inScope, deps.liveDocuments());
-        const forUser = (ref: { request: string }) => !ownPending.has(ref.request);
-        const validated = deps.mindBlocks(mind.id, (blocks) => {
-          const note = namedNote(blocks, namedWords(admitted, inScope, []), naming);
-          const target = advanceReplyWritingTarget({
-            blocks,
-            note,
-            asked,
-            version,
-            lastLanded,
-            versions: deps.versions,
-            key,
-            pairingId: admitted.id,
-            reaches,
-            t,
-          });
-          const built = resolveBuiltOnTold({
-            blocks,
-            note,
-            version: target.version,
-            resolvedAsked: [target.asked],
-            versions: deps.versions,
-            key,
-            pairingId: admitted.id,
-            mindId: mind.id,
-            reaches,
-            t,
-          });
-          assertNotFirstWaiting(blocks, note, forUser, t);
-          placeChanges(built.changes, note, t);
-          return { paragraph: target.paragraph, version: target.version };
-        });
-        const callId = `reply-write-${deps.newId()}`;
-        grant.beginReplyWriting?.({
-          callId,
-          mindId: mind.id,
-          paragraph: validated.paragraph,
-          version: validated.version,
-          inputVersion: version,
-          land: async (writtenText, control) => {
-            const nextInput: AgentProposeInput = {
-              mindId: mind.id,
-              ...(validated.version !== "" ? { version: validated.version } : {}),
-              changes: [{ paragraph: validated.paragraph, text: writtenText }],
-            };
-            internalProposeInputs.set(nextInput, control ?? null);
-            const proposed = await this.proposeChanges(nextInput, callId);
-            const settled = deps.versions.get(key)?.told.at(-1)?.settled ?? "";
-            return { version: proposed.version, settled };
-          },
-        });
-        return {
-          result: {
-            message: `Write the text now as your reply in Markdown; everything you reply from here goes into the Note at ${validated.paragraph}; no opening line and no closing line.`,
-          },
-          count: null,
-          documentIds: [],
-          effects,
-        };
-      });
+    async landReplyWriting(mindId, paragraph, writtenText, callId, control) {
+      const nextInput: AgentProposeInput = {
+        mindId,
+        changes: [{ paragraph, text: writtenText }],
+      };
+      internalProposeInputs.set(nextInput, control ?? null);
+      const proposed = await this.proposeChanges(nextInput, callId);
+      return { version: proposed.version };
     },
   };
 }

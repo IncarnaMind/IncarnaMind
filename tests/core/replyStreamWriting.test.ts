@@ -1,18 +1,19 @@
 /**
- * Core end-to-end tests for `#4392` live Note writing from the reply stream (`start_writing`):
- * tests through the core's public interface with the scripted OwnAiRunner, covering live chunked
- * `agents.noteDraft` deltas, parity with `propose_changes` (headings, lists, tables, Chinese text),
- * pre-flight refusals before any text, selection rule, Stop/failure/empty handling, reply before
- * and after writing, later Tool call ending and landing, two writings in one request, mid-word /
- * mid-table-row cuts, 30,000-char cost guard (< 100 ms), switch-off byte-for-byte parity, and
- * standing-connection / sealed-check gating.
+ * Core end-to-end tests for `#4392` live Note writing from the reply stream (`<<note ¶0+>>` /
+ * `<<note ¶end+>>` markers): tests through the core's public interface with the scripted
+ * OwnAiRunner, covering live chunked `agents.noteDraft` deltas, parity with `propose_changes`
+ * (headings, lists, tables, Chinese text), marker rules (split across chunks, surrounding spaces,
+ * `<</note>>`, code fences, User edits while streaming, talk + reading steps + marker, Undo/Redo),
+ * selection rule, Stop/failure/empty handling, later Tool call ending and landing, two writings in
+ * one request, 30,000-char linear streaming guard, switch-off parity, and standing-connection /
+ * sealed-check Tool lists.
  */
 
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { Core } from "../../src/core";
-import type { OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
+import type { OpenNoteEditor, OwnAiClient, OwnAiRunner } from "../../src/core/adapters";
 import { conversationToolsFor } from "../../src/core/agents/askedChecks";
 import { instructionsOf, promptOf } from "../../src/core/agents/noteRequestPrompt";
 import {
@@ -84,6 +85,7 @@ async function setupEnv(
     conversationFiles?: boolean;
     client?: OwnAiClient;
     propose?: boolean;
+    openNoteEditor?: OpenNoteEditor;
     sealCheckAct?: (agent: Agent, request: RunRequest) => Promise<RunEnd>;
   } = {},
 ) {
@@ -126,6 +128,7 @@ async function setupEnv(
       ownAi: adapter,
       conversationFiles: enabled,
       ...(enabled && { conversationFilesStore: store }),
+      ...(options.openNoteEditor && { agents: { openNoteEditor: options.openNoteEditor } }),
     },
     { modelSetUp: false },
   );
@@ -192,7 +195,16 @@ async function setupEnv(
     });
   };
 
-  return { core, folder, pairing: connected.pairing, drafts, turns, runs, waitEnd };
+  return {
+    core,
+    folder,
+    pairing: connected.pairing,
+    launch: connected.launch,
+    drafts,
+    turns,
+    runs,
+    waitEnd,
+  };
 }
 
 function stripIds(value: unknown): unknown {
@@ -228,7 +240,7 @@ async function readNoteText(core: Core, mindId: string) {
 }
 
 describe("Live Note writing from the reply stream (#4392)", () => {
-  // protects=text after start_writing streams chunk by chunk as NoteDraftEvent deltas, shows writing status, never leaks as conversation reply, and lands identically to propose_changes (#4392); fails_when=text appears in reply, skips draft deltas, or differs from propose_changes
+  // protects=text after <<note ¶0+>> streams chunk by chunk as NoteDraftEvent deltas with zero MCP calls, shows writing status, never leaks the marker or written text into conversation reply, and lands identically to propose_changes (#4392); fails_when=text or marker appears in reply, skips draft deltas, or differs from propose_changes
   it("streams chunk-by-chunk draft deltas, keeps reply empty, and lands identically to propose_changes", async () => {
     const richMarkdown = [
       "# Harbour Summary",
@@ -254,18 +266,10 @@ describe("Live Note writing from the reply stream (#4392)", () => {
       "送了 212,000 名乘客，四号泊位于五月启用。",
     ];
     const hold = gate();
-    let startMessage = "";
     let midSnapshots: Awaited<ReturnType<Core["noteDrafts"]>> = [];
 
-    const env = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      startMessage = structured<{ message: string }>(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶0+" },
-        }),
-      ).message;
-      let acc = "";
+    const env = await setupEnv(async (_agent, request) => {
+      let acc = "<<note ¶0+>>\n";
       for (let i = 0; i < chunks.length; i += 1) {
         acc += chunks[i];
         request.progress?.({ kind: "said", text: acc });
@@ -291,7 +295,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     expect(midSnapshots[0]?.mode).toBe("apply");
     expect(midSnapshots[0]?.parts[0]?.text).toBe(chunks.slice(0, 3).join(""));
 
-    // While writing, no reply text leaked into any working turn event and doing says writing.
+    // While writing, no reply text or marker leaked into any working turn event and doing says writing.
     const workingEvents = env.turns.filter((e) => e.state === "working");
     for (const ev of workingEvents) {
       expect(ev.reply).toBe("");
@@ -305,18 +309,14 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     hold.open();
     const ended = await env.waitEnd(start);
 
-    expect(startMessage).toContain("¶0+");
     expect(ended.state).toBe("landed");
     expect(ended.reply).toBe("");
     expect(ended.applied.length).toBeGreaterThan(0);
     expect(await env.core.noteDrafts()).toEqual([]);
 
-    // Draft events draw from the first line break (chunk 0 + chunk 1 together, then one delta per
-    // remaining chunk) and end with an atomic landing swap.
     const deltas = env.drafts.filter((d) => d.kind === "delta");
-    const expectedDeltas = [`${chunks[0]}${chunks[1]}`, ...chunks.slice(2)];
-    expect(deltas).toHaveLength(expectedDeltas.length);
-    expect(deltas.map((d) => d.parts[0]?.textDelta)).toEqual(expectedDeltas);
+    expect(deltas).toHaveLength(chunks.length);
+    expect(deltas.map((d) => d.parts[0]?.textDelta)).toEqual(chunks);
     expect(env.drafts.some((d) => d.kind === "landing" && d.mindId === mind.id)).toBe(true);
 
     // Compare landed Note block-for-block, pending count, and one-request grouping against a
@@ -368,168 +368,34 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     ]);
   });
 
-  // protects=start_writing refuses bad places, non-+ places, stale/missing versions, unshared Notes, read-only pairings, and newer-schema Notes before any text is written, and respects the selection rule (#4392); fails_when=a refusal arrives only after writing or differs from propose_changes
-  it("refuses invalid places, stale versions, unshared or read-only Notes before any text, and obeys the selection rule", async () => {
-    const refusals: Record<string, string> = {};
-    let otherMindId = "";
-    let schemaMindId = "";
-    let proposeStaleMsg = "";
-    let proposeOutOfRangeMsg = "";
-    let proposeMissingVersionMsg = "";
-
-    const env = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
-      refusals.nonPlus = refusal(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶1", version: read.version },
-        }),
-      );
-      refusals.outOfRange = refusal(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶99+", version: read.version },
-        }),
-      );
-      proposeOutOfRangeMsg = refusal(
-        await agent.callTool({
-          name: "propose_changes",
-          arguments: {
-            mindId,
-            version: read.version,
-            changes: [{ paragraph: "¶99+", text: "x" }],
-          },
-        }),
-      );
-      refusals.stale = refusal(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶end+", version: "stale-version" },
-        }),
-      );
-      proposeStaleMsg = refusal(
-        await agent.callTool({
-          name: "propose_changes",
-          arguments: {
-            mindId,
-            version: "stale-version",
-            changes: [{ paragraph: "¶end+", text: "x" }],
-          },
-        }),
-      );
-      refusals.missingVersion = refusal(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶0+" },
-        }),
-      );
-      proposeMissingVersionMsg = refusal(
-        await agent.callTool({
-          name: "propose_changes",
-          arguments: { mindId, changes: [{ paragraph: "¶0+", text: "x" }] },
-        }),
-      );
-      refusals.unshared = refusal(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId: otherMindId, paragraph: "¶0+" },
-        }),
-      );
-      refusals.newerSchema = refusal(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId: schemaMindId, paragraph: "¶0+" },
-        }),
-      );
-      return { kind: "finished", reply: "Checked refusals." };
-    });
-
-    const mind = await env.core.createMind({ title: "Main Note", folderId: env.folder.id });
-    const mindClient = await connectToMind(env.core, mind.id);
-    await writeMind(mindClient, [note("Opening paragraph.")]);
-    mindClient.doc.destroy();
-
-    const unsharedFolder = await env.core.createLibraryGroup({ name: "Private", description: "" });
-    const otherMind = await env.core.createMind({
-      title: "Private Note",
-      folderId: unsharedFolder.id,
-    });
-    otherMindId = otherMind.id;
-
-    const schemaMind = await env.core.createMind({ title: "Future Note", folderId: env.folder.id });
-    schemaMindId = schemaMind.id;
-    const schemaClient = await connectToMind(env.core, schemaMind.id);
-    schemaClient.doc.transact(() => {
-      schemaClient.doc
-        .getMap(MIND_SETTINGS_FIELD)
-        .set(CONTENT_SCHEMA_VERSION_KEY, CONTENT_SCHEMA_VERSION + 1);
-    });
-    await schemaClient.settled();
-    schemaClient.doc.destroy();
-
-    const start = await env.core.askInNote({
-      mindId: mind.id,
-      pairingId: env.pairing.id,
-      words: "Test refusals.",
-    });
-    const ended = await env.waitEnd(start);
-    expect(ended.state).toBe("landed");
-    expect(env.drafts).toEqual([]);
-    expect(refusals.nonPlus).toContain("start_writing");
-    expect(refusals.outOfRange).toBe(proposeOutOfRangeMsg);
-    expect(refusals.stale).toBe(proposeStaleMsg);
-    expect(refusals.missingVersion).toBe(proposeMissingVersionMsg);
-    expect(refusals.unshared).not.toBe("");
-    expect(refusals.newerSchema).not.toBe("");
-
-    // Read-only pairing refuses start_writing in the same words as propose_changes.
-    let roStartMsg = "";
-    let roProposeMsg = "";
+  // protects=selection rule and read-only pairings still govern marker writes (#4392): insertion outside selected words draws and lands as waiting Proposal, and read-only pairings keep the Note untouched; fails_when=selection rule is bypassed or read-only pairing modifies the Note
+  it("obeys the selection rule and refuses landing on read-only pairings", async () => {
+    // Read-only pairing: marker text draws no draft, refuses landing, and leaves the Note untouched.
+    const roBody = "Draft that cannot land on a read-only connection.";
     const roEnv = await setupEnv(
-      async (agent, request) => {
-        const id = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-        roStartMsg = refusal(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId: id, paragraph: "¶0+" },
-          }),
-        );
-        roProposeMsg = refusal(
-          await agent.callTool({
-            name: "propose_changes",
-            arguments: { mindId: id, changes: [{ paragraph: "¶0+", text: "x" }] },
-          }),
-        );
-        return { kind: "finished", reply: "Cannot write." };
+      async (_agent, request) => {
+        const full = `<<note ¶0+>>\n${roBody}`;
+        request.progress?.({ kind: "said", text: full });
+        return { kind: "finished", reply: full };
       },
       { propose: false },
     );
     const roMind = await roEnv.core.createMind({ title: "RO Note", folderId: roEnv.folder.id });
-    await roEnv.waitEnd(
+    const roEnd = await roEnv.waitEnd(
       await roEnv.core.askInNote({
         mindId: roMind.id,
         pairingId: roEnv.pairing.id,
         words: "Write here.",
       }),
     );
-    expect(roStartMsg).toBe(roProposeMsg);
+    expect(roEnd.state).toBe("failed");
+    expect(roEnd.applied).toEqual([]);
+    expect(roEnv.drafts).toEqual([]);
+    expect((await readNoteText(roEnv.core, roMind.id)).blocks).toEqual([]);
 
     // Selection rule: insertion outside selected words draws as waiting and lands as waiting Proposal.
-    const selEnv = await setupEnv(async (agent, request) => {
-      const id = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId: id, named: true } }),
-      );
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId: id, paragraph: "¶end+", version: read.version },
-        }),
-      );
-      const written = "Appended beyond selection.\n";
+    const selEnv = await setupEnv(async (_agent, request) => {
+      const written = "<<note ¶end+>>\nAppended beyond selection.\n";
       request.progress?.({ kind: "said", text: written });
       return { kind: "finished", reply: written };
     });
@@ -558,15 +424,14 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     expect((await readNoteText(selEnv.core, selMind.id)).pendingCount).toBeGreaterThan(0);
   });
 
-  // protects=Stop mid-writing clears the draft, writes nothing to the Note, and keeps the streamed words in the stopped reply; failed request mid-writing writes nothing and keeps no reply; empty writing lands nothing and ends as changed-nothing (#4392); fails_when=partial draft lands after Stop/fail, Stop loses streamed words, or empty writing leaves stale draft
-  it("clears draft and writes nothing on Stop, failure, or empty text after start_writing", async () => {
+  // protects=Stop mid-writing clears the draft, writes nothing to the Note, and keeps the streamed words (without marker) in the stopped reply; failed request mid-writing writes nothing and keeps no reply; empty writing lands nothing and ends as changed-nothing (#4392); fails_when=partial draft lands after Stop/fail, Stop loses streamed words or leaks marker, or empty writing leaves stale draft
+  it("clears draft and writes nothing on Stop, failure, or empty text after marker", async () => {
     const hold = gate();
-    const stopEnv = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      structured(
-        await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
-      );
-      request.progress?.({ kind: "said", text: "Half-written draft that must not land\n" });
+    const stopEnv = await setupEnv(async (_agent, request) => {
+      request.progress?.({
+        kind: "said",
+        text: "<<note ¶0+>>\nHalf-written draft that must not land\n",
+      });
       hold.reached();
       await new Promise<void>((resolve) => {
         if (request.signal.aborted) resolve();
@@ -595,12 +460,8 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     expect((await readNoteText(stopEnv.core, stopMind.id)).blocks.map((b) => b.text)).toEqual([]);
 
     // Failed request / process exit mid-writing writes nothing.
-    const failEnv = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      structured(
-        await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
-      );
-      request.progress?.({ kind: "said", text: "Crashed mid-stream" });
+    const failEnv = await setupEnv(async (_agent, request) => {
+      request.progress?.({ kind: "said", text: "<<note ¶0+>>\nCrashed mid-stream" });
       return { kind: "failed", reason: "other" };
     });
     const failMind = await failEnv.core.createMind({
@@ -619,13 +480,10 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     expect(await failEnv.core.noteDrafts()).toEqual([]);
     expect((await readNoteText(failEnv.core, failMind.id)).blocks.map((b) => b.text)).toEqual([]);
 
-    // No text after start_writing: nothing lands, ends as changed-nothing (no-reply).
-    const emptyEnv = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      structured(
-        await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
-      );
-      return { kind: "finished", reply: "" };
+    // No text after marker: nothing lands, ends as changed-nothing (no-reply).
+    const emptyEnv = await setupEnv(async (_agent, request) => {
+      request.progress?.({ kind: "said", text: "<<note ¶0+>>\n" });
+      return { kind: "finished", reply: "<<note ¶0+>>\n" };
     });
     const emptyMind = await emptyEnv.core.createMind({
       title: "Empty Write",
@@ -644,18 +502,17 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     expect((await readNoteText(emptyEnv.core, emptyMind.id)).blocks.map((b) => b.text)).toEqual([]);
   });
 
-  // protects=text before start_writing stays the conversation reply, a later Tool call ends and lands the writing before executing, text after a later Tool call is ordinary reply, and two writings in one request land both in order (#4392); fails_when=reply text mixes with writing or a later Tool call sees unlanded content
+  // protects=text before marker stays the conversation reply, a later Tool call ends and lands the writing before executing, text after a later Tool call is ordinary reply, and two writings in one request land both in order (#4392); fails_when=reply text mixes with writing or a later Tool call sees unlanded content
   it("preserves text before/after writing, lands on a later Tool call, and lands two writings in one request", async () => {
-    // 1. Text before start_writing stays the reply when the writing ends the request.
-    const beforeEnv = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+    // 1. Text before marker stays the reply when the writing ends the request.
+    const beforeEnv = await setupEnv(async (_agent, request) => {
       request.progress?.({ kind: "said", text: "Putting the overview in your note now." });
-      structured(
-        await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
-      );
       const body = "Overview written directly to the note.";
-      request.progress?.({ kind: "said", text: body });
-      return { kind: "finished", reply: body };
+      request.progress?.({ kind: "said", text: `<<note ¶0+>>\n${body}` });
+      return {
+        kind: "finished",
+        reply: `Putting the overview in your note now.\n\n<<note ¶0+>>\n${body}`,
+      };
     });
     const beforeMind = await beforeEnv.core.createMind({
       title: "Before",
@@ -678,11 +535,8 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     let readBackMarkdown = "";
     const laterEnv = await setupEnv(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      structured(
-        await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
-      );
       const written = "First drafted section.\n";
-      request.progress?.({ kind: "said", text: written });
+      request.progress?.({ kind: "said", text: `<<note ¶0+>>\n${written}` });
       const readBack = structured<{ markdown: string }>(
         await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
       );
@@ -709,28 +563,13 @@ describe("Live Note writing from the reply stream (#4392)", () => {
       "First drafted section.",
     ]);
 
-    // 3. Two writings in one request (back-to-back at their own places) land both in order.
-    const twoEnv = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶1+", version: read.version },
-        }),
-      );
-      request.progress?.({ kind: "said", text: "Inserted after paragraph one." });
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶end+", version: read.version },
-        }),
-      );
+    // 3. Two writings in one request (at ¶0+ and ¶end+) land both in order.
+    const twoEnv = await setupEnv(async (_agent, request) => {
+      const first = "Inserted at the top.";
       const second = "Appended at the end.";
-      request.progress?.({ kind: "said", text: second });
-      return { kind: "finished", reply: second };
+      const full = `<<note ¶0+>>\n${first}\n<</note>>\n<<note ¶end+>>\n${second}`;
+      request.progress?.({ kind: "said", text: full });
+      return { kind: "finished", reply: full };
     });
     const twoMind = await twoEnv.core.createMind({
       title: "Two Writings",
@@ -749,8 +588,8 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     expect(twoEnd.state).toBe("landed");
     expect(twoEnd.reply).toBe("");
     expect((await readNoteText(twoEnv.core, twoMind.id)).blocks.map((b) => b.text)).toEqual([
+      "Inserted at the top.",
       "Paragraph one.",
-      "Inserted after paragraph one.",
       "Paragraph two.",
       "Appended at the end.",
     ]);
@@ -758,10 +597,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     // 4. Later Tool call with NO reply text after it (adapter end.reply still holds writing text): writing text never leaks into reply.
     const quietAfterToolEnv = await setupEnv(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      structured(
-        await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
-      );
-      const written = "Draft text that must not become the reply.\n";
+      const written = "<<note ¶0+>>\nDraft text that must not become the reply.\n";
       request.progress?.({ kind: "said", text: written });
       structured(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
       // Simulates ACP where `reply` still holds the last message segment when no text follows the tool call.
@@ -789,30 +625,17 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     const resumeSecond = gate();
     const conflictEnv = await setupEnv(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶1+", version: read.version },
-        }),
-      );
-      request.progress?.({ kind: "said", text: "First writing lands before user edits.\n" });
+      request.progress?.({
+        kind: "said",
+        text: "<<note ¶end+>>\nFirst writing lands before user edits.\n",
+      });
       // Land Writing 1 first via read_mind, then pause for the User edit.
-      const reread = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
+      structured(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
       editBetween.reached();
       await resumeSecond.shut;
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶end+", version: reread.version },
-        }),
-      );
-      request.progress?.({ kind: "said", text: "Second writing lands after the User's words." });
-      return { kind: "finished", reply: "Second writing lands after the User's words." };
+      const second = "<<note ¶end+>>\nSecond writing lands after the User's words.";
+      request.progress?.({ kind: "said", text: second });
+      return { kind: "finished", reply: second };
     });
     const conflictMind = await conflictEnv.core.createMind({
       title: "User Edit Between",
@@ -841,13 +664,12 @@ describe("Live Note writing from the reply stream (#4392)", () => {
       "Second writing lands after the User's words.",
     ]);
 
-    // 6. A new own tool call after start_writing also ends and lands the writing, and later text is ordinary reply.
-    const ownToolEnv = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      structured(
-        await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
-      );
-      request.progress?.({ kind: "said", text: "Draft written before own tool.\n" });
+    // 6. A new own tool call after a marker write also ends and lands the writing, and later text is ordinary reply.
+    const ownToolEnv = await setupEnv(async (_agent, request) => {
+      request.progress?.({
+        kind: "said",
+        text: "<<note ¶0+>>\nDraft written before own tool.\n",
+      });
       request.progress?.({
         kind: "own",
         id: "own-after-write",
@@ -900,24 +722,16 @@ describe("Live Note writing from the reply stream (#4392)", () => {
       let scannedChars = 0;
       let ops = 0;
       for (let r = 0; r < count; r++) {
-        const read =
-          r === 0
-            ? null
-            : structured<{ version: string }>(
-                await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-              );
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments:
-              read === null
-                ? { mindId, paragraph: "¶0+" }
-                : { mindId, paragraph: "¶end+", version: read.version },
-          }),
-        );
+        if (r > 0) {
+          structured(
+            await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+          );
+        }
+        const marker = r === 0 ? "<<note ¶0+>>\n" : "<<note ¶end+>>\n";
+        const payload = `${marker}${target}`;
         const part = createStreamedPart(true);
-        for (let i = 0; i < target.length; i += chunkSize) {
-          const piece = target.slice(i, i + chunkSize);
+        for (let i = 0; i < payload.length; i += chunkSize) {
+          const piece = payload.slice(i, i + chunkSize);
           const chunk = measureStringWork(() => {
             const step = part.append(piece);
             if (step) request.progress?.(step);
@@ -927,7 +741,10 @@ describe("Live Note writing from the reply stream (#4392)", () => {
         }
       }
       lastWork = { scannedChars, ops };
-      return { kind: "finished", reply: target };
+      return {
+        kind: "finished",
+        reply: `${count === 1 ? "<<note ¶0+>>" : "<<note ¶end+>>"}\n${target}`,
+      };
     });
 
     let emittedDraftChars = 0;
@@ -1043,7 +860,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     expect(conversationToolsFor("claude-code", { conversationFiles: false })).not.toContain(
       "start_writing",
     );
-    expect(conversationToolsFor("antigravity", { conversationFiles: true })).toContain(
+    expect(conversationToolsFor("antigravity", { conversationFiles: true })).not.toContain(
       "start_writing",
     );
 
@@ -1193,8 +1010,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
       const gotFollowup = gate();
       let followupId = "";
       const env = await setupEnv(
-        async (agent, request) => {
-          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+        async (_agent, request) => {
           request.own?.meanwhile?.(
             (id) => {
               followupId = id;
@@ -1202,29 +1018,18 @@ describe("Live Note writing from the reply stream (#4392)", () => {
             },
             () => false,
           );
-          structured(
-            await agent.callTool({
-              name: "start_writing",
-              arguments: { mindId, paragraph: "¶0+" },
-            }),
-          );
-          request.progress?.({ kind: "said", text: "First request streamed paragraph.\n" });
+          request.progress?.({
+            kind: "said",
+            text: "<<note ¶0+>>\nFirst request streamed paragraph.\n",
+          });
           midWrite.reached();
           await gotFollowup.at;
           // Steer directly via `taken` with no preceding `answered` event.
           request.progress?.({ kind: "taken", id: followupId });
           if (secondWrites) {
-            const read = structured<{ version: string }>(
-              await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-            );
-            structured(
-              await agent.callTool({
-                name: "start_writing",
-                arguments: { mindId, paragraph: "¶end+", version: read.version },
-              }),
-            );
-            request.progress?.({ kind: "said", text: "Second request streamed paragraph.\n" });
-            return { kind: "finished", reply: "Second request streamed paragraph.\n" };
+            const second = "<<note ¶end+>>\nSecond request streamed paragraph.\n";
+            request.progress?.({ kind: "said", text: second });
+            return { kind: "finished", reply: second };
           }
           return { kind: "finished", reply: "Follow-up answered without writing." };
         },
@@ -1275,62 +1080,59 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     }
   });
 
-  // protects=when landing is refused because the User edited the Note mid-writing or the writing exceeds 100,000 characters, the written text becomes the request's reply under a plain notice in EN/zh-CN, the request ends landed, the drawing clears, and the Note stays untouched (#4392); fails_when=text is lost, request fails, or Note is modified
-  it("falls back to reply with plain EN/zh-CN notice when Note changes mid-writing or writing exceeds 100,000 chars", async () => {
-    // 1. User edits above the place mid-writing (English and Simplified Chinese).
+  // protects=when landing is refused because the open editor is busy or the writing exceeds 100,000 characters, the written text (without marker) becomes the request's reply under a plain notice in EN/zh-CN, the request ends landed, the drawing clears, and the Note stays untouched (#4392); fails_when=text is lost, marker leaks, request fails, or Note is modified
+  it("falls back to reply with plain EN/zh-CN notice when editor is busy or writing exceeds 100,000 chars", async () => {
+    // 1. Open editor busy at landing time (English and Simplified Chinese).
     for (const lang of ["en", "zh-CN"] as const) {
-      const midStream = gate();
-      const edited = gate();
-      let startToolDescription = "";
       const writtenText = "## Preserved Summary\n\nEvery word of this writing must survive.";
-      const env = await setupEnv(async (agent, request) => {
-        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-        const tools = (await agent.listTools()).tools;
-        startToolDescription =
-          tools.find((tool) => tool.name === "start_writing")?.description ?? "";
-        const read = structured<{ version: string }>(
-          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-        );
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId, paragraph: "¶1+", version: read.version },
-          }),
-        );
-        request.progress?.({ kind: "said", text: writtenText });
-        midStream.reached();
-        await edited.shut;
-        return { kind: "finished", reply: writtenText };
-      });
+      const busyEditor: OpenNoteEditor = {
+        async prepareWrite() {
+          return { open: true, busy: true };
+        },
+        async acceptInEditor() {
+          return "changed";
+        },
+      };
+      const env = await setupEnv(
+        async (_agent, request) => {
+          const full = `<<note ¶end+>>\n${writtenText}`;
+          request.progress?.({ kind: "said", text: full });
+          return { kind: "finished", reply: full };
+        },
+        { openNoteEditor: busyEditor },
+      );
       await env.core.updateSettings({ user: { language: lang } });
 
-      const mind = await env.core.createMind({
-        title: "Edited mid-write",
-        folderId: env.folder.id,
-      });
-      const client = await connectToMind(env.core, mind.id);
-      await writeMind(client, [note("Original first paragraph.")]);
-      await client.settled();
+      const creator = (await connectLegacyAgent(env.launch)) as unknown as Agent;
+      let aiMindId = "";
+      try {
+        aiMindId = structured<{ mindId: string }>(
+          await creator.callTool({
+            name: "create_mind",
+            arguments: {
+              title: "Busy editor",
+              markdown: "Original first paragraph.",
+              folderId: env.folder.id,
+            },
+          }),
+        ).mindId;
+      } finally {
+        await creator.close?.();
+      }
 
-      const start = await env.core.askInNote({
-        mindId: mind.id,
-        pairingId: env.pairing.id,
-        words: "Add a summary after paragraph 1",
-      });
-      await midStream.at;
-      // User edits paragraph 1 while the AI is writing.
-      await writeMind(client, [note("User edited first paragraph.")]);
-      await client.settled();
-      edited.open();
+      const end = await env.waitEnd(
+        await env.core.askInNote({
+          mindId: aiMindId,
+          pairingId: env.pairing.id,
+          words: "Add a summary at the end",
+        }),
+      );
 
-      const end = await env.waitEnd(start);
-      client.doc.destroy();
-
-      expect(startToolDescription).toContain("100,000");
       expect(end.state).toBe("landed");
       expect(end.problem).toBe("writing-in-reply");
       expect(end.applied).toEqual([]);
       expect(end.reply).toContain(writtenText);
+      expect(end.reply).not.toContain("<<note");
       expect(end.reply).toContain(
         lang === "en"
           ? "Could not place this in the note because the note changed"
@@ -1338,25 +1140,16 @@ describe("Live Note writing from the reply stream (#4392)", () => {
       );
       expect(await env.core.noteDrafts()).toEqual([]);
       expect(env.drafts.some((d) => d.kind === "clear")).toBe(true);
-      const after = await readNoteText(env.core, mind.id);
-      expect(after.blocks.map((b) => b.text)).toEqual(["User edited first paragraph."]);
+      const after = await readNoteText(env.core, aiMindId);
+      expect(after.blocks.map((b) => b.text)).toEqual(["Busy editor", "Original first paragraph."]);
     }
 
     // 2. Writing over 100,000 characters.
     const hugeWriting = "A".repeat(100_050);
-    const longEnv = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶1+", version: read.version },
-        }),
-      );
-      request.progress?.({ kind: "said", text: hugeWriting });
-      return { kind: "finished", reply: hugeWriting };
+    const longEnv = await setupEnv(async (_agent, request) => {
+      const full = `<<note ¶end+>>\n${hugeWriting}`;
+      request.progress?.({ kind: "said", text: full });
+      return { kind: "finished", reply: full };
     });
     const longMind = await longEnv.core.createMind({
       title: "Too long write",
@@ -1379,28 +1172,22 @@ describe("Live Note writing from the reply stream (#4392)", () => {
     expect(longEnd.applied).toEqual([]);
     expect(longEnd.reply).toContain("Could not place this in the note because it is too long");
     expect(longEnd.reply).toContain(hugeWriting);
+    expect(longEnd.reply).not.toContain("<<note");
     expect(await longEnv.core.noteDrafts()).toEqual([]);
     const afterLong = await readNoteText(longEnv.core, longMind.id);
     expect(afterLong.blocks.map((b) => b.text)).toEqual(["Keep this paragraph intact."]);
   });
 
-  // protects=when a program's final reply joins text before or after the streamed writing (e.g. Claude Code replies.join), the written run is stripped while surrounding prose is preserved (#4392); fails_when=joined final reply repeats the written Markdown
+  // protects=when a program's final reply joins text before or after the streamed writing (e.g. Claude Code replies.join), the written run and markers are stripped while surrounding prose is preserved (#4392); fails_when=joined final reply repeats the written Markdown or leaks markers
   it("strips the written run from a joined final reply while keeping surrounding words", async () => {
     const written = "## Findings\n\nFerries carried 212,000 passengers.";
     const env = await setupEnv(
-      async (agent, request) => {
-        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      async (_agent, request) => {
         request.progress?.({ kind: "said", text: "Checked the harbour log." });
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId, paragraph: "¶0+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: written });
+        request.progress?.({ kind: "said", text: `<<note ¶0+>>\n${written}\n<</note>>` });
         return {
           kind: "finished",
-          reply: `Checked the harbour log.\n\n${written}\n\nLet me know if you want a breakdown by month.`,
+          reply: `Checked the harbour log.\n\n<<note ¶0+>>\n${written}\n<</note>>\n\nLet me know if you want a breakdown by month.`,
         };
       },
       { conversationFiles: true, client: "claude-code" },
@@ -1420,9 +1207,11 @@ describe("Live Note writing from the reply stream (#4392)", () => {
       "Checked the harbour log.\n\nLet me know if you want a breakdown by month.",
     );
     expect(end.reply).not.toContain("Ferries carried 212,000 passengers.");
+    expect(end.reply).not.toContain("<<note");
+    expect(end.reply).not.toContain("<</note>>");
   });
 
-  // protects=Stop mid-writing keeps only the text streamed before Stop (never post-Stop text), while deleted Note, lost access, and Local mode keep no written text in the reply whether the program ends finished or failed (#4392); fails_when=Stop loses pre-Stop text or keeps post-Stop text, or deleted Note/lost access/Local mode leaks written text
+  // protects=Stop mid-writing keeps only the text streamed before Stop (never post-Stop text or marker), while deleted Note, lost access, and Local mode keep no written text in the reply whether the program ends finished or failed (#4392); fails_when=Stop loses pre-Stop text or keeps post-Stop text, or deleted Note/lost access/Local mode leaks written text
   it("keeps pre-Stop text on Stop and never leaks written text on deleted Note, lost access, or Local mode (finished or failed end)", async () => {
     const causes = ["deleteMind", "lostAccess", "localMode", "stop"] as const;
     const endKinds = ["finished", "failed"] as const;
@@ -1432,23 +1221,19 @@ describe("Live Note writing from the reply stream (#4392)", () => {
         const midStream = gate();
         const acted = gate();
         const env = await setupEnv(
-          async (agent, request) => {
-            const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-            const read = structured<{ version: string }>(
-              await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-            );
-            structured(
-              await agent.callTool({
-                name: "start_writing",
-                arguments: { mindId, paragraph: "¶1+", version: read.version },
-              }),
-            );
-            request.progress?.({ kind: "said", text: "Half of the writing" });
+          async (_agent, request) => {
+            request.progress?.({ kind: "said", text: "<<note ¶end+>>\nHalf of the writing" });
             midStream.reached();
             await acted.shut;
-            request.progress?.({ kind: "said", text: "Half of the writing and the rest of it." });
+            request.progress?.({
+              kind: "said",
+              text: "<<note ¶end+>>\nHalf of the writing and the rest of it.",
+            });
             return endKind === "finished"
-              ? { kind: "finished", reply: "Half of the writing and the rest of it." }
+              ? {
+                  kind: "finished",
+                  reply: "<<note ¶end+>>\nHalf of the writing and the rest of it.",
+                }
               : { kind: "failed", reason: "other" };
           },
           { conversationFiles: true, client: "claude-code" },
@@ -1500,21 +1285,11 @@ describe("Live Note writing from the reply stream (#4392)", () => {
   it("fails with no kept text when the Note moves to a newer content schema before landing", async () => {
     const midStream = gate();
     const bumped = gate();
-    const env = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶1+", version: read.version },
-        }),
-      );
-      request.progress?.({ kind: "said", text: "Text for a newer schema note." });
+    const env = await setupEnv(async (_agent, request) => {
+      request.progress?.({ kind: "said", text: "<<note ¶end+>>\nText for a newer schema note." });
       midStream.reached();
       await bumped.shut;
-      return { kind: "finished", reply: "Text for a newer schema note." };
+      return { kind: "finished", reply: "<<note ¶end+>>\nText for a newer schema note." };
     });
 
     const mind = await env.core.createMind({ title: "Newer schema", folderId: env.folder.id });
@@ -1562,7 +1337,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
         written: "Summary",
         postTool: true,
         postSaid: "The Summary above covers the year.",
-        finalReply: "Intro words.\n\nSummary\n\nThe Summary above covers the year.",
+        finalReply: "Intro words.\n\n<<note ¶0+>>\nSummary\n\nThe Summary above covers the year.",
         expectedReply: "Intro words.\n\nThe Summary above covers the year.",
       },
       {
@@ -1571,7 +1346,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
         postTool: true,
         postSaid: "As I said: Ferries carried 212,000 passengers. That is all.",
         finalReply:
-          "Ferries carried 212,000 passengers.\n\nAs I said: Ferries carried 212,000 passengers. That is all.",
+          "<<note ¶0+>>\nFerries carried 212,000 passengers.\n\nAs I said: Ferries carried 212,000 passengers. That is all.",
         expectedReply: "As I said: Ferries carried 212,000 passengers. That is all.",
       },
       {
@@ -1583,13 +1358,13 @@ describe("Live Note writing from the reply stream (#4392)", () => {
         expectedReply: "As I said: Ferries carried 212,000 passengers. That is all.",
       },
       {
-        name: "Chinese text with no whitespace around the writing",
+        name: "Chinese text around a marker line",
         preSaid: "我写好了：",
         written: "渡轮全年运送了乘客。",
         postTool: true,
         postSaid: "请查看。",
-        finalReply: "我写好了：渡轮全年运送了乘客。请查看。",
-        expectedReply: "我写好了：请查看。",
+        finalReply: "我写好了：\n<<note ¶0+>>\n渡轮全年运送了乘客。\n请查看。",
+        expectedReply: "我写好了：\n\n请查看。",
       },
       {
         name: "markdown heading block in joined reply",
@@ -1598,7 +1373,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
         postTool: true,
         postSaid: "Done.",
         finalReply:
-          "Checked the harbour log.\n\n## Summary\n\nFerries carried 212,000 passengers.\n\nDone.",
+          "Checked the harbour log.\n\n<<note ¶0+>>\n## Summary\n\nFerries carried 212,000 passengers.\n\nDone.",
         expectedReply: "Checked the harbour log.\n\nDone.",
       },
       {
@@ -1607,7 +1382,8 @@ describe("Live Note writing from the reply stream (#4392)", () => {
         written: "渡轮全年运送了 212,000 名乘客。",
         postTool: true,
         postSaid: "如需补充请告诉我。",
-        finalReply: "已查看记录。\n\n渡轮全年运送了 212,000 名乘客。\n\n如需补充请告诉我。",
+        finalReply:
+          "已查看记录。\n\n<<note ¶0+>>\n渡轮全年运送了 212,000 名乘客。\n\n如需补充请告诉我。",
         expectedReply: "已查看记录。\n\n如需补充请告诉我。",
       },
       {
@@ -1623,7 +1399,7 @@ describe("Live Note writing from the reply stream (#4392)", () => {
         written: "Yes",
         postTool: true,
         postSaid: "Yes, I wrote it.",
-        finalReply: "Yes\n\nYes, I wrote it.",
+        finalReply: "<<note ¶0+>>\nYes\n\nYes, I wrote it.",
         expectedReply: "Yes, I wrote it.",
       },
     ];
@@ -1633,15 +1409,9 @@ describe("Live Note writing from the reply stream (#4392)", () => {
         async (agent, request) => {
           const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
           if (tc.preSaid) request.progress?.({ kind: "said", text: tc.preSaid });
-          structured(
-            await agent.callTool({
-              name: "start_writing",
-              arguments: { mindId, paragraph: "¶0+" },
-            }),
-          );
           const written =
             tc.postTool && !tc.written.includes("\n") ? `${tc.written}\n` : tc.written;
-          request.progress?.({ kind: "said", text: written });
+          request.progress?.({ kind: "said", text: `<<note ¶0+>>\n${written}` });
           if (tc.postTool) {
             await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } });
           }
@@ -1666,376 +1436,385 @@ describe("Live Note writing from the reply stream (#4392)", () => {
   });
 });
 
-describe("start_writing tool-progress notice ordering (#4392)", () => {
-  it("lands the summary in the Note when the start_writing notice arrives after the MCP handler", async () => {
-    const summary =
-      "## Harbour summary\n\nFerries carried 212,000 passengers across the harbour in May.";
-    const env = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      structured(
-        await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
-      );
-      // Late ACP directOurTool notice arrives after the MCP handler has already begun writing.
-      request.progress?.({ kind: "tool", name: "start_writing", id: "call-late-1" });
-      request.progress?.({ kind: "tool", name: "start_writing", id: "call-late-1", done: true });
-      request.progress?.({ kind: "said", text: summary });
-      return { kind: "finished", reply: summary };
+describe("Note text marker rules (#4392)", () => {
+  // protects=<<note ¶0+>> lands in an empty Note without calling any Tool and never shows the marker in the Note, drafts, or conversation; fails_when=marker appears in Note or reply or empty Note does not receive the text
+  it("lands <<note ¶0+>> text in an empty Note without showing the marker", async () => {
+    const body = "## Overview\n\nFerries carried 212,000 passengers in May.";
+    const env = await setupEnv(async (_agent, request) => {
+      const full = `<<note ¶0+>>\n${body}`;
+      request.progress?.({ kind: "said", text: full });
+      return { kind: "finished", reply: full };
     });
-    const mind = await env.core.createMind({ title: "Late notice", folderId: env.folder.id });
+
+    const mind = await env.core.createMind({ title: "Empty Note", folderId: env.folder.id });
     const end = await env.waitEnd(
       await env.core.askInNote({
         mindId: mind.id,
         pairingId: env.pairing.id,
-        words: "Summarise this folder.",
+        words: "Write an overview.",
       }),
     );
+
     expect(end.state).toBe("landed");
     expect(end.reply).toBe("");
-    expect((await readNoteText(env.core, mind.id)).blocks.map((b) => b.text)).toEqual([
-      "Harbour summary",
-      "Ferries carried 212,000 passengers across the harbour in May.",
+    expect(end.applied.length).toBeGreaterThan(0);
+    const noteAfter = await readNoteText(env.core, mind.id);
+    expect(noteAfter.blocks.map((b) => b.text)).toEqual([
+      "Overview",
+      "Ferries carried 212,000 passengers in May.",
     ]);
+    expect(JSON.stringify(env.drafts)).not.toContain("<<note");
   });
 
-  it("lands the summary in the Note when the start_writing notice arrives before the MCP handler", async () => {
-    const summary =
-      "## Harbour summary\n\nFerries carried 212,000 passengers across the harbour in May.";
-    const env = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      request.progress?.({ kind: "tool", name: "start_writing", id: "call-early-1" });
-      structured(
-        await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
-      );
-      request.progress?.({ kind: "tool", name: "start_writing", id: "call-early-1", done: true });
-      request.progress?.({ kind: "said", text: summary });
-      return { kind: "finished", reply: summary };
+  // protects=<<note ¶end+>> appends after existing paragraphs while the User types above mid-stream, with no version collision; fails_when=User edit causes fallback or overwrites User text
+  it("appends with <<note ¶end+>> while the User types above mid-stream", async () => {
+    const midStream = gate();
+    const userDone = gate();
+    const firstPart = "Appended paragraph one.\n\n";
+    const secondPart = "Appended paragraph two.";
+    const env = await setupEnv(async (_agent, request) => {
+      request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${firstPart}` });
+      midStream.reached();
+      await userDone.shut;
+      const full = `<<note ¶end+>>\n${firstPart}${secondPart}`;
+      request.progress?.({ kind: "said", text: full });
+      return { kind: "finished", reply: full };
     });
-    const mind = await env.core.createMind({ title: "Early notice", folderId: env.folder.id });
-    const end = await env.waitEnd(
-      await env.core.askInNote({
-        mindId: mind.id,
-        pairingId: env.pairing.id,
-        words: "Summarise this folder.",
-      }),
-    );
-    expect(end.state).toBe("landed");
-    expect(end.reply).toBe("");
-    expect((await readNoteText(env.core, mind.id)).blocks.map((b) => b.text)).toEqual([
-      "Harbour summary",
-      "Ferries carried 212,000 passengers across the harbour in May.",
-    ]);
-  });
 
-  it("ignores a late start_writing notice repeated as pending and then in_progress with its input", async () => {
-    const firstChunk = "## Harbour summary\n\n";
-    const fullSummary = `${firstChunk}Ferries carried 212,000 passengers across the harbour in May.`;
-    const env = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      structured(
-        await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
-      );
-      // Pending notice arrives late after begin(); in_progress with input arrives even after first text.
-      request.progress?.({ kind: "tool", name: "start_writing", id: "call-rep-1" });
-      request.progress?.({ kind: "said", text: firstChunk });
-      request.progress?.({
-        kind: "tool",
-        name: "start_writing",
-        id: "call-rep-1",
-        input: { mindId, paragraph: "¶0+" },
-      });
-      request.progress?.({ kind: "tool", name: "start_writing", id: "call-rep-1", done: true });
-      request.progress?.({ kind: "said", text: fullSummary });
-      return { kind: "finished", reply: fullSummary };
+    const mind = await env.core.createMind({ title: "Growing Note", folderId: env.folder.id });
+    const client = await connectToMind(env.core, mind.id);
+    await writeMind(client, [note("Existing paragraph one.")]);
+    await client.settled();
+
+    const start = await env.core.askInNote({
+      mindId: mind.id,
+      pairingId: env.pairing.id,
+      words: "Append two paragraphs.",
     });
-    const mind = await env.core.createMind({ title: "Repeated notice", folderId: env.folder.id });
-    const end = await env.waitEnd(
-      await env.core.askInNote({
-        mindId: mind.id,
-        pairingId: env.pairing.id,
-        words: "Summarise this folder.",
-      }),
-    );
+    await midStream.at;
+    expect(await env.core.noteDrafts()).toHaveLength(1);
+
+    // User types a new paragraph above while the AI is still streaming.
+    editMind(client, (blocks) => [
+      note("Existing paragraph one (edited by user)."),
+      note("User added this paragraph while AI streamed."),
+      ...blocks.slice(1),
+    ]);
+    await client.settled();
+    userDone.open();
+
+    const end = await env.waitEnd(start);
+    client.doc.destroy();
+
     expect(end.state).toBe("landed");
+    expect(end.problem).toBeNull();
     expect(end.reply).toBe("");
+    expect(end.applied.length).toBeGreaterThan(0);
     expect((await readNoteText(env.core, mind.id)).blocks.map((b) => b.text)).toEqual([
-      "Harbour summary",
-      "Ferries carried 212,000 passengers across the harbour in May.",
+      "Existing paragraph one (edited by user).",
+      "User added this paragraph while AI streamed.",
+      "Appended paragraph one.",
+      "Appended paragraph two.",
     ]);
   });
 
-  it("still ends and lands the writing when a real read_file call arrives after some text", async () => {
-    const noteText = "Ferries carried 212,000 passengers across the harbour in May.";
-    const followUpReply = "Checked the source file and the figure matches.";
-    const env = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      structured(
-        await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
-      );
-      request.progress?.({ kind: "tool", name: "start_writing", id: "call-write-1" });
-      request.progress?.({ kind: "tool", name: "start_writing", id: "call-write-1", done: true });
-      request.progress?.({ kind: "said", text: `${noteText}\n` });
+  // protects=a talk line, reading steps, then the marker keeps the talk in the conversation, records reading steps, and lands the Note text; fails_when=talk line disappears, steps are lost, or marker after steps fails to open writing
+  it("handles a talk line, reading steps, then the marker", async () => {
+    const talk = "I will check the harbour file first.";
+    const noteBody = "Harbour ferries carried 212,000 passengers.";
+    const env = await setupEnv(async (_agent, request) => {
+      request.progress?.({ kind: "said", text: talk });
       request.progress?.({
         kind: "own",
-        id: "read-1",
+        id: "read-harbour",
         action: { kind: "read", value: "library/Harbour.md" },
         state: "going",
       });
       request.progress?.({
         kind: "own",
-        id: "read-1",
+        id: "read-harbour",
         action: { kind: "read", value: "library/Harbour.md" },
         state: "done",
       });
-      request.progress?.({ kind: "said", text: followUpReply });
-      return { kind: "finished", reply: followUpReply };
+      request.progress?.({ kind: "said", text: `<<note ¶0+>>\n${noteBody}` });
+      return { kind: "finished", reply: `${talk}\n\n<<note ¶0+>>\n${noteBody}` };
     });
-    const mind = await env.core.createMind({
-      title: "Read after writing",
-      folderId: env.folder.id,
-    });
+
+    const mind = await env.core.createMind({ title: "Read then write", folderId: env.folder.id });
     const end = await env.waitEnd(
       await env.core.askInNote({
         mindId: mind.id,
         pairingId: env.pairing.id,
-        words: "Summarise and double check Harbour.md.",
+        words: "Read the folder and write into the note.",
       }),
     );
+
     expect(end.state).toBe("landed");
-    expect(end.reply).toBe(followUpReply);
-    expect((await readNoteText(env.core, mind.id)).blocks.map((b) => b.text)).toEqual([noteText]);
+    expect(end.reply).toBe(talk);
+    expect(end.steps.some((step) => step.kind === "own" && step.action.kind === "read")).toBe(true);
+    expect(end.applied.length).toBeGreaterThan(0);
+    expect((await readNoteText(env.core, mind.id)).blocks.map((b) => b.text)).toEqual([noteBody]);
   });
 
-  it("lands both writings in order across two start_writing calls in one turn", async () => {
-    const first = "First section on passenger volume.";
-    const second = "Second section on berth capacity.";
-    const env = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      // First start_writing: late notice after handler.
-      structured(
-        await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
-      );
-      request.progress?.({ kind: "tool", name: "start_writing", id: "call-two-1" });
-      request.progress?.({
-        kind: "tool",
-        name: "start_writing",
-        id: "call-two-1",
-        input: { mindId, paragraph: "¶0+" },
-      });
-      request.progress?.({ kind: "tool", name: "start_writing", id: "call-two-1", done: true });
-      request.progress?.({ kind: "said", text: first });
+  // protects=the marker split across three chunks, surrounding horizontal spaces, non-matching prefixes, and unsupported places behave per the streaming rule; fails_when=split marker leaks to prose, non-matching prefix is lost, or unsupported place opens writing
+  it("recognises a marker split across three chunks and ignores non-markers", async () => {
+    // 1. Marker split across three chunks with surrounding spaces.
+    const body = "Split marker body text.";
+    const splitEnv = await setupEnv(async (_agent, request) => {
+      const part = createStreamedPart(true);
+      for (const piece of ["  <<no", "te ¶0+", ">>  \n", body]) {
+        const step = part.append(piece);
+        if (step) request.progress?.(step);
+      }
+      return { kind: "finished", reply: `  <<note ¶0+>>  \n${body}` };
+    });
+    const splitMind = await splitEnv.core.createMind({
+      title: "Split Marker",
+      folderId: splitEnv.folder.id,
+    });
+    const splitEnd = await splitEnv.waitEnd(
+      await splitEnv.core.askInNote({
+        mindId: splitMind.id,
+        pairingId: splitEnv.pairing.id,
+        words: "Write with a split marker.",
+      }),
+    );
+    expect(splitEnd.state).toBe("landed");
+    expect(splitEnd.reply).toBe("");
+    expect((await readNoteText(splitEnv.core, splitMind.id)).blocks.map((b) => b.text)).toEqual([
+      body,
+    ]);
+    for (const ev of splitEnv.turns) {
+      expect(ev.reply).not.toContain("<<no");
+    }
 
-      // Second start_writing: notice arrives after first text (ends first writing), then handler
-      // advances past the landed version, and repeated in_progress notice must not end the second.
-      request.progress?.({ kind: "tool", name: "start_writing", id: "call-two-2" });
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶end+" },
-        }),
-      );
-      request.progress?.({
-        kind: "tool",
-        name: "start_writing",
-        id: "call-two-2",
-        input: { mindId, paragraph: "¶end+" },
-      });
-      request.progress?.({ kind: "tool", name: "start_writing", id: "call-two-2", done: true });
-      request.progress?.({ kind: "said", text: second });
-      return { kind: "finished", reply: `${first}\n\n${second}` };
+    // 2. Prefix that diverges ("<<no" + "t a marker") and unsupported place ("<<note ¶1+>>") stay prose.
+    const proseText = "<<not a marker\n<<note ¶1+>>\nPlain conversation reply.";
+    const nonMarkerEnv = await setupEnv(async (_agent, request) => {
+      const part = createStreamedPart(true);
+      for (const piece of ["<<no", "t a marker\n", "<<note ¶1+>>\n", "Plain conversation reply."]) {
+        const step = part.append(piece);
+        if (step) request.progress?.(step);
+      }
+      return { kind: "finished", reply: proseText };
     });
-    const mind = await env.core.createMind({
-      title: "Two start_writing calls",
-      folderId: env.folder.id,
+    const nonMarkerMind = await nonMarkerEnv.core.createMind({
+      title: "Non Marker",
+      folderId: nonMarkerEnv.folder.id,
     });
+    const nonMarkerEnd = await nonMarkerEnv.waitEnd(
+      await nonMarkerEnv.core.askInNote({
+        mindId: nonMarkerMind.id,
+        pairingId: nonMarkerEnv.pairing.id,
+        words: "Just reply.",
+      }),
+    );
+    expect(nonMarkerEnd.state).toBe("landed");
+    expect(nonMarkerEnd.applied).toEqual([]);
+    expect(nonMarkerEnd.reply).toBe(proseText);
+    expect((await readNoteText(nonMarkerEnv.core, nonMarkerMind.id)).blocks).toEqual([]);
+  });
+
+  // protects=a reply without a marker streams immediately to the conversation with no holdback delay and leaves the Note untouched; fails_when=ordinary reply is delayed or written into the Note
+  it("streams a reply without a marker directly to the conversation without delay", async () => {
+    const firstChunkSeen = gate();
+    const continueReply = gate();
+    const env = await setupEnv(async (_agent, request) => {
+      const part = createStreamedPart(true);
+      const step1 = part.append("Hello");
+      if (step1) request.progress?.(step1);
+      await continueReply.shut;
+      const step2 = part.append(" from the conversation.");
+      if (step2) request.progress?.(step2);
+      return { kind: "finished", reply: "Hello from the conversation." };
+    });
+
+    env.core.on("agents.noteTurn", (ev) => {
+      if (ev.state === "working" && ev.reply === "Hello") firstChunkSeen.reached();
+    });
+
+    const mind = await env.core.createMind({ title: "Answer Only", folderId: env.folder.id });
+    const start = await env.core.askInNote({
+      mindId: mind.id,
+      pairingId: env.pairing.id,
+      words: "How many passengers?",
+    });
+    // Ordinary prose ("Hello") arrives in the live reply before any newline is sent.
+    await firstChunkSeen.at;
+    continueReply.open();
+
+    const end = await env.waitEnd(start);
+    expect(end.state).toBe("landed");
+    expect(end.applied).toEqual([]);
+    expect(end.reply).toBe("Hello from the conversation.");
+    expect(env.drafts).toEqual([]);
+    expect((await readNoteText(env.core, mind.id)).blocks).toEqual([]);
+  });
+
+  // protects=<</note>> (including split across chunks) ends the Note text early and routes the closing line to the conversation without showing <</note>> anywhere; fails_when=closing line lands in Note or <</note>> leaks into Note or reply
+  it("routes closing text after <</note>> to the conversation", async () => {
+    const body = "Note paragraph before closing marker.";
+    const closing = "I added the paragraph to your note.";
+    const env = await setupEnv(async (_agent, request) => {
+      const part = createStreamedPart(true);
+      for (const piece of ["<<note ¶0+>>\n", `${body}\n`, "<</no", "te>>\n", closing]) {
+        const step = part.append(piece);
+        if (step) request.progress?.(step);
+      }
+      return { kind: "finished", reply: `<<note ¶0+>>\n${body}\n<</note>>\n${closing}` };
+    });
+
+    const mind = await env.core.createMind({ title: "Close Marker", folderId: env.folder.id });
     const end = await env.waitEnd(
       await env.core.askInNote({
         mindId: mind.id,
         pairingId: env.pairing.id,
-        words: "Write two sections.",
+        words: "Write a paragraph and confirm.",
+      }),
+    );
+
+    expect(end.state).toBe("landed");
+    expect(end.applied.length).toBeGreaterThan(0);
+    expect(end.reply).toBe(closing);
+    expect(end.reply).not.toContain("<</note>>");
+    expect(end.reply).not.toContain("<<note");
+    expect((await readNoteText(env.core, mind.id)).blocks.map((b) => b.text)).toEqual([body]);
+  });
+
+  // protects=a marker inside a code fence (``` or ~~~) is treated as text, both for <<note ...>> in prose and for <</note>> inside Note writing; fails_when=fenced marker triggers or ends Note writing
+  it("treats markers inside code fences as ordinary text", async () => {
+    // 1. <<note ¶0+>> inside ``` and ~~~ code fences stays conversation text.
+    const fencedReply = [
+      "Here is how the marker looks:",
+      "```markdown",
+      "<<note ¶0+>>",
+      "Example body inside backticks.",
+      "```",
+      "~~~",
+      "<<note ¶end+>>",
+      "Example body inside tildes.",
+      "~~~",
+    ].join("\n");
+    const proseEnv = await setupEnv(async (_agent, request) => {
+      const part = createStreamedPart(true);
+      for (let i = 0; i < fencedReply.length; i += 7) {
+        const step = part.append(fencedReply.slice(i, i + 7));
+        if (step) request.progress?.(step);
+      }
+      return { kind: "finished", reply: fencedReply };
+    });
+    const proseMind = await proseEnv.core.createMind({
+      title: "Fenced Prose",
+      folderId: proseEnv.folder.id,
+    });
+    const proseEnd = await proseEnv.waitEnd(
+      await proseEnv.core.askInNote({
+        mindId: proseMind.id,
+        pairingId: proseEnv.pairing.id,
+        words: "Show an example of the marker.",
+      }),
+    );
+    expect(proseEnd.state).toBe("landed");
+    expect(proseEnd.applied).toEqual([]);
+    expect(proseEnd.reply).toBe(fencedReply);
+    expect(proseEnv.drafts).toEqual([]);
+    expect((await readNoteText(proseEnv.core, proseMind.id)).blocks).toEqual([]);
+
+    // 2. <</note>> inside a code fence within Note writing stays in the Note and does not close early.
+    const fencedNoteBody = [
+      "Example syntax:",
+      "```",
+      "<</note>>",
+      "```",
+      "Paragraph after fenced close marker.",
+    ].join("\n");
+    const writeEnv = await setupEnv(async (_agent, request) => {
+      const full = `<<note ¶0+>>\n${fencedNoteBody}`;
+      request.progress?.({ kind: "said", text: full });
+      return { kind: "finished", reply: full };
+    });
+    const writeMindNote = await writeEnv.core.createMind({
+      title: "Fenced Close",
+      folderId: writeEnv.folder.id,
+    });
+    const writeEnd = await writeEnv.waitEnd(
+      await writeEnv.core.askInNote({
+        mindId: writeMindNote.id,
+        pairingId: writeEnv.pairing.id,
+        words: "Document the close marker in this note.",
+      }),
+    );
+    expect(writeEnd.state).toBe("landed");
+    expect(writeEnd.reply).toBe("");
+    const landedBlocks = (await readNoteText(writeEnv.core, writeMindNote.id)).blocks.map(
+      (b) => b.text,
+    );
+    expect(landedBlocks).toContain("Example syntax:");
+    expect(landedBlocks.some((text) => text.includes("<</note>>"))).toBe(true);
+    expect(landedBlocks).toContain("Paragraph after fenced close marker.");
+  });
+
+  // protects=Undo and Redo of a landed marker write revert and restore the Note identically to propose_changes (#4392); fails_when=Undo leaves marker text in Note or Redo fails to restore it
+  it("supports Undo and Redo of a landed marker write", async () => {
+    const added = "Landed marker paragraph for Undo and Redo.";
+    const env = await setupEnv(async (_agent, request) => {
+      const full = `<<note ¶end+>>\n${added}`;
+      request.progress?.({ kind: "said", text: full });
+      return { kind: "finished", reply: full };
+    });
+
+    const steps: string[] = [];
+    env.core.on("agents.noteChanged", (event) => {
+      if (event.step) steps.push(event.step);
+    });
+
+    const creator = (await connectLegacyAgent(env.launch)) as unknown as Agent;
+    let aiMindId = "";
+    try {
+      aiMindId = structured<{ mindId: string }>(
+        await creator.callTool({
+          name: "create_mind",
+          arguments: {
+            title: "Undo Note",
+            markdown: "Base paragraph.",
+            folderId: env.folder.id,
+          },
+        }),
+      ).mindId;
+    } finally {
+      await creator.close?.();
+    }
+
+    const end = await env.waitEnd(
+      await env.core.askInNote({
+        mindId: aiMindId,
+        pairingId: env.pairing.id,
+        words: "Append a paragraph.",
       }),
     );
     expect(end.state).toBe("landed");
     expect(end.reply).toBe("");
-    expect((await readNoteText(env.core, mind.id)).blocks.map((b) => b.text)).toEqual([
-      first,
-      second,
+    const step = steps.at(-1);
+    expect(step).toBeTruthy();
+    if (!step) throw new Error("Expected undo step on landed marker write");
+
+    expect((await readNoteText(env.core, aiMindId)).blocks.map((b) => b.text)).toEqual([
+      "Undo Note",
+      "Base paragraph.",
+      added,
     ]);
 
-    // Also when the second start_writing's notice arrives after its own MCP handler.
-    const bothLateEnv = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      structured(
-        await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
-      );
-      request.progress?.({ kind: "tool", name: "start_writing", id: "call-both-1" });
-      request.progress?.({ kind: "tool", name: "start_writing", id: "call-both-1", done: true });
-      request.progress?.({ kind: "said", text: first });
+    expect(await env.core.undoAgentChange(step)).toBe("done");
+    expect((await readNoteText(env.core, aiMindId)).blocks.map((b) => b.text)).toEqual([
+      "Undo Note",
+      "Base paragraph.",
+    ]);
 
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶end+" },
-        }),
-      );
-      request.progress?.({ kind: "tool", name: "start_writing", id: "call-both-2" });
-      request.progress?.({
-        kind: "tool",
-        name: "start_writing",
-        id: "call-both-2",
-        input: { mindId, paragraph: "¶end+" },
-      });
-      request.progress?.({ kind: "tool", name: "start_writing", id: "call-both-2", done: true });
-      request.progress?.({ kind: "said", text: second });
-      return { kind: "finished", reply: `${first}\n\n${second}` };
-    });
-    const bothLateMind = await bothLateEnv.core.createMind({
-      title: "Two late start_writing calls",
-      folderId: bothLateEnv.folder.id,
-    });
-    const bothLateEnd = await bothLateEnv.waitEnd(
-      await bothLateEnv.core.askInNote({
-        mindId: bothLateMind.id,
-        pairingId: bothLateEnv.pairing.id,
-        words: "Write two sections.",
-      }),
-    );
-    expect(bothLateEnd.state).toBe("landed");
-    expect(bothLateEnd.reply).toBe("");
-    expect(
-      (await readNoteText(bothLateEnv.core, bothLateMind.id)).blocks.map((b) => b.text),
-    ).toEqual([first, second]);
-  });
-
-  // protects=a late own-step notice (preview or classified) of start_writing before text never ends the active writing and shares its call id with a subsequent tool notice, while a real command mentioning start_writing or a second distinct start_writing id still ends writing (#4392); fails_when=a late own start_writing notice drops the Note write or a real command/second call fails to end writing
-  it("ignores a late own start_writing notice before text, while real commands and a second id still end writing", async () => {
-    const summary = "Harbour ferries carried 212,000 passengers.";
-    const previewThenToolEnv = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      structured(
-        await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
-      );
-      request.progress?.({
-        kind: "own",
-        id: "own-sw-1",
-        preview: true,
-        action: { kind: "other", value: "MCP Tool start_writing" },
-        state: "going",
-      });
-      request.progress?.({
-        kind: "own",
-        id: "own-sw-1",
-        preview: true,
-        action: { kind: "other", value: "MCP Tool start_writing" },
-        state: "dropped",
-      });
-      request.progress?.({
-        kind: "tool",
-        name: "start_writing",
-        id: "own-sw-1",
-        input: { mindId, paragraph: "¶0+" },
-      });
-      request.progress?.({ kind: "tool", name: "start_writing", id: "own-sw-1", done: true });
-      request.progress?.({ kind: "said", text: summary });
-      return { kind: "finished", reply: summary };
-    });
-    const previewMind = await previewThenToolEnv.core.createMind({
-      title: "Preview then tool",
-      folderId: previewThenToolEnv.folder.id,
-    });
-    const previewEnd = await previewThenToolEnv.waitEnd(
-      await previewThenToolEnv.core.askInNote({
-        mindId: previewMind.id,
-        pairingId: previewThenToolEnv.pairing.id,
-        words: "Summarise.",
-      }),
-    );
-    expect(previewEnd.state).toBe("landed");
-    expect(previewEnd.reply).toBe("");
-    expect(
-      (await readNoteText(previewThenToolEnv.core, previewMind.id)).blocks.map((b) => b.text),
-    ).toEqual([summary]);
-
-    // A real shell command whose text mentions start_writing must still end a drawn writing.
-    for (const command of ["rg start_writing src/", "./start_writing"]) {
-      const drawn = "Line one.\n\nLine two.";
-      const replyAfter = "Ran the command instead.";
-      const cmdEnv = await setupEnv(async (agent, request) => {
-        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-        structured(
-          await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
-        );
-        request.progress?.({ kind: "said", text: drawn });
-        request.progress?.({
-          kind: "own",
-          id: "cmd-1",
-          action: { kind: "command", value: command },
-          state: "going",
-        });
-        request.progress?.({
-          kind: "own",
-          id: "cmd-1",
-          action: { kind: "command", value: command },
-          state: "done",
-        });
-        request.progress?.({ kind: "said", text: replyAfter });
-        return { kind: "finished", reply: replyAfter };
-      });
-      const cmdMind = await cmdEnv.core.createMind({
-        title: `Command ${command}`,
-        folderId: cmdEnv.folder.id,
-      });
-      const cmdEnd = await cmdEnv.waitEnd(
-        await cmdEnv.core.askInNote({
-          mindId: cmdMind.id,
-          pairingId: cmdEnv.pairing.id,
-          words: "Check command.",
-        }),
-      );
-      expect(cmdEnd.state, command).toBe("landed");
-      expect(cmdEnd.reply, command).toBe(replyAfter);
-      expect(
-        (await readNoteText(cmdEnv.core, cmdMind.id)).blocks.map((b) => b.text),
-        command,
-      ).toEqual(["Line one.", "Line two."]);
-    }
-
-    // A second distinct late start_writing own id before text ends writing rather than chaining.
-    const secondIdReply = "Stopped after second id.";
-    const secondIdEnv = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      structured(
-        await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } }),
-      );
-      request.progress?.({
-        kind: "own",
-        id: "own-sw-a",
-        action: { kind: "other", value: "start_writing" },
-        state: "going",
-      });
-      request.progress?.({
-        kind: "own",
-        id: "own-sw-b",
-        action: { kind: "other", value: "start_writing" },
-        state: "going",
-      });
-      request.progress?.({ kind: "said", text: secondIdReply });
-      return { kind: "finished", reply: secondIdReply };
-    });
-    const secondIdMind = await secondIdEnv.core.createMind({
-      title: "Second own start_writing id",
-      folderId: secondIdEnv.folder.id,
-    });
-    const secondIdEnd = await secondIdEnv.waitEnd(
-      await secondIdEnv.core.askInNote({
-        mindId: secondIdMind.id,
-        pairingId: secondIdEnv.pairing.id,
-        words: "Two ids.",
-      }),
-    );
-    expect(secondIdEnd.state).toBe("landed");
-    expect(secondIdEnd.reply).toBe(secondIdReply);
-    expect(
-      (await readNoteText(secondIdEnv.core, secondIdMind.id)).blocks.map((b) => b.text),
-    ).toEqual([]);
+    expect(await env.core.redoAgentChange(step)).toBe("done");
+    expect((await readNoteText(env.core, aiMindId)).blocks.map((b) => b.text)).toEqual([
+      "Undo Note",
+      "Base paragraph.",
+      added,
+    ]);
   });
 });

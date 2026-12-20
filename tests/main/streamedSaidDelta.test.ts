@@ -14,8 +14,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OwnAiProgress } from "../../src/core/adapters";
-import { createActiveReplyWriting, nextWritingDelta } from "../../src/core/agents/replyWritingText";
-import { emptyReplyWritingState, type ReplySegment } from "../../src/core/agents/replyWritingTypes";
+import { nextStreamDelta, partSeparatorFor } from "../../src/core/agents/replyWritingText";
+import { emptyReplyWritingState } from "../../src/core/agents/replyWritingTypes";
 import { runCodexConversation } from "../../src/main/codexConversation";
 import { createOwnAi } from "../../src/main/ownAi";
 import { runQwenConversation } from "../../src/main/qwenAcp";
@@ -93,40 +93,23 @@ function assertDeltaContractAndZeroStartsWith(
   }
   expect(growingCount, `${label}: exercised growing chunks`).toBeGreaterThanOrEqual(3);
 
-  // Feed the captured producer stream into nextWritingDelta and prove zero startsWith compares.
+  // Feed the captured producer stream into nextStreamDelta and prove zero startsWith compares.
   const state = emptyReplyWritingState();
-  const segment: ReplySegment = { kind: "writing", text: "" };
-  const entry = createActiveReplyWriting(
-    {
-      written: "",
-      doing: null,
-      activeCalls: [],
-      readOnly: false,
-      keptYours: false,
-      newerVersion: false,
-    },
-    state,
-    {
-      callId: "delta-pin",
-      mindId: "mind-1",
-      paragraph: "¶0+",
-      version: "",
-      inputVersion: "",
-      land: async () => null,
-    },
-    segment,
-  );
+  const chunks: string[] = [];
   const startsWithSpy = vi.spyOn(String.prototype, "startsWith");
   try {
     for (const step of steps) {
-      const next = nextWritingDelta(entry, step.text, step.delta, step.partId);
-      if (next !== null && next !== "") entry.chunks.push(next);
+      const next = nextStreamDelta(state, step.text, step.delta, step.partId);
+      if (next !== null && next.delta !== "") {
+        const piece = next.isNewPart ? `${partSeparatorFor(chunks)}${next.delta}` : next.delta;
+        chunks.push(piece);
+      }
     }
     expect(startsWithSpy, `${label}: whole-text startsWith never reached`).not.toHaveBeenCalled();
   } finally {
     startsWithSpy.mockRestore();
   }
-  expect(entry.chunks.join(""), `${label}: assembled writing`).toBe(expectedCombined);
+  expect(chunks.join(""), `${label}: assembled writing`).toBe(expectedCombined);
 }
 
 function assertSwitchOffPayloadParity(

@@ -106,8 +106,6 @@ export const messages = {
     "“{name}”不是段落名称。用 ¶3 指 read_mind 列出的段落，用 ¶3+ 在其后添加（这篇笔记的最后一段是 {last}），用 ¶end+ 添加在末尾，或用 ¶+ 在上一处修改之后添加。",
   "agents.propose.namesFromTo": "{from} 至 {to}",
   "agents.propose.namesJoin": "、",
-  "agents.propose.insertOnly":
-    "start_writing 只能在以 + 结尾的位置插入内容（¶0+、¶end+、¶3+ 或 ¶+），不能用于 {name}。修改或删除已有内容请用 propose_changes。",
   "agents.propose.replyFallbackChanged":
     "写入期间笔记内容已变动，无法直接放入笔记。你可以从这里复制进去：",
   "agents.propose.replyFallbackOther": "无法直接放入笔记。你可以从这里复制进去：",

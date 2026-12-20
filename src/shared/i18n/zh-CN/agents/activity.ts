@@ -39,6 +39,5 @@ export const messages = {
   "agents.activity.save_as_word": "生成了 Word 文件“{text}”",
   "agents.activity.search": "搜索了“{text}”",
   "agents.activity.show_citation": "在 IncarnaMind 中为你打开了它",
-  "agents.activity.start_writing": "开始写入笔记“{text}”",
   "agents.activity.update_canvas": "修改了页面“{text}”",
 } satisfies Record<keyof typeof english, string>;

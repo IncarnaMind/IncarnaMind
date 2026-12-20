@@ -1,5 +1,5 @@
 // Deterministic ACP v1 stand-in for real-window reply-stream Note writing tests (#4392).
-// Connects to the session's MCP server, calls read_mind + start_writing, and streams reply text
+// Connects to the session's MCP server and streams reply text (including <<note ...>> markers)
 // via ACP agent_message_chunk notifications gated by "<scenarioFile>.step".
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -72,13 +72,7 @@ const emitChunk = (sessionId, text) =>
 
 async function runPrompt(msg) {
   const sessionId = msg.params?.sessionId ?? "acp-reply-write-1";
-  const promptBlocks = Array.isArray(msg.params?.prompt) ? msg.params.prompt : [];
-  const promptText = promptBlocks
-    .map((b) => (typeof b?.text === "string" ? b.text : ""))
-    .join("\n");
   const scenario = JSON.parse(readFileSync(scenarioFile, "utf8"));
-  const frontMindId = promptText.match(/mindId:\s*([^\s)]+)/)?.[1] ?? "";
-  const mindId = scenario.mindId || frontMindId;
 
   const cancelState = { cancelled: false };
   activeCancel = cancelState;
@@ -92,26 +86,6 @@ async function runPrompt(msg) {
 
   try {
     if (!mcpClient) throw new Error("MCP client was not connected before session/prompt.");
-    let version = "";
-    if (scenario.readFirst !== false) {
-      const read = await mcpClient.callTool({
-        name: "read_mind",
-        arguments: { mindId, named: true },
-      });
-      const content = read.structuredContent;
-      if (content && typeof content.version === "string") version = content.version;
-    }
-
-    const startArgs = {
-      mindId,
-      ...(version ? { version } : {}),
-      ...(typeof scenario.paragraph === "string" ? { paragraph: scenario.paragraph } : {}),
-    };
-    const started = await mcpClient.callTool({ name: "start_writing", arguments: startArgs });
-    if (started.isError) {
-      const errText = (started.content ?? []).map((c) => c?.text ?? "").join(" ");
-      throw new Error(`start_writing failed: ${errText}`);
-    }
 
     for (const stage of scenario.stages ?? []) {
       if (typeof stage.waitStep === "number") {

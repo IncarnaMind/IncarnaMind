@@ -2,13 +2,16 @@ import type { MessageKey, MessageParams } from "../../shared/i18n";
 import type { OwnAiEnd } from "../adapters";
 import type { AgentProblem, AgentToolName, NoteDoing, NoteStep } from "../api";
 import { MindReadOnlyError } from "../errors";
-import type { ReplyWritingLandedVersion } from "./noteWritePlace";
 import { InvalidNoteWrite } from "./noteWriteRefusal";
 import { AgentRefusedError } from "./refusals";
+import {
+  createReplyMarkerParser,
+  type NoteWritePlace,
+  type ReplyMarkerParser,
+} from "./replyWritingMarker";
 
 export interface ReplyWritingLandResult {
   readonly version: string;
-  readonly settled: string;
 }
 
 export interface ReplyWritingLandControl {
@@ -21,24 +24,10 @@ export interface ReplyWritingLandControl {
   markHandover(onReconcileTimeout?: () => void): void;
 }
 
-/** Registration handed from `start_writing` to the active Note conversation turn (#4392). */
-export interface ReplyWritingStart {
-  readonly callId: string;
-  readonly mindId: string;
-  readonly paragraph: string;
-  readonly version: string;
-  readonly inputVersion: string;
-  land(text: string, control?: ReplyWritingLandControl): Promise<ReplyWritingLandResult | null>;
-}
-
 /** Hooks wired on `ConversationHears` when conversation-files mode is active (#4392). */
 export interface ReplyWritingHears {
   /** Flushes any active reply-stream writing before a subsequent Tool call executes (#4392). */
   beforeToolCall?(tool?: string): Promise<void>;
-  /** Registers a validated `start_writing` session to stream reply text into the Note (#4392). */
-  beginReplyWriting?(start: ReplyWritingStart): void;
-  /** Latest version landed by an earlier `start_writing` on `mindId` in this turn (#4392). */
-  replyWritingLanded?(mindId: string): ReplyWritingLandedVersion | undefined;
   /** Latest unplaced-writing reason for this turn, consumed once by the next Tool result (#4392). */
   takeReplyWritingFailure?(): string | null;
 }
@@ -95,27 +84,20 @@ export interface ActiveReplyWriting<TTurn extends ReplyWritingTurn> {
   readonly of: TTurn;
   readonly callId: string;
   readonly mindId: string;
-  readonly paragraph: string;
-  readonly version: string;
-  readonly inputVersion: string;
+  readonly paragraph: NoteWritePlace;
   readonly land: (
     text: string,
     control?: ReplyWritingLandControl,
   ) => Promise<ReplyWritingLandResult | null>;
-  replyBeforeStart: string;
-  readonly priorSegments: string[];
   readonly seenToolIdsAtStart: Set<string>;
   readonly seenOwnIdsAtStart: Set<string>;
-  lateStartToolId: string | null;
   readonly segment: ReplySegment;
-  partId: string | undefined;
-  segmentText: string;
-  segmentLength: number;
+  /** Body text chunks without marker lines (drawn live, landed, and used for fallback/stopped text). */
   chunks: string[];
+  /** Raw chunks including opening/closing marker lines (for stripping from `end.reply`). */
+  rawChunks: string[];
   emittedText: string;
-  receivedSaid: boolean;
   seenText: boolean;
-  hasLineBreak: boolean;
   started: boolean;
   toldWriting: boolean;
 }
@@ -129,12 +111,19 @@ export interface TurnReplyWritingState {
   landingFailed: boolean;
   endedInUnplacedWriting: boolean;
   pendingAiFailure: string | null;
+  landedCount: number;
   readonly segments: ReplySegment[];
   readonly fallbackReplies: string[];
-  readonly landedByMind: Map<string, ReplyWritingLandedVersion>;
   readonly seenToolIds: Set<string>;
   readonly seenOwnIds: Set<string>;
   readonly inFlight: Set<Promise<void>>;
+  readonly parser: ReplyMarkerParser;
+  partId: string | undefined;
+  rawPartText: string;
+  rawPartLength: number;
+  readonly priorRawParts: string[];
+  currentProseSegment: ReplySegment | null;
+  trimNextProseLead: boolean;
 }
 
 export const emptyReplyWritingState = (): TurnReplyWritingState => ({
@@ -146,13 +135,29 @@ export const emptyReplyWritingState = (): TurnReplyWritingState => ({
   landingFailed: false,
   endedInUnplacedWriting: false,
   pendingAiFailure: null,
+  landedCount: 0,
   segments: [],
   fallbackReplies: [],
-  landedByMind: new Map(),
   seenToolIds: new Set(),
   seenOwnIds: new Set(),
   inFlight: new Set(),
+  parser: createReplyMarkerParser(),
+  partId: undefined,
+  rawPartText: "",
+  rawPartLength: 0,
+  priorRawParts: [],
+  currentProseSegment: null,
+  trimNextProseLead: false,
 });
+
+/** O(1) non-whitespace check for typical text without flattening/copying long streaming strings. */
+export function hasNonWhitespace(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code > 32 && code !== 0xa0 && code !== 0xfeff && code !== 0x3000) return true;
+  }
+  return /\S/.test(text);
+}
 
 export const isCleanWritingFinish = (
   end: OwnAiEnd,
@@ -167,7 +172,6 @@ export const isCleanWritingFinish = (
 /** Note-writing and Note-marking Tools that record `writeProblem: "newer-version"` on a newer schema (#4392). */
 export const NEWER_VERSION_WRITE_TOOLS: ReadonlySet<AgentToolName> = new Set([
   "propose_changes",
-  "start_writing",
   "check_mind",
   "check_this_note",
   "check_mind_yourself",
@@ -270,10 +274,10 @@ export function recordStoppedWriting<TTurn extends ReplyWritingTurn>(
   keep: boolean,
 ): void {
   if (!keep) return;
-  const raw = entry.chunks.join("");
-  const trimmed = cleanWritingText(raw, true, clean).trim();
+  const rawBody = entry.chunks.join("");
+  const trimmed = cleanWritingText(rawBody, true, clean).trim();
   if (trimmed === "") return;
-  entry.segment.text = raw.trim();
+  entry.segment.text = entry.rawChunks.join("").trim();
   entry.segment.stoppedText = trimmed;
 }
 

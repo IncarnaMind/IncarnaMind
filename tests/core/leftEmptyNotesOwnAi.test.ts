@@ -134,13 +134,12 @@ describe("A New note the User's own AI works in is kept when its tab closes (#13
   // protects=a Note the User's own AI is writing into now is kept when its tab closes mid-stream; fails_when=the Note is discarded under the writing; no_claim=none beyond protects.
   test("a program is writing a draft into it now", async () => {
     const writing = gate();
-    const { core, pairingId } = await ownAiCore(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      await agent.callTool({ name: "start_writing", arguments: { mindId, paragraph: "¶0+" } });
-      request.progress?.({ kind: "said", text: "High water\n", delta: "High water\n" });
+    const { core, pairingId } = await ownAiCore(async (_agent, request) => {
+      const opening = "<<note ¶0+>>\nHigh water\n";
+      request.progress?.({ kind: "said", text: opening, delta: opening });
       writing.reached();
       await writing.shut;
-      return { kind: "finished", reply: "High water\nat noon." };
+      return { kind: "finished", reply: `${opening}at noon.` };
     });
     const { mindId, tabId } = await newNote(core);
     await core.askInNote({ mindId, pairingId, words: "Write the tide times." });

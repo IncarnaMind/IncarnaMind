@@ -520,17 +520,24 @@ export function buildRequestProfile(input: {
   }
 
   // 2c. Text streaming bursts: group contiguous agent_message_chunk events that are not interrupted by asks/tools.
-  // A burst immediately after an accepted `start_writing` call is a live Note write, not a chat reply (#4392).
+  // A burst that covers `firstDraftMs` without a `propose_changes` span there is a live marker Note write (#4392).
   const nonTextSpans = [...rawSpans].sort((a, b) => a.startMs - b.startMs);
   const toolAndWriteSpans = nonTextSpans.filter((sp) => sp.kind === "tool" || sp.kind === "write");
-  const isReplyWriteBurst = (atMs: number): boolean => {
-    let lastTool: RawSpan | undefined;
-    for (const sp of toolAndWriteSpans) {
-      if (sp.startMs <= atMs) lastTool = sp;
-      else break;
-    }
-    return lastTool?.meta?.toolName === "start_writing" && lastTool.meta?.ok !== false;
-  };
+  const firstDraftAbsMs =
+    input.mode === "note" && input.firstDraftMs != null ? startedAtMs + input.firstDraftMs : null;
+  const draftFromPropose =
+    firstDraftAbsMs !== null &&
+    toolAndWriteSpans.some(
+      (sp) =>
+        sp.meta?.toolName === "propose_changes" &&
+        sp.startMs <= firstDraftAbsMs + 100 &&
+        sp.endMs >= firstDraftAbsMs - 100,
+    );
+  const isReplyWriteBurst = (sMs: number, eMs: number): boolean =>
+    firstDraftAbsMs !== null &&
+    !draftFromPropose &&
+    sMs <= firstDraftAbsMs + 100 &&
+    eMs >= firstDraftAbsMs - 100;
   const textChunks = turnWire.filter(
     (ev) => ev.kind === "agent_message_chunk" && (ev.chars ?? 0) > 0,
   );
@@ -550,7 +557,7 @@ export function buildRequestProfile(input: {
       const spanMs = eMs - sMs;
       const style: "streamed" | "single-burst" =
         burstCount > 1 && spanMs >= 50 ? "streamed" : "single-burst";
-      if (isReplyWriteBurst(burstStart)) {
+      if (isReplyWriteBurst(sMs, eMs)) {
         writeBurstIdx += 1;
         const firstDrawnOffsetMs =
           writeBurstIdx === 1 ? (input.firstDraftMs ?? sMs - startedAtMs) : sMs - startedAtMs;
@@ -560,11 +567,11 @@ export function buildRequestProfile(input: {
           endMs: eMs,
           label:
             writeBurstIdx === 1
-              ? "write into Note (start_writing)"
-              : `write into Note (start_writing #${writeBurstIdx})`,
+              ? "write into Note (reply)"
+              : `write into Note (reply #${writeBurstIdx})`,
           detail: `first-drawn=+${(firstDrawnOffsetMs / 1000).toFixed(2)}s, chunks=${burstCount}, chars=${burstChars}, span=${spanMs}ms (${style})`,
           meta: {
-            toolName: "start_writing",
+            toolName: "reply_marker",
             ok: true,
             textChunks: burstCount,
             textChars: burstChars,
@@ -785,7 +792,7 @@ export function buildRequestProfile(input: {
     input.shape === "long-meeting-notes" ||
     (input.mode === "note" && !isCheckResultShape && hasSuccessfulWrite);
   const firstStreamedWrite = stretches.find(
-    (s) => s.kind === "write" && s.meta?.toolName === "start_writing" && s.meta?.ok === true,
+    (s) => s.kind === "write" && s.meta?.toolName === "reply_marker" && s.meta?.ok === true,
   );
   const derivedFirstDraftMs: number | null =
     input.firstDraftMs ??

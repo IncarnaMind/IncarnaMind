@@ -599,7 +599,7 @@ describe("sanitizing mirrored library links and paths in replies (#4392)", () =>
     }
   });
 
-  it("sanitizes both conversation replies and start_writing Note text across streamed chunks end-to-end", async () => {
+  it("sanitizes both conversation replies and marker Note text across streamed chunks end-to-end", async () => {
     const base = await mkdtemp(join(tmpdir(), "im-links-e2e-"));
     tempDirs.push(base);
     const convRoot = join(base, "conversations");
@@ -626,7 +626,6 @@ describe("sanitizing mirrored library links and paths in replies (#4392)", () =>
         request.started?.();
         const agent = await connectLegacyAgent(request.server);
         try {
-          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
           const dir = request.conversation ? await folderFor(request.conversation.key) : convRoot;
           const rel = "library/Ops/Municipal-Review.txt";
           const fileUrl = `file://${dir}/${rel}#L1-L2`;
@@ -649,12 +648,8 @@ describe("sanitizing mirrored library links and paths in replies (#4392)", () =>
             };
           }
 
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId, paragraph: "¶0+" },
-          });
           const chunks = [
-            "## Findings\n\n",
+            "<<note ¶0+>>\n## Findings\n\n",
             "Key finding in ",
             "file",
             `://${dir}/${rel}#L1-L2 and `,

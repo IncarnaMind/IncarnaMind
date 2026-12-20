@@ -202,6 +202,7 @@ async function setupEnv(
     core,
     folder,
     pairing: connected.pairing,
+    launch: connected.launch,
     rethrowActError() {
       if (actError !== null) throw actError;
     },
@@ -265,8 +266,30 @@ async function createAiOwnedNote(
   return { mindId: created.mindId, version: read.version, client };
 }
 
+async function createAiOwnedNoteBefore(
+  env: { core: Core; folder: { id: string }; launch: Parameters<typeof connectLegacyAgent>[0] },
+  title: string,
+  markdown: string,
+): Promise<{ mindId: string; client: MindClient }> {
+  const agent = (await connectLegacyAgent(env.launch)) as unknown as Agent;
+  try {
+    const created = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title, markdown, folderId: env.folder.id },
+      }),
+    );
+    const client = await connectToMind(env.core, created.mindId);
+    await client.settled();
+    onTestFinished(() => client.doc.destroy());
+    return { mindId: created.mindId, client };
+  } finally {
+    await agent.close?.();
+  }
+}
+
 /**
- * Runs a single `start_writing` against a never-settling editor, lets `editWhilePending` apply
+ * Runs a single marker write against a never-settling editor, lets `editWhilePending` apply
  * User edits once the proposal is staged in the Note, then advances timers to the 8 s + 3 s limit.
  */
 async function runNeverSettlingCase(options: {
@@ -298,34 +321,22 @@ async function runNeverSettlingCase(options: {
     },
   };
 
-  const env = await setupEnv(async (agent, request) => {
-    const created = await createAiOwnedNote(
-      env.core,
-      agent,
-      env.folder.id,
-      options.title,
-      options.opening,
-    );
-    aiMindId = created.mindId;
-    clientBox.current = created.client;
-    structured(
-      await agent.callTool({
-        name: "start_writing",
-        arguments: { mindId: aiMindId, version: created.version, paragraph: options.paragraph },
-      }),
-    );
-    request.progress?.({ kind: "said", text: options.writing });
+  const env = await setupEnv(async (_agent, request) => {
+    const marked = `<<note ${options.paragraph}>>\n${options.writing}`;
+    request.progress?.({ kind: "said", text: marked });
     readyToEnd.reached();
     await readyToEnd.shut;
-    return { kind: "finished", reply: options.writing };
+    return { kind: "finished", reply: marked };
   }, editor);
 
-  const hostMind = await env.core.createMind({ title: "Host", folderId: env.folder.id });
+  const created = await createAiOwnedNoteBefore(env, options.title, options.opening);
+  aiMindId = created.mindId;
+  clientBox.current = created.client;
   let undo!: Y.UndoManager;
   try {
     const end = await askAndWait(
       env.core,
-      { mindId: hostMind.id, pairingId: env.pairing.id, words: "Write." },
+      { mindId: aiMindId, pairingId: env.pairing.id, words: "Write." },
       async () => {
         await readyToEnd.at;
         const client = clientBox.current;
@@ -743,30 +754,18 @@ describe("rollback keeps User typing when editor never settles (#4392 comment 77
           return new Promise(() => undefined);
         },
       };
-      const env = await setupEnv(async (agent, request) => {
-        const created = await createAiOwnedNote(
-          env.core,
-          agent,
-          env.folder.id,
-          "Stop keeps typing",
-          "Opening line.",
-        );
-        aiMindId = created.mindId;
-        clientBox.current = created.client;
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: writing });
-        return { kind: "finished", reply: writing };
+      const env = await setupEnv(async (_agent, request) => {
+        const marked = `<<note ¶end+>>\n${writing}`;
+        request.progress?.({ kind: "said", text: marked });
+        return { kind: "finished", reply: marked };
       }, editor);
-      const host = await env.core.createMind({ title: "Host", folderId: env.folder.id });
+      const created = await createAiOwnedNoteBefore(env, "Stop keeps typing", "Opening line.");
+      aiMindId = created.mindId;
+      clientBox.current = created.client;
       let undo!: Y.UndoManager;
       const end = await askAndWait(
         env.core,
-        { mindId: host.id, pairingId: env.pairing.id, words: "Write." },
+        { mindId: aiMindId, pairingId: env.pairing.id, words: "Write." },
         async (started) => {
           await enteredAccept.at;
           const client = clientBox.current;
@@ -812,30 +811,18 @@ describe("rollback keeps User typing when editor never settles (#4392 comment 77
           return new Promise(() => undefined);
         },
       };
-      const env = await setupEnv(async (agent, request) => {
-        const created = await createAiOwnedNote(
-          env.core,
-          agent,
-          env.folder.id,
-          "Unshare keeps typing",
-          "Opening line.",
-        );
-        aiMindId = created.mindId;
-        clientBox.current = created.client;
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: writing });
-        return { kind: "finished", reply: writing };
+      const env = await setupEnv(async (_agent, request) => {
+        const marked = `<<note ¶end+>>\n${writing}`;
+        request.progress?.({ kind: "said", text: marked });
+        return { kind: "finished", reply: marked };
       }, editor);
-      const host = await env.core.createMind({ title: "Host", folderId: env.folder.id });
+      const created = await createAiOwnedNoteBefore(env, "Unshare keeps typing", "Opening line.");
+      aiMindId = created.mindId;
+      clientBox.current = created.client;
       let undo!: Y.UndoManager;
       const end = await askAndWait(
         env.core,
-        { mindId: host.id, pairingId: env.pairing.id, words: "Write." },
+        { mindId: aiMindId, pairingId: env.pairing.id, words: "Write." },
         async () => {
           await enteredAccept.at;
           const client = clientBox.current;
@@ -879,30 +866,18 @@ describe("rollback keeps User typing when editor never settles (#4392 comment 77
           return new Promise(() => undefined);
         },
       };
-      const env = await setupEnv(async (agent, request) => {
-        const created = await createAiOwnedNote(
-          env.core,
-          agent,
-          env.folder.id,
-          "Deleted silent",
-          "Opening line.",
-        );
-        aiMindId = created.mindId;
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: writing });
+      const env = await setupEnv(async (_agent, request) => {
+        const marked = `<<note ¶end+>>\n${writing}`;
+        request.progress?.({ kind: "said", text: marked });
         readyToEnd.reached();
         await readyToEnd.shut;
-        return { kind: "finished", reply: writing };
+        return { kind: "finished", reply: marked };
       }, editor);
-      const host = await env.core.createMind({ title: "Host", folderId: env.folder.id });
+      const created = await createAiOwnedNoteBefore(env, "Deleted silent", "Opening line.");
+      aiMindId = created.mindId;
       const end = await askAndWait(
         env.core,
-        { mindId: host.id, pairingId: env.pairing.id, words: "Write." },
+        { mindId: aiMindId, pairingId: env.pairing.id, words: "Write." },
         async () => {
           await readyToEnd.at;
           vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -915,8 +890,8 @@ describe("rollback keeps User typing when editor never settles (#4392 comment 77
           vi.useRealTimers();
         },
       );
-      expect(end.state).toBe("landed");
-      expect(end.reply).toBe(`${notice}\n\n${writing}`);
+      expect(end.state).toBe("failed");
+      expect(end.reply).toBe("");
     }
   });
 
@@ -952,23 +927,7 @@ describe("rollback keeps User typing when editor never settles (#4392 comment 77
     const secondWriting = "Second section that landed cleanly.";
 
     const env = await setupEnv(async (agent, request) => {
-      const created = await createAiOwnedNote(
-        env.core,
-        agent,
-        env.folder.id,
-        "Two writings",
-        "Opening line.",
-      );
-      aiMindId = created.mindId;
-      clientBox.current = created.client;
-
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId: aiMindId, version: created.version, paragraph: "¶end+" },
-        }),
-      );
-      request.progress?.({ kind: "said", text: `${firstWriting}\n` });
+      request.progress?.({ kind: "said", text: `<<note ¶end+>>\n${firstWriting}\n` });
       readyForSecond.reached();
       await readyForSecond.shut;
 
@@ -990,22 +949,19 @@ describe("rollback keeps User typing when editor never settles (#4392 comment 77
       );
       expect(reread.markdown).toContain("USER NOTE");
 
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId: aiMindId, version: reread.version, paragraph: "¶end+" },
-        }),
-      );
-      request.progress?.({ kind: "said", text: secondWriting });
-      return { kind: "finished", reply: secondWriting };
+      const secondMarked = `<<note ¶end+>>\n${secondWriting}`;
+      request.progress?.({ kind: "said", text: secondMarked });
+      return { kind: "finished", reply: secondMarked };
     }, editor);
 
-    const host = await env.core.createMind({ title: "Host", folderId: env.folder.id });
+    const created = await createAiOwnedNoteBefore(env, "Two writings", "Opening line.");
+    aiMindId = created.mindId;
+    clientBox.current = created.client;
     let undo!: Y.UndoManager;
     try {
       const end = await askAndWait(
         env.core,
-        { mindId: host.id, pairingId: env.pairing.id, words: "Write two sections." },
+        { mindId: aiMindId, pairingId: env.pairing.id, words: "Write two sections." },
         async () => {
           await readyForSecond.at;
           const client = clientBox.current;

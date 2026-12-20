@@ -388,7 +388,7 @@ const LINK_PATTERNS: readonly RegExp[] = [
 ];
 
 const TOOL_NAME_PATTERNS: readonly RegExp[] = [
-  /\b(?:propose_changes|read_mind|create_mind|start_writing|check_mind_yourself|report_check|read_passages|list_minds|check_citations|run_analysis|save_as_word|hand_over_file|update_canvas|publish_canvas|read_canvas|read_deck|propose_deck_changes|read_request|show_citation|list_sorting|propose_sorting)\b/g,
+  /\b(?:propose_changes|read_mind|create_mind|check_mind_yourself|report_check|read_passages|list_minds|check_citations|run_analysis|save_as_word|hand_over_file|update_canvas|publish_canvas|read_canvas|read_deck|propose_deck_changes|read_request|show_citation|list_sorting|propose_sorting)\b/g,
   /\bmcp(?:__|_)?incarnamind[A-Za-z0-9_-]*/g,
   /`(?:search|cite)`/g,
   /\b(?:search|cite)\s*\(/g,

@@ -1,13 +1,7 @@
 import type { OwnAiEnd } from "../adapters";
 import type { NoteTurnEvent } from "../api";
 import { stripWrittenSegments } from "./replyWritingStrip";
-import type {
-  ActiveReplyWriting,
-  ReplySegment,
-  ReplyWritingLandResult,
-  ReplyWritingTurn,
-  TurnReplyWritingState,
-} from "./replyWritingTypes";
+import type { ReplySegment, ReplyWritingTurn, TurnReplyWritingState } from "./replyWritingTypes";
 
 export { stripWrittenSegments } from "./replyWritingStrip";
 
@@ -23,7 +17,7 @@ export function isCleanlyLandedOnStop(
     !state?.used ||
     !state.cleanFinishStarted ||
     state.abortedInWriting ||
-    (!hasLanded && state.landedByMind.size === 0)
+    (!hasLanded && state.landedCount === 0)
   ) {
     return false;
   }
@@ -202,21 +196,4 @@ export function finalizeWritingTurn<TTurn extends ReplyWritingTurn>(
           ? ""
           : of.written.trim();
   return { outcome, reply };
-}
-
-export function recordLandedVersion<TTurn extends ReplyWritingTurn>(
-  state: TurnReplyWritingState,
-  entry: ActiveReplyWriting<TTurn>,
-  landed: ReplyWritingLandResult,
-): void {
-  const prev = state.landedByMind.get(entry.mindId);
-  const accepted = new Set(prev?.acceptedFromVersions ?? []);
-  accepted.add(entry.inputVersion);
-  accepted.add(entry.version);
-  accepted.add(landed.version);
-  state.landedByMind.set(entry.mindId, {
-    acceptedFromVersions: accepted,
-    landedVersion: landed.version,
-    landedSettled: landed.settled,
-  });
 }

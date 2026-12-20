@@ -386,7 +386,7 @@ describe("stripWrittenSegments linear work bound and prefix-shape parity (#4392)
         expected: "The",
       },
       {
-        name: "9. same sentence said before start_writing and then written (joined twice)",
+        name: "9. same sentence said before marker and then written (joined twice)",
         reply: "The report is ready.\n\nThe report is ready.",
         segments: [
           { kind: "prose", text: "The report is ready." },
@@ -399,7 +399,7 @@ describe("stripWrittenSegments linear work bound and prefix-shape parity (#4392)
         expected: "The report is ready.",
       },
       {
-        name: "10. same sentence said before start_writing and echoed once",
+        name: "10. same sentence said before marker and echoed once",
         reply: "The report is ready.",
         segments: [
           { kind: "prose", text: "The report is ready." },

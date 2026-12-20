@@ -1993,6 +1993,7 @@ export function createAgents(options: AgentsOptions) {
       mindId: string,
       front: Pick<ConversationRun["front"], "mindId" | "selection" | "reviseProposal">,
       version?: string,
+      versionlessInsert?: boolean,
     ) {
       try {
         let active: AgentAccess | null = null;
@@ -2004,11 +2005,8 @@ export function createAgents(options: AgentsOptions) {
             break;
           }
         }
-        return (active ?? createAgentAccess(hostedAccessDeps, pairingId)).draftTarget(
-          mindId,
-          front,
-          version,
-        );
+        const host = active ?? createAgentAccess(hostedAccessDeps, pairingId);
+        return host.draftTarget(mindId, front, version, versionlessInsert);
       } catch (error) {
         if (!(error instanceof AgentRefusedError)) throw error;
         return null;

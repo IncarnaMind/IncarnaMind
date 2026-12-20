@@ -22,6 +22,7 @@ import {
 } from "../../src/renderer/src/components/noteAsk/noteAskProblemText";
 import { sendsAgain } from "../../src/renderer/src/components/noteAsk/sendsAgain";
 import { translate } from "../../src/shared/i18n";
+import type { OpenNoteEditor } from "../../src/shared/openNoteEditor";
 import { buildAgentShim, connectLegacyAgent, startAgentsCore } from "../helpers/agents";
 import { checkingModel } from "../helpers/checks";
 import { createSourceFolder } from "../helpers/documents";
@@ -82,6 +83,7 @@ async function setupEnv(
     client?: OwnAiClient;
     propose?: boolean;
     beforeCall?: (tool: string, summary: string) => Promise<void> | void;
+    openNoteEditor?: OpenNoteEditor;
   } = {},
 ) {
   await buildAgentShim();
@@ -117,7 +119,12 @@ async function setupEnv(
       ownAi: adapter,
       conversationFiles: true,
       conversationFilesStore: store,
-      ...(options.beforeCall && { agents: { beforeCall: options.beforeCall } }),
+      ...((options.beforeCall || options.openNoteEditor) && {
+        agents: {
+          ...(options.beforeCall && { beforeCall: options.beforeCall }),
+          ...(options.openNoteEditor && { openNoteEditor: options.openNoteEditor }),
+        },
+      }),
     },
     { modelSetUp: false },
   );
@@ -174,7 +181,39 @@ async function setupEnv(
     return waitTurn(start.turnId, timeoutMs);
   };
 
-  return { core: core as Core, folder, pairing: connected.pairing, turns, waitEnd, waitTurn };
+  return {
+    core: core as Core,
+    folder,
+    pairing: connected.pairing,
+    launch: connected.launch,
+    turns,
+    waitEnd,
+    waitTurn,
+  };
+}
+
+const BUSY_EDITOR: OpenNoteEditor = {
+  prepareWrite: async () => ({ open: true, busy: true }),
+  acceptInEditor: async () => "changed",
+};
+
+async function createAiOwnedNoteBefore(
+  env: { folder: { id: string }; launch: Parameters<typeof connectLegacyAgent>[0] },
+  title: string,
+  markdown: string,
+): Promise<string> {
+  const agent = (await connectLegacyAgent(env.launch)) as unknown as Agent;
+  try {
+    const created = structured<{ mindId: string }>(
+      await agent.callTool({
+        name: "create_mind",
+        arguments: { title, markdown, folderId: env.folder.id },
+      }),
+    );
+    return created.mindId;
+  } finally {
+    await agent.close?.();
+  }
 }
 
 describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000 }, () => {
@@ -183,18 +222,8 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
     // 1a. Read-only pairing switched mid-stream, no Tool call after, AI closes with "Done."
     const midRo = gate();
     const switchedRo = gate();
-    const envRo = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶1+", version: read.version },
-        }),
-      );
-      request.progress?.({ kind: "said", text: "Unplaced read-only body." });
+    const envRo = await setupEnv(async (_agent, request) => {
+      request.progress?.({ kind: "said", text: "<<note ¶end+>>\nUnplaced read-only body." });
       midRo.reached();
       await switchedRo.shut;
       return { kind: "finished", reply: "Done." };
@@ -225,19 +254,9 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
     const midNewer = gate();
     const bumpedNewer = gate();
     const envNewer = await setupEnv(
-      async (agent, request) => {
-        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      async (_agent, request) => {
         request.progress?.({ kind: "said", text: "Checked the files first." });
-        const read = structured<{ version: string }>(
-          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-        );
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId, paragraph: "¶1+", version: read.version },
-          }),
-        );
-        request.progress?.({ kind: "said", text: "Unplaced newer-version body." });
+        request.progress?.({ kind: "said", text: "<<note ¶end+>>\nUnplaced newer-version body." });
         midNewer.reached();
         await bumpedNewer.shut;
         return { kind: "finished", reply: "Done." };
@@ -276,21 +295,12 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
   it("Box 2: tells the User a newer IncarnaMind wrote the Note and to update (EN and zh-CN, no Try again)", async () => {
     const mid = gate();
     const bumped = gate();
-    const env = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶1+", version: read.version },
-        }),
-      );
-      request.progress?.({ kind: "said", text: "Draft for newer-version note." });
+    const env = await setupEnv(async (_agent, request) => {
+      const marked = "<<note ¶end+>>\nDraft for newer-version note.";
+      request.progress?.({ kind: "said", text: marked });
       mid.reached();
       await bumped.shut;
-      return { kind: "finished", reply: "Draft for newer-version note." };
+      return { kind: "finished", reply: marked };
     });
 
     const mind = await env.core.createMind({ title: "Newer Note", folderId: env.folder.id });
@@ -334,16 +344,11 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
     expect(zhProblem).toMatch(/较新版本的 IncarnaMind/);
     expect(zhProblem).toMatch(/更新/);
 
-    // Direct start_writing refusal on an already newer-version Note also reports newer-version.
-    const envDirect = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      refusal(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶0+" },
-        }),
-      );
-      return { kind: "finished", reply: "Cannot edit this note." };
+    // Marker writing on an already newer-version Note also reports newer-version.
+    const envDirect = await setupEnv(async (_agent, request) => {
+      const marked = "<<note ¶0+>>\nCannot edit this note.";
+      request.progress?.({ kind: "said", text: marked });
+      return { kind: "finished", reply: marked };
     });
     const newerMind = await envDirect.core.createMind({
       title: "Already Newer",
@@ -370,42 +375,23 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
 
   // protects=Box 3 (#4392): a writing kept in the reply (Note changed or too long) ends as landed with problem "writing-in-reply" and localized EN/zh-CN line saying the text was not placed in the Note; fails_when=problem is null or line omits that nothing was placed
   it("Box 3: a writing kept in the reply ends as done and its request line says it was not placed in the Note", async () => {
-    const mid = gate();
-    const edited = gate();
-    const env = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶1+", version: read.version },
-        }),
-      );
-      request.progress?.({ kind: "said", text: "Draft kept in reply." });
-      mid.reached();
-      await edited.shut;
-      return { kind: "finished", reply: "Draft kept in reply." };
-    });
+    const env = await setupEnv(
+      async (_agent, request) => {
+        const marked = "<<note ¶end+>>\nDraft kept in reply.";
+        request.progress?.({ kind: "said", text: marked });
+        return { kind: "finished", reply: marked };
+      },
+      { openNoteEditor: BUSY_EDITOR },
+    );
 
-    const mind = await env.core.createMind({ title: "Clashing Note", folderId: env.folder.id });
-    const client = await connectToMind(env.core, mind.id);
-    await writeMind(client, [note("Initial line.")]);
-    await client.settled();
-
-    const start = await env.core.askInNote({
-      mindId: mind.id,
-      pairingId: env.pairing.id,
-      words: "Add summary",
-    });
-    await mid.at;
-    await writeMind(client, [note("User edited line.")]);
-    await client.settled();
-    edited.open();
-
-    const end = await env.waitEnd(start);
-    client.doc.destroy();
+    const mindId = await createAiOwnedNoteBefore(env, "Clashing Note", "Initial line.");
+    const end = await env.waitEnd(
+      await env.core.askInNote({
+        mindId,
+        pairingId: env.pairing.id,
+        words: "Add summary",
+      }),
+    );
 
     expect(end.state).toBe("landed");
     expect(end.applied).toEqual([]);
@@ -518,49 +504,39 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
     ];
 
     let activeCase = cases[0];
-    let mid = gate();
-    let edited = gate();
-    const env = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶1+", version: read.version },
-        }),
-      );
-      for (const chunk of activeCase?.said ?? []) {
-        request.progress?.({ kind: "said", text: chunk });
-      }
-      mid.reached();
-      await edited.shut;
-      return { kind: "finished", reply: activeCase?.finalReply ?? "" };
-    });
+    const env = await setupEnv(
+      async (_agent, request) => {
+        const chunks = activeCase?.said ?? [];
+        if (chunks.length === 0) {
+          return { kind: "finished", reply: `<<note ¶end+>>\n${activeCase?.finalReply ?? ""}` };
+        }
+        for (let i = 0; i < chunks.length; i += 1) {
+          const chunk = chunks[i] ?? "";
+          const samePrefix = i > 0 && chunk.startsWith(chunks[i - 1] ?? "");
+          request.progress?.({
+            kind: "said",
+            text: i === 0 || samePrefix ? `<<note ¶end+>>\n${chunk}` : chunk,
+          });
+        }
+        const finalText = activeCase?.finalReply ?? "";
+        const reply =
+          chunks.length === 1 && finalText === "Done." ? finalText : `<<note ¶end+>>\n${finalText}`;
+        return { kind: "finished", reply };
+      },
+      { openNoteEditor: BUSY_EDITOR },
+    );
 
     for (const tc of cases) {
       activeCase = tc;
-      mid = gate();
-      edited = gate();
       await env.core.updateSettings({ user: { language: tc.lang } });
-      const mind = await env.core.createMind({ title: tc.name, folderId: env.folder.id });
-      const client = await connectToMind(env.core, mind.id);
-      await writeMind(client, [note("Initial line.")]);
-      await client.settled();
-
-      const start = await env.core.askInNote({
-        mindId: mind.id,
-        pairingId: env.pairing.id,
-        words: "Add paragraph",
-      });
-      await mid.at;
-      await writeMind(client, [note("User edited line.")]);
-      await client.settled();
-      edited.open();
-
-      const end = await env.waitEnd(start);
-      client.doc.destroy();
+      const mindId = await createAiOwnedNoteBefore(env, tc.name, "Initial line.");
+      const end = await env.waitEnd(
+        await env.core.askInNote({
+          mindId,
+          pairingId: env.pairing.id,
+          words: "Add paragraph",
+        }),
+      );
 
       const notice = translate(tc.lang, "agents.propose.replyFallbackChanged");
       expect(end.state, tc.name).toBe("landed");
@@ -576,16 +552,7 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
     const env = await setupEnv(async (agent, request) => {
       const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
       request.progress?.({ kind: "said", text: "Checked the harbour log first." });
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶1+", version: read.version },
-        }),
-      );
-      request.progress?.({ kind: "said", text: "Unplaced draft paragraph.\n" });
+      request.progress?.({ kind: "said", text: "<<note ¶end+>>\nUnplaced draft paragraph.\n" });
       mid.reached();
       await bumped.shut;
       refusal(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
@@ -632,13 +599,10 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
       async (agent, request) => {
         const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
         request.progress?.({ kind: "said", text: "Starting with the harbour overview." });
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId, paragraph: "¶0+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: "Landed harbour overview paragraph.\n" });
+        request.progress?.({
+          kind: "said",
+          text: "<<note ¶0+>>\nLanded harbour overview paragraph.\n",
+        });
         structured(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
         request.progress?.({ kind: "said", text: "Moving on to check the second table." });
         afterPost.reached();
@@ -672,45 +636,27 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
 
   // protects=Box 7 (#4392): the refusal on the next Tool call carrying "previous writing was not placed" states that this Tool call did not run and to call it again; fails_when=AI is not told the Tool call did not run
   it("Box 7: tells the AI that the Tool call carrying the unplaced-writing notice did not run", async () => {
-    const mid = gate();
-    const edited = gate();
     let toolRefusalEn = "";
-    const env = await setupEnv(async (agent, request) => {
-      const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-      const read = structured<{ version: string }>(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
-      structured(
-        await agent.callTool({
-          name: "start_writing",
-          arguments: { mindId, paragraph: "¶1+", version: read.version },
-        }),
-      );
-      request.progress?.({ kind: "said", text: "Draft that clashes.\n" });
-      mid.reached();
-      await edited.shut;
-      toolRefusalEn = refusal(
-        await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-      );
-      return { kind: "finished", reply: "Noted." };
-    });
+    const env = await setupEnv(
+      async (agent, request) => {
+        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+        request.progress?.({ kind: "said", text: "<<note ¶end+>>\nDraft that clashes.\n" });
+        toolRefusalEn = refusal(
+          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+        );
+        return { kind: "finished", reply: "Noted." };
+      },
+      { openNoteEditor: BUSY_EDITOR },
+    );
 
-    const mind = await env.core.createMind({ title: "Tool not run", folderId: env.folder.id });
-    const client = await connectToMind(env.core, mind.id);
-    await writeMind(client, [note("Seed line.")]);
-    await client.settled();
-
-    const start = await env.core.askInNote({
-      mindId: mind.id,
-      pairingId: env.pairing.id,
-      words: "Write and read",
-    });
-    await mid.at;
-    await writeMind(client, [note("Edited seed line.")]);
-    await client.settled();
-    edited.open();
-    await env.waitEnd(start);
-    client.doc.destroy();
+    const mindId = await createAiOwnedNoteBefore(env, "Tool not run", "Seed line.");
+    await env.waitEnd(
+      await env.core.askInNote({
+        mindId,
+        pairingId: env.pairing.id,
+        words: "Write and read",
+      }),
+    );
 
     expect(toolRefusalEn).toMatch(/not placed/i);
     expect(toolRefusalEn).toMatch(/read_mind/);
@@ -730,14 +676,10 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
   it("Box 8: a Tool the conversation does not offer ends the active writing so later words stay in the reply", async () => {
     for (const unofferedTool of ["list_minds", "nonexistent_tool"] as const) {
       const env = await setupEnv(async (agent, request) => {
-        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId, paragraph: "¶0+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: "Only this paragraph belongs in the note.\n" });
+        request.progress?.({
+          kind: "said",
+          text: "<<note ¶0+>>\nOnly this paragraph belongs in the note.\n",
+        });
         try {
           await agent.callTool({ name: unofferedTool, arguments: {} });
         } catch {
@@ -775,8 +717,7 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
     let secondTurnId = "";
 
     const env = await setupEnv(
-      async (agent, request) => {
-        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+      async (_agent, request) => {
         request.own?.meanwhile?.(
           (id) => {
             secondTurnId = id;
@@ -784,18 +725,13 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
           },
           () => false,
         );
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId, paragraph: "¶0+" },
-          }),
-        );
-        request.progress?.({ kind: "said", text: "Stuck landing text." });
+        const marked = "<<note ¶0+>>\nStuck landing text.";
+        request.progress?.({ kind: "said", text: marked });
         midWrite.reached();
         await secondQueued.at;
         request.progress?.({
           kind: "answered",
-          end: { kind: "finished", reply: "Stuck landing text." },
+          end: { kind: "finished", reply: marked },
         });
         await landingEntered.at;
         request.progress?.({ kind: "taken", id: secondTurnId });
@@ -870,26 +806,18 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
       let scannedChars = 0;
       let ops = 0;
       for (let r = 0; r < count; r++) {
-        const read =
-          r === 0
-            ? null
-            : structured<{ version: string }>(
-                await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-              );
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments:
-              read === null
-                ? { mindId, paragraph: "¶0+" }
-                : { mindId, paragraph: "¶end+", version: read.version },
-          }),
-        );
-        let acc = "";
+        if (r > 0) {
+          structured(
+            await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
+          );
+        }
+        const marker = r === 0 ? "<<note ¶0+>>\n" : "<<note ¶end+>>\n";
+        let acc = marker;
+        request.progress?.({ kind: "said", text: acc, partId: `w-${r}` });
         for (let i = 0; i < target.length; i += chunkSize) {
           const delta = target.slice(i, i + chunkSize);
           acc = `${acc}${delta}`;
-          const step = { kind: "said" as const, text: acc, ...(i > 0 && { delta }) };
+          const step = { kind: "said" as const, text: acc, delta, partId: `w-${r}` };
           const chunk = measureStringWork(() => {
             request.progress?.(step);
           });
@@ -898,7 +826,10 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
         }
       }
       lastWork = { scannedChars, ops };
-      return { kind: "finished", reply: target };
+      return {
+        kind: "finished",
+        reply: `${count === 1 ? "<<note ¶0+>>" : "<<note ¶end+>>"}\n${target}`,
+      };
     });
 
     let emittedDraftChars = 0;
@@ -946,44 +877,27 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
   it("Review 1: preserves prose before a clashing writing kept in the reply across ACP-shaped final replies", async () => {
     const notice = translate("en", "agents.propose.replyFallbackChanged");
 
-    // 1a. User types in the Note while writing streams -> read_mind tells AI -> "Done."
+    // 1a. Editor busy -> read_mind tells AI -> "Done."
     {
-      const mid = gate();
-      const edited = gate();
-      const env = await setupEnv(async (agent, request) => {
-        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-        request.progress?.({ kind: "said", text: "Checking the harbour log first." });
-        const read = structured<{ version: string }>(
-          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-        );
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId, paragraph: "¶1+", version: read.version },
-          }),
-        );
-        request.progress?.({ kind: "said", text: "Clashing draft paragraph.\n" });
-        mid.reached();
-        await edited.shut;
-        refusal(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
-        request.progress?.({ kind: "said", text: "Done." });
-        return { kind: "finished", reply: "Done." };
-      });
-      const mind = await env.core.createMind({ title: "Clash Tool Done", folderId: env.folder.id });
-      const client = await connectToMind(env.core, mind.id);
-      await writeMind(client, [note("Seed line.")]);
-      await client.settled();
-      const start = await env.core.askInNote({
-        mindId: mind.id,
-        pairingId: env.pairing.id,
-        words: "Update note",
-      });
-      await mid.at;
-      await writeMind(client, [note("User typed while streaming.")]);
-      await client.settled();
-      edited.open();
-      const end = await env.waitEnd(start);
-      client.doc.destroy();
+      const env = await setupEnv(
+        async (agent, request) => {
+          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+          request.progress?.({ kind: "said", text: "Checking the harbour log first." });
+          request.progress?.({ kind: "said", text: "<<note ¶end+>>\nClashing draft paragraph.\n" });
+          refusal(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
+          request.progress?.({ kind: "said", text: "Done." });
+          return { kind: "finished", reply: "Done." };
+        },
+        { openNoteEditor: BUSY_EDITOR },
+      );
+      const mindId = await createAiOwnedNoteBefore(env, "Clash Tool Done", "Seed line.");
+      const end = await env.waitEnd(
+        await env.core.askInNote({
+          mindId,
+          pairingId: env.pairing.id,
+          words: "Update note",
+        }),
+      );
 
       expect(end.state).toBe("landed");
       expect(end.problem).toBe("writing-in-reply");
@@ -992,48 +906,28 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
       );
     }
 
-    // 1b. User types in the Note while writing streams -> read_mind tells AI -> explanation typed after
+    // 1b. Editor busy -> read_mind tells AI -> explanation typed after
     {
-      const mid = gate();
-      const edited = gate();
-      const env = await setupEnv(async (agent, request) => {
-        const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-        request.progress?.({ kind: "said", text: "Reviewed the Q2 ledger first." });
-        const read = structured<{ version: string }>(
-          await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-        );
-        structured(
-          await agent.callTool({
-            name: "start_writing",
-            arguments: { mindId, paragraph: "¶1+", version: read.version },
-          }),
-        );
-        request.progress?.({ kind: "said", text: "Second clashing draft.\n" });
-        mid.reached();
-        await edited.shut;
-        refusal(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
-        const after = "I saw your edit in the note, so I kept the draft here.";
-        request.progress?.({ kind: "said", text: after });
-        return { kind: "finished", reply: after };
-      });
-      const mind = await env.core.createMind({
-        title: "Clash Tool Typed After",
-        folderId: env.folder.id,
-      });
-      const client = await connectToMind(env.core, mind.id);
-      await writeMind(client, [note("Seed line.")]);
-      await client.settled();
-      const start = await env.core.askInNote({
-        mindId: mind.id,
-        pairingId: env.pairing.id,
-        words: "Update note",
-      });
-      await mid.at;
-      await writeMind(client, [note("User edited seed line.")]);
-      await client.settled();
-      edited.open();
-      const end = await env.waitEnd(start);
-      client.doc.destroy();
+      const env = await setupEnv(
+        async (agent, request) => {
+          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
+          request.progress?.({ kind: "said", text: "Reviewed the Q2 ledger first." });
+          request.progress?.({ kind: "said", text: "<<note ¶end+>>\nSecond clashing draft.\n" });
+          refusal(await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }));
+          const after = "I saw your edit in the note, so I kept the draft here.";
+          request.progress?.({ kind: "said", text: after });
+          return { kind: "finished", reply: after };
+        },
+        { openNoteEditor: BUSY_EDITOR },
+      );
+      const mindId = await createAiOwnedNoteBefore(env, "Clash Tool Typed After", "Seed line.");
+      const end = await env.waitEnd(
+        await env.core.askInNote({
+          mindId,
+          pairingId: env.pairing.id,
+          words: "Update note",
+        }),
+      );
 
       expect(end.state).toBe("landed");
       expect(end.problem).toBe("writing-in-reply");
@@ -1044,24 +938,11 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
 
     // 1c. Own tool ends clashing writing -> words -> read_mind tells AI -> more words
     {
-      const mid = gate();
-      const edited = gate();
       const env = await setupEnv(
         async (agent, request) => {
           const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
           request.progress?.({ kind: "said", text: "Starting with the berth numbers." });
-          const read = structured<{ version: string }>(
-            await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-          );
-          structured(
-            await agent.callTool({
-              name: "start_writing",
-              arguments: { mindId, paragraph: "¶1+", version: read.version },
-            }),
-          );
-          request.progress?.({ kind: "said", text: "Third clashing draft.\n" });
-          mid.reached();
-          await edited.shut;
+          request.progress?.({ kind: "said", text: "<<note ¶end+>>\nThird clashing draft.\n" });
           request.progress?.({
             kind: "own",
             id: "own-check-1",
@@ -1079,26 +960,16 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
           request.progress?.({ kind: "said", text: "Noted that you edited the note." });
           return { kind: "finished", reply: "Noted that you edited the note." };
         },
-        { client: "claude-code" },
+        { client: "claude-code", openNoteEditor: BUSY_EDITOR },
       );
-      const mind = await env.core.createMind({
-        title: "Clash Own Then ReadMind",
-        folderId: env.folder.id,
-      });
-      const client = await connectToMind(env.core, mind.id);
-      await writeMind(client, [note("Seed line.")]);
-      await client.settled();
-      const start = await env.core.askInNote({
-        mindId: mind.id,
-        pairingId: env.pairing.id,
-        words: "Update note",
-      });
-      await mid.at;
-      await writeMind(client, [note("User edited berth line.")]);
-      await client.settled();
-      edited.open();
-      const end = await env.waitEnd(start);
-      client.doc.destroy();
+      const mindId = await createAiOwnedNoteBefore(env, "Clash Own Then ReadMind", "Seed line.");
+      const end = await env.waitEnd(
+        await env.core.askInNote({
+          mindId,
+          pairingId: env.pairing.id,
+          words: "Update note",
+        }),
+      );
 
       expect(end.state).toBe("landed");
       expect(end.problem).toBe("writing-in-reply");
@@ -1114,23 +985,9 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
     const answer =
       "The analysis shows ferries carried 212,000 passengers, up 14% over last spring.";
     for (const kind of ["own-answer", "unoffered-answer", "own-closing"] as const) {
-      const mid = gate();
-      const edited = gate();
       const env = await setupEnv(
         async (agent, request) => {
-          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-          const read = structured<{ version: string }>(
-            await agent.callTool({ name: "read_mind", arguments: { mindId, named: true } }),
-          );
-          structured(
-            await agent.callTool({
-              name: "start_writing",
-              arguments: { mindId, paragraph: "¶1+", version: read.version },
-            }),
-          );
-          request.progress?.({ kind: "said", text: "Clashing harbour summary.\n" });
-          mid.reached();
-          await edited.shut;
+          request.progress?.({ kind: "said", text: "<<note ¶end+>>\nClashing harbour summary.\n" });
           if (kind === "unoffered-answer") {
             try {
               await agent.callTool({ name: "list_minds", arguments: {} });
@@ -1155,26 +1012,16 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
           request.progress?.({ kind: "said", text: spoken });
           return { kind: "finished", reply: spoken };
         },
-        { client: "claude-code" },
+        { client: "claude-code", openNoteEditor: BUSY_EDITOR },
       );
-      const mind = await env.core.createMind({
-        title: `Post-tool ${kind}`,
-        folderId: env.folder.id,
-      });
-      const client = await connectToMind(env.core, mind.id);
-      await writeMind(client, [note("Seed line.")]);
-      await client.settled();
-      const start = await env.core.askInNote({
-        mindId: mind.id,
-        pairingId: env.pairing.id,
-        words: "Write summary and analyze",
-      });
-      await mid.at;
-      await writeMind(client, [note("User edited seed line.")]);
-      await client.settled();
-      edited.open();
-      const end = await env.waitEnd(start);
-      client.doc.destroy();
+      const mindId = await createAiOwnedNoteBefore(env, `Post-tool ${kind}`, "Seed line.");
+      const end = await env.waitEnd(
+        await env.core.askInNote({
+          mindId,
+          pairingId: env.pairing.id,
+          words: "Write summary and analyze",
+        }),
+      );
 
       const expectedAfter = kind === "own-closing" ? "Done." : answer;
       expect(end.state, kind).toBe("landed");
@@ -1191,16 +1038,10 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
     {
       const release = gate();
       const env = await setupEnv(
-        async (agent, request) => {
-          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-          structured(
-            await agent.callTool({
-              name: "start_writing",
-              arguments: { mindId, paragraph: "¶0+" },
-            }),
-          );
-          request.progress?.({ kind: "said", text: "Held forever paragraph." });
-          return { kind: "finished", reply: "Held forever paragraph." };
+        async (_agent, request) => {
+          const marked = "<<note ¶0+>>\nHeld forever paragraph.";
+          request.progress?.({ kind: "said", text: marked });
+          return { kind: "finished", reply: marked };
         },
         {
           beforeCall: async (tool) => {
@@ -1231,16 +1072,10 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
       const entered = gate();
       const release = gate();
       const env = await setupEnv(
-        async (agent, request) => {
-          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-          structured(
-            await agent.callTool({
-              name: "start_writing",
-              arguments: { mindId, paragraph: "¶0+" },
-            }),
-          );
-          request.progress?.({ kind: "said", text: "Held nine seconds paragraph." });
-          return { kind: "finished", reply: "Held nine seconds paragraph." };
+        async (_agent, request) => {
+          const marked = "<<note ¶0+>>\nHeld nine seconds paragraph.";
+          request.progress?.({ kind: "said", text: marked });
+          return { kind: "finished", reply: marked };
         },
         {
           beforeCall: async (tool) => {
@@ -1279,16 +1114,10 @@ describe("Live reply-stream writing ten review boxes (#4392)", { timeout: 60_000
     // 3c. Held 2 s (within 8 s bound) -> lands in the Note as today.
     {
       const env = await setupEnv(
-        async (agent, request) => {
-          const mindId = request.prompt.match(/mindId: ([^)]+)\)/)?.[1] ?? "";
-          structured(
-            await agent.callTool({
-              name: "start_writing",
-              arguments: { mindId, paragraph: "¶0+" },
-            }),
-          );
-          request.progress?.({ kind: "said", text: "Held two seconds paragraph." });
-          return { kind: "finished", reply: "Held two seconds paragraph." };
+        async (_agent, request) => {
+          const marked = "<<note ¶0+>>\nHeld two seconds paragraph.";
+          request.progress?.({ kind: "said", text: marked });
+          return { kind: "finished", reply: marked };
         },
         {
           beforeCall: async (tool) => {

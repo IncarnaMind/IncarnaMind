@@ -1,6 +1,5 @@
 import type { MessageKey, MessageParams } from "../../shared/i18n";
 import { AgentRefusedError, StoppedCall, stoppedRunKey } from "./refusals";
-import { recordLandedVersion } from "./replyWritingReply";
 import {
   type ActiveReplyWriting,
   type InFlightLanding,
@@ -97,7 +96,7 @@ export function attachInFlightLanding<TTurn extends ReplyWritingTurn>(opts: {
     .then((landed) => {
       if (record.reconciled || !landed) return;
       record.landed = true;
-      recordLandedVersion(state, entry, landed);
+      state.landedCount += 1;
     })
     .catch((error: unknown) => {
       opts.clearDraft();

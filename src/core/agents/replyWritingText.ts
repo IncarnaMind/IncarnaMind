@@ -1,73 +1,72 @@
 import { markdownBlockRanges } from "../answers/markdown";
-import { hasWritingLineBreak } from "./replyWritingOpen";
+import type { NoteWritePlace } from "./replyWritingMarker";
 import {
   type ActiveReplyWriting,
+  hasNonWhitespace,
   nextCleanDelta,
   type ReplySegment,
+  type ReplyWritingLandControl,
+  type ReplyWritingLandResult,
   type ReplyWritingPart,
-  type ReplyWritingStart,
   type ReplyWritingTurn,
   type TurnReplyWritingState,
 } from "./replyWritingTypes";
 import type { DraftTargetResolver, StreamedDrafts } from "./streamedDrafts";
 
-export { hasNonWhitespace } from "./replyWritingOpen";
+export { hasNonWhitespace } from "./replyWritingTypes";
 
 export function createActiveReplyWriting<TTurn extends ReplyWritingTurn>(
   of: TTurn,
   state: TurnReplyWritingState,
-  start: ReplyWritingStart,
+  start: {
+    readonly callId: string;
+    readonly mindId: string;
+    readonly paragraph: NoteWritePlace;
+    readonly rawOpenLine: string;
+    land(text: string, control?: ReplyWritingLandControl): Promise<ReplyWritingLandResult | null>;
+  },
   segment: ReplySegment,
 ): ActiveReplyWriting<TTurn> {
-  const priorSegments: string[] = [];
-  for (const existing of state.segments) {
-    if (existing === segment) break;
-    const trimmed = existing.text.trim();
-    if (trimmed !== "") priorSegments.push(trimmed);
-  }
-  const beforeTrimmed = of.written.trim();
-  if (priorSegments.length === 0 && beforeTrimmed !== "") priorSegments.push(beforeTrimmed);
+  segment.parts = [{ text: start.rawOpenLine }];
   return {
     of,
     callId: start.callId,
     mindId: start.mindId,
     paragraph: start.paragraph,
-    version: start.version,
-    inputVersion: start.inputVersion,
     land: start.land,
-    replyBeforeStart: of.written,
-    priorSegments,
     seenToolIdsAtStart: new Set(state.seenToolIds),
     seenOwnIdsAtStart: new Set(state.seenOwnIds),
-    lateStartToolId: null,
     segment,
-    partId: undefined,
-    segmentText: "",
-    segmentLength: 0,
     chunks: [],
+    rawChunks: [start.rawOpenLine],
     emittedText: "",
-    receivedSaid: false,
     seenText: false,
-    hasLineBreak: false,
     started: false,
     toldWriting: false,
   };
 }
 
-export function appendProseSegment(
+export function appendProseChunk(
   state: TurnReplyWritingState,
-  text: string,
+  chunk: string,
   partId?: string,
-): void {
-  state.suppressEndReply = false;
-  const last = state.segments.at(-1);
-  const samePart = partId === undefined || last?.partId === undefined || partId === last.partId;
-  if (last?.kind === "prose" && samePart && text.startsWith(last.text)) {
-    last.text = text;
-    if (partId !== undefined) last.partId = partId;
-    return;
+): boolean {
+  let text = chunk;
+  if (state.trimNextProseLead) {
+    text = text.replace(/^(?:\r?\n)+/, "");
+    if (text === "") return false;
+    state.trimNextProseLead = false;
   }
-  state.segments.push({ kind: "prose", text, ...(partId !== undefined && { partId }) });
+  state.suppressEndReply = false;
+  if (state.currentProseSegment === null) {
+    const seg: ReplySegment = { kind: "prose", text, ...(partId !== undefined && { partId }) };
+    state.segments.push(seg);
+    state.currentProseSegment = seg;
+    return true;
+  }
+  state.currentProseSegment.text += text;
+  if (partId !== undefined) state.currentProseSegment.partId = partId;
+  return true;
 }
 
 function partsOf(segment: ReplySegment): ReplyWritingPart[] {
@@ -75,68 +74,80 @@ function partsOf(segment: ReplySegment): ReplyWritingPart[] {
   return segment.parts;
 }
 
-function updateCurrentPart<TTurn extends ReplyWritingTurn>(
+export function appendWritingRaw<TTurn extends ReplyWritingTurn>(
   entry: ActiveReplyWriting<TTurn>,
-  text: string,
-  partId: string | undefined,
+  delta: string,
+  startNewPart = false,
 ): void {
-  const prevLen = entry.segmentLength;
-  entry.segmentLength = text.length;
-  entry.segmentText = text;
-  if (partId !== undefined) entry.partId = partId;
+  if (delta === "") return;
   const parts = partsOf(entry.segment);
+  if (startNewPart) {
+    const prev = entry.rawChunks.at(-1) ?? "";
+    const sep = prev === "" ? "" : prev.endsWith("\n\n") ? "" : prev.endsWith("\n") ? "\n" : "\n\n";
+    entry.rawChunks.push(`${sep}${delta}`);
+    parts.push({ text: delta });
+    return;
+  }
+  const hadBody = entry.rawChunks.length > 1;
+  entry.rawChunks.push(delta);
   const last = parts.at(-1);
   if (last) {
-    if (prevLen > 0 && prevLen < text.length) {
+    const prevLen = last.text.length;
+    if (hadBody && prevLen > 0) {
       if (!last.prefixLengths) last.prefixLengths = [prevLen];
       else last.prefixLengths.push(prevLen);
     }
-    last.text = text;
+    last.text += delta;
   } else {
-    parts.push({ text });
+    parts.push({ text: delta });
   }
 }
 
-export function nextWritingDelta<TTurn extends ReplyWritingTurn>(
-  entry: ActiveReplyWriting<TTurn>,
+export function partSeparatorFor(chunks: readonly string[]): string {
+  const last = chunks.at(-1) ?? "";
+  return last === "" ? "" : last.endsWith("\n\n") ? "" : last.endsWith("\n") ? "\n" : "\n\n";
+}
+
+export function nextStreamDelta(
+  state: TurnReplyWritingState,
   text: string,
   explicitDelta?: string,
   partId?: string,
-): string | null {
-  const prevLen = entry.segmentLength;
-  const parts = partsOf(entry.segment);
+): { delta: string; isNewPart: boolean } | null {
+  const prevLen = state.rawPartLength;
   if (prevLen === 0) {
-    entry.segmentLength = text.length;
-    entry.segmentText = text;
-    entry.partId = partId;
-    parts.push({ text });
-    return text;
+    state.rawPartLength = text.length;
+    state.rawPartText = text;
+    state.partId = partId;
+    return { delta: text, isNewPart: false };
   }
-  const samePart = partId === undefined || entry.partId === undefined || partId === entry.partId;
+  const samePart = partId === undefined || state.partId === undefined || partId === state.partId;
   if (samePart) {
     if (explicitDelta !== undefined) {
       if (explicitDelta === "" && text.length === prevLen) return null;
       if (text.length === prevLen + explicitDelta.length) {
-        updateCurrentPart(entry, text, partId);
-        return explicitDelta;
+        state.rawPartLength = text.length;
+        state.rawPartText = text;
+        if (partId !== undefined) state.partId = partId;
+        return { delta: explicitDelta, isNewPart: false };
       }
     } else {
-      if (text === entry.segmentText) return null;
-      if (text.length > prevLen && text.startsWith(entry.segmentText)) {
+      if (text === state.rawPartText) return null;
+      if (text.length > prevLen && text.startsWith(state.rawPartText)) {
         const delta = text.slice(prevLen);
-        updateCurrentPart(entry, text, partId);
-        return delta;
+        state.rawPartLength = text.length;
+        state.rawPartText = text;
+        if (partId !== undefined) state.partId = partId;
+        return { delta, isNewPart: false };
       }
     }
   }
-  const joined = entry.chunks.at(-1) ?? "";
-  const sep =
-    joined === "" ? "" : joined.endsWith("\n\n") ? "" : joined.endsWith("\n") ? "\n" : "\n\n";
-  entry.segmentLength = text.length;
-  entry.segmentText = text;
-  entry.partId = partId;
-  parts.push({ text });
-  return `${sep}${text}`;
+  const finished = state.rawPartText.trim();
+  if (finished !== "") state.priorRawParts.push(finished);
+  state.rawPartLength = text.length;
+  state.rawPartText = text;
+  state.partId = partId;
+  return { delta: text, isNewPart: true };
 }
 
 const BLOCK_SEP = /^\r?\n\r?\n/;
@@ -155,17 +166,11 @@ function stripLeadingSequence(
     if (!rest.startsWith(item)) return null;
     const after = rest.slice(item.length);
     gap = leadingSpace(after);
-    // Without a streamed writing to anchor against, only strip an earlier prose part when it is
-    // separated as its own joined block, never when the writing itself starts with the same
-    // sentence on the same line (#4392).
     if (mustStartWith === undefined && !BLOCK_SEP.test(gap)) return null;
     rest = after.trimStart();
     stripped = true;
   }
   if (mustStartWith === undefined) return { rest, stripped, gap };
-  // A runner that sent the same prose twice without partIds collapses into one prior segment;
-  // keep stripping leading copies of the last prior segment while the remainder still starts
-  // with the streamed writing (#4392).
   const lastPrior = items.at(-1);
   while (lastPrior && rest.startsWith(lastPrior)) {
     const afterRaw = rest.slice(lastPrior.length);
@@ -195,9 +200,7 @@ const WORD_CHAR = /[\p{L}\p{N}]/u;
 
 /**
  * Whether words the final reply holds after the streamed writing could be a part of their own,
- * the only shape in which closing words and the writing's last part look alike. Words that go on
- * with a word, a line or an open code block, follow a line break the stream already gave, or
- * don't begin with the reply's own part separator can only be the writing (#4392).
+ * the only shape in which closing words and the writing's last part look alike (#4392).
  */
 function couldStartNewPart(written: string, tail: string, gap: string | null): boolean {
   if (/\s$/.test(written)) return false;
@@ -213,47 +216,40 @@ function couldStartNewPart(written: string, tail: string, gap: string | null): b
 }
 
 /**
- * Words the final reply holds beyond the streamed writing, which land in the Note; `alsoReply`
- * when they could as well be closing words, so they stay in the reply too rather than be lost
- * from either (#4392).
+ * Finds any unstreamed tail in `finalText` that has not yet been fed into `state.parser` (#4392).
  */
-export function finalWritingTail<TTurn extends ReplyWritingTurn>(
-  entry: ActiveReplyWriting<TTurn>,
+export function unstreamedReplyTail(
+  state: TurnReplyWritingState,
   finalText: string,
+  writingActive: boolean,
 ): { text: string; alsoReply: boolean } | null {
-  if (entry.receivedSaid) {
-    const earlierParts = (entry.segment.parts ?? [])
-      .slice(0, -1)
-      .map((each) => each.text.trim())
-      .filter((text) => text !== "");
+  if (finalText === "") return null;
+  if (state.rawPartLength > 0) {
     const {
       text: candidate,
       stripped,
       gap,
-    } = stripJoinedPrefix(finalText, [...entry.priorSegments, ...earlierParts], entry.segmentText);
-    if (candidate.length > entry.segmentText.length && candidate.startsWith(entry.segmentText)) {
-      const tail = candidate.slice(entry.segmentText.length);
-      if (couldStartNewPart(entry.segmentText, tail, stripped ? gap : null)) {
-        return { text: tail, alsoReply: true };
-      }
-      updateCurrentPart(entry, candidate, undefined);
-      return { text: tail, alsoReply: false };
+    } = stripJoinedPrefix(finalText, state.priorRawParts, state.rawPartText);
+    if (candidate.length > state.rawPartText.length && candidate.startsWith(state.rawPartText)) {
+      const tail = candidate.slice(state.rawPartText.length);
+      const alsoReply =
+        writingActive &&
+        !tail.includes("<</note>>") &&
+        couldStartNewPart(state.rawPartText, tail, stripped ? gap : null);
+      return { text: tail, alsoReply };
     }
     return null;
   }
-  const { text: afterPrior, stripped: strippedPrior } = stripJoinedPrefix(
-    finalText,
-    entry.priorSegments,
-  );
-  if (
-    afterPrior.trim() !== "" &&
-    (strippedPrior || afterPrior.trim() !== entry.replyBeforeStart.trim())
-  ) {
-    entry.segmentLength = afterPrior.length;
-    entry.segmentText = afterPrior;
-    entry.segment.parts = [{ text: afterPrior }];
-    return { text: afterPrior, alsoReply: false };
+  const trimmedFinal = finalText.trim();
+  if (trimmedFinal === "") return null;
+  if (state.priorRawParts.length === 0) {
+    return finalText.includes("<<note") ? { text: finalText, alsoReply: false } : null;
   }
+  const { text: afterPrior, stripped } = stripJoinedPrefix(finalText, state.priorRawParts);
+  const trimmedAfter = afterPrior.trim();
+  if (trimmedAfter === "") return null;
+  if (!stripped && trimmedAfter === state.priorRawParts.at(-1)) return null;
+  if (afterPrior.includes("<<note")) return { text: afterPrior, alsoReply: false };
   return null;
 }
 
@@ -261,11 +257,12 @@ export function finalWritingTail<TTurn extends ReplyWritingTurn>(
 export function keepTailInReply<TTurn extends ReplyWritingTurn>(
   entry: ActiveReplyWriting<TTurn>,
   state: TurnReplyWritingState,
-  streamed: string,
+  streamedRaw: string,
   tail: string,
 ): void {
-  entry.segment.text = streamed;
-  appendProseSegment(state, tail.trim());
+  entry.segment.text = streamedRaw;
+  state.currentProseSegment = null;
+  appendProseChunk(state, tail.trim());
 }
 
 export function applyReplyWritingDelta<TTurn extends ReplyWritingTurn>(
@@ -274,7 +271,11 @@ export function applyReplyWritingDelta<TTurn extends ReplyWritingTurn>(
   deps: {
     conversationId: string;
     drafts: StreamedDrafts;
-    resolveTarget(mindId: string, version?: string): DraftTargetResolver | null;
+    resolveTarget(
+      mindId: string,
+      version?: string,
+      versionlessInsert?: boolean,
+    ): DraftTargetResolver | null;
     cleanText?(raw: string, landed: boolean): string;
     isStopped(): boolean;
     keepsDoing(of: TTurn): boolean;
@@ -283,10 +284,15 @@ export function applyReplyWritingDelta<TTurn extends ReplyWritingTurn>(
   },
 ): void {
   if (delta === "") return;
-  entry.chunks.push(delta);
-  if (!hasWritingLineBreak(entry, delta)) return;
+  let bodyDelta = delta;
+  if (!entry.seenText) {
+    bodyDelta = delta.replace(/^(?:\r?\n)+/, "");
+    if (!hasNonWhitespace(bodyDelta)) return;
+    entry.seenText = true;
+  }
+  entry.chunks.push(bodyDelta);
   if (deps.isStopped()) return;
-  const emit = nextCleanDelta(entry, delta, deps.cleanText);
+  const emit = nextCleanDelta(entry, bodyDelta, deps.cleanText);
   if (emit === "") return;
   const first = !entry.started;
   entry.started = true;
@@ -294,11 +300,12 @@ export function applyReplyWritingDelta<TTurn extends ReplyWritingTurn>(
     conversationId: deps.conversationId,
     callId: entry.callId,
     mindId: entry.mindId,
-    ...(entry.version !== "" ? { version: entry.version } : {}),
+    versionlessInsert: true,
     changes: first
       ? [{ index: 0, paragraph: entry.paragraph, textDelta: emit }]
       : [{ index: 0, textDelta: emit }],
-    resolveTarget: (targetMindId, version) => deps.resolveTarget(targetMindId, version),
+    resolveTarget: (targetMindId, version, versionlessInsert) =>
+      deps.resolveTarget(targetMindId, version, versionlessInsert),
   });
   const of = entry.of;
   if (

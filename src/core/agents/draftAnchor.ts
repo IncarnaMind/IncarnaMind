@@ -71,6 +71,7 @@ const sameAnchor = (a: NoteDraftAnchor, b: NoteDraftAnchor): boolean =>
 export function redrawnOn(
   draft: {
     version?: string;
+    versionlessInsert?: boolean;
     parts: ReadonlyMap<
       number,
       { index: number; paragraph: string; remove: boolean; anchor: NoteDraftAnchor }
@@ -81,7 +82,7 @@ export function redrawnOn(
 ): { resolver: DraftTargetResolver; lastAnchor: NoteDraftAnchor | null } | null {
   if (!next) return null;
   if (draft.parts.size === 0) return { resolver: next, lastAnchor: draft.lastAnchor };
-  if (draft.version === undefined && !next.emptyNote) return null;
+  if (draft.version === undefined && !draft.versionlessInsert && !next.emptyNote) return null;
   let cursor: NoteDraftAnchor | null = null;
   for (const part of [...draft.parts.values()].sort((a, b) => a.index - b.index)) {
     cursor = next.resolveAnchor(part.paragraph, cursor, part.remove);
@@ -97,6 +98,7 @@ export function redrawnOn(
 export function createDraftAnchorResolver(
   inspected: ValidNoteVersion,
   emptyNote = false,
+  versionlessInsert = false,
 ): (
   paragraph: string,
   previous: NoteDraftAnchor | null,
@@ -111,7 +113,13 @@ export function createDraftAnchorResolver(
     let resolvedChange: AskedChange | undefined;
     let placed: NamedChange;
     try {
-      resolvedChange = resolveVersionedChanges(inspected, [next], NOOP_SAY, isOpening).changes[0];
+      resolvedChange = resolveVersionedChanges(
+        inspected,
+        [next],
+        NOOP_SAY,
+        isOpening,
+        versionlessInsert,
+      ).changes[0];
       if (!resolvedChange) return null;
       placed = place(resolvedChange);
     } catch (error) {

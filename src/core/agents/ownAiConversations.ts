@@ -2539,12 +2539,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       keepsDoing,
       remainingDoing: (of) => remainingDoing(of),
     });
+    let activeGrant: ConversationTurnGrant | null = null;
     const replyWriting = createReplyWritingController<Taken>({
       enabled: options.conversationFiles !== undefined,
       conversationId: conversation.id,
+      mindId: front.mindId,
+      newCallId: () => `reply-write-${options.newId()}`,
       drafts,
-      resolveTarget: (targetMindId, version) =>
-        options.draftTarget?.(pairing.id, targetMindId, front, version) ?? null,
+      resolveTarget: (m, v, vi) => options.draftTarget?.(pairing.id, m, front, v, vi) ?? null,
+      land: (m, p, t, id, c) =>
+        activeGrant?.landReplyWriting?.(m, p, t, id, c) ?? Promise.resolve(null),
       cleanText: convFiles.cleanConversationText(options.conversationFiles, conversation.id),
       isStopped: () => signal.aborted || over || lost !== null,
       unshared: () => lost === "access",
@@ -2563,7 +2567,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
       },
       onDrainTimeout: () => callStop.abort(),
     });
-    let activeGrant: ConversationTurnGrant | null = null;
     let staleModelDetected = false;
     let staleModelController: AbortController | null = null;
     let modelWasUnverified = turn.model !== undefined && !listed.has(client);
@@ -2644,7 +2647,10 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
               answered.kind === "finished" ? answered.newest : undefined,
             );
           };
-          if (replyWriting.hasActiveOrPending(closing)) {
+          if (
+            replyWriting.hasActiveOrPending(closing) ||
+            replyWriting.needsFinishOnReply(closing, answered, signal.aborted || Boolean(lost))
+          ) {
             current = null;
             trackPendingTurnEnd(
               pendingTurnEnds,
@@ -2824,18 +2830,16 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
         return;
       }
       if (step.kind === "said") {
-        if (step.delta !== undefined && replyWriting.isActive(now)) {
-          if (step.delta !== "") replyWriting.onSaid(now, step.text, step.delta, step.partId);
-          return;
-        }
-        if (!hasNonWhitespace(step.text)) return;
-        if (replyWriting.onSaid(now, step.text, step.delta, step.partId)) return;
+        const routed = replyWriting.onSaid(now, step.text, step.delta, step.partId);
+        if (routed.kind === "consumed") return;
+        const visible = routed.kind === "prose" ? routed.text : step.text;
+        if (!hasNonWhitespace(visible)) return;
         // The words of one line grow as they come; a line that doesn't start as the last did is new.
         const last = now.steps.at(-1);
-        if (last?.kind === "said" && step.text.startsWith(last.text)) last.text = step.text;
-        else now.steps.push({ kind: "said", text: step.text });
+        if (last?.kind === "said" && visible.startsWith(last.text)) last.text = visible;
+        else now.steps.push({ kind: "said", text: visible });
         const wasSaid = now.doing?.kind === "said";
-        now.written = step.text;
+        now.written = visible;
         now.doing = { kind: "said", text: "" };
         now.calledSince = false;
         const firstVisible = now.lastToldReply === "" && previewOf(now).reply.trim() !== "";
@@ -3426,11 +3430,6 @@ export function createOwnAiConversations(options: OwnAiConversationsOptions) {
           }),
           ...(call.readCursor?.replay && { replay: call.readCursor.replay }),
         });
-      } else if (call.tool === "start_writing" && call.outcome === "done") {
-        if (started) {
-          const at = of.steps.indexOf(started);
-          if (at >= 0) of.steps.splice(at, 1);
-        }
       } else {
         const step: Extract<NoteStep, { kind: "call" }> = {
           kind: "call",
