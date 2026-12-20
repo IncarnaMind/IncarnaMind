@@ -365,6 +365,48 @@ describe("the pill that asks the User's own AI", () => {
     user(NO_MODEL, agents);
     expect(await pillShown()).toEqual({ mindId: MIND, documentId: null, agents });
   });
+
+  // protects=opening a Note whose connected AI runs in-app never flashes the Ask pill before listNoteAgents resolves (#1741); fails_when=useOwnAiPillAt renders a non-null pill between listAgentsToAsk and listNoteAgents resolving
+  test("never flashes the Ask pill while listNoteAgents is still in flight for a newly opened Note", async () => {
+    const claudeCode = pairing("Claude Code", "claude-code");
+    const freshMind = "mind-fresh-pill-flash";
+    bridge.runsHere = ["claude-code"];
+    user(NO_MODEL, [claudeCode]);
+    // Seed runsHereRead as startup does, then open a brand-new Note where listNoteAgents arrives
+    // after listAgentsToAsk.
+    await pillShown();
+    await unmount?.();
+
+    let releaseNoteAgents: ((agents: AgentPairing[]) => void) | null = null;
+    const originalListNoteAgents = bridge.listNoteAgents;
+    bridge.listNoteAgents = async () =>
+      await new Promise<AgentPairing[]>((resolve) => {
+        releaseNoteAgents = resolve;
+      });
+    const seen: (OwnAiPill | null)[] = [];
+    const container = page.createElement("div", {});
+    page.body.append(container);
+    const root = createRoot(container);
+    const Probe = () => {
+      seen.push(useOwnAiPillAt(freshMind));
+      return null;
+    };
+    try {
+      await act(async () => root.render(createElement(Probe)));
+      await act(async () => undefined);
+      await act(async () => undefined);
+      expect(seen.every((each) => each === null)).toBe(true);
+      await act(async () => {
+        releaseNoteAgents?.([claudeCode]);
+      });
+      await act(async () => undefined);
+      expect(seen.every((each) => each === null)).toBe(true);
+    } finally {
+      bridge.listNoteAgents = originalListNoteAgents;
+      await act(() => root.unmount());
+      container.remove();
+    }
+  });
 });
 
 describe("the agents read again as they were (#3943)", () => {

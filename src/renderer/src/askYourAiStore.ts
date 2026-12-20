@@ -122,6 +122,54 @@ export const putNoteAgents = (key: string, agents: readonly AgentPairing[]) =>
       : { noteByMind, connectedByMind, noteAgentsKnown: true };
   });
 
+export const putAgentsPair = (
+  key: string,
+  agents: readonly AgentPairing[],
+  noteAgents?: readonly AgentPairing[],
+) =>
+  useAskable.setState((held) => {
+    const kept = sameAsHeld(held.byMind[key] ?? NO_AGENTS, agents);
+    const byMind = kept === held.byMind[key] ? held.byMind : { ...held.byMind, [key]: kept };
+    const hasNote = Array.isArray(noteAgents);
+    const keptNote = hasNote
+      ? sameAsHeld(held.noteByMind[key] ?? NO_AGENTS, noteAgents)
+      : undefined;
+    const nextKnown = held.noteAgentsKnown || hasNote;
+    const noteByMind =
+      keptNote === undefined || keptNote === held.noteByMind[key]
+        ? held.noteByMind
+        : { ...held.noteByMind, [key]: keptNote };
+    const connectedByMind = mergeForKey(
+      held.connectedByMind,
+      key,
+      kept,
+      keptNote ?? held.noteByMind[key],
+    );
+    if (
+      byMind === held.byMind &&
+      noteByMind === held.noteByMind &&
+      connectedByMind === held.connectedByMind &&
+      nextKnown === held.noteAgentsKnown
+    ) {
+      return held;
+    }
+    return {
+      byMind,
+      noteByMind,
+      connectedByMind,
+      noteAgentsKnown: nextKnown,
+      ...(!nextKnown && {
+        fallbackNoteByMind: {
+          ...held.fallbackNoteByMind,
+          [key]: sameAsHeld(
+            held.fallbackNoteByMind[key] ?? NO_AGENTS,
+            filterByRunsHere(kept, held.runsHere),
+          ),
+        },
+      }),
+    };
+  });
+
 export const putRunsHere = (runsHere: readonly string[]) =>
   useAskable.setState((held) => {
     const kept = sameAsHeld(held.runsHere, runsHere);

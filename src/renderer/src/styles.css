@@ -1945,6 +1945,10 @@
     padding: 0 max(16px, calc((100% - 784px) / 2)) 16px 16px;
     pointer-events: none;
 
+    &:not(:has(> :not(:empty))) {
+      padding-bottom: 0;
+    }
+
     &:has(.note-check, .mind-count)::before {
       content: "";
       position: absolute;
