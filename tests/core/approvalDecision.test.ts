@@ -11,10 +11,7 @@
 import { describe, expect, test } from "vitest";
 import type { ApprovalPolicyValue, ApprovalSubject, Effect } from "../../src/core";
 import { createApprovals } from "../../src/core/approvals";
-import { connectorToolEffects } from "../../src/core/connectors";
 import { createEventHub } from "../../src/core/events";
-import { createScriptRunner } from "../../src/core/skills/scripts";
-import { scriptEffects } from "../../src/core/skills/tools";
 import { migrate, openDatabase } from "../../src/core/storage";
 
 const CONNECTOR = { id: "connector-1", name: "Tides" };
@@ -44,17 +41,26 @@ const tool = (name: string): ApprovalSubject => ({
 });
 const script: ApprovalSubject = { kind: "skill-script", skillId: SKILL.skillId };
 
-/** What a Connector Tool's call can do, as its Tool declares it. */
-const connectorCall = (readOnly: boolean) =>
-  connectorToolEffects({ id: `connector:${CONNECTOR.id}`, name: CONNECTOR.name }, readOnly);
-
-/** What a Skill script's run can do on v1's Executor (sandbox level "none"), as `run_skill_script` declares it. */
-const scriptRun = (): Effect[] => {
-  const runner = createScriptRunner({
-    executor: { level: "none", run: () => Promise.reject(new Error("Nothing runs here.")) },
-  });
-  return scriptEffects(SKILL, runner.access(SKILL.skillDir));
+/** What an external tool call can do, marked read-only or not. */
+const connectorCall = (readOnly: boolean): Effect[] => {
+  const scope = {
+    kind: "service" as const,
+    serviceId: `connector:${CONNECTOR.id}`,
+    name: CONNECTOR.name,
+  };
+  return [
+    { action: readOnly ? "read" : "write", scope },
+    { action: "network", scope },
+  ];
 };
+
+/** What an unsandboxed script run can do. */
+const scriptRun = (): Effect[] => [
+  { action: "execute", scope: { kind: "skill", skillId: SKILL.skillId } },
+  { action: "read", scope: { kind: "anywhere" } },
+  { action: "write", scope: { kind: "anywhere" } },
+  { action: "network", scope: { kind: "anywhere" } },
+];
 
 /**
  * v1's outcomes. Before Effects, a Connector's Tool asked when the User chose

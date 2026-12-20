@@ -1,118 +1,103 @@
-import type { MockLanguageModelV4 } from "ai/test";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import type { Connector, Core, Keychain } from "../../src/core";
-import { logFileIn, testProcesses, tideServer, waitForState } from "../helpers/connectors";
-import {
-  createMemoryKeychain,
-  createTempDataFolder,
-  nextEvent,
-  queryDatabase,
-  startCore,
-} from "../helpers/core";
-import { connectToMind } from "../helpers/mindClient";
-import { type ModelCall, scriptedModel, scriptedModels } from "../helpers/models";
+import { DATABASE_FILE } from "../../src/core";
+import { createApprovals } from "../../src/core/approvals";
+import { createEventHub } from "../../src/core/events";
+import { migrate, openDatabase } from "../../src/core/storage";
+import { createTempDataFolder, nextEvent, queryDatabase, startCore } from "../helpers/core";
 import { importSkill, simpleSkillMd, writeFolder } from "../helpers/skills";
 
-const BOOK = "tides__book_boat";
-
-/**
- * A model that calls one of the Connector's Tools once (`book_boat` unless
- * told otherwise), then answers with what the call gave back.
- */
-function toolModel(tool = BOOK): MockLanguageModelV4 {
-  return scriptedModel((call: ModelCall) => {
-    const result = call.results.find((each) => each.tool === tool);
-    if (!result) return { text: "One moment.", calls: [{ tool, input: { place: "Dover" } }] };
-    return { text: `The Connector said: ${result.text}` };
-  });
-}
-
-interface SetUpOptions {
-  dataDir?: string;
-  keychain?: Keychain;
-  logFile?: string;
-}
-
-/**
- * A core with a local chat model, the tiny server as a ready Connector whose
- * data flow the User accepts whenever asked, and a Mind with a client.
- */
-async function setUp(model: MockLanguageModelV4, options: SetUpOptions = {}) {
-  const dataDir = options.dataDir ?? (await createTempDataFolder());
-  const core = startCore(dataDir, {
-    keychain: options.keychain ?? createMemoryKeychain(),
-    createChatModel: scriptedModels(model).createChatModel,
-    processes: testProcesses(),
-  });
-  acceptConsent(core);
-  await core.saveChatProvider({ kind: "ollama", modelId: "local-model" });
-  const logFile = options.logFile ?? logFileIn(dataDir);
-  const connector = await core.addConnector(tideServer(logFile));
-  await waitForState(core, connector.id, "ready");
-  const mind = await core.createMind({ title: "Boats" });
-  const client = await connectToMind(core, mind.id);
-  return { core, dataDir, connector, logFile, mind, client };
-}
-
-/** Accepts every consent request: these tests are about approvals, not consent. */
-function acceptConsent(core: Core) {
-  core.on("consent.requested", (request) => {
-    void core.respondToConsent(request.requestId, true);
-  });
-}
-
-describe("Approval policies", { timeout: 30_000 }, () => {
+describe("Approval policies", () => {
   test("policies follow the sync-ready rules: UUIDs, timestamps and soft deletes", async () => {
-    const { core, dataDir, connector } = await setUp(toolModel());
-    const subject = { kind: "tool", connectorId: connector.id, tool: "book_boat" } as const;
-    const policy = await core.setApprovalPolicy({ subject, policy: "always" });
-    await core.setApprovalPolicy({ subject, policy: "ask" });
+    const dataDir = await createTempDataFolder();
+    const db = openDatabase(join(dataDir, DATABASE_FILE));
+    migrate(db);
+    try {
+      const approvals = createApprovals({
+        db,
+        events: createEventHub(),
+        now: () => new Date().toISOString(),
+        owners: {
+          connectors: () => new Map([["connector-1", "Tides"]]),
+          skills: () => new Map(),
+        },
+      });
+      const subject = { kind: "tool", connectorId: "connector-1", tool: "book_boat" } as const;
+      const policy = approvals.set({ subject, policy: "always" });
+      approvals.set({ subject, policy: "ask" });
 
-    const rows = () =>
-      queryDatabase<Record<string, string | null>>(
-        dataDir,
-        "SELECT id, subject_kind, subject_id, policy, created_at, updated_at, deleted_at FROM approval_policies",
+      const rows = () =>
+        queryDatabase<Record<string, string | null>>(
+          dataDir,
+          "SELECT id, subject_kind, subject_id, policy, created_at, updated_at, deleted_at FROM approval_policies",
+        );
+      // Changing the policy updates the one row.
+      expect(rows()).toEqual([
+        {
+          id: policy?.id,
+          subject_kind: "tool",
+          subject_id: "connector-1:book_boat",
+          policy: "ask",
+          created_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/),
+          updated_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/),
+          deleted_at: null,
+        },
+      ]);
+      expect(policy?.id).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
       );
-    // Changing the policy updates the one row.
-    expect(rows()).toEqual([
-      {
-        id: policy?.id,
-        subject_kind: "tool",
-        subject_id: `${connector.id}:book_boat`,
-        policy: "ask",
-        created_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/),
-        updated_at: expect.stringMatching(/^\d{4}-\d\d-\d\dT.*Z$/),
-        deleted_at: null,
-      },
-    ]);
-    expect(policy?.id).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-    );
 
-    await core.revokeApprovalPolicy(policy?.id as string);
-    expect(rows()).toMatchObject([{ id: policy?.id, deleted_at: expect.any(String) }]);
+      approvals.revoke(policy?.id as string);
+      expect(rows()).toMatchObject([{ id: policy?.id, deleted_at: expect.any(String) }]);
+    } finally {
+      db.close();
+    }
   });
 
-  test("deleting a Connector removes its policies; added again, it is a new Connector that asks again", async () => {
-    const { core, connector, logFile } = await setUp(toolModel());
-    await core.setApprovalPolicy({
-      subject: { kind: "tool", connectorId: connector.id, tool: "book_boat" },
-      policy: "always",
-    });
+  test("removing a subject's owner removes its policies and notifies listeners", async () => {
+    const db = openDatabase(":memory:");
+    migrate(db);
+    try {
+      const events = createEventHub();
+      let present = true;
+      const approvals = createApprovals({
+        db,
+        events,
+        now: () => new Date().toISOString(),
+        owners: {
+          connectors: () => (present ? new Map([["connector-1", "Tides"]]) : new Map()),
+          skills: () => new Map(),
+        },
+      });
+      approvals.set({
+        subject: { kind: "tool", connectorId: "connector-1", tool: "book_boat" },
+        policy: "always",
+      });
+      const changed = new Promise<unknown>((resolve) => {
+        const stop = events.on("approvals.changed", (list) => {
+          stop();
+          resolve(list);
+        });
+      });
+      present = false;
+      approvals.forgetConnector("connector-1");
 
-    const changed = nextEvent(core, "approvals.changed");
-    await core.deleteConnector(connector.id);
-
-    expect(await changed).toEqual([]);
-    expect(await core.listApprovalPolicies()).toEqual([]);
-    const again: Connector = await core.addConnector(tideServer(logFile));
-    expect(await core.listApprovalPolicies()).toEqual([]);
-    expect(again.id).not.toBe(connector.id);
+      expect(await changed).toEqual([]);
+      expect(approvals.list()).toEqual([]);
+    } finally {
+      db.close();
+    }
   });
 
   test("a policy needs a subject that exists, and a valid value", async () => {
-    const { core, connector } = await setUp(toolModel());
-    const tool = { kind: "tool", connectorId: connector.id, tool: "book_boat" } as const;
+    const core = startCore(await createTempDataFolder());
+    const sources = await createTempDataFolder();
+    const skill = await importSkill(
+      core,
+      await writeFolder(sources, "tide-tables", {
+        "SKILL.md": simpleSkillMd("tide-tables", "Read tide tables."),
+      }),
+    );
 
     await expect(
       core.setApprovalPolicy({
@@ -121,7 +106,10 @@ describe("Approval policies", { timeout: 30_000 }, () => {
       }),
     ).rejects.toThrow(/Connector doesn’t exist/);
     await expect(
-      core.setApprovalPolicy({ subject: tool, policy: "sometimes" as never }),
+      core.setApprovalPolicy({
+        subject: { kind: "skill-script", skillId: skill.id },
+        policy: "sometimes" as never,
+      }),
     ).rejects.toThrow(/policy must be/);
     await expect(
       core.setApprovalPolicy({ subject: { kind: "plugin" } as never, policy: "always" }),
@@ -133,8 +121,8 @@ describe("Approval policies", { timeout: 30_000 }, () => {
     await core.respondToApproval("no-such-request", "deny");
   });
 
-  test("the policy model also covers a Skill's scripts (#41): always run, once the risk is accepted, listed under the Skill's name", async () => {
-    const { core } = await setUp(toolModel());
+  test("the policy model covers a template's script subject: always run, once the risk is accepted, listed under its name", async () => {
+    const core = startCore(await createTempDataFolder());
     const sources = await createTempDataFolder();
     const skill = await importSkill(
       core,
@@ -150,6 +138,7 @@ describe("Approval policies", { timeout: 30_000 }, () => {
       /Confirm the risk warning/,
     );
     expect(await core.listApprovalPolicies()).toEqual([]);
+    const changed = nextEvent(core, "approvals.changed");
     expect(
       await core.setApprovalPolicy({ subject, policy: "always", riskAccepted: true }),
     ).toMatchObject({
@@ -157,6 +146,7 @@ describe("Approval policies", { timeout: 30_000 }, () => {
       policy: "always",
       ownerName: "tide-tables",
     });
+    expect(await changed).toHaveLength(1);
 
     await core.removeSkill(skill.id);
     expect(await core.listApprovalPolicies()).toEqual([]);

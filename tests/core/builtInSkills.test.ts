@@ -100,119 +100,6 @@ describe("The built-in Skills", () => {
       expect(body).not.toMatch(/^\|/m);
     }
   });
-
-  test("each does its own task: a summary, a review by theme, and a report from the Mind", async () => {
-    const summary = (await shipped("summarise-document")).body;
-    // A paper keeps its claims, method and limitations,
-    for (const section of ["Key claims", "Methods or approach", "Limitations"]) {
-      expect(summary).toContain(section);
-    }
-    // an agreement gets its own sections (#1175),
-    for (const section of ["Parties", "Term", "Obligations", "Notice and termination"]) {
-      expect(summary).toContain(section);
-    }
-    // no kind of Document takes another's, and no heading stands over nothing.
-    expect(summary).toContain("a contract has no Methods or Limitations");
-    expect(summary).toContain("is left out whole: no heading, and no line saying it is missing");
-    // one rule for a missing section: search again, then leave it out; no line in the introduction,
-    expect(summary).toContain(
-      "search again with the Document's own words before you leave that section out",
-    );
-    expect(summary).not.toContain("in one sentence in the introduction");
-    // and several Documents each in the structure for its kind.
-    expect(summary).toContain("each in the structure for its kind but shorter");
-    expect(summary).toContain("Search scope");
-
-    const review = (await shipped("literature-review")).body;
-    expect(review).toContain("organised by theme, never a summary of one Document after another");
-    for (const section of ["Agreements and disagreements", "Gaps", "Conclusion"]) {
-      expect(review).toContain(`**${section}**`);
-    }
-    expect(review).toContain("search_documents");
-
-    const report = (await shipped("mind-to-report")).body;
-    for (const section of ["Title", "Summary", "Sections", "Conclusion"]) {
-      expect(report).toContain(`**${section}**`);
-    }
-    // Citations in the Mind reach the model as plain references: keep them, invent none.
-    expect(report).toContain("[Attention Is All You Need, p. 3]");
-    expect(report).toContain("Never invent a source");
-  });
-
-  /**
-   * The finance and law Skills (#1938), and the instructions each matter's case
-   * turns on: the elements the note must hold, and what to say when the record
-   * lacks one. The hand run in eval/skills uses the same matters in both
-   * languages.
-   */
-  const FINANCE_AND_LAW = [
-    {
-      name: "covenant-summary",
-      terms: [
-        "financial covenant",
-        "Its level",
-        "The latest figure",
-        "Keep the level and the latest figure apart",
-        "isn't in the Documents",
-      ],
-    },
-    {
-      name: "cim-red-flags",
-      terms: [
-        "confidential information memorandum",
-        "The claim",
-        "What the Documents show",
-        "Why it is a red flag",
-        "A red flag always cites the CIM's claim",
-        "unsupported",
-      ],
-    },
-    {
-      name: "earnings-review",
-      terms: ["Against the prior period", "Against guidance", "percentage point"],
-    },
-    {
-      name: "credit-memo-outline",
-      terms: [
-        "Executive summary",
-        "Borrower and group",
-        "Transaction",
-        "Financial analysis",
-        "Risks and mitigants",
-        "Recommendation",
-        "left out whole",
-      ],
-    },
-    {
-      name: "deposition-summary",
-      terms: [
-        "page and line",
-        "The topic",
-        "The points",
-        "Conflicts",
-        "Never give a page or line the transcript doesn't show",
-      ],
-    },
-    {
-      name: "chronology",
-      terms: [
-        "date order",
-        "The date",
-        "The event",
-        "Undated",
-        "Never infer a date from a file's metadata",
-        "they differ",
-      ],
-    },
-  ] as const;
-
-  test.each(FINANCE_AND_LAW)("$name holds its matter's case", async ({ name, terms }) => {
-    const { body } = await shipped(name);
-    for (const term of terms) expect(body).toContain(term);
-    // A record that doesn't support part of the Question is said plainly, never filled in.
-    expect(body).toContain("say so plainly");
-    expect(body).toMatch(/Cite every (?:figure|filled fact|point|event)|Cite the CIM's claim/);
-  });
 });
 
 describe("Installing the built-in Skills", () => {
@@ -258,7 +145,6 @@ describe("Installing the built-in Skills", () => {
     const skills = await core.listSkills();
     const starter = named(skills, "meeting-sales");
     expect(starter.meetingTemplate).toBe(true);
-    expect(named(skills, "literature-review").meetingTemplate).toBe(false);
     const copy = await core.duplicateSkill(starter.id);
     const draft = await core.getSkillDraft(copy.id);
     expect(draft.steps).toContain("Pricing and terms discussed");
@@ -307,34 +193,34 @@ describe("Installing the built-in Skills", () => {
     const first = startWithBuiltIns(dataDir, builtIns, {
       now: tickingClock("2026-10-06T09:00:00.000Z"),
     });
-    const review = named(await first.listSkills(), "literature-review");
+    const review = named(await first.listSkills(), "meeting-board");
     const turnedOff = await first.setSkillEnabled(review.id, false);
     const before = await first.listSkills();
     first.close();
 
-    // The newer version: new instructions and description for one Skill, and a reference file.
-    const instructions = join(builtIns, "literature-review", "SKILL.md");
+    // The newer version: new instructions and description for one template, and a reference file.
+    const instructions = join(builtIns, "meeting-board", "SKILL.md");
     const old = await readFile(instructions, "utf8");
     await writeFile(
       instructions,
       old
-        .replace(/^description: .*$/m, "description: Reviews the literature, second edition.")
+        .replace(/^description: .*$/m, "description: Board minutes, second edition.")
         .replace(/^# .*$/m, "$&\n\nREVIEW-V2: read references/themes.md first."),
     );
-    await mkdir(join(builtIns, "literature-review", "references"));
-    await writeFile(join(builtIns, "literature-review", "references", "themes.md"), "Themes.\n");
+    await mkdir(join(builtIns, "meeting-board", "references"));
+    await writeFile(join(builtIns, "meeting-board", "references", "themes.md"), "Themes.\n");
 
     const second = startWithBuiltIns(dataDir, builtIns, {
       now: tickingClock("2026-10-07T09:00:00.000Z"),
     });
     const after = await second.listSkills();
     expect(after.map((skill) => skill.id)).toEqual(before.map((skill) => skill.id));
-    const updated = named(after, "literature-review");
+    const updated = named(after, "meeting-board");
     expect(updated).toMatchObject({
       id: review.id,
       builtIn: true,
       enabled: false,
-      description: "Reviews the literature, second edition.",
+      description: "Board minutes, second edition.",
       files: [
         { path: "SKILL.md", script: false },
         { path: "references/themes.md", script: false },
@@ -351,60 +237,58 @@ describe("Installing the built-in Skills", () => {
     expect(await readdir(join(dataDir, "skills", ".incoming"))).toEqual([]);
   });
 
-  test("a built-in Skill whose files went missing from the data folder gets them back at the next start", async () => {
+  test("a built-in template whose files went missing from the data folder gets them back at the next start", async () => {
     const dataDir = await createTempDataFolder();
     const first = startWithBuiltIns(dataDir);
-    const summary = named(await first.listSkills(), "summarise-document");
+    const summary = named(await first.listSkills(), "meeting-team");
     first.close();
     await rm(join(dataDir, "skills", summary.id, "SKILL.md"));
 
     const second = startWithBuiltIns(dataDir);
-    expect(named(await second.listSkills(), "summarise-document").id).toBe(summary.id);
-    expect(await storedFile(dataDir, summary)).toBe((await shipped("summarise-document")).text);
+    expect(named(await second.listSkills(), "meeting-team").id).toBe(summary.id);
+    expect(await storedFile(dataDir, summary)).toBe((await shipped("meeting-team")).text);
   });
 
-  test("a removed built-in Skill stays removed, through updates too, until the User restores the built-in Skills", async () => {
+  test("a removed built-in template stays removed, through updates too, until the User restores the built-in templates", async () => {
     const builtIns = await copyBuiltInSkills();
     const dataDir = await createTempDataFolder();
     const first = startWithBuiltIns(dataDir, builtIns);
-    const summary = named(await first.listSkills(), "summarise-document");
+    const summary = named(await first.listSkills(), "meeting-team");
     await first.removeSkill(summary.id);
-    expect(await first.listRemovedBuiltInSkills()).toEqual(["summarise-document"]);
+    expect(await first.listRemovedBuiltInSkills()).toEqual(["meeting-team"]);
     first.close();
 
     // Restarted, then updated: still removed.
     const second = startWithBuiltIns(dataDir, builtIns);
     expect((await second.listSkills()).map((skill) => skill.name)).toEqual(
-      BUILT_IN_SKILL_NAMES.filter((name) => name !== "summarise-document"),
+      BUILT_IN_SKILL_NAMES.filter((name) => name !== "meeting-team"),
     );
     second.close();
-    const instructions = join(builtIns, "summarise-document", "SKILL.md");
+    const instructions = join(builtIns, "meeting-team", "SKILL.md");
     await writeFile(
       instructions,
       (await readFile(instructions, "utf8")).replace(/^# .*$/m, "$&\n\nSUMMARY-V2."),
     );
     const third = startWithBuiltIns(dataDir, builtIns);
-    expect((await third.listSkills()).map((skill) => skill.name)).not.toContain(
-      "summarise-document",
-    );
-    expect(await third.listRemovedBuiltInSkills()).toEqual(["summarise-document"]);
+    expect((await third.listSkills()).map((skill) => skill.name)).not.toContain("meeting-team");
+    expect(await third.listRemovedBuiltInSkills()).toEqual(["meeting-team"]);
 
     // Restored: installed again, turned on, with this version's files.
     const changed = nextEvent(third, "skills.changed");
     const restored = await third.restoreBuiltInSkills();
     expect(restored).toEqual([
-      expect.objectContaining({ name: "summarise-document", builtIn: true, enabled: true }),
+      expect.objectContaining({ name: "meeting-team", builtIn: true, enabled: true }),
     ]);
     expect((await changed).map((skill) => skill.name)).toEqual(BUILT_IN_SKILL_NAMES);
     expect(await storedFile(dataDir, restored[0] as Skill)).toContain("SUMMARY-V2.");
     expect(await third.listRemovedBuiltInSkills()).toEqual([]);
     expect(await third.restoreBuiltInSkills()).toEqual([]);
-    // The removal stays recorded (a deleted row); the restored Skill is a new one.
+    // The removal stays recorded (a deleted row); the restored template is a new one.
     expect(
       queryDatabase<{ deleted: number }>(
         dataDir,
         "SELECT deleted_at IS NOT NULL AS deleted FROM skills WHERE name = ? ORDER BY created_at, deleted_at IS NULL",
-        ["summarise-document"],
+        ["meeting-team"],
       ),
     ).toEqual([{ deleted: 1 }, { deleted: 0 }]);
     third.close();
@@ -413,14 +297,14 @@ describe("Installing the built-in Skills", () => {
     expect((await fourth.listSkills()).map((skill) => skill.name)).toEqual(BUILT_IN_SKILL_NAMES);
   });
 
-  test("a Skill of the User's with a built-in Skill's name is left alone, and not offered for restoring", async () => {
+  test("a template of the User's with a built-in template's name is left alone, and not offered for restoring", async () => {
     const dataDir = await createTempDataFolder();
     const sources = await createTempDataFolder();
     const before = startCore(dataDir);
     const mine = await importSkill(
       before,
       await writeFolder(sources, "summary", {
-        "SKILL.md": simpleSkillMd("summarise-document", "My own way of summarising."),
+        "SKILL.md": simpleSkillMd("meeting-team", "My own team sync."),
       }),
     );
     before.close();
@@ -428,25 +312,25 @@ describe("Installing the built-in Skills", () => {
     const core = startWithBuiltIns(dataDir);
     const skills = await core.listSkills();
     expect(skills.map((skill) => [skill.name, skill.builtIn])).toEqual(
-      BUILT_IN_SKILL_NAMES.map((name) => [name, name !== "summarise-document"]),
+      BUILT_IN_SKILL_NAMES.map((name) => [name, name !== "meeting-team"]),
     );
-    expect(named(skills, "summarise-document")).toEqual(mine);
+    expect(named(skills, "meeting-team")).toEqual(mine);
     expect(await core.listRemovedBuiltInSkills()).toEqual([]);
   });
 });
 
-describe("Built-in Skills are the app's", () => {
+describe("Built-in templates are the app's", () => {
   test("importing can't replace one; duplicating it makes a copy that is the User's own", async () => {
     const dataDir = await createTempDataFolder();
     const sources = await createTempDataFolder();
     const core = startWithBuiltIns(dataDir);
-    const review = named(await core.listSkills(), "literature-review");
-    const app = await shipped("literature-review");
+    const review = named(await core.listSkills(), "meeting-board");
+    const app = await shipped("meeting-board");
 
     const refused = await previewRefused(
       core,
       await writeFolder(sources, "review", {
-        "SKILL.md": simpleSkillMd("literature-review", "Edited in place."),
+        "SKILL.md": simpleSkillMd("meeting-board", "Edited in place."),
       }),
     );
     expect(refused).toMatchObject({ kind: "built-in-name", path: "SKILL.md", field: "name" });
@@ -455,7 +339,7 @@ describe("Built-in Skills are the app's", () => {
     const changed = nextEvent(core, "skills.changed");
     const copy = await core.duplicateSkill(review.id);
     expect(copy).toMatchObject({
-      name: "literature-review-copy",
+      name: "meeting-board-copy",
       builtIn: false,
       enabled: true,
       description: review.description,
@@ -463,59 +347,57 @@ describe("Built-in Skills are the app's", () => {
       files: [{ path: "SKILL.md", script: false }],
     });
     expect(copy.id).not.toBe(review.id);
-    expect((await changed).map((skill) => skill.name)).toContain("literature-review-copy");
+    expect((await changed).map((skill) => skill.name)).toContain("meeting-board-copy");
     // The same instructions, under the copy's name.
     const copied = parseSkillMd(await storedFile(dataDir, copy));
     if (!copied.ok) throw new Error(copied.message);
-    expect(copied.frontmatter).toEqual({ ...app.frontmatter, name: "literature-review-copy" });
+    expect(copied.frontmatter).toEqual({ ...app.frontmatter, name: "meeting-board-copy" });
     expect(copied.body).toBe(app.body);
-    expect((await core.duplicateSkill(review.id)).name).toBe("literature-review-copy-2");
+    expect((await core.duplicateSkill(review.id)).name).toBe("meeting-board-copy-2");
 
-    // The copy is the User's: importing a Skill of its name replaces it.
+    // The copy is the User's: importing a template of its name replaces it.
     const preview = await previewOk(
       core,
       await writeFolder(sources, "mine", {
-        "SKILL.md": simpleSkillMd("literature-review-copy", "My review."),
+        "SKILL.md": simpleSkillMd("meeting-board-copy", "My board notes."),
       }),
     );
     expect(preview.replaces?.id).toBe(copy.id);
-    expect((await core.importSkill(preview.importId)).description).toBe("My review.");
-    expect(named(await core.listSkills(), "literature-review")).toEqual(review);
+    expect((await core.importSkill(preview.importId)).description).toBe("My board notes.");
+    expect(named(await core.listSkills(), "meeting-board")).toEqual(review);
   });
 
-  test("once removed, its name is free for a Skill of the User's, which restoring leaves alone", async () => {
+  test("once removed, its name is free for a template of the User's, which restoring leaves alone", async () => {
     const dataDir = await createTempDataFolder();
     const sources = await createTempDataFolder();
     const core = startWithBuiltIns(dataDir);
-    const report = named(await core.listSkills(), "mind-to-report");
+    const report = named(await core.listSkills(), "meeting-client");
     await core.removeSkill(report.id);
 
     const folder = await writeFolder(sources, "report", {
-      "SKILL.md": simpleSkillMd("mind-to-report", "My own report."),
+      "SKILL.md": simpleSkillMd("meeting-client", "My own client call."),
     });
     // Restored between the preview and the import: the import is refused.
     const early = await previewOk(core, folder);
     expect(early.replaces).toBeNull();
     await core.restoreBuiltInSkills();
     await expect(core.importSkill(early.importId)).rejects.toThrow(InvalidInputError);
-    expect(named(await core.listSkills(), "mind-to-report").builtIn).toBe(true);
+    expect(named(await core.listSkills(), "meeting-client").builtIn).toBe(true);
 
-    // Removed again, the User's Skill takes the name, and restoring skips it.
-    await core.removeSkill(named(await core.listSkills(), "mind-to-report").id);
+    // Removed again, the User's template takes the name, and restoring skips it.
+    await core.removeSkill(named(await core.listSkills(), "meeting-client").id);
     const mine = await importSkill(core, folder);
-    expect(mine).toMatchObject({ name: "mind-to-report", builtIn: false });
+    expect(mine).toMatchObject({ name: "meeting-client", builtIn: false });
     expect(await core.listRemovedBuiltInSkills()).toEqual([]);
     expect(await core.restoreBuiltInSkills()).toEqual([]);
-    expect(named(await core.listSkills(), "mind-to-report")).toEqual(mine);
+    expect(named(await core.listSkills(), "meeting-client")).toEqual(mine);
   });
 
-  test("meetingTemplatesOnly scopes removed listing and restore to meeting templates, leaving removed non-meeting Skills removed", async () => {
+  test("meetingTemplatesOnly scopes removed listing and restore to meeting templates", async () => {
     const dataDir = await createTempDataFolder();
     const core = startWithBuiltIns(dataDir);
     const team = named(await core.listSkills(), "meeting-team");
-    const summary = named(await core.listSkills(), "summarise-document");
     await core.removeSkill(team.id);
-    await core.removeSkill(summary.id);
 
     expect(await core.listRemovedBuiltInSkills({ meetingTemplatesOnly: true })).toEqual([
       "meeting-team",
@@ -525,10 +407,6 @@ describe("Built-in Skills are the app's", () => {
       { name: "meeting-team", builtIn: true, enabled: true, meetingTemplate: true },
     ]);
     expect(await core.listRemovedBuiltInSkills({ meetingTemplatesOnly: true })).toEqual([]);
-    expect(await core.listRemovedBuiltInSkills()).toEqual(["summarise-document"]);
-    expect((await core.listSkills()).some((skill) => skill.name === "summarise-document")).toBe(
-      false,
-    );
   });
 });
 

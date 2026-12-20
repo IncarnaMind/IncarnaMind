@@ -8,11 +8,7 @@ import type {
 } from "../../src/core";
 import { type AnswerTools, createAiSdkAnswerEngine } from "../../src/core/answers/engine";
 import { createApprovals, type ToolCallToApprove } from "../../src/core/approvals";
-import { connectorToolEffects } from "../../src/core/connectors";
 import { createEventHub } from "../../src/core/events";
-import { declaredAccess } from "../../src/core/execution";
-import { createScriptRunner } from "../../src/core/skills/scripts";
-import { scriptEffects, skillTools } from "../../src/core/skills/tools";
 import { migrate, openDatabase } from "../../src/core/storage";
 import type { Tool } from "../../src/core/tools";
 import { setTextOrigin, textOriginOf } from "../../src/shared/textOrigins";
@@ -55,17 +51,32 @@ const tool = (name: string): ApprovalSubject => ({
 });
 const script: ApprovalSubject = { kind: "skill-script", skillId: SKILL.skillId };
 
-/** What a Connector Tool's call can do, as its Tool declares it. */
-const connectorCall = (readOnly: boolean) =>
-  connectorToolEffects({ id: `connector:${CONNECTOR.id}`, name: CONNECTOR.name }, readOnly);
-
-/** What a Skill script's run can do at a sandbox level, as `run_skill_script` declares it. */
-const scriptRun = (level: "none" | "os"): Effect[] => {
-  const runner = createScriptRunner({
-    executor: { level, run: () => Promise.reject(new Error("Nothing runs here.")) },
-  });
-  return scriptEffects(SKILL, runner.access(SKILL.skillDir));
+/** What an external tool call can do, marked read-only or not. */
+const connectorCall = (readOnly: boolean): Effect[] => {
+  const scope = {
+    kind: "service" as const,
+    serviceId: `connector:${CONNECTOR.id}`,
+    name: CONNECTOR.name,
+  };
+  return [
+    { action: readOnly ? "read" : "write", scope },
+    { action: "network", scope },
+  ];
 };
+
+/** What a script run can do at a sandbox level. */
+const scriptRun = (level: "none" | "os"): Effect[] =>
+  level === "none"
+    ? [
+        { action: "execute", scope: { kind: "skill", skillId: SKILL.skillId } },
+        { action: "read", scope: { kind: "anywhere" } },
+        { action: "write", scope: { kind: "anywhere" } },
+        { action: "network", scope: { kind: "anywhere" } },
+      ]
+    : [
+        { action: "execute", scope: { kind: "skill", skillId: SKILL.skillId } },
+        { action: "read", scope: { kind: "skill", skillId: SKILL.skillId } },
+      ];
 
 describe('After third-party text, a Tool-level "always" doesn\'t cover writes or sends', () => {
   const book = tool("book_boat");
@@ -249,21 +260,7 @@ const bookTool: Tool = {
   call: async () => "Booked a boat trip from Dover.",
 };
 
-/** Every other kind of Tool an Answer can be offered: the Skills', a Skill script, and a Connector's. */
-const everyOtherTool = (): Tool[] => [
-  ...skillTools({
-    loadable: true,
-    skill: (name) =>
-      name === "tide-tables" ? { skillId: "skill-1", skillDir: "/skills/1" } : null,
-    useSkill: async (name) => `The Skill ${name}.`,
-    readSkillFile: async (skill, path) => `${skill}/${path}`,
-    scripts: {
-      access: () => declaredAccess("none", { read: [], write: [], network: "none" }),
-      run: async () => "Exit code 0.",
-    },
-  }),
-  bookTool,
-];
+const everyOtherTool = (): Tool[] => [bookTool];
 
 /** Runs the engine with a model that searches, then books, then writes; returns what each model call was offered and what the gate saw. */
 async function runEngine(request: {
@@ -316,15 +313,7 @@ describe("Tool sets per Run", () => {
     const { offered } = await runEngine({ documents: oneDocument() });
 
     expect([...(offered[0] ?? [])].sort()).toEqual(
-      [
-        "cite",
-        "read_document",
-        "read_skill_file",
-        "run_skill_script",
-        "search_documents",
-        BOOKING.tool,
-        "use_skill",
-      ].sort(),
+      ["cite", "read_document", "search_documents", BOOKING.tool].sort(),
     );
   });
 });
