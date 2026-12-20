@@ -6,6 +6,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import {
   inspectWalCommit,
   migrationKillMoments,
+  needsSeededMigrationWork,
   seedPendingTaskRuns,
 } from "../../e2e/upgrade/walInspect";
 import { taskMigrations } from "../../src/core/storage/taskMigrations";
@@ -131,6 +132,16 @@ describe("upgrade WAL inspection and migration workload seeding", () => {
     }
 
     expect(seedPendingTaskRuns(dir, 196, 25)).toBeNull();
+  });
+
+  test("needsSeededMigrationWork requires both sufficient span and real uncommitted WAL spill", () => {
+    expect(needsSeededMigrationWork(null, 0)).toBe(true);
+    expect(needsSeededMigrationWork(1, 24_776)).toBe(true);
+    // Windows 15.6 ms timer jitter can report 32 ms across a 10-page commit with only 56 B uncommitted.
+    expect(needsSeededMigrationWork(32, 56)).toBe(true);
+    expect(needsSeededMigrationWork(24, 5_000_000)).toBe(true);
+    expect(needsSeededMigrationWork(25, 1_000_000)).toBe(false);
+    expect(needsSeededMigrationWork(120, 15_000_000)).toBe(false);
   });
 
   test("migrationKillMoments spreads delays strictly inside preCommitMs without overshooting tiny spans", () => {

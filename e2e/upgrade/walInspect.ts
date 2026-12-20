@@ -24,6 +24,25 @@ const WAL_MAGIC_BE = 0x377f0683;
 export const MIGRATION_WORK_ROWS = 6_000;
 const MIGRATION_WORK_PAYLOAD_BYTES = 3_500;
 export const TASK_STOP_MIGRATION_VERSION = 196;
+export const MIN_PRECOMMIT_MS = 25;
+export const MIN_PRECOMMIT_UNCOMMITTED_BYTES = 1_000_000;
+
+/**
+ * Whether `clean-en`'s migration needs seeded work on `killed-migration`'s staging copy.
+ * Requires both a measurable pre-commit span (`>= 25 ms`) and real cache spill (`>= 1 MB` of
+ * uncommitted WAL frames) so coarse OS timer ticks on a 10-page commit (e.g. Windows 15.6 ms
+ * `setInterval` seeing 56 B across 32 ms) never skip seeding.
+ */
+export function needsSeededMigrationWork(
+  preCommitWalMs: number | null,
+  peakUncommittedWalBytes: number,
+): boolean {
+  return (
+    preCommitWalMs === null ||
+    preCommitWalMs < MIN_PRECOMMIT_MS ||
+    peakUncommittedWalBytes < MIN_PRECOMMIT_UNCOMMITTED_BYTES
+  );
+}
 
 export interface WalInspectResult {
   size: number;

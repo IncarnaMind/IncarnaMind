@@ -407,12 +407,19 @@ export async function killDuringMigration(
           reject(new Error("Timed out waiting for migration write to incarnamind.db / -wal."));
           return;
         }
-        const walNow = liveSizeSafe(walPath);
-        const dbNow = statSafe(dbPath);
         if (firstWriteAt === null) {
+          const walNow = liveSizeSafe(walPath);
+          const dbNow = statSafe(dbPath);
           if (walNow > walBefore) {
             firstWriteAt = performance.now();
             triggeredBy = "wal";
+            if (delayMs <= 0) {
+              walBytesAtKill = walNow;
+              elapsedAfterFirstWriteMs = 0;
+              copy.kill("SIGKILL");
+              resolve();
+              return;
+            }
           } else if (
             dbNow &&
             dbBefore &&
@@ -420,15 +427,26 @@ export async function killDuringMigration(
           ) {
             firstWriteAt = performance.now();
             triggeredBy = "db";
+            if (delayMs <= 0) {
+              walBytesAtKill = walNow;
+              elapsedAfterFirstWriteMs = 0;
+              copy.kill("SIGKILL");
+              resolve();
+              return;
+            }
           }
-        }
-        if (firstWriteAt !== null) {
+        } else {
           const elapsed = performance.now() - firstWriteAt;
           if (elapsed >= delayMs) {
-            walBytesAtKill = walNow;
+            walBytesAtKill = liveSizeSafe(walPath);
             elapsedAfterFirstWriteMs = Math.round(elapsed * 10) / 10;
             copy.kill("SIGKILL");
             resolve();
+            return;
+          }
+          const remaining = delayMs - elapsed;
+          if (remaining > 5) {
+            setTimeout(tick, Math.floor(remaining / 2));
             return;
           }
         }

@@ -35,16 +35,16 @@ import {
 } from "./layout";
 import { attachCheckpoints, countsOf, type Manifest, takeManifest } from "./manifest";
 import { copyTree, restore as restoreTo } from "./restore";
-import { migrationKillMoments, seedPendingTaskRuns } from "./walInspect";
+import { migrationKillMoments, needsSeededMigrationWork, seedPendingTaskRuns } from "./walInspect";
 
 const WORK = join(UPGRADE_ROOT, "work");
 const REPORT = join(UPGRADE_ROOT, "upgrade-report.json");
 const SETTLED = ["ready", "failed", "no-text", "unreadable"];
 const NEARLY_FULL_TARGET_BYTES = 8_000_000;
 const NEARLY_FULL_MAX_FREE_BYTES = 12_000_000;
-const MIN_PRECOMMIT_MS = 25;
 
 let cleanEnPreCommitMs: number | null = null;
+let cleanEnPeakUncommittedBytes = 0;
 let cleanEnSchemaAfter: number | null = null;
 
 async function sizeOf(path: string): Promise<number> {
@@ -473,6 +473,7 @@ for (const profile of Object.keys(PROFILES) as ProfileName[]) {
     );
     if (profile === "en") {
       cleanEnPreCommitMs = migrationTiming.preCommitWalMs;
+      cleanEnPeakUncommittedBytes = migrationTiming.peakUncommittedWalBytes;
       cleanEnSchemaAfter = schemaAfter;
     }
     await copyTree(base, join(SNAPSHOTS, `migrated-${profile}`));
@@ -567,6 +568,12 @@ test("killed while bringing the data up to date, then opened again", async () =>
   const cleanPreCommit =
     cleanEnPreCommitMs ??
     (typeof cleanEntry?.preCommitWalMs === "number" ? cleanEntry.preCommitWalMs : null);
+  const cleanPeakUncommitted =
+    cleanEnPreCommitMs !== null
+      ? cleanEnPeakUncommittedBytes
+      : typeof cleanEntry?.peakUncommittedWalBytes === "number"
+        ? cleanEntry.peakUncommittedWalBytes
+        : 0;
   const extraEnv = await standInEnv();
   const kills: {
     moment: string;
@@ -598,7 +605,7 @@ test("killed while bringing the data up to date, then opened again", async () =>
 
   try {
     await restore("clean-en", migrationBase);
-    if (cleanPreCommit === null || cleanPreCommit < MIN_PRECOMMIT_MS) {
+    if (needsSeededMigrationWork(cleanPreCommit, cleanPeakUncommitted)) {
       const seeded = seedPendingTaskRuns(join(migrationBase, "data"), targetSchemaVersion);
       if (seeded !== null) {
         await restoreTo(migrationBase, base);
