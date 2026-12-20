@@ -41,7 +41,7 @@ const buildReportCheckInputSchema = (
     ? "Or the id of a run_analysis result it rests on (sheets, CSVs, or Library lists only)."
     : "Or the id of a run_analysis result it rests on.";
   const workingDesc = withFileQuotes
-    ? "Or, for a figure worked out from at most 8 source numbers, its working: IncarnaMind confirms each number in its quote and that the expression gives the figure. For aggregates over many entries or text files, verify from the files and cite deciding or boundary quotes in cites instead."
+    ? "Or, for a figure worked out from at most 12 source numbers, its working: IncarnaMind confirms each number in its quote and that the expression gives the figure. For aggregates over many entries or text files, verify from the files and cite deciding or boundary quotes in cites instead."
     : "Or, for a figure you worked out yourself from numbers Passages give, its working: IncarnaMind confirms each number in its quote and that the expression gives the figure.";
   return z.object({
     mindId: z.string(),

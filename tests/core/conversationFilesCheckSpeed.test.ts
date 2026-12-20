@@ -120,7 +120,7 @@ async function setupTenFileCheck(
 }
 
 describe("conversation-files Check prompt, schema, and multi-file aggregate landing (#4392)", () => {
-  // protects=files-mode Check tells the AI to batch page reads in one pass, keep file quotes short and non-duplicate, use run_analysis only for sheets/CSVs/Library lists, and reserve working for <=8 inputs while landing short-quote aggregates and small workings cleanly; fails_when=files-mode instructions omit any of these rules, bloat Page 1 past DEFAULT_RESULT_BOUND, or fail to land short-quote aggregates
+  // protects=files-mode Check tells the AI to batch page reads in one pass, keep file quotes short and non-duplicate, use run_analysis only for sheets/CSVs/Library lists, and reserve working for <=12 inputs while landing short-quote aggregates and small workings cleanly; fails_when=files-mode instructions omit any of these rules, bloat Page 1 past DEFAULT_RESULT_BOUND, or fail to land short-quote aggregates
   it("guides one-pass batching, short quotes, bounded working, and run_analysis scope while landing verdicts cleanly", async () => {
     let page1Offer: AgentCheckTask | null = null;
     let page2How: string | undefined;
@@ -156,7 +156,7 @@ describe("conversation-files Check prompt, schema, and multi-file aggregate land
               task: offer.task,
               results: [
                 {
-                  // Multi-file aggregate across 10 files verified from files, cited with short exact boundary quotes (no 10-input working).
+                  // Large multi-entry aggregate (>12 entries) verified from files, cited with short exact boundary quotes (no huge working array).
                   n: 1,
                   verdict: "supported",
                   cites: [
@@ -286,7 +286,7 @@ describe("conversation-files Check prompt, schema, and multi-file aggregate land
     expect(offer.how).toContain("Check all unsettled sentences on a page in `library/`");
     expect(offer.how).toContain("short exact span holding the deciding words or figure");
     expect(offer.how).toContain("never for text files in `library/`");
-    expect(offer.how).toContain("at most 8 source numbers");
+    expect(offer.how).toContain("at most 12 source numbers");
     expect(offer.how).toContain("cite deciding or boundary quotes in `cites` instead of `working`");
     expect(offer.how).toContain("(and Passages when sent)");
     expect(page2How).toBeDefined();
@@ -295,7 +295,7 @@ describe("conversation-files Check prompt, schema, and multi-file aggregate land
     const schemaJson = JSON.stringify(reportCheckTool?.inputSchema ?? {});
     expect(schemaJson).toContain("Short exact span copied from that file");
     expect(schemaJson).toContain("deciding quote(s) only, no duplicates");
-    expect(schemaJson).toContain("at most 8 source numbers");
+    expect(schemaJson).toContain("at most 12 source numbers");
     expect(schemaJson).toContain("aggregates over many entries or text files");
     expect(schemaJson).toContain("sheets, CSVs, or Library lists only");
     expect(runAnalysisTool?.description).toContain("never for plain text files in library/");
@@ -335,14 +335,14 @@ describe("conversation-files Check prompt, schema, and multi-file aggregate land
     const nonFilesGiven = howToJudge(null, true, false);
     const nonFilesPlain = howToJudge(null, false, false);
     for (const text of [nonFilesGiven, nonFilesPlain]) {
-      expect(text).not.toContain("at most 8 source numbers");
+      expect(text).not.toContain("at most 12 source numbers");
       expect(text).not.toContain("short exact span");
       expect(text).not.toContain("never for text files");
     }
     expect(nonFilesGiven).toContain("with their own task and Passages");
 
     const nonFilesSchema = JSON.stringify(z.toJSONSchema(reportCheckInputSchema));
-    expect(nonFilesSchema).not.toContain("at most 8 source numbers");
+    expect(nonFilesSchema).not.toContain("at most 12 source numbers");
     expect(nonFilesSchema).not.toContain("deciding quote(s) only");
   });
 });
